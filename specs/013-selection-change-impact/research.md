@@ -8,8 +8,8 @@ SPDX-License-Identifier: MPL-2.0
 
 **Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-12-03
 
-Each entry states the decision, the reason and the alternatives considered. The lead ruled on D1, D2 and D4 on
-2026-12-03 (plan, Lead rulings). D2 waits on spec 003, and D3 is still with the owner.
+Each entry states the decision, the reason and the alternatives considered. All plan decisions were settled on
+2026-12-03: D1, D2 and D4 by the lead, and D3 by the owner (plan, Rulings on the plan's decisions).
 
 ## R1. Where the code lives
 
@@ -57,10 +57,10 @@ Each entry states the decision, the reason and the alternatives considered. The 
   time"). The engine calls the refresh after the transition's commit is done, so the transition's commit never
   includes it (plan, Refresh cost and the write boundary). The date comes from an injected clock, so the refresh
   tests are deterministic.
-- **Confirmation (D3)**: the plan works to (a). A design decision confirms the selection, and `confirm(decision)`
-  writes `status: confirmed` with `assessment.decision` and the current digest. The new decision cites the one it
-  replaces (ADR-0019 §3). The design-decision tool belongs to the typed record operations spec (epic
-  `bhn-32ac`), which calls `confirm()`.
+- **Confirmation (D3, owner)**: the user confirms in chat, as a design decision before the gate.
+  `confirm(decision)` writes `status: confirmed` with `assessment.decision` and the current digest. The new decision cites the one it
+  replaces (ADR-0019 §3). The design-decision tool is task `bhn-qnui` of the typed record operations spec (epic
+  `bhn-32ac`), which calls `confirm()` (spec FR-046).
 - **Rationale**: clarify Q1 rules out writing the digest alone, and Q5 makes `layout_freeze` require a current
   selection. If the gate itself were the only place to confirm, a stale selection would block the gate that
   confirms it. A design decision before the gate removes the loop and keeps the gate's requirement a plain
@@ -146,18 +146,23 @@ Each entry states the decision, the reason and the alternatives considered. The 
 
 - **Decision**: the stamp holds the stage, the gate, the decision id, the version and its manifest digest, the
   digest of the staged record tree, and spec 007's expected-obligation digest (`assess.py:432`). It binds to the
-  gate decision and never to a date (RULE-35, IR-087). Verify reads the decision, the profile and the stamp from
-  the tree it judges: the index in staged mode, HEAD in committed mode (FR-035).
+  gate decision and never to a date (RULE-35, IR-087). Verify reads the decision and the profile from the tree
+  it judges, the index in staged mode and HEAD in committed mode, and compares the stamp's record digest with
+  that tree's digest (FR-035).
 - **git**: through `git -C <root>` as `record/evidence/path_judge.py:46` does: `git show :<path>` for the index,
   `git show HEAD:<path>` for HEAD, and `git ls-files` for stray files. git missing or failing gives one named
   finding.
-- **Place (D2)**: pending. The lead's ruling is `design/recheck.json`, with the contract `record/recheck-stamp`,
-  only if spec 003 allows it. Spec 003 doesn't today: its FR-001 forbids generated output in `design/`, and its
-  FR-063 names no stamp writer under `design/`. A cross-epic request on `bhn-zmoz` asks spec 003 for the place.
-- **Rationale**: the prototype's stamp sat in `hw/.cad/`, which ADR-0023 moves into ignored machine data, but
-  verify needs it tracked.
-- **Alternatives**: `.benchhand/sealed/` (immutable bundles, and a stamp is replaced at each commit); a git note
-  (not pushed by default).
+- **Place (D2, lead ruling A)**: `.benchhand/recheck.json`, tool state outside the record, with the contract
+  `record/recheck-stamp` (spec FR-045). Spec 003 FR-003 makes `.benchhand/` the tool's place for machine data.
+  The write takes spec 001's flow lock and publishes by spec 003's no-replace rename, as `.benchhand/flow/` does.
+  FR-003's list of places doesn't yet name `recheck.json`, and a note on `bhn-zmoz` asks for it.
+- **Rationale**: the stamp is written by a tool, and spec 003 FR-001 keeps generated output out of `design/`.
+  The prototype's stamp sat in `hw/.cad/`, which ADR-0023 also moves into machine data. Because `.benchhand/`
+  is ignored by default (003 FR-027), the stamp isn't in git, so verify binds the stamp to the index or HEAD
+  tree by its record digest instead of reading the stamp from git.
+- **Alternatives**: `design/recheck.json` (generated output in the record, against 003 FR-001);
+  `.benchhand/sealed/` (immutable bundles, and a stamp is replaced at each commit); a git note (not pushed by
+  default).
 
 ## R12. Tools and payloads
 

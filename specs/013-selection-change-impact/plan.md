@@ -34,8 +34,7 @@ Most of the machinery exists on `main`. Spec 007 ported the domain fingerprints,
 staleness, guideline digests, the snapshot reader and both geometry readers (`record/evidence/`). Spec 006 ported
 the assembly inventory with its occurrence lookup (`record/rules/assembly.py`). Change impact is mostly a
 composition over those, and the new code is the selection assessment, the refresh, the impact result and the
-recheck stamp. The lead ruled on D1, D2 and D4 on 2026-12-03 (see [Lead rulings](#lead-rulings-2026-12-03)). D2
-waits on a change to spec 003, and D3 is still with the owner. B1 to B5 depend on neither.
+recheck stamp. Every plan decision is settled (see [Rulings on the plan's decisions](#rulings-on-the-plans-decisions)).
 
 ## Technical Context
 
@@ -48,8 +47,8 @@ and `rfc8785` through `middleware.digest`, all already in core. No new dependenc
 
 **Storage**: the refresh writes `assessment` and `status` in `manufacturing/selection.yaml` through
 `record.store` (FR-004), holding 001's flow lock (see [Refresh cost and the write
-boundary](#refresh-cost-and-the-write-boundary)). The recheck stamp is one tracked JSON file. Its place waits on
-spec 003 (D2). Nothing goes in
+boundary](#refresh-cost-and-the-write-boundary)). The recheck stamp is tool state at `.benchhand/recheck.json`,
+written under the same lock and atomic publish as `.benchhand/flow/` (D2). Nothing goes in
 `state.sqlite`, and no cache is added: every result is recomputed from the record (constitution VI).
 
 **Testing**: pytest, with the kinds in `docs/testing.md`:
@@ -89,7 +88,7 @@ and reports `recheck.git_unavailable` when it isn't (FR-037).
 - Every limit goes through spec 009's registry (ADR-0024).
 
 **Scale/Scope**: a record of up to a few hundred parts and requirements. Five capabilities' worth of behaviour:
-about 177 ported cases, 44 FRs and 8 register entries.
+about 177 ported cases, 46 FRs and 8 register entries.
 
 ## Constitution Check (before design)
 
@@ -131,7 +130,7 @@ specs/013-selection-change-impact/
 contracts/
 ├── record/selection-assessment.tsp   # new: the selection.assess payload (B2)
 ├── record/change-impact.tsp          # new: the flow.impact payload and ImpactSettings (B4)
-├── record/recheck-stamp.tsp          # new: the stamp document (B6; its place waits on spec 003, D2)
+├── record/recheck-stamp.tsp          # new: the stamp document at .benchhand/recheck.json (B6; D2)
 ├── selection/assess.tsp              # new: selection.assess descriptor and input (B7)
 ├── flow/impact.tsp                   # new, owned here: flow.impact descriptor and input (B7)
 └── recheck/{stamp,verify}.tsp        # new: recheck.stamp and recheck.verify (B7)
@@ -205,10 +204,10 @@ edges between those tasks carry the order. A block that waits on another spec li
 | --- | --- | --- | --- |
 | **B1. Selection digest and currency fact** (first deliverable) | 2 | nothing: the canonical form is `fingerprints.digest`, on `main` (D4) | none. Spec 001's contract task for `SelectionFacts.current` blocks on this block's task (task-edge candidate from clarify Q5). |
 | **B2. Selection assessment and the occurrence resolver** | 2 | B1; spec 008's finding (on `main`) | none |
-| **B3. The refresh and the confirmation** | 2 | B2; spec 001's flow lock (FR-061); D3 for `confirm()` | Standalone, the refresh writes through `record.store` under the flow lock. **Swap**: bead `bhn-58gb` replaces 001's stub hook with this service. `confirm()` lands when D3 is answered. |
+| **B3. The refresh and the confirmation** | 2 | B2; `bhn-zu8y` (001 FR-061's lock span covers `manufacturing/selection.yaml`); `bhn-qnui` (the design-decision tool) for `confirm()`'s caller | Standalone, the refresh writes through `record.store` under the flow lock. **Swap**: bead `bhn-58gb` replaces 001's stub hook with this service. `confirm()` is tested directly, and its call from the tool is `STUB(bhn-qnui)` until that task lands. |
 | **B4. Change impact** | 2 | B1; spec 003's sealed-version reader | The two sides read the legacy version folder through `read_snapshot` (`record/evidence/reader.py:268`). **Swap**: spec 003's snapshot reader, once it lands. |
 | **B5. What a change reopens** | 2 | B4; spec 001's `recheck_domains` field (D1) | B5 reads `recheck_domains` from a test flow until spec 001's contract task ships the field. **Swap**: the shipped `flow.yaml`. List item 16's affected-items rule reads the change set; it needs no stub here. |
-| **B6. Recheck stamp and verify** | 2 | B4; spec 003's answer on the stamp's place (D2); list item 16's transition field | Until the transition field lands, the stamp binds to the gate decision's id, gate and stage, which already identify the transition. **Swap**: add the transition when AP-2 lands. B6 doesn't start before spec 003 answers D2. |
+| **B6. Recheck stamp and verify** | 2 | B4; list item 16's transition field; spec 003 listing `recheck.json` in FR-003 (requested on `bhn-zmoz`) | Until the transition field lands, the stamp binds to the gate decision's id, gate and stage, which already identify the transition. **Swap**: add the transition when AP-2 lands. |
 | **B7. Tool descriptors and payload contracts** | 2, bound in 3 | B2, B4, B6; spec 011's descriptor contract (on `main`) | The MCP server (list item 24) registers them in Phase 3. |
 
 What each block holds:
@@ -232,7 +231,8 @@ What each block holds:
   - `SelectionRefresh.plan(record)` gives the new `assessment` and `status`, or nothing. `apply` writes it
     through `record.store`;
   - a confirmed choice whose inputs changed gives `reopened` and no write (FR-002 to FR-004);
-  - `confirm(decision)`, the write that records a confirmation, per D3;
+  - `confirm(decision)`, the write that records a confirmation made in chat as a design decision (D3; spec
+    FR-046);
   - ported: `test_impact.py` `a_changed_selection_input_reopens_the_confirmed_choice`,
     `a_colour_change_keeps_a_confirmed_selection_current` and `confirming_the_choice_is_no_selection_input`.
 - **B4**:
@@ -257,8 +257,8 @@ What each block holds:
 **Later phases, done by other specs over this one**:
 
 - **Phase 3, list item 24** registers the four tools from `registry.json`; the contracts go to `1.0.0`.
-- **Phase 3, the typed record operations spec (epic `bhn-32ac`)** owns the design-decision tool, which may call
-  `confirm()` (D3).
+- **Phase 3, the typed record operations spec (epic `bhn-32ac`)** owns the design-decision tool, task
+  `bhn-qnui`, which calls `confirm()` (D3).
 - **Phase 4, release packaging** reads the carry-forward candidates and an approved disposition (IR-053).
 
 ## Cross-spec interfaces
@@ -271,7 +271,7 @@ What each block holds:
 | Spec 001 | `ChangeImpact.proposed_recheck_from`, which the engine applies at the next transition, lowering only, with a decision record | 001 reads 013 |
 | List item 16 | the change set, with each changed subject's domains and the additions | 16 reads 013 |
 | List item 16 | the transition on a gate decision, which the stamp binds to | 013 reads 16 |
-| Spec 003 | the sealed-version reader, `--since-version`, and the place of the recheck stamp (D2, requested) | 013 reads 003 |
+| Spec 003 | the sealed-version reader, `--since-version`, `.benchhand/` as tool-owned (003 FR-003), and `recheck.json` added to its list (requested) | 013 reads 003 |
 | Spec 006 | `Inventory.resolve` and `endpoint` | 013 reads 006 |
 | Spec 007 | the domain fingerprints and their `digest` helper, the snapshot reader, and the evidence assessment the stamp binds | 013 reads 007 |
 | Spec 008 | the finding and the envelope | 013 uses 008 |
@@ -312,42 +312,43 @@ No result changes. Two points were checked again:
 - **VI.** The refresh writes the record after a stage advance, under the flow lock. Its write holds only the
   `assessment` and `status` it computed from the record. It never creates `selection.yaml`.
 
-## Lead rulings, 2026-12-03
+## Rulings on the plan's decisions
+
+All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the owner.
 
 - **D1, the domain-to-stage table: a data field per stage in `flow.yaml`.** Spec 001 adds the optional
   `recheck_domains` to `FlowStage` and fills it in the shipped flows (Contracts, above). There is no new
   rule-list kind, so neither spec 002 nor spec 001 adds one.
-- **D2, the recheck stamp's place: `design/recheck.json`, only if spec 003 allows it.** Pending. Spec 003's
-  storage layout doesn't list it today:
-  - 003 FR-001 puts the authored record in `design/` and says benchhand MUST NOT write generated output there.
-    A stamp is written by a tool;
-  - 003 FR-063 gives `design/` read access, with two exceptions: the storage setup writes `design/product.yaml`,
-    and 001's write boundary writes `product.yaml`, `policy.yaml` and `decisions/`. Neither names a stamp.
-
-  So the plan doesn't fix a path. A cross-epic request on spec 003's epic `bhn-zmoz` asks for a `docs(spec):`
-  change that either admits `design/recheck.json` as a tool-written record document, with its writer and
-  root access, or names another tracked place. B6 waits on that answer.
+- **D2, the recheck stamp's place: `.benchhand/recheck.json`, tool state outside the record** (lead ruling A).
+  - Spec 003 FR-003 makes `.benchhand/` the tool's: "benchhand MUST write machine data only under
+    `.benchhand/`" (`specs/003-project-storage/spec.md:349`). FR-003 lists the places explicitly, and
+    `recheck.json` isn't among them. A second cross-epic note on `bhn-zmoz` asks for a `docs(spec):` addition,
+    and replaces the earlier `design/` request.
+  - The stamp is written the way `.benchhand/flow/` is: under spec 001's advisory flock on
+    `.benchhand/flow/.lock` (001 FR-061), and published by spec 003's no-replace rename (003 FR-008), never
+    edited in place (spec FR-045).
+  - Spec 003 FR-027 ignores everything under `.benchhand/` by default, so the stamp isn't in git. Verify reads
+    the decision and the profile from the index or HEAD, and compares the stamp's `record_sha256` with the
+    digest of that same tree (spec FR-035). A fresh clone has no stamp, so verify there reports a missing stamp
+    at or after the threshold, which is the honest result. The prototype's tracked stamp isn't kept. The
+    `bhn-zmoz` note asks spec 003 whether FR-027 should leave it ignored.
+- **D3, re-confirming a reopened selection: in chat, as a design decision before the gate** (owner, Inbox
+  msg_01M8XRHT2A8SRRCYAV9NHSZ6HY; the plan's recommendation).
+  - The user confirms in chat. The design-decision tool, task `bhn-qnui` under epic `bhn-32ac` (the typed record
+    operations spec), records the decision and calls this spec's `confirm()` (spec FR-046).
+  - Once confirmed, `SelectionFacts.current` is true, so `layout_freeze` isn't blocked by the selection. The gate
+    packet still lists the change, which list item 16 owns.
+  - B3's `confirm()` blocks on `bhn-qnui`. Until it lands, B3's tests call `confirm()` directly, and the call
+    site in the tool is marked `STUB(bhn-qnui)`. The edge is filed at the tasks step.
 - **D4, the digest's canonical form: spec 007's fingerprint form, through one shared helper.** The helper is
   `digest()` in `benchhand_core.record.evidence.fingerprints` (`record/evidence/fingerprints.py:134`), on
-  `main`: sorted keys, no whitespace, UTF-8. B1 calls it and keeps no copy, so B1 blocks on nothing.
-  `record/evidence/digest.py` holds a near copy, `canonical_sha`, which also refuses NaN. Merging the two
-  belongs to spec 007, and this plan doesn't depend on it.
+  `main`: sorted keys, no whitespace, UTF-8. B1 calls only `fingerprints.digest` and keeps no copy, so B1 blocks
+  on nothing. The near copy `canonical_sha` in `record/evidence/digest.py` is merged into it by bead `bhn-aebo`,
+  under spec 007's implement step and related to this spec. B1 doesn't wait on that merge.
 
-## Decisions for the owner
-
-1. **D3. How a reopened selection is confirmed again** (research R3). ADR-0019 §3 confirms a changed item at the
-   next human gate. Clarify Q5 makes `layout_freeze` require `current`. A stale selection would then block the
-   gate that confirms it. The options:
-   - (a) the user confirms the selection in a design decision before the gate. The design-decision tool of the
-     typed record operations spec (epic `bhn-32ac`) calls this spec's `confirm()`. The gate packet still lists
-     the change;
-   - (b) the `layout_freeze` requirement accepts an answer that re-approves `variant:chosen`. The gate's decision
-     writer calls `confirm()` afterwards.
-
-   **Recommended**: option (a). The requirement stays one plain fact. The gate passes on a current selection
-   and refuses otherwise. Option (b) puts list item 16's answer shape inside a spec 001 requirement.
-
-Only `confirm()` in B3 waits on D3.
+The lead also filed `bhn-zu8y`, "FR-061 lock span covers manufacturing/selection.yaml (013 refresh)", under spec
+001's implement step. B3 blocks on it, because the refresh writes `selection.yaml` under the flow lock. The edge
+is filed at the tasks step.
 
 ## Extension hooks
 

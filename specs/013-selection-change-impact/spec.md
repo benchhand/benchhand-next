@@ -352,8 +352,9 @@ the stamp.
   `recheck_from`, a stamp two stages behind `flow.stage`, and a stray untracked file in the record folder.
   (Source: `test_recheck.py`.)
 - **FR-035**: Verify MUST read the decision and the profile from the same tree it judges: the index for a staged
-  check, and HEAD for a committed check. A decision only in the working tree MUST NOT count. (Source:
-  `test_recheck.py`.)
+  check, and HEAD for a committed check. A decision only in the working tree MUST NOT count. Verify MUST compare
+  the stamp's record digest with the digest of that same tree (FR-045). (Source: `test_recheck.py`; lead,
+  2026-12-03, D2.)
 - **FR-036**: The recheck threshold MAY move earlier and MUST NOT move later. (Source: `test_recheck.py`
   `the_recheck_threshold_may_move_earlier_but_never_later`.)
 - **FR-037**: Malformed stamp, decision or gate input MUST give one named finding with exit 1 on every path.
@@ -387,6 +388,17 @@ the stamp.
   `layout_freeze` requires it under a `has()` guard, so a missing fact fails the gate and never passes it.
   (Source: owner, 2026-12-03, Q5; spec 001 FR-060; constitution V.)
 
+**Clarified 2026-12-03, plan rulings**
+
+- **FR-045**: The recheck stamp MUST be tool state outside the record, at `.benchhand/recheck.json`. It MUST NOT
+  be written under `design/`. It MUST be written only while holding spec 001's flow lock, by a no-replace atomic
+  publish, as `.benchhand/flow/` is written. (Source: lead, 2026-12-03, D2; spec 003 FR-003; spec 001 FR-061;
+  spec 003 FR-008.)
+- **FR-046**: A reopened selection MUST be confirmed again by a design decision the user makes in chat before
+  the gate. The design-decision tool records it by calling this spec's confirmation, which writes `status:
+  confirmed`, the new decision and the current digest. Once it is recorded, the currency fact is true and
+  `layout_freeze` is not blocked by the selection. (Source: owner, 2026-12-03, D3; ADR-0019 §3.)
+
 ### Key Entities
 
 - **Selection assessment**: the read-only report of a record's decisions, candidates, per-requirement results,
@@ -400,7 +412,7 @@ the stamp.
 - **Selection-currency fact**: the `current` field of the flow's `SelectionFacts`. It says whether the recorded
   assessment read the current inputs, and `layout_freeze` requires it (spec 001 owns the field).
 - **Recheck stamp**: the evidence packet of a staged record, bound to the gate transition, with the record and
-  expected-obligation digests.
+  expected-obligation digests. It is tool state at `.benchhand/recheck.json`, outside the record.
 
 ## Success Criteria *(mandatory)*
 

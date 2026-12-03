@@ -54,8 +54,8 @@ integer with its default from the settings model (ADR-0024).
 
 ### Recheck stamp (`record/recheck-stamp`, new)
 
-One tracked document. Its place waits on spec 003 (D2): the lead's ruling is `design/recheck.json` if spec 003
-admits it.
+One document of tool state at `.benchhand/recheck.json`, outside the record (D2; spec FR-045). It is written under
+spec 001's flow lock by a no-replace publish, and replaced whole at each stamp.
 
 | Field | Type | Rule |
 | --- | --- | --- |
