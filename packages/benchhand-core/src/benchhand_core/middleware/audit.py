@@ -25,7 +25,7 @@ A lock not taken in time, a write that fails or writes part of the line adds the
 ``chain.audit.not_written`` and keeps the call's status and payload (FR-034). Its message is fixed text and the
 errno name, never a path or the OS's text.
 
-The first entry the chain writes to an audit folder, and each rotation, first removes the folder's files older
+The chain's first append attempt in each audit folder, and each rotation, first removes the folder's files older
 than the retention setting (FR-047), then the oldest files, by day and part as numbers, until the others leave
 the file being written room to reach the rotation size within the budget (FR-071). A file is removed only under
 its own lock, taken without waiting, so a file another process holds locked stays and counts against the budget.
