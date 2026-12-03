@@ -82,6 +82,11 @@ class CallFacts:
     dispatch_refused: bool = False
     finalised_job_id: str | None = None
 
+    def duration_ms(self) -> int:
+        """The wall time of the call so far, in whole milliseconds, never negative: the ``duration_ms`` the audit
+        entry and the telemetry record carry (FR-043, FR-066)."""
+        return max(0, int((time.monotonic() - self.started) * 1000))
+
 
 @dataclass(frozen=True)
 class RefusedArgument:

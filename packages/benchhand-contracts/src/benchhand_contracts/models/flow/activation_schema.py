@@ -354,6 +354,15 @@ class StaleFacts(ContractModel):
     """
 
 
+class CheckId(RootModel[str]):
+    root: Annotated[
+        str, Field(examples=["fea.stale_cases"], pattern="^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")
+    ]
+    """
+    A check id of the checks_by_iteration list, such as sweep.full or evidence.check
+    """
+
+
 class StagePosition(ContractModel):
     """
     A stage's position: its id and its index in the record's stage enum (record/common.schema.json#/$defs/stage), from 0

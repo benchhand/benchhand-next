@@ -107,15 +107,20 @@ def _registered_inputs() -> dict[str, str]:
     return {tool["descriptor"]["name"]: tool["input"]["id"] for tool in registry["tools"]}
 
 
-def _fixture_params(kind: str) -> Iterator[Any]:
+def _fixture_params(kind: str, *, objects: bool = True) -> Iterator[Any]:
+    """Each fixture of ``kind``. An invalid fixture whose instance isn't an object, the wrong-type mutation of an
+    input with no fields, comes only with ``objects=False``: dispatch refuses it before validation runs."""
     examples = _examples()
     for name, input_id in {**STAND_IN_INPUTS, **_registered_inputs()}.items():
         case = examples.get(input_id)
         if case is None:
-            yield pytest.param(name, None, id=f"{name}-no-conformance-case")
+            if objects:
+                yield pytest.param(name, None, id=f"{name}-no-conformance-case")
             continue
         for index, fixture in enumerate(case[kind]):
             instance = fixture["instance"] if kind == "invalid" else fixture
+            if isinstance(instance, dict) is not objects:
+                continue
             label = fixture["mutation"] if kind == "invalid" else "valid"
             yield pytest.param(name, instance, id=f"{name}-{index}-{label}")
 
@@ -246,6 +251,20 @@ def test_every_invalid_fixture_of_every_input_contract_gives_one_finding_per_vio
     assert len(result.findings) == len(expected)
     assert all(finding.severity is Severity.error for finding in result.findings)
     assert_findings_match_contract(result.findings)
+    assert tools.bodies.calls == []
+    assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize(("name", "instance"), list(_fixture_params("invalid", objects=False)))
+def test_an_invalid_fixture_that_is_no_object_is_refused_before_validation(
+    tools: Tools, tmp_path: Path, name: str, instance: Any
+) -> None:
+    before = snapshot(tmp_path)
+
+    result = tools.call(name, encoded(instance), tmp_path)
+
+    assert result.status is EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == [findings.VALIDATION_ARGUMENT_NOT_JSON]
     assert tools.bodies.calls == []
     assert snapshot(tmp_path) == before
 

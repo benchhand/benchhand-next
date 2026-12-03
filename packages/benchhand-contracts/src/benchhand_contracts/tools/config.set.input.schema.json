@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/config.set.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitSetInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, and for project against FR-074's rule, not this contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "value",
+    "target"
+  ],
+  "properties": {
+    "name": {
+      "description": "A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+    },
+    "value": {
+      "description": "The value to write",
+      "type": "integer"
+    },
+    "target": {
+      "description": "The file to write: the user's benchhand.toml, or with --project DIR that project's",
+      "enum": [
+        "user",
+        "project"
+      ]
+    }
+  },
+  "examples": [
+    {
+      "name": "setup.download_timeout_s",
+      "value": 3600,
+      "target": "user"
+    },
+    {
+      "name": "doctor.probe_timeout_s",
+      "value": 3,
+      "target": "project"
+    }
+  ]
+}

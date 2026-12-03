@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/config.get.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitGetInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of config.get, which benchhand config get runs",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name"
+  ],
+  "properties": {
+    "name": {
+      "description": "A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+    }
+  },
+  "examples": [
+    {
+      "name": "doctor.probe_timeout_s"
+    }
+  ]
+}
