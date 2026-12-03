@@ -73,7 +73,7 @@ Order and selection (FR-005, FR-006, FR-042):
 2. Otherwise the places are tried in order: managed (newest version first), PATH (`freecadcmd`, then `FreeCADCmd`), the macOS bundle, the AppImage location. The first supported or deprecated candidate is `Selected`.
 3. With no such candidate, the first one found is `Refused`. With none, the result is `Absent`.
 
-With `--allow-unsupported`, an unlisted or unreadable candidate is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). `find()` hands the status on with the executable (FR-052). A `removed` one stays `Refused`.
+With `--allow-unsupported`, an unlisted or unreadable candidate is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). `find()` hands the status on with the executable, and spec 010's host downgrades every result of an `unlisted` process to UNKNOWN, treating a missing or unknown status as `unlisted` (FR-052, `bhn-dfpt`). A `removed` one stays `Refused`.
 
 ## Download step (*in-process*)
 

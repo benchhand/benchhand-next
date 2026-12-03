@@ -297,7 +297,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 **Added at review round 2 (2026-12-03)**
 
 - **FR-051**: The runner MUST start each job through a watchdog outside FreeCAD: a small program in `providers/freecad` that imports nothing from FreeCAD. The watchdog leads the job's process group and session, holds the read end of the provider's pipe from before FreeCAD starts, and then starts `freecadcmd` in its own group. At the pipe's end-of-file it MUST end the whole group, whether FreeCAD has reached `job_main.py` or not. (Source: review round 2, P1; FR-047.)
-- **FR-052**: `FreeCADPython.find()` MUST return the selection's status with the executable: `supported`, `deprecated` or `unlisted`. The status MUST reach every public path of that FreeCAD, which are the hook results and the probe. Under `unlisted`, each hook result and probe verdict MUST be UNKNOWN, even when the job succeeds. Where the downgrade is applied is listed for the lead in the plan. (Source: FR-009; review round 2, P1.)
+- **FR-052**: `FreeCADPython.find()` MUST return the selection's status with the executable: `supported`, `deprecated` or `unlisted`. The status MUST reach every public path of that FreeCAD, which are the hook results and the probe. Under `unlisted`, each hook result and probe verdict MUST be UNKNOWN, even when the job succeeds. Spec 010's host MUST apply this downgrade, and the provider only reports. The host MUST fail closed: a missing or unknown status counts as `unlisted`. This is spec 010's task `bhn-dfpt` (A-12). (Source: FR-009; review round 2, P1; lead ruling, 2026-12-03.)
 - **FR-053**: The determinism rule of spec 011's stamps MUST cover the runtime report: two calls with the same arguments, input bytes and provider code, and the same runtime report, give equal stamps, and a different FreeCAD version or addon commit gives a different stamp. This is part of spec 011's request `bhn-jo67` (A-12). (Source: spec 011 FR-050; review round 2, P2.)
 
 ### Key Entities
@@ -341,6 +341,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **A-12**: The review fixes need changes in neighbouring specs, which the lead filed:
   - `bhn-arv0`, spec 010 (epic `bhn-cy83`): FR-024's reaping covers a provider's descendants in their own process group or session, such as FreeCAD jobs (FR-047, FR-051). It blocks F5. Spec 010's protocol also gains the runtime report (FR-033);
   - `bhn-jo67`, spec 011 (epic `bhn-pbxi`): `ProvenanceProvider` gains an optional `runtime`, as a minor version (FR-050), and the determinism rule covers it (FR-053). It blocks F5, and F5 carries a stub until it lands.
+  - `bhn-dfpt`, spec 010: the `FreeCADPython` seam carries the selection status, and the host downgrades provider verdicts to UNKNOWN when it is `unlisted` or missing (FR-052). It blocks F2 and F5.
 
   The runtime report has one shape, in `contracts/common/`, which both contracts reference.
 

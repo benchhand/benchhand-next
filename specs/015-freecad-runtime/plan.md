@@ -165,10 +165,10 @@ Each block is one feature bead at the tasks step. A block that needs another spe
 | Block | Waits on | Unblocks | Stub until then |
 | --- | --- | --- | --- |
 | **F1. Contracts, the shipped list and the limits** | spec 009's registry on main (`benchhand_core.config.limits`) | spec 009's stamps of the list (`bhn-mfw8`, `bhn-unr7`); F2 to F7 | none |
-| **F2. Lookup and locator** | F1; spec 010's seam contract task `bhn-1jr5` | `bhn-k9ib`, `bhn-mfw8` | none |
+| **F2. Lookup and locator** | F1; spec 010's seam contract task `bhn-1jr5`; `bhn-dfpt` | `bhn-k9ib`, `bhn-mfw8` | none |
 | **F3. Managed download step** | F1, F2; spec 009's registry entries `setup.download_*` (`bhn-9ljy`, related) | `bhn-unr7` | the four `setup.download_*` defaults as constants marked `STUB(<bhn-9ljy swap>)` until the entries are registered (ADR-0024 Consequences) |
 | **F4. The `freecad` environment build** | F2; spec 010's freecad kind `bhn-5lyd`, the key `bhn-utti` and the builder policy (FR-076); bead `bhn-kumu`'s extraction rules (related) | F5; list item 34 | none |
-| **F5. The provider and its job runner** | F4; spec 010's runtime package (010 B4); `bhn-arv0`; `bhn-jo67` | the hook specs: drawings, assembly solve and motion, list item 34 | the runtime report (FR-033) as a provider-side `STUB(<swap bead>)` until spec 010's protocol minor and `bhn-jo67` land; the swap moves it into `initialize`, and `test_runtime_report_reaches_the_stamp` and `test_stamp_follows_the_runtime_report` then pass |
+| **F5. The provider and its job runner** | F4, spec 010 B4 (the runtime package), `bhn-arv0`, `bhn-jo67` and `bhn-dfpt` | the hook specs: drawings, assembly solve and motion, list item 34 | the runtime report (FR-033) as a provider-side `STUB(<swap bead>)` until spec 010's protocol minor and `bhn-jo67` land. The swap moves it into `initialize`. Then `test_runtime_report_reaches_the_stamp` and `test_stamp_follows_the_runtime_report` pass |
 | **F6. The probe subcommand** | F5; spec 010's CLI mount (010 B11) | doctor's fix text can name `benchhand freecad probe` | none |
 | **F7. Compatibility suite and its workflow** | F5, F6; spec 010's code digest (010 FR-029) for the evidence key | the `supported` status of every new version | none |
 | **F8. Review gate** | F1 to F7 and the swaps | the epic's close | none |
@@ -227,7 +227,8 @@ The prior branch's install tests cover most of them under longer names (research
   - `test_reaping_one_job_leaves_a_sibling_running`: two calls in flight, one job reaped at its deadline, and the other call still returns its result;
   - `test_job_ends_when_the_provider_is_killed`: the provider is killed outright mid-job, and no process of the job's group is left 5 s later;
   - `test_job_ends_when_the_provider_dies_before_job_main`: a stand-in `freecadcmd` that hangs before it runs the script, the provider killed outright, and no process of the job's group left 5 s later (FR-051);
-  - `test_unlisted_selection_gives_unknown_on_hook_success` and `test_probe_unlisted_gives_unknown`: a job that succeeds under an `unlisted` selection gives UNKNOWN on the hook and on the probe (FR-052);
+  - `test_unlisted_selection_gives_unknown_on_hook_success` and `test_probe_unlisted_gives_unknown`: a job that succeeds under an `unlisted` selection gives UNKNOWN on the hook and on the probe, after the host's downgrade (FR-052);
+  - `test_missing_status_gives_unknown`: a selection with no status, or one the host doesn't know, gives UNKNOWN on a hook that succeeds (FR-052, fail closed);
   - `test_runtime_report_reaches_the_stamp` and `test_stamp_follows_the_runtime_report` (research R13, FR-053);
   - `test_job_spec_and_result_validate`: the runner's job spec and a job's result validate against `provider/freecad-job`, and a result with an unknown field is refused.
 - **F6**: `probe.py` and its `cli` entry (FR-036 to FR-038), with the refusal route of ruling D3. Ported from the prior branch: `in_freecad.py`'s marker-line report and the module list.
@@ -238,7 +239,7 @@ The prior branch's install tests cover most of them under longer names (research
 
 | Id | Spec | Interface | State |
 | --- | --- | --- | --- |
-| X1 | 010 | `FreeCADPython.find()` returns an interpreter with its selection status, or a reason with a fix (010 M8, R10; FR-052) | F2 implements it. The interpreter is the FreeCAD executable; spec 010 sets `FREECADCMD` from it. The status field changes spec 010's seam; see the decision for the lead. |
+| X1 | 010 | `FreeCADPython.find()` returns an interpreter with its selection status, or a reason with a fix (010 M8, R10; FR-052) | F2 implements it. The interpreter is the FreeCAD executable; spec 010 sets `FREECADCMD` from it. The status field and the host's downgrade to UNKNOWN, which fails closed, are spec 010's task `bhn-dfpt`. |
 | X2 | 010 | the freecad environment build: spec 010's builder hands F4 the key's folder and its policy, and F4 fills it | Spec 010's FR-032 and `bhn-5lyd` change under clarify Q1; the lead files it (spec A-11). |
 | X3 | 009 | the lookup for the doctor check, and the download step for setup (009 M11, FR-028, FR-034, FR-068) | F2 and F3. Spec 009 drops `freecad.addons` (spec A-11). |
 | X4 | 005 | the manifest's `addons` and `lock` shapes (005 FR-031, FR-032) | Used unchanged, apart from the description patch of ruling D1. |
@@ -265,15 +266,11 @@ The design changes no result of the first check. Two points are rechecked:
 - **`providers/freecad`** is a uv workspace member, with its runtime packages from its lock.
 - **Platforms** (owner, Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`): `macos-arm64`, `linux-x86_64` and `linux-aarch64`. No Intel Mac: no download and no CI. Windows, with its `7z` and `zip` archives, Windows paths and a Windows CI runner, is the future-spec epic `bhn-7z0z` (FR-004, spec Out of scope).
 
+- **The `unlisted` downgrade** (lead ruling, 2026-12-03): spec 010's host applies it, on the trusted side, and the provider only reports. The host keeps the status from `find()` per provider process, as it keeps `codeDigest`, and turns every hook result and probe verdict of an `unlisted` process into UNKNOWN. A missing or unknown status counts as `unlisted`. Spec 010's task `bhn-dfpt` (FR-052, spec A-12).
+
 ## ADR-0017 exception: the qualification evidence
 
 The evidence records of FR-049 stay a CI artifact outside `contracts/` (lead ruling, round 2). They are CI-internal and only the gate job reads them, so no product boundary carries them. They become a contract when the product reads them, for example when doctor shows that the FreeCAD in use is qualified.
-
-## Decision for the lead
-
-- **Where the `unlisted` downgrade is applied (FR-052).** FR-009 and FR-052 require UNKNOWN, and neither names the side that applies it.
-  - **(a), recommended:** spec 010's host. It keeps the status from `find()` per provider process, as it keeps `codeDigest`, and turns any hook result of that process into UNKNOWN. The provider can't then report a PASS by mistake. This adds the status field to spec 010's seam and one host rule, a new request on spec 010.
-  - (b) the provider. The host passes the status in the job's environment, as it passes `FREECADCMD`, and the provider and its probe report UNKNOWN. It stays inside this spec, but it trusts the provider to apply it.
 
 ## Questions settled in the plan
 
