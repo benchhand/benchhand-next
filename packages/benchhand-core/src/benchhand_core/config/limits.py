@@ -13,6 +13,7 @@ value."""
 
 from __future__ import annotations
 
+import importlib
 import re
 import threading
 from collections.abc import Iterable, Mapping, Sequence
@@ -23,6 +24,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.limits_schema import LimitSource, LimitUnit
 
+from benchhand_core.config.limit_owners import LIMIT_OWNERS
 from benchhand_core.config.lines import KeyPath
 from benchhand_core.config.load import ConfigLayer
 from benchhand_core.record.finding import Severity
@@ -136,12 +138,23 @@ class ResolvedLimits:
 
 class LimitRegistry:
     """The registered limits by name. A second entry with one name is refused, so an owner's module that
-    registers it fails at import. One lock guards every read and write, so a whole ``register()`` call is
-    atomic across threads."""
+    registers it fails at import. One lock guards every read and write of the entries, so a whole
+    ``register()`` call is atomic across threads.
 
-    def __init__(self) -> None:
+    ``owners`` names the modules that register here. Each read imports them first, once. An import that fails
+    raises, and the next read tries again, so a reader never gets a registry without its owners' entries."""
+
+    def __init__(self, owners: Sequence[str] = ()) -> None:
         self._entries: dict[str, LimitEntry] = {}
         self._lock = threading.Lock()
+        self._owners = tuple(owners)
+        self._owners_loaded = not self._owners
+        # The owners' imports take a lock of their own, not ``_lock``: an owner calls ``register()`` while it
+        # is imported, which takes ``_lock``. Holding ``_lock`` over the import would deadlock there, and also
+        # against a thread that is importing the owner directly and waits on ``_lock`` in ``register()`` while
+        # holding the owner's module lock. It is re-entrant, so an owner that reads the registry during its own
+        # import gets the entries registered so far instead of blocking on itself.
+        self._owners_lock = threading.RLock()
 
     def register(self, *entries: LimitEntry) -> None:
         """Add ``entries``, or none of them if any name is already held or repeats among them."""
@@ -153,7 +166,8 @@ class LimitRegistry:
             self._entries.update((entry.name, entry) for entry in entries)
 
     def entries(self) -> tuple[LimitEntry, ...]:
-        """Every entry, sorted by name: one snapshot taken under the lock."""
+        """Every entry, sorted by name: one snapshot taken under the lock, once the owners are imported."""
+        self._load_owners()
         with self._lock:
             return tuple(self._entries[name] for name in sorted(self._entries))
 
@@ -161,9 +175,20 @@ class LimitRegistry:
         """Each entry's place in ``benchhand.toml``, for the loader's minimum rule (``load_config``)."""
         return frozenset(entry.key_path for entry in self.entries())
 
+    def _load_owners(self) -> None:
+        if self._owners_loaded:
+            return
+        with self._owners_lock:
+            if self._owners_loaded:
+                return
+            for owner in self._owners:
+                importlib.import_module(owner)
+            self._owners_loaded = True
 
-REGISTRY = LimitRegistry()
-"""The one registry every owner registers in."""
+
+REGISTRY = LimitRegistry(LIMIT_OWNERS)
+"""The one registry every owner registers in. It imports the modules of ``LIMIT_OWNERS`` before its first
+read."""
 
 
 def register(*entries: LimitEntry) -> None:

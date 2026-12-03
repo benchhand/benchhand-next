@@ -39,7 +39,6 @@ from benchhand_core.config import (
     resolve_limits,
 )
 from benchhand_core.config import limits as limits_module
-from benchhand_core.env.limits import LIMITS as SPEC_009_ENTRIES
 from benchhand_core.record.finding import Severity
 
 SETTINGS_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
@@ -408,18 +407,23 @@ SPEC_009_LIMITS = {
 """Research R16's table: each limit's default, minimum, ceiling and unit."""
 
 
-def test_spec_009_registers_the_nine_limits_of_research_r16() -> None:
-    registered = {entry.name: entry for entry in limits_module.REGISTRY.entries()}
+def _spec_009_entries() -> tuple[LimitEntry, ...]:
+    """Spec 009's entries, read through the module's ``REGISTRY`` alone, which loads its owners."""
+    return tuple(entry for entry in limits_module.REGISTRY.entries() if entry.owner == "009")
 
-    assert {entry.name for entry in SPEC_009_ENTRIES} == set(SPEC_009_LIMITS)
+
+def test_spec_009_registers_the_nine_limits_of_research_r16() -> None:
+    registered = {entry.name: entry for entry in _spec_009_entries()}
+
+    assert set(registered) == set(SPEC_009_LIMITS)
     for name, expected in SPEC_009_LIMITS.items():
         entry = registered[name]
         assert (entry.default, entry.minimum, entry.ceiling, entry.unit) == expected, name
-        assert (entry.owner, entry.project_may_raise) == ("009", False), name
+        assert entry.project_may_raise is False, name
 
 
 def test_spec_009_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path) -> None:
-    registry = _registry(*SPEC_009_ENTRIES)
+    registry = _registry(*_spec_009_entries())
     user = "[setup]\ndownload_timeout_s = 3600\n"
     project = "[doctor]\nprobe_timeout_s = 0\n\n[rules]\nmax_walk_depth = 64\nmax_lists = 8\n"
     loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
