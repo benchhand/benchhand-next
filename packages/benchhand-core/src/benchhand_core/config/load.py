@@ -18,7 +18,7 @@ import json
 import os
 import re
 import tomllib
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, overload
@@ -28,6 +28,8 @@ from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
+from benchhand_core.config.oserror import errno_name
+from benchhand_core.config.providers import ProviderLocations, provider_locations, without_project_manifests
 from benchhand_core.record.finding import Severity
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
@@ -97,6 +99,10 @@ class LoadedConfig[ModelT: ContractModel]:
     config: ModelT
     findings: tuple[Finding, ...]
     layers: tuple[ConfigLayer, ...] = ()
+    providers: ProviderLocations = ProviderLocations()
+    """The handoff to spec 010's discovery: the manifest locations the user's file authorized, each resolved
+    under its root, and the read-only list of those the loader didn't authorize (FR-061; spec 010, FR-074).
+    Discovery reads this, never ``config.providers.manifests``."""
     reads: tuple[ConfigRead, ...] = ()
 
 
@@ -125,9 +131,17 @@ class ConfigLayer:
     positions: dict[KeyPath, Position]
     sha256: str
     """The sha256 of the bytes this layer was parsed from."""
+    kept: dict[KeyPath, tuple[int, ...]] = field(default_factory=dict)
+    """For each array the contract check removed an item from, by its path as written: the original index of
+    each item left in ``values``, so a finding about an item points at its own line."""
+
+    def written_path(self, parts: KeyPath) -> KeyPath:
+        """``parts`` into ``values`` as the path the file wrote, each array index mapped back through ``kept``."""
+        return _original_path(self.kept, parts)
 
     def finding(self, code: str, severity: Severity, parts: KeyPath, what: str) -> Finding:
-        """A finding about the key at ``parts`` in this file, at the line the source names it on."""
+        """A finding about the key at ``parts`` of ``values`` in this file, at the line the source names it on."""
+        parts = _original_path(self.kept, parts)
         found = locate(self.positions, parts)
         place = _Place(
             line=found.line if found else None,
@@ -209,13 +223,16 @@ def load_config(
         reads.append(read)
         data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
-        merged = _merge(merged, data)
+        merged = _merge(merged, without_project_manifests(data, in_project=source.in_project))
         if layer is not None:
             layers.append(layer)
+    handoff, refused = provider_locations(layers)
+    findings.extend(refused)
     return LoadedConfig(
         config=model.model_validate(merged),
         findings=tuple(findings),
         layers=tuple(layers),
+        providers=handoff,
         reads=tuple(reads),
     )
 
@@ -252,8 +269,9 @@ def _read_source(source: _Source) -> tuple[bytes | None, list[Finding]]:
     except FileNotFoundError:
         return None, []
     except OSError as error:
-        reason = error.strerror or type(error).__name__
-        return None, [_finding(source, SETTINGS_UNREADABLE, f"can't be read: {reason}")]
+        # The OS's message can quote the path, so only the errno name is kept (FR-065).
+        what = f"can't be read ({errno_name(error)})"
+        return None, [_finding(source, SETTINGS_UNREADABLE, what)]
 
 
 def _inside_its_folder(file: Path) -> bool:
@@ -286,7 +304,8 @@ def _load_source(
         return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))], None
     try:
         parsed = copy.deepcopy(data)
-        problems = _Pruner(data, schema_id).run()
+        pruner = _Pruner(data, schema_id)
+        problems = pruner.run()
         positions = key_positions(text)
     except (ValueError, RecursionError):
         # Input tomllib holds but the checks can't, such as a 5000-digit integer or a table nested near the
@@ -298,7 +317,15 @@ def _load_source(
         )
     values, reported = _layer_values(data, parsed, problems, limit_paths)
     found = [_problem_finding(source, problem, positions) for problem in reported]
-    layer = ConfigLayer(source.file, source.in_project, source.display, values, positions, sha256)
+    layer = ConfigLayer(
+        source.file,
+        source.in_project,
+        source.display,
+        values,
+        positions,
+        sha256,
+        {parts: tuple(indices) for parts, indices in pruner.kept.items()},
+    )
     return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0)), layer
 
 
@@ -384,7 +411,7 @@ class _Pruner:
     data: dict[str, Any]
     schema_id: str
     problems: list[_Problem] = field(default_factory=list)
-    _kept: dict[KeyPath, list[int]] = field(default_factory=dict)
+    kept: dict[KeyPath, list[int]] = field(default_factory=dict)
     """For each array an item was removed from, by its original path: the original index of each item left."""
 
     def run(self) -> list[_Problem]:
@@ -405,14 +432,7 @@ class _Pruner:
         return self.problems
 
     def _original(self, parts: KeyPath) -> KeyPath:
-        original: KeyPath = ()
-        for part in parts:
-            kept = self._kept.get(original) if isinstance(part, int) else None
-            if isinstance(part, int) and kept is not None and part < len(kept):
-                original = (*original, kept[part])
-            else:
-                original = (*original, part)
-        return original
+        return _original_path(self.kept, parts)
 
     def _remove(self, parts: KeyPath) -> bool:
         """Remove the value at ``parts``, and say whether there was one. ``()`` clears the whole document."""
@@ -426,11 +446,24 @@ class _Pruner:
             del parent[last]
             return True
         if isinstance(parent, list) and isinstance(last, int) and last < len(parent):
-            kept = self._kept.setdefault(self._original(parts[:-1]), list(range(len(parent))))
+            kept = self.kept.setdefault(self._original(parts[:-1]), list(range(len(parent))))
             del kept[last]
             del parent[last]
             return True
         return False
+
+
+def _original_path(kept: Mapping[KeyPath, Sequence[int]], parts: KeyPath) -> KeyPath:
+    """``parts`` into the pruned document as the path the file wrote, each array index mapped back through
+    ``kept``, the original index of each item left in an array an item was removed from."""
+    original: KeyPath = ()
+    for part in parts:
+        indices = kept.get(original) if isinstance(part, int) else None
+        if isinstance(part, int) and indices is not None and part < len(indices):
+            original = (*original, indices[part])
+        else:
+            original = (*original, part)
+    return original
 
 
 def _problems(violation: ContractViolation, data: dict[str, Any]) -> list[_Problem]:

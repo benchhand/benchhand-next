@@ -4376,7 +4376,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:716
+      ref: specs/011-tool-contract-middleware/spec.md:717
     note: Spec 008 owns its input contract, which holds the retrieve
       handle, and its payload contract.
   - name: docs.get

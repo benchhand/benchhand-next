@@ -7,6 +7,8 @@ per surface, flags, the descriptor checks at load, and the bundled schemas."""
 
 from __future__ import annotations
 
+import json
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 import pytest
@@ -19,7 +21,7 @@ from benchhand_core.middleware import (
     Surface,
     ToolRegistry,
 )
-from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, REGISTRY_FOLDER
+from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, ENTRY_WITHOUT_BODY, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
 from .conftest import tool_descriptor, write_registry
@@ -33,9 +35,17 @@ def body(call: CallState) -> Envelope:
     )
 
 
-def load(folder: Path, *names: str, enabled: frozenset[str] = frozenset()) -> ToolRegistry:
+def entry_names(folder: Traversable) -> list[str]:
+    return [
+        entry["descriptor"]["name"] for entry in json.loads((folder / "registry.json").read_text())["tools"]
+    ]
+
+
+def load(folder: Path, *extra: str, enabled: frozenset[str] = frozenset()) -> ToolRegistry:
+    """The registry in ``folder`` with a body bound to each of its entries and to each of ``extra``."""
+    names = [*entry_names(folder), *extra]
     return ToolRegistry.load(
-        {name: body for name in names}, defined_flags={FLAG}, enabled_flags=enabled, folder=folder
+        dict.fromkeys(names, body), defined_flags={FLAG}, enabled_flags=enabled, folder=folder
     )
 
 
@@ -52,14 +62,14 @@ def folder(tmp_path: Path) -> Path:
 
 def test_a_body_without_a_descriptor_is_refused_with_a_finding_that_names_the_tool(folder: Path) -> None:
     with pytest.raises(RegistryRefused) as refused:
-        load(folder, "policy.get", "ghost.tool")
+        load(folder, "ghost.tool")
 
     assert [(f.code, f.subject) for f in refused.value.findings] == [(BODY_WITHOUT_DESCRIPTOR, "ghost.tool")]
     assert "ghost.tool" in refused.value.findings[0].message
 
 
 def test_the_mcp_and_debug_views_leave_out_admin_and_the_cli_view_keeps_it(folder: Path) -> None:
-    registry = load(folder, "policy.get", "policy.set", "record.write")
+    registry = load(folder)
 
     assert sorted(registry.view(Surface.mcp)) == ["policy.get", "record.write"]
     assert sorted(registry.view(Surface.debug)) == ["policy.get", "record.write"]
@@ -67,22 +77,26 @@ def test_the_mcp_and_debug_views_leave_out_admin_and_the_cli_view_keeps_it(folde
 
 
 def test_a_tool_with_its_flag_off_is_in_no_view(folder: Path) -> None:
-    off = load(folder, "policy.get", "flagged.tool")
-    on = load(folder, "policy.get", "flagged.tool", enabled=frozenset({FLAG}))
+    off = load(folder)
+    on = load(folder, enabled=frozenset({FLAG}))
 
     for surface in Surface:
         assert "flagged.tool" not in off.view(surface)
         assert "flagged.tool" in on.view(surface)
 
 
-def test_an_entry_with_no_body_is_in_no_view(folder: Path) -> None:
-    registry = load(folder, "policy.get")
+def test_an_entry_with_no_body_is_refused_with_a_finding_that_names_the_tool(folder: Path) -> None:
+    bodies = dict.fromkeys(["policy.get", "policy.set", "record.write"], body)
 
-    assert list(registry.view(Surface.cli)) == ["policy.get"]
+    with pytest.raises(RegistryRefused) as refused:
+        ToolRegistry.load(bodies, defined_flags={FLAG}, enabled_flags=frozenset({FLAG}), folder=folder)
+
+    assert [(f.code, f.subject) for f in refused.value.findings] == [(ENTRY_WITHOUT_BODY, "flagged.tool")]
+    assert "flagged.tool" in refused.value.findings[0].message
 
 
 def test_the_chain_set_binds_each_body_to_its_descriptor(folder: Path) -> None:
-    tool = load(folder, "policy.get")._tools_for_chain()["policy.get"]  # noqa: SLF001
+    tool = load(folder)._tools_for_chain()["policy.get"]  # noqa: SLF001
 
     assert tool.body is body
     assert tool.descriptor == tool_descriptor("policy.get")
@@ -106,8 +120,8 @@ def test_a_registry_failing_a_descriptor_check_is_refused_at_load(tmp_path: Path
 
     found = [(f.code, f.subject, f.path) for f in refused.value.findings]
     assert found == [
-        ("tool.read_destructive", "record.read", "record.read.input.schema.json"),
-        ("tool.flag_unknown", "flagged.tool", "flagged.tool.input.schema.json"),
+        ("tool.read_destructive", "record.read", "registry.json"),
+        ("tool.flag_unknown", "flagged.tool", "registry.json"),
     ]
 
 
@@ -127,7 +141,7 @@ def test_the_key_field_check_reads_the_bundled_input_schema(tmp_path: Path) -> N
 
 
 def test_the_schemas_are_the_bundles_and_the_entry_contracts(folder: Path) -> None:
-    schemas = load(folder, "policy.get").schemas("policy.get")
+    schemas = load(folder).schemas("policy.get")
 
     assert schemas.input_schema["$id"].endswith("tools/policy.get.input.schema.json")
     assert schemas.output_schema["$id"].endswith("tools/policy.get.output.schema.json")
@@ -136,7 +150,7 @@ def test_the_schemas_are_the_bundles_and_the_entry_contracts(folder: Path) -> No
 
 
 def test_a_caller_changes_nothing_the_registry_holds(folder: Path) -> None:
-    registry = load(folder, "policy.get")
+    registry = load(folder)
 
     registry.view(Surface.mcp)["policy.get"].title = "changed"
     registry.view(Surface.mcp).clear()
@@ -151,15 +165,18 @@ def test_a_caller_changes_nothing_the_registry_holds(folder: Path) -> None:
 
 
 def test_the_bodies_mapping_given_at_load_can_change_after(folder: Path) -> None:
-    bodies = {"policy.get": body}
+    bodies = dict.fromkeys(entry_names(folder), body)
     registry = ToolRegistry.load(bodies, defined_flags={FLAG}, enabled_flags=frozenset(), folder=folder)
 
     bodies.clear()
 
-    assert list(registry.view(Surface.mcp)) == ["policy.get"]
+    assert sorted(registry.view(Surface.mcp)) == ["policy.get", "record.write"]
 
 
 def test_the_shipped_registry_loads() -> None:
-    registry = ToolRegistry.load({}, defined_flags=set(), enabled_flags=set(), folder=REGISTRY_FOLDER)
+    names = entry_names(REGISTRY_FOLDER)
+    registry = ToolRegistry.load(
+        dict.fromkeys(names, body), defined_flags=set(), enabled_flags=set(), folder=REGISTRY_FOLDER
+    )
 
-    assert registry.view(Surface.cli) == {}
+    assert sorted(registry.view(Surface.cli)) == sorted(names)

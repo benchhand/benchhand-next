@@ -10,8 +10,8 @@ through a contract: a `LoadIssue` becomes a `Common.Finding`, and the flow itsel
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from benchhand_contracts import Finding
@@ -22,6 +22,7 @@ from benchhand_contracts.models.policy import contribution_schema
 
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.record.finding import Severity
+from benchhand_core.record.finding import pointer as json_pointer
 
 Flow = flow_schema.BenchhandFlowDefinitionFlowYamlProvisional
 RulesBundle = bundle_schema.BenchhandCelRulesBundleProvisional
@@ -33,6 +34,7 @@ __all__ = [
     "ContributionSource",
     "Flow",
     "FlowLoad",
+    "GateRequirement",
     "LoadIssue",
     "LoadedFlow",
     "PolicyContribution",
@@ -91,6 +93,54 @@ class CheckedExpression:
 
 
 @dataclass(frozen=True)
+class GateRequirement:
+    """One requirement of a gate step. `provider` is the policy provider that contributed it, None for flow.yaml's
+    own. `pointer` is its JSON pointer in flow.yaml or in the provider's contribution file. `program` is the checked
+    program the loader gave it (FR-004), which its evaluation runs: a requirement is never evaluated from its text."""
+
+    provider: str | None
+    pointer: str
+    expression: str
+    program: object = field(compare=False, repr=False)
+
+
+@dataclass(frozen=True)
+class _StepRequirements:
+    """One gate step's requirements from one source, taken once when the flow or contribution is built: each
+    expression with its checked program, and the pointer of the first one with none."""
+
+    requirements: tuple[GateRequirement, ...]
+    unchecked: str | None
+
+    def checked(self) -> tuple[GateRequirement, ...]:
+        """The requirements; a KeyError, before any is evaluated, when one has no checked program (fail closed)."""
+        if self.unchecked is not None:
+            raise KeyError(self.unchecked)
+        return self.requirements
+
+
+def _programs(expressions: Iterable[CheckedExpression]) -> dict[str, object]:
+    programs: dict[str, object] = {}
+    for expression in expressions:
+        programs.setdefault(expression.pointer, expression.program)
+    return programs
+
+
+def _step(
+    provider: str | None, texts: Iterable[tuple[str, str]], programs: Mapping[str, object]
+) -> _StepRequirements:
+    """The requirements of `texts`, each (pointer, expression), bound to the program checked at its pointer."""
+    requirements = []
+    unchecked = None
+    for pointer, text in texts:
+        if pointer in programs:
+            requirements.append(GateRequirement(provider, pointer, text, programs[pointer]))
+        elif unchecked is None:
+            unchecked = pointer
+    return _StepRequirements(tuple(requirements), unchecked)
+
+
+@dataclass(frozen=True)
 class VerifiedRuleList:
     """A rule list of the flow whose bundle spec 002's host judged valid (002, FR-024 and FR-039): the exact
     source bytes the host verified, and their bundle.
@@ -123,16 +173,48 @@ class ContributionSource:
 class Contribution:
     """One policy provider's contribution as `load_flow` accepted it: its name and version, the path of its
     contribution file relative to the provider's root, the `PolicyContribution` model the loader parsed from that
-    file, and the verified bundle of each rule list the model names."""
+    file, the verified bundle of each rule list the model names, and the checked program of each gate requirement
+    the model gives (FR-004), by its JSON pointer in the contribution file (`/gates/<gate>/<step>/<position>`).
+
+    Each gate requirement's expression and program are bound together when the contribution is built, so a later
+    change to the model can't make a requirement run another's program (`requirements`)."""
 
     provider: str
     version: str
     path: str
     contribution: PolicyContribution
     rule_lists: Mapping[RuleListKind, VerifiedRuleList]
+    expressions: tuple[CheckedExpression, ...] = ()
+    _steps: Mapping[tuple[str, str], _StepRequirements] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rule_lists", MappingProxyType(dict(self.rule_lists)))
+        object.__setattr__(self, "expressions", tuple(self.expressions))
+        programs = _programs(self.expressions)
+        steps = {}
+        for gate, given in (self.contribution.gates or {}).items():
+            for step in type(given).model_fields:
+                expressions = getattr(given, step) or ()
+                texts = [
+                    (json_pointer("gates", gate, step, position), expression.root)
+                    for position, expression in enumerate(expressions)
+                ]
+                steps[(gate, step)] = _step(self.provider, texts, programs)
+        object.__setattr__(self, "_steps", MappingProxyType(steps))
+
+    def requirements(self, gate: str, step: str) -> tuple[GateRequirement, ...]:
+        """The requirements this contribution adds to `step` of `gate`, as they were when it was built, each with
+        its checked program; none when it adds none. A KeyError when one has no checked program."""
+        found = self._steps.get((gate, step))
+        return () if found is None else found.checked()
+
+    def program(self, pointer: str) -> object:
+        """The checked program of the gate requirement at `pointer` in the contribution file. A requirement the
+        loader didn't check has none, and is a KeyError: it is never evaluated from its text (fail closed)."""
+        for expression in self.expressions:
+            if expression.pointer == pointer:
+                return expression.program
+        raise KeyError(pointer)
 
 
 def _provider(contribution: Contribution) -> str:
@@ -143,16 +225,40 @@ def _provider(contribution: Contribution) -> str:
 class LoadedFlow:
     """A flow that loaded with no issue: the validated model, the checked program of every standalone
     expression, the verified bundle of each rule list, and the provider contributions in ascending provider
-    name. Built once by `load_flow`."""
+    name. Built once by `load_flow`. Each gate requirement's expression and program are bound together when it is
+    built, so a later change to the model can't make a requirement run another's program (`requirements`)."""
 
     flow: Flow
     expressions: tuple[CheckedExpression, ...]
     rule_lists: Mapping[RuleListKind, VerifiedRuleList]
     contributions: tuple[Contribution, ...] = ()
+    _steps: Mapping[tuple[str, str], _StepRequirements] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rule_lists", MappingProxyType(dict(self.rule_lists)))
         object.__setattr__(self, "contributions", tuple(sorted(self.contributions, key=_provider)))
+        programs = _programs(self.expressions)
+        steps: dict[tuple[str, str], _StepRequirements] = {}
+        for index, gate in enumerate(self.flow.gates):
+            for step in type(gate.requires).model_fields:
+                expressions = getattr(gate.requires, step)
+                if expressions is None or (gate.id, step) in steps:
+                    continue
+                texts = [
+                    (json_pointer("gates", index, "requires", step, position), expression.root)
+                    for position, expression in enumerate(expressions)
+                ]
+                steps[(gate.id, step)] = _step(None, texts, programs)
+        object.__setattr__(self, "_steps", MappingProxyType(steps))
+
+    def requirements(self, gate: str, step: str) -> tuple[GateRequirement, ...]:
+        """flow.yaml's own requirements of `step` of `gate`, as they were when the flow was built, each with its
+        checked program. A KeyError for a gate the flow doesn't declare or a step it lacks, and when one has no
+        checked program."""
+        found = self._steps.get((gate, step))
+        if found is None:
+            raise KeyError(step if any(declared == gate for declared, _ in self._steps) else gate)
+        return found.checked()
 
     def program(self, pointer: str) -> object:
         """The checked program of the standalone expression at `pointer` in flow.yaml."""

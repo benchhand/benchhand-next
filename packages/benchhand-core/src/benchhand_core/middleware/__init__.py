@@ -4,6 +4,7 @@
 
 """The middleware of the tool contract (spec 011): descriptor checks, and the chain every tool call passes."""
 
+from benchhand_core.middleware.audit import AuditStep
 from benchhand_core.middleware.build import BodyFactory, RunInputs, build_chain
 from benchhand_core.middleware.cache import Cache
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
@@ -21,6 +22,7 @@ from benchhand_core.middleware.provenance import ProvenanceStep, ProviderHost, R
 from benchhand_core.middleware.registry import RegistryRefused, ToolRegistry, ToolSchemas
 from benchhand_core.middleware.step import (
     CallContext,
+    CallFacts,
     CallState,
     Envelope,
     InputHandle,
@@ -37,10 +39,12 @@ from benchhand_core.middleware.validation import ContractValidation, InputModelM
 
 __all__ = [
     "ArgumentsRefused",
+    "AuditStep",
     "BodyFactory",
     "BoundTool",
     "Cache",
     "CallContext",
+    "CallFacts",
     "CallState",
     "Chain",
     "ChainSlots",
