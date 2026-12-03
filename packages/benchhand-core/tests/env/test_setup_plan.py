@@ -12,7 +12,7 @@ that compares the folder before and after a call sees any step that ran."""
 from __future__ import annotations
 
 import errno
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -764,11 +764,60 @@ def test_no_libraries_step_off_linux(machine: Machine) -> None:
     assert libraries_planner(machine, {"ID": "ubuntu"}, linux=False).plan(machine.root).result.steps == []
 
 
-def test_unreadable_os_release_is_manual_not_debian(tmp_path: Path) -> None:
-    assert read_os_release(tmp_path / "missing") == {}
+def test_readable_os_release_is_parsed_and_unquoted(tmp_path: Path) -> None:
     path = tmp_path / "os-release"
-    path.write_text('# note\nID="linuxmint"\nID_LIKE="ubuntu debian"\n', encoding="utf-8")
-    assert read_os_release(path) == {"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}
+    path.write_text("# note\nID=\"linuxmint\"\nID_LIKE='ubuntu debian'\nNAME=Mint\n", encoding="utf-8")
+    assert read_os_release(path) == {"ID": "linuxmint", "ID_LIKE": "ubuntu debian", "NAME": "Mint"}
+
+
+def plan_kind(machine: Machine, reader: Callable[[], Mapping[str, str]]) -> str:
+    planner = SetupPlanner([SystemLibrariesSource(reader, linux=True)], machine.home)
+    (libraries,) = planner.plan(machine.root).result.steps
+    return libraries.kind.value
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        b"\xff\xfe not utf-8",
+        'ID="ubuntu\n',
+        "ID='debian\"\n",
+        'ID=ubuntu"\n',
+        'ID=linuxmint\nID_LIKE="ubuntu debian\n',
+        "ID=linuxmint\nID_LIKE=ubuntu debian\n",
+        "ID=ub$untu\n",
+    ],
+    ids=[
+        "missing",
+        "unreadable",
+        "unterminated ID",
+        "mismatched ID",
+        "trailing quote ID",
+        "unterminated ID_LIKE",
+        "unquoted ID_LIKE with space",
+        "disallowed character",
+    ],
+)
+def test_os_release_that_cannot_establish_debian_plans_manual(
+    machine: Machine, tmp_path: Path, content: str | bytes | None
+) -> None:
+    """A missing, unreadable or malformed file is never Debian: the step is manual, nothing is repaired."""
+    path = tmp_path / "os-release"
+    if isinstance(content, str):
+        path.write_text(content, encoding="utf-8")
+    elif content is not None:
+        path.write_bytes(content)
+
+    assert plan_kind(machine, lambda: read_os_release(path)) == "manual"
+
+
+def test_well_formed_os_release_plans_automatic(machine: Machine, tmp_path: Path) -> None:
+    """The counterpart: the same reader plans the install for a well-formed Debian-family file."""
+    path = tmp_path / "os-release"
+    path.write_text('ID="ubuntu"\nBAD LINE "\n', encoding="utf-8")
+
+    assert plan_kind(machine, lambda: read_os_release(path)) == "automatic"
 
 
 def test_debian_install_is_not_built_in_phase_3(machine: Machine) -> None:

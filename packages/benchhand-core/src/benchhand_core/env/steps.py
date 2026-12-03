@@ -18,6 +18,7 @@ exception, never a path or a value read from the host."""
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -48,13 +49,39 @@ class NotBuilt(RuntimeError):  # noqa: N818 - named for what it says, not as an 
     """The owner of this step isn't built yet, so the step refuses (fail closed)."""
 
 
+# Hand-rolled, not ``shlex``: shlex repairs an unterminated or mismatched quote or splits it into words, and
+# os-release(5) wants a value unquoted, or in one matching pair of quotes. Anything else is malformed.
+_VALUE = re.compile(
+    r"""(?:"(?P<double>(?:[^"\\$`]|\\["\\$`])*)"|'(?P<single>[^']*)'|(?P<bare>[\w.+~/:@%,-]*))""",
+    re.ASCII,
+)
+_ANCESTRY_KEYS = ("ID", "ID_LIKE")
+"""The keys that establish Debian ancestry: a malformed one leaves the whole file unable to."""
+
+
+def _os_release_value(raw: str) -> str | None:
+    """``raw`` unquoted per os-release(5), or ``None`` when it is malformed."""
+    match = _VALUE.fullmatch(raw)
+    if match is None:
+        return None
+    if match["double"] is not None:
+        return re.sub(r"\\(.)", r"\1", match["double"])
+    return match["single"] if match["single"] is not None else match["bare"]
+
+
 def parse_os_release(text: str) -> dict[str, str]:
-    """The ``KEY=value`` lines of an ``os-release`` file, each value with its quotes removed."""
+    """The ``KEY=value`` lines of an ``os-release`` file, each value unquoted. A malformed line is ignored, but a
+    malformed ``ID`` or ``ID_LIKE`` leaves nothing, so the file can't establish Debian ancestry."""
     fields: dict[str, str] = {}
     for line in text.splitlines():
-        key, separator, value = line.strip().partition("=")
-        if separator and key and not key.startswith("#"):
-            fields[key] = value.strip().strip("\"'")
+        key, separator, raw = line.strip().partition("=")
+        if not separator or not key or key.startswith("#"):
+            continue
+        value = _os_release_value(raw)
+        if value is not None:
+            fields[key] = value
+        elif key in _ANCESTRY_KEYS:
+            return {}
     return fields
 
 
