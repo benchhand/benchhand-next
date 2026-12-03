@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""flow/view 0.1.0: PhaseView, the read-only data of one phase's view (spec 001, FR-066 and FR-067;
+"""flow/view 0.2.0: PhaseView, the read-only data of one phase's view (spec 001, FR-066 and FR-067;
 docs/contract/flow-hybrid-delta.md, "contracts/flow/view.tsp").
 
 Every field is a $ref to its owning contract (ADR-0017), and the root is one variant per FlowPhaseView value.
@@ -28,6 +28,7 @@ from benchhand_contracts.models.flow.view_schema import (
     RisksAndOptionsView,
     TrialsView,
 )
+from benchhand_core.flow.limits import FlowLimits
 
 VIEW_ID = "https://benchhand.github.io/benchhand/contracts/flow/view.schema.json"
 FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -50,7 +51,8 @@ COMMON_REFS = {
     "accepted_not_verified": "activation.schema.json#/$defs/ResultFacts",
     "findings_by_route": "#/$defs/FindingsOfActivity",
 }
-# Each view's own data. iterations_and_coverage and packets wait on bhn-1w2n.
+# Each view's own data. The iterations and coverage and the packets' entry criteria are flow/activation facts, and
+# the packets are record/manufacturing-check-result (FR-067, amended 2026-12-03).
 OWN_REFS: dict[str, dict[str, str]] = {
     "obligations": {
         "requirements": "../record/requirements.schema.json",
@@ -60,8 +62,17 @@ OWN_REFS: dict[str, dict[str, str]] = {
         "requirements": "../record/requirements.schema.json",
         "selection": "../record/manufacturing-selection.schema.json",
     },
-    "iterations_and_coverage": {},
-    "packets": {},
+    "iterations_and_coverage": {
+        "iterations": "activation.schema.json#/$defs/ExpectedCheckFacts",
+        "coverage": "activation.schema.json#/$defs/ResultFacts",
+    },
+    "packets": {
+        "packets": "../record/manufacturing-check-result.schema.json",
+        "release_checks": "activation.schema.json#/$defs/ExpectedCheckFacts",
+        "release_results": "activation.schema.json#/$defs/ResultFacts",
+        "failed": "activation.schema.json#/$defs/CheckId",
+        "outputs": "activation.schema.json#/$defs/OutputFacts",
+    },
     "trials": {"trials": "../record/trial.schema.json#/$defs/trial"},
 }
 
@@ -73,6 +84,19 @@ ACCEPTED_ROW = {
     "due": True,
     "in_scope": True,
     "accepted_not_verified": True,
+}
+RELEASE_CHECK = {
+    "check": "sweep.full",
+    "iteration": "release",
+    "present": True,
+    "bound": True,
+    "sealed": True,
+    "complete": True,
+}
+SEALED_OUTPUT = {
+    "path": "drawings/assembly/sheet-1.pdf",
+    "sha256": "9b74c9897bac770ffc029102a200c5de4c5e7d1f3a2b6c8d9e0f1a2b3c4d5e6f",
+    "sealed": True,
 }
 OPEN_FINDING = {
     "id": "overhang_1",
@@ -155,6 +179,16 @@ def _own_data(view: str) -> dict[str, Any]:
         }
     if view == "trials":
         return {"trials": _examples("record/trial")[0]["trials"]}
+    if view == "iterations_and_coverage":
+        return {"iterations": [{**RELEASE_CHECK, "iteration": "full"}, RELEASE_CHECK], "coverage": [ACCEPTED_ROW]}
+    if view == "packets":
+        return {
+            "packets": _examples("record/manufacturing-check-result"),
+            "release_checks": [RELEASE_CHECK],
+            "release_results": [ACCEPTED_ROW],
+            "failed": [],
+            "outputs": [SEALED_OUTPUT],
+        }
     return {}
 
 
@@ -204,7 +238,9 @@ def test_the_helper_definitions_refer_to_their_owners() -> None:
     # Each target is a definition its owner publishes.
     decision_defs = _published("record/decision")["$defs"]
     assert {"gate_decision", "design_decision"} <= decision_defs.keys()
-    assert {"ResultFacts", "FindingFacts"} <= _published("flow/activation")["$defs"].keys()
+    assert {"ResultFacts", "FindingFacts", "ExpectedCheckFacts", "OutputFacts", "CheckId"} <= _published(
+        "flow/activation"
+    )["$defs"].keys()
     assert {"FlowPhase", "FlowPhaseView", "FlowActivity"} <= _published("flow/flow")["$defs"].keys()
 
 
@@ -238,6 +274,22 @@ def test_a_view_of_each_phase_of_the_hybrid_flow_validates_and_reads_as_its_vari
         ("obligations", {"verification": [{"requirement": "REQ-001"}]}),
         ("risks_and_options", {"selection": {"status": "assessed"}}),
         ("trials", {"trials": [{"id": "TR-001", "result": "pass"}]}),
+        ("iterations_and_coverage", {"iterations": [{**RELEASE_CHECK, "iteration": "freeze"}]}),
+        ("iterations_and_coverage", {"coverage": [{**ACCEPTED_ROW, "outcome": "not_assessed"}]}),
+        ("packets", {"packets": [{**_examples("record/manufacturing-check-result")[0], "complete": "yes"}]}),
+        ("packets", {"release_results": [{**ACCEPTED_ROW, "due": None}]}),
+        ("packets", {"failed": ["sweep full"]}),
+        ("packets", {"outputs": [{**SEALED_OUTPUT, "sha256": "9b74"}]}),
+        # The entry criteria are the checks at the release iteration only (FR-072).
+        ("packets", {"release_checks": [{**RELEASE_CHECK, "iteration": "design_freeze"}]}),
+        # Each failed check once, as flow/activation's VersionFacts.failed holds it.
+        ("packets", {"failed": ["sweep.full", "sweep.full"]}),
+        # The issue view's entry criteria are required, each empty when it holds nothing.
+        ("packets", {"release_checks": None}),
+        ("packets", {"outputs": None}),
+        ("iterations_and_coverage", {"coverage": None}),
+        ("iterations_and_coverage", {"packets": []}),
+        ("trials", {"release_checks": []}),
         ("packets", {"findings_by_route": [{"activity": "detail", "findings": [OPEN_FINDING]}]}),
         ("packets", {"findings_by_route": [{"findings": [{**OPEN_FINDING, "status": "waived"}]}]}),
         # A group of no findings isn't a group.
@@ -273,6 +325,16 @@ def test_the_findings_group_by_the_profiles_route_and_an_unrouted_code_has_no_ac
     ]
 
 
+def test_the_packets_are_bounded_by_the_ceiling_of_their_limit() -> None:
+    # flow.max_view_packets is tuned up to its ceiling (ADR-0024), so the wire takes as many and no more. The builder
+    # refuses a view over the tuned value; the schema refuses one over the ceiling.
+    ceiling = FlowLimits.ceiling("max_view_packets")
+    assert (FlowLimits().max_view_packets, ceiling) == (200, 3_200)
+    packet = _examples("record/manufacturing-check-result")[0]
+    assert violations(VIEW_ID, _view("packets", {"packets": [packet] * ceiling})) == []
+    assert violations(VIEW_ID, _view("packets", {"packets": [packet] * (ceiling + 1)})) != []
+
+
 @needs_node
 def test_the_ajv_validator_accepts_each_variant_and_refuses_another_views_data() -> None:
     accepted = [_view(view) for view in VARIANTS]
@@ -281,6 +343,7 @@ def test_the_ajv_validator_accepts_each_variant_and_refuses_another_views_data()
         _view("trials", {"findings_by_route": [{"findings": []}]}),
         _view("packets", {"phase": _phase("iterations_and_coverage")}),
         _view("iterations_and_coverage", {"phase": _phase("packets")}),
+        _view("packets", {"release_checks": [{**RELEASE_CHECK, "iteration": "full"}]}),
     ]
     script = (
         'import { readFileSync } from "node:fs";\n'

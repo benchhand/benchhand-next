@@ -37,11 +37,17 @@ Relationships in diagram 1:
 | IterationsAndCoverageView | composition via `decisions_on_version` | OwnerDecision | 0..* |
 | IterationsAndCoverageView | association via `accepted_not_verified` | ResultFacts (flow/activation) | 0..* |
 | IterationsAndCoverageView | composition via `findings_by_route` | FindingsOfActivity | 0..* |
+| IterationsAndCoverageView | association via `iterations` | ExpectedCheckFacts (flow/activation) | 0..* |
+| IterationsAndCoverageView | association via `coverage` | ResultFacts (flow/activation) | 0..* |
 | view | inheritance (the source is the parent) | IterationsAndCoverageView | — |
 | PacketsView | association via `phase` | FlowPhase (flow/flow) | 1 |
 | PacketsView | composition via `decisions_on_version` | OwnerDecision | 0..* |
 | PacketsView | association via `accepted_not_verified` | ResultFacts (flow/activation) | 0..* |
 | PacketsView | composition via `findings_by_route` | FindingsOfActivity | 0..* |
+| PacketsView | association via `packets` | manufacturing-check-result (record/manufacturing-check-result) | 0..3200 |
+| PacketsView | association via `release_checks` | ExpectedCheckFacts (flow/activation) | 0..* |
+| PacketsView | association via `release_results` | ResultFacts (flow/activation) | 0..* |
+| PacketsView | association via `outputs` | OutputFacts (flow/activation) | 0..* |
 | view | inheritance (the source is the parent) | PacketsView | — |
 | TrialsView | association via `phase` | FlowPhase (flow/flow) | 1 |
 | TrialsView | composition via `decisions_on_version` | OwnerDecision | 0..* |
@@ -50,7 +56,7 @@ Relationships in diagram 1:
 | TrialsView | association via `trials` | trial (record/trial) | 0..* |
 | view | inheritance (the source is the parent) | TrialsView | — |
 
-Types of other contracts, drawn as stubs: [`flow/activation`](activation.md), [`flow/flow`](flow.md), [`record/decision`](../record/decision.md), [`record/manufacturing-selection`](../record/manufacturing-selection.md), [`record/requirements`](../record/requirements.md), [`record/trial`](../record/trial.md), [`record/verification-row`](../record/verification-row.md).
+Types of other contracts, drawn as stubs: [`flow/activation`](activation.md), [`flow/flow`](flow.md), [`record/decision`](../record/decision.md), [`record/manufacturing-check-result`](../record/manufacturing-check-result.md), [`record/manufacturing-selection`](../record/manufacturing-selection.md), [`record/requirements`](../record/requirements.md), [`record/trial`](../record/trial.md), [`record/verification-row`](../record/verification-row.md).
 
 ## Types
 
@@ -116,10 +122,12 @@ Develop and verify: the iterations and the coverage (FR-067)
 | `decisions_on_version` | `OwnerDecision[]` | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | `ResultFacts[]` | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
 | `findings_by_route` | `FindingsOfActivity[]` | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
+| `iterations` | `ExpectedCheckFacts[]` | yes | The iterations: the version's expected checks, each at its iteration, as flow/activation's VersionFacts.expected_checks holds them (FR-067, FR-072) |
+| `coverage` | `ResultFacts[]` | yes | The coverage: the results of the expected checks, one per check, bundle and obligation, as flow/activation's VersionFacts.results holds them, applicable or not (FR-067, FR-072) |
 
 ### `PacketsView`
 
-Issue a revision: the packets and their entry criteria (FR-067)
+Issue a revision: the packets and their entry criteria (FR-067). The entry criteria are the facts FR-072 reads for an issue: the expected checks at the release iteration, their results, the failed checks and the applicable outputs. The if, which every view meets, narrows release_checks to the release iteration without a sibling beside the items' $ref
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -128,6 +136,11 @@ Issue a revision: the packets and their entry criteria (FR-067)
 | `decisions_on_version` | `OwnerDecision[]` | yes | The owner's decisions on the version the view assesses ("your decisions on this version") |
 | `accepted_not_verified` | `ResultFacts[]` | yes | The result rows the assessment lets through on an accepted unknown: each row's accepted_not_verified is true and its outcome unknown (FR-071) |
 | `findings_by_route` | `FindingsOfActivity[]` | yes | The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself |
+| `packets` | `manufacturing-check-result[0..3200]` | yes | The packets: the result.json of each of the version's result bundles. At most the ceiling of flow.max_view_packets; a version with more than its tuned value refuses the view, which never drops a packet |
+| `release_checks` | `ExpectedCheckFacts[]` | yes | The version's expected checks at the release iteration, which keeps the freeze's checks (FR-072) |
+| `release_results` | `ResultFacts[]` | yes | The results of the release iteration's checks, as flow/activation's VersionFacts.results holds them, applicable or not (FR-072) |
+| `failed` | `check_id[]` | yes | The expected checks with a failed applicable result on the version, as flow/activation's VersionFacts.failed holds them. Any one keeps the version from issue for good (FR-072) |
+| `outputs` | `OutputFacts[]` | yes | The version's applicable outputs, each with its seal, as flow/activation's VersionFacts.outputs holds them (FR-072) |
 
 ### `TrialsView`
 

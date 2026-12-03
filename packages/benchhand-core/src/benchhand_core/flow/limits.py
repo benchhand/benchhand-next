@@ -36,7 +36,7 @@ EVAL_LIMIT_EXCEEDED = "flow.eval.limit_exceeded"
 
 @dataclass(frozen=True)
 class FlowLimits:
-    """FR-063's bounds, and FR-070's escalation bound. Each value is an estimate that a project and the CLI tune, up
+    """FR-063's bounds, FR-070's escalation bound and FR-067's packet bound. Each value is an estimate that a project and the CLI tune, up
     to its ceiling (ADR-0024); a project may only lower them (research R19). A field is the limit
     `flow.<field>`."""
 
@@ -59,6 +59,10 @@ class FlowLimits:
     excerpt_max_chars: int = 200
     """The most characters of a finding's excerpt: a longer source line is cut to this many around the column
     (`bounded_excerpt`)."""
+    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_view_packets` (FR-067, a bound of FR-063).
+    max_view_packets: int = 200
+    """The most packets the issue view holds. A version with more refuses the view and names the bound, and never
+    drops a packet. flow/view's PacketsView.packets takes at most the ceiling, the most a user may tune it to."""
 
     def __post_init__(self) -> None:
         for name in (item.name for item in fields(self)):
