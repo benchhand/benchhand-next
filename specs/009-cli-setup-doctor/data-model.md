@@ -283,7 +283,7 @@ tool call fits. The stub reads and writes nothing. Each owner replaces its stub:
 | `LimitValue` | a limit's value for one command and its source | from `resolve_limits()`, with a finding per refused or ignored value; FR-072 to FR-074 |
 | Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
 | `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |
-| Exit mapping | an envelope to 0, 1 or 2 | one function, documented in `docs/cli.md`; 2 for an `error` whose first finding is under `infra.`; research R4 |
+| Exit mapping | an envelope to 0, 1 or 2 | one function, to be documented in `docs/cli.md` (bhn-dgsa); `ok` with verdict `not_assessed` is 1, never a pass; 2 for an `error` whose first finding is under `infra.`; research R4 |
 | Output rows | the stream, envelope and exit for each kind of outcome | the table of FR-064 |
 | `CheckSource` | one owner's doctor checks | returns `DoctorCheck` results and never raises. An error inside it becomes `unknown` with the reason. It declares passive inspection or one named probe with its limits (FR-030, FR-066) |
 | `StepSource` | one owner's setup steps | plans and runs its steps; reports each file it writes; adds its destinations and download identities to the plan digest; FR-067 |

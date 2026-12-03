@@ -259,8 +259,7 @@ class Edge:
         a project, print the refusal with its fix and exit 1 (FR-011). A value that isn't the one ``main()`` read
         is a usage error, so a command never runs on a project the edge didn't resolve."""
         if given != self.project_given:
-            typer.echo(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR", err=True)
-            raise typer.Exit(2)
+            raise typer.BadParameter(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR")
         if self.project_root is None:
             where = "the folder given" if given is not None else "the working directory"
             typer.echo(
