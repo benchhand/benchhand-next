@@ -144,7 +144,8 @@ def _under_named(root: NamedRoot, path: str, context: CallContext) -> str:
     folder = folders[root]
     if folder is None:
         raise _refusal("", _OUTSIDE, action=_OUTSIDE_ACTION)
-    return os.path.join(folder, path)
+    # Absolute, as ``_locate`` resolves a named root, so a relative folder is never taken from the project.
+    return os.path.join(os.path.realpath(folder), path)
 
 
 def _adopt(fd: int) -> BufferedReader:
