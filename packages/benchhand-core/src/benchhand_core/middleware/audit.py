@@ -123,6 +123,8 @@ class AuditStep:
 
     def _prune_once(self, context: CallContext, folder: int) -> None:
         """Remove the audit files older than the retention setting, once per folder since the chain started."""
+        # STUB(bhn-mol-fvtx.4): the edge resolves BENCHHAND_STATE_DIR into CallContext.state_dir; until then a
+        # no-project call writes under the platform user state folder.
         anchor = context.project_root or user_folders(context.state_dir).state
         if anchor in self._pruned:
             return

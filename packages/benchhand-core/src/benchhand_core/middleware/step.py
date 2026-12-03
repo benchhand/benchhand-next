@@ -68,7 +68,8 @@ class CallContext:
     provider_root: Path | None = None
     state_dir: Path | None = None
     """The user state directory the edge read from ``BENCHHAND_STATE_DIR``, or None for the platform's user state
-    folder (spec 011, FR-045; spec 003, FR-042). The core reads no environment variable of its own."""
+    folder (spec 011, FR-045; spec 003, FR-042). The core reads no environment variable of its own.
+    STUB(bhn-mol-fvtx.4): the edge resolves BENCHHAND_STATE_DIR into this field; until then it stays None."""
 
 
 @dataclass(frozen=True)
