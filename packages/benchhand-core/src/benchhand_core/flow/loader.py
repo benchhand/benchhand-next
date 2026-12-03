@@ -584,17 +584,21 @@ def _asks_user(document: _Document) -> list[LoadIssue]:
     return issues
 
 
+_NO_STAGE = "stage"
+_NO_ROLE = "role"
+
+
 def _route_activity(document: _Document, activity: str) -> str | None:
-    """Why a well-formed route activity names nothing the flow declares, or None when its stage and role exist or
-    a repeated key makes them ambiguous."""
+    """Why a well-formed route activity names nothing the flow declares (`_NO_STAGE` or `_NO_ROLE`), or None when
+    its stage and role exist or a repeated key makes them ambiguous."""
     stage, role = activity.split("/", 1)
     if not document.clear(json_pointer("stages", stage, "guides", role)):
         return None
     guides = _field(_field(_field(document.data, "stages"), stage), "guides")
     if not isinstance(guides, dict):
-        return "this route's activity names a stage the flow doesn't have"
+        return _NO_STAGE
     if role not in guides:
-        return "this route's activity names a role its stage's guides don't declare"
+        return _NO_ROLE
     return None
 
 
@@ -607,9 +611,14 @@ def _finding_routes(document: _Document) -> list[LoadIssue]:
             continue  # the contract's issue
         reason = _route_activity(document, activity)
         if reason is not None:
+            message = (
+                "this route's activity names a stage the flow doesn't have"
+                if reason == _NO_STAGE
+                else "this route's activity names a role its stage's guides don't declare"
+            )
             issues.append(
                 document.issue(
-                    ROUTE_ACTIVITY_UNDECLARED, json_pointer("finding_routes", index, "activity"), reason
+                    ROUTE_ACTIVITY_UNDECLARED, json_pointer("finding_routes", index, "activity"), message
                 )
             )
     return issues
@@ -741,7 +750,7 @@ def _rule_file(document: _Document, kind: RuleListKind) -> str | None:
 
 def _reserved_root(document: _Document, kind: RuleListKind) -> LoadIssue:
     """The issue for a rule list of the flow in a top-level `provider` folder: a finding about it would read as a
-    policy provider's file (`_provider_file`), so the list is refused and not admitted."""
+    policy provider's file (`provider_file`), so the list is refused and not admitted."""
     message = (
         f"the {kind.value} rule list's file is in a top-level folder named {PROVIDER_ROOT}, the name findings keep "
         "for a policy provider's files, so it can't be told apart from one: move the file"
@@ -817,7 +826,7 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
     return [*issues, *_contract_issues(document, RULES_SCHEMA), *_none_outputs(document)]
 
 
-def _provider_file(provider: str, relative: str) -> str:
+def provider_file(provider: str, relative: str) -> str:
     """A provider's file as findings name it: the named root `provider`, the provider's name and the file's path
     relative to the provider's root (FR-064).
 
@@ -877,7 +886,7 @@ def _contributed_list(
 ) -> list[LoadIssue]:
     """One contributed rule list: bound to the file and bytes its bundle verified, within the bounds before any
     parse, a valid list, and ending in its kind's no-match value. A file over a bound is refused, never absent."""
-    name = _provider_file(contribution.provider, file)
+    name = provider_file(contribution.provider, file)
     verified = contribution.rule_lists.get(kind)
     if verified is None or not _bound(verified, kind, file):
         message = (
@@ -917,7 +926,7 @@ def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLim
             message = f"this provider gives a {kind.value} bundle that its contribution doesn't name"
             issues.append(
                 _issue(
-                    BUNDLE_UNVERIFIED, _provider_file(contribution.provider, contribution.path), None, message
+                    BUNDLE_UNVERIFIED, provider_file(contribution.provider, contribution.path), None, message
                 )
             )
     return issues
@@ -1037,7 +1046,7 @@ def _read_contribution(
     """The contribution file's bytes, bounded before any parse (FR-063), parsed and validated against the
     contribution contract, then built as the generated model. A refused file gives its issues and no contribution:
     it is never treated as absent."""
-    name = _provider_file(item.provider, item.path)
+    name = provider_file(item.provider, item.path)
     raw = bytes(item.source)
     over = file_bound(name, raw, limits)
     if over is not None:

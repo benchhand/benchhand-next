@@ -547,8 +547,8 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
         project=read.project,
     )
     missing = tuple(
-        error(SECTION_NOT_AVAILABLE, PRODUCT, message)
-        for name, message in _MESSAGES.items()
+        error(SECTION_NOT_AVAILABLE, PRODUCT, _MESSAGES[name])
+        for name in _MESSAGES
         if getattr(shown, name) is NOT_AVAILABLE
     )
     invalid = () if isinstance(commitments, Unavailable) else _result_refusals(product, commitments)

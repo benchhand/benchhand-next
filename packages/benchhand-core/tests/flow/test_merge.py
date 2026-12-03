@@ -641,6 +641,90 @@ def test_a_gate_steps_finding_is_a_copy_of_the_input_finding() -> None:
     assert [finding.message for finding in check.unknown] == ["the original message"] * 4
 
 
+def test_a_providers_fallback_finding_names_its_contribution_file_and_no_provider() -> None:
+    """Two providers' requirements give no true or false and carry no finding: the findings differ by `path`, the
+    loader's form (FR-064), and neither message holds a provider name."""
+
+    def evaluate(requirement: GateRequirement) -> Evaluation:
+        return Evaluation(True if requirement.provider is None else "yes", None)
+
+    check = check_gate_step(_loaded(WELDING, ALPHA), "release", "human", evaluate)
+    assert [finding.path for finding in check.unknown] == [
+        "provider/alpha/contribution.yaml",
+        "provider/alpha/contribution.yaml",
+        "provider/welding/contribution.yaml",
+    ]
+    assert {finding.message for finding in check.unknown} == {
+        "a gate requirement of a provider gave no true or false, so it is UNKNOWN"
+    }
+    assert all(finding.code == NO_VALUE and finding.subject == "release" for finding in check.unknown)
+
+
+def test_the_flows_own_fallback_requirement_finding_names_no_provider_file() -> None:
+    check = check_gate_step(_loaded(WELDING), "release", "human", lambda _: Evaluation("yes", None))
+    own = [
+        finding for finding in check.unknown if finding.message.startswith("a gate requirement of flow.yaml")
+    ]
+    assert len(own) == len(FLOW_RELEASE)
+    assert {finding.path for finding in own} == {None}
+
+
+# A provider's fallback finding for a list that gave an out-of-domain or no value: the loader's path of the
+# provider's list file (FR-064), and a message that holds no provider name.
+FILES = {"alpha": "rules/fidelity.yaml", "welding": "rules/fidelity.yaml"}
+
+
+@pytest.mark.parametrize(
+    "result", [Evaluation("F9", None), Evaluation(None, None), Evaluation(("F1",), None)]
+)
+def test_two_providers_fallback_findings_differ_by_path_and_name_no_provider(result: Evaluation) -> None:
+    found = {}
+    for provider in FILES:
+        merged = merge_rule_lists(
+            RuleListKind.fidelity, {provider: _given(result)}, _given(Evaluation("F0", None)), files=FILES
+        )
+        assert merged.unknown is not None
+        assert merged.origin == provider
+        found[provider] = merged.unknown
+    assert found["alpha"].path == "provider/alpha/rules/fidelity.yaml"
+    assert found["welding"].path == "provider/welding/rules/fidelity.yaml"
+    assert found["alpha"].message == found["welding"].message
+    assert all(provider not in found[provider].message for provider in found)
+
+
+def test_a_provider_with_no_listed_file_is_named_by_its_root_and_the_flows_own_list_has_no_path() -> None:
+    result = Evaluation("F9", None)
+    unlisted = merge_rule_lists(RuleListKind.fidelity, {"alpha": _given(result)}, _given(result))
+    assert unlisted.unknown is not None
+    assert unlisted.unknown.path == "provider/alpha"
+    own = merge_rule_lists(RuleListKind.fidelity, {}, _given(result), files=FILES)
+    assert own.unknown is not None
+    assert own.unknown.path is None
+
+
+@pytest.mark.parametrize("file", ["/etc/passwd", "../x.yaml", "~/x.yaml", "C:\\x.yaml"])
+def test_a_provider_file_that_is_no_project_path_is_never_named(file: str) -> None:
+    merged = merge_rule_lists(
+        RuleListKind.fidelity,
+        {"alpha": _given(Evaluation("F9", None))},
+        _given(Evaluation("F0", None)),
+        files={"alpha": file},
+    )
+    assert merged.unknown is not None
+    assert merged.unknown.path == "provider/alpha"
+
+
+def test_rigor_gives_a_providers_fallback_finding_its_path_too() -> None:
+    merged = merge_rule_lists(
+        RuleListKind.rigor,
+        {"alpha": _given(Evaluation(None, None)), "welding": _given(Evaluation(None, None))},
+        _given(Evaluation((), None)),
+        files=FILES,
+    )
+    assert merged.unknown is not None
+    assert merged.unknown.path == "provider/alpha/rules/fidelity.yaml"
+
+
 # FR-004: a requirement is evaluated from the checked program the loader gave it, never from its text.
 
 _HOLDING = {
