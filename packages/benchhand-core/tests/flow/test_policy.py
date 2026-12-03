@@ -1,0 +1,527 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The policy service (spec 001, FR-025 to FR-031, FR-033, FR-063, FR-074; research R3, R11).
+
+Each case reads a real project, the reference lamp-arm record migrated to the current record version, with the
+prototype's legacy flow or the hybrid profile, through the write boundary and the record store's decision writer.
+"""
+
+from __future__ import annotations
+
+import datetime
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+import yaml
+from benchhand_contracts import Finding, schema_at
+from benchhand_contracts.models.record.policy_schema import Mode, Rigor
+from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow.cel import ScopeSlot
+from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.flow.definition import Flow
+from benchhand_core.flow.findings import (
+    KEY_GATE_AUTO,
+    LIMIT_EXCEEDED,
+    OUTSIDE_ROOT,
+    OVERRIDE_UNDECLARED_GATE,
+    POLICY_UNDECLARED_GATE,
+    RELAXATION_UNCITED,
+)
+from benchhand_core.flow.limits import FlowLimits
+from benchhand_core.flow.loader import load_flow
+from benchhand_core.flow.policy import (
+    KEY_GATES,
+    POLICY,
+    DefaultChange,
+    EffectivePolicy,
+    GateModeChange,
+    PolicyChange,
+    PolicyLoad,
+    PolicyService,
+    RigorChange,
+    Source,
+    check_rigor,
+)
+from benchhand_core.record.formats import split_front_matter
+from benchhand_core.record.migrate import MigrationStatus, migrate
+
+from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
+
+TODAY = datetime.date(2026, 12, 4)
+COMMITMENT_GATES = ("brief", "layout_freeze", "design_freeze", "release")
+LEGACY_GATES = (
+    "intent",
+    "variant",
+    "design_freeze",
+    "release",
+    "layout_freeze",
+    "parts",
+    "detail",
+    "analysis",
+)
+AGENT_OWNED = ("intent", "variant", "parts", "detail", "analysis")
+
+
+def _flow(folder: Path) -> Flow:
+    load = load_flow(flow_source(folder), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(folder))
+    assert load.flow is not None, load.issues
+    return load.flow.flow
+
+
+@pytest.fixture
+def legacy(flow_folder: Path) -> Flow:
+    return _flow(flow_folder)
+
+
+@pytest.fixture
+def hybrid(hybrid_folder: Path) -> Flow:
+    return _flow(hybrid_folder)
+
+
+def _service(root: Path, flow: Flow, **options: object) -> PolicyService:
+    return PolicyService(WriteBoundary(root, RecordStoreDecisionWriter()), flow, **options)  # type: ignore[arg-type]
+
+
+def _write_policy(root: Path, policy: object) -> None:
+    text = policy if isinstance(policy, str) else yaml.safe_dump(policy, sort_keys=False)
+    (root / POLICY).write_text(text, encoding="utf-8")
+
+
+def _loaded(root: Path, flow: Flow, **options: object) -> EffectivePolicy:
+    load = _service(root, flow, **options).load()
+    assert load.policy is not None, load.findings
+    assert load.findings == ()
+    return load.policy
+
+
+def _refused(load: PolicyLoad) -> list[Finding]:
+    assert load.policy is None
+    assert load.findings
+    return list(load.findings)
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    """Every file of the project but the flow's lock, which taking the flock creates empty and which names no
+    owner."""
+    lock = root / ".benchhand" / "flow" / ".lock"
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and path != lock
+    }
+
+
+def _decision_files(root: Path) -> list[str]:
+    return sorted(path.name for path in (root / "hw" / "decisions").glob("DR-*-policy-change.md"))
+
+
+# --- no policy file (FR-025, FR-033) -------------------------------------------------------------------------
+
+
+def test_without_a_policy_file_every_gate_asks_and_the_rigor_is_standard(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    assert not (lamp_arm / POLICY).exists()
+
+    policy = _loaded(lamp_arm, legacy)
+
+    assert tuple(policy.gates) == LEGACY_GATES
+    for gate in LEGACY_GATES:
+        mode = policy.mode(gate)
+        assert (mode.mode, mode.source, mode.decision, mode.asks_user) == (
+            Mode.ask,
+            Source.no_policy,
+            None,
+            True,
+        )
+    assert (policy.default, policy.decision, policy.rigor) == (Mode.ask, None, Rigor.standard)
+
+
+def test_without_a_policy_file_an_agent_owned_step_delegates_and_a_commitment_asks(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    """FR-025 as amended: under the hybrid profile a human step asks as its asks_user says (FR-074)."""
+    policy = _loaded(lamp_arm, hybrid)
+
+    assert {gate: mode.source for gate, mode in policy.gates.items()} == dict.fromkeys(
+        policy.gates, Source.no_policy
+    )
+    assert {gate for gate, mode in policy.gates.items() if not mode.asks_user} == set(AGENT_OWNED)
+    assert {gate for gate, mode in policy.gates.items() if mode.asks_user} == set(COMMITMENT_GATES)
+    assert all(mode.mode is Mode.ask for mode in policy.gates.values())
+
+
+def test_a_migrated_project_without_a_policy_asks_at_every_gate(tmp_path: Path, legacy: Flow) -> None:
+    """FR-033's regression case: record migrate writes no policy, even for the prototype's key-gates profile."""
+    root = tmp_path / "migrated"
+    shutil.copytree(LAMP_ARM_HW, root / "hw")
+    product = root / "hw" / "product.yaml"
+    product.write_text(product.read_text().replace('human_approval: "all"', 'human_approval: "key"', 1))
+    assert migrate(root, apply=True).status == MigrationStatus.applied
+
+    policy = _loaded(root, legacy)
+
+    assert all((mode.mode, mode.source) == (Mode.ask, Source.no_policy) for mode in policy.gates.values())
+    assert policy.rigor is Rigor.standard
+
+
+# --- refusals at load (FR-026, FR-027, the spec's edge case) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("policy", "pointer"),
+    [
+        ({"policy_version": 1, "gates": {"parts": {"mode": "chat"}}}, "/gates/*"),
+        ({"policy_version": 1, "gates": {"parts": {"mode": "auto"}}}, "/gates/*"),
+        ({"policy_version": 1, "default": "chat"}, ""),
+        ({"policy_version": 1, "default": "auto"}, ""),
+    ],
+)
+def test_a_relaxation_without_its_decision_is_refused_at_load(
+    lamp_arm: Path, legacy: Flow, policy: dict[str, object], pointer: str
+) -> None:
+    _write_policy(lamp_arm, policy)
+
+    findings = _refused(_service(lamp_arm, legacy).load())
+
+    assert {(finding.path, finding.pointer or "") for finding in findings} == {(POLICY, pointer)}
+
+
+@pytest.mark.parametrize("gate", COMMITMENT_GATES)
+def test_auto_on_a_commitment_gate_is_refused_at_load(lamp_arm: Path, hybrid: Flow, gate: str) -> None:
+    """record/policy 2.0.0 refuses it; the same entry on another gate loads. The finding's pointer names no
+    gate id, which the contract doesn't declare as a key."""
+    entry = {"mode": "auto", "decision": "DR-001"}
+    _write_policy(lamp_arm, {"policy_version": 1, "gates": {"parts": entry}})
+    assert _loaded(lamp_arm, hybrid).mode("parts").mode is Mode.auto
+    _write_policy(lamp_arm, {"policy_version": 1, "gates": {gate: entry}})
+
+    findings = _refused(_service(lamp_arm, hybrid).load())
+
+    assert {(finding.path, finding.pointer) for finding in findings} == {(POLICY, "/gates/*/*")}
+
+
+def test_a_policy_naming_a_gate_the_flow_does_not_declare_is_refused_at_load(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    _write_policy(
+        lamp_arm, {"policy_version": 1, "gates": {"brief": {"mode": "ask"}, "parts": {"mode": "ask"}}}
+    )
+
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+
+    assert (finding.code, finding.path, finding.pointer, finding.subject) == (
+        POLICY_UNDECLARED_GATE,
+        POLICY,
+        "/gates",
+        "brief",
+    )
+    assert "brief" not in finding.message
+
+
+def test_a_policy_file_over_its_byte_bound_gives_one_limit_finding(lamp_arm: Path, legacy: Flow) -> None:
+    """FR-063: the bytes pass file_bound before they are parsed."""
+    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
+
+    [finding] = _refused(_service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64)).load())
+
+    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+    assert "64 bytes" in finding.message
+
+
+def test_a_policy_file_deeper_than_its_depth_bound_gives_one_limit_finding(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    _write_policy(lamp_arm, "policy_version: 1\ngates:\n  parts:\n    mode: [[[ask]]]\n")
+
+    [finding] = _refused(_service(lamp_arm, legacy, limits=FlowLimits(max_depth=3)).load())
+
+    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+
+
+def test_a_policy_file_that_is_a_link_is_refused_through_the_boundary(
+    lamp_arm: Path, legacy: Flow, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("policy_version: 1\n")
+    (lamp_arm / POLICY).symlink_to(outside)
+
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+
+    assert finding.code == OUTSIDE_ROOT
+
+
+# --- the effective modes (FR-025, FR-027, FR-074) -----------------------------------------------------------
+
+
+def test_default_auto_leaves_the_commitment_gates_at_ask_and_relaxes_every_other(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-003"})
+
+    policy = _loaded(lamp_arm, legacy)
+
+    for gate in ("design_freeze", "release", "layout_freeze"):
+        mode = policy.mode(gate)
+        assert (mode.mode, mode.source, mode.decision) == (Mode.ask, Source.key_gate, None)
+    for gate in ("intent", "variant", "parts", "detail", "analysis"):
+        mode = policy.mode(gate)
+        assert (mode.mode, mode.source, mode.decision) == (Mode.auto, Source.default, "DR-003")
+
+
+def test_default_chat_applies_to_a_commitment_gate(lamp_arm: Path, legacy: Flow) -> None:
+    """Only auto is kept off a commitment gate: chat still asks the user, in the conversation."""
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "chat", "decision": "DR-003"})
+
+    mode = _loaded(lamp_arm, legacy).mode("design_freeze")
+
+    assert (mode.mode, mode.source, mode.decision) == (Mode.chat, Source.default, "DR-003")
+
+
+def test_a_gate_entry_sets_its_own_mode_and_cites_its_own_decision(lamp_arm: Path, legacy: Flow) -> None:
+    _write_policy(
+        lamp_arm,
+        {
+            "policy_version": 1,
+            "default": "auto",
+            "decision": "DR-003",
+            "gates": {"layout_freeze": {"mode": "chat", "decision": "DR-004"}, "parts": {"mode": "ask"}},
+            "rigor": "regulated",
+        },
+    )
+
+    policy = _loaded(lamp_arm, legacy)
+
+    assert (policy.mode("layout_freeze").mode, policy.mode("layout_freeze").source) == (
+        Mode.chat,
+        Source.gate,
+    )
+    assert policy.mode("layout_freeze").decision == "DR-004"
+    assert (policy.mode("parts").mode, policy.mode("parts").source, policy.mode("parts").decision) == (
+        Mode.ask,
+        Source.gate,
+        None,
+    )
+    assert policy.rigor is Rigor.regulated
+
+
+def test_a_gate_entry_makes_an_agent_owned_step_ask_and_the_default_does_not(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    """FR-074: a policy may make an agent-owned step ask, with no citation; the default leaves it delegated."""
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "ask", "gates": {"detail": {"mode": "ask"}}})
+
+    policy = _loaded(lamp_arm, hybrid)
+
+    assert (policy.mode("detail").asks_user, policy.mode("detail").source) == (True, Source.gate)
+    assert (policy.mode("parts").asks_user, policy.mode("parts").source) == (False, Source.default)
+    assert policy.mode("brief").asks_user
+
+
+def test_a_gate_requirement_reads_the_gates_mode(lamp_arm: Path, legacy: Flow) -> None:
+    """FR-029: the policy facts a requirement sees are the gate's effective mode and the rigor."""
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-003"})
+    policy = _loaded(lamp_arm, legacy)
+    cel = SyntaxOnlyCel()
+    program = cel.check(
+        ScopeSlot.gate_requirement, 'policy.mode == "auto" && policy.rigor == "standard"'
+    ).program
+
+    def holds(gate: str) -> object:
+        return cel.eval(program, {"policy": policy.facts(gate).model_dump(mode="json")})
+
+    assert holds("parts") is True
+    assert holds("release") is False
+
+
+# --- the test-only override (FR-028, R11) --------------------------------------------------------------------
+
+
+def test_the_override_sets_a_gates_mode_over_the_policy(lamp_arm: Path, hybrid: Flow) -> None:
+    _write_policy(lamp_arm, {"policy_version": 1, "gates": {"parts": {"mode": "ask"}}})
+
+    policy = _loaded(lamp_arm, hybrid, mode_override={"parts": Mode.auto, "release": Mode.chat})
+
+    assert (policy.mode("parts").mode, policy.mode("parts").source) == (Mode.auto, Source.override)
+    assert (policy.mode("release").mode, policy.mode("release").source) == (Mode.chat, Source.override)
+    assert policy.mode("detail").source is Source.default
+
+
+@pytest.mark.parametrize("gate", COMMITMENT_GATES)
+def test_the_override_refuses_auto_on_a_commitment_gate(lamp_arm: Path, hybrid: Flow, gate: str) -> None:
+    [finding] = _refused(_service(lamp_arm, hybrid, mode_override={gate: Mode.auto}).load())
+
+    assert (finding.code, finding.subject) == (KEY_GATE_AUTO, gate)
+
+
+def test_the_override_refuses_a_gate_the_flow_does_not_declare(lamp_arm: Path, legacy: Flow) -> None:
+    [finding] = _refused(_service(lamp_arm, legacy, mode_override={"brief": Mode.ask}).load())
+
+    assert (finding.code, finding.subject) == (OVERRIDE_UNDECLARED_GATE, "brief")
+
+
+def test_the_key_gates_are_the_four_commitment_gates() -> None:
+    assert frozenset(COMMITMENT_GATES) == KEY_GATES
+
+
+def test_no_policy_field_sets_a_mode_for_tests(lamp_arm: Path, legacy: Flow) -> None:
+    """The contract's fields are the five it has always had, and any other field is refused at load."""
+    contract = schema_at("https://benchhand.github.io/benchhand/contracts/record/policy.schema.json")
+    assert set(contract["properties"]) == {"policy_version", "default", "decision", "gates", "rigor"}
+    _write_policy(lamp_arm, {"policy_version": 1, "mode_override": {"release": "auto"}})
+
+    _refused(_service(lamp_arm, legacy).load())
+
+
+# --- changes (FR-030) ----------------------------------------------------------------------------------------
+
+
+def test_each_change_writes_one_decision_record_that_holds_it(lamp_arm: Path, legacy: Flow) -> None:
+    service = _service(lamp_arm, legacy)
+    changes: list[PolicyChange] = [
+        GateModeChange("parts", Mode.auto, "Let parts close on a passing check.", decision="DR-003"),
+        DefaultChange(Mode.chat, "Ask me in the chat.\nUnless it's a freeze.", decision="DR-004"),
+        RigorChange(Rigor.regulated, "We ship to a regulated market."),
+    ]
+    written = []
+    for change in changes:
+        before = _decision_files(lamp_arm)
+        outcome = service.set(change, today=TODAY)
+        assert outcome.findings == ()
+        assert outcome.decision_id is not None
+        [new] = sorted(set(_decision_files(lamp_arm)) - set(before))
+        assert new.startswith(f"{outcome.decision_id}-")
+        written.append((lamp_arm / "hw" / "decisions" / new).read_text())
+        assert outcome.policy == service.load().policy
+
+    titles = [split_front_matter(text)[0]["title"] for text in written]
+    assert titles == [
+        "The gate policy sets parts to auto",
+        "The gate policy sets the default mode to chat",
+        "The gate policy sets the rigor to regulated",
+    ]
+    assert "> Ask me in the chat.\n> Unless it's a freeze." in written[1]
+    assert "DR-004" in written[1]
+    policy = _loaded(lamp_arm, legacy)
+    assert (policy.mode("parts").mode, policy.mode("parts").decision) == (Mode.auto, "DR-003")
+    assert (policy.mode("detail").mode, policy.mode("detail").decision) == (Mode.chat, "DR-004")
+    assert policy.rigor is Rigor.regulated
+
+
+def test_a_change_keeps_every_other_field_of_the_policy(lamp_arm: Path, legacy: Flow) -> None:
+    _write_policy(
+        lamp_arm, {"policy_version": 1, "gates": {"detail": {"mode": "chat", "decision": "DR-002"}}}
+    )
+
+    outcome = _service(lamp_arm, legacy).set(DefaultChange(Mode.ask, "Ask again."), today=TODAY)
+
+    assert outcome.decision_id is not None
+    assert yaml.safe_load((lamp_arm / POLICY).read_text()) == {
+        "policy_version": 1,
+        "gates": {"detail": {"mode": "chat", "decision": "DR-002"}},
+        "default": "ask",
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "subject"),
+    [
+        (
+            GateModeChange("release", Mode.auto, "Release on its own.", decision="DR-003"),
+            KEY_GATE_AUTO,
+            "release",
+        ),
+        (GateModeChange("parts", Mode.chat, "Chat about parts."), RELAXATION_UNCITED, "parts"),
+        (DefaultChange(Mode.auto, "Close everything."), RELAXATION_UNCITED, None),
+        (GateModeChange("brief", Mode.ask, "Ask at the brief."), POLICY_UNDECLARED_GATE, "brief"),
+    ],
+)
+def test_a_change_the_load_would_refuse_writes_nothing(
+    lamp_arm: Path, legacy: Flow, change: PolicyChange, code: str, subject: str | None
+) -> None:
+    before = _tree(lamp_arm)
+
+    outcome = _service(lamp_arm, legacy).set(change, today=TODAY)
+
+    [finding] = outcome.findings
+    assert (finding.code, finding.subject, outcome.decision_id, outcome.policy) == (code, subject, None, None)
+    assert _tree(lamp_arm) == before
+
+
+def test_a_change_to_a_refused_policy_file_writes_nothing(lamp_arm: Path, legacy: Flow) -> None:
+    _write_policy(lamp_arm, {"policy_version": 1, "gates": {"parts": {"mode": "chat"}}})
+    before = _tree(lamp_arm)
+
+    outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    assert outcome.decision_id is None
+    assert outcome.findings
+    assert _tree(lamp_arm) == before
+
+
+# --- rigor (FR-031) ------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Result:
+    value: tuple[str, ...] | None
+    unknown: Finding | None = None
+
+
+def _gives(*messages: str, runs: list[str] | None = None, name: str = "") -> Callable[[], _Result]:
+    def evaluate() -> _Result:
+        if runs is not None:
+            runs.append(name)
+        return _Result(messages)
+
+    return evaluate
+
+
+def _policy(rigor: Rigor) -> EffectivePolicy:
+    return EffectivePolicy({}, Mode.ask, None, rigor)
+
+
+def test_under_standard_no_rigor_list_runs_and_rigor_holds() -> None:
+    runs: list[str] = []
+
+    result = check_rigor(_policy(Rigor.standard), _gives("a message", runs=runs, name="flow"))
+
+    assert (result.applies, result.held, result.messages, runs) == (False, True, (), [])
+
+
+def test_under_regulated_rigor_is_the_union_of_every_lists_messages_once_each_in_first_given_order() -> None:
+    runs: list[str] = []
+    contributed = {
+        "b-provider": _gives("m2", "m1", runs=runs, name="b"),
+        "a-provider": _gives("m1", "m3", runs=runs, name="a"),
+    }
+
+    result = check_rigor(
+        _policy(Rigor.regulated), _gives("m3", "m4", "m1", runs=runs, name="flow"), contributed
+    )
+
+    assert runs == ["a", "b", "flow"]
+    assert result.messages == ("m1", "m3", "m2", "m4")
+    assert (result.applies, result.held) == (True, False)
+
+
+def test_under_regulated_rigor_holds_only_when_the_union_is_empty() -> None:
+    assert check_rigor(_policy(Rigor.regulated), _gives(), {"a": _gives()}).held
+    assert not check_rigor(_policy(Rigor.regulated), _gives(), {"a": _gives("m1")}).held
+
+
+def test_a_rigor_list_that_fails_to_evaluate_never_holds() -> None:
+    unknown = Finding.model_validate(
+        {"code": "cel.eval.unknown", "severity": "error", "path": "flow/rigor.celpolicy", "message": "failed"}
+    )
+
+    result = check_rigor(_policy(Rigor.regulated), lambda: _Result(None, unknown))
+
+    assert result.messages == ()
+    assert result.unknown is not None
+    assert not result.held
