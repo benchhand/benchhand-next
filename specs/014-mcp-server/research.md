@@ -53,7 +53,7 @@ Each is rechecked when the dependency is added.
   `arguments`, the slice is the last occurrence, the one the SDK's parse dispatches, so the name and the bytes
   belong to one call. The reader's own parse, which builds the message it hands the SDK, uses the same last-wins
   rule. A test on each transport sends an envelope with repeated `params` and repeated `arguments` members, and
-  checks that the tool called and the slice the chain gets both come from the last occurrence. The SDK then parses the line for its own dispatch, unchanged.
+  checks that the tool called and the slice the chain gets both come from the last occurrence.
 - **Two bounds, tested apart**: the transport bound (`server.max_request_bytes`) applies to the whole line, and the
   chain's argument bound to the slice. The B2 tests cover each one alone:
   - a line of exactly the transport bound is read, and one byte more is refused at the edge;
@@ -135,19 +135,30 @@ Each is rechecked when the dependency is added.
 
 - **Decision**: `--http` serves the SDK's streamable HTTP app under uvicorn on `127.0.0.1` with an ephemeral port.
   Three ASGI layers run before any MCP handling, in this order:
-  1. the SDK's `TransportSecuritySettings` with DNS-rebinding protection on, `allowed_hosts` set to
-     `127.0.0.1:<port>` and `localhost:<port>`, and `allowed_origins` to the same with `http://`;
+  1. benchhand's own `Host` and `Origin` check against `127.0.0.1:<port>` and `localhost:<port>` (with `http://`
+     for `Origin`). It refuses with 403 and logs only the fact of the refusal, never the header value. The SDK's
+     `TransportSecuritySettings` stays on behind it with the same lists, as a second check;
   2. a bearer check that compares the `Authorization` header with the token in constant time;
   3. the bounded body reader of R2. It refuses a body over the request bound in force, keeps the argument bytes,
      and hands the SDK the body with the arguments placeholder.
+- **Header values in the SDK's log**: the SDK logs a rejected value as `Invalid Host header: <value>` and
+  `Invalid Origin header: <value>` (`server/transport_security.py:69`, `:91`). FR-047 keeps header values out of
+  every log. Layer 1 refuses those requests before the SDK sees them, and a logging filter on the
+  `mcp.server.transport_security` logger drops both records as a backstop. A B6 test sends a seeded secret as the
+  `Host` value and another as the `Origin` value. Each request is refused, and neither secret appears on stderr or
+  in any log record the process emits.
 - **The SDK's body cap**: the SDK's streamable HTTP app refuses a body over `max_request_body_size` with 413, and
   its default is 4 MiB (`server/transport_security.py:15`, `server/streamable_http_manager.py:95`). Left at the
   default, it would undercut a `server.max_request_bytes` above 4 MiB without a word. The server passes
   `max_request_body_size` set to the startup budget's `server.max_request_bytes` to `streamable_http_app`
   (`server/lowlevel/server.py:740`). A project bound later can only lower the bound (FR-040), and the reader of
-  layer 3 applies the lower value, so the SDK's cap is never the tighter one. A B6 test starts with
-  `--limit server.max_request_bytes=8388608` and posts a 6 MiB `tools/call`. The answer is the chain's audited
-  `chain.validation.arguments_too_large` envelope, not a 413.
+  layer 3 applies the lower value, so the SDK's cap is never the tighter one. The B6 tests start with
+  `--limit server.max_request_bytes=8388608`:
+  - a 6 MiB `tools/call` whose bulk is in `arguments` gets the chain's audited
+    `chain.validation.arguments_too_large` envelope, not a 413;
+  - a `tools/call` with small `arguments` and a 5 MiB string under `params._meta`, which the placeholder doesn't
+    replace, so the body the SDK sees stays above its 4 MiB default. It is dispatched and answered with the chain's
+    envelope, not a 413. Under the default cap this test fails.
 - **Token**: 32 bytes from `secrets.token_urlsafe`, written to `server/<pid>.token` in the user's state folder
   (`platformdirs`), mode 0600. Shutdown removes it explicitly before it exits (R11), because `os._exit` runs no
   exit handler. stderr prints the URL and the file path, never the token.
@@ -182,8 +193,11 @@ Each is rechecked when the dependency is added.
      the request's own metadata.
   2. discovery is complete when that answer arrives, and unavailable when the client advertised no `roots`, the
      request fails, or the discovery deadline passes. The deadline is one absolute instant, fixed when the client
-     sends `initialized` (or at the first request on 2026-07-28): that instant plus 2 s. It isn't a setting. It
-     only orders two sources of one binding, and a longer wait only delays the working-directory fallback
+     sends `initialized` (or at the first request on 2026-07-28): that instant plus
+     `server.roots_discovery_timeout_s`, default 2 s. That limit is registered like the other `server.*` entries
+     (data-model.md), `project may raise` false, and its code default carries `STUB(bhn-ektj)` until spec 009's
+     swap. The startup budget's value is used, because the deadline is fixed before any late project binds. A
+     longer wait only delays the working-directory fallback
      (estimate: hosts in probe run 1 answer `roots/list` within milliseconds, untested). Only then does the
      working directory bind, as the fallback of FR-026's third step. A root that arrives after the working
      directory bound is refused like any second folder (FR-028).
@@ -240,8 +254,11 @@ Each is rechecked when the dependency is added.
   - A second signal moves the exit deadline to now, after the token is removed.
 - **What ends a job that cleanup didn't reach**: each job's supervisor kills its whole group when its owner ends,
   however abruptly (`packages/benchhand-core/src/benchhand_core/jobs/supervisor.py:16`). So an exit at the deadline
-  still ends every job. For providers this spec relies on spec 010's host shutdown finishing within the same
-  deadline. It specifies nothing past that.
+  still ends every job.
+- **What ends a provider that cleanup didn't reach**: spec 010 FR-024 says no provider, and no process in its
+  group, outlives the server, however the server ends, including a provider that hangs and doesn't read its input
+  (`specs/010-provider-runtime/spec.md:278`). This spec depends on that guarantee for an exit at the deadline and
+  for a second signal. It adds no supervisor of its own.
 - **Named gaps for the phase checklist** (plan, "Phase 3 checklist"): a call abandoned at the end of the grace has
   no audit entry. An operation refused as `shutting-down` has one.
 - **Tests** (B2 and B5):
@@ -249,14 +266,19 @@ Each is rechecked when the dependency is added.
     exits 0 by the exit deadline, the token file is gone, and no process of the session remains (SC-005);
   - a busy job thread. A fixture job ignores TERM, so its `jobs.cancel` holds the job thread for the stop
     allowance, and a `jobs.status` call waits in the queue behind it. On SIGTERM the queued `jobs.status` gets the
-    `refused` envelope and never runs. The process exits by the exit deadline, and the job's group is gone.
+    `refused` envelope and never runs. The process exits by the exit deadline, and the job's group is gone;
+  - a fixture provider that answers nothing and doesn't read its input. On SIGTERM, and again on a second signal
+    right after the first, the process exits by the exit deadline, and 15 s later no process of the provider's
+    group remains (010 FR-024).
+- **SC-005's 15 s** is the target for the default limits with no blocked call. With a blocked call or job thread,
+  the configured exit deadline governs.
 - **Rationale**: ADR-0004 and 004 FR-031. The SDK diverts file descriptor 1 to stderr while it serves
   (`server/stdio.py:178`), and the reader of R2 does the same for 0, so a child process can't write to the wire
   (FR-005).
 
 ## R12. The budget, at start and at a later binding
 
-- **The startup budget**: the four `server.*` values that spec 009's `resolve_limits` gives from the default, the
+- **The startup budget**: the five `server.*` values that spec 009's `resolve_limits` gives from the default, the
   user's file and `--limit`, plus the `--project` folder's file when `--project` binds at start
   (`packages/benchhand-core/src/benchhand_core/config/limits.py:194`). The cross-checks run on it, and a failure of
   a user or `--limit` value is a start error (FR-038). It fixes the SDK's HTTP body cap (R7) and the size of the
@@ -265,23 +287,30 @@ Each is rechecked when the dependency is added.
   the server resolves the limits again with that project's file as the project layer. A project may lower any
   `server.*` value and may raise none (FR-040, ADR-0024 decision 5). `resolve_limits` already ignores a raise and
   refuses an out-of-range value, and the layer below gives that limit.
-- **Cross-checks on the new values**: the request bound must still be at least the chain's argument bound in
-  force for that project, `chain.max_arguments_bytes` as the registry resolves it, plus 64 KiB (FR-038). A project
-  value that breaks a cross-check is ignored like an out-of-range value: the startup value stays for that limit,
-  and the finding `settings.limit_out_of_range` names the limit on stderr and, for `project.open`, among its envelope's findings (spec 008's envelope, no
-  payload change). The
-  binding itself goes ahead.
+- **Cross-checks on the new values**: the request bound must still be at least the argument bound the chain
+  actually enforces, plus 64 KiB (FR-038). Until spec 009's swap `bhn-ektj` lands, the chain enforces its
+  constant `MAX_ARGUMENTS_BYTES` (`packages/benchhand-core/src/benchhand_core/middleware/parse.py:22`), whatever a
+  project's file says. So a project's lower `chain.max_arguments_bytes` isn't paired into the transport bound
+  before then. Once `bhn-ektj` lands, the enforced bound is the one the registry resolves for the project.
+- **An invalid project value**: a project value that breaks a cross-check is ignored like an out-of-range value.
+  The finding `settings.limit_out_of_range` names the limit on stderr and, for `project.open`, among its envelope's
+  findings (spec 008's envelope, no payload change). The binding itself goes ahead. The fallback is the startup
+  value for that limit, which passed the same check against the same enforced bound at start.
 - **Atomic swap**: the binding and the new budget are one immutable `SessionState` value, which the session swaps
   under its lock in one assignment. A call reads the state once, when it is admitted, and keeps it to the end. The
   reader reads the request bound in force for each new line or body. The in-flight limiter's `total_tokens` is set
   to the new value in the same swap; a lower value admits no new call until the count is under it, and stops no
   running call. A lower `server.shutdown_grace_s` applies to a shutdown that starts after the swap.
 - **Not here**: whether the chain applies a project's lower `chain.max_arguments_bytes` per call belongs to spec 011
-  and spec 009's swap (`bhn-ektj`). The cross-check above reads the value; it doesn't apply it.
+  and spec 009's swap (`bhn-ektj`). This spec reads the enforced bound for its check; it doesn't apply it.
 - **Test** (B3): a project file lowers `server.max_request_bytes`, `server.max_in_flight_calls` and
   `server.max_waiting_calls`, and tries to raise `server.shutdown_grace_s`. Before the binding, a request between
   the lowered and the startup bound is read. After a late root binds the project, and again after `project.open`
   binds it in a fresh server, that request is refused at the edge, the in-flight budget is the lowered one, and
-  the raise is ignored. A project value of `server.max_request_bytes` under the chain's bound plus 64 KiB keeps the
-  startup value and reports `settings.limit_out_of_range`. A call admitted before the swap finishes under the old
-  state.
+  the raise is ignored. A project value of `server.max_request_bytes` under the enforced chain bound plus 64 KiB
+  keeps the startup value and reports `settings.limit_out_of_range`. A call admitted before the swap finishes
+  under the old state.
+- **Test** (B3, both bounds lowered): a project file lowers `chain.max_arguments_bytes` to 256 KiB and
+  `server.max_request_bytes` to 512 KiB. The chain still enforces 1 MiB. The request bound falls back to the
+  startup value with `settings.limit_out_of_range`, and a `tools/call` with 900 KiB of `arguments`, under the
+  enforced bound, passes the transport and gets the chain's envelope, not an edge refusal.

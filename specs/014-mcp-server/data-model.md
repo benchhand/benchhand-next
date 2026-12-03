@@ -66,13 +66,17 @@ default, which matches the spec's numbers.
 | `server.max_in_flight_calls` | entries | 8 | 1 | 64 (stated) | FR-039 |
 | `server.max_waiting_calls` | entries | 64 | 0 | 1024 | FR-039 |
 | `server.shutdown_grace_s` | seconds | 10 | 1 | 160 | FR-006 |
+| `server.roots_discovery_timeout_s` | seconds | 2 | 1 | 32 | FR-026 |
+
+`server.roots_discovery_timeout_s` sets the one absolute discovery deadline (research R8). Until spec 009's swap
+lands, its code default is a constant marked `STUB(bhn-ektj)` (ADR-0024).
 
 `server.max_in_flight_calls` would derive a ceiling of 128. The spec says 64, so the entry states 64 as its
 ceiling.
-At start the server also refuses a `server.max_request_bytes` below the chain's argument bound in force plus 64 KiB
-(FR-038). That bound comes from a `--limit`, the user's file or a project's lowering, so the contract's static
-minimum can't express it. A project file's value below it is ignored at binding, the startup value stays, and the
-finding `settings.limit_out_of_range` reports it (research R12).
+At start the server also refuses a `server.max_request_bytes` below the argument bound the chain enforces plus
+64 KiB (FR-038). Until `bhn-ektj` lands, that bound is the chain's constant, whatever a project's file says. A
+user or `--limit` value below it is a start error. A project file's value below it is ignored at binding, the
+startup value stays, and the finding `settings.limit_out_of_range` reports it (research R12).
 
 ## Server state (memory only)
 
@@ -88,7 +92,8 @@ One per process (FR-025, FR-050).
 - `roots_state`: `pending`, `complete` or `unavailable`, for the root discovery of research R8. The working
   directory binds only once it leaves `pending`.
 - `discovery_deadline`: the one absolute instant after which `roots_state` is `unavailable` if still `pending`: the
-  client's `initialized`, or its first request on 2026-07-28, plus 2 s. A fixed value, not a setting (research R8).
+  client's `initialized`, or its first request on 2026-07-28, plus `server.roots_discovery_timeout_s` from the
+  startup budget (research R8).
 - `shutting_down`: set once, at the first end signal, with `exit_deadline`: that instant plus
   `server.shutdown_grace_s` plus spec 004's stop allowance (research R11).
 - `in_flight`: the count of calls whose workers haven't returned, which shutdown waits on (research R11).
@@ -121,7 +126,7 @@ in `legacy_profiles` for that logical session.
 
 ### RequestBudget
 
-The four `server.*` values in force, and the chain's argument bound they were cross-checked against.
+The five `server.*` values in force, and the chain's enforced argument bound they were cross-checked against.
 
 - **The startup budget**: from the default, the user's file and `--limit`, and the `--project` folder's file when
   `--project` binds at start. It fixes the SDK's HTTP body cap and the worker pool's size, and a failed cross-check
