@@ -188,6 +188,8 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     }.items():
         (tmp_path / folder).mkdir(parents=True)
         monkeypatch.setenv(name, str(tmp_path / folder))
+    # Rich wraps help and error panels at the terminal width; pin it so the sweep doesn't depend on the caller's.
+    monkeypatch.setenv("COLUMNS", "200")
     project = tmp_path / "project"
     shutil.copytree(LAMP_ARM_HW, project / "hw")
     monkeypatch.chdir(project)
@@ -198,13 +200,19 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _run_main(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
     """The exit code and the combined output of ``main(args)``."""
+    code, out, err = _run_main_split(args, capsys)
+    return code, out + err
+
+
+def _run_main_split(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    """The exit code, stdout and stderr of ``main(args)``, kept apart."""
     code = 0
     try:
         main(args)
     except SystemExit as leave:
         code = leave.code if isinstance(leave.code, int) else 1
     captured = capsys.readouterr()
-    return code, captured.out + captured.err
+    return code, captured.out, captured.err
 
 
 @pytest.mark.parametrize("row", SWEEP, ids=[" ".join([*path, *extra]) for path, extra, _, _ in SWEEP])
@@ -245,11 +253,12 @@ def test_an_unreadable_registry_is_an_infrastructure_refusal(
         (folder / REGISTRY_FILE).write_text(registry)
     real = Host.current
     monkeypatch.setattr(Host, "current", lambda: replace(real(), registry_folder=folder))
-    code, output = _run_main(["version"], capsys)
+    code, out, err = _run_main_split(["version"], capsys)
     assert code == 2
-    assert output.startswith(f"error {REGISTRY_UNREADABLE}"), output
-    assert "Traceback" not in output
-    assert str(tmp_path) not in output
+    assert out == ""
+    assert err.startswith(f"error {REGISTRY_UNREADABLE}"), err
+    assert "Traceback" not in err
+    assert str(tmp_path) not in err
 
 
 def test_the_sweep_covers_every_registered_command() -> None:
