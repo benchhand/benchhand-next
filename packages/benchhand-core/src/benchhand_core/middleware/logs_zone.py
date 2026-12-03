@@ -59,11 +59,16 @@ def open_logs_folder(context: CallContext, *private: str) -> int:
     return folder
 
 
-def open_log_file(folder: int, name: str, *, readable: bool = False) -> int:
+def open_log_file(folder: int, name: str, *, readable: bool = False, create: bool = True) -> int:
     """The handle of the log file ``name`` in ``folder``, opened to append and set to mode 0600; also to read
-    when ``readable``. Raises ``OSError`` when it isn't a regular file with one link or its mode can't be set."""
+    when ``readable``; made when missing unless ``create`` is False, when a missing file raises
+    ``FileNotFoundError``. Raises ``OSError`` when it isn't a regular file with one link or its mode can't be
+    set."""
     access = os.O_RDWR if readable else os.O_WRONLY
-    log = _open_creating(folder, name, access)
+    if create:
+        log = _open_creating(folder, name, access)
+    else:
+        log = os.open(name, access | (_LOG_FILE & ~os.O_CREAT), dir_fd=folder)
     try:
         status = os.fstat(log)
         if not stat.S_ISREG(status.st_mode):
