@@ -2,18 +2,42 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``CheckSource``: one owner's doctor checks (spec 009, data-model.md; FR-030), and the helpers a source uses
-to build a ``DoctorCheck``. The check and report shapes are the generated ``env/doctor`` models (ADR-0017)."""
+"""``CheckSource``: one owner's doctor checks (spec 009, data-model.md; FR-030), the helpers a source uses to build
+a ``DoctorCheck``, and the Phase 3 sources of research R7: ``uv``, ``config``, the ``fea.solver`` gate and the
+placeholders of the owners that aren't installed yet. The check and report shapes are the generated
+``env/doctor`` models (ADR-0017).
+
+Each source declares how it inspects (FR-066; security S6): ``probe`` is ``None`` for a passive check, which reads
+a file or looks up a path, or the one named local probe it runs. Only ``uv`` runs a probe, ``uv --version``; no
+source uses the network or imports provider code. A check's reason and facts hold fixed text, finding codes and
+the values a check owns, never a host path, a record or configuration value or the system's own text. The
+reasons and fixes beyond the contract's examples are provisional (bhn-cegg)."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
+
+from benchhand_core.record import documents, store
+from benchhand_core.record.errors import RecordError
+
+from .probe import (
+    DEFAULT_PROBE_LIMITS,
+    Probe,
+    ProbeLimits,
+    ProbeOutcome,
+    ProbeResult,
+    probe_environment,
+    resolve_program,
+    run_probe,
+)
 
 DOCTOR_CHECK_SCHEMA_ID = (
     "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json#/$defs/DoctorCheck"
@@ -25,7 +49,8 @@ _NO_FIX = "Correct the file the message names, then run benchhand doctor again."
 
 class CheckSource(Protocol):
     """One owner's doctor checks. ``id``, ``title``, ``owner`` and ``required`` name the source's own check,
-    which the service reports as ``unknown`` when ``run`` raises or returns data that breaks the contract."""
+    which the service reports as ``unknown`` when ``run`` raises or returns data that breaks the contract.
+    ``probe`` declares how the source inspects: ``None`` for passive inspection, or its one named local probe."""
 
     @property
     def id(self) -> str: ...
@@ -38,6 +63,9 @@ class CheckSource(Protocol):
 
     @property
     def required(self) -> bool: ...
+
+    @property
+    def probe(self) -> Probe | None: ...
 
     def run(self) -> Sequence[DoctorCheck]:
         """Inspect and return the source's checks. It should not raise; the service isolates it if it does."""
@@ -95,4 +123,282 @@ def check_from_finding(finding: Finding, *, id: str, title: str, owner: str, req
             DoctorFact(name="code", value=finding.code),
             DoctorFact(name="message", value=finding.message),
         ],
+    )
+
+
+_SEVERITY_RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
+
+
+def check_from_findings(
+    findings: Sequence[Finding],
+    *,
+    id: str,  # noqa: A002
+    title: str,
+    owner: str,
+    required: bool,
+) -> DoctorCheck:
+    """``check_from_finding``'s status and fix from the most severe of ``findings`` (the first among equals), and
+    as facts each finding's code and message, then its project-relative path and pointer where it has them, in
+    that order: a record finding's message doesn't name its file."""
+    if not findings:
+        raise ValueError("a check from findings needs at least one finding")
+    ordered = sorted(findings, key=lambda finding: _SEVERITY_RANK[finding.severity])
+    check = check_from_finding(ordered[0], id=id, title=title, owner=owner, required=required)
+    facts = [fact for finding in ordered for fact in _finding_facts(finding)]
+    return check.model_copy(update={"facts": facts})
+
+
+def _finding_facts(finding: Finding) -> list[DoctorFact]:
+    named = [("code", finding.code), ("message", finding.message), ("path", finding.path)]
+    named.append(("pointer", finding.pointer or None))
+    return [DoctorFact(name=name, value=value) for name, value in named if value is not None]
+
+
+def probe_finding_code(check_id: str, outcome: ProbeOutcome) -> str:
+    """``doctor.<check id>.probe_timeout`` or ``doctor.<check id>.probe_output`` (FR-066)."""
+    if outcome is ProbeOutcome.done:
+        raise ValueError("a probe that ended within its limits has no finding")
+    return f"doctor.{check_id}.probe_{outcome.value}"
+
+
+# --- uv ------------------------------------------------------------------------------------------------------
+
+UV_PROBE = Probe(program="uv", args=("--version",))
+"""The only probe of Phase 3 (research R7): it writes nothing and uses no network."""
+
+_UV_VERSION = re.compile(rb"\Auv ([0-9]+\.[0-9]+\.[0-9]+(?:[-+.][0-9A-Za-z.]+)?)(?:\s|\Z)")
+_UV_MISSING_FIX = "Install uv by the steps at https://docs.astral.sh/uv/, then run benchhand setup."
+_UV_BROKEN_FIX = "Reinstall uv by the steps at https://docs.astral.sh/uv/, then run benchhand doctor again."
+_UV_LIMIT_FIX = "Check that uv --version ends on its own, then run benchhand doctor again."
+_UV_REASONS = {
+    ProbeOutcome.timeout: "uv --version didn't end within the probe's time limit.",
+    ProbeOutcome.output: "uv --version wrote more than the probe's output cap.",
+}
+
+type ProbeRunner = Callable[[Sequence[str], ProbeLimits, Mapping[str, str]], ProbeResult]
+"""How a check runs its probe: ``run_probe``, or a test's stand-in."""
+
+
+class UvCheck:
+    """``uv`` (required; owner ``cli``): a passive lookup on the absolute ``PATH`` entries, then ``uv --version``
+    under the probe budget. ``environ`` is the caller's environment; the probe gets only ``PATH`` and ``HOME``."""
+
+    id = "uv"
+    title = "uv"
+    owner = "cli"
+    required = True
+    probe: Probe | None = UV_PROBE
+
+    def __init__(
+        self,
+        environ: Mapping[str, str],
+        *,
+        budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+        runner: ProbeRunner = run_probe,
+    ) -> None:
+        self._environ = dict(environ)
+        self._budget = budget
+        self._runner = runner
+
+    def run(self) -> Sequence[DoctorCheck]:
+        found = resolve_program(UV_PROBE.program, self._environ)
+        if found is None:
+            return [self._check(CheckStatus.fail, fix=_UV_MISSING_FIX)]
+        result = self._runner(
+            [found, *UV_PROBE.args], UV_PROBE.limits_within(self._budget), probe_environment(self._environ)
+        )
+        return [self._judged(result)]
+
+    def _judged(self, result: ProbeResult) -> DoctorCheck:
+        if result.outcome is not ProbeOutcome.done:
+            code = probe_finding_code(self.id, result.outcome)
+            return self._check(
+                CheckStatus.unknown,
+                reason=_UV_REASONS[result.outcome],
+                fix=_UV_LIMIT_FIX,
+                facts=[DoctorFact(name="code", value=code)],
+            )
+        version = _UV_VERSION.match(result.output) if result.returncode == 0 else None
+        if version is None:
+            return self._check(CheckStatus.fail, fix=_UV_BROKEN_FIX)
+        return self._check(CheckStatus.pass_, facts=[DoctorFact(name="version", value=version[1].decode())])
+
+    def _check(
+        self,
+        status: CheckStatus,
+        *,
+        reason: str | None = None,
+        fix: str | None = None,
+        facts: list[DoctorFact] | None = None,
+    ) -> DoctorCheck:
+        return DoctorCheck(
+            id=self.id,
+            title=self.title,
+            owner=self.owner,
+            required=self.required,
+            status=status,
+            reason=reason,
+            fix=fix,
+            facts=facts,
+        )
+
+
+# --- config --------------------------------------------------------------------------------------------------
+
+
+class ConfigCheck:
+    """``config`` (required; owner ``cli``): passive. ``findings`` are the loader's (``LoadedConfig.findings``);
+    none is a pass, and otherwise the check carries them, failed when one is an error (FR-063)."""
+
+    id = "config"
+    title = "benchhand.toml"
+    owner = "cli"
+    required = True
+    probe: Probe | None = None
+
+    def __init__(self, findings: Iterable[Finding]) -> None:
+        self._findings = tuple(finding.model_copy(deep=True) for finding in findings)
+
+    def run(self) -> Sequence[DoctorCheck]:
+        identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
+        if not self._findings:
+            return [DoctorCheck(**identity, status=CheckStatus.pass_)]
+        return [check_from_findings(self._findings, **identity)]
+
+
+# --- fea.solver ----------------------------------------------------------------------------------------------
+
+_FEA_OFF = "The project's profile doesn't enable FEA."
+_FEA_NO_PROJECT = "No project is open, so no profile enables FEA."
+_SOLVER_MISSING = "The solver provider isn't installed."
+_SOLVER_FIX = "Upgrade benchhand to a version with the solver provider."
+
+
+class FeaSolverCheck:
+    """``fea.solver`` (owner ``solver-provider``): passive. It reads ``flow.profile.fea.enabled`` from the
+    project's ``product.yaml`` through the record service (FR-025, IR-164). ``skip`` with no project or FEA off;
+    ``fail`` with the record's findings when ``product.yaml`` can't be read as its contract; otherwise
+    ``unknown`` until the solver provider lands (bhn-he29). A product with no profile yet takes the contract's
+    default, FEA on."""
+
+    id = "fea.solver"
+    title = "FEA solver"
+    owner = "solver-provider"
+    required = True
+    probe: Probe | None = None
+
+    def __init__(self, project_root: Path | None) -> None:
+        self._root = project_root
+
+    def run(self) -> Sequence[DoctorCheck]:
+        identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
+        if self._root is None:
+            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROJECT)]
+        try:
+            product = store.read_document(self._root, documents.PRODUCT)
+        except RecordError as error:
+            return [check_from_findings(error.findings(), **identity)]
+        profile = product.flow.profile
+        if profile is not None and not profile.fea.enabled:
+            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_OFF)]
+        return [DoctorCheck(**identity, status=CheckStatus.unknown, reason=_SOLVER_MISSING, fix=_SOLVER_FIX)]
+
+
+# --- placeholders --------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OwnerMissingCheck:
+    """A check whose owner isn't installed yet: ``unknown`` with that reason and a fix (FR-030). Its owner's
+    spec swaps it for the real check."""
+
+    id: str
+    title: str
+    owner: str
+    required: bool
+    reason: str
+    fix: str
+    probe: Probe | None = None
+
+    def run(self) -> Sequence[DoctorCheck]:
+        return [
+            DoctorCheck(
+                id=self.id,
+                title=self.title,
+                owner=self.owner,
+                required=self.required,
+                status=CheckStatus.unknown,
+                reason=self.reason,
+                fix=self.fix,
+            )
+        ]
+
+
+def _owner_missing(id: str, title: str, owner: str, required: bool, what: str) -> OwnerMissingCheck:  # noqa: A002
+    return OwnerMissingCheck(
+        id=id,
+        title=title,
+        owner=owner,
+        required=required,
+        reason=f"The {what} isn't installed.",
+        fix=f"Upgrade benchhand to a version with the {what}.",
+    )
+
+
+def provider_placeholders(provider_names: Iterable[str]) -> tuple[OwnerMissingCheck, ...]:
+    """``provider.manifest.<name>`` for each name, then ``provider.environment.<name>`` (spec 010; swap bhn-grp9).
+    Names that break the id rule give none: the doctor service reports them on its own (``provider.names``)."""
+    names = tuple(provider_names)
+    try:
+        segments = provider_id_segments(names)
+    except ProviderNameError:
+        return ()
+    manifests = tuple(
+        _owner_missing(
+            f"provider.manifest.{segments[name]}",
+            f"{name} manifest",
+            "provider-runtime",
+            True,
+            "provider runtime",
+        )
+        for name in names
+    )
+    environments = tuple(
+        _owner_missing(
+            f"provider.environment.{segments[name]}",
+            f"{name} environment",
+            "provider-runtime",
+            True,
+            "provider runtime",
+        )
+        for name in names
+    )
+    return manifests + environments
+
+
+CHROMIUM_PLACEHOLDER = _owner_missing("chromium", "Chromium", "render-provider", True, "render provider")
+"""Swap bhn-f2gy."""
+VIEWER_PLACEHOLDER = _owner_missing("viewer.threejs", "Viewer three.js cache", "viewer", False, "viewer")
+"""Spec 39, Phase 5; not required."""
+FREECAD_PLACEHOLDER = _owner_missing("freecad", "FreeCAD", "freecad-runtime", False, "FreeCAD runtime")
+"""Spec 28, swap bhn-mfw8; not required (ledger 009-Q4), so its status never changes the report (FR-028 case 1)."""
+
+
+def phase3_sources(
+    *,
+    environ: Mapping[str, str],
+    config_findings: Iterable[Finding],
+    project_root: Path | None,
+    provider_names: Iterable[str] = (),
+    budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+) -> tuple[CheckSource, ...]:
+    """The doctor's sources in research R7's order. ``host.<harness>`` has no source until spec 41 (Phase 6)."""
+    return (
+        UvCheck(environ, budget=budget),
+        ConfigCheck(config_findings),
+        *provider_placeholders(provider_names),
+        CHROMIUM_PLACEHOLDER,
+        VIEWER_PLACEHOLDER,
+        FREECAD_PLACEHOLDER,
+        FeaSolverCheck(project_root),
     )
