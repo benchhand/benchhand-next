@@ -181,13 +181,14 @@ type ProbeRunner = Callable[[Sequence[str], ProbeLimits, Mapping[str, str]], Pro
 
 class UvCheck:
     """``uv`` (required; owner ``cli``): a passive lookup on the absolute ``PATH`` entries, then ``uv --version``
-    under the probe budget. ``environ`` is the caller's environment; the probe gets only ``PATH`` and ``HOME``."""
+    under the probe budget. ``environ`` is the caller's environment; the probe gets only ``PATH`` and ``HOME``.
+    The probe it runs, with any smaller limits, is the one ``probe`` declares."""
 
     id = "uv"
     title = "uv"
     owner = "cli"
     required = True
-    probe: Probe | None = UV_PROBE
+    probe: Probe = UV_PROBE
 
     def __init__(
         self,
@@ -201,11 +202,12 @@ class UvCheck:
         self._runner = runner
 
     def run(self) -> Sequence[DoctorCheck]:
-        found = resolve_program(UV_PROBE.program, self._environ)
+        probe = self.probe
+        found = resolve_program(probe.program, self._environ)
         if found is None:
             return [self._check(CheckStatus.fail, fix=_UV_MISSING_FIX)]
         result = self._runner(
-            [found, *UV_PROBE.args], UV_PROBE.limits_within(self._budget), probe_environment(self._environ)
+            [found, *probe.args], probe.limits_within(self._budget), probe_environment(self._environ)
         )
         return [self._judged(result)]
 
@@ -269,17 +271,33 @@ class ConfigCheck:
 # --- fea.solver ----------------------------------------------------------------------------------------------
 
 _FEA_OFF = "The project's profile doesn't enable FEA."
+_FEA_NO_PROFILE = "The project's product.yaml has no profile, so no profile enables FEA."
 _FEA_NO_PROJECT = "No project is open, so no profile enables FEA."
 _SOLVER_MISSING = "The solver provider isn't installed."
 _SOLVER_FIX = "Upgrade benchhand to a version with the solver provider."
+_RECORD_MESSAGES = {
+    "record.missing": "The project has no product.yaml.",
+    "record.unreadable": "product.yaml can't be read as YAML.",
+    "record.too_large": "product.yaml is past a record size limit.",
+    "record.version_unsupported": "product.yaml's record_version isn't the one this release reads.",
+    "record.schema": "product.yaml breaks its contract at the pointer shown.",
+}
+_RECORD_MESSAGE = "product.yaml can't be read as its contract."
+"""The doctor's own message for a record finding: the record service's message can quote the file, such as
+its ``record_version`` value or a parser's text (FR-065), so only the finding's code and location are kept."""
+
+
+def _value_free(finding: Finding) -> Finding:
+    return finding.model_copy(update={"message": _RECORD_MESSAGES.get(finding.code, _RECORD_MESSAGE)})
 
 
 class FeaSolverCheck:
     """``fea.solver`` (owner ``solver-provider``): passive. It reads ``flow.profile.fea.enabled`` from the
-    project's ``product.yaml`` through the record service (FR-025, IR-164). ``skip`` with no project or FEA off;
-    ``fail`` with the record's findings when ``product.yaml`` can't be read as its contract; otherwise
-    ``unknown`` until the solver provider lands (bhn-he29). A product with no profile yet takes the contract's
-    default, FEA on."""
+    project's ``product.yaml`` through the record service (FR-025, IR-164). ``skip`` with no project, no profile
+    or FEA off; ``fail`` with the record's finding codes and locations, under the doctor's own messages, when
+    ``product.yaml`` can't be read as its contract; otherwise ``unknown`` until the solver provider lands
+    (bhn-he29). The contract's default, FEA on, holds for ``fea.enabled`` inside a profile, not for a product
+    with no profile."""
 
     id = "fea.solver"
     title = "FEA solver"
@@ -297,9 +315,11 @@ class FeaSolverCheck:
         try:
             product = store.read_document(self._root, documents.PRODUCT)
         except RecordError as error:
-            return [check_from_findings(error.findings(), **identity)]
+            return [check_from_findings([_value_free(finding) for finding in error.findings()], **identity)]
         profile = product.flow.profile
-        if profile is not None and not profile.fea.enabled:
+        if profile is None:
+            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROFILE)]
+        if not profile.fea.enabled:
             return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_OFF)]
         return [DoctorCheck(**identity, status=CheckStatus.unknown, reason=_SOLVER_MISSING, fix=_SOLVER_FIX)]
 

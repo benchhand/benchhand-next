@@ -6,19 +6,21 @@
 security S6; CWE-400, CWE-426).
 
 A probe is a program looked up on the absolute entries of ``PATH`` and run with fixed arguments, no input, a
-minimal environment and a session of its own. It ends within its time limit and its output is read up to its
-cap; past either, its whole process group is killed. The runner never interprets the output: the check does."""
+minimal environment and a session of its own. It ends within its time limit, and its stdout and stderr are read
+as they fill, up to one output cap they share; past either limit, its whole process group is killed. Only
+stdout reaches the result, and the runner never interprets it: the check does. Stderr is counted and dropped."""
 
 from __future__ import annotations
 
 import os
+import selectors
 import shutil
 import signal
 import subprocess
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 __all__ = [
@@ -89,7 +91,7 @@ class ProbeOutcome(Enum):
     timeout = "timeout"
     """The probe didn't end within its time limit."""
     output = "output"
-    """The probe wrote more than its output cap."""
+    """The probe wrote more than its output cap, on stdout and stderr together."""
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,7 @@ class ProbeResult:
     outcome: ProbeOutcome
     returncode: int | None = None
     output: bytes = b""
+    """The probe's stdout; its stderr never leaves the runner."""
 
 
 def search_path(environ: Mapping[str, str]) -> str:
@@ -125,47 +128,67 @@ def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[
         list(command),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         env=dict(environment),
         start_new_session=True,
         close_fds=True,
     )
-    assert process.stdout is not None
+    assert process.stdout is not None and process.stderr is not None
     deadline = time.monotonic() + limits.timeout_s
-    output = bytearray()
+    output = _Output()
     reader = threading.Thread(
-        target=_read_capped, args=(process.stdout.fileno(), limits.max_output_bytes + 1, output), daemon=True
+        target=_read_capped,
+        args=(process.stdout.fileno(), process.stderr.fileno(), limits.max_output_bytes + 1, output),
+        daemon=True,
     )
     reader.start()
     try:
         reader.join(limits.timeout_s)
         if reader.is_alive():
             return ProbeResult(ProbeOutcome.timeout)
-        if len(output) > limits.max_output_bytes:
+        if output.total > limits.max_output_bytes:
             return ProbeResult(ProbeOutcome.output)
         try:
             returncode = process.wait(max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             return ProbeResult(ProbeOutcome.timeout)
-        return ProbeResult(ProbeOutcome.done, returncode, bytes(output))
+        return ProbeResult(ProbeOutcome.done, returncode, bytes(output.stdout))
     finally:
         _end(process, reader)
 
 
-def _read_capped(fd: int, cap: int, into: bytearray) -> None:
-    """Read ``fd`` until its end or ``cap`` bytes, whichever comes first."""
-    while len(into) < cap:
-        chunk = os.read(fd, min(_READ_CHUNK, cap - len(into)))
-        if not chunk:
-            return
-        into.extend(chunk)
+@dataclass
+class _Output:
+    """What the reader has read: the probe's stdout, and the bytes of both pipes together."""
+
+    stdout: bytearray = field(default_factory=bytearray)
+    total: int = 0
+
+
+def _read_capped(stdout: int, stderr: int, cap: int, into: _Output) -> None:
+    """Read both pipes as either fills, so a probe never blocks on one while the other is read, until both end or
+    ``cap`` bytes between them, whichever comes first. Only stdout is kept."""
+    with selectors.DefaultSelector() as selector:
+        selector.register(stdout, selectors.EVENT_READ, into.stdout)
+        selector.register(stderr, selectors.EVENT_READ, None)
+        while selector.get_map() and into.total < cap:
+            for key, _ in selector.select():
+                if into.total >= cap:
+                    break
+                chunk = os.read(key.fd, min(_READ_CHUNK, cap - into.total))
+                if not chunk:
+                    selector.unregister(key.fd)
+                    continue
+                into.total += len(chunk)
+                if key.data is not None:
+                    key.data.extend(chunk)
 
 
 def _end(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
-    """Kill the probe's process group, so nothing it started outlives it, reap it, and close its pipe once the
+    """Kill the probe's process group, so nothing it started outlives it, reap it, and close its pipes once the
     reader is done. POSIX keeps a group's id from reuse while any member lives, so the kill after the leader ended
-    reaches only the probe's own descendants. A reader still blocked (a process outside the group holds the pipe)
-    keeps its pipe; it is a daemon thread."""
+    reaches only the probe's own descendants. A reader still blocked (a process outside the group holds a pipe)
+    keeps its pipes; it is a daemon thread."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -176,5 +199,7 @@ def _end(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
     reader.join(_REAP_S)
-    if not reader.is_alive() and process.stdout is not None:
-        process.stdout.close()
+    if not reader.is_alive():
+        for pipe in (process.stdout, process.stderr):
+            if pipe is not None:
+                pipe.close()

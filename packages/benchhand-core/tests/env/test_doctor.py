@@ -483,6 +483,41 @@ def test_output_at_the_cap_is_read_and_one_byte_past_it_is_refused(size: int, ou
         assert (result.returncode, len(result.output)) == (0, 100)
 
 
+@pytest.mark.parametrize(
+    ("script", "outcome", "stdout"),
+    [
+        ("head -c 101 /dev/zero >&2", ProbeOutcome.output, None),
+        ("head -c 100 /dev/zero >&2", ProbeOutcome.done, b""),
+        ("head -c 60 /dev/zero; head -c 41 /dev/zero >&2", ProbeOutcome.output, None),
+        ("head -c 41 /dev/zero >&2; head -c 60 /dev/zero", ProbeOutcome.output, None),
+        ("printf ab; head -c 98 /dev/zero >&2", ProbeOutcome.done, b"ab"),
+    ],
+    ids=["stderr-past", "stderr-at", "split-past", "split-past-stderr-first", "split-at"],
+)
+def test_stdout_and_stderr_share_one_cap_and_stderr_is_never_kept(
+    script: str, outcome: ProbeOutcome, stdout: bytes | None
+) -> None:
+    result = run_probe(["/bin/sh", "-c", script], ProbeLimits(10, 100), {"PATH": "/usr/bin:/bin"})
+    assert result.outcome is outcome
+    if stdout is not None:
+        assert (result.returncode, result.output) == (0, stdout)
+
+
+def test_endless_stderr_gives_probe_output_at_the_cap(tmp_path: Path) -> None:
+    started = time.monotonic()
+    environ = machine(tmp_path, "echo 'uv 0.9.7'\n/usr/bin/yes >&2\n")
+    check = only(UvCheck(environ, budget=ProbeLimits(30, 1024)))
+    assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_output"})
+    assert time.monotonic() - started < 5
+
+
+def test_a_full_stderr_pipe_does_not_block_stdout(tmp_path: Path) -> None:
+    """256 KiB on stderr, past a pipe's buffer, then the version on stdout: both are read as they fill."""
+    script = f"/usr/bin/head -c {256 * 1024} /dev/zero >&2\n{UV_OK}"
+    check = only(UvCheck(machine(tmp_path, script), budget=ProbeLimits(3, 1024 * 1024)))
+    assert (check.status, facts_of(check)) == (P, {"version": "0.9.7"})
+
+
 def test_probe_limit_defaults() -> None:
     assert (PROBE_TIMEOUT_S, PROBE_MAX_OUTPUT_BYTES) == (5.0, 65536)
     assert DEFAULT_PROBE_LIMITS == ProbeLimits(timeout_s=5.0, max_output_bytes=65536)
@@ -519,6 +554,24 @@ def test_uv_runs_its_probe_under_the_budget(tmp_path: Path) -> None:
             {"PATH": environ["PATH"], "HOME": environ["HOME"]},
         )
     ]
+
+
+def test_uv_runs_the_probe_it_declares(tmp_path: Path) -> None:
+    """A source's smaller declared limit is the one its run uses: uv's version line is past a 10-byte cap."""
+
+    class SmallUv(UvCheck):
+        probe = Probe("uv", ("--version",), limits=ProbeLimits(timeout_s=1, max_output_bytes=10))
+
+    seen: list[ProbeLimits] = []
+
+    def record(command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str]) -> ProbeResult:
+        seen.append(limits)
+        return run_probe(command, limits, environment)
+
+    check = only(SmallUv(machine(tmp_path, UV_OK), runner=record))
+    assert seen == [ProbeLimits(timeout_s=1, max_output_bytes=10)]
+    assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_output"})
+    assert only(UvCheck(machine(tmp_path, UV_OK))).status is P
 
 
 def test_a_probe_gets_only_path_and_home() -> None:
@@ -630,13 +683,44 @@ def test_fea_off_is_skipped(tmp_path: Path, template_product: dict[str, Any]) ->
     assert (check.status, check.reason) == (S, "The project's profile doesn't enable FEA.")
 
 
-@pytest.mark.parametrize("profile", [{**PROFILE, "fea": FEA_ON}, None], ids=["fea-on", "no-profile"])
 def test_fea_on_is_unknown_until_the_solver_provider_lands(
-    tmp_path: Path, template_product: dict[str, Any], profile: Any
+    tmp_path: Path, template_product: dict[str, Any]
 ) -> None:
-    check = only(FeaSolverCheck(project_with(tmp_path, template_product, profile)))
+    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})))
     assert check.status is U
     assert check.reason and check.fix
+
+
+def test_a_product_without_a_profile_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
+    """FR-025: no profile enables FEA, so the check is skipped; the default FEA on is for a profile's fea."""
+    root = project_with(tmp_path, template_product, None)
+    product = yaml.safe_load((root / "hw" / "product.yaml").read_text(encoding="utf-8"))
+    assert product["flow"].get("profile") is None
+    check = only(FeaSolverCheck(root))
+    assert (check.status, check.reason) == (
+        S,
+        "The project's product.yaml has no profile, so no profile enables FEA.",
+    )
+
+
+def test_a_record_version_value_reaches_no_fact(tmp_path: Path, template_product: dict[str, Any]) -> None:
+    """FR-065: the record service's message quotes the record_version it found; the check keeps the finding's
+    code and location under the doctor's own message."""
+    root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
+    product = tmp_path / "project" / "hw" / "product.yaml"
+    data = yaml.safe_load(product.read_text(encoding="utf-8"))
+    product.write_text(yaml.safe_dump({**data, "record_version": SECRET}), encoding="utf-8")
+    report = DoctorService([FeaSolverCheck(root)], benchhand_version="1").run()
+    check = report.checks[0]
+    assert SECRET not in report.model_dump_json()
+    assert check.status is F
+    assert [(fact.name, fact.value) for fact in check.facts or []] == [
+        ("code", "record.version_unsupported"),
+        ("message", "product.yaml's record_version isn't the one this release reads."),
+        ("path", "hw/product.yaml"),
+        ("pointer", "/record_version"),
+    ]
+    assert SECRET not in json.dumps(report.model_dump(mode="json"))
 
 
 def test_a_malformed_profile_fails_with_its_validation_finding(
