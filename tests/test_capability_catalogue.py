@@ -129,8 +129,13 @@ def _catalogue() -> dict[str, Any]:
     }
 
 
+FIXTURE_REGISTRY = str(Path(__file__).parent / "fixtures" / "catalogue" / "registry.json")
+"""A registry with no descriptors, which agrees with `_catalogue()`: it has no built tool and no admin command
+named by a descriptor. The small catalogues are checked against it, not the live registry, which grows."""
+
+
 def _problems(data: dict[str, Any]) -> list[str]:
-    return check_catalogue(Catalogue(data), REPO_ROOT)
+    return check_catalogue(Catalogue(data), REPO_ROOT, FIXTURE_REGISTRY)
 
 
 def _surface(**fields: Any) -> dict[str, Any]:
@@ -694,6 +699,31 @@ def test_an_admin_descriptor_with_an_mcp_tool_row_of_its_name_is_reported(status
     problems = _registry_problems(data, _agreeing())
     assert len(problems) == 1
     assert problems[0].startswith("tool policy.set: the descriptor's access is admin")
+
+
+def test_a_cli_entry_matches_its_admin_descriptor_through_the_descriptor_field() -> None:
+    data = _registry_catalogue()
+    data["cli"][1]["name"] = "setup"
+    data["cli"][1]["descriptor"] = "policy.set"
+    assert _registry_problems(data, _agreeing()) == []
+
+
+def test_a_cli_descriptor_that_names_no_registry_descriptor_is_reported() -> None:
+    data = _registry_catalogue()
+    data["cli"][1]["descriptor"] = "policy.unset"
+    problems = _registry_problems(data, _agreeing())
+    assert "CLI command policy set: descriptor policy.unset is in no tool registry entry" in problems
+    assert "descriptor policy.set has no catalogue entry: no CLI command policy set" in problems
+
+
+@pytest.mark.parametrize("explicit_on_both", [True, False], ids=["both-explicit", "one-by-name"])
+def test_two_cli_entries_claiming_one_descriptor_are_reported(explicit_on_both: bool) -> None:
+    data = _registry_catalogue()
+    data["cli"].append({**data["cli"][1], "name": "setup", "descriptor": "policy.set"})
+    if explicit_on_both:
+        data["cli"][1]["descriptor"] = "policy.set"
+    problems = _registry_problems(data, _agreeing())
+    assert problems == ["descriptor policy.set is claimed by more than one CLI command: policy set and setup"]
 
 
 def _valid_registry_file(descriptors: list[dict[str, Any]]) -> str:

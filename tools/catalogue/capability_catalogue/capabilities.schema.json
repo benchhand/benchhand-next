@@ -802,6 +802,10 @@
           "type": "string",
           "pattern": "^[a-z<][a-z0-9 <>|.-]*$"
         },
+        "descriptor": {
+          "description": "The admin descriptor in the tool registry that this command runs, when its name isn't the descriptor's words (`setup` runs `env.setup`). Without it, the descriptor `a.b` is matched by the command `a b`.",
+          "$ref": "#/$defs/ToolName"
+        },
         "capability": {
           "$ref": "#/$defs/Id"
         },
