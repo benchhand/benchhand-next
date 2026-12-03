@@ -348,7 +348,7 @@ opts in. The migration never backfills consent.
 - A transition names a target the flow does not declare: refused with a reason and the next valid call.
 - A provisional step is asked for twice for the same gate and version: the second call changes nothing (idempotent).
 - An approval that the transition request's contract refuses, such as one through `form` or with a blank name or quote, never reaches the engine. Spec 011's validation step refuses it, and the approvals spec defines the contract.
-- A merged fidelity is outside `F0` to `F3`, or a dispatch handler id names no handler: UNKNOWN with a finding that names the value.
+- A merged fidelity is outside `F0` to `F3`, or a dispatch handler id names no handler: UNKNOWN with a finding that names the kind, the deciding list and the domain, never the value (FR-064).
 - A computed `"none"` from the flow's own fidelity list: UNKNOWN with a finding.
 - The policy names a gate the flow does not declare: refused at load.
 - The record was edited by hand to advance a stage: not prevented; validation reports it as a finding.
@@ -423,7 +423,7 @@ opts in. The migration never backfills consent.
 - **FR-021**: Unknown MUST never count as pass, and a gate MUST NOT drop an obligation without a finding. An aggregate of passes and not-assessed checks MUST report not_assessed. Results MUST order fail, unknown, not_assessed, pass. (Source: RULE-05; RULE-34; constitution V.)
 
   *Amended 2026-11-30 (H-7).* An unknown accepted by an `accepted_not_verified` disposition still reads unknown, and shows as "accepted, not verified", never as pass.
-- **FR-022**: A merged fidelity outside `F0` to `F3`, a dispatch handler id that no handler has, or a computed `"none"` from the flow's own fidelity list MUST give UNKNOWN with a finding that names the value, never a pass. (Source: `docs/contract/flow.md`, "Rule lists"; RULE-05.)
+- **FR-022**: A merged fidelity outside `F0` to `F3`, a dispatch handler id that no handler has, or a computed `"none"` from the flow's own fidelity list MUST give UNKNOWN with a finding that names the kind, the deciding list and the domain; never a computed or literal value (FR-064). It is never a pass. (Source: `docs/contract/flow.md`, "Rule lists"; RULE-05.)
 - **FR-023**: Evidence stamped as a concept overlay MUST never count as record geometry toward a gate obligation. (Source: RULE-47.)
 - **FR-024**: Removed at clarification. Refusing freeze and release while an approved item is changed since its approval, or a migrated decision is unconfirmed, is the approvals spec's (item 16, AP-7). (Source: owner, 2026-11-28.)
 
