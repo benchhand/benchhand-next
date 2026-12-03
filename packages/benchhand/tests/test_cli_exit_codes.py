@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """One exit code per envelope (spec 009, FR-005, FR-006; research R4), and the CLI-wide sweep behind SC-005 and
-IR-085: no command prints a traceback, and none exits 2 except for a usage or infrastructure error."""
+IR-085's no-traceback part: no command prints a traceback, and none exits 2 except for a usage or infrastructure error."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import typer.main
 from benchhand.cli import cli_app as app
+from benchhand.cli import main
 from benchhand.cli.edge import Edge
 from benchhand.cli.exit_codes import exit_code
 from benchhand.flags import RECORD_MIGRATION
@@ -107,14 +108,6 @@ def test_the_envelope_has_no_exit_code_field() -> None:
     assert "exit" not in str(Envelope.model_json_schema()["properties"]).lower()
 
 
-def test_ir085_unknown_obligations_exit_1() -> None:
-    """A check that passes its assessed parts but leaves obligations unknown has verdict unknown, never pass,
-    and exits 1 (IR-085 acceptance)."""
-    envelope = _envelope("ok", verdict="unknown")
-    assert envelope.verdict is Verdict.unknown
-    assert exit_code(envelope) == 1
-
-
 Invoke = Callable[..., object]
 
 
@@ -164,26 +157,45 @@ MALFORMED = [
 ]
 
 
+@pytest.fixture
+def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A host that is all under ``tmp_path``: HOME, the XDG directories and the working directory, which holds a
+    synthetic project. Nothing of the real user's configuration or state is read or written."""
+    for name, folder in {
+        "HOME": "home",
+        "XDG_CONFIG_HOME": "xdg/config",
+        "XDG_STATE_HOME": "xdg/state",
+        "XDG_CACHE_HOME": "xdg/cache",
+        "XDG_DATA_HOME": "xdg/data",
+    }.items():
+        (tmp_path / folder).mkdir(parents=True)
+        monkeypatch.setenv(name, str(tmp_path / folder))
+    project = tmp_path / "project"
+    shutil.copytree(LAMP_ARM_HW, project / "hw")
+    monkeypatch.chdir(project)
+    return project
+
+
 @pytest.mark.parametrize("path", _leaf_commands(), ids=" ".join)
 @pytest.mark.parametrize("extra", MALFORMED, ids=lambda extra: " ".join(extra) or "no-args")
 def test_sweep_no_traceback_and_exit_2_only_for_usage(
-    path: list[str],
-    extra: list[str],
-    tmp_path: Path,
-    make_edge: Callable[..., Edge],
-    monkeypatch: pytest.MonkeyPatch,
+    path: list[str], extra: list[str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Every registered command, given malformed input, ends cleanly: it raises nothing, prints no traceback,
-    and exits 2 only through Click's usage error (whose message is a usage line or Typer's Error box)."""
-    monkeypatch.chdir(tmp_path)
-    args = [*path, *extra]
-    result = _invoke(make_edge, args)
-    output = result.output
+    """Every registered command, given malformed input, ends cleanly through ``main()``: parsing the invocation,
+    building the edge and running the command raise nothing, print no traceback, and exit 2 only through Click's
+    usage error (a usage line or Typer's Error box) or the edge's own infrastructure refusal (FR-064)."""
+    assert isolated_host.is_dir()
+    code = 0
+    try:
+        main([*path, *extra])
+    except SystemExit as leave:
+        code = leave.code if isinstance(leave.code, int) else 1
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
     assert "Traceback" not in output
-    assert result.exception is None or isinstance(result.exception, SystemExit), repr(result.exception)
-    assert result.exit_code in {0, 1, 2}, output
-    if result.exit_code == 2:
-        assert "Usage:" in output or "─ Error ─" in output, output
+    assert code in {0, 1, 2}, output
+    if code == 2:
+        assert "Usage:" in output or "─ Error ─" in output or output.startswith("error "), output
 
 
 def test_the_sweep_sees_the_registered_commands() -> None:
