@@ -90,6 +90,7 @@ def test_report_has_elapsed_ms_and_version() -> None:
         ([(P, True), (U, False)], DoctorStatus.pass_),
         ([(P, True), (F, False)], DoctorStatus.pass_),
         ([(S, True), (P, True)], DoctorStatus.pass_),
+        ([(W, True)], DoctorStatus.pass_),
         ([(S, True), (S, True)], DoctorStatus.unknown),
         ([(S, True), (P, False)], DoctorStatus.unknown),
         ([(F, True), (U, True)], DoctorStatus.fail),
@@ -102,6 +103,7 @@ def test_report_has_elapsed_ms_and_version() -> None:
         "optional-unknown",
         "optional-fail",
         "required-skip-rest-pass",
+        "required-warn-only",
         "all-required-skipped",
         "required-skipped-optional-pass",
         "fail-beats-unknown",
@@ -127,6 +129,28 @@ def test_os_error_reports_errno_name_only() -> None:
     error = OSError(errno.EACCES, "Permission denied", "/home/x/secret")
     reason = report_of(Source("a", error=error)).checks[0].reason
     assert reason == "The check could not run (EACCES)."
+
+
+@pytest.mark.parametrize("bad_errno", [[1], {}, "EACCES", 99999])
+def test_os_error_with_odd_errno_uses_fixed_reason_and_later_sources_run(bad_errno: Any) -> None:
+    error = OSError(bad_errno, "boom")
+    after = Source("after")
+    report = report_of(Source("a", error=error), after)
+    assert report.checks[0].reason == "The check could not run (OSError)."
+    assert after.calls and [c.id for c in report.checks] == ["a", "after"]
+
+
+def test_source_cannot_emit_a_later_sources_fallback_id() -> None:
+    later = Source("later", error=RuntimeError("x"))
+    report = report_of(Source("first", [make("later", P)]), later)
+    assert [(c.id, c.status) for c in report.checks] == [("first", U), ("later", U)]
+    assert report.status is DoctorStatus.unknown
+
+
+def test_source_cannot_emit_a_later_sources_id_when_later_is_malformed() -> None:
+    report = report_of(Source("first", [make("later", P)]), Source("later", [object()]))
+    assert [c.id for c in report.checks] == ["first", "later"]
+    assert all(c.status is U for c in report.checks)
 
 
 def test_optional_source_failure_does_not_change_status() -> None:
