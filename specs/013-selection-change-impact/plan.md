@@ -88,7 +88,7 @@ and reports `recheck.git_unavailable` when it isn't (FR-037).
 - Every limit goes through spec 009's registry (ADR-0024).
 
 **Scale/Scope**: a record of up to a few hundred parts and requirements. Five capabilities' worth of behaviour:
-about 177 ported cases, 49 FRs and 8 register entries.
+about 177 ported cases, 52 FRs and 8 register entries.
 
 ## Constitution Check (before design)
 
@@ -231,10 +231,12 @@ What each block holds:
   - `SelectionRefresh.plan(record)` gives the new `assessment` and `status`, or nothing. `apply` writes it
     through `record.store`;
   - a confirmed choice whose inputs changed gives `reopened` and no write (FR-002 to FR-004);
-  - `confirm(decision, reviewed_sha256)`, the write that records a confirmation made in chat as a design
-    decision (D3; spec FR-046, FR-049). A matching digest confirms. A changed input gives
-    `selection.confirm_stale`, and an ineligible chosen candidate gives `selection.confirm_ineligible`. Neither
-    refusal writes;
+  - `confirm(decision, reviewed_sha256)`, which validates a confirmation made in chat as a design decision (D3;
+    spec FR-046, FR-049 to FR-051). A matching digest confirms. A changed input gives `selection.confirm_stale`,
+    and an ineligible chosen candidate gives `selection.confirm_ineligible`. It validates under the flow lock
+    and gives the selection write. The decision and that write publish as one commit of 001's write boundary.
+    Tests: a refusal leaves neither the decision nor the selection write behind; `report_sha256` from
+    `selection.assess` equals the one `confirm()` recomputes (FR-050);
   - ported: `test_impact.py` `a_changed_selection_input_reopens_the_confirmed_choice`,
     `a_colour_change_keeps_a_confirmed_selection_current` and `confirming_the_choice_is_no_selection_input`.
 - **B4**:
@@ -249,13 +251,14 @@ What each block holds:
   affected parts after freeze (FR-028). Ported: `a_reopened_stage_never_raises_the_recheck_threshold`, and new
   tests for the change set and the affected parts, which the prototype lacks.
 - **B6**: `git.py` reads a file from the index or from HEAD. `stamp()` and `verify(mode)` follow FR-032 to
-  FR-038 and FR-045 to FR-048. Verify's stale finding carries the changed-inputs list. The 61 cases of
+  FR-038, FR-045 to FR-048 and FR-052. Verify's stale finding carries the changed-inputs list. The 61 cases of
   `test_recheck.py` are ported with the `verify-project` fixture rebuilt. The IR-087 acceptance test is ported
   too. New tests:
   - two successive stamps, where the second replaces the first and verify reads the second (FR-045);
   - a stamp refused with `recheck.decision_not_staged` before the decision and the advance are staged, and a
     stamp at 23:59 that verifies at 00:01 against the unchanged staged tree (FR-047);
-  - an added, an edited and a deleted record file, each listed by verify (FR-048);
+  - an added, an edited and a deleted record file, each listed by verify (FR-048), and a list over the bound
+    cut in path order with the omitted count (FR-052);
   - the manifest bound is read from the limit registry, marked `STUB(bhn-ektj)` until the registry has it.
 - **B7**: the four descriptors as `const`s, with their arguments and payloads. It also makes the catalogue edits,
   and adds a contract test that each example validates.
@@ -342,7 +345,9 @@ All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the ow
 - **D3, re-confirming a reopened selection: in chat, as a design decision before the gate** (owner, Inbox
   msg_01M8XRHT2A8SRRCYAV9NHSZ6HY; the plan's recommendation).
   - The user confirms in chat. The design-decision tool, task `bhn-qnui` under epic `bhn-32ac` (the typed record
-    operations spec), records the decision and calls this spec's `confirm()` (spec FR-046).
+    operations spec), passes the reviewed digest to this spec's `confirm()`. `confirm()` validates it under
+    the flow lock before anything is published. The decision and the selection write then publish together
+    through 001's write boundary, or neither does (spec FR-051). A cross-epic note on `bhn-qnui` asks for this.
   - Once confirmed, `SelectionFacts.current` is true, so `layout_freeze` isn't blocked by the selection. The gate
     packet still lists the change, which list item 16 owns.
   - B3's `confirm()` blocks on `bhn-qnui`. Until it lands, B3's tests call `confirm()` directly, and the call

@@ -84,7 +84,8 @@ uv run pytest -q packages/benchhand-core/tests/recheck
 
 Expected: the ported cases pass. Among them:
 
-- a stamp at 23:59 with an advance decided at 00:01 verifies (IR-087);
+- with the approving decision and the advance staged before 23:59 and the stamp made at 23:59, verify at
+  00:01 against the unchanged index passes (IR-087, FR-047);
 - malformed input gives one named finding and exit 1;
 - an edited staged input makes the stamp stale, and the finding lists the changed inputs.
 

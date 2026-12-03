@@ -60,7 +60,8 @@ Each entry states the decision, the reason and the alternatives considered. All 
 - **Confirmation (D3, owner)**: the user confirms in chat, as a design decision before the gate.
   `confirm(decision, reviewed_sha256)` re-runs the assessment under the flow lock and refuses when its report
   digest differs from the one the user reviewed, or when the chosen candidate is ineligible (FR-049). Otherwise
-  it writes `status: confirmed` with that assessment, its input digest and `assessment.decision`. The new decision cites the one it
+  it gives the write of `status: confirmed` with that assessment, its input digest and `assessment.decision`,
+  which publishes with the decision as one commit, or not at all (FR-051). The new decision cites the one it
   replaces (ADR-0019 §3). The design-decision tool is task `bhn-qnui` of the typed record operations spec (epic
   `bhn-32ac`), which calls `confirm()` (spec FR-046).
 - **Rationale**: clarify Q1 rules out writing the digest alone, and Q5 makes `layout_freeze` require a current

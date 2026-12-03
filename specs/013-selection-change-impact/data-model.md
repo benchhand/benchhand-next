@@ -20,7 +20,7 @@ The payload of `selection.assess`. It is computed from the record and never stor
 | Field | Type | Rule |
 | --- | --- | --- |
 | `input_sha256` | `Common.sha256` | the digest of `DIGEST_SCOPE` the assessment read (FR-001) |
-| `report_sha256` | `Common.sha256` | the digest of the report itself, which `confirm()` takes as the reviewed digest (FR-049) |
+| `report_sha256` | `Common.sha256` | `fingerprints.digest` of the report payload with this field left out, attached after hashing; `confirm()` takes it as the reviewed digest (FR-049, FR-050) |
 | `recorded` | `{status, input_sha256?, decision?, current}` | the recorded assessment and whether its digest equals `input_sha256` |
 | `use_case` | `{ready, missing[], open_questions[]}` | each missing fact names its question and whether it could change the choice or safety (FR-008) |
 | `decisions` | list of `{part, candidates[], recommendation}` | one decision per part (FR-007) |
@@ -72,9 +72,9 @@ spec 001's flow lock to a temporary file, then renamed over `recheck.json` in on
 
 ### Recheck verdict (`recheck/verify`, new payload)
 
-`{mode, required, status, changed_inputs[], findings}`. `mode` is `staged` or `committed`. `status` is
-`pass`, `not_required` or `fail`. `changed_inputs` lists project-relative paths, cut at
-`impact.max_changed_inputs` (FR-038).
+`{mode, required, status, changed_inputs[], changed_inputs_omitted, findings}`. `mode` is `staged` or `committed`. `status` is
+`pass`, `not_required` or `fail`. `changed_inputs` lists project-relative paths sorted by path, cut at
+`impact.max_changed_inputs`, and `changed_inputs_omitted` counts the paths left out (FR-038, FR-052).
 
 ### Tool arguments (new)
 

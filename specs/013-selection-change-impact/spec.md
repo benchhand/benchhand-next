@@ -409,15 +409,29 @@ the stamp.
   (FR-032). (Source: RULE-35; IR-087; review round 1.)
 - **FR-048**: A stamp MUST hold a manifest that maps each record file of the tree it stamped, by
   project-relative path, to the SHA-256 of its bytes. Its record digest MUST be the digest of that manifest.
-  When the digest differs, verify MUST list each added, edited and deleted path (FR-038). The manifest's entry
+  When the digest differs, verify MUST list each added, edited and deleted path (FR-038), cut as FR-052 says.
+  The manifest's entry
   count MUST be bounded by a limit-registry entry, an estimate that a project may only lower (ADR-0024). (Source:
   FR-038; lead, review round 1.)
 - **FR-049**: The confirmation MUST take the digest of the selection assessment report the user reviewed.
   Holding spec 001's flow lock, it MUST re-run the assessment on the current record. It MUST refuse, writing
   nothing, with `selection.confirm_stale` when the new report's digest differs from the reviewed one, and with
   `selection.confirm_ineligible` when the chosen candidate is ineligible in the new report. Otherwise it MUST
-  write that assessment with its input digest, `status: confirmed` and the decision. (Source: FR-002; FR-018;
-  owner, 2026-12-03, D3; lead, review round 1.)
+  give the write of that assessment with its input digest, `status: confirmed` and the decision, published as
+  FR-051 says. (Source: FR-002; FR-018; owner, 2026-12-03, D3; lead, review round 1.)
+
+**Review round 2, 2026-12-03**
+
+- **FR-050**: `report_sha256` MUST be the digest, through spec 007's `fingerprints.digest`, of the report payload
+  with the `report_sha256` field left out. It is attached after hashing, so `selection.assess` and the
+  confirmation compute it the same way. (Source: FR-018; FR-049; review round 2.)
+- **FR-051**: The confirmation MUST validate the reviewed digest and the candidate under spec 001's flow lock
+  before either write is published. The design decision and the selection write MUST be published together as
+  one commit through spec 001's write boundary, or not at all. A refusal MUST leave neither the decision nor the
+  selection write behind. (Source: spec 001 FR-061; owner, 2026-12-03, D3; review round 2.)
+- **FR-052**: When verify's changed paths exceed `impact.max_changed_inputs`, it MUST keep the first paths in
+  sorted order by project-relative path, and MUST report the count of the paths it left out. (Source: FR-038;
+  FR-048; review round 2.)
 
 ### Key Entities
 
