@@ -24,10 +24,11 @@ own. The plan builds it in this order:
    the in-flight budget, result delivery, and shutdown.
 3. **B3, the session and its project.** Project resolution, `project.open` and the read-only state, plus the
    `contracts.describe` body and the schema and accepted-values resources over it.
-4. **B4, guide resources and prompts** over `flow.guide`. The record resources follow in **B4b** once `record.read`
-   (epic `bhn-32ac`) is registered.
-5. **B5, the jobs tools** (bead `bhn-3ca0.1`): `jobs.status`, `jobs.result` and `jobs.cancel` in Phase 3.
-   `jobs.start` and its replay cases follow in Phase 4 (spec 004 lead decision LD2).
+4. **B4, guide resources and prompts** over `flow.guide`, with the `stage` argument spec 008 adds (ruling D1). The
+   record resources follow in **B4b** once `record.read` (epic `bhn-32ac`) is registered.
+5. **B5, the jobs tools** (bead `bhn-3ca0.1`): `jobs.status`, `jobs.result` and `jobs.cancel` in Phase 3, and
+   `jobs.start`'s body bound behind the flag `jobs-start`, off by default (ruling D2). Phase 4 lifts the flag, and
+   `jobs.start`'s replay cases follow in **B5b** (spec 004 lead decision LD2).
 6. **B6, loopback HTTP**: `--http` with the bearer token, the `Host` and `Origin` checks, and one shared session.
 7. **B7, conformance and the Phase 3 gate**: every registered tool through the server, the refused start, each
    protocol revision, the secret scan, the timing criteria and the chat-only slice.
@@ -45,7 +46,9 @@ their own argument models (research R1).
 - New: `mcp` 2.3.0, pinned exactly (MIT). That is the SDK v2 the design plan names (§11) and the probe uses
   (`tools/probe/probe.py:9`). It brings `anyio`, `starlette`, `uvicorn`, `sse-starlette`, `httpx2`, `pyjwt`,
   `opentelemetry-api` and `mcp-types` with it. Each licence is checked when the dependency is added (research
-  R10). The dependency needs the owner's go-ahead at the implement step (AGENTS rule on new dependencies).
+  R10). The exact pin and its transitive dependencies (`starlette`, `uvicorn`, `pyjwt`, `opentelemetry-api`) need
+  the owner's go-ahead at the implement step, before the first task adds the dependency (AGENTS rule on new
+  dependencies). That owner item is bead `bhn-3ca0.speckit.implement.1`; it doesn't block the plan.
 - Existing: `benchhand-core` (the chain, the registry, the limit registry, the job service, the project layout),
   `benchhand-contracts` (the bundled schemas and models), and `benchhand.flags` (OpenFeature over `flags.yaml`).
 - The shared digest helper `benchhand_core.record.evidence.fingerprints.digest` is the only digest used, for the
@@ -177,15 +180,16 @@ Each delta is one bump of one file. The fields are in [data-model.md](data-model
 | C5 | `contracts/server/contracts-describe.tsp` | Provisional to stable, when `contracts.describe` is first listed | major, to `1.0.0` | spec 014 | B3 |
 | C6 | `contracts/envelope/envelope.tsp` | Provisional to stable when the first tools are listed (spec 008 research, `docs/contract/versioning.md`) | major, to `1.0.0` | spec 008 | B2 |
 | C7 | `contracts/env/doctor.tsp`, `contracts/env/setup.tsp`, `contracts/rules/*.tsp` | Provisional to stable when `env.doctor` is registered (spec 009 plan) | major, to `1.0.0`, one per file | spec 009 | B2 |
-| C8 | `contracts/flow/guide.tsp` | Adds optional `stage` to `GuideRequest`, if the owner takes D1 | minor (widens) | spec 008 | B4 |
+| C8 | `contracts/flow/guide.tsp` | Adds optional `stage` to `GuideRequest` (ruling D1; cross-epic request on `bhn-rfso`) | minor (widens) | spec 008 | B4 |
 | C9 | `contracts/flow/guide.tsp`, `contracts/envelope/retrieve.tsp` | Provisional to stable when `flow.guide` and `result.retrieve` are listed | major, to `1.0.0`, one per file | spec 008 | B4 |
-| C10 | `contracts/jobs/tools.tsp` (bead `bhn-1i5p`) | `jobs.start`'s descriptor gains flag `jobs-start`, if the owner takes D2 | minor | spec 004 | B5 |
+| C10 | `contracts/jobs/tools.tsp` (bead `bhn-1i5p`) | `jobs.start`'s descriptor gains flag `jobs-start`, off until Phase 4 (ruling D2; cross-epic request on `bhn-xh0h`) | minor | spec 004 | B5 |
 | C11 | `contracts/jobs/tools.tsp` | Provisional to stable when the job tools are listed (spec 004 plan) | major, to `1.0.0` | spec 004 | B5 |
 
 Every other tool contract (spec 001's flow tools, spec 003's version tools, spec 005's profile tools, spec 007's
 validation tools) moves to `1.0.0` in the PR that first lists its tool on MCP, by its own spec. B7 checks that no
-listed tool's contract is still provisional. C8 and C10 are changes to other specs' contracts, so they wait on the
-owner decisions below. A file that two deltas touch takes them in separate PRs, one bump each.
+listed tool's contract is still provisional. C8 and C10 are changes to other specs' contracts. Each is that spec's
+change, with its own review, and this spec edits neither file. Until each lands, this spec works behind a stub (see
+"Lead rulings" below). A file that two deltas touch takes them in separate PRs, one bump each.
 
 ## Build order and phases
 
@@ -194,21 +198,23 @@ owner decisions below. A file that two deltas touch takes them in separate PRs, 
 | **B1. Contracts and the binding seam** (lands first) | 3 | spec 011's registry (`bhn-hrzx`, closed) and limit registry | C1 to C3, the four `server.*` limit entries, `bound_registry()` with its ports. **Spec 009's `debug call` (`bhn-li5a`) and read-only generator (`bhn-y6x2`) block on `bound_registry()`.** Every spec that binds a Phase 3 body adds it to `bindings.py` from here on. |
 | **B2. The stdio server** | 3 | B1; spec 008's envelope at its final 0.x (`bhn-9l9`) for C6; spec 009's bodies for the three registered descriptors (`bhn-95yf` and its admin peers) for the shipped start | `serve()` that spec 009's launcher (`bhn-n48f`) hands over to; the transport, negotiation, instructions, listing, call path, budgets, result delivery, the telemetry boundary and shutdown. **`bhn-n48f` and the parity swap `bhn-ne1a` block on `serve()`.** Runs on a fixture registry until every shipped descriptor has a body. |
 | **B3. Session, `project.open`, `contracts.describe`** | 3 | B2; spec 003's `ProjectLayout` (on `main`) | Project resolution, roots, the read-only state, both bodies, the schema and accepted-values resources, C4 and C5. |
-| **B4. Guide resources and prompts** | 3 | B3; spec 008's guide service (`bhn-gnok`) and instructions (`bhn-a6dy`); D1 | `guide://stage/<stage>`, `/benchhand:stage`, C9. |
+| **B4. Guide resources and prompts** | 3 | B3; spec 008's guide service (`bhn-gnok`) and instructions (`bhn-a6dy`). The named-stage reads need C8 (spec 008, `bhn-rfso`); until it lands they run behind `STUB(bhn-rfso)` | `guide://stage/<stage>`, `/benchhand:stage`, C9. The swap of `STUB(bhn-rfso)` for the `stage` argument once C8 lands. |
 | **B4b. Record resources** | 3 | B4; `record.read` registered by epic `bhn-32ac` | The record resources over `record.read` (FR-033, FR-052). |
-| **B5. The jobs tools, Phase 3 part** (bead `bhn-3ca0.1`) | 3 | B2 and D2. Spec 004's operations (`bhn-rgjg`, `bhn-mol-zg6.4`) and descriptors (`bhn-1i5p`). Spec 011's finaliser (`bhn-zjg6`). Spec 008's builder (`bhn-9l9`). | The bodies of `jobs.status`, `jobs.result` and `jobs.cancel`. Tests of a dropped call and a reconnect, of the outer `jobs.result` audit beside the inner digest, and of the request budget at dispatch. C10 and C11. |
-| **B5b. `jobs.start` and its replays** | 4 | B5; the first registered job kind | `jobs.start`'s body listed, the replay branches, and the cancel from a second connection over `--http`. |
+| **B5. The jobs tools, Phase 3 part** (bead `bhn-3ca0.1`) | 3 | B2. Spec 004's operations (`bhn-rgjg`, `bhn-mol-zg6.4`) and descriptors (`bhn-1i5p`). Spec 011's finaliser (`bhn-zjg6`). Spec 008's builder (`bhn-9l9`). The flag on `jobs.start` needs C10 (spec 004, `bhn-xh0h`); until it lands, `jobs.start`'s binding is `STUB(bhn-xh0h)` | The bodies of `jobs.status`, `jobs.result` and `jobs.cancel`, and `jobs.start`'s body bound behind the flag `jobs-start`. Tests of a dropped call and a reconnect, of the outer `jobs.result` audit beside the inner digest, of the request budget at dispatch, and that `jobs.start` is neither listed nor callable with the flag off. The swap of `STUB(bhn-xh0h)` once C10 lands. C11. |
+| **B5b. `jobs.start` and its replays** | 4 | B5 with C10 landed; Phase 4 lifting `jobs-start`; the first registered job kind | `jobs.start` listed, the replay branches, and the cancel from a second connection over `--http`. |
 | **B6. Loopback HTTP** | 3 | B2, B3 | `--http` on loopback, the token file, the `Host`, `Origin` and bearer checks as ASGI middleware, the shared session (FR-041, FR-042, FR-050). |
-| **B7. Conformance and the Phase 3 gate** | 3 | B2 to B6; every Phase 3 tool body registered | FR-044 to FR-047, FR-051, SC-001 to SC-010; spec 011's entry-surface check for MCP (011 FR-060); the phase-doc lines for the named gaps; no listed tool contract still provisional. |
+| **B7. Conformance and the Phase 3 gate** | 3 | B2 to B6; every Phase 3 tool body registered; C8 and C10 landed and both stubs swapped | FR-044 to FR-047, FR-051, SC-001 to SC-010; spec 011's entry-surface check for MCP (011 FR-060); the phase-doc lines for the named gaps; no listed tool contract still provisional. A check that `STUB(bhn-rfso)` and `STUB(bhn-xh0h)` are gone. |
 
 Delivery order:
 
 1. B1.
 2. B2.
-3. B3 and B5, in parallel.
-4. B4 and B6.
+3. B3 and B5, in parallel. B5 doesn't wait on C10: it lands with `STUB(bhn-xh0h)`.
+4. B4 and B6. B4 doesn't wait on C8: it lands with `STUB(bhn-rfso)`.
 5. B4b, when `bhn-32ac` lands.
-6. B7, at the Phase 3 gate.
+6. The two stub swaps, each when its contract change lands: B4's when C8 lands on `bhn-rfso`, B5's when C10 lands
+   on `bhn-xh0h`.
+7. B7, at the Phase 3 gate, after both swaps.
 
 B5b is Phase 4.
 
@@ -222,8 +228,8 @@ B5b is Phase 4.
 
 | # | With | Mismatch | Effect | Resolution |
 | --- | --- | --- | --- | --- |
-| M1 | 008 | `GuideRequest` has `role` and `unit` and no `stage` (008 data-model.md:161). FR-032 and User Story 5 read `guide://stage/<stage>` for any stage. | The per-stage resource can't come from `flow.guide`. | Owner decision D1. |
-| M2 | 004 | LD2 lists `jobs.start` in Phase 4, and FR-035 binds all four. The registry refuses an entry without a body (011 FR-070), so `jobs.start`'s descriptor in `bhn-1i5p` needs a body from Phase 2 on. | Without a flag, `jobs.start` is listed in Phase 3. | Owner decision D2. The binding of FR-035 is split between B5 and B5b. |
+| M1 | 008 | `GuideRequest` has `role` and `unit` and no `stage` (008 data-model.md:161). FR-032 and User Story 5 read `guide://stage/<stage>` for any stage. | The per-stage resource needs a `stage` argument on `flow.guide`. | Lead ruling D1: spec 008 adds the argument (C8); `STUB(bhn-rfso)` until it lands. |
+| M2 | 004 | LD2 lists `jobs.start` in Phase 4, and FR-035 binds all four. The registry refuses an entry without a body (011 FR-070), so `jobs.start`'s descriptor in `bhn-1i5p` needs a body from Phase 2 on. | Without a flag, `jobs.start` is listed in Phase 3. | Lead ruling D2: spec 004 flags the descriptor `jobs-start` (C10); `STUB(bhn-xh0h)` until it lands. The binding of FR-035 is split between B5 and B5b. |
 | M3 | 009 | 009 plan M13 asks for a library call that binds every body in process, without the server. | `debug call` can't share the path otherwise. | `bound_registry()` in B1 (research R3). |
 | M4 | 008 | 008 plan M12 asks for the instructions verbatim, at most one text copy of the envelope, and `result.retrieve` registered with the others. | | Met: FR-010, FR-023 (clarify Q4), and `result.retrieve` is bound in `bindings.py` by spec 008. |
 | M5 | 011 | 011 research R13: the SDK's own validation must stay off. | | Met: the low-level server validates no argument or output, and FastMCP isn't used (research R1). |
@@ -241,18 +247,28 @@ B5b is Phase 4.
 
 No violation needs a justification.
 
-## Decisions for the owner
+## Lead rulings on the plan decisions (2026-12-03)
 
-- **D1. A stage argument for `flow.guide`** (M1). Option A: spec 008 adds an optional `stage` to `GuideRequest`
-  (C8, minor), and `guide://stage/<stage>` reads that stage's guide. Option B: only `guide://stage/current` is
-  served, and the per-stage resources are dropped from FR-032. **Recommended: A.** The design plan publishes the
-  guide per stage (§9), FR-032 and User Story 5 read a named stage, and the change widens 008's contract only.
-  Without it, B4 serves the current stage alone.
-- **D2. When `jobs.start` is listed** (M2). Option A: spec 004 gives `jobs.start`'s descriptor a flag
-  `jobs-start`, off by default (C10), and this spec binds a body that refuses every kind until Phase 4 lifts the
-  flag. Option B: `jobs.start` is listed in Phase 3, and every call is refused as an unknown kind until a kind
-  registers. **Recommended: A.** It keeps LD2's phase, and a flag is how the registry leaves a tool out
-  (011 FR-013). B lists a tool the agent can never use, which `flow.guide` would have to explain.
+Both decisions are ruled. They are requirements, not open questions (comment on epic `bhn-3ca0`).
+
+- **D1 = A. A stage argument for `flow.guide`** (M1, FR-032). Spec 008 adds an optional `stage` to `GuideRequest`
+  in `contracts/flow/guide.tsp` (C8, minor, widens), with its own review. The cross-epic request is posted on
+  spec 008's epic `bhn-rfso`. A read of `guide://stage/<stage>` calls `flow.guide` with that stage, and the `stage`
+  prompt does the same.
+  - **Stub.** Until C8 lands, B4 carries `STUB(bhn-rfso)`: it lists the current stage's resource only and calls
+    `flow.guide` without a stage. A read of any other stage is `refused`, naming the current stage.
+  - **Delivery.** B4 lands with the stub. Its swap to the `stage` argument waits on C8, and B7 waits on the swap.
+- **D2 = A. `jobs.start` behind a flag** (M2, FR-035). Spec 004 puts `jobs.start`'s descriptor in
+  `contracts/jobs/tools.tsp` behind the feature flag `jobs-start`, off by default until Phase 4 (C10, minor), with
+  its own review. The cross-epic request is posted on spec 004's epic `bhn-xh0h`. This spec's registry binds
+  `jobs.start`'s body behind that flag (011 FR-013), so with the flag off the tool is neither listed nor callable.
+  - **Stub.** Until C10 lands, `jobs.start`'s binding in B5 carries `STUB(bhn-xh0h)`: a body that refuses every call
+    as flagged off. The descriptor has no flag yet, so the stub alone can't keep the tool out of the listing.
+  - **Delivery.** B5's three Phase 3 bodies don't wait on C10. The swap waits on C10, and B7 waits on the swap, so
+    the Phase 3 gate never lists `jobs.start`. B5b waits on Phase 4 lifting the flag.
+
+The `mcp==2.3.0` pin is not a plan decision. It is an implement-time owner item, bead
+`bhn-3ca0.speckit.implement.1` (Technical Context).
 
 ## Existing beads mapped to plan blocks
 
@@ -271,9 +287,10 @@ stay with their own spec and get a `blocks` edge.
 | `bhn-aeb9` import rule | 011 | closed; B2 extends its edge list | |
 | `bhn-zjg6` result finaliser | 011 | B5 needs it | |
 | `bhn-9l9` envelope builder | 008 | B2 (C6) and B5 need it | |
-| `bhn-gnok` guide service, `bhn-a6dy` instructions | 008 | B4, and B2 for the instructions | |
+| `bhn-gnok` guide service, `bhn-a6dy` instructions | 008 | B4, and B2 for the instructions | C8 lands through the cross-epic request on `bhn-rfso`. |
 | `bhn-pmpp` `result.retrieve` API test | 008 | B7 runs it through the server | |
-| `bhn-1i5p`, `bhn-rgjg`, `bhn-mol-zg6.4` | 004 | B5 | |
+| `bhn-1i5p`, `bhn-rgjg`, `bhn-mol-zg6.4` | 004 | B5 | C10 lands through the cross-epic request on `bhn-xh0h`. |
+| `bhn-3ca0.speckit.implement.1` `mcp` pin review | 014 | B2 | Owner go-ahead on `mcp==2.3.0` and its transitive dependencies, before the first implement task. |
 | `bhn-ektj` limit swap | 009 | B1 registers the `server` entries | |
 | `bhn-i9x4` docs/specs page | lead | none | Deferred by lead ruling 2026-12-03. |
 

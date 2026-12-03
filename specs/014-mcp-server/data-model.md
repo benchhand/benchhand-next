@@ -108,7 +108,8 @@ What `bound_registry()` hands the bodies (research R3). Each is a protocol defin
 implemented by the edge:
 
 - `ProjectSession`: `binding()` and `bind(folder)`, used by `project.open`;
-- `JobServicePort`: the process's job service, used by the four job bodies;
+- `JobServicePort`: the process's job service, used by the four job bodies. `jobs.start`'s body is bound behind the
+  flag `jobs-start` on its descriptor (ruling D2; `STUB(bhn-xh0h)` until spec 004's flag lands);
 - `debug call` passes a one-shot session with no binding change after start.
 
 ### Baseline table
@@ -120,8 +121,8 @@ A row is listed only when its tool is in the `mcp` view (FR-030).
 | --- | --- | --- |
 | `schema://<dir>/<name>` | `contracts.describe` | B3 |
 | `values://<dir>/<name>{pointer}` | `contracts.describe` | B3 |
-| `guide://stage/<stage>` | `flow.guide` | B4 |
-| prompt `stage` (`/benchhand:stage`) | `flow.guide` | B4 |
+| `guide://stage/<stage>` | `flow.guide`, with `stage` set to `<stage>` (ruling D1; current stage only under `STUB(bhn-rfso)` until spec 008's argument lands) | B4 |
+| prompt `stage` (`/benchhand:stage`) | `flow.guide`, the same mapping | B4 |
 | the record resources | `record.read` (epic `bhn-32ac`) | B4b |
 
 ## Telemetry boundary

@@ -264,13 +264,13 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 
 - **FR-030**: Each resource and prompt MUST be an enhancement over a baseline tool that returns the same content. The server MUST list a resource or prompt only when its baseline tool is in the `mcp` view. (Source: ADR-0018; catalogue "MCP resources, prompts and Apps".)
 - **FR-031**: A resource read or a prompt get MUST run as a call of its baseline tool through the chain, with surface `mcp`, so it gets the same validation, audit and provenance. (Source: 011 FR-022; constitution I.)
-- **FR-032**: Phase 3 MUST serve `guide://stage/<stage>` resources and a `stage` prompt, shown as `/benchhand:stage`, over `flow.guide`, publishing spec 008's one guide source. (Source: design plan §9; 008 FR-028; catalogue `guide-service`.)
+- **FR-032**: Phase 3 MUST serve `guide://stage/<stage>` resources and a `stage` prompt, shown as `/benchhand:stage`, over `flow.guide`, publishing spec 008's one guide source. A read of `guide://stage/<stage>` MUST call `flow.guide` with that stage as its optional `stage` argument, which spec 008 adds to its guide request. Until that argument exists, only the project's current stage MAY be served. (Source: design plan §9; 008 FR-028; catalogue `guide-service`; lead ruling D1, 2026-12-03.)
 - **FR-033**: The server MUST serve the record as resources once `record.read` is in the `mcp` view. The typed record operations spec (epic `bhn-32ac`) owns `record.read`, and until it lands no record resource is listed. (Source: owner, 2026-12-03, clarify Q5; design plan Phase 3; catalogue `record-store`, `record-ops`.)
 - **FR-034**: No guidance or workflow step MAY depend on a resource or prompt reaching the model. (Source: 008 FR-033; ADR-0018.)
 
 **The jobs tools**
 
-- **FR-035**: The server MUST bind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` from their registry entries to spec 004's operations, and turn each typed outcome into an envelope with spec 008's builder. The replay outcomes MUST follow User Story 4, scenario 2. (Source: bead `bhn-3ca0.1`; 004 FR-021, FR-046, FR-047.)
+- **FR-035**: The server MUST bind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` from their registry entries to spec 004's operations, and turn each typed outcome into an envelope with spec 008's builder. The replay outcomes MUST follow User Story 4, scenario 2. `jobs.start` MUST sit behind the feature flag `jobs-start` on its spec 004 descriptor. That flag is off by default until Phase 4. With the flag off, `jobs.start` MUST NOT be listed or callable. (Source: bead `bhn-3ca0.1`, 004 FR-021, FR-046, FR-047 and LD2; 011 FR-013; lead ruling D2, 2026-12-03.)
 - **FR-036**: A job MUST keep running when its starting call drops or its client disconnects, and a later connection MUST fetch its status and result by id. (Source: 004 FR-029, FR-030.)
 - **FR-037**: The `jobs.result` call MUST get its own audit entry and stamp, and the kept result inside it MUST keep the RFC 8785 sha256 its finaliser wrote. (Source: 004 FR-049; 011 A4; bead `bhn-3ca0.1`.)
 
@@ -348,9 +348,9 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 ## Dependencies
 
 - **Spec 011** (`bhn-pbxi`): the registry, the chain, dispatch, the strict parser, the call context, the telemetry content, and the import rule (bead `bhn-aeb9`).
-- **Spec 008** (`bhn-rfso`): the envelope builder, `flow.guide`, `result.retrieve`, the instructions text (bead `bhn-a6dy`) and the guide content.
+- **Spec 008** (`bhn-rfso`): the envelope builder, `flow.guide` with its optional `stage` argument (FR-032), `result.retrieve`, the instructions text (bead `bhn-a6dy`) and the guide content.
 - **Spec 009** (`bhn-3muc`): the `mcp` launcher (bead `bhn-n48f`), `debug call` (bead `bhn-li5a`) and its parity swap against this server (bead `bhn-ne1a`), the limit registry, and `env.doctor` (bead `bhn-95yf`).
-- **Spec 004** (`bhn-xh0h`): the job operations (beads `bhn-rgjg`, `bhn-mol-zg6.4`) and the job descriptors (bead `bhn-1i5p`).
+- **Spec 004** (`bhn-xh0h`): the job operations (beads `bhn-rgjg`, `bhn-mol-zg6.4`), the job descriptors (bead `bhn-1i5p`) and the `jobs-start` flag on `jobs.start`'s descriptor (FR-035).
 - **Spec 001** (`bhn-k8ci`), **spec 003** (`bhn-zmoz`), **spec 005** (`bhn-h1c3`) and **spec 007** (`bhn-otl0`): the tools they bind, which this server lists once they are in the registry.
 - **Spec 010** (`bhn-mol-psm3`): ending the providers at shutdown.
 - **The GROUND spec** (list item 1, `bhn-ayew`): the tool that creates a project's record, which `project.open` names as its next action once it is registered (FR-028).

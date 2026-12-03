@@ -131,7 +131,8 @@ Each is rechecked when the dependency is added.
 ## R10. The dependency
 
 - **Decision**: `mcp==2.3.0`, exact, in `packages/benchhand` only. Renovate proposes each bump, and each bump reruns
-  B7 and rechecks R1, R2 and R7.
+  B7 and rechecks R1, R2 and R7. The pin and its transitive dependencies (`starlette`, `uvicorn`, `pyjwt`,
+  `opentelemetry-api`) wait on the owner's go-ahead at implement, bead `bhn-3ca0.speckit.implement.1`.
 - **Facts**: `mcp` 2.3.0 is MIT. Its server middleware interface is marked provisional in 2.x
   (`server/lowlevel/server.py:448`), which is why the pin is exact.
 - **Licences**: `tests/test_package_licences.py` checks the new transitive packages when the dependency is added.
