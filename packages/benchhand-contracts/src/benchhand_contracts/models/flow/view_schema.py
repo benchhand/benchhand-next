@@ -6,6 +6,7 @@ from __future__ import annotations
 from pydantic import ConfigDict, Field, RootModel
 from ..record import (
     decision_schema,
+    manufacturing_check_result_schema,
     manufacturing_selection_schema,
     requirements_schema,
     trial_schema,
@@ -100,11 +101,19 @@ class IterationsAndCoverageView(ContractModel):
     """
     The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
+    iterations: list[activation_schema.ExpectedCheckFacts]
+    """
+    The iterations: the version's expected checks, each at its iteration, as flow/activation's VersionFacts.expected_checks holds them (FR-067, FR-072)
+    """
+    coverage: list[activation_schema.ResultFacts]
+    """
+    The coverage: the results of the expected checks, one per check, bundle and obligation, as flow/activation's VersionFacts.results holds them, applicable or not (FR-067, FR-072)
+    """
 
 
 class PacketsView(ContractModel):
     """
-    Issue a revision: the packets and their entry criteria (FR-067)
+    Issue a revision: the packets and their entry criteria (FR-067). The entry criteria are the facts FR-072 reads for an issue: the expected checks at the release iteration, their results, the failed checks and the applicable outputs. The if, which every view meets, narrows release_checks to the release iteration without a sibling beside the items' $ref
     """
 
     model_config = ConfigDict(
@@ -130,6 +139,31 @@ class PacketsView(ContractModel):
     findings_by_route: list[FindingsOfActivity]
     """
     The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
+    """
+    packets: Annotated[
+        list[
+            manufacturing_check_result_schema.BenchhandManufacturingIntentCheckResultResultJsonOfAHwChecksVSBundle
+        ],
+        Field(max_length=3200),
+    ]
+    """
+    The packets: the version's validated manufacturing-check packets, each a result.json that spec 007's evidence reader collects from a sealed result bundle bound to the version and that meets record/manufacturing-check-result, upgraded in memory when it is the prototype's. A packet the reader refuses is never here: it stays its packet.invalid or packet.unupgradable finding, in the result envelope's findings. At most the ceiling of flow.max_view_packets, which counts these packets; a version with more than its tuned value refuses the view, which never drops a packet
+    """
+    release_checks: list[activation_schema.ExpectedCheckFacts]
+    """
+    The version's expected checks at the release iteration, which keeps the freeze's checks (FR-072)
+    """
+    release_results: list[activation_schema.ResultFacts]
+    """
+    The results of the release iteration's checks, as flow/activation's VersionFacts.results holds them, applicable or not (FR-072)
+    """
+    failed: list[activation_schema.CheckId]
+    """
+    The expected checks with a failed applicable result on the version, as flow/activation's VersionFacts.failed holds them. Any one keeps the version from issue for good (FR-072)
+    """
+    outputs: list[activation_schema.OutputFacts]
+    """
+    The version's applicable outputs, each with its seal, as flow/activation's VersionFacts.outputs holds them (FR-072)
     """
 
 
@@ -252,6 +286,30 @@ class BenchhandPerPhaseViewDataProvisional(
                         }
                     ],
                     "findings_by_route": [],
+                    "packets": [],
+                    "release_checks": [
+                        {
+                            "check": "sweep.full",
+                            "iteration": "release",
+                            "present": True,
+                            "bound": True,
+                            "sealed": True,
+                            "complete": True,
+                        }
+                    ],
+                    "release_results": [
+                        {
+                            "check": "sweep.full",
+                            "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                            "obligation": "assembly.access@op:op-1",
+                            "outcome": "unknown",
+                            "due": True,
+                            "in_scope": True,
+                            "accepted_not_verified": True,
+                        }
+                    ],
+                    "failed": [],
+                    "outputs": [],
                 },
             ],
             title="benchhand per-phase view data, provisional",

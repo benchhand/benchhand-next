@@ -21,23 +21,23 @@ Relationships in diagram 1:
 | text_fact | inheritance (the source is the parent) | fact_unknown | — |
 | quantity_fact | inheritance (the source is the parent) | fact_unknown | — |
 | money_fact | inheritance (the source is the parent) | fact_unknown | — |
-| criterion | inheritance (the source is the parent) | assembly_operation.edge_distance.criterion (record/assembly) | — |
-| fact | inheritance (the source is the parent) | fact_unknown | — |
-| texts_fact | inheritance (the source is the parent) | fact_unknown | — |
-| boolean_fact | inheritance (the source is the parent) | fact_unknown | — |
-| criterion_or_unknown | inheritance (the source is the parent) | criterion | — |
-| criterion_or_unknown | inheritance (the source is the parent) | fact_unknown | — |
 | finding | composition via `subject` | subject | 1 |
 | finding.measured | inheritance (the source is the parent) | quantity (common/quantity) | — |
 | finding.measured | inheritance (the source is the parent) | finding.measured.2 | — |
 | finding.measured | inheritance (the source is the parent) | fact_unknown | — |
 | finding | composition via `measured` | finding.measured | 1 |
+| criterion_or_unknown | inheritance (the source is the parent) | criterion | — |
+| criterion_or_unknown | inheritance (the source is the parent) | fact_unknown | — |
 | finding | composition via `criterion` | criterion_or_unknown | 1 |
 | finding.method | composition via `evidence` | file_hash | 0..* |
 | finding | composition via `method` | finding.method | 1 |
 | finding | composition via `alternatives` | finding.alternatives | 0..* |
 | finding.recheck | composition via `scope` | subject | 0..* |
 | finding | composition via `recheck` | finding.recheck | 1 |
+| criterion | inheritance (the source is the parent) | assembly_operation.edge_distance.criterion (record/assembly) | — |
+| fact | inheritance (the source is the parent) | fact_unknown | — |
+| texts_fact | inheritance (the source is the parent) | fact_unknown | — |
+| boolean_fact | inheritance (the source is the parent) | fact_unknown | — |
 | use_case.service_class (record/product) | inheritance (the source is the parent) | fact_unknown | — |
 | use_case.consequences.severity (record/product) | inheritance (the source is the parent) | fact_unknown | — |
 | use_case.evidence_policy (record/product) | inheritance (the source is the parent) | fact_unknown | — |
@@ -84,9 +84,9 @@ Relationships in diagram 2:
 | fact_known | inheritance (the source is the parent) | use_case.service_class.known (record/product) | — |
 | fact_known | inheritance (the source is the parent) | use_case.consequences.severity.known (record/product) | — |
 
-### 3. `texts_fact`
+### 3. `obligation_outcome`
 
-![Diagram 3 of record/common, texts_fact: the table below lists its relationships](common/03-texts-fact.svg)
+![Diagram 3 of record/common, obligation_outcome: the table below lists its relationships](common/03-obligation-outcome.svg)
 
 Relationships in diagram 3:
 
@@ -101,6 +101,7 @@ Relationships in diagram 3:
 | quantity_fact | inheritance (the source is the parent) | quantity_fact.known | — |
 | quantity_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | money_fact | inheritance (the source is the parent) | fact_not_applicable | — |
+| obligation_outcome | composition via `source` | source | 0..1 |
 | fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | inheritance (the source is the parent) | texts_fact.known | — |
 | texts_fact | inheritance (the source is the parent) | texts_fact.known | — |
@@ -110,7 +111,6 @@ Relationships in diagram 3:
 | boolean_fact | inheritance (the source is the parent) | boolean_fact.known | — |
 | boolean_fact | inheritance (the source is the parent) | fact_unknown | — |
 | boolean_fact | inheritance (the source is the parent) | fact_not_applicable | — |
-| obligation_outcome | composition via `source` | source | 0..1 |
 | waiver | composition via `subject` | subject | 1 |
 
 Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`record/assembly`](assembly.md), [`record/part`](part.md), [`record/product`](product.md).
@@ -134,21 +134,6 @@ A measurable or categorical acceptance criterion with its source
 | `source` | `source` | yes |  |
 | `conditions` | `text` | no |  |
 | `note` | `text` | no |  |
-
-### `criterion_or_unknown` «union»
-
-In diagram 1.
-
-No fields of its own.
-
-### `file_hash`
-
-In diagram 1.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `path` | `project_path` | yes | project-relative, under hw/ |
-| `sha256` | `sha256` | yes |  |
 
 ### `finding`
 
@@ -192,6 +177,12 @@ In diagram 1.
 |---|---|---|---|
 | `text` | `text` | yes |  |
 
+### `criterion_or_unknown` «union»
+
+In diagram 1.
+
+No fields of its own.
+
 ### `finding.method`
 
 In diagram 1.
@@ -201,6 +192,15 @@ In diagram 1.
 | `name` | `text` | yes |  |
 | `tool` | `text` | no |  |
 | `evidence` | `file_hash[1..*]` | no |  |
+
+### `file_hash`
+
+In diagram 1.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `project_path` | yes | project-relative, under hw/ |
+| `sha256` | `sha256` | yes |  |
 
 ### `finding.alternatives`
 
@@ -403,6 +403,22 @@ In diagram 2.
 |---|---|---|---|
 | `status` | `discriminator` | yes |  |
 
+### `obligation_outcome`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `obligation` | `obligation_id` | yes |  |
+| `outcome` | `outcome = pass\|fail\|unknown\|not_applicable\|not_assessed` | yes |  |
+| `reason` | `not_assessed_reason = calibration_off\|no_capability_profile` | no |  |
+| `level` | `evidence_level = cad_valid\|geometrically_manufacturable\|process_planned\|simulation_supported\|physically_validated` | no |  |
+| `method` | `text` | yes |  |
+| `source` | `source` | no |  |
+| `uncertainty` | `text` | no |  |
+| `coverage` | `text` | yes | what the method covered, and what it did not |
+| `findings` | `semantic_ids` | no |  |
+
 ### `texts_fact` «abstract»
 
 In diagram 3.
@@ -430,22 +446,6 @@ A feature of a part, by its semantic drawing-feature id, and optionally a region
 | `feature` | `semantic_id` | yes |  |
 | `region` | `semantic_id` | no |  |
 | `component` | `semantic_id` | no |  |
-
-### `obligation_outcome`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `obligation` | `obligation_id` | yes |  |
-| `outcome` | `outcome = pass\|fail\|unknown\|not_applicable\|not_assessed` | yes |  |
-| `reason` | `not_assessed_reason = calibration_off\|no_capability_profile` | no |  |
-| `level` | `evidence_level = cad_valid\|geometrically_manufacturable\|process_planned\|simulation_supported\|physically_validated` | no |  |
-| `method` | `text` | yes |  |
-| `source` | `source` | no |  |
-| `uncertainty` | `text` | no |  |
-| `coverage` | `text` | yes | what the method covered, and what it did not |
-| `findings` | `semantic_ids` | no |  |
 
 ### `waiver`
 
