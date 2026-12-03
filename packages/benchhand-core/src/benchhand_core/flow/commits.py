@@ -457,6 +457,12 @@ def decision_at(root: Root, commit_id: str) -> str | None:
     return None
 
 
+def decision_files(root: Root) -> tuple[str, ...]:
+    """The project path of each decision file, named DR-###-<slug>.md, from the confined listing, in name order."""
+    names = sorted(name for name in _names(root, documents.DECISIONS_DIR) if DECISION_FILE.fullmatch(name))
+    return tuple(documents.decision_path(name) for name in names)
+
+
 def highest_decision(root: Root) -> int:
     """The highest decision id a decision file is named with, 0 when there is none."""
     found = (DECISION_FILE.fullmatch(name) for name in _names(root, documents.DECISIONS_DIR))

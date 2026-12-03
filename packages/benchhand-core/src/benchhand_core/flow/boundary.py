@@ -53,7 +53,6 @@ import dataclasses
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
 
 from benchhand_contracts import Finding
 
@@ -181,14 +180,14 @@ def _status(root: Root, key: str, state: CommitState) -> DecisionStatus:
     return DecisionStatus.effective if effective else DecisionStatus.pending
 
 
-def decision_statuses(root: Path) -> dict[str, DecisionStatus]:
+def decision_statuses(root: Root) -> dict[str, DecisionStatus]:
     """The status of each decision a commit wrote, by id. A decision with no commit, such as one written by
     hand, has none and is read as it stands."""
     with project_anchor(root) as at:
         return {key: _status(at, key, state) for key, state in commit_states(at).items()}
 
 
-def ignored_decisions(root: Path) -> frozenset[str]:
+def ignored_decisions(root: Root) -> frozenset[str]:
     """The ids of the decisions every reader ignores: pending, superseded or conflicted (FR-061). Gate
     derivation, the stage check, next actions, the guide and `policy.get` read through this."""
     return frozenset(
@@ -196,7 +195,7 @@ def ignored_decisions(root: Path) -> frozenset[str]:
     )
 
 
-def effective_text(root: Path, path: str) -> bytes | None:
+def effective_text(root: Root, path: str) -> bytes | None:
     """The bytes a reader takes for the effect target `path`, so the stage stays where it was until a decision
     is in force (FR-061). It walks back through the commits with an effect at `path`, newest first, from the
     file's own bytes. An effective commit gives the bytes reached. A commit that isn't effective, and whose swap
