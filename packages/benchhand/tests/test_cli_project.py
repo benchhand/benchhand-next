@@ -134,9 +134,11 @@ probe_group.command("probe", context_settings={"allow_extra_args": True, "ignore
 )
 
 
-@probe_group.callback()
 def probe_root(label: Annotated[str | None, typer.Option("--label")] = None) -> None:
     """A root with its own option that takes a value."""
+
+
+probe_group.callback()(probe_root)
 
 
 PROBES = {"command": (probe_app, []), "subcommand": (probe_group, ["--label", "x", "probe"])}
