@@ -4892,6 +4892,7 @@ cli:
       - container-launcher-phase
     note: Removes containers whose launcher is gone.
   - name: setup
+    descriptor: env.setup
     capability: setup
     status: planned
     phase: 3

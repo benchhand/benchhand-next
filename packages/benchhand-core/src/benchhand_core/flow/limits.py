@@ -8,7 +8,8 @@ A flow, policy or contribution file over its byte bound, or nested deeper than i
 `flow.load.limit_exceeded` finding that names the bound, before it is parsed. One with an alias to a collection is
 refused with one `flow.load.alias_not_allowed` finding, since a shallow file of such aliases can expand without
 bound, or cycle, when it is built. `file_bound` is the check each loader runs on the bytes it was given. One load reports at most its issue bound, then one `flow.load.too_many_issues`
-finding with the count of the rest (`capped`). An evaluation whose activation holds a list over its entry bound is
+finding with the count of the rest (`capped`). A finding's excerpt is cut to its character bound around the column
+(`bounded_excerpt`). An evaluation whose activation holds a list over its entry bound is
 refused with `flow.eval.limit_exceeded` before the CEL program runs, so before any write (`bounded_eval`). Spec 002
 sets no CEL cost budget (002, FR-048), so the list bound caps a comprehension's work.
 
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 
 import yaml
 
@@ -54,6 +55,10 @@ class FlowLimits:
     escalate_after_attempts: int = 3
     """K of FR-070: a finding goes to chat for the owner once it has this many attempts in a row
     (`flow/routing.py`)."""
+    # STUB(bhn-ektj): spec 009's limit registry gives `flow.excerpt_max_chars` (FR-064).
+    excerpt_max_chars: int = 200
+    """The most characters of a finding's excerpt: a longer source line is cut to this many around the column
+    (`bounded_excerpt`)."""
 
     def __post_init__(self) -> None:
         for name in (item.name for item in fields(self)):
@@ -140,6 +145,23 @@ def capped(issues: tuple[LoadIssue, ...], file: str, limits: FlowLimits) -> tupl
         f"{rest} more issues aren't reported: one load reports at most flow.max_issues, {limits.max_issues}"
     )
     return (*issues[: limits.max_issues], _whole_file(TOO_MANY_ISSUES, file, message))
+
+
+def bounded_excerpt(issue: LoadIssue, limits: FlowLimits) -> LoadIssue:
+    """`issue` with its excerpt cut to `flow.excerpt_max_chars` characters around its column, and its caret moved
+    with the cut so it marks the same character (FR-064). The caret line is bounded with the excerpt: it is never
+    longer than the excerpt's bound plus one, for an error at the end of an expression. A column past the excerpt's
+    end, as at the end of an expression whose trailing spaces the excerpt drops, puts the caret just after the
+    excerpt's last character rather than padding out to it; the issue's column stays the absolute one. The
+    excerpt's literals are elided before the cut, so the cut can't show any of their content. An issue without an
+    excerpt is given back as it is."""
+    if issue.excerpt is None:
+        return issue
+    width = limits.excerpt_max_chars
+    at = (issue.column or 1) - 1
+    start = min(max(at - width // 2, 0), max(len(issue.excerpt) - width, 0))
+    excerpt = issue.excerpt[start : start + width].rstrip()
+    return replace(issue, excerpt=excerpt, caret=" " * min(at - start, len(excerpt)) + "^")
 
 
 class ActivationLimitExceeded(ValueError):
