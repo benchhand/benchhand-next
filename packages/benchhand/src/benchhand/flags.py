@@ -51,10 +51,10 @@ FLAGS = (RECORD_MIGRATION, FLOW_MIGRATION)
 
 @dataclass(frozen=True)
 class FlagDecisions:
-    """Every flag, decided once for a run."""
+    """Every flag the CLI reads, decided once for a run. The registry's flags, such as flow-migration, are read
+    from flags.yaml at load."""
 
     record_migration: bool
-    flow_migration: bool
 
 
 def file_provider(path: Path = FLAGS_FILE) -> FeatureProvider:
@@ -75,8 +75,7 @@ def decide(provider: FeatureProvider) -> FlagDecisions:
     try:
         client = api.get_client(DOMAIN)
         return FlagDecisions(
-            record_migration=client.get_boolean_value(RECORD_MIGRATION.key, RECORD_MIGRATION.default),
-            flow_migration=client.get_boolean_value(FLOW_MIGRATION.key, FLOW_MIGRATION.default),
+            record_migration=client.get_boolean_value(RECORD_MIGRATION.key, RECORD_MIGRATION.default)
         )
     finally:
         api.clear_providers()
