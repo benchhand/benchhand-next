@@ -20,6 +20,7 @@ from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Severity
+from benchhand_core.tools.flow_migrate import flow_migrate_body
 
 TOOL_NOT_BUILT = "tool.not_built"
 """The code of the finding a stub body gives (provisional, from PR 124, bhn-5z9q)."""
@@ -45,6 +46,13 @@ def _not_built(tool: str) -> BodyFactory:
     return factory
 
 
+def _flow_migrate(_inputs: RunInputs) -> ToolBody:
+    """Spec 001's ``flow.migrate`` body. It reads the project root from each call, not the run's inputs. It fails
+    closed with ``flow.migration.profile_unavailable`` until bhn-fl87 loads the hybrid profile, and the
+    flow-migration flag gates the tool."""
+    return flow_migrate_body()
+
+
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "config.get": _not_built("config.get"),  # STUB(bhn-4fhw)
@@ -52,6 +60,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.set": _not_built("config.set"),  # STUB(bhn-4fhw)
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "flow.migrate": _flow_migrate,
         "provider.trust": _not_built("provider.trust"),  # STUB(bhn-kfd6)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
     }

@@ -16,6 +16,7 @@ import pytest
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config.load import ConfigRead
+from benchhand_core.flow.migration_surface import PROFILE_UNAVAILABLE
 from benchhand_core.middleware import (
     BodyFactory,
     CallContext,
@@ -27,6 +28,7 @@ from benchhand_core.middleware import (
     ToolBody,
     build_chain,
 )
+from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.tools import wiring
@@ -101,6 +103,10 @@ SHIPPED_TOOLS = [
     entry["descriptor"]["name"]
     for entry in json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
 ]
+SHIPPED_FLAGS = defined_flags(
+    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+)
+"""The flag keys the CLI defines, which the shipped registry's flag-gated tools name."""
 
 
 def test_every_shipped_descriptor_has_a_body_in_the_wiring() -> None:
@@ -109,8 +115,22 @@ def test_every_shipped_descriptor_has_a_body_in_the_wiring() -> None:
 
 
 def test_the_shipped_registry_loads_with_the_real_wiring() -> None:
-    registry, _chain = build_chain(Inputs(), defined_flags=(), enabled_flags=())
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
     assert set(registry.view(Surface.cli)) <= set(SHIPPED_TOOLS)
+
+
+def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_flag(tmp_path: Path) -> None:
+    off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+    assert "flow.migrate" not in off.view(Surface.cli)
+    on, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags={"flow-migration"})
+    assert "flow.migrate" in on.view(Surface.cli)
+    context = CallContext(
+        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
+    )
+    result = chain.call("flow.migrate", b"{}", context)
+    # The real body, not a stub: with no hybrid profile to load yet (bhn-fl87) it fails closed.
+    assert result.status == EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == [PROFILE_UNAVAILABLE]
 
 
 # Each case goes when its real body lands (the bead named is the one that builds it).
@@ -132,7 +152,7 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
     assert wiring.BODIES[tool].__qualname__.split(".")[0] == "_not_built", (
         f"{tool} ({bead}) is no longer a stub"
     )
-    _registry, chain = build_chain(Inputs(), defined_flags=(), enabled_flags=())
+    _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
     context = CallContext(
         project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
     )
