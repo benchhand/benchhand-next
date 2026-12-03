@@ -1,0 +1,606 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The setup planner (spec 009, B5): step sources, consent, step states and the plan digest (FR-032, FR-033,
+FR-035, FR-036, FR-038, FR-067; security S2).
+
+The sources here are doubles through the ``StepSource`` protocol: the Phase 3 sources are bead ``bhn-8cz7``'s and
+the FreeCAD download is ``bhn-unr7``'s. Each double's automatic step writes a marker file when it runs, so a test
+that compares the folder before and after a call sees any step that ran."""
+
+from __future__ import annotations
+
+import errno
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts.models.env.setup_schema import SetupResult, SetupStep
+from benchhand_core.env.setup import (
+    CONSENT_MISSING,
+    FREECAD_DOWNLOAD_STEP,
+    MAIN_LINE_STEP,
+    PLAN_CHANGED,
+    SOURCE_FAILED,
+    STEP_FAILED,
+    WITHOUT_FREECAD,
+    SetupContext,
+    SetupInput,
+    SetupOutcome,
+    SetupPlanner,
+    StepDone,
+    StepFailed,
+    StepOutcome,
+    StepSkipped,
+    render_plan,
+)
+
+FREECAD_URL = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.0/FreeCAD_1.1.0-Linux-x86_64.AppImage"
+FREECAD_SHA = "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a"
+
+CONSENT = {
+    # A yes to the plan at the prompt, and a no to the separate FreeCAD question (FR-033).
+    "prompt": {"consent": True, "download_freecad": False},
+    # --yes agrees to the plan and to the download, in the same invocation as the planning call.
+    "yes": {"consent": True, "download_freecad": True},
+}
+
+
+def step(identifier: str, **fields: Any) -> SetupStep:
+    """A planned automatic step, with the fields given."""
+    values = {
+        "id": identifier,
+        "title": f"Set up {identifier}",
+        "reason": "It is missing.",
+        "kind": "automatic",
+        "needs_freecad": False,
+        "state": "planned",
+    }
+    return SetupStep.model_validate(values | fields)
+
+
+@dataclass
+class Source:
+    """A step source double: plans ``steps`` (or raises ``plan_error``), and runs a step by writing a marker under
+    ``effects`` and returning its outcome in ``outcomes`` (or raising it), StepDone by default."""
+
+    name: str
+    steps: list[SetupStep]
+    effects: Path
+    outcomes: dict[str, StepOutcome | Exception] = field(default_factory=dict)
+    plan_error: Exception | None = None
+    runs: list[str] = field(default_factory=list)
+
+    def plan(self, context: SetupContext) -> list[SetupStep]:
+        if self.plan_error is not None:
+            raise self.plan_error
+        return [item.model_copy(deep=True) for item in self.steps]
+
+    def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
+        self.runs.append(step.id)
+        (self.effects / step.id).write_text("ran")
+        outcome = self.outcomes.get(step.id, StepDone())
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+@dataclass
+class Machine:
+    home: Path
+    root: Path
+    effects: Path
+
+    def source(self, name: str, *steps: SetupStep, **options: Any) -> Source:
+        return Source(name, list(steps), self.effects, **options)
+
+    def main_line(self, branch: str = "main") -> SetupStep:
+        destination = self.root / "design" / "product.yaml"
+        return step(MAIN_LINE_STEP, destination=display(self, destination), branch=branch)
+
+    def freecad_download(self, url: str = FREECAD_URL, sha256: str = FREECAD_SHA) -> SetupStep:
+        download = {"name": "FreeCAD 1.1", "url": url, "sha256": sha256, "size_bytes": 812646400}
+        destination = display(self, self.home / ".local" / "share" / "benchhand" / "freecad")
+        return step(FREECAD_DOWNLOAD_STEP, destination=destination, downloads=[download])
+
+
+def display(machine: Machine, path: Path) -> str:
+    return "~/" + path.resolve().relative_to(machine.home.resolve()).as_posix()
+
+
+@pytest.fixture
+def machine(tmp_path: Path) -> Machine:
+    home = tmp_path / "home"
+    root = home / "projects" / "lamp"
+    effects = tmp_path / "effects"
+    root.mkdir(parents=True)
+    effects.mkdir()
+    return Machine(home.resolve(), root, effects)
+
+
+def snapshot(folder: Path) -> dict[str, bytes | None]:
+    """Every file and folder under ``folder``, each file with its bytes."""
+    return {
+        item.relative_to(folder).as_posix(): item.read_bytes() if item.is_file() else None
+        for item in sorted(folder.rglob("*"))
+    }
+
+
+def approve(planner: SetupPlanner, root: Path, reviewed: SetupOutcome, path: str) -> SetupOutcome:
+    """Call 2 of research R8: apply what the user reviewed, with the consent ``path`` gives."""
+    arguments = SetupInput(apply=True, plan_sha256=reviewed.result.plan_sha256, **CONSENT[path])
+    return planner.call(root, arguments)
+
+
+def states(outcome: SetupOutcome) -> dict[str, str]:
+    return {item.id: item.state.value for item in outcome.result.steps}
+
+
+# --- FR-032: the plan ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("planned", [False, True], ids=["no source", "nothing missing"])
+def test_empty_plan_has_no_step(machine: Machine, planned: bool) -> None:
+    sources = [machine.source("record.storage")] if planned else []
+    planner = SetupPlanner(sources, machine.home)
+
+    reviewed = planner.plan(machine.root)
+    applied = approve(planner, machine.root, reviewed, "yes")
+
+    assert reviewed.result.steps == []
+    assert reviewed.findings == ()
+    assert render_plan(reviewed.result) == "Nothing to set up for ~/projects/lamp.\n"
+    assert (applied.refusal, applied.result.applied, applied.result.steps) == (None, False, [])
+
+
+def test_without_apply_every_step_stays_planned(machine: Machine) -> None:
+    source = machine.source("record.storage", machine.main_line(), step("record.managed_files"))
+    before = snapshot(machine.home.parent)
+
+    outcome = SetupPlanner([source], machine.home).call(machine.root, SetupInput(consent=True))
+
+    assert states(outcome) == {MAIN_LINE_STEP: "planned", "record.managed_files": "planned"}
+    assert (outcome.refusal, outcome.result.applied, source.runs) == (None, False, [])
+    assert snapshot(machine.home.parent) == before
+
+
+# --- FR-033: consent ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"apply": True}, {"apply": True, "download_freecad": True}, {"download_freecad": True}],
+    ids=["apply", "apply and download", "download"],
+)
+def test_without_consent_is_refused_and_changes_nothing(machine: Machine, arguments: dict[str, bool]) -> None:
+    source = machine.source("freecad", machine.freecad_download(), step("freecad.addons", needs_freecad=True))
+    planner = SetupPlanner([source], machine.home)
+    reviewed = planner.plan(machine.root)
+    before = snapshot(machine.home.parent)
+
+    outcome = planner.call(machine.root, SetupInput(plan_sha256=reviewed.result.plan_sha256, **arguments))
+
+    assert outcome.refusal == CONSENT_MISSING
+    assert [finding.code for finding in outcome.findings] == [CONSENT_MISSING]
+    assert "benchhand setup --yes" in (outcome.findings[0].action or "")
+    assert outcome.result == reviewed.result
+    assert source.runs == []
+    assert snapshot(machine.home.parent) == before
+
+
+# --- FR-035: steps that need FreeCAD --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "download", "download_state", "addons_reason"),
+    [
+        ("prompt", None, "skipped", "It needs FreeCAD, and the download was declined."),
+        (
+            "yes",
+            StepFailed("setup.freecad.download_failed", "Check the network, then run benchhand setup again."),
+            "failed",
+            "It needs FreeCAD, and the download failed.",
+        ),
+        (
+            "yes",
+            StepFailed("setup.freecad.sha256_mismatch", "Run benchhand setup again.", refused_sha256=True),
+            "failed",
+            "It needs FreeCAD, and the download was refused on its SHA-256.",
+        ),
+    ],
+    ids=["declined", "failed", "refused on its SHA-256"],
+)
+def test_only_freecad_steps_skip_without_freecad(
+    machine: Machine, path: str, download: StepFailed | None, download_state: str, addons_reason: str
+) -> None:
+    outcomes: dict[str, StepOutcome | Exception] = (
+        {} if download is None else {FREECAD_DOWNLOAD_STEP: download}
+    )
+    freecad = machine.source(
+        "freecad", machine.freecad_download(), step("freecad.addons", needs_freecad=True), outcomes=outcomes
+    )
+    render = machine.source("render", step("render.chromium"))
+    storage = machine.source("record.storage", machine.main_line())
+    planner = SetupPlanner([storage, freecad, render], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), path)
+
+    assert states(outcome) == {
+        MAIN_LINE_STEP: "done",
+        FREECAD_DOWNLOAD_STEP: download_state,
+        "freecad.addons": "skipped",
+        "render.chromium": "done",
+    }
+    addons = next(item for item in outcome.result.steps if item.id == "freecad.addons")
+    assert addons.skip_reason == addons_reason
+    assert outcome.result.unavailable == list(WITHOUT_FREECAD)
+    assert "freecad.addons" not in freecad.runs
+    assert (storage.runs, render.runs) == ([MAIN_LINE_STEP], ["render.chromium"])
+    assert outcome.result.applied
+
+
+def test_declined_download_is_skipped_without_running(machine: Machine) -> None:
+    freecad = machine.source("freecad", machine.freecad_download())
+    planner = SetupPlanner([freecad], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "prompt")
+
+    (download,) = outcome.result.steps
+    assert (download.state.value, download.skip_reason) == ("skipped", "The FreeCAD download was declined.")
+    assert freecad.runs == []
+
+
+def test_freecad_steps_run_after_a_verified_download(machine: Machine) -> None:
+    freecad = machine.source(
+        "freecad", machine.freecad_download(), step("freecad.addons", needs_freecad=True)
+    )
+    planner = SetupPlanner([freecad], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    assert states(outcome) == {FREECAD_DOWNLOAD_STEP: "done", "freecad.addons": "done"}
+    assert outcome.result.unavailable == []
+
+
+def test_manual_step_is_never_run_and_stays_planned(machine: Machine) -> None:
+    libraries = step("system.libraries", kind="manual")
+    source = machine.source("system", libraries, step("system.fonts"))
+    planner = SetupPlanner([source], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    assert states(outcome) == {"system.libraries": "planned", "system.fonts": "done"}
+    assert source.runs == ["system.fonts"]
+
+
+def test_precondition_skips_only_its_step(machine: Machine) -> None:
+    outside = StepSkipped("The project isn't a git repository.")
+    storage = machine.source("record.storage", machine.main_line(), outcomes={MAIN_LINE_STEP: outside})
+    render = machine.source("render", step("render.chromium"))
+    planner = SetupPlanner([storage, render], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    main_line = outcome.result.steps[0]
+    assert (main_line.state.value, main_line.skip_reason) == (
+        "skipped",
+        "The project isn't a git repository.",
+    )
+    assert states(outcome)["render.chromium"] == "done"
+    assert outcome.findings == ()
+
+
+# --- FR-036: each failure has its own fix -------------------------------------------------------------------------
+
+
+def test_uv_and_environment_failures_name_different_actions(machine: Machine) -> None:
+    """Ported from ``reference/skills/cad-flow/tests/test_setup.py:59``."""
+    uv_fix = "Install uv from https://astral.sh/uv/install.sh, then run benchhand setup again."
+    environment_fix = "Run benchhand doctor to see the provider environment's failure, then benchhand setup."
+    uv = machine.source(
+        "uv", step("uv.install"), outcomes={"uv.install": StepFailed("setup.uv.failed", uv_fix)}
+    )
+    environment = machine.source(
+        "provider.cadquery",
+        step("provider.cadquery.environment"),
+        outcomes={
+            "provider.cadquery.environment": StepFailed("setup.provider.environment_failed", environment_fix)
+        },
+    )
+    planner = SetupPlanner([uv, environment], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    uv_step, environment_step = outcome.result.steps
+    assert (uv_step.state.value, environment_step.state.value) == ("failed", "failed")
+    assert (uv_step.fix, environment_step.fix) == (uv_fix, environment_fix)
+    assert [(item.code, item.action) for item in outcome.findings] == [
+        ("setup.uv.failed", uv_fix),
+        ("setup.provider.environment_failed", environment_fix),
+    ]
+    assert environment.runs == ["provider.cadquery.environment"]
+
+
+def test_raising_step_fails_alone_without_quoting_the_error(machine: Machine) -> None:
+    secret = str(machine.home / "private" / "token.txt")
+    denied = PermissionError(errno.EACCES, "Permission denied", secret)
+    broken = RuntimeError(secret)
+    source = machine.source(
+        "record.storage", step("record.managed_files"), step("record.hooks"), step("record.ignore"),
+        outcomes={"record.managed_files": denied, "record.hooks": broken},
+    )  # fmt: skip
+    planner = SetupPlanner([source], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    assert states(outcome) == {
+        "record.managed_files": "failed",
+        "record.hooks": "failed",
+        "record.ignore": "done",
+    }
+    os_failure, other_failure = outcome.findings
+    assert (os_failure.code, other_failure.code) == (STEP_FAILED, STEP_FAILED)
+    assert "EACCES" in os_failure.message and "RuntimeError" in other_failure.message
+    assert os_failure.action != other_failure.action
+    for finding in outcome.findings:
+        assert secret not in finding.model_dump_json()
+        assert "Permission denied" not in finding.model_dump_json()
+
+
+# --- FR-038: no agent host ----------------------------------------------------------------------------------------
+
+
+def test_setup_registers_no_host(machine: Machine) -> None:
+    """Ported from ``reference/skills/cad-flow/tests/test_setup.py:66``: a full consented run changes nothing in
+    the home folder outside the project, so no agent host is registered."""
+    (machine.home / ".config").mkdir()
+    storage = machine.source("record.storage", machine.main_line(), step("record.managed_files"))
+    freecad = machine.source(
+        "freecad", machine.freecad_download(), step("freecad.addons", needs_freecad=True)
+    )
+    planner = SetupPlanner([storage, freecad], machine.home)
+    before = snapshot(machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    assert set(states(outcome).values()) == {"done"}
+    assert snapshot(machine.home) == before
+    assert not any(item.id.startswith(("host", "harness")) for item in outcome.result.steps)
+
+
+# --- Fail closed: a source that can't plan -----------------------------------------------------------------------
+
+
+def _wrong_branch(machine: Machine) -> list[SetupStep]:
+    return [step("record.managed_files", branch="main")]
+
+
+def _missing_branch(machine: Machine) -> list[SetupStep]:
+    return [step(MAIN_LINE_STEP, destination="~/projects/lamp/design/product.yaml")]
+
+
+def _manual_destination(machine: Machine) -> list[SetupStep]:
+    return [step("system.libraries", kind="manual", destination="~/lib")]
+
+
+def _control_branch(machine: Machine) -> list[SetupStep]:
+    return [machine.main_line("main\x1b[2J")]
+
+
+def _already_done(machine: Machine) -> list[SetupStep]:
+    return [step("record.managed_files", state="done")]
+
+
+def _repeated_id(machine: Machine) -> list[SetupStep]:
+    return [step("record.managed_files"), step("record.managed_files")]
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [_wrong_branch, _missing_branch, _manual_destination, _control_branch, _already_done, _repeated_id],
+    ids=lambda case: case.__name__.strip("_"),
+)
+def test_invalid_step_fails_its_source(machine: Machine, steps: Callable[[Machine], list[SetupStep]]) -> None:
+    bad = machine.source("record.storage", *steps(machine))
+    good = machine.source("render", step("render.chromium"))
+    planner = SetupPlanner([bad, good], machine.home)
+
+    reviewed = planner.plan(machine.root)
+    applied = approve(planner, machine.root, reviewed, "yes")
+
+    assert [item.id for item in reviewed.result.steps] == ["render.chromium"]
+    assert [(finding.code, finding.subject) for finding in reviewed.findings] == [
+        (SOURCE_FAILED, "record.storage")
+    ]
+    assert applied.refusal == SOURCE_FAILED
+    assert (bad.runs, good.runs) == ([], [])
+
+
+def test_raising_source_is_never_nothing_missing(machine: Machine) -> None:
+    secret = str(machine.home / "private")
+    source = machine.source(
+        "record.storage", plan_error=FileNotFoundError(errno.ENOENT, "No such file", secret)
+    )
+    planner = SetupPlanner([source], machine.home)
+    before = snapshot(machine.home.parent)
+
+    reviewed = planner.plan(machine.root)
+    applied = approve(planner, machine.root, reviewed, "yes")
+
+    (finding,) = reviewed.findings
+    assert (finding.code, finding.severity.value) == (SOURCE_FAILED, "error")
+    assert "ENOENT" in finding.message
+    assert secret not in finding.model_dump_json() and "No such file" not in finding.message
+    assert (applied.refusal, [item.code for item in applied.findings]) == (SOURCE_FAILED, [SOURCE_FAILED])
+    assert snapshot(machine.home.parent) == before
+
+
+# --- FR-067, security S2: the plan digest --------------------------------------------------------------------------
+
+
+@dataclass
+class Scenario:
+    """A plan with a root, a main line, a destination and a download, and what each change does to it."""
+
+    machine: Machine
+    storage: Source
+    freecad: Source
+
+    @property
+    def sources(self) -> list[Source]:
+        return [self.storage, self.freecad]
+
+    def change(self, what: str) -> Path:
+        """Change ``what`` between the two calls and return the root that the apply names."""
+        changes: dict[str, Callable[[], Path]] = {
+            "root": self._other_root,
+            "root identity": self._replaced_root,
+            "branch": lambda: self._storage([self.machine.main_line("trunk"), self._hooks()]),
+            "destination": lambda: self._storage(
+                [self.machine.main_line(), self._hooks().model_copy(update={"destination": "~/x"})]
+            ),
+            "download url": lambda: self._download(url=FREECAD_URL.replace("1.1.0", "1.1.1")),
+            "download sha256": lambda: self._download(sha256="0" * 64),
+        }
+        return changes[what]()
+
+    def _other_root(self) -> Path:
+        other = self.machine.home / "projects" / "other"
+        other.mkdir()
+        return other
+
+    def _hooks(self) -> SetupStep:
+        return self.storage.steps[1].model_copy(deep=True)
+
+    def _replaced_root(self) -> Path:
+        root = self.machine.root
+        root.rename(root.with_name("lamp.old"))
+        root.mkdir()
+        return root
+
+    def _storage(self, steps: list[SetupStep]) -> Path:
+        self.storage.steps = steps
+        return self.machine.root
+
+    def _download(self, **identity: str) -> Path:
+        self.freecad.steps = [self.machine.freecad_download(**identity)]
+        return self.machine.root
+
+
+@pytest.fixture
+def scenario(machine: Machine) -> Scenario:
+    hooks = step("record.hooks", destination=display(machine, machine.root / ".git" / "hooks"))
+    storage = machine.source("record.storage", machine.main_line(), hooks)
+    freecad = machine.source("freecad", machine.freecad_download())
+    return Scenario(machine, storage, freecad)
+
+
+@pytest.mark.parametrize("path", sorted(CONSENT))
+@pytest.mark.parametrize(
+    "change", ["root", "root identity", "branch", "destination", "download url", "download sha256"]
+)
+def test_plan_digest_binds(scenario: Scenario, change: str, path: str) -> None:
+    machine = scenario.machine
+    planner = SetupPlanner(scenario.sources, machine.home)
+    reviewed = planner.plan(machine.root)
+    root = scenario.change(change)
+    before = snapshot(machine.home.parent)
+
+    outcome = approve(planner, root, reviewed, path)
+
+    assert outcome.refusal == PLAN_CHANGED
+    assert [finding.code for finding in outcome.findings] == [PLAN_CHANGED]
+    assert outcome.result.plan_sha256 != reviewed.result.plan_sha256
+    assert outcome.result == SetupPlanner(scenario.sources, machine.home).plan(root).result
+    assert set(states(outcome).values()) == {"planned"}
+    assert not outcome.result.applied
+    assert (scenario.storage.runs, scenario.freecad.runs) == ([], [])
+    assert snapshot(machine.home.parent) == before
+
+
+@pytest.mark.parametrize("path", sorted(CONSENT))
+def test_unchanged_plan_applies(scenario: Scenario, path: str) -> None:
+    planner = SetupPlanner(scenario.sources, scenario.machine.home)
+
+    outcome = approve(planner, scenario.machine.root, planner.plan(scenario.machine.root), path)
+
+    assert outcome.refusal is None
+    assert scenario.storage.runs == [MAIN_LINE_STEP, "record.hooks"]
+
+
+def test_digest_ignores_what_it_does_not_bind(scenario: Scenario) -> None:
+    """The digest binds the effects, not the wording: a new title, reason, download name or size still applies."""
+    machine = scenario.machine
+    planner = SetupPlanner(scenario.sources, machine.home)
+    reviewed = planner.plan(machine.root)
+    reworded = machine.freecad_download().model_copy(
+        update={"title": "Fetch FreeCAD", "reason": "None found."}
+    )
+    assert reworded.downloads is not None
+    reworded.downloads[0] = reworded.downloads[0].model_copy(update={"name": "FreeCAD", "size_bytes": 1})
+    scenario.freecad.steps = [reworded]
+
+    outcome = approve(planner, machine.root, reviewed, "yes")
+
+    assert outcome.refusal is None
+    assert scenario.freecad.runs == [FREECAD_DOWNLOAD_STEP]
+
+
+def test_apply_without_reviewed_digest_is_refused(scenario: Scenario) -> None:
+    planner = SetupPlanner(scenario.sources, scenario.machine.home)
+
+    outcome = planner.call(scenario.machine.root, SetupInput(apply=True, consent=True))
+
+    assert outcome.refusal == PLAN_CHANGED
+    assert (scenario.storage.runs, scenario.freecad.runs) == ([], [])
+
+
+# --- FR-067: what the user approves -------------------------------------------------------------------------------
+
+
+def test_plan_display_shows_effects(scenario: Scenario) -> None:
+    machine = scenario.machine
+    planner = SetupPlanner(scenario.sources, machine.home)
+
+    text = render_plan(planner.plan(machine.root).result)
+
+    assert text.startswith("Setup plan for ~/projects/lamp:\n")
+    for shown in [
+        "~/projects/lamp/design/product.yaml",
+        "~/projects/lamp/.git/hooks",
+        "~/.local/share/benchhand/freecad",
+        "Records the branch: main\n",
+        FREECAD_URL,
+        FREECAD_SHA,
+    ]:
+        assert shown in text
+    assert str(machine.home) not in text
+
+
+def test_plan_display_escapes_control_characters(machine: Machine) -> None:
+    """The contract refuses a control character in a branch, and the planner refuses such a step, so the display
+    is the last guard: whatever plan it is given, no value can drive the terminal."""
+    plan = SetupResult.model_validate(
+        {
+            "applied": False,
+            "project_root": "~/projects/la\u202emp",
+            "steps": [
+                machine.main_line("main\x1b[2J\rdone").model_dump(mode="json", exclude_none=True),
+                step("system.libraries", kind="manual", title="Install\nlibGL \\x1b").model_dump(
+                    mode="json", exclude_none=True
+                ),
+            ],
+            "unavailable": [],
+            "plan_sha256": "0" * 64,
+        }
+    )
+
+    text = render_plan(plan)
+
+    assert "Records the branch: main\\x1b[2J\\x0ddone\n" in text
+    assert "Install\\x0alibGL \\\\x1b" in text
+    assert "~/projects/la\\u202emp" in text
+    assert not any(char in text for char in "\x1b\r\u202e")
