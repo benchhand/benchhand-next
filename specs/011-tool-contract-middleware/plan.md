@@ -390,7 +390,7 @@ exception when it routes the command through the chain (FR-060).
 | II | Pass | Four new contracts. The descriptor values are `const`s that the compiler checks, and the registry and the tool schemas are generated (research R2, R3). Changes to other specs' contracts go through those specs. |
 | III | Pass | The provider list comes from spec 010's host report. The chain imports neither the SDK nor a provider. |
 | IV | Pass | The `StageCheck` protocol carries no rule. The stub refuses and never allows. |
-| V | Pass | The commit phase writes the final status to the audit (research R6). A step failure becomes a named finding. Unknown means refuse. |
+| V | Pass | The commit phase writes the final status to the audit and stores an ok miss in the cache (research R6). A step failure becomes a named finding. Unknown means refuse. |
 | VI | Pass | The audit is JSON Lines under `.benchhand/logs/audit/`, pruned by age, and read by nothing. The stamp holds no time. |
 | VII | Not applicable | |
 | VIII | Pass | The oracle cases are ported as tests. No prototype code is ported. |
@@ -408,8 +408,8 @@ The lead decided all four on 2026-11-28:
    such as `version.seal` or `release.package`, starts such a job from its own body. Spec 004 adds the refusal.
 3. **Q3, the audit without a project (M8)**: the entry goes to `logs/audit/` under the user state directory,
    `BENCHHAND_STATE_DIR` or the platform's user state folder.
-4. **Q4, the commit phase**: accepted. `commit` writes the audit line and emits telemetry after validation's
-   outbound check (research R6).
+4. **Q4, the commit phase**: accepted. `commit` writes the audit line, stores a cache miss and emits telemetry,
+   in that order, after validation's outbound check (research R6).
 
 ## Decisions at analyze
 
@@ -481,4 +481,4 @@ was not run. To run it: `/speckit.agent-context.update`.
 | Item | Why needed | Simpler alternative rejected because |
 | --- | --- | --- |
 | `tools/catalogue/capability_catalogue/capabilities.schema.json` stays a hand-written JSON Schema | It is the existing schema of a planning document, not a message or a record shape, so constitution II doesn't cover it. This plan replaces its access, class and mode values with `$ref`s to the published descriptor schema, so it copies none of the descriptor's vocabulary. | Moving the catalogue's schema into `contracts/` would publish a planning document as a product contract. |
-| A third step method, `commit` | It keeps the audit's status equal to the final envelope's (research R6). | Writing the audit during the outbound pass records the status from before validation's outbound check, which can be wrong. |
+| A third step method, `commit` | It keeps the audit's status equal to the final envelope's, and the cache's entry the final stamped envelope (research R6). | Writing the audit during the outbound pass records the status from before validation's outbound check, which can be wrong. |

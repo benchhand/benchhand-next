@@ -176,7 +176,7 @@ received ─ dispatch ─┬─ refused: unknown tool, admin on mcp or debug, ov
                                                                                                 ▼
    outbound, in reverse order: telemetry ─ cache ─ provenance ─ cut (MCP) or refresh_guidance() (cli) ─ audit ─ policy ─ validation
                                                                                                 ▼
-                                     commit: the audit writes its line; telemetry sees the final envelope
+                                     commit: the audit writes its line; the cache stores an ok miss; telemetry sees the final envelope
                                                                                                 ▼
                                                                                   envelope returned
 
@@ -198,6 +198,6 @@ job ends ─ ResultFinaliser.finalise, once per job ─ outbound steps and commi
   error goes first (FR-028). It carries `after_cut: true`, which no saved finding carries, and it isn't in the
   saved result. The refresh runs on `cli` only. `debug` gets neither the cut nor the refresh.
 - On the way out, validation checks the envelope last, so no step can add an invalid part (FR-037).
-- The commit phase runs after validation, so the audit entry carries the final status (research R6).
+- The commit phase runs after validation, so the audit entry carries the final status and the cache stores the final stamped envelope (research R6).
 - A `pending` result returns through the same outbound pass. The job's final envelope passes the outbound steps
   and commit once, through `ResultFinaliser`, when the job ends (FR-062, research R11).
