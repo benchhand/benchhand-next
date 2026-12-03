@@ -8,6 +8,7 @@ concurrent and torn appends, a warning in place of a lost entry, and pruning by 
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import hashlib
 import json
@@ -36,6 +37,7 @@ from benchhand_core.middleware import (
     Chain,
     ChainSlots,
     Envelope,
+    StageCheckUnavailable,
     Surface,
     findings,
 )
@@ -519,6 +521,34 @@ def test_the_limit_defaults_are_those_of_the_registry_entries() -> None:
     assert (audit_module.RETENTION_DAYS, audit_module.RETENTION_DAYS_CEILING) == (30, 480)
     assert (audit_module.LOCK_WAIT_MS, audit_module.LOCK_WAIT_MS_CEILING) == (1_000, 16_000)
     assert ChainSlots().audit == AuditSettings(retention_days=30, lock_wait_ms=1_000)
+
+
+class _StandInCache:
+    def lookup(self, call: CallState) -> Envelope | None:
+        return None
+
+    def store(self, envelope: Envelope) -> None:
+        return None
+
+
+class _StandInTelemetry:
+    def record(self, envelope: Envelope) -> None:
+        return None
+
+
+def test_the_audit_slot_is_keyword_only_so_the_positional_slots_keep_their_order() -> None:
+    stage_check, cache, telemetry = StageCheckUnavailable(), _StandInCache(), _StandInTelemetry()
+
+    slots = ChainSlots(stage_check, cache, telemetry)
+
+    assert (slots.stage_check, slots.cache, slots.telemetry) == (stage_check, cache, telemetry)
+    assert slots.audit == audit_module.audit_defaults()
+    assert [(slot.name, slot.kw_only) for slot in dataclasses.fields(ChainSlots)] == [
+        ("stage_check", False),
+        ("audit", True),
+        ("cache", False),
+        ("telemetry", False),
+    ]
 
 
 def _gate_sequence(project: Path) -> list[dict[str, Any]]:

@@ -77,9 +77,10 @@ class ChainSlots:
     stage_check: StageCheck = field(default_factory=StageCheckUnavailable)
     """The policy step's stage check, asked about every ``seal``, ``freeze`` and ``release`` call (FR-040). The
     default refuses each of them (FR-032)."""
-    audit: AuditSettings = field(default_factory=audit_defaults)
-    """The audit's retention and lock wait (FR-047, FR-068). STUB(bhn-3ncn): the default stands until spec 009's
-    audit table in ``benchhand.toml`` gives them (plan.md, M9)."""
+    audit: AuditSettings = field(default_factory=audit_defaults, kw_only=True)
+    """The audit's retention and lock wait (FR-047, FR-068), given by keyword only so the positional order stays
+    ``stage_check``, ``cache``, ``telemetry``. STUB(bhn-3ncn): the default stands until spec 009's audit table in
+    ``benchhand.toml`` gives them (plan.md, M9)."""
     cache: Cache | None = None
     """The cache; None passes every call through (FR-053)."""
     telemetry: Telemetry | None = None
