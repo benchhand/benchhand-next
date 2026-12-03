@@ -1297,6 +1297,7 @@ def test_a_generation_run_writes_within_the_bound_of_the_schema_it_emitted(
     assert not list((tmp_path / CEL_OUT).glob(f"*{DESCRIPTOR_SET_SUFFIX}"))
 
 
+@pytest.mark.parametrize("output", ["1.74.0", "1.75.1", "1.75.0-rc.1", "buf 1.75.0", ""])
 def test_descriptor_buf_other_than_the_pinned_version_is_refused(output: str) -> None:
     with pytest.raises(BufVersionError):
         check_buf_version(output)

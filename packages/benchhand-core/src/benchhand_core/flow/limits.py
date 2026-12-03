@@ -55,6 +55,8 @@ retention (ADR-0024, decision 5). It may lower `flow.escalate_after_attempts`, w
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
 """Each entry by its name."""
+_BY_FIELD = MappingProxyType({entry.key_path[1]: entry for entry in LIMITS})
+"""Each entry by its field in the `flow` table, a field of `FlowLimits`."""
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,7 @@ class FlowLimits:
     @classmethod
     def ceiling(cls, name: str) -> int:
         """The ceiling of the limit `flow.<name>`, from its registry entry (ADR-0024, decision 7)."""
-        return ENTRIES[f"flow.{name}"].ceiling
+        return _BY_FIELD[name].ceiling
 
 
 DEFAULT_LIMITS = FlowLimits()
