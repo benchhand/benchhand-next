@@ -16,7 +16,9 @@ decision file, and spec 001's write boundary (`flow/boundary.py`) assigns the id
 and publishes. The writer ends stub `STUB(bhn-6en6)`, which spec 001's task T012 swaps.
 
 **Why**: The boundary is on `main` and already does the crash-safe publish and recovery that FR-007 needs. A second
-publisher would race it.
+publisher would race it. The writer reuses the store's checks and rendering (`render_new_decision`) but never calls
+`save_decision`, which takes the same flock through its own open and would block inside the boundary (review
+round 1).
 
 **Set aside**: a writer that saves through `store.save_decision` directly. It bypasses the boundary, which spec 001's
 FR-018 and FR-061 forbid.

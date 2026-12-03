@@ -38,7 +38,7 @@ It is all Phase 2 library work. `flow.transition` is spec 001's Phase 3 tool (B1
 tool is the typed record operations spec's (epic `bhn-32ac`, bead `bhn-qnui`).
 
 The lead ruled on the plan's five decisions on 2026-12-03, each as recommended; see
-[Rulings on the plan's decisions](#rulings-on-the-plans-decisions). No owner decision is pending.
+[Rulings on the plan's decisions](#rulings-on-the-plans-decisions). Review round 1 added D6 and D7 for the lead.
 
 ## Technical Context
 
@@ -149,7 +149,10 @@ Every delta is TypeSpec, regenerated with `just contracts`, and recorded by `jus
 | same | optional `policy` scope, the policy's sha256 before and after (D4) | FR-052 | minor | this spec |
 | same | optional prototype gate-key trace `{from, to}`, written only by `record migrate` (D5) | FR-053 | minor | this spec; `docs/contract/record-migration.md` documents it |
 | same | optional `approval.manifest_sha256` beside the scope | spec 005 FR-027 | minor | spec 005 (not this spec) |
-| `contracts/flow/flow.tsp` `ApprovalScope`, `ApprovedItemState`, `reapproval_scope` | read only; they leave `x-status: provisional` only when the owner decides, after B7 merges | FR-028 to FR-030 | none here | this spec reads them |
+| `contracts/flow/flow.tsp` `ApprovalScope` | `items` accepts an empty list (`@minItems(1)` dropped, `flow.tsp:314`), a loosening | FR-057 | minor | this spec |
+| `contracts/flow/flow.tsp` `ApprovedItemState` | a `removed` state with no current fingerprint; shape per D7 | FR-056 | minor | this spec |
+| `contracts/record/decision.tsp` `gate_decision` | the confirmed removals of an approval; shape per D7 | FR-056 | minor | this spec |
+| `contracts/flow/flow.tsp` `reapproval_scope` and the provisional marks | read; they leave `x-status: provisional` only when the owner decides, after B7 merges | FR-028 to FR-030 | none here | this spec reads them |
 
 **Sequencing `record/decision`.** Three specs change it: spec 001 (1.1.0 on `main`: `commits`, `accepts`,
 `confirms` on design decisions), spec 005 (`manifest_sha256`, planned as 1.0.0 to 1.1.0, so it now takes a later
@@ -169,15 +172,15 @@ minor) and this spec. The rules:
 
 | Block | Phase | Needs | Lands | FRs | Beads |
 | --- | --- | --- | --- | --- | --- |
-| **B1. Contract feature** | 2 | none (D2 to D5 ruled); the lead is asked before its PR opens | the request, one `record/decision` minor bump, the envelope example, the contract tests | FR-001 to FR-004, FR-015, FR-018, FR-024 (field only), FR-032 (field only), FR-046, FR-047, FR-051 to FR-053 (fields) | `bhn-e8i` (AP-9), with the field parts of `bhn-ej4`, `bhn-ntv`, `bhn-0mn`, `bhn-cy7`, `bhn-4ic` |
-| **B2. Writer: new decisions** | 2 | B1; spec 001's task `bhn-mol-g7o.7` (D1) | numbering, the index, request rules, approval, VOID with approval, interval citation, read-back; implements `DecisionWriter`, which ends stub `bhn-6en6` | FR-005 to FR-012, FR-044, FR-047 (writer part) | `bhn-pu2` (AP-1) |
+| **B1. Contract feature** | 2 | none (D2 to D5 ruled); the lead is asked before its PR opens | the request, one `record/decision` minor bump, the envelope example, the contract tests | FR-001 to FR-004, FR-015, FR-018, FR-024 (field only), FR-032 (field only), FR-046, FR-047, FR-051 to FR-053 (fields), FR-054 (contract part), FR-057 | `bhn-e8i` (AP-9), with the field parts of `bhn-ej4`, `bhn-ntv`, `bhn-0mn`, `bhn-cy7`, `bhn-4ic` |
+| **B2. Writer: new decisions** | 2 | B1; spec 001's task `bhn-mol-g7o.7` (D1) | the writer reuses the store's checks and rendering and never takes the lock (FR-005); numbering, the index, request rules, approval, VOID with approval, interval citation, read-back; implements `DecisionWriter`, which ends stub `bhn-6en6` | FR-005 to FR-012, FR-044, FR-047 (writer part), FR-019, FR-054 (writer and validate) | `bhn-pu2` (AP-1); AP-3's remaining task from `bhn-ntv`: FR-019's read/write round trip of the chosen options and the carry-forward disposition, and the migrate reference regression (IR-084 test) |
 | **B3. Writer: update** | 2 | B2; spec 001's task `bhn-mol-g7o.7` (D1) | retitle with rename and link rewrite, status change, supersede, rewrite keeping its number | FR-013, FR-014 | `bhn-uoi`, then `bhn-pl62` |
 | **B4. Undeclared transitions** | 2 | B2; spec 001 FE-1 | the writer's refusal and validate's finding | FR-016, FR-017 | `bhn-ej4` (AP-2) |
 | **B5. Provisional step** | 2 | B2; spec 001 FE-4 | the fast-check gate, the idempotent decision | FR-020 to FR-023 | `bhn-xuc` (AP-4) |
-| **B6. Approval scope** | 2 | B2; spec 007's new subjects for three kinds | the item set, the per-item sha256 | FR-024, FR-025, FR-027 (boundary only), FR-048 (consumer) | `bhn-0mn` (AP-5) |
-| **B7. Item states** | 2 | B6; spec 001 FE-1, FE-4; spec 002 for `reapproval_scope` | `ApprovedItemState`, additions, the evidence-digest binding | FR-028 to FR-033 | `bhn-cy7` (AP-6) |
-| **B8. Unconfirmed-items service** | 2 | B7 | the one list of changed items and unconfirmed migrated decisions | FR-037, FR-049 | part of `bhn-3jc` (AP-7) |
-| **B9. Confirmation at the next gate** | 2 | B8; spec 001 FE-4, FE-12 | the gate listing with diffs, re-approval citing the original, the freeze refusal | FR-034 to FR-036, FR-038 | rest of `bhn-3jc` (AP-7) |
+| **B6. Approval scope** | 2 | B2; spec 007's new subjects for three kinds | the item set, the per-item sha256 | FR-024, FR-025, FR-057 (empty scope), FR-027 (boundary only), FR-048 (consumer) | `bhn-0mn` (AP-5) |
+| **B7. Item states** | 2 | B6; spec 001 FE-1, FE-4; spec 002 for `reapproval_scope` | `ApprovedItemState`, additions, the evidence-digest binding | FR-028 to FR-033, FR-056 (the `removed` state) | `bhn-cy7` (AP-6) |
+| **B8. Unconfirmed-items service** | 2 | B7 | the one list of changed items and unconfirmed migrated decisions | FR-037, FR-049, FR-055 (commitments keep their own rule until D6) | part of `bhn-3jc` (AP-7) |
+| **B9. Confirmation at the next gate** | 2 | B8; spec 001 FE-4, FE-12 | the gate listing with diffs, re-approval citing the original, the freeze refusal | FR-034 to FR-036, FR-038, FR-056 (confirming a removal) | rest of `bhn-3jc` (AP-7) |
 | **B10. Migrated gate approvals** | 2 | B9; the trace field of B1 and its migrate rule (D5) | finding them after reload, the gate card, `confirms`, the freeze refusal | FR-039 to FR-042 | `bhn-4ic` (AP-8) |
 | **B11. Flow test and record copy** | 2 | B2 to B10 | REQ-16 end to end; the record-copy run in the phase document | FR-038, FR-045, SC-001 to SC-010 | none (a task under the implement step) |
 
@@ -261,7 +264,7 @@ The parsing cases of `test_decision_records.py:227` to `:371` stay with the reco
 ## Rulings on the plan's decisions
 
 The lead accepted all five recommendations on 2026-12-03. The original options are kept in the PR history; this
-section records what was ruled and what it changes. No owner decision is pending.
+section records what was ruled and what it changes. Review round 1 added D6 and D7, which are open; see [Review round 1 fixes](#review-round-1-fixes-2026-12-03).
 
 ### D1. The write boundary owns the decision index, the update and the retitle
 
@@ -321,6 +324,43 @@ Ruling: `design_decision` gains an optional trace of the prototype gate key, `{f
   writer through the write boundary; the ruling called it the "FR-060 exception". The same page states it.
 - The engine only reads it, in B10, to list exactly the former gate approvals. The writer refuses the field on any
   other write.
+
+## Review round 1 fixes (2026-12-03)
+
+An independent review at `fb012ef3` returned six findings. The fixes:
+
+- **Writer and lock (P1).** The writer reuses the record store's decision checks and rendering, and never calls `save_decision`. That call takes the flow lock through its own open (`record/store.py:1243`), and so does the boundary (`flow/boundary.py:296`), so calling it inside the boundary would block. Only the boundary locks and publishes (FR-005, R1).
+- **Edgeless release (P1).** The release gate sits on no edge (spec 001 FR-057). Its decision has no `transition`, and only that gate may omit it (FR-054). B2 tests it through the writer and validate.
+- **Basis types and staleness (P1).** The five approval kinds don't hold the hybrid brief's requirements and verification plans, and an approval item clears on restored bytes while a commitment stays invalidated (spec 001 FR-069). The fingerprint computation is shared. The basis types stay separate, and commitments keep their own rule until the lead rules on D6 and B8 is wired (FR-049, FR-055).
+- **Empty scope (P1).** `ApprovalScope.items` accepts an empty list, a minor bump of `flow/flow`. An empty scope differs from a missing one (FR-057). B6 tests both.
+- **Deleted items (P2).** A deleted item is `removed`, with no current fingerprint, and the next gate confirms the removal explicitly. B9 tests that the confirmation clears the freeze blocker (FR-056). The shapes are D7.
+- **AP-3's round trip (P2).** B2 owns FR-019: the read/write round trip of the new design-decision fields and the migrate reference regression.
+
+### D6. Reconciling approval scopes with commitment bases (open, for the lead)
+
+The owner's Q4 answer sets a commitment's basis to the approval scope of its gate decision. The two don't fit:
+
+- the hybrid brief's basis holds `requirement:` and `verification:` items, and the approach holds `variant:chosen` and `scores:` items, which the five `ApprovedItemKind` kinds don't;
+- spec 001 hashes each basis item with RFC 8785 over its value (`flow/basis.py`), while this spec's item fingerprint is `digest()` over the evidence service's per-domain fingerprints (R3);
+- a commitment stays invalidated when its bytes are restored (spec 001 FR-069), while an approval item returns to `approved`.
+
+Options:
+
+- **(a)** Widen `ApprovedItemKind` with `requirement`, `verification`, `variant` and `scores` (a minor bump of `flow/flow`), and give both specs one item-fingerprint function keyed by the item name. Each spec keeps its own staleness rule: sticky for commitments, current for approvals. Spec 001 switches `flow/basis.py` to the shared function by a cross-spec request. Commitments already recorded keep their hashes and are re-read under the old rule.
+- **(b)** Keep the basis types and the two hash computations apart. B8 lists 001's stale commitments beside the changed approval items, so freeze still has one list.
+
+Recommended: **(a)**. One item gets one fingerprint, which is what Q4 asked for, and the staleness rules stay where each spec's sources put them. FR-055 holds until the ruling.
+
+### D7. The shape of a removal (open, for the lead)
+
+FR-056 fixes the behaviour. The shape is open:
+
+- **(a)** `ApprovedItemStatus` gains `removed`, and `ApprovedItemState.fingerprint` becomes required unless the status is `removed`. `gate_decision` gains an optional `removes`, the `{kind, id}` of each removal the approval confirms. Each is a minor bump of its file.
+- **(b)** The next approval's scope omits the item, and a removal counts as confirmed when a later decision cites the original and doesn't list the item. This is implicit, which FR-056 forbids.
+
+Recommended: **(a)**. The confirmation is explicit and validate can check it.
+
+The edgeless release representation (FR-054) follows from spec 001 FR-057 and the optional `transition`, so it needs no ruling.
 
 ## Constitution Check (after design)
 

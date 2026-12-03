@@ -31,7 +31,7 @@ Added by this spec, each optional and always filled by the writer:
 
 | Field | Meaning | FR |
 | --- | --- | --- |
-| `transition` | `{from, to}`, the declared edge the decision approves | FR-015 |
+| `transition` | `{from, to}`, the declared edge the decision approves; absent only on the edgeless release gate | FR-015, FR-054 |
 | `scope` | an `ApprovalScope`: the items, each `{kind, id, fingerprint}` | FR-024 |
 | `evidence_sha256` | the evidence assessment's canonical digest at the decision | FR-032 |
 | `confirms` | the migrated decisions this approval confirms | FR-046 |
@@ -52,8 +52,8 @@ Added, each optional:
 
 ### Approval scope and item state (`flow/flow`, read)
 
-`ApprovalScope.items[]` is `{kind, id, fingerprint}`. `ApprovedItemState` is `{kind, id, decision, status,
-fingerprint}`, with `status` `approved` or `changed_since_approval`. Both stay `x-status: provisional` until the
+`ApprovalScope.items[]` is `{kind, id, fingerprint}`, and may be empty (FR-057): an empty scope covers no items, and a missing `scope` marks an unscoped decision. `ApprovedItemState` is `{kind, id, decision, status,
+fingerprint}`, with `status` `approved`, `changed_since_approval` or `removed`; a removed item has no current fingerprint (FR-056, shape per plan D7). Both stay `x-status: provisional` until the
 owner decides after B7.
 
 ## In-process entities, which are not wire shapes
