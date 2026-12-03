@@ -935,13 +935,9 @@ def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLim
     return issues
 
 
-def _requirement_issue(
-    code: str, document: _Document, parts: tuple[str | int, ...], message: str, offset: int | None = None
-) -> LoadIssue:
-    """An issue at `parts` of a contribution file: located in the file, at `offset` in the scalar there when given,
-    with the pointer's gate id redacted (FR-064)."""
-    at = json_pointer(*parts)
-    location = document.locator.at(at) if offset is None else document.locator.at_offset(at, offset)
+def _requirement_issue(code: str, document: _Document, parts: tuple[str, ...], message: str) -> LoadIssue:
+    """An issue at `parts` of a contribution file: located in the file, with the pointer's gate id redacted (FR-064)."""
+    location = document.locator.at(json_pointer(*parts))
     return LoadIssue(
         code,
         document.file,
@@ -981,8 +977,8 @@ def _contributed_requirements(
     return issues
 
 
-# The fixed text of a contributed requirement that doesn't check. A contribution's expression gives no excerpt and
-# none of the checker's text, so no CEL literal of it reaches a finding (FR-064).
+# The fixed text of a contributed requirement that doesn't check. The finding carries none of the checker's text,
+# and its excerpt elides each literal's content, as the flow's own expressions' do (FR-064).
 _CONTRIBUTED_INVALID = "this contributed gate_requirement expression doesn't check"
 _CONTRIBUTED_NOT_BOOLEAN = "this contributed gate_requirement expression doesn't give bool"
 _CONTRIBUTED_NO_PROGRAM = (
@@ -1003,18 +999,26 @@ def _requirement_check(
     source: _Document, parts: tuple[str | int, ...], text: str, result: CelCheck
 ) -> list[LoadIssue]:
     """The issues of one contributed requirement's check, each a fixed text at its place in the file: an issue the
-    checker found, an output that isn't bool, or no program with no issue, which is refused too (fail closed)."""
+    checker found, an output that isn't bool, or no program with no issue, which is refused too (fail closed).
+
+    Each is located and excerpted as a flow expression's is: its source line with each literal's content elided,
+    or none when the literal scan is unsure, and its caret (FR-004, FR-064). It carries no checker text, and the
+    pointer's gate id is redacted."""
+    found = FoundExpression(json_pointer(*parts), text)
+    redacted = redacted_pointer(CONTRIBUTION_SCHEMA, parts)
+
+    def issue(code: str, offset: int, message: str) -> LoadIssue:
+        return replace(source.expression_issue(code, found, offset, message), pointer=redacted)
+
     if result.issues:
         return [
-            _requirement_issue(
-                EXPRESSION, source, parts, _CONTRIBUTED_INVALID, _offset(text, issue.line, issue.column)
-            )
-            for issue in result.issues
+            issue(EXPRESSION, _offset(text, given.line, given.column), _CONTRIBUTED_INVALID)
+            for given in result.issues
         ]
     if result.output_type not in (None, "bool"):
-        return [_requirement_issue(NOT_BOOLEAN, source, parts, _CONTRIBUTED_NOT_BOOLEAN, 0)]
+        return [issue(NOT_BOOLEAN, 0, _CONTRIBUTED_NOT_BOOLEAN)]
     if result.program is None:
-        return [_requirement_issue(EXPRESSION, source, parts, _CONTRIBUTED_NO_PROGRAM, 0)]
+        return [issue(EXPRESSION, 0, _CONTRIBUTED_NO_PROGRAM)]
     return []
 
 

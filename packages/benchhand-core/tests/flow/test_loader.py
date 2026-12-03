@@ -1742,15 +1742,40 @@ def test_each_contributed_requirement_is_checked_into_its_program(flow_folder: P
 def test_a_contributed_requirement_that_doesnt_check_is_refused_without_its_literal(
     flow_folder: Path,
 ) -> None:
-    body = f"gates:\n  parts:\n    provisional:\n      - 'record.x == \"{SECRET}\" &&'\n"
+    line = f"      - 'record.x == \"{SECRET}\" &&'"
+    body = f"gates:\n  parts:\n    provisional:\n{line}\n"
     load = _load_contributions(flow_folder, _requirements_only("acme", body))
     issue = _only(load, loader.EXPRESSION)
     assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/*/0")
     assert issue.line == 4 and issue.column is not None and issue.column > 9
-    assert issue.excerpt is None
     assert issue.message == "this contributed gate_requirement expression doesn't check"
+    # The excerpt is the expression's line with the literal's content elided, and the caret marks the column.
+    elided = '"' + "*" * len(SECRET) + '"'
+    assert issue.excerpt is not None and elided in issue.excerpt
+    assert issue.caret.index("^") == issue.column - 1
     shown = issue.finding().model_dump_json()
-    assert SECRET not in shown and "record.x" not in shown and "parts" not in shown
+    assert SECRET not in shown and "parts" not in shown
+    assert issue.finding().message.endswith("\n" + issue.caret)
+
+
+def test_a_contributed_requirement_whose_literal_bounds_are_unsure_shows_no_excerpt(
+    flow_folder: Path,
+) -> None:
+    body = f"gates:\n  parts:\n    human:\n      - '\"{SECRET}\\q\"'\n"
+    issue = _only(_load_contributions(flow_folder, _requirements_only("acme", body)), loader.EXPRESSION)
+    assert issue.excerpt is None
+    assert (issue.line, issue.column) != (None, None)
+    assert SECRET not in issue.finding().model_dump_json()
+
+
+def test_a_contributed_requirements_excerpt_is_cut_to_its_bound(flow_folder: Path) -> None:
+    bounds = replace(DEFAULT_LIMITS, excerpt_max_chars=40)
+    expression = " && ".join(["record.frozen.present"] * 10) + f' && "{SECRET}" &&'
+    body = f"gates:\n  parts:\n    human:\n      - '{expression}'\n"
+    load = _load_contributions(flow_folder, _requirements_only("acme", body), bounds=bounds)
+    issue = _only(load, loader.EXPRESSION)
+    assert issue.excerpt is not None and len(issue.excerpt) <= bounds.excerpt_max_chars
+    assert "^" in issue.caret and SECRET not in issue.finding().model_dump_json()
 
 
 def test_a_contributed_requirement_that_doesnt_give_bool_is_refused(flow_folder: Path) -> None:
