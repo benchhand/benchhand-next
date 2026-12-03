@@ -216,9 +216,12 @@ def test_a_write_that_fails_part_way_warns_and_the_next_entry_starts_its_own_lin
 def _append_calls(project: str, count: int, start: Any) -> None:
     """One process's appends, begun when ``start`` is set."""
     start.wait()
-    chain = chain_of(bound("example.read"))
+    # The longest lock wait, so a loaded host can't turn a slow lock into a skipped entry: these tests are about whole lines.
+    slots = ChainSlots(audit=AuditSettings(retention_days=30, lock_wait_ms=16_000))
+    chain = chain_of(bound("example.read"), slots=slots)
     for _ in range(count):
-        chain.call("example.read", encoded({}), context(Path(project)))
+        result = chain.call("example.read", encoded({}), context(Path(project)))
+        assert result.findings == [], [f.message for f in result.findings]
 
 
 def _processes(project: Path, count: int, processes: int) -> None:

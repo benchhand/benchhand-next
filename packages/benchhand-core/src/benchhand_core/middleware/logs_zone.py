@@ -30,6 +30,7 @@ STATE_LOGS = Path("logs")
 """The logs zone of a call with no project, relative to the user state directory (FR-045)."""
 
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+_CREATE_RETRIES = 5
 _LOG_FILE = os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 """``O_NONBLOCK`` makes a FIFO in the log's place fail to open rather than wait for a reader."""
 
@@ -56,7 +57,7 @@ def open_log_file(folder: int, name: str, *, readable: bool = False) -> int:
     """The handle of the log file ``name`` in ``folder``, opened to append and made mode 0600 when missing; also
     to read when ``readable``. Raises ``OSError`` when it isn't a regular file with one link."""
     access = os.O_RDWR if readable else os.O_WRONLY
-    log = os.open(name, access | _LOG_FILE, 0o600, dir_fd=folder)
+    log = _open_creating(folder, name, access)
     try:
         status = os.fstat(log)
         if not stat.S_ISREG(status.st_mode):
@@ -67,6 +68,17 @@ def open_log_file(folder: int, name: str, *, readable: bool = False) -> int:
         os.close(log)
         raise
     return log
+
+
+def _open_creating(folder: int, name: str, access: int) -> int:
+    """Open ``name`` in ``folder``, creating it. Two processes creating one file at once can make the open fail
+    with ENOENT on macOS although the folder exists, so a missing file is tried a few more times."""
+    for _ in range(_CREATE_RETRIES):
+        try:
+            return os.open(name, access | _LOG_FILE, 0o600, dir_fd=folder)
+        except FileNotFoundError:
+            continue
+    return os.open(name, access | _LOG_FILE, 0o600, dir_fd=folder)
 
 
 def _open_folder(parent: int, name: str) -> int:
