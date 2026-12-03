@@ -172,7 +172,10 @@ class Tools:
         return self.stand_ins if name in STAND_IN_INPUTS else self.registered
 
     def call(self, name: str, raw: bytes, project: Path | None = None) -> Envelope:
-        return self.registry_of(name).chain(ChainSlots()).call(name, raw, context(project))
+        """Call ``name`` from ``mcp``, or from ``cli`` when it is an admin tool, which only ``cli`` reaches."""
+        registry = self.registry_of(name)
+        surface = Surface.mcp if name in registry.view(Surface.mcp) else Surface.cli
+        return registry.chain(ChainSlots()).call(name, raw, context(project, surface))
 
 
 @pytest.fixture(scope="module")
@@ -196,13 +199,13 @@ def tools(stand_in_folder: Path) -> Tools:
     return Tools(bodies, stand_ins, registered)
 
 
-def context(project: Path | None = None) -> CallContext:
+def context(project: Path | None = None, surface: Surface = Surface.mcp) -> CallContext:
     return CallContext(
         project_root=project,
         session_id="session-1",
         call_id="call-1",
         benchhand_version="0.0.0",
-        surface=Surface.mcp,
+        surface=surface,
     )
 
 

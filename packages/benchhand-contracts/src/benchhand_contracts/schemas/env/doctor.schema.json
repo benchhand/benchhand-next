@@ -1,0 +1,312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json",
+  "title": "benchhand doctor arguments, provisional",
+  "description": "Provisional: the arguments of env.doctor, which benchhand doctor and the MCP tool share (spec 009, FR-019 to FR-031). The payload is DoctorReport, whose status covers the required checks only",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "allow_unsupported": {
+      "description": "Accept a FreeCAD that isn't on the supported list. The report then sets results_unknown (FR-029)",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "examples": [
+    {
+      "allow_unsupported": false
+    },
+    {
+      "allow_unsupported": true
+    }
+  ],
+  "$defs": {
+    "DoctorReport": {
+      "description": "The doctor report. status covers the required checks only, folded as FR-022 says: fail when a required check fails; otherwise unknown when a required check is unknown, or when every required check is skipped; otherwise pass, when each required check passes, warns or is skipped and at least one isn't skipped. A required warn or skip counts toward pass. An optional check never changes status, whatever its own status, so an optional unknown or fail leaves a pass as it is; it still carries its fix. The FreeCAD check and the viewer's three.js check are optional (FR-028), so a FreeCAD that warns, or isn't found, leaves the report passing. An aggregate that couldn't be assessed is unknown, the shared unknown verdict of the envelope, and never not_assessed. The envelope's verdict is this status",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "checks",
+        "results_unknown",
+        "benchhand_version",
+        "elapsed_ms"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/DoctorStatus"
+        },
+        "checks": {
+          "description": "Every check, in the order of its source (research R7)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoctorCheck"
+          }
+        },
+        "results_unknown": {
+          "description": "The run accepted a FreeCAD that isn't on the supported list: true only with allow_unsupported and an unlisted version (FR-029)",
+          "type": "boolean"
+        },
+        "benchhand_version": {
+          "description": "The running benchhand version",
+          "type": "string",
+          "minLength": 1
+        },
+        "elapsed_ms": {
+          "description": "How long the run took, in milliseconds",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "status": "pass",
+          "checks": [
+            {
+              "id": "uv",
+              "title": "uv",
+              "owner": "cli",
+              "required": true,
+              "status": "pass",
+              "facts": [
+                {
+                  "name": "version",
+                  "value": "0.9.7"
+                }
+              ]
+            },
+            {
+              "id": "config",
+              "title": "benchhand.toml",
+              "owner": "cli",
+              "required": true,
+              "status": "pass"
+            },
+            {
+              "id": "freecad",
+              "title": "FreeCAD",
+              "owner": "freecad-runtime",
+              "required": false,
+              "status": "warn",
+              "fix": "Run benchhand setup to download FreeCAD. Drawings, assemblies and FEA stay unavailable without it.",
+              "facts": [
+                {
+                  "name": "supported_versions",
+                  "value": "1.0, 1.1"
+                }
+              ]
+            },
+            {
+              "id": "fea.solver",
+              "title": "FEA solver",
+              "owner": "solver-provider",
+              "required": true,
+              "status": "skip",
+              "reason": "The project's profile doesn't enable FEA."
+            }
+          ],
+          "results_unknown": false,
+          "benchhand_version": "0.1.0",
+          "elapsed_ms": 412
+        },
+        {
+          "status": "fail",
+          "checks": [
+            {
+              "id": "uv",
+              "title": "uv",
+              "owner": "cli",
+              "required": true,
+              "status": "pass"
+            },
+            {
+              "id": "config",
+              "title": "benchhand.toml",
+              "owner": "cli",
+              "required": true,
+              "status": "fail",
+              "fix": "Remove the unknown key from ~/.config/benchhand/benchhand.toml."
+            },
+            {
+              "id": "freecad",
+              "title": "FreeCAD",
+              "owner": "freecad-runtime",
+              "required": false,
+              "status": "fail",
+              "fix": "Install a supported FreeCAD, or run benchhand doctor --allow-unsupported.",
+              "facts": [
+                {
+                  "name": "version",
+                  "value": "0.21"
+                },
+                {
+                  "name": "location",
+                  "value": "~/Applications/FreeCAD.app"
+                },
+                {
+                  "name": "supported_versions",
+                  "value": "1.0, 1.1"
+                }
+              ]
+            }
+          ],
+          "results_unknown": false,
+          "benchhand_version": "0.1.0",
+          "elapsed_ms": 95
+        },
+        {
+          "status": "unknown",
+          "checks": [
+            {
+              "id": "uv",
+              "title": "uv",
+              "owner": "cli",
+              "required": true,
+              "status": "pass"
+            },
+            {
+              "id": "provider.environment.kernel_cadquery",
+              "title": "kernel-cadquery environment",
+              "owner": "provider-runtime",
+              "required": true,
+              "status": "unknown",
+              "reason": "The provider runtime isn't installed.",
+              "fix": "Upgrade benchhand to a version with the provider runtime."
+            }
+          ],
+          "results_unknown": false,
+          "benchhand_version": "0.1.0",
+          "elapsed_ms": 38
+        }
+      ]
+    },
+    "DoctorStatus": {
+      "description": "The report's status, folded from the required checks (FR-022). unknown is the envelope's verdict for an aggregate that couldn't be assessed",
+      "enum": [
+        "pass",
+        "fail",
+        "unknown"
+      ]
+    },
+    "DoctorCheck": {
+      "description": "One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). The fields of environment checks don't yet hold the warm-up state: spec 010's state model hasn't merged, and a minor version adds warm as a reference to it (STUB(bhn-84ii))",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "owner",
+        "required",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "description": "The check's stable id, such as uv, freecad or provider.environment.kernel_cadquery. Its segments follow the finding code's, so doctor.<id>.<status> is a finding code. A provider name's hyphens become underscores, and the doctor service fails closed when two names map to one id",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)*$"
+        },
+        "title": {
+          "description": "A short human name",
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "description": "The component that owns the check, such as provider-runtime",
+          "type": "string",
+          "minLength": 1
+        },
+        "required": {
+          "description": "Whether the check counts toward the report's status",
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/$defs/CheckStatus"
+        },
+        "reason": {
+          "description": "Why the check was skipped, or why it couldn't be assessed. Required for skip and unknown",
+          "type": "string",
+          "minLength": 1
+        },
+        "fix": {
+          "description": "The step that resolves the check. Required for warn, fail and unknown",
+          "type": "string",
+          "minLength": 1
+        },
+        "facts": {
+          "description": "What the check found, from the check's own list of named facts, such as the FreeCAD version, its location and the supported versions. A location under the home folder shows it as ~ (FR-028, FR-065)",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoctorFact"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "skip",
+                  "unknown"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "warn",
+                  "fail",
+                  "unknown"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "fix"
+            ]
+          }
+        }
+      ]
+    },
+    "CheckStatus": {
+      "description": "A check's status. unknown never counts as a pass (FR-020)",
+      "enum": [
+        "pass",
+        "warn",
+        "fail",
+        "skip",
+        "unknown"
+      ]
+    },
+    "DoctorFact": {
+      "description": "One named fact a check found, as text",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
