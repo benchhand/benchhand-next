@@ -56,7 +56,8 @@ action.
 ### `ServerSettings`, the `server` table
 
 Source: `contracts/config/benchhand.tsp`, a minor bump (C3). Each field is a limit entry in spec 009's registry,
-owner `014-mcp-server`, `project may raise` false (FR-040). The ceiling is the registry's derived one, 16 times the
+owner `014-mcp-server`, `project may raise` false (FR-040): a project's file may lower any of them, and only the
+user's file or `--limit` may raise one (ADR-0024, decision 5). The ceiling is the registry's derived one, 16 times the
 default, which matches the spec's numbers.
 
 | Entry | Unit | Default | Minimum | Ceiling | FR |
@@ -69,7 +70,8 @@ default, which matches the spec's numbers.
 `server.max_in_flight_calls` would derive a ceiling of 128. The spec says 64, so the entry states 64 as its
 ceiling.
 At start the server also refuses a `server.max_request_bytes` below the chain's argument bound in force plus 64 KiB
-(FR-038). That bound comes from a `--limit` or the user's file, so the contract's static minimum can't express it.
+(FR-038). That bound comes from a `--limit`, the user's file or a project's lowering, so the contract's static
+minimum can't express it. A project file that lowers `server.max_request_bytes` below it is refused the same way.
 
 ## Server state (memory only)
 
@@ -79,9 +81,13 @@ One per process (FR-025, FR-050).
 
 - `session_id`: 32 random bytes, URL-safe, made at start. It holds no path, time or count.
 - `binding`: the ProjectBinding, or none.
-- `clients`: one ClientProfile per connection. stdio has one connection, and HTTP may have several (plan M7).
+- `legacy_profiles`: one ClientProfile per legacy logical MCP session: the stdio connection, or one
+  `Mcp-Session-Id` on an HTTP revision before 2026-07-28. Never keyed by TCP connection (plan M7).
 - `read_only`: from the client profile that reported a sandbox state.
+- `roots_state`: `pending`, `complete` or `unavailable`, for the root discovery of research R8. The working
+  directory binds only once it leaves `pending`.
 - `shutting_down`: set once, at the first end signal.
+- `in_flight`: the count of calls whose workers haven't returned, which shutdown waits on (research R11).
 
 ### ProjectBinding
 
@@ -94,9 +100,13 @@ ends with the process.
 ### ClientProfile
 
 - `protocol_version`: the negotiated revision.
-- `capabilities`: as advertised, from `initialize` or from each request on 2026-07-28.
+- `capabilities`: as advertised.
 - `client_info`: name and version.
 - `override`: the known-host correction, if any, from one table (FR-008).
+
+On 2026-07-28 a ClientProfile is built from each request's own metadata and lives only for that request, as part
+of the call's edge state; the session keeps none. On an earlier revision it is built from `initialize` and kept
+in `legacy_profiles` for that logical session.
 
 ### RequestBudget
 
@@ -108,8 +118,11 @@ What `bound_registry()` hands the bodies (research R3). Each is a protocol defin
 implemented by the edge:
 
 - `ProjectSession`: `binding()` and `bind(folder)`, used by `project.open`;
-- `JobServicePort`: the process's job service, used by the four job bodies. `jobs.start`'s body is bound behind the
-  flag `jobs-start` on its descriptor (ruling D2; `STUB(bhn-xh0h)` until spec 004's flag lands);
+- `JobServicePort`: the process's job service, used by the job bodies. The service and its journal connection live
+  on one job thread that the edge starts. Each port call runs on that thread and returns its answer to the
+  calling worker, so an SQLite connection is never used outside the thread that opened it (research R4).
+  `jobs.start`'s body is bound only once spec 004's flag `jobs-start` is on its descriptor (ruling D2, C10);
+  before that, this spec binds no `jobs.start` body;
 - `debug call` passes a one-shot session with no binding change after start.
 
 ### Baseline table

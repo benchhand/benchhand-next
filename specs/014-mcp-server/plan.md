@@ -26,10 +26,12 @@ own. The plan builds it in this order:
    `contracts.describe` body and the schema and accepted-values resources over it.
 4. **B4, guide resources and prompts** over `flow.guide`, with the `stage` argument spec 008 adds (ruling D1). The
    record resources follow in **B4b** once `record.read` (epic `bhn-32ac`) is registered.
-5. **B5, the jobs tools** (bead `bhn-3ca0.1`): `jobs.status`, `jobs.result` and `jobs.cancel` in Phase 3, and
-   `jobs.start`'s body bound behind the flag `jobs-start`, off by default (ruling D2). Phase 4 lifts the flag, and
-   `jobs.start`'s replay cases follow in **B5b** (spec 004 lead decision LD2).
-6. **B6, loopback HTTP**: `--http` with the bearer token, the `Host` and `Origin` checks, and one shared session.
+5. **B5, the jobs tools** (bead `bhn-3ca0.1`): `jobs.status`, `jobs.result` and `jobs.cancel` in Phase 3, on
+   their own. **B5c** binds `jobs.start`'s body behind the flag `jobs-start`, off by default, once spec 004's flag
+   lands (ruling D2). Phase 4 lifts the flag, and `jobs.start`'s replay cases follow in **B5b** (spec 004 lead
+   decision LD2).
+6. **B6, loopback HTTP**: `--http` with the bearer token, the `Host` and `Origin` checks, one shared session, and the
+   second-connection cancel on a job started through spec 004's job service.
 7. **B7, conformance and the Phase 3 gate**: every registered tool through the server, the refused start, each
    protocol revision, the secret scan, the timing criteria and the chat-only slice.
 
@@ -152,7 +154,7 @@ packages/benchhand-core/src/benchhand_core/
     ├── ports.py                     # B1: the ports a body may need from its edge (session, jobs)
     ├── project_open.py              # B3
     ├── contracts_describe.py        # B3
-    └── jobs.py                      # B5: the four job bodies over spec 004's operations
+    └── jobs.py                      # B5, B5c: the job bodies over spec 004's operations, and the job thread port
 
 packages/benchhand/src/benchhand/server/
 ├── __init__.py                      # B2: serve(options), the entry spec 009's launcher hands over to
@@ -182,7 +184,7 @@ Each delta is one bump of one file. The fields are in [data-model.md](data-model
 | C7 | `contracts/env/doctor.tsp`, `contracts/env/setup.tsp`, `contracts/rules/*.tsp` | Provisional to stable when `env.doctor` is registered (spec 009 plan) | major, to `1.0.0`, one per file | spec 009 | B2 |
 | C8 | `contracts/flow/guide.tsp` | Adds optional `stage` to `GuideRequest` (ruling D1; cross-epic request on `bhn-rfso`) | minor (widens) | spec 008 | B4 |
 | C9 | `contracts/flow/guide.tsp`, `contracts/envelope/retrieve.tsp` | Provisional to stable when `flow.guide` and `result.retrieve` are listed | major, to `1.0.0`, one per file | spec 008 | B4 |
-| C10 | `contracts/jobs/tools.tsp` (bead `bhn-1i5p`) | `jobs.start`'s descriptor gains flag `jobs-start`, off until Phase 4 (ruling D2; cross-epic request on `bhn-xh0h`) | minor | spec 004 | B5 |
+| C10 | `contracts/jobs/tools.tsp` (bead `bhn-1i5p`) | `jobs.start`'s descriptor gains flag `jobs-start`, off until Phase 4 (ruling D2; cross-epic request on `bhn-xh0h`) | minor | spec 004 | B5c |
 | C11 | `contracts/jobs/tools.tsp` | Provisional to stable when the job tools are listed (spec 004 plan) | major, to `1.0.0` | spec 004 | B5 |
 
 Every other tool contract (spec 001's flow tools, spec 003's version tools, spec 005's profile tools, spec 007's
@@ -196,25 +198,26 @@ change, with its own review, and this spec edits neither file. Until each lands,
 | Block | Phase | Needs | Delivers, and what others block on |
 | --- | --- | --- | --- |
 | **B1. Contracts and the binding seam** (lands first) | 3 | spec 011's registry (`bhn-hrzx`, closed) and limit registry | C1 to C3, the four `server.*` limit entries, `bound_registry()` with its ports. **Spec 009's `debug call` (`bhn-li5a`) and read-only generator (`bhn-y6x2`) block on `bound_registry()`.** Every spec that binds a Phase 3 body adds it to `bindings.py` from here on. |
-| **B2. The stdio server** | 3 | B1; spec 008's envelope at its final 0.x (`bhn-9l9`) for C6; spec 009's bodies for the three registered descriptors (`bhn-95yf` and its admin peers) for the shipped start | `serve()` that spec 009's launcher (`bhn-n48f`) hands over to; the transport, negotiation, instructions, listing, call path, budgets, result delivery, the telemetry boundary and shutdown. **`bhn-n48f` and the parity swap `bhn-ne1a` block on `serve()`.** Runs on a fixture registry until every shipped descriptor has a body. |
-| **B3. Session, `project.open`, `contracts.describe`** | 3 | B2; spec 003's `ProjectLayout` (on `main`) | Project resolution, roots, the read-only state, both bodies, the schema and accepted-values resources, C4 and C5. |
+| **B2. The stdio server** | 3 | B1; spec 009's bodies for the three registered descriptors (`bhn-95yf` and its admin peers) for the shipped start. Spec 008's envelope at its final 0.x (`bhn-9l9`) is enough for fixture development only. **Public registration, the shipped registry served to a real client, needs C6, the envelope at `1.0.0`.** | `serve()` that spec 009's launcher (`bhn-n48f`) hands over to; the transport, negotiation, instructions, listing, call path, budgets, result delivery, the telemetry boundary and shutdown. The tests of research R2 (both bounds apart, a whitespace-heavy `arguments` over the chain's bound, the byte-exact slice, a late `id` past the 64 KiB prefix followed by a valid request) and of R11 (exit and cleanup with a worker still blocked at the end of the grace). **`bhn-n48f` and the parity swap `bhn-ne1a` block on `serve()`.** Runs on a fixture registry until every shipped descriptor has a body and C6 has landed. |
+| **B3. Session, `project.open`, `contracts.describe`** | 3 | B2; spec 003's `ProjectLayout` (on `main`) | Project resolution, root discovery outside tool calls with the working directory held back until it ends (research R8), the read-only state, both bodies, the schema and accepted-values resources, C4 and C5. Tests of a late root that outranks the working directory and of a client with no `roots`. |
 | **B4. Guide resources and prompts** | 3 | B3; spec 008's guide service (`bhn-gnok`) and instructions (`bhn-a6dy`). The named-stage reads need C8 (spec 008, `bhn-rfso`); until it lands they run behind `STUB(bhn-rfso)` | `guide://stage/<stage>`, `/benchhand:stage`, C9. The swap of `STUB(bhn-rfso)` for the `stage` argument once C8 lands. |
 | **B4b. Record resources** | 3 | B4; `record.read` registered by epic `bhn-32ac` | The record resources over `record.read` (FR-033, FR-052). |
-| **B5. The jobs tools, Phase 3 part** (bead `bhn-3ca0.1`) | 3 | B2. Spec 004's operations (`bhn-rgjg`, `bhn-mol-zg6.4`) and descriptors (`bhn-1i5p`). Spec 011's finaliser (`bhn-zjg6`). Spec 008's builder (`bhn-9l9`). The flag on `jobs.start` needs C10 (spec 004, `bhn-xh0h`); until it lands, `jobs.start`'s binding is `STUB(bhn-xh0h)` | The bodies of `jobs.status`, `jobs.result` and `jobs.cancel`, and `jobs.start`'s body bound behind the flag `jobs-start`. Tests of a dropped call and a reconnect, of the outer `jobs.result` audit beside the inner digest, of the request budget at dispatch, and that `jobs.start` is neither listed nor callable with the flag off. The swap of `STUB(bhn-xh0h)` once C10 lands. C11. |
-| **B5b. `jobs.start` and its replays** | 4 | B5 with C10 landed; Phase 4 lifting `jobs-start`; the first registered job kind | `jobs.start` listed, the replay branches, and the cancel from a second connection over `--http`. |
-| **B6. Loopback HTTP** | 3 | B2, B3 | `--http` on loopback, the token file, the `Host`, `Origin` and bearer checks as ASGI middleware, the shared session (FR-041, FR-042, FR-050). |
-| **B7. Conformance and the Phase 3 gate** | 3 | B2 to B6; every Phase 3 tool body registered; C8 and C10 landed and both stubs swapped | FR-044 to FR-047, FR-051, SC-001 to SC-010; spec 011's entry-surface check for MCP (011 FR-060); the phase-doc lines for the named gaps; no listed tool contract still provisional. A check that `STUB(bhn-rfso)` and `STUB(bhn-xh0h)` are gone. |
+| **B5. The jobs tools, Phase 3 part** (bead `bhn-3ca0.1`) | 3 | B2. Spec 004's operations (`bhn-rgjg`, `bhn-mol-zg6.4`) and descriptors (`bhn-1i5p`). Spec 011's finaliser (`bhn-zjg6`). Spec 008's builder (`bhn-9l9`). Not C10. | The bodies of `jobs.status`, `jobs.result` and `jobs.cancel`, landed on their own, and the `JobServicePort` with its job thread (research R4). No `jobs.start` body. Tests of a dropped `jobs.result` call and a reconnect on a job started through spec 004's job service, of the outer `jobs.result` audit beside the inner digest, of the request budget at dispatch, and of concurrent job operations from `server.max_in_flight_calls` worker threads. C11. |
+| **B5c. `jobs.start` bound behind its flag** | 3 | B5; C10 landed on `bhn-xh0h`, so `jobs.start`'s descriptor carries `jobs-start` | `jobs.start`'s body in `bindings.py`, in the same change that first puts its entry in the shipped registry. A test that with `jobs-start` off, `jobs.start` is neither listed nor callable. |
+| **B5b. `jobs.start` and its replays** | 4 | B5c; Phase 4 lifting `jobs-start`; the first registered job kind | `jobs.start` listed, the replay branches, and the dropped starting call. |
+| **B6. Loopback HTTP** | 3 | B2, B3, B5 | `--http` on loopback, the token file, the `Host`, `Origin` and bearer checks as ASGI middleware, the shared session, per-request client metadata on 2026-07-28 (FR-041, FR-042, FR-050, FR-008). The second-connection test of FR-051 and SC-008: the test seeds a running job through spec 004's real job service of the server's session, then one client reads its status and a second cancels it. A test that no bundled input schema carries `x-mcp-header` (research R7). |
+| **B7. Conformance and the Phase 3 gate** | 3 | B2 to B6 and B5c; every Phase 3 tool body registered; C6 landed; C8 landed and `STUB(bhn-rfso)` swapped | FR-044 to FR-047, FR-051, SC-001 to SC-010; spec 011's entry-surface check for MCP (011 FR-060); the phase-doc lines for the named gaps; no listed tool contract still provisional. A check that `STUB(bhn-rfso)` is gone and `jobs.start` isn't listed. |
 
 Delivery order:
 
 1. B1.
-2. B2.
-3. B3 and B5, in parallel. B5 doesn't wait on C10: it lands with `STUB(bhn-xh0h)`.
+2. B2, on a fixture registry. Its public registration waits on C6.
+3. B3 and B5, in parallel. B5 doesn't wait on C10.
 4. B4 and B6. B4 doesn't wait on C8: it lands with `STUB(bhn-rfso)`.
 5. B4b, when `bhn-32ac` lands.
-6. The two stub swaps, each when its contract change lands: B4's when C8 lands on `bhn-rfso`, B5's when C10 lands
-   on `bhn-xh0h`.
-7. B7, at the Phase 3 gate, after both swaps.
+6. Each when its contract change lands: B4's swap of `STUB(bhn-rfso)` when C8 lands on `bhn-rfso`, and B5c when C10
+   lands on `bhn-xh0h`.
+7. B7, at the Phase 3 gate, after both.
 
 B5b is Phase 4.
 
@@ -229,12 +232,13 @@ B5b is Phase 4.
 | # | With | Mismatch | Effect | Resolution |
 | --- | --- | --- | --- | --- |
 | M1 | 008 | `GuideRequest` has `role` and `unit` and no `stage` (008 data-model.md:161). FR-032 and User Story 5 read `guide://stage/<stage>` for any stage. | The per-stage resource needs a `stage` argument on `flow.guide`. | Lead ruling D1: spec 008 adds the argument (C8); `STUB(bhn-rfso)` until it lands. |
-| M2 | 004 | LD2 lists `jobs.start` in Phase 4, and FR-035 binds all four. The registry refuses an entry without a body (011 FR-070), so `jobs.start`'s descriptor in `bhn-1i5p` needs a body from Phase 2 on. | Without a flag, `jobs.start` is listed in Phase 3. | Lead ruling D2: spec 004 flags the descriptor `jobs-start` (C10); `STUB(bhn-xh0h)` until it lands. The binding of FR-035 is split between B5 and B5b. |
+| M2 | 004 | LD2 lists `jobs.start` in Phase 4, and FR-035 binds all four. The registry refuses an entry without a body (011 FR-070), so `jobs.start`'s descriptor in `bhn-1i5p` needs a body from Phase 2 on. | Without a flag, `jobs.start` is listed in Phase 3. | Lead ruling D2: spec 004 flags the descriptor `jobs-start` (C10). No `jobs.start` body is bound before C10, and its entry enters the shipped registry only with its body in B5c. The binding of FR-035 is split between B5, B5c and B5b. |
 | M3 | 009 | 009 plan M13 asks for a library call that binds every body in process, without the server. | `debug call` can't share the path otherwise. | `bound_registry()` in B1 (research R3). |
 | M4 | 008 | 008 plan M12 asks for the instructions verbatim, at most one text copy of the envelope, and `result.retrieve` registered with the others. | | Met: FR-010, FR-023 (clarify Q4), and `result.retrieve` is bound in `bindings.py` by spec 008. |
 | M5 | 011 | 011 research R13: the SDK's own validation must stay off. | | Met: the low-level server validates no argument or output, and FastMCP isn't used (research R1). |
 | M6 | 009 | Every descriptor in `registry.json` needs a body, and `env.doctor`, `env.setup` and `rules.compile` have none on `main`. | The shipped server can't start before spec 009's bodies land. | B2 runs on a fixture registry; the shipped start test is in B7. |
-| M7 | spec | FR-008 keeps the client's capabilities in the session, and with `--http` several clients share one session (FR-050). | One profile per session is wrong on HTTP. | The session keeps one client profile per connection (data-model.md). Spec wording holds for stdio. |
+| M7 | spec | FR-008 first kept one client profile in the session, but with `--http` several clients share one session (FR-050), and the 2026-07-28 revision is stateless. | One profile per session, or per TCP connection, is wrong on HTTP. | FR-008 amended at plan review round 1: per-request metadata on 2026-07-28, and an initialisation profile only per legacy logical MCP session (data-model.md). |
+| M8 | 008 | C6 moves the envelope to `1.0.0` when the first tools are listed. | Listing shipped tools on a 0.x envelope would publish a provisional contract. | B2's public registration waits on C6; fixture development runs on the final 0.x. |
 
 ## Constitution Check (after design)
 
@@ -260,12 +264,15 @@ Both decisions are ruled. They are requirements, not open questions (comment on 
   - **Delivery.** B4 lands with the stub. Its swap to the `stage` argument waits on C8, and B7 waits on the swap.
 - **D2 = A. `jobs.start` behind a flag** (M2, FR-035). Spec 004 puts `jobs.start`'s descriptor in
   `contracts/jobs/tools.tsp` behind the feature flag `jobs-start`, off by default until Phase 4 (C10, minor), with
-  its own review. The cross-epic request is posted on spec 004's epic `bhn-xh0h`. This spec's registry binds
-  `jobs.start`'s body behind that flag (011 FR-013), so with the flag off the tool is neither listed nor callable.
-  - **Stub.** Until C10 lands, `jobs.start`'s binding in B5 carries `STUB(bhn-xh0h)`: a body that refuses every call
-    as flagged off. The descriptor has no flag yet, so the stub alone can't keep the tool out of the listing.
-  - **Delivery.** B5's three Phase 3 bodies don't wait on C10. The swap waits on C10, and B7 waits on the swap, so
-    the Phase 3 gate never lists `jobs.start`. B5b waits on Phase 4 lifting the flag.
+  its own review. The cross-epic request is posted on spec 004's epic `bhn-xh0h`. This spec binds `jobs.start`'s body
+  behind that flag (011 FR-013), so with the flag off the tool is neither listed nor callable.
+  - **No stub.** A refusing body would still be listed, which FR-035 forbids. So no `jobs.start` body is bound before
+    C10. `jobs.status`, `jobs.result` and `jobs.cancel` land in B5 on their own.
+  - **Registry order.** The registry refuses a descriptor without a body (011 FR-070). So `jobs.start`'s entry
+    enters the shipped registry only once C10 has put the flag on its descriptor, in B5c with its body. This
+    assumes spec 004's descriptor for `jobs.start` doesn't reach the shipped registry before C10.
+  - **Delivery.** B5 doesn't wait on C10. B5c waits on C10, and B7 waits on B5c, so the Phase 3 gate never lists
+    `jobs.start`. B5b waits on Phase 4 lifting the flag.
 
 The `mcp==2.3.0` pin is not a plan decision. It is an implement-time owner item, bead
 `bhn-3ca0.speckit.implement.1` (Technical Context).
@@ -277,7 +284,7 @@ stay with their own spec and get a `blocks` edge.
 
 | Bead | Owner | Block | Note |
 | --- | --- | --- | --- |
-| `bhn-3ca0.1` jobs tools handoff | 014 | B5, B5b | Split at tasks: the Phase 3 part (status, result, cancel, reconnect, budget) and the Phase 4 part (start, replays, second-connection cancel). |
+| `bhn-3ca0.1` jobs tools handoff | 014 | B5, B5c, B5b, B6 | Split at tasks: the Phase 3 part (status, result, cancel, reconnect, budget, concurrent operations; `jobs.start` behind its flag; the second-connection cancel over `--http` on a seeded job) and the Phase 4 part (start, replays, the dropped starting call). |
 | `bhn-3ca0.2` remote HTTP listeners | 014 | none | Post-Phase 3, out of scope. |
 | `bhn-n48f` mcp launcher | 009 | blocks on B2 | |
 | `bhn-li5a` debug call | 009 | blocks on B1 | |

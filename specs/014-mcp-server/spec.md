@@ -117,12 +117,12 @@ The agent starts a long build as a job. The call drops or the client reconnects.
 
 **Why this priority**: Hosts time out at 60 s or less (`docs/client-support.md`), and CAD jobs take longer (ADR-0018; spec 004 FR-029, FR-030).
 
-**Independent Test**: The jobs tests of bead `bhn-3ca0.1`: start a job, drop the call, reconnect, fetch status and result, and cancel from a second connection.
+**Independent Test**: The jobs tests of bead `bhn-3ca0.1`: start a job, drop the call, reconnect, fetch status and result, and cancel from a second connection. In Phase 3 the job is started through spec 004's job service and the dropped call is a `jobs.result` call. The dropped `jobs.start` call and scenario 2 are Phase 4, when `jobs.start` is turned on (FR-035).
 
 **Acceptance Scenarios**:
 
-1. **Given** a running job, **When** the starting call is dropped, **Then** the job keeps running, and a later `jobs.status` call with its id answers its state.
-2. **Given** a `jobs.start` replay with the same key while the job runs, **When** the chain returns, **Then** the result is `pending` with the existing handle. With a succeeded job, it is `ok` with the handle and a `jobs.result` next action.
+1. **Given** a running job, **When** the call that started or awaits it is dropped, **Then** the job keeps running, and a later `jobs.status` call with its id answers its state.
+2. **Given** a `jobs.start` replay with the same key while the job runs (Phase 4), **When** the chain returns, **Then** the result is `pending` with the existing handle. With a succeeded job, it is `ok` with the handle and a `jobs.result` next action.
 3. **Given** a finished job, **When** the agent calls `jobs.result`, **Then** that call gets its own audit entry and stamp, and the kept result inside it keeps the sha256 its finaliser wrote.
 
 ---
@@ -155,6 +155,7 @@ When the harness session ends, by closing stdin or by a signal, the server ends 
 
 1. **Given** a running job, **When** the client closes stdin, **Then** the server stops taking calls, ends the job's process group and every provider, and exits 0.
 2. **Given** SIGTERM, **When** it arrives during a call, **Then** the server ends the same way within the shutdown grace.
+3. **Given** a call whose body is still blocked when the grace ends, **When** the grace ends, **Then** the server still ends every job and provider and exits 0.
 
 ---
 
@@ -164,22 +165,24 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 
 **Why this priority**: stdio covers all seven hosts tested at release (ADR-0009, ADR-0010). HTTP is the option for a shared server, and it gives a second connection to one session, which stdio can't.
 
-**Independent Test**: Start with `--http`, connect two clients with the token, start a job from one and cancel it from the other. Check that a request without the token, with a foreign `Host` or with a foreign `Origin` is refused.
+**Independent Test**: Start with `--http`, connect two clients with the token, start a job and cancel it from the second client. In Phase 3 the job is started through spec 004's job service of the same session, and from a client through `jobs.start` once Phase 4 turns it on. Check that a request without the token, with a foreign `Host` or with a foreign `Origin` is refused.
 
 **Acceptance Scenarios**:
 
 1. **Given** `--http`, **When** the server starts, **Then** it listens on a loopback address only, and prints the URL and where the token is on stderr.
 2. **Given** a request with no token or a wrong one, **When** it arrives, **Then** it is refused before any MCP handling.
-3. **Given** a job started by one client, **When** a second client calls `jobs.status` and then `jobs.cancel` with its id, **Then** both calls act on that job.
+3. **Given** a running job of the session, **When** a second client calls `jobs.status` and then `jobs.cancel` with its id, **Then** both calls act on that job.
 
 ---
 
 ### Edge Cases
 
 - The transport hands the edge arguments it has already parsed, without the original bytes: the edge serialises the parsed value, and the duplicate-key check can't run for that call. This is a named gap (bead `bhn-3ca0` note from 011 PR #16).
-- A request larger than the request bound: the server drops it without reading it whole, and answers a protocol error when the request id is readable. The request doesn't reach the chain, and the server keeps serving.
+- A request larger than the request bound: the server drops it without reading it whole, and answers a protocol error when the request id is readable in the first 64 KiB. A later id gets no answer, a bounded tradeoff. The request doesn't reach the chain, and the server keeps serving the next request.
 - A call with no `arguments` member: the chain gets the bytes of an empty object.
 - The client cancels a synchronous call: the body isn't interrupted, the call completes and keeps its audit entry, and its response is dropped. A job is cancelled only through `jobs.cancel`.
+- A call still blocked when the shutdown grace ends: the server ends its jobs and providers and exits without waiting for it (FR-006).
+- A client advertises roots but answers late: the working directory doesn't bind first, and a root that holds a record wins (FR-026).
 - More calls than the in-flight budget: the rest wait in arrival order, and a cancelled waiting call never runs.
 - Two roots each hold a project, and none is the working directory: no project is bound, and `project.open` is the next action.
 - A `project.open` folder that holds no record: refused, with `flow.guide` as the next action until the GROUND spec's create tool is registered (FR-028).
@@ -201,16 +204,16 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 - **FR-005**: Standard output MUST carry only protocol messages. The server MUST route every other write by its own code or its libraries away from that stream, and write diagnostics to stderr. Diagnostics MUST carry no argument value, secret, or path above the project or a named root. (Source: ADR-0010; constitution X; 011 FR-066.)
 - **FR-006**: On end of input, SIGTERM, SIGINT or SIGHUP, the server MUST:
   1. stop taking calls;
-  2. let calls in flight finish within the shutdown grace;
-  3. end every job through spec 004 and every provider through spec 010;
+  2. let calls in flight finish within the shutdown grace, and wait no longer for a call that is still running;
+  3. end every job through spec 004 and every provider through spec 010, also when a call is still running at the end of the grace;
   4. exit, with status 0 on end of input and on a signal it handled.
 
-  The grace is a registered limit, `server.shutdown_grace_s`, default 10 s. (Source: ADR-0004; 004 FR-001, FR-031; design plan §8, container termination, inside the container.)
+  The grace is a registered limit, `server.shutdown_grace_s`, default 10 s. Shutdown MUST NOT depend on a client's cancel, and a client's cancel MUST NOT start shutdown (FR-020). A call still running when the server exits gets no audit entry, and the phase doc MUST name that gap. (Source: ADR-0004; 004 FR-001, FR-031; design plan §8, container termination, inside the container; plan review round 1.)
 
 **Protocol and client capabilities**
 
 - **FR-007**: The server MUST be built on the MCP Python SDK v2. It MUST negotiate each protocol revision that SDK supports: 2026-07-28, and the earlier ones that the hosts tested at release use (2025-06-18 and 2025-11-25 in run 1). (Source: design plan §11; `docs/client-support.md` run 1.)
-- **FR-008**: The server MUST record the client's capabilities and identity for the session: from each request on 2026-07-28, otherwise from `initialize`. It MUST make them available to the interaction layer (list item 26), and MUST hold the overrides for clients known to advertise wrongly in one place. (Source: design plan §11; ADR-0008.)
+- **FR-008**: The server MUST read the client's capabilities and identity on 2026-07-28 from each request's own metadata, for that request only. On an earlier revision it MUST record them from `initialize` for that logical MCP session: the stdio connection, or one MCP session id over HTTP, never a network connection. It MUST make them available to the interaction layer (list item 26), and MUST hold the overrides for clients known to advertise wrongly in one place. (Source: design plan §11; ADR-0008; plan review round 1, Q8.)
 - **FR-009**: The server MUST NOT send form or URL elicitation, sampling requests, or a request in the middle of a call. It advertises tools, resources and prompts. (Source: ADR-0018; `docs/client-support.md`, `NoBackChannelError` on 2026-07-28.)
 - **FR-010**: The server MUST deliver spec 008's server instructions text, byte for byte, as the `instructions` of its `initialize` result. (Source: ADR-0011; 008 FR-029, SC-008.)
 
@@ -223,7 +226,7 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 
 **The call path**
 
-- **FR-015**: For a tool call, the edge MUST pass the chain the tool name as sent, the original bytes of the request's `arguments` member where the transport keeps them, and a call context with surface `mcp`. A missing `arguments` member MUST be passed as the bytes of an empty object. (Source: 011 FR-064, FR-067; epic `bhn-3ca0` note.)
+- **FR-015**: For a tool call, the edge MUST pass the chain the tool name as sent, the original bytes of the request's `arguments` member where the transport keeps them, and a call context with surface `mcp`. The original bytes MUST be the member's bytes as the client sent them, never a re-serialised form, so the chain's argument bound counts what was sent. A missing `arguments` member MUST be passed as the bytes of an empty object. (Source: 011 FR-064, FR-067, FR-069; epic `bhn-3ca0` note; plan review round 1.)
 - **FR-016**: Where the transport keeps no original bytes, the edge MUST pass the RFC 8785 bytes of the parsed value. The phase doc MUST name the gap: a duplicate key in such a request can't be detected at that edge. (Source: epic `bhn-3ca0` note, 011 PR #16 supervisor ruling.)
 - **FR-017**: An unknown or `admin` tool name MUST go to the chain like any other name, so the answer is the chain's envelope with its audit entry. The server MUST NOT answer such a call with a protocol error. (Source: 011 FR-064.)
 - **FR-018**: The call context MUST hold these fields:
@@ -251,7 +254,7 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
   2. the one client root that holds a record, or, when several do, the root equal to the working directory;
   3. the working directory.
 
-  A `--project` folder that holds no record MUST be a start error. (Source: design plan §8, steps 1 and host notes; capability `project-session`.)
+  A `--project` folder that holds no record MUST be a start error. The working directory MUST NOT bind until the client's roots are known or shown to be unavailable. The server MUST ask for the roots outside any tool call, so a client on an earlier revision that sends them only on request is still heard. (Source: design plan §8, steps 1 and host notes; capability `project-session`; plan review round 1.)
 - **FR-027**: `project.open` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. With no argument it MUST report the bound project; with an absolute folder it MUST bind the session to that folder when none is bound and the folder holds a record. Its payload MUST name the project root, the source that set it, and whether the project is read-only. Its input and payload contracts MUST have one TypeSpec source. (Source: catalogue `project.open`; capability `project-session`; ADR-0017; 011 FR-057.)
 - **FR-028**: `project.open` MUST be refused with a reason and a next action, never a raised error, in two cases:
   - the folder holds no record. The next action MUST be the GROUND spec's create tool once it is in the `mcp` view, and `flow.guide` until then;
@@ -270,7 +273,7 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 
 **The jobs tools**
 
-- **FR-035**: The server MUST bind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` from their registry entries to spec 004's operations, and turn each typed outcome into an envelope with spec 008's builder. The replay outcomes MUST follow User Story 4, scenario 2. `jobs.start` MUST sit behind the feature flag `jobs-start` on its spec 004 descriptor. That flag is off by default until Phase 4. With the flag off, `jobs.start` MUST NOT be listed or callable. (Source: bead `bhn-3ca0.1`, 004 FR-021, FR-046, FR-047 and LD2; 011 FR-013; lead ruling D2, 2026-12-03.)
+- **FR-035**: The server MUST bind `jobs.start`, `jobs.status`, `jobs.result` and `jobs.cancel` from their registry entries to spec 004's operations, and turn each typed outcome into an envelope with spec 008's builder. The replay outcomes MUST follow User Story 4, scenario 2. `jobs.start` MUST sit behind the feature flag `jobs-start` on its spec 004 descriptor. That flag is off by default until Phase 4. With the flag off, `jobs.start` MUST NOT be listed or callable. This spec MUST NOT bind a `jobs.start` body, and no shipped registry MAY hold `jobs.start`'s entry, until its descriptor carries that flag. `jobs.status`, `jobs.result` and `jobs.cancel` MUST NOT wait on `jobs.start`. (Source: bead `bhn-3ca0.1`, 004 FR-021, FR-046, FR-047 and LD2; 011 FR-013; lead ruling D2, 2026-12-03.)
 - **FR-036**: A job MUST keep running when its starting call drops or its client disconnects, and a later connection MUST fetch its status and result by id. (Source: 004 FR-029, FR-030.)
 - **FR-037**: The `jobs.result` call MUST get its own audit entry and stamp, and the kept result inside it MUST keep the RFC 8785 sha256 its finaliser wrote. (Source: 004 FR-049; 011 A4; bead `bhn-3ca0.1`.)
 
@@ -278,7 +281,7 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 
 - **FR-038**: The server MUST refuse a request message over its request bound before parsing it whole, without reaching the chain, and keep serving. The bound is the registered limit `server.max_request_bytes`, default 2 MiB, ceiling 32 MiB. It MUST be at least the chain's argument bound in force plus 64 KiB, so that arguments between the two get the chain's audited `chain.validation.arguments_too_large` refusal. A lower value MUST be refused at start with `settings.limit_out_of_range`. (Source: 011 FR-069; epic `bhn-3ca0` note; ADR-0024; CWE-400.)
 - **FR-039**: The server MUST run at most `server.max_in_flight_calls` calls at once, default 8, ceiling 64. Further calls MUST wait in arrival order, at most `server.max_waiting_calls`, default 64, ceiling 1024. A call beyond that MUST get a protocol error with the code `server.busy`, logged on stderr. This edge refusal is the one call outcome without an audit entry, and the phase doc MUST name it. (Source: 011 FR-069; ADR-0024; CWE-770.)
-- **FR-040**: Every `server.*` limit MUST be registered in spec 009's limit registry, with `project may raise` false, and set by the user's file or `--limit` on the `mcp` command only. (Source: ADR-0024, decisions 2, 3 and 5.)
+- **FR-040**: Every `server.*` limit MUST be registered in spec 009's limit registry with `project may raise` false. A project's file MAY lower any of them. Only the user's file or `--limit` on the `mcp` command MAY raise one. (Source: ADR-0024, decisions 2, 3 and 5; plan review round 1.)
 
 **Loopback HTTP**
 
@@ -306,14 +309,14 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 - **FR-048**: `contracts.describe` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. Given a published schema's `$id`, it MUST return that schema. Given an enumerated field of a published schema, it MUST return the field's accepted values. It MUST read only the schemas bundled with the installed package, and MUST refuse an `$id` or field that isn't published, with a reason and a next action. Its input and payload contracts MUST have one TypeSpec source. (Source: owner, 2026-12-03, clarify Q5; ADR-0017; ADR-0018; 011 FR-057.)
 - **FR-049**: The server MUST serve the published schemas and the accepted values as resources over `contracts.describe`, by FR-030 and FR-031. (Source: owner, 2026-12-03, clarify Q5; design plan Phase 3; catalogue `record-ops`.)
 - **FR-050**: With `--http`, every client of one server process MUST share its one session: its project, its jobs and its retrieve handles. A job started by one client MUST answer `jobs.status`, `jobs.result` and `jobs.cancel` from another. (Source: owner, 2026-12-03, clarify Q3; ADR-0004; 004 FR-030, FR-031; bead `bhn-3ca0.1`.)
-- **FR-051**: The acceptance MUST include the second-connection cases of User Story 7 over `--http`. (Source: bead `bhn-3ca0.1`; 004 FR-030.)
+- **FR-051**: The acceptance MUST include the second-connection cases of User Story 7 over `--http`. In Phase 3 the job MUST be started through spec 004's job service of the same session, because `jobs.start` is off. Starting it through MCP, and the `jobs.start` replay cases, belong to Phase 4. (Source: bead `bhn-3ca0.1`; 004 FR-030; lead ruling D2; plan review round 1.)
 - **FR-052**: The server MUST NOT read a project's record files itself to serve a resource. Every record resource MUST go through `record.read` (FR-031). (Source: owner, 2026-12-03, clarify Q5; 011 FR-022.)
 - **FR-053**: This spec MUST NOT declare a tool that creates a project's record. (Source: owner, 2026-12-03, clarify Q1.)
 
 ### Key Entities
 
-- **Server session**: one server process's lifetime, shared by every client of that process. It holds the session id, the bound project, the client's recorded capabilities and the read-only state.
-- **Client profile**: the capabilities and identity a client advertised, with any known-host override, which the interaction layer reads.
+- **Server session**: one server process's lifetime, shared by every client of that process. It holds the session id, the bound project, the profiles of legacy logical MCP sessions and the read-only state.
+- **Client profile**: the capabilities and identity a client advertised, with any known-host override, which the interaction layer reads. On 2026-07-28 it is built per request; on an earlier revision, per logical MCP session.
 - **Project binding**: the project root of the session and the source that set it: the option, a root, the working directory or `project.open`.
 - **Tool listing**: the entry a client lists for one tool, derived from its descriptor and bundled schemas.
 - **Request budget**: the request bound, the in-flight and waiting call budgets, and the shutdown grace, each a registered limit.
@@ -331,13 +334,13 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 - **SC-005**: After end of input, SIGTERM or SIGINT with a running job and provider, no process of the session remains 15 s later, across 20 runs of each.
 - **SC-006**: Over the conformance run, stdout holds 0 bytes that aren't protocol messages.
 - **SC-007**: The seeded secret of FR-047 appears in 0 places outside the result it was sent in.
-- **SC-008**: The jobs scenarios of User Story 4 pass: a dropped call and a reconnect fetch status and result by id, and a cancel from a second connection ends the job.
+- **SC-008**: The jobs scenarios of User Story 4 pass: a dropped call and a reconnect fetch status and result by id, and a cancel from a second connection ends the job. In Phase 3 the job is started through spec 004's job service; the `jobs.start` replay scenario passes in Phase 4.
 - **SC-009**: Each resource and prompt's content equals its baseline tool's result for the same project in 100% of the cases tested.
 - **SC-010**: A scripted client on the chat-only profile goes from `flow.guide` through one record write to one `flow.transition` with `channel: chat`, through MCP tools only.
 
 ## Assumptions
 
-- The MCP Python SDK v2 gives the edge the original bytes of a request's arguments, or a documented way to get them. If it doesn't, FR-016's gap applies (untested).
+- The MCP Python SDK v2 doesn't give the edge the original bytes of a request's arguments, so the edge reads the transport itself and slices them (plan, research R2). Where a transport gives no bytes, FR-016's gap applies.
 - Dotted tool names such as `flow.guide` reach the model in each host tested at release. The MCP specification allows dots in tool names. Run 1 of the probe used names without dots, so this is unmeasured, and the dev probe must check it before the Phase 3 review (ADR-0016).
 - "Holds a record" means the folder has the record's `design/` folder with its product file, as spec 003 and ADR-0023 lay it out.
 - `project.open` is `read`: binding a session changes no file.

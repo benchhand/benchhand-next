@@ -3428,7 +3428,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/014-mcp-server/spec.md:306
+      ref: specs/014-mcp-server/spec.md:309
     note: The baseline of the schemas and accepted-values resources
       (owner, 2026-12-03, spec 014 clarify Q5).
   - name: project.questions
