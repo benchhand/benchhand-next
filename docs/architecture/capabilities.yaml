@@ -4404,7 +4404,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:717
+      ref: specs/011-tool-contract-middleware/spec.md:719
     note: Spec 008 owns its input contract, which holds the retrieve
       handle, and its payload contract.
   - name: docs.get
@@ -4923,7 +4923,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:442
+      ref: specs/009-cli-setup-doctor/spec.md:443
     note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
       registers with the provider environments. The entry claims no
       descriptor until the registry has it.
@@ -4945,7 +4945,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:741
+      ref: specs/009-cli-setup-doctor/spec.md:742
   - name: config get
     capability: cli-app
     status: planned
@@ -4954,7 +4954,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:741
+      ref: specs/009-cli-setup-doctor/spec.md:742
   - name: config set
     capability: cli-app
     status: planned
@@ -4963,7 +4963,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:741
+      ref: specs/009-cli-setup-doctor/spec.md:742
   - name: provider trust
     capability: provider-host
     status: planned
@@ -4972,7 +4972,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:600
+      ref: specs/009-cli-setup-doctor/spec.md:601
   - name: policy get
     capability: gate-policy
     status: planned

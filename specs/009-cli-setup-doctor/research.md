@@ -73,13 +73,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R4. Exit codes
 
 - **Decision**:
-  - One function in `cli/exit_codes.py` maps an envelope to its code, and `docs/cli.md` documents the table of
-    FR-006:
-    - `ok` with no verdict or verdict `pass`: 0;
-    - `pending`: 0;
-    - `ok` with verdict `fail` or `unknown`: 1;
-    - `refused`: 1;
-    - `error`: 1, unless its first finding has a code under `infra.`, which gives 2.
+  - One function in `cli/exit_codes.py` maps an envelope to its code. The table is spec FR-006, and
+    `docs/cli.md` documents it.
   - Click's usage errors exit 2 before any call. An edge failure outside the chain, such as an unreadable
     `registry.json`, prints one finding on stderr and exits 2.
   - The envelope gains no exit code field. The status and the verdict carry the code through the documented
@@ -172,7 +167,15 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     the validation finding.
   - Each check that warns, fails or is unknown carries its fix. A fix names `benchhand setup`, a `uv` command, or
     a manual step, and never mise (FR-010). A test scans every fix text the sources can produce.
-  - The envelope: status `ok`, verdict from the report's status, payload the report, and one finding per check
+  - Provisional texts (bhn-cegg, pending the owner): the fix and reason texts the sources produce beyond the
+    contract's examples. A fix carries no external URL. The `uv` fixes are "Install uv, then run benchhand
+    setup." and "Reinstall uv, then run benchhand doctor again.". The `uv` limit reasons say that `uv --version`
+    didn't end within the time limit or wrote more than the output cap, with the fix "Check that uv --version
+    ends on its own, then run benchhand doctor again.". The placeholder checks say "The <owner> isn't
+    installed." with the fix "Upgrade benchhand to a version with the <owner>.". The `fea.solver` check has
+    its own skip reasons and an `unknown` reason with "Upgrade benchhand to a version with the solver
+    provider.". The doctor service's fallback checks use "Run benchhand doctor again; if the check stays
+    unknown, report its id.". No install page exists in the 009 docs, so no fix points to one.  - The envelope: status `ok`, verdict from the report's status, payload the report, and one finding per check
     that didn't pass or skip, with the check's fix as its `action`. Spec 008's builder orders them.
 - **Rationale**: FR-019 to FR-031. The table makes each Phase 4 and later check a swap of one source.
 - **Alternatives**: provider-contributed doctor checks through a hook. Spec 010's inspection already reports each

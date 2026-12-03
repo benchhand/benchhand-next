@@ -592,7 +592,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
-| `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:717` | – |
+| `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:719` | – |
 | `selection.assess` | [selection-assessment](#selection-assessment) | read | not yet defined | `record/manufacturing-selection.schema.json` | sync | none | P3 | proposed | catalogue: `selection.py` | `selection.py` |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
@@ -643,12 +643,12 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand install --container` | [distribution](#distribution) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:602` |
 | `benchhand doctor` | [env-doctor](#env-doctor) | planned | P3 | `env.doctor` | read | admin | plan: `docs/design-plan.md:249` |
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
-| `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:442` |
+| `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:443` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:249` |
-| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
-| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
-| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
-| `benchhand provider trust` | [provider-host](#provider-host) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:600` |
+| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
+| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
+| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
+| `benchhand provider trust` | [provider-host](#provider-host) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:601` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:251` |
