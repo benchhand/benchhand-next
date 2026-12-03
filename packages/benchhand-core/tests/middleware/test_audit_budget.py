@@ -428,13 +428,20 @@ def test_entries_longer_than_the_rotation_size_still_clean_a_folder_over_a_lower
     assert list(_sizes(folder)) == ["2026-11-03.jsonl"]
 
 
-def test_a_full_read_only_latest_file_still_rotates(project: Path, clock: type[_Day]) -> None:
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a file whatever its mode")
+def test_a_full_read_only_latest_file_still_rotates(
+    project: Path, line_bytes: int, clock: type[_Day]
+) -> None:
     folder = project / AUDIT_PATH
     folder.mkdir(parents=True)
     full = folder / f"{DAY}.jsonl"
-    full.write_bytes(_line(100) * 3)
+    full.write_bytes(_line(line_bytes) * 3)
     full.chmod(0o400)
 
-    _step(budget=10_000, rotate=300)._append(context(project), DAY, _line(100))
+    result = _chain(budget=10 * line_bytes, rotate=3 * line_bytes).call(
+        "example.read", encoded({}), context(project)
+    )
 
-    assert _sizes(folder) == {f"{DAY}.jsonl": 300, f"{DAY}.1.jsonl": 100}
+    assert result.findings == []
+    assert _sizes(folder) == {f"{DAY}.jsonl": 3 * line_bytes, f"{DAY}.1.jsonl": line_bytes}
+    assert full.stat().st_mode & 0o777 == 0o400
