@@ -6,7 +6,11 @@
 
 benchhand-core reads no environment variable (spec 003), so each edge that builds a ``CallContext`` reads
 ``BENCHHAND_STATE_DIR`` here, once per run, and sets ``CallContext.state_dir`` to what this returns. The CLI edge
-uses it now; the MCP edge reuses it (bhn-mol-fvtx.5)."""
+uses it now; the MCP edge reuses it (bhn-mol-fvtx.5).
+
+Limit: the refusal comes before any flag decision, configuration read, call or write, but not before argv parsing.
+``main()`` parses the command line before it builds the edge, and that parse's path conversion may stat a path
+argument before the refusal. That is metadata only: no call runs and nothing is written."""
 
 from __future__ import annotations
 

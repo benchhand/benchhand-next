@@ -316,8 +316,8 @@ def build_edge(given: Path | None, host: Host) -> Edge:
     """Build the run's edge from the command line's ``--project`` value ``given`` and ``host``: decide every
     flag once, resolve the project, load the configuration and have the chain package bind the tool bodies and
     build the chain, so the edge never holds a body (spec 011, FR-060). Raises ``EdgeFailed`` when
-    ``BENCHHAND_STATE_DIR`` is refused, before anything is read or written, or when the tool registry or the
-    chain can't be built."""
+    ``BENCHHAND_STATE_DIR`` is relative or when the tool registry or the chain can't be built. The edge checks the
+    state directory first: before it decides a flag, reads a configuration file, runs a call or writes anything."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
     project = resolve_project(given, host.cwd)
