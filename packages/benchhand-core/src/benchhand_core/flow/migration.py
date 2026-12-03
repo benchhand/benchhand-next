@@ -111,7 +111,7 @@ from benchhand_core.flow.records import error_findings, read_evaluation_record
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError, RecordReadError, RecordTooLargeError
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import error, warning
 from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Product, Record, as_json
 from benchhand_core.record.rules import commitments as commitment_rules
@@ -141,6 +141,7 @@ OTHER_PROFILE = "flow.migration.other_profile"
 UNSETTLED = "flow.migration.unsettled"
 OTHER_PROJECT = "flow.migration.other_project"
 MOVED = "flow.migration.moved"
+TRACE_UNGATED = "flow.migration.trace_ungated"  # provisional (bhn-dktw)
 INVALID_RESULT = "flow.migration.invalid_result"
 
 _SLUG = "flow-profile-hybrid"
@@ -169,6 +170,10 @@ _INVALID_RESULT = (
     "the latest freeze commitment, so the migration changes nothing"
 )
 _DUPLICATE = "another decision file holds this decision id"
+_TRACE_UNGATED = (
+    "this decision's prototype gate is on a flow edge the hybrid profile puts no gate on, so it gives no commitment "
+    "and stays as it is"
+)
 
 
 class Unavailable(Enum):
@@ -345,6 +350,22 @@ def _effective(decisions: Mapping[str, Decision], ignored: frozenset[str]) -> li
     return sorted((d for d in decisions.values() if d.id not in ignored), key=_number)
 
 
+def _ungated_traces(
+    decisions: Mapping[str, Decision], ignored: frozenset[str], flow: Flow
+) -> tuple[Finding, ...]:
+    """A warning for each effective design decision whose migrated_gate trace names an edge the target profile
+    gates with no gate: it names no gate decision there, so it gives nothing and stays as it is. The finding names
+    the decision and quotes nothing of its trace."""
+    gated = {(edge.from_, edge.to) for edge in flow.edges if edge.gate is not None}
+    return tuple(
+        warning(TRACE_UNGATED, documents.decision_path(f"{d.id}-{d.slug}.md"), _TRACE_UNGATED, subject=d.id)
+        for d in _effective(decisions, ignored)
+        if isinstance(d.front, DesignDecision)
+        and d.front.migrated_gate is not None
+        and (d.front.migrated_gate.from_, d.front.migrated_gate.to) not in gated
+    )
+
+
 def _owner_confirms(front: DesignDecision, owner: str | None) -> bool:
     """Whether `front` is the owner's confirmation: accepted, and its decision makers name the project owner. A
     record that names no owner has no owner confirmation."""
@@ -516,6 +537,7 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
         failed_versions=_listed(facts.failed_versions()),
         expected_checks=_listed(facts.newly_expected_checks()),
         unscoped_acceptances=_unscoped_acceptances(decisions, ignored, product.owner),
+        findings=_ungated_traces(decisions, ignored, flow),
         project=read.project,
     )
     missing = tuple(
@@ -525,9 +547,12 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     )
     invalid = () if isinstance(commitments, Unavailable) else _result_refusals(product, commitments)
     if invalid:
-        return dataclasses.replace(shown, status=PreviewStatus.refused, findings=(*missing, *invalid))
+        findings = (*shown.findings, *missing, *invalid)
+        return dataclasses.replace(shown, status=PreviewStatus.refused, findings=findings)
     if missing:
-        return dataclasses.replace(shown, status=PreviewStatus.incomplete, findings=missing)
+        return dataclasses.replace(
+            shown, status=PreviewStatus.incomplete, findings=(*shown.findings, *missing)
+        )
     return shown
 
 

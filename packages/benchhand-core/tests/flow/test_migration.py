@@ -49,6 +49,7 @@ from benchhand_core.flow.migration import (
     OTHER_PROJECT,
     PREVIEW_CHANGED,
     SECTION_NOT_AVAILABLE,
+    TRACE_UNGATED,
     JudgedCommitments,
     KeptGate,
     MigrationPreview,
@@ -847,7 +848,13 @@ def test_an_accepted_trace_that_names_no_commitment_stays_as_it_is(
     )  # fmt: skip
     save_decision(lamp_arm, Decision(slug="a-prototype-gate", front=front, body="A prototype gate.\n"))
     shown = preview(lamp_arm, hybrid, facts_of(lamp_arm, gate_versions={"DR-011": "v1"}))
-    assert shown.status is PreviewStatus.ready
-    # A trace on an edge with no gate names no gate decision, so the preview keeps no gate for it.
+    assert shown.status is PreviewStatus.ready  # the preview stays available
+    # A trace on an edge with no gate names no gate decision: the preview keeps no gate for it, and says so in a
+    # warning that names the decision and quotes nothing of its trace.
     kept = () if gate is None else (KeptGate("DR-011", gate),)
     assert (shown.commitments, shown.kept) == ((), kept)
+    noted = [(f.severity.value, f.code, f.path, f.subject, f.message) for f in shown.findings]
+    path = f"{documents.DECISIONS_DIR}/DR-011-a-prototype-gate.md"
+    assert noted == (
+        [] if gate else [("warning", TRACE_UNGATED, path, "DR-011", migration_module._TRACE_UNGATED)]
+    )
