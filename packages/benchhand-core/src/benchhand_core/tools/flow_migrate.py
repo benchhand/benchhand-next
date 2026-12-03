@@ -25,6 +25,7 @@ from typing import Any
 
 from benchhand_contracts import Finding
 
+from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.flow.migration_surface import (
     MigrationArguments,
     MigrationCall,
@@ -40,7 +41,6 @@ from benchhand_core.record.finding import error
 __all__ = ["NO_PROJECT", "TOOL", "flow_migrate_body", "hybrid_target"]
 
 TOOL = "flow.migrate"
-NO_PROJECT = "flow.migration.no_project"
 
 _NO_PROJECT = "the call names no project, so the migration has nothing to preview"
 _APPLY = "Make the move once the user agrees to this preview"
