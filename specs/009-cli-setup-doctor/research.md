@@ -172,7 +172,15 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     the validation finding.
   - Each check that warns, fails or is unknown carries its fix. A fix names `benchhand setup`, a `uv` command, or
     a manual step, and never mise (FR-010). A test scans every fix text the sources can produce.
-  - The envelope: status `ok`, verdict from the report's status, payload the report, and one finding per check
+  - Provisional texts (bhn-cegg, pending the owner): the fix and reason texts the sources produce beyond the
+    contract's examples. A fix carries no external URL. The `uv` fixes are "Install uv, then run benchhand
+    setup." and "Reinstall uv, then run benchhand doctor again.". The `uv` limit reasons say that `uv --version`
+    didn't end within the time limit or wrote more than the output cap, with the fix "Check that uv --version
+    ends on its own, then run benchhand doctor again.". The placeholder checks say "The <owner> isn't
+    installed." with the fix "Upgrade benchhand to a version with the <owner>.". The `fea.solver` check has
+    its own skip reasons and an `unknown` reason with "Upgrade benchhand to a version with the solver
+    provider.". The doctor service's fallback checks use "Run benchhand doctor again; if the check stays
+    unknown, report its id.". No install page exists in the 009 docs, so no fix points to one.  - The envelope: status `ok`, verdict from the report's status, payload the report, and one finding per check
     that didn't pass or skip, with the check's fix as its `action`. Spec 008's builder orders them.
 - **Rationale**: FR-019 to FR-031. The table makes each Phase 4 and later check a swap of one source.
 - **Alternatives**: provider-contributed doctor checks through a hook. Spec 010's inspection already reports each
@@ -348,8 +356,9 @@ imports change when `cli.py` becomes a package.
     `tomlkit` is MIT, has no dependencies, and joins `tests/test_package_licences.py`.
   - **The registry** is `benchhand_core.config.limits`: a `LimitEntry` per limit, with its name, its owner,
     its owner's generated settings field (which gives the default and the minimum), its ceiling, its unit and
-    `project_may_raise`. An owner registers its entries in its own module through one `register()` call, and
-    the registry refuses a second entry with one name at import. Core takes values. The edge parses `--limit`.
+    `project_may_raise`. An owner declares its entries in its own module (a `LIMITS` tuple), and the registry
+    loads the owners listed in `benchhand_core.config.limit_owners` on its first read, publishing them all at
+    once; it refuses a name declared twice and publishes nothing then. Core takes values. The edge parses `--limit`.
   - **Resolution.** After R6's per-file contract check, `resolve_limits(layers)` walks default, user file,
     project file and `--limit` for each entry. A project value above the value the default and the user's
     file give is ignored unless the entry sets `project_may_raise`. It returns a `LimitValue` per entry, with
@@ -384,6 +393,9 @@ imports change when `cli.py` becomes a package.
 
   A project's file may lower each one (FR-074). A check that declares a smaller probe limit keeps it, under
   FR-066.
+
+  Each of the nine has a minimum of 1, held by the config contract (config/benchhand 0.3.0). The registry
+  holds the ceilings. A lower value only refuses sooner.
 - **Rationale**: FR-071 to FR-077. The resolution keeps each layer's findings apart, so `doctor` can name the
   file and the line of a refused value.
 - **Alternatives**: pydantic-settings' sources, rejected in ADR-0024; a `[limits]` table of its own, which

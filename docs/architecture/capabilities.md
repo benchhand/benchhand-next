@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 110 (41 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
+MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 17. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -83,7 +83,7 @@ MCP tools: 110 (41 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 0 | 3 |
+| [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 3 |
 | [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 4 |
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 1 |
@@ -106,12 +106,12 @@ MCP tools: 110 (41 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 | [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 0 | 1 |
 | [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
 | [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
-| [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 6 | 2 |
+| [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 5 | 2 |
 | [model-diff](#model-diff) | Version diff | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 1 |
 | [part-sdk](#part-sdk) | Part SDK | providers | `containers.md:sdk` | planned | baseline | `packages/benchhand-sdk` | 0 | 0 |
 | [generators](#generators) | Parametric generators | providers | `containers.md:sdk` | planned | baseline | `packages/benchhand-sdk` | 0 | 0 |
 | [process-checks](#process-checks) | Process and form checks | providers | `containers.md:checks` | planned | baseline | `providers/checks-process` | 1 | 0 |
-| [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
+| [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fits-calculators](#fits-calculators) | Fits and stack-ups | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 3 | 0 |
 | [motion-analysis](#motion-analysis) | Motion, sweeps and access | providers | `containers.md:collision` | planned | baseline | `packages/benchhand-core`, `providers/collision-fcl`, `providers/freecad` | 9 | 0 |
@@ -507,6 +507,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `concept.check` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `concept.py` | `concept.py check` |
 | `concept.set_primitive` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `concept.snapshot` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
+| `contracts.describe` | [mcp-server](#mcp-server) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/014-mcp-server/spec.md:311` | – |
 | `docs.get` | [docs-index](#docs-index) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 6, item 5` | – |
 | `docset.build` | [product-docs](#product-docs) | write | not yet defined | not yet defined | job | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | `build_guide.py` |
 | `docset.list` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
@@ -540,7 +541,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `jobs.strays` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `process_lifecycle.py` | `process_lifecycle.py strays` |
 | `layout.from_concept` | [layout-skeleton](#layout-skeleton) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:380` | `concept.py handoff` |
 | `model.build` | [model-build](#model-build) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:363` | `cad_model.py run` |
-| `model.check` | [model-inspect](#model-inspect) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `cad_model.py` | `cad_model.py check` |
+| `model.check` | [check-orchestration](#check-orchestration) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `cad_model.py` | `cad_model.py check` |
 | `model.diff` | [model-diff](#model-diff) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 4` | `cad_model.py diff` |
 | `model.edit_loop` | [edit-loop](#edit-loop) | write | not yet defined | not yet defined | job | none | P4 | proposed | design: `docs/design/edit-loop-performance.md:147` | – |
 | `model.export` | [model-export](#model-export) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:364` | – |
@@ -620,7 +621,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | [record-store](#record-store) | `record` | – | – | `record.read` (candidate) | P3 | plan: `docs/design-plan.md:574` |
 | [gate-policy](#gate-policy) | `policy.*` | – | – | `policy.get` (candidate) | P3 | plan: `docs/design-plan.md:11` |
 | [guide-service](#guide-service) | `guide://stage/<stage>` | `/benchhand:stage` | – | `flow.guide` | P3 | plan: `docs/design-plan.md:320` |
-| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read` (candidate); **missing:** no tool returns the published schemas or the accepted values. | P3 | plan: `docs/design-plan.md:574` |
+| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read` (candidate), `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
 | [part-sdk](#part-sdk) | `sdk://describe` | – | – | **missing:** no tool returns the SDK signatures that sdk://describe lists. | P4 | plan: `docs/design-plan.md:366` |
 | [viewer](#viewer) | – | – | `ui://benchhand/viewer` | `viewer.show`, `preview.serve` | P5 | plan: `docs/design-plan.md:342` |
 | [rich-interactions](#rich-interactions) | – | – | `gate card`, `ui://benchhand/viewer`, `structured-question form` | `flow.gate_packet` (candidate), `flow.transition`, `viewer.show`, `project.questions` (candidate), `project.record_profile` (candidate) | P5 | plan: `docs/design-plan.md:597`; plan: `docs/design-plan.md:344` |
@@ -773,12 +774,11 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [sketch-mode](#sketch-mode) (P4, proposed)
 - [shared-parts](#shared-parts) (P4, proposed)
 
-#### MCP surfaces with a missing baseline (2)
+#### MCP surfaces with a missing baseline (1)
 
-- [record-ops](#record-ops): no tool returns the published schemas or the accepted values.
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (103)
+#### Tools with no contract (104)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -787,6 +787,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `concept.check`: input and output
 - `concept.set_primitive`: input and output
 - `concept.snapshot`: input and output
+- `contracts.describe`: input and output
 - `docs.get`: input and output
 - `docset.build`: input and output
 - `docset.list`: input and output
@@ -895,9 +896,9 @@ None.
 - `emit.py --sarif` ([result-envelope](#result-envelope))
 - `layout.py` ([version-snapshots](#version-snapshots))
 
-### Intentional CLI or internal replacements (44)
+### Intentional CLI or internal replacements (43)
 
-#### Capabilities with no MCP tool by design (34)
+#### Capabilities with no MCP tool by design (33)
 
 - [contracts-pipeline](#contracts-pipeline): Build-time tooling; nothing runs it through MCP.
 - [contract-validation](#contract-validation): A library that every boundary calls.
@@ -913,7 +914,6 @@ None.
 - [run-leases](#run-leases): Internal to the job and version services.
 - [existing-equipment](#existing-equipment): Record fields that the build, BOM, drawing and release tools read.
 - [middleware-chain](#middleware-chain): Runs inside every tool call.
-- [mcp-server](#mcp-server): The server hosts the tools; it has none of its own.
 - [cli-app](#cli-app): The CLI is a launcher, not a workflow surface (ADR-0001).
 - [setup](#setup): The plan makes setup a CLI command (section 7).
 - [interaction-chat-fallbacks](#interaction-chat-fallbacks): It shapes how the other tools answer.
@@ -991,7 +991,7 @@ None.
 - `flow.impact` ([change-impact](#change-impact), catalogue)
 - `jobs.cancel` ([job-service](#job-service), catalogue)
 - `jobs.strays` ([job-service](#job-service), catalogue)
-- `model.check` ([model-inspect](#model-inspect), catalogue)
+- `model.check` ([check-orchestration](#check-orchestration), catalogue)
 - `model.diff` ([model-diff](#model-diff), study)
 - `model.edit_loop` ([edit-loop](#edit-loop), design): Whether the loop is a tool of its own or a mode of model.build is the contract's choice.
 - `model.inspect` ([model-inspect](#model-inspect), study): The study extends model.measure to any STEP and adds layered validity under a time budget.
@@ -1013,7 +1013,7 @@ None.
 - `record.check_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.cite_source` ([standards-parts-data](#standards-parts-data), study)
 - `record.propose_coupons` ([assembly-steps-and-coupons](#assembly-steps-and-coupons), catalogue): The plan says a tool proposes the coupons and adds them to the calibration print job, and names none.
-- `record.read` ([record-store](#record-store), catalogue): The tool behind the record resources, which Claude Desktop and Pi -p don't pass to the agent.
+- `record.read` ([record-store](#record-store), catalogue): The tool behind the record resources, which Claude Desktop and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014 clarify Q5), typed record operations spec (bhn-32ac).
 - `record.set_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.validate` ([record-validate](#record-validate), catalogue)
 - `release.package` ([release-packaging](#release-packaging), catalogue)
@@ -1108,11 +1108,11 @@ The plan names policy-default and the recheck and work modules, and no phase of 
 
 ### artifact-placement
 
-Which component moves a provider's verified artifacts into hw/; the record store writes YAML, CSV and decisions only. (existing)
+Which component moves a provider's verified artifacts into hw/; the record store writes YAML, CSV and decisions only. Resolved by spec 016 (owner, 2026-12-03, clarify Q4) - model.build, in the server, writes the host's verified copies into spec 003's staging folder with build.json last, and spec 003's version.seal moves them into .benchhand/sealed/ and the object store. No provider writes into the record (specs/016-build-kernel-interface/spec.md). (existing)
 
 - Pointers: `docs/architecture/data-flow.md:345`
-- Blocking: yes. Owner: project-owner. Decision needed: The component that moves a provider's verified artifacts into hw/.
-- Cited by: [object-store](#object-store), [provider-host](#provider-host), [model-build](#model-build), [store-provider](#store-provider)
+- Blocking: no; the spec that cites it decides it or works around it.
+- Cited by: [object-store](#object-store), [provider-host](#provider-host), [store-provider](#store-provider)
 
 ### release-refusals
 
@@ -1187,16 +1187,6 @@ Is the structured .FCStd export a cad-app hook? Phase 4 names `cad-app` `documen
 - `docs/contract/provider-protocol.md:77`: the cad-app hooks are cad-app/drawing, cad-app/assembly and cad-app/fem.
 - Blocking: yes. Owner: project-owner. Decision needed: Whether the structured .FCStd export is a cad-app hook, and if so the provider protocol change.
 - Cited by: [documentation-set](#documentation-set)
-
-### new-project
-
-What creates a new project's hw/? The reference map homes the prototype's project template in the CLI package (Phase 3), and neither the CLI list nor any tool names a command that creates a project. (catalogue)
-
-- Pointers: `docs/architecture/reference-map.yaml:919`, `docs/design-plan.md:246`
-- `docs/architecture/reference-map.yaml:919`: skills/cad-record/assets/project-template/ goes to packages/benchhand/src/benchhand/cli/, Phase 3.
-- `docs/design-plan.md:246`: the CLI subcommands are mcp, serve, install, doctor, setup, policy, rules compile and debug call.
-- Blocking: yes. Owner: project-owner. Decision needed: The command or tool that creates a new project's hw/ from the template.
-- Cited by: [project-session](#project-session)
 
 ### read-only-cli
 
@@ -1746,7 +1736,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P3, planned, baseline
 - Owner: `packages/benchhand`
 - Contracts: `envelope/envelope.schema.json`
-- MCP tools: –
+- MCP tools: `contracts.describe`
 - CLI: `benchhand mcp`, `benchhand mcp --http`, `benchhand debug call`
 - Depends on: [result-envelope](#result-envelope), [contract-validation](#contract-validation), [guide-service](#guide-service)
 - ADRs: ADR-0001, ADR-0004, ADR-0010, ADR-0011, ADR-0017, ADR-0018
@@ -1782,9 +1772,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [mcp-server](#mcp-server), [record-store](#record-store)
 - ADRs: ADR-0001, ADR-0009
+- Note: Owner, 2026-12-03 (spec 014 clarify Q1), the GROUND stage spec (list item 1, bhn-ayew) owns the tool that creates a new project's record. Until it exists, project.open names flow.guide as its next action.
 - Source: plan: `docs/design-plan.md:573`
 - Prototype: `skills/cad-record/assets/project-template/`
-- Open questions: [new-project](#new-project)
 
 ### env-doctor
 
@@ -1964,10 +1954,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [provider-host](#provider-host), [provider-environments](#provider-environments), [version-snapshots](#version-snapshots), [existing-equipment](#existing-equipment)
 - ADRs: ADR-0007, ADR-0013
-- Note: The owner decided on 2026-11-28 that building and checking run at any stage, so model.build is not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+- Note: The owner decided on 2026-11-28 that building and checking run at any stage, so model.build is not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73). Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4) that model.build writes its verified outputs into spec 003's staging folder and spec 003's seal moves them, which resolves artifact-placement.
 - Source: plan: `docs/design-plan.md:583`
 - Prototype: `skills/cad-model/scripts/cad_model.py`, `skills/cad-model/scripts/cadmodel/build.py`, `skills/cad-model/scripts/cadmodel/agreement.py`, `skills/cad-model/scripts/cadmodel/stepfile.py`, `skills/cad-model/scripts/cadmodel/manufacture.py`, `skills/cad-model/scripts/run_cadquery.py`, `skills/cad-model/scripts/run_build123d.py`, `skills/cad-design/scripts/build_reference.py`
-- Open questions: [artifact-placement](#artifact-placement)
 
 ### model-export
 
@@ -1986,16 +1975,17 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### model-inspect
 
-**Inspect geometry.** Measure, section, mass properties and interference on a built version, and the prototype's static check of a version, through the kernel inspect hook.
+**Inspect geometry.** Measure, section, mass properties and interference on a built version, and a static inspection of a version, through the kernel inspect hook.
 
 - Layer and container: providers, `containers.md:kernels`
 - Phase and status: P4, planned, baseline
 - Owner: `providers/kernel-cadquery`, `providers/kernel-build123d`
 - Contracts: `provider/protocol.schema.json#/$defs/KernelInspectParams`, `provider/protocol.schema.json#/$defs/KernelInspectResult`
-- MCP tools: `model.check`, `model.measure`, `model.section`, `model.mass_props`, `model.interference`, `model.inspect`
+- MCP tools: `model.measure`, `model.section`, `model.mass_props`, `model.interference`, `model.inspect`
 - CLI: `benchhand inspect`, `benchhand measure`
 - Depends on: [model-build](#model-build)
 - ADRs: ADR-0007
+- Note: Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q1) that a kernel provider measures and never judges, so model.check and every verdict over the record move to list item 31, checks (check-orchestration).
 - Source: plan: `docs/design-plan.md:583`
 - Prototype: `skills/cad-model/scripts/cad_model.py`, `skills/cad-model/scripts/cadmodel/check.py`, `skills/cad-model/scripts/cadmodel/occ.py`
 
@@ -2011,8 +2001,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand diff`
 - Depends on: [model-inspect](#model-inspect), [version-snapshots](#version-snapshots)
 - ADRs: ADR-0007
+- Note: Spec 016 specs model.diff and publishes the version-diff result contract, as an operation on the kernel inspect hook (owner, 2026-12-03, clarify Q3). List item 30's edit loop reuses the contract.
 - Source: architecture: `docs/architecture/reference-map.yaml:473`
-- Contracts not yet published: a version-diff result contract (study)
+- Contracts not yet published: a version-diff result contract (spec 016)
 - Prototype: `skills/cad-model/scripts/cad_model.py`, `skills/cad-model/scripts/cadmodel/diff.py`
 
 ### part-sdk
@@ -2042,6 +2033,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [part-sdk](#part-sdk)
 - ADRs: ADR-0007
+- Note: The owner decided on 2026-12-03 (spec 016 clarify Q2) that list item 33, part sourcing, specs the fragment generators, with sheet flanges in list item 34, sheet metal. Spec 016 keeps the SDK's hole helper and the bd_warehouse pin.
 - Source: plan: `docs/design-plan.md:583`
 
 ### process-checks
@@ -2067,10 +2059,11 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P4, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/manufacturing-check-result.schema.json`, `envelope/envelope.schema.json`
-- MCP tools: `checks.run`
+- MCP tools: `model.check`, `checks.run`
 - CLI: –
 - Depends on: [evidence-assessment](#evidence-assessment), [rule-lists](#rule-lists), [job-service](#job-service), [process-checks](#process-checks)
 - ADRs: ADR-0014, ADR-0018
+- Note: The owner decided on 2026-12-03 (spec 016 clarify Q1) that model.check and every verdict over the record belong here, in list item 31, checks. Spec 016's kernel providers give the measurements and the build-time read-back.
 - Source: plan: `docs/design-plan.md:581`
 - Prototype: `skills/cad-record/scripts/evidence.py`, `skills/cad-record/scripts/check_packet.py`
 

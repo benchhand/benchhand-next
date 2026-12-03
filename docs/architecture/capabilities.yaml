@@ -78,13 +78,15 @@ open_questions:
     pointers:
       - docs/architecture/containers.md:178
   - id: artifact-placement
-    blocking: true
-    owner: project-owner
-    decision_needed: 'The component that moves a provider''s verified
-      artifacts into hw/.'
+    blocking: false
     origin: existing
     question: Which component moves a provider's verified artifacts
       into hw/; the record store writes YAML, CSV and decisions only.
+      Resolved by spec 016 (owner, 2026-12-03, clarify Q4) - model.build,
+      in the server, writes the host's verified copies into spec 003's
+      staging folder with build.json last, and spec 003's version.seal
+      moves them into .benchhand/sealed/ and the object store. No provider
+      writes into the record (specs/016-build-kernel-interface/spec.md).
     pointers:
       - docs/architecture/data-flow.md:345
   - id: release-refusals
@@ -182,26 +184,6 @@ open_questions:
       - source: docs/contract/provider-protocol.md:77
         says: the cad-app hooks are cad-app/drawing, cad-app/assembly
           and cad-app/fem.
-  - id: new-project
-    blocking: true
-    owner: project-owner
-    decision_needed: 'The command or tool that creates a new project''s
-      hw/ from the template.'
-    origin: catalogue
-    question: What creates a new project's hw/? The reference map
-      homes the prototype's project template in the CLI package (Phase
-      3), and neither the CLI list nor any tool names a command that
-      creates a project.
-    pointers:
-      - docs/architecture/reference-map.yaml:919
-      - docs/design-plan.md:246
-    positions:
-      - source: docs/architecture/reference-map.yaml:919
-        says: skills/cad-record/assets/project-template/ goes to
-          packages/benchhand/src/benchhand/cli/, Phase 3.
-      - source: docs/design-plan.md:246
-        says: the CLI subcommands are mcp, serve, install, doctor,
-          setup, policy, rules compile and debug call.
   - id: read-only-cli
     blocking: false
     origin: catalogue
@@ -1325,8 +1307,6 @@ capabilities:
       - 11
       - 17
       - 18
-    no_tool_reason: The server hosts the tools; it has none of its
-      own.
   - id: cli-app
     title: The benchhand CLI
     purpose: A thin Typer launcher and admin tool. On main it has
@@ -1374,8 +1354,10 @@ capabilities:
     depends_on:
       - mcp-server
       - record-store
-    open_questions:
-      - new-project
+    note: Owner, 2026-12-03 (spec 014 clarify Q1), the GROUND stage
+      spec (list item 1, bhn-ayew) owns the tool that creates a new
+      project's record. Until it exists, project.open names flow.guide
+      as its next action.
     adrs:
       - 1
       - 9
@@ -1466,8 +1448,7 @@ capabilities:
           ref: docs/design-plan.md:574
       baseline:
         - record.read
-      baseline_missing: no tool returns the published schemas or the
-        accepted values.
+        - contracts.describe
     depends_on:
       - record-store
       - mcp-server
@@ -1749,11 +1730,12 @@ capabilities:
       - provider-environments
       - version-snapshots
       - existing-equipment
-    open_questions:
-      - artifact-placement
     note: The owner decided on 2026-11-28 that building and checking run at any
       stage, so model.build is not checked against flow.stage
       (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+      Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4)
+      that model.build writes its verified outputs into spec 003's staging
+      folder and spec 003's seal moves them, which resolves artifact-placement.
     adrs:
       - 7
       - 13
@@ -1784,8 +1766,8 @@ capabilities:
   - id: model-inspect
     title: Inspect geometry
     purpose: Measure, section, mass properties and interference on
-      a built version, and the prototype's static check of a version,
-      through the kernel inspect hook.
+      a built version, and a static inspection of a version, through
+      the kernel inspect hook.
     layer: providers
     container: containers.md:kernels
     phase: 4
@@ -1806,6 +1788,10 @@ capabilities:
       - skills/cad-model/scripts/cadmodel/occ.py
     depends_on:
       - model-build
+    note: Spec 016 specs it. The owner decided on 2026-12-03 (clarify
+      Q1) that a kernel provider measures and never judges, so model.check
+      and every verdict over the record move to list item 31, checks
+      (check-orchestration).
     adrs:
       - 7
   - id: model-diff
@@ -1827,13 +1813,16 @@ capabilities:
       - providers/kernel-cadquery
       - providers/kernel-build123d
     contracts_planned:
-      - a version-diff result contract (study)
+      - a version-diff result contract (spec 016)
     prototype:
       - skills/cad-model/scripts/cad_model.py
       - skills/cad-model/scripts/cadmodel/diff.py
     depends_on:
       - model-inspect
       - version-snapshots
+    note: Spec 016 specs model.diff and publishes the version-diff result
+      contract, as an operation on the kernel inspect hook (owner, 2026-12-03,
+      clarify Q3). List item 30's edit loop reuses the contract.
     adrs:
       - 7
   - id: part-sdk
@@ -1890,6 +1879,10 @@ capabilities:
       - packages/benchhand-sdk
     depends_on:
       - part-sdk
+    note: The owner decided on 2026-12-03 (spec 016 clarify Q2) that list
+      item 33, part sourcing, specs the fragment generators, with sheet
+      flanges in list item 34, sheet metal. Spec 016 keeps the SDK's hole
+      helper and the bd_warehouse pin.
     adrs:
       - 7
   - id: process-checks
@@ -1956,6 +1949,10 @@ capabilities:
       - rule-lists
       - job-service
       - process-checks
+    note: The owner decided on 2026-12-03 (spec 016 clarify Q1) that
+      model.check and every verdict over the record belong here, in list
+      item 31, checks. Spec 016's kernel providers give the measurements
+      and the build-time read-back.
     adrs:
       - 14
       - 18
@@ -3420,6 +3417,20 @@ tools:
       kind: plan
       ref: docs/design-plan.md:301
     note: Sets the session's project; writes nothing in it.
+  - name: contracts.describe
+    capability: mcp-server
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: specs/014-mcp-server/spec.md:311
+    note: The baseline of the schemas and accepted-values resources
+      (owner, 2026-12-03, spec 014 clarify Q5).
   - name: project.questions
     capability: project-profile
     access: read
@@ -3478,7 +3489,8 @@ tools:
       - docs/adr/0018-baseline-and-no-forms.md:28
       - docs/design-plan.md:574
     note: The tool behind the record resources, which Claude Desktop
-      and Pi -p don't pass to the agent.
+      and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014
+      clarify Q5), typed record operations spec (bhn-32ac).
   - name: record.validate
     capability: record-validate
     access: read
@@ -3912,7 +3924,7 @@ tools:
       kind: plan
       ref: docs/design-plan.md:364
   - name: model.check
-    capability: model-inspect
+    capability: check-orchestration
     access: write
     input: not yet defined
     output: not yet defined

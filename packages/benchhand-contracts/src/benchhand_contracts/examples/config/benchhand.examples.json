@@ -17,6 +17,16 @@
             "timeouts": {
               "solver/solve": 1800
             }
+          },
+          "doctor": {
+            "probe_timeout_s": 10
+          },
+          "setup": {
+            "download_timeout_s": 3600,
+            "extract_max_entries": 100000
+          },
+          "rules": {
+            "max_walk_depth": 16
           }
         }
       ],
@@ -54,6 +64,16 @@
                 "solver/solve": 1800
               }
             },
+            "doctor": {
+              "probe_timeout_s": 10
+            },
+            "setup": {
+              "download_timeout_s": 3600,
+              "extract_max_entries": 100000
+            },
+            "rules": {
+              "max_walk_depth": 16
+            },
             "x-conformance-unknown": true
           }
         },
@@ -64,7 +84,17 @@
           "instance": {
             "providers": [
               "not-an-object"
-            ]
+            ],
+            "doctor": {
+              "probe_timeout_s": 10
+            },
+            "setup": {
+              "download_timeout_s": 3600,
+              "extract_max_entries": 100000
+            },
+            "rules": {
+              "max_walk_depth": 16
+            }
           }
         }
       ]
