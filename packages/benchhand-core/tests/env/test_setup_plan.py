@@ -12,7 +12,7 @@ that compares the folder before and after a call sees any step that ran."""
 from __future__ import annotations
 
 import errno
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,6 +39,7 @@ from benchhand_core.env.setup import (
     StepSkipped,
     render_plan,
 )
+from benchhand_core.env.steps import LIBRARIES_STEP, StorageSource, SystemLibrariesSource, read_os_release
 
 FREECAD_URL = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.0/FreeCAD_1.1.0-Linux-x86_64.AppImage"
 FREECAD_SHA = "9a1f3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a"
@@ -716,3 +717,155 @@ def test_plan_display_escapes_control_characters(machine: Machine) -> None:
     assert "Install\\x0alibGL \\\\x1b" in text
     assert "~/projects/la\\u202emp" in text
     assert not any(char in text for char in "\x1b\r\u202e")
+
+
+# --- FR-037, FR-039: the Phase 3 step sources (bhn-8cz7) --------------------------------------------------------
+
+
+def libraries_planner(machine: Machine, release: dict[str, str], linux: bool = True) -> SetupPlanner:
+    return SetupPlanner([SystemLibrariesSource(lambda: release, linux=linux)], machine.home)
+
+
+@pytest.mark.parametrize(
+    "release",
+    [{"ID": "ubuntu"}, {"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}],
+    ids=["ubuntu", "debian derivative"],
+)
+def test_linux_libraries_are_an_install_step_on_debian_family(
+    machine: Machine, release: dict[str, str]
+) -> None:
+    """Ported from ``reference/skills/cad-flow/tests/test_setup.py:92``."""
+    outcome = libraries_planner(machine, release).plan(machine.root)
+
+    (libraries,) = outcome.result.steps
+    assert (libraries.id, libraries.kind.value, libraries.state.value) == (
+        LIBRARIES_STEP,
+        "automatic",
+        "planned",
+    )
+
+
+def test_linux_libraries_stay_manual_outside_debian_family(machine: Machine) -> None:
+    """Ported from ``test_setup.py:104`` and ``:115``: the manual step says Debian and Ubuntu only, and names the
+    OCP libraries."""
+    planner = libraries_planner(machine, {"ID": "amzn"})
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    (libraries,) = outcome.result.steps
+    assert (libraries.kind.value, libraries.state.value, libraries.destination) == ("manual", "planned", None)
+    assert "Debian and Ubuntu only" in libraries.reason
+    for library in ("libglvnd-glx", "libX11", "expat"):
+        assert library in libraries.reason
+    assert outcome.result.applied is False
+
+
+def test_no_libraries_step_off_linux(machine: Machine) -> None:
+    assert libraries_planner(machine, {"ID": "ubuntu"}, linux=False).plan(machine.root).result.steps == []
+
+
+def test_readable_os_release_is_parsed_and_unquoted(tmp_path: Path) -> None:
+    path = tmp_path / "os-release"
+    path.write_text("# note\nID=\"linuxmint\"\nID_LIKE='ubuntu debian'\nNAME=Mint\n", encoding="utf-8")
+    assert read_os_release(path) == {"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}
+
+
+def plan_kind(machine: Machine, reader: Callable[[], Mapping[str, str]]) -> str:
+    planner = SetupPlanner([SystemLibrariesSource(reader, linux=True)], machine.home)
+    (libraries,) = planner.plan(machine.root).result.steps
+    return libraries.kind.value
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        b"\xff\xfe not utf-8",
+        'ID="ubuntu\n',
+        "ID='debian\"\n",
+        'ID=ubuntu"\n',
+        'ID=linuxmint\nID_LIKE="ubuntu debian\n',
+        "ID=linuxmint\nID_LIKE=ubuntu debian\n",
+        "ID=ub$untu\nID_LIKE=debian\n",
+        "ID=ubuntu\nID_LIKE=\n",
+        'ID=""\nID_LIKE=debian\n',
+        'ID=ubuntu\nID_LIKE="ubuntu bad\\$token"\n',
+        'ID="ub\\"untu"\nID_LIKE=debian\n',
+    ],
+    ids=[
+        "missing",
+        "unreadable",
+        "unterminated ID",
+        "mismatched ID",
+        "trailing quote ID",
+        "unterminated ID_LIKE",
+        "unquoted ID_LIKE with space",
+        "disallowed character",
+        "empty ID_LIKE",
+        "empty ID",
+        "ID_LIKE token not an identifier",
+        "escaped quote in ID",
+    ],
+)
+def test_os_release_that_cannot_establish_debian_plans_manual(
+    machine: Machine, tmp_path: Path, content: str | bytes | None
+) -> None:
+    """A missing, unreadable or malformed file is never Debian: the step is manual, nothing is repaired."""
+    path = tmp_path / "os-release"
+    if isinstance(content, str):
+        path.write_text(content, encoding="utf-8")
+    elif content is not None:
+        path.write_bytes(content)
+
+    assert plan_kind(machine, lambda: read_os_release(path)) == "manual"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nID=debian\n',
+        "NAME=Ubuntu\nID=ubuntu\nID_LIKE=debian\n",
+        "ID=linuxmint\nID_LIKE='ubuntu debian'\n",
+        '# a comment\n\nNAME="Can\\\'t"\n\nID="ubuntu"\nBAD LINE "\n# ID=nothing\n',
+    ],
+    ids=["debian", "ubuntu", "single-quoted ID_LIKE list", "unused odd line, comments, blanks"],
+)
+def test_well_formed_os_release_plans_automatic(machine: Machine, tmp_path: Path, content: str) -> None:
+    """The counterpart: the same reader plans the install for a well-formed Debian-family file."""
+    path = tmp_path / "os-release"
+    path.write_text(content, encoding="utf-8")
+
+    assert plan_kind(machine, lambda: read_os_release(path)) == "automatic"
+
+
+def test_debian_install_is_not_built_in_phase_3(machine: Machine) -> None:
+    """Phase 3 plans the install only: running it fails that step, writes nothing and never reports done."""
+    planner = libraries_planner(machine, {"ID": "debian"})
+    before = snapshot(machine.home.parent)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    assert states(outcome) == {LIBRARIES_STEP: "failed"}
+    assert [(finding.code, finding.subject) for finding in outcome.findings] == [
+        (STEP_FAILED, LIBRARIES_STEP)
+    ]
+    assert "NotBuilt" in outcome.findings[0].message
+    assert snapshot(machine.home.parent) == before
+
+
+def test_storage_source_refuses_as_not_built(machine: Machine) -> None:
+    """STUB(bhn-lrtf): until spec 003's entry point exists the plan is refused, and nothing is written."""
+    planner = SetupPlanner([StorageSource()], machine.home)
+    before = snapshot(machine.home.parent)
+
+    reviewed = planner.plan(machine.root)
+    applied = planner.call(
+        machine.root, SetupInput(apply=True, consent=True, plan_sha256=reviewed.result.plan_sha256)
+    )
+
+    for outcome in (reviewed, applied):
+        assert outcome.refusal == SOURCE_FAILED
+        assert outcome.result.steps == [] and not outcome.result.applied
+        assert [finding.subject for finding in outcome.findings] == ["record.storage"]
+        assert "NotBuilt" in outcome.findings[0].message
+    assert snapshot(machine.home.parent) == before

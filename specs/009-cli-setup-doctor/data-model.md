@@ -279,7 +279,7 @@ tool call fits. The stub reads and writes nothing. Each owner replaces its stub:
 | Entity | What it holds | Rule |
 | --- | --- | --- |
 | `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; a command that works on a project, run outside one, is refused with finding `cli.project_required`, exit 1, and a fix that names `--project`. When a configuration file's bytes differ from those the edge parsed, the call gets finding `cli.config_changed` (provisional wording); FR-011, FR-013, FR-058, FR-072 |
-| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | registered once by its owner; a second entry with one name is refused at import; FR-071 |
+| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | declared once by its owner, in its `LIMITS` tuple; a name declared twice is refused at the registry's first read, and nothing is published; FR-071 |
 | `LimitValue` | a limit's value for one command and its source | from `resolve_limits()`, with a finding per refused or ignored value; FR-072 to FR-074 |
 | Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
 | `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |

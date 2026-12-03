@@ -9,7 +9,8 @@ It decides the flags, finds and loads both ``benchhand.toml`` files and resolves
 spec 011's chain package binds the tool bodies to the run's ``EdgeInputs`` and builds the registry and the chain,
 so the edge never holds a body (spec 011, FR-060). A command calls a tool through ``Edge.call``, whose
 ``CallContext`` has surface ``cli``, the project root or none, and the folders of the named roots
-``user-config``, ``package`` and ``provider`` (spec 011, FR-065). The edge evaluates every flag and reads the
+``user-config``, ``package`` and ``provider`` (spec 011, FR-065), and the user state directory from
+``BENCHHAND_STATE_DIR``, read once (spec 011, FR-045). The edge evaluates every flag and reads the
 host; benchhand-core takes the values."""
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import errno
 import json
 import os
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from importlib.resources.abc import Traversable
@@ -50,6 +51,7 @@ from typer.core import TyperGroup
 
 import benchhand
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
+from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
 if TYPE_CHECKING:
     from openfeature.provider import FeatureProvider
@@ -107,16 +109,20 @@ class Host:
     """The installed ``benchhand`` package, the folder of the ``package`` root."""
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
+    environ: Mapping[str, str] = field(default_factory=dict)
+    """The process environment, read only for ``BENCHHAND_STATE_DIR``, once, when the edge is built."""
 
     @classmethod
     def current(cls) -> Host:
-        """This process's host: the working directory, the platform's folders and the shipped flags file."""
+        """This process's host: the working directory, the platform's folders, the shipped flags file and the
+        process environment."""
         return cls(
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
             home=Path.home(),
             package_dir=Path(benchhand.__file__).parent,
             flag_provider=file_provider,
+            environ=os.environ,
         )
 
 
@@ -194,6 +200,9 @@ class Edge:
     user_config_root: Path
     package_root: Path
     provider_root: Path | None
+    state_dir: Path | None
+    """The user state directory from ``BENCHHAND_STATE_DIR``, or None for the platform's user state folder (spec
+    011, FR-045)."""
     registry: ToolRegistry
     chain: Chain
     benchhand_version: str
@@ -211,6 +220,7 @@ class Edge:
             user_config_root=self.user_config_root,
             package_root=self.package_root,
             provider_root=self.provider_root,
+            state_dir=self.state_dir,
         )
 
     def call(self, tool_name: str, raw_arguments: bytes) -> Envelope:
@@ -304,8 +314,10 @@ def resolve_project(given: Path | None, cwd: Path) -> Path | None:
 def build_edge(given: Path | None, host: Host) -> Edge:
     """Build the run's edge from the command line's ``--project`` value ``given`` and ``host``: decide every
     flag once, resolve the project, load the configuration and have the chain package bind the tool bodies and
-    build the chain, so the edge never holds a body (spec 011, FR-060). Raises ``EdgeFailed`` when the tool
-    registry or the chain can't be built."""
+    build the chain, so the edge never holds a body (spec 011, FR-060). Raises ``EdgeFailed`` when
+    ``BENCHHAND_STATE_DIR`` is relative or when the tool registry or the chain can't be built. The edge checks the
+    state directory first: before it decides a flag, reads a configuration file, runs a call or writes anything."""
+    state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
     project = resolve_project(given, host.cwd)
     user_config_root = _resolved(host.user_config_dir)
@@ -331,10 +343,19 @@ def build_edge(given: Path | None, host: Host) -> Edge:
         package_root=_resolved(host.package_dir),
         # STUB(bhn-cy83.1): no spec names the installed-provider root folder yet, so the provider root holds none.
         provider_root=None,
+        state_dir=state_dir,
         registry=registry,
         chain=chain,
         benchhand_version=version(APP_NAME),
     )
+
+
+def _state_dir(environ: Mapping[str, str]) -> Path | None:
+    """The run's user state directory from ``environ`` (FR-045), a refusal mapped to ``EdgeFailed``."""
+    try:
+        return resolve_state_dir(environ)
+    except StateDirRefused as refused:
+        raise EdgeFailed([refused.finding], "the user state directory is refused") from None
 
 
 def _chain(inputs: EdgeInputs, folder: Traversable) -> tuple[ToolRegistry, Chain]:

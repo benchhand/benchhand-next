@@ -1,11 +1,42 @@
 ...@../../classes
 direction: right
 
-"config_benchhand": {
-  class: document
-  label: "benchhand  «document»"
-  shape: sql_table
-  "providers": "settings"
+"aggregate__config_benchhand": {
+  class: aggregate
+  label: "benchhand"
+  "config_benchhand": {
+    class: document
+    label: "benchhand  «document»"
+    shape: sql_table
+    "providers": "settings"
+    "doctor": "DoctorSettings"
+    "setup": "SetupSettings"
+    "rules": "RulesSettings"
+  }
+  "config_benchhand__DoctorSettings": {
+    class: owned
+    label: "DoctorSettings  «type»"
+    shape: sql_table
+    "probe_timeout_s": "integer"
+    "probe_max_output_bytes": "integer"
+  }
+  "config_benchhand__SetupSettings": {
+    class: owned
+    label: "SetupSettings  «type»"
+    shape: sql_table
+    "download_timeout_s": "integer"
+    "download_max_bytes": "integer"
+    "extract_max_bytes": "integer"
+    "extract_max_entries": "integer"
+  }
+  "config_benchhand__RulesSettings": {
+    class: owned
+    label: "RulesSettings  «type»"
+    shape: sql_table
+    "max_walk_entries": "integer"
+    "max_walk_depth": "integer"
+    "max_lists": "integer"
+  }
 }
 "stub__provider_settings": {
   class: stub
@@ -13,4 +44,7 @@ direction: right
   link: "../../provider/settings/01-settings.svg"
 }
 
-"config_benchhand"."providers" -> "stub__provider_settings": "providers [0..1]" { class: association }
+"aggregate__config_benchhand"."config_benchhand"."providers" -> "stub__provider_settings": "providers [0..1]" { class: association }
+"aggregate__config_benchhand"."config_benchhand"."doctor" -> "aggregate__config_benchhand"."config_benchhand__DoctorSettings": "doctor [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."setup" -> "aggregate__config_benchhand"."config_benchhand__SetupSettings": "setup [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."rules" -> "aggregate__config_benchhand"."config_benchhand__RulesSettings": "rules [0..1]" { class: composition }

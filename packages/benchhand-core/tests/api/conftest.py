@@ -7,8 +7,7 @@ steps that log every act on a call, and a log of the cut."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -25,19 +24,16 @@ from benchhand_core.middleware import (
     CallState,
     Chain,
     Envelope,
-    JsonObject,
-    RefusedArgument,
     Surface,
     ToolRegistry,
-    bounding,
 )
 from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from middleware.conftest import write_registry
+from middleware.recording import Log, spy_on_cut
 
 READ, WRITE, JOB = "synthetic.read", "synthetic.write", "synthetic.job"
 TOOLS = (READ, WRITE, JOB)
-VALIDATED: JsonObject = {"value": "validated"}
 
 
 def descriptor(name: str, access: Access, mode: ExecutionMode) -> BenchhandToolDescriptorProvisional:
@@ -74,56 +70,6 @@ def context(surface: Surface = Surface.mcp) -> CallContext:
     )
 
 
-@dataclass
-class Log:
-    """Every step call and body run of one chain, in order."""
-
-    events: list[str] = field(default_factory=list)
-
-
-@dataclass
-class RecordingStep:
-    log: Log
-    name: str
-    answer: Envelope | None = None
-
-    def inbound(self, call: CallState) -> Envelope | None:
-        self.log.events.append(f"{self.name}.inbound")
-        return self.answer
-
-    def outbound(self, call: CallState) -> None:
-        self.log.events.append(f"{self.name}.outbound")
-
-    def commit(self, call: CallState) -> None:
-        self.log.events.append(f"{self.name}.commit")
-
-
-@dataclass
-class RecordingValidation(RecordingStep):
-    refusal: tuple[RefusedArgument, ...] | None = None
-
-    def check(self, raw: JsonObject, call: CallState) -> Envelope | None:
-        self.log.events.append(f"{self.name}.check")
-        if self.refusal is None:
-            call.arguments = VALIDATED
-        else:
-            call.refusal = self.refusal
-        return self.answer
-
-
-def recording_steps(
-    log: Log,
-    answers: Mapping[str, Envelope] | None = None,
-    refusal: tuple[RefusedArgument, ...] | None = None,
-) -> ChainSteps:
-    """Six recording steps; ``answers`` names the steps that end the inbound pass with an envelope, and
-    ``refusal`` is the refused arguments validation reports."""
-    answers = answers or {}
-    later = {name: RecordingStep(log, name, answers.get(name)) for name in ChainSteps._fields[1:]}
-    validation = RecordingValidation(log, "validation", answers.get("validation"), refusal)
-    return ChainSteps(validation=validation, **later)
-
-
 @pytest.fixture
 def log() -> Log:
     return Log()
@@ -132,14 +78,7 @@ def log() -> Log:
 @pytest.fixture
 def cut_log(log: Log, monkeypatch: pytest.MonkeyPatch) -> Log:
     """The log, which also records each call of the cut."""
-    real = bounding.bound
-
-    def recording_bound(result: Envelope, call_context: CallContext) -> Envelope:
-        log.events.append("cut")
-        return real(result, call_context)
-
-    monkeypatch.setattr(bounding, "bound", recording_bound)
-    return log
+    return spy_on_cut(log, monkeypatch)
 
 
 def body_logging(log: Log, name: str) -> Callable[[CallState], Envelope]:

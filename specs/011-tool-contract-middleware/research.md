@@ -332,8 +332,10 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R14. The cache and telemetry slots
 
 - **Decision**: both are pass-through steps that add nothing. The cache slot's interface already carries the
-  stamp's `cached` flag and runs after policy (FR-053). The telemetry slot sees the finished envelope read-only
-  (FR-054). No OpenTelemetry dependency lands now.
+  stamp's `cached` flag and runs after policy (FR-053). At commit, the telemetry step gets one record built from
+  the allowlist of FR-066, not the envelope (data-model.md, "Telemetry"; FR-054). The record holds the tool name,
+  access, class, status, finding codes, duration and `cached`, and no paths or digests.
+  No OpenTelemetry dependency lands now.
 - **Rationale**: the step list must be fixed now so that the later steps fit without changing any tool (US7).
 
 ## R15. Flags

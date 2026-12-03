@@ -18,11 +18,11 @@ from .limits import (
     DuplicateLimitError,
     LimitEntry,
     LimitRegistry,
+    LimitRegistryError,
     LimitSource,
     LimitUnit,
     LimitValue,
     ResolvedLimits,
-    register,
     resolve_limits,
 )
 from .load import (
@@ -73,6 +73,7 @@ __all__ = [
     "DuplicateLimitError",
     "LimitEntry",
     "LimitRegistry",
+    "LimitRegistryError",
     "LimitSource",
     "LimitUnit",
     "LimitValue",
@@ -82,6 +83,5 @@ __all__ = [
     "UnauthorizedLocation",
     "UnauthorizedReason",
     "load_config",
-    "register",
     "resolve_limits",
 ]
