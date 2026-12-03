@@ -180,7 +180,10 @@ def _own_data(view: str) -> dict[str, Any]:
     if view == "trials":
         return {"trials": _examples("record/trial")[0]["trials"]}
     if view == "iterations_and_coverage":
-        return {"iterations": [{**RELEASE_CHECK, "iteration": "full"}, RELEASE_CHECK], "coverage": [ACCEPTED_ROW]}
+        return {
+            "iterations": [{**RELEASE_CHECK, "iteration": "full"}, RELEASE_CHECK],
+            "coverage": [ACCEPTED_ROW],
+        }
     if view == "packets":
         return {
             "packets": _examples("record/manufacturing-check-result"),
