@@ -10,9 +10,11 @@ root instead: it has defaults (``hook_timeout_s``), a table (``timeouts``) and a
 
 from __future__ import annotations
 
+import hashlib
 import tomllib
 from pathlib import Path
 
+import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
@@ -25,6 +27,7 @@ from benchhand_core.config import (
     SETTINGS_UNKNOWN_KEY,
     SETTINGS_UNREADABLE,
     ConfigPaths,
+    ConfigRead,
     LoadedConfig,
     load_config,
 )
@@ -384,3 +387,45 @@ def test_items_removed_in_separate_passes_keep_their_original_indices(tmp_path: 
         ("/manifests/1", 1, 19),
     ]
     assert loaded.config.manifests == ["ok.toml"]
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+UNUSABLE_PROJECT_FILES = {
+    "not TOML": b"[nope\n",
+    "not UTF-8": b"hook_timeout_s = 600\n\xff\n",
+    "too large to check": b"hook_timeout_s = 600\nmanifests = 0x" + b"f" * 5000 + b"\n",
+}
+
+
+@pytest.mark.parametrize("project", UNUSABLE_PROJECT_FILES.values(), ids=UNUSABLE_PROJECT_FILES.keys())
+def test_each_file_read_keeps_the_digest_of_its_bytes_whether_or_not_it_could_be_used(
+    tmp_path: Path, project: bytes
+) -> None:
+    """FR-058: a file the loader read but could not use is still a file it read, so the edge can report it."""
+    user = b"hook_timeout_s = 600\n"
+    paths = _paths(tmp_path, user=user.decode())
+    assert paths.project_file is not None and paths.user_file is not None
+    paths.project_file.parent.mkdir(parents=True)
+    paths.project_file.write_bytes(project)
+
+    loaded = _load(paths)
+
+    assert [(layer.file, layer.sha256) for layer in loaded.layers] == [(paths.user_file, _sha256(user))]
+    assert loaded.reads == (
+        ConfigRead(paths.user_file, in_project=False, sha256=_sha256(user)),
+        ConfigRead(paths.project_file, in_project=True, sha256=_sha256(project)),
+    )
+
+
+def test_a_missing_file_is_not_read(tmp_path: Path) -> None:
+    project = b"hook_timeout_s = 600\n"
+    paths = _paths(tmp_path, project=project.decode())
+    assert paths.project_file is not None
+
+    loaded = _load(paths)
+
+    assert loaded.reads == (ConfigRead(paths.project_file, in_project=True, sha256=_sha256(project)),)
+    assert [layer.sha256 for layer in loaded.layers] == [_sha256(project)]

@@ -33,6 +33,7 @@ from .load import (
     SETTINGS_UNREADABLE,
     ConfigLayer,
     ConfigPaths,
+    ConfigRead,
     LoadedConfig,
     load_config,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "SETTINGS_UNREADABLE",
     "ConfigLayer",
     "ConfigPaths",
+    "ConfigRead",
     "DuplicateLimitError",
     "LimitEntry",
     "LimitRegistry",

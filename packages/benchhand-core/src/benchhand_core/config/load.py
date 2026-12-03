@@ -13,6 +13,7 @@ the value, the source text or a full host path (security S3, FR-065)."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import tomllib
@@ -84,11 +85,24 @@ class ConfigPaths:
 @dataclass(frozen=True)
 class LoadedConfig[ModelT: ContractModel]:
     """The merged configuration, with every setting a file leaves out at its default, a finding for each file
-    or value that was refused, and each file that was read as its own layer, user file first."""
+    or value that was refused, and each file that was read as its own layer, user file first. ``reads`` names
+    every file whose bytes were read, user file first, including one that gave no layer because it couldn't be
+    parsed or checked."""
 
     config: ModelT
     findings: tuple[Finding, ...]
     layers: tuple[ConfigLayer, ...] = ()
+    reads: tuple[ConfigRead, ...] = ()
+
+
+@dataclass(frozen=True)
+class ConfigRead:
+    """One file the loader read: where it is, and the sha256 of the exact bytes it parsed, or tried to. The edge
+    reports each to provenance, and checks the bytes reported are these (spec 009, FR-058)."""
+
+    file: Path
+    in_project: bool
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -104,6 +118,8 @@ class ConfigLayer:
     """How a finding names the file: its name in a project, or ``~/…`` for the user's (FR-065)."""
     values: dict[str, Any]
     positions: dict[KeyPath, Position]
+    sha256: str
+    """The sha256 of the bytes this layer was parsed from."""
 
     def finding(self, code: str, severity: Severity, parts: KeyPath, what: str) -> Finding:
         """A finding about the key at ``parts`` in this file, at the line the source names it on."""
@@ -174,13 +190,25 @@ def load_config(
     merged: dict[str, Any] = {}
     findings: list[Finding] = []
     layers: list[ConfigLayer] = []
+    reads: list[ConfigRead] = []
     for source in _sources(paths):
-        data, found, layer = _load_source(source, schema_id, frozenset(limit_paths))
+        raw, unread = _read_source(source)
+        findings.extend(unread)
+        if raw is None:
+            continue
+        read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest())
+        reads.append(read)
+        data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
         merged = _merge(merged, data)
         if layer is not None:
             layers.append(layer)
-    return LoadedConfig(config=model.model_validate(merged), findings=tuple(findings), layers=tuple(layers))
+    return LoadedConfig(
+        config=model.model_validate(merged),
+        findings=tuple(findings),
+        layers=tuple(layers),
+        reads=tuple(reads),
+    )
 
 
 def _sources(paths: ConfigPaths) -> list[_Source]:
@@ -200,17 +228,23 @@ def _host_path(file: Path, home: Path | None) -> str:
     return f"{USER_CONFIG_LABEL}/{file.name}"
 
 
-def _load_source(
-    source: _Source, schema_id: str, limit_paths: frozenset[KeyPath]
-) -> tuple[dict[str, Any], list[Finding], ConfigLayer | None]:
-    """The valid part of one file, a finding for each part that isn't, and the file as a layer."""
+def _read_source(source: _Source) -> tuple[bytes | None, list[Finding]]:
+    """The bytes of one file, read once; None for a missing file, or with a finding for one that can't be
+    read."""
     try:
-        raw = source.file.read_bytes()
+        return source.file.read_bytes(), []
     except FileNotFoundError:
-        return {}, [], None
+        return None, []
     except OSError as error:
         reason = error.strerror or type(error).__name__
-        return {}, [_finding(source, SETTINGS_UNREADABLE, f"can't be read: {reason}")], None
+        return None, [_finding(source, SETTINGS_UNREADABLE, f"can't be read: {reason}")]
+
+
+def _load_source(
+    source: _Source, raw: bytes, sha256: str, schema_id: str, limit_paths: frozenset[KeyPath]
+) -> tuple[dict[str, Any], list[Finding], ConfigLayer | None]:
+    """The valid part of one file's bytes ``raw``, a finding for each part that isn't, and the file as a layer
+    whose digest is ``sha256``."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -239,7 +273,7 @@ def _load_source(
         )
     values, reported = _layer_values(data, parsed, problems, limit_paths)
     found = [_problem_finding(source, problem, positions) for problem in reported]
-    layer = ConfigLayer(source.file, source.in_project, source.display, values, positions)
+    layer = ConfigLayer(source.file, source.in_project, source.display, values, positions, sha256)
     return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0)), layer
 
 
