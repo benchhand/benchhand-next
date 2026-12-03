@@ -83,13 +83,14 @@ The spec has no open clarification. Each entry records a design decision, the re
 
 ## R8. The job runner
 
-- **Decision**: each hook call writes a job spec to its `outDir` as a `Provider.FreecadJob.JobSpec` document (FR-048). It then starts `freecadcmd job_main.py` as a child of the provider with `start_new_session=True`, so the job leads a process group and session of its own (FR-027, FR-043, FR-047). The job spec's path travels in an environment variable, because `freecadcmd` opens every argument after the script as a document. The job writes a `JobResult` to a temporary name and renames it, and the result carries the run's id (FR-028).
+- **Decision**: each hook call writes a job spec to its `outDir` as a `Provider.FreecadJob.JobSpec` document (FR-048). It then starts the watchdog `job_guard.py` as a child of the provider with `start_new_session=True`, so the watchdog leads the job's process group and session (FR-027, FR-043, FR-047, FR-051). The watchdog starts `freecadcmd job_main.py` in that group. The job spec's path travels in an environment variable, because `freecadcmd` opens every argument after the script as a document. The job writes a `JobResult` to a temporary name and renames it, and the result carries the run's id (FR-028).
   - **Success, timeout and cancel**: the runner polls for a complete result and reads it once more after the job exits. It kills the job's own group when it returns, at the deadline or on cancel, and never signals the provider's group (FR-029 to FR-031). The provider then answers the hook.
-  - **The provider goes away**: the runner gives each job the read end of a pipe whose write end only the provider holds. A thread in `job_main.py` blocks on it. At end-of-file, which also comes when the provider is killed outright, the job kills its own group. On a clean shutdown the provider kills every running job's group before it exits (FR-047).
-  - **Spec 010**: its host still kills the provider's group on every exit path (010 FR-024). The pipe rule carries that kill to each job group. Spec 010's FR-024 and SC-003 must say that they cover descendants in their own groups. That is a change the lead files in spec 010 (spec A-12), and how spec 010 checks it is spec 010's design.
+  - **The provider goes away**: the runner gives the watchdog the read end of a pipe whose write end only the provider holds. The watchdog blocks on it from before FreeCAD starts. At end-of-file, which also comes when the provider is killed outright, it kills the whole group and exits. So a FreeCAD that hangs during start-up, before `job_main.py` runs, is still ended. The watchdog imports nothing from FreeCAD and runs under the provider's own interpreter with `-I`. On a clean shutdown the provider kills every running job's group before it exits (FR-047, FR-051).
+  - **Spec 010**: its host still kills the provider's group on every exit path (010 FR-024). The watchdog carries that kill to each job group. Spec 010's bead `bhn-arv0` makes FR-024 cover descendants in their own group or session; how spec 010 checks it is spec 010's design (spec A-12).
 - **Rationale**: the prototype's runner killed its job's group, and in the prototype that group was the job's own (`reference/skills/cad-motion/tests/test_freecad_assembly.py:44`). A job in the provider's group would take the provider and its sibling calls down with it. The pipe works on macOS and Linux alike; Linux's parent-death signal has no macOS equivalent.
 - **Alternatives**:
   - the job in the provider's group, as the plan first had it. It kills the provider (review round 1, P1);
+  - the pipe watched by a thread in `job_main.py`, as round 1 had it. A FreeCAD that hangs before the script runs never reads it (review round 2, P1);
   - a parent-death signal. It is Linux only;
   - the provider reporting each job's group to the host for the host to kill. It puts this spec's process tree into spec 010's protocol.
 
@@ -102,16 +103,18 @@ The spec has no open clarification. Each entry records a design decision, the re
 ## R10. The compatibility suite in CI
 
 - **Decision**: `tests/freecad_compat/` runs in its own workflow, `freecad-compat.yml`, on `ubuntu-24.04`, `ubuntu-24.04-arm` and `macos-14` runners, one for each platform.
-  - **Triggers**: a pull request or a push to `main` that changes any input of the evidence key: `freecad-versions.toml`, `packages/benchhand-core/src/benchhand_core/freecad/`, `providers/freecad/` with its lock, or `tests/freecad_compat/`. It also runs nightly on `main`, and refetches the pinned archives there (R7).
+  - **Inputs**: one file, `tests/freecad_compat/inputs.toml`, lists the paths the suite exercises, and both the change detection and the digest read it. It holds `freecad-versions.toml`, `packages/benchhand-core/src/benchhand_core/freecad/`, `providers/freecad/` with its lock, `tests/freecad_compat/`, and the shared host the suite runs through: spec 010's launcher and environment builder under `packages/benchhand-core/src/benchhand_core/providers/`, `packages/benchhand-provider/`, the limit registry under `benchhand_core/config/`, `uv.lock` and the workflow file. A new shared module the suite starts to use is added there in the same change, and the suite's import check fails when a module it loads from the repository is missing from the list.
+  - **Triggers**: a pull request or a push to `main` that changes any listed path. It also runs nightly on `main`, and refetches the pinned archives there (R7).
   - **Evidence**: each platform job writes one record with its key, its result and the run's URL (FR-049). The key holds four inputs:
     - the FreeCAD archive's SHA-256, from the list;
-    - the host runtime's code digest: the code digest of spec 010 FR-029, computed over `benchhand_core.freecad` and `providers/freecad`'s source;
+    - the host runtime's code digest: the code digest of spec 010 FR-029, computed over every code and config path of `inputs.toml`;
     - the provider's lock SHA-256;
     - the suite revision: the code digest of `tests/freecad_compat/`.
   - **Gate**: a final job in the same run needs every platform job. It computes the key for the head commit and fails unless each `supported` entry has a passing record with that key on each listed platform. So a pass from an earlier run for the same archive doesn't count.
   - **Required check**: the gate is a required status check. A path-filtered workflow leaves a required check pending on a pull request that changes none of its paths. So the workflow always starts, and a first job decides from the changed files whether to qualify or to report a skip as a pass.
   - **Cases**: a headless start, the version read, the imports Part, TechDraw and Assembly, the TechDraw templates, and the private user folder of R6. A hook spec adds its golden case under the same harness (FR-045).
-- **Rationale**: `docs/testing.md` keeps FreeCAD out of the PR job. Keying the evidence by every input means a host or lock change that breaks headless start fails the gate, even with the archive unchanged (review round 1, P1).
+- **Test**: `test_shared_host_change_requires_qualification` changes one file under `benchhand_core/providers/` only, and checks that the change detection asks for qualification and that the key differs.
+- **Rationale**: `docs/testing.md` keeps FreeCAD out of the PR job. Keying the evidence by every input means a host, shared-host or lock change that breaks headless start fails the gate, even with the archive unchanged (review rounds 1 and 2, P1).
 - **Alternatives**:
   - evidence keyed by the archive's SHA-256 alone, as the plan first had it. A host change could break FreeCAD while an old pass still satisfied the gate;
   - the suite in the end-to-end job. It couldn't gate a list change on its own.
@@ -155,10 +158,11 @@ Not ported:
 
 ## R13. The runtime report in the provenance stamp
 
-- **Decision**: the report travels in three steps, each owned by one spec:
-  1. the provider sends it in its `initialize` result (spec 010's protocol, minor; FR-033);
-  2. the host keeps it per process and puts it on `ProviderUse` (spec 010);
-  3. spec 011's provenance step copies it into the stamp's provider entry, with a new optional `runtime` object on `ProvenanceProvider`. It holds the runtime's name and version and each addon's url and commit (spec 011's `tool/provenance`, minor; FR-050).
-- **Test**: `test_runtime_report_reaches_the_stamp` (F5, API) starts the FreeCAD provider with a stand-in `freecadcmd` and two addons, calls a hook through spec 011's chain, and reads FreeCAD's version and both commits from the emitted stamp. Until both minors land, the test is marked with the stub's swap bead and is expected to fail.
+- **Decision**: the report has one shape and travels in three steps, each owned by one spec:
+  1. one shape, `Common.Runtime.RuntimeReport` in `contracts/common/runtime.tsp`, which both contracts below reference;
+  2. the provider sends it in its `initialize` result (spec 010's protocol, minor; FR-033);
+  3. the host keeps it per process and puts it on `ProviderUse` (spec 010);
+  4. spec 011's provenance step copies it into the stamp's provider entry, with a new optional `runtime` object on `ProvenanceProvider`. It is a `RuntimeReport` (spec 011's `tool/provenance`, minor; FR-050; bead `bhn-jo67`). The determinism rule covers it (FR-053).
+- **Test**: `test_runtime_report_reaches_the_stamp` (F5, API) starts the FreeCAD provider with a stand-in `freecadcmd` and two addons, calls a hook through spec 011's chain, and reads FreeCAD's version and both commits from the emitted stamp. `test_stamp_follows_the_runtime_report` makes two calls with the same arguments, input bytes and provider code: equal stamps under the same FreeCAD, different stamps after a switch to another FreeCAD version (FR-053). Until spec 010's protocol minor and `bhn-jo67` land, both tests are marked with the stub's swap bead and are expected to fail.
 - **Rationale**: `contracts/tool/provenance.tsp` has `name`, `version` and `code_sha256` on a provider, and no place for the FreeCAD version or the addon commits (review round 1, P1).
 - **Alternatives**: packing them into `version` as text. That loses the addon list's structure, and a reader would have to parse it.

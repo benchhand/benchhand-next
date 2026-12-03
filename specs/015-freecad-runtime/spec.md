@@ -294,6 +294,12 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **FR-049**: A qualification run MUST record its evidence per platform, keyed by the FreeCAD archive's SHA-256, the host runtime's code digest, the provider's lock SHA-256 and the suite revision. The CI check of FR-039 MUST require evidence for the candidate's key on every listed platform, so a pass for an older runtime, lock or suite doesn't count. A change to any of the four inputs MUST trigger qualification. (Source: review round 1, P1; ADR-0005.)
 - **FR-050**: Spec 011's provenance stamp MUST carry the runtime report of FR-033 for each provider that sent one: the runtime's name and version, and each addon's url and commit. This needs a minor change to spec 011's `tool/provenance` contract, and this spec depends on spec 011 for it (A-12). (Source: CAD-libraries D-20; lead ruling D2; review round 1, P1.)
 
+**Added at review round 2 (2026-12-03)**
+
+- **FR-051**: The runner MUST start each job through a watchdog outside FreeCAD: a small program in `providers/freecad` that imports nothing from FreeCAD. The watchdog leads the job's process group and session, holds the read end of the provider's pipe from before FreeCAD starts, and then starts `freecadcmd` in its own group. At the pipe's end-of-file it MUST end the whole group, whether FreeCAD has reached `job_main.py` or not. (Source: review round 2, P1; FR-047.)
+- **FR-052**: `FreeCADPython.find()` MUST return the selection's status with the executable: `supported`, `deprecated` or `unlisted`. The status MUST reach every public path of that FreeCAD, which are the hook results and the probe. Under `unlisted`, each hook result and probe verdict MUST be UNKNOWN, even when the job succeeds. Where the downgrade is applied is listed for the lead in the plan. (Source: FR-009; review round 2, P1.)
+- **FR-053**: The determinism rule of spec 011's stamps MUST cover the runtime report: two calls with the same arguments, input bytes and provider code, and the same runtime report, give equal stamps, and a different FreeCAD version or addon commit gives a different stamp. This is part of spec 011's request `bhn-jo67` (A-12). (Source: spec 011 FR-050; review round 2, P2.)
+
 ### Key Entities
 
 - **Supported-version list**: the shipped `freecad-versions.toml`; entries of version, status, release page and per-platform downloads.
@@ -332,9 +338,11 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **A-11**: The Q1 answer changes two neighbouring specs. The lead files those edits after sign-off, and this spec depends on them:
   - spec 009 (epic `bhn-3muc`) drops its `freecad.addons` setup step and the example step in the setup contract;
   - spec 010 (epic `bhn-cy83`) changes FR-032 and bead `bhn-5lyd`, so that this spec installs the addons and locked packages in the `freecad` environment build, through spec 010's builder policy.
-- **A-12**: The review round 1 fixes need two more changes in neighbouring specs, which the lead files:
-  - spec 010 (epic `bhn-cy83`): FR-024's reaping covers a provider's descendants in their own process groups, such as FreeCAD jobs (FR-047), and its protocol gains the runtime report (FR-033);
-  - spec 011 (epic `bhn-pbxi`): `tool/provenance` gains the runtime report on each provider, as a minor version (FR-050).
+- **A-12**: The review fixes need changes in neighbouring specs, which the lead filed:
+  - `bhn-arv0`, spec 010 (epic `bhn-cy83`): FR-024's reaping covers a provider's descendants in their own process group or session, such as FreeCAD jobs (FR-047, FR-051). It blocks F5. Spec 010's protocol also gains the runtime report (FR-033);
+  - `bhn-jo67`, spec 011 (epic `bhn-pbxi`): `ProvenanceProvider` gains an optional `runtime`, as a minor version (FR-050), and the determinism rule covers it (FR-053). It blocks F5, and F5 carries a stub until it lands.
+
+  The runtime report has one shape, in `contracts/common/`, which both contracts reference.
 
 ## Out of scope
 

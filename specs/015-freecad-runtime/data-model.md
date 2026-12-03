@@ -73,7 +73,7 @@ Order and selection (FR-005, FR-006, FR-042):
 2. Otherwise the places are tried in order: managed (newest version first), PATH (`freecadcmd`, then `FreeCADCmd`), the macOS bundle, the AppImage location. The first supported or deprecated candidate is `Selected`.
 3. With no such candidate, the first one found is `Refused`. With none, the result is `Absent`.
 
-With `--allow-unsupported`, an unlisted or unreadable candidate is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). A `removed` one stays `Refused`.
+With `--allow-unsupported`, an unlisted or unreadable candidate is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). `find()` hands the status on with the executable (FR-052). A `removed` one stays `Refused`.
 
 ## Download step (*in-process*)
 
@@ -109,9 +109,9 @@ A requirements file with a hash for every entry, referenced by the manifest's `l
 
 A wheel for another ABI fails the build with `freecad.lock_abi_mismatch` (FR-046).
 
-## Runtime report (`contracts/provider/protocol.tsp`, spec 010, minor; ruling D2)
+## Runtime report (`contracts/common/runtime.tsp`, new, 0.1.0; ruling D2)
 
-An optional object in the `initialize` result: the runtime's name (`freecad`) and version, and each addon's url and commit. The host keeps it per process, as it keeps `codeDigest`, and gives it to spec 011's stamp through `ProviderUse`. Until spec 010's minor lands, F5 carries it as a provider-side stub that the host ignores.
+`RuntimeReport`: the runtime's name (`freecad`) and version, and each addon's url and commit. It is the one shape: spec 010's `initialize` result and spec 011's `ProvenanceProvider` (bead `bhn-jo67`) both reference it. It is an optional object in the `initialize` result. The host keeps it per process, as it keeps `codeDigest`, and gives it to spec 011's stamp through `ProviderUse`. Until spec 010's minor lands, F5 carries it as a provider-side stub that the host ignores.
 
 ## FreeCAD job (`contracts/provider/freecad-job.tsp`, new, 0.1.0)
 
@@ -138,7 +138,7 @@ The runner writes the job spec to a file that a separate FreeCAD process reads, 
 
 A result that isn't complete JSON, or that fails the contract, is refused (FR-029).
 
-Each job leads its own process group and session. It holds the read end of a pipe from the provider, and ends its own group at that pipe's end-of-file (FR-047, research R8).
+Each job's watchdog leads its own process group and session. It holds the read end of a pipe from the provider from before FreeCAD starts, and ends the group at that pipe's end-of-file (FR-047, FR-051, research R8).
 
 ```text
 written → running → result seen → its own group reaped → provider answers
@@ -148,7 +148,7 @@ written → running → result seen → its own group reaped → provider answer
 
 ## Qualification evidence (CI record, research R10)
 
-One record per platform and run: the platform, the result, the run's URL and the key of FR-049. The key holds the FreeCAD archive's SHA-256, the host runtime's code digest, the lock's SHA-256 and the suite revision. The record is a CI artifact that only the gate job reads, so it stays outside `contracts/`.
+One record per platform and run: the platform, the result, the run's URL and the key of FR-049. The key holds the FreeCAD archive's SHA-256, the host runtime's code digest, the lock's SHA-256 and the suite revision. The record is a CI artifact that only the gate job reads, so it stays outside `contracts/`, as the plan's ADR-0017 exception records.
 
 ## Limits (`contracts/config/benchhand.tsp`, `freecad` table, minor)
 
