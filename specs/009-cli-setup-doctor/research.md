@@ -73,13 +73,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R4. Exit codes
 
 - **Decision**:
-  - One function in `cli/exit_codes.py` maps an envelope to its code, and `docs/cli.md` documents the table of
-    FR-006:
-    - `ok` with no verdict or verdict `pass`: 0;
-    - `pending`: 0;
-    - `ok` with verdict `fail` or `unknown`: 1;
-    - `refused`: 1;
-    - `error`: 1, unless its first finding has a code under `infra.`, which gives 2.
+  - One function in `cli/exit_codes.py` maps an envelope to its code. The table is spec FR-006, and
+    `docs/cli.md` documents it.
   - Click's usage errors exit 2 before any call. An edge failure outside the chain, such as an unreadable
     `registry.json`, prints one finding on stderr and exits 2.
   - The envelope gains no exit code field. The status and the verdict carry the code through the documented
