@@ -13,9 +13,10 @@ host; benchhand-core takes the values."""
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from importlib.resources.abc import Traversable
@@ -26,7 +27,9 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_core.config.load import ConfigPaths, LoadedConfig, load_config
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from benchhand_core.config.load import ConfigPaths, ConfigRead, LoadedConfig, load_config
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -39,14 +42,19 @@ from benchhand_core.middleware import (
     ToolBody,
     ToolRegistry,
 )
-from benchhand_core.middleware.registry import REGISTRY_FOLDER
+from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from platformdirs import user_config_path
+from typer.core import TyperGroup
 
 import benchhand
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 
 if TYPE_CHECKING:
     from openfeature.provider import FeatureProvider
+
+    # Typer bundles its own Click; ``typer.main.get_command`` gives its objects.
+    from typer._click.core import Command, Context
 
 APP_NAME = "benchhand"
 CONFIG_FILE = "benchhand.toml"
@@ -55,6 +63,11 @@ RECORD_FOLDER = "hw"
 PROJECT_OPTION = "--project"
 PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
+CONFIG_CHANGED = "cli.config_changed"
+"""The refusal of a call that read a configuration file whose bytes are no longer those the edge parsed, so its
+stamp would name bytes the run never used (FR-058)."""
+CONFIG_CHANGED_MESSAGE = "a configuration file changed while the command ran; run it again"
+"""Fixed text: it names no host path and quotes no file content (FR-065)."""
 CONFIG_REPORTERS = frozenset({"doctor"})
 """The commands that report a configuration finding themselves, as a failed check (FR-063); every other command
 prints it on stderr and goes on with the defaults of what was refused."""
@@ -107,10 +120,11 @@ class Host:
 @dataclass(frozen=True)
 class EdgeInputs:
     """What a body factory may bind into a tool body: the decisions and the configuration of this run, never
-    the host. The configuration files are those the loader actually read, user file first (critique C7)."""
+    the host. The configuration files are each file the loader read, user file first, with the digest of the
+    bytes it parsed, including a file it couldn't use (critique C7)."""
 
     flags: FlagDecisions
-    config_files: tuple[Path, ...]
+    config_files: tuple[ConfigRead, ...]
     project_root: Path | None
     _config: BenchhandConfig
 
@@ -118,18 +132,43 @@ class EdgeInputs:
         """A copy of the merged configuration."""
         return self._config.model_copy(deep=True)
 
-    def report_config(self, call: CallState) -> None:
+    def report_config(self, call: CallState) -> Envelope | None:
         """Report each configuration file read to the call's provenance, so its stamp names the file under the
-        project or the ``user-config`` root (FR-058). A body that uses the configuration calls this. The stamp's
-        digest is of the bytes read through the chain's handle, so each file is read whole. A file the
-        containment walk refuses stays in ``call.report.refusals`` as its finding, and the body goes on."""
-        for file in self.config_files:
+        project or the ``user-config`` root (FR-058). A body that uses the configuration calls this and returns
+        the refusal it gives, if any. The stamp's digest is of the bytes read through the chain's handle, so each
+        file is read whole. When those bytes aren't the ones the loader parsed, or the file is gone, the call is
+        refused with ``cli.config_changed``, since the configuration the run used is no longer what the stamp
+        would name. A file the containment walk refuses stays in ``call.report.refusals`` as its finding, and
+        the body goes on."""
+        for read in self.config_files:
             try:
-                handle = call.report.open_input(file)
+                handle = call.report.open_input(read.file)
             except InputOutsideRoots:
                 continue
+            except OSError:
+                return _config_changed(call)
             with handle:
                 handle.read()
+                if handle.hexdigest() != read.sha256:
+                    return _config_changed(call)
+        return None
+
+
+def _config_changed(call: CallState) -> Envelope:
+    """The ``cli.config_changed`` refusal of ``call``, whose next action is the same call again."""
+    tool = APP_NAME if call.descriptor is None else call.descriptor.name
+    finding = Finding.model_validate(
+        {"code": CONFIG_CHANGED, "severity": "error", "subject": tool, "message": CONFIG_CHANGED_MESSAGE}
+    )
+    again = EnvelopeNextAction(tool=tool, reason="run it again", needs_user=False)
+    return Envelope(
+        status=EnvelopeStatus.refused,
+        warm=True,
+        warm_reason=NO_PROVIDER_RAN,
+        reason=CONFIG_CHANGED_MESSAGE,
+        findings=[finding],
+        next_actions=[again],
+    )
 
 
 BodyFactory = Callable[[EdgeInputs], ToolBody]
@@ -193,19 +232,62 @@ class Edge:
         return self.project_root
 
 
-def project_argument(argv: Sequence[str]) -> Path | None:
-    """The value of the last ``--project DIR`` or ``--project=DIR`` before any ``--``, as the command's parser
-    takes it; None when there is none."""
-    given: str | None = None
-    words = iter(argv)
-    for word in words:
-        if word == "--":
+@dataclass(frozen=True)
+class Invocation:
+    """What the command line asks for, as the edge reads it before the command runs."""
+
+    project: Path | None
+    """The ``--project`` value of the command that runs, or None."""
+    help: bool
+    """Whether a command's ``--help`` was given, or a group that shows its help when given nothing was given
+    nothing: no command runs, so the edge isn't built."""
+
+
+def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
+    """What ``argv`` asks of ``app``, read by Typer's own parser before any command runs: the command each word
+    names, and each option with the arity it declares. It parses with ``resilient_parsing``, so no callback runs
+    and nothing is printed. A command line the parser refuses asks for neither a project nor help; Typer then
+    refuses it as a usage error, exit 2."""
+    try:
+        parsed = _parse(typer.main.get_command(app), list(argv))
+    except typer.TyperException:
+        return Invocation(project=None, help=False)
+    project = _project_of(ctx for ctx, _ in reversed(parsed))
+    last, words = parsed[-1]
+    asks_help = any(_help_given(ctx) for ctx, _ in parsed) or (last.command.no_args_is_help and not words)
+    return Invocation(project=project, help=asks_help)
+
+
+def _project_of(contexts: Iterable[Context]) -> Path | None:
+    """The ``--project`` value parsed by the first of ``contexts`` whose command has that option, or None."""
+    for ctx in contexts:
+        option = next((param for param in ctx.command.params if PROJECT_OPTION in param.opts), None)
+        if option is not None and option.name is not None:
+            value = ctx.params.get(option.name)
+            return None if value is None else Path(value)
+    return None
+
+
+def _parse(command: Command, args: list[str]) -> list[tuple[Context, list[str]]]:
+    """The context of each command ``args`` names, root first, each with the words it was given."""
+    ctx = command.make_context(APP_NAME, list(args), resilient_parsing=True)
+    parsed = [(ctx, args)]
+    # The words left after a group's options are its command's name and words, as Typer's own invoke reads them.
+    while isinstance(ctx.command, TyperGroup) and (rest := [*ctx._protected_args, *ctx.args]):
+        name, sub, rest = ctx.command.resolve_command(ctx, rest)
+        if sub is None:
             break
-        if word == PROJECT_OPTION:
-            given = next(words, None)
-        elif word.startswith(PROJECT_OPTION + "="):
-            given = word.removeprefix(PROJECT_OPTION + "=")
-    return None if given is None else Path(given)
+        ctx = sub.make_context(name, list(rest), parent=ctx, resilient_parsing=True)
+        parsed.append((ctx, rest))
+    return parsed
+
+
+def _help_given(ctx: Context) -> bool:
+    """Whether the command line gave the help option of the command of ``ctx``. The help option exposes no
+    value, so its parameter source says it; Typer doesn't export the source enum, so its member is named."""
+    option = ctx.command.get_help_option(ctx)
+    source = None if option is None or option.name is None else ctx.get_parameter_source(option.name)
+    return source is not None and source.name == "COMMANDLINE"
 
 
 def resolve_project(given: Path | None, cwd: Path) -> Path | None:
@@ -218,12 +300,11 @@ def resolve_project(given: Path | None, cwd: Path) -> Path | None:
         return None
 
 
-def build_edge(argv: Sequence[str], host: Host, bodies: Mapping[str, BodyFactory] = BODIES) -> Edge:
-    """Build the run's edge from the command line ``argv`` and ``host``: decide every flag once, resolve the
-    project, load the configuration, bind ``bodies`` and build the chain. Raises ``EdgeFailed`` when the tool
-    registry or the chain can't be built."""
+def build_edge(given: Path | None, host: Host, bodies: Mapping[str, BodyFactory] = BODIES) -> Edge:
+    """Build the run's edge from the command line's ``--project`` value ``given`` and ``host``: decide every
+    flag once, resolve the project, load the configuration, bind ``bodies`` and build the chain. Raises
+    ``EdgeFailed`` when the tool registry or the chain can't be built."""
     decisions = decide(host.flag_provider())
-    given = project_argument(argv)
     project = resolve_project(given, host.cwd)
     user_config_root = _resolved(host.user_config_dir)
     paths = ConfigPaths(
@@ -234,7 +315,7 @@ def build_edge(argv: Sequence[str], host: Host, bodies: Mapping[str, BodyFactory
     loaded = load_config(paths)
     inputs = EdgeInputs(
         flags=decisions,
-        config_files=tuple(layer.file for layer in loaded.layers),
+        config_files=loaded.reads,
         project_root=project,
         _config=loaded.config,
     )
@@ -259,6 +340,7 @@ def _chain(
 ) -> tuple[ToolRegistry, Chain]:
     bound = {name: factory(inputs) for name, factory in bodies.items()}
     try:
+        _require_object_schemas(folder)
         registry = ToolRegistry.load(
             bound,
             defined_flags={flag.key for flag in FLAGS},
@@ -273,6 +355,16 @@ def _chain(
     except (OSError, ValueError):
         # A missing or malformed registry.json or bundled schema; the error's text can name a host path.
         raise EdgeFailed([], "the tool registry can't be read") from None
+
+
+def _require_object_schemas(folder: Traversable) -> None:
+    """Raise ``ValueError`` when a bundled schema the registry in ``folder`` names isn't a JSON object, before
+    the registry reads a field of it."""
+    registry = BenchhandToolRegistryProvisional.model_validate_json((folder / REGISTRY_FILE).read_bytes())
+    for entry in registry.tools:
+        for name in (entry.input_schema, entry.output_schema):
+            if not isinstance(json.loads((folder / name).read_bytes()), dict):
+                raise ValueError("a bundled schema is not a JSON object")
 
 
 def _resolved(folder: Path) -> Path:

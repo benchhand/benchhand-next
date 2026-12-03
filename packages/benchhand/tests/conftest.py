@@ -11,8 +11,10 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
+import typer
 from benchhand.cli import edge as edge_module
-from benchhand.cli.edge import BODIES, BodyFactory, Edge, Host, build_edge
+from benchhand.cli.app import app as cli_app
+from benchhand.cli.edge import BODIES, BodyFactory, Edge, Host, build_edge, read_invocation
 from benchhand.flags import file_provider
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from openfeature.provider import FeatureProvider
@@ -31,11 +33,12 @@ def user_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def make_edge(tmp_path: Path, user_config_dir: Path) -> MakeEdge:
-    """Build an edge as ``main()`` does, from ``argv`` in the current working directory."""
+    """Build an edge as ``main()`` does, from ``argv`` of ``app`` in the current working directory."""
 
     def make(
         argv: Sequence[str] = (),
         *,
+        app: typer.Typer = cli_app,
         provider: Callable[[], FeatureProvider] = file_provider,
         bodies: Mapping[str, BodyFactory] = BODIES,
         registry_folder: Path | None = None,
@@ -48,6 +51,6 @@ def make_edge(tmp_path: Path, user_config_dir: Path) -> MakeEdge:
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
         )
-        return build_edge(argv, host, bodies)
+        return build_edge(read_invocation(app, argv).project, host, bodies)
 
     return make

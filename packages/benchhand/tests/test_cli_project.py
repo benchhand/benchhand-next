@@ -15,7 +15,7 @@ import json
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import benchhand_core
 import pytest
@@ -23,7 +23,7 @@ import typer
 from benchhand import flags
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
-from benchhand.cli.edge import BodyFactory, Edge, EdgeFailed, EdgeInputs, ProjectOption, project_argument
+from benchhand.cli.edge import BodyFactory, Edge, EdgeFailed, EdgeInputs, ProjectOption, read_invocation
 from benchhand.flags import FLAGS
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
@@ -63,8 +63,13 @@ project_app = typer.Typer()
 
 
 @project_app.command()
-def where(ctx: typer.Context, project: ProjectOption = None) -> None:
-    """A synthetic command that works on a project: it prints the project root the edge resolved."""
+def where(
+    ctx: typer.Context,
+    project: ProjectOption = None,
+    label: Annotated[str | None, typer.Option("--label")] = None,
+) -> None:
+    """A synthetic command that works on a project: it prints the project root the edge resolved. ``--label``
+    takes a value, so a word after it is never read as ``--project``."""
     edge = ctx.find_object(Edge)
     assert edge is not None
     typer.echo(edge.require_project(project))
@@ -81,7 +86,7 @@ def test_a_project_command_outside_a_project_exits_1_with_a_fix_naming_project(
 ) -> None:
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path)
-    result = CliRunner().invoke(project_app, argv, obj=make_edge(argv))
+    result = CliRunner().invoke(project_app, argv, obj=make_edge(argv, app=project_app))
     assert result.exit_code == 1
     assert result.output.startswith("error cli.project_required: ")
     assert "fix: run this in a project folder, or name one with --project DIR" in result.output
@@ -93,7 +98,7 @@ def test_a_project_command_runs_on_the_project_given_else_the_working_directory(
 ) -> None:
     project = _project(tmp_path / "project")
     monkeypatch.chdir(tmp_path if argv else project)
-    result = CliRunner().invoke(project_app, argv, obj=make_edge(argv))
+    result = CliRunner().invoke(project_app, argv, obj=make_edge(argv, app=project_app))
     assert result.exit_code == 0, result.output
     assert result.output == f"{project.resolve()}\n"
 
@@ -103,7 +108,7 @@ def test_a_project_value_the_edge_did_not_read_is_a_usage_error(
 ) -> None:
     _project(tmp_path / "project")
     monkeypatch.chdir(tmp_path)
-    result = CliRunner().invoke(project_app, ["--project", "project"], obj=make_edge([]))
+    result = CliRunner().invoke(project_app, ["--project", "project"], obj=make_edge([], app=project_app))
     assert result.exit_code == 2
     assert "--project: give it once" in result.stderr
     assert result.stdout == ""
@@ -113,9 +118,28 @@ probe_app = typer.Typer()
 
 
 @probe_app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
-def probe(ctx: typer.Context, project: ProjectOption = None) -> None:
+def probe(
+    ctx: typer.Context,
+    project: ProjectOption = None,
+    label: Annotated[str | None, typer.Option("--label")] = None,
+) -> None:
     """Print what Typer parsed for ``--project`` and for the words it left over."""
     typer.echo(json.dumps({"project": None if project is None else str(project), "rest": ctx.args}))
+
+
+probe_group = typer.Typer()
+"""The probe as a subcommand, so the early read walks a group to the command that runs."""
+probe_group.command("probe", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(
+    probe
+)
+
+
+@probe_group.callback()
+def probe_root(label: Annotated[str | None, typer.Option("--label")] = None) -> None:
+    """A root with its own option that takes a value."""
+
+
+PROBES = {"command": (probe_app, []), "subcommand": (probe_group, ["--label", "x", "probe"])}
 
 
 FORMS = {
@@ -126,15 +150,20 @@ FORMS = {
     "after the options end": ["--", "--project", "a"],
     "value that looks like an option": ["--project", "--x"],
     "empty equals": ["--project="],
+    "the value of an option that takes one": ["--project", "real", "--label", "--project=label"],
 }
 
 
+@pytest.mark.parametrize("probe_at", PROBES.values(), ids=PROBES.keys())
 @pytest.mark.parametrize("argv", FORMS.values(), ids=FORMS.keys())
-def test_project_argument_reads_the_value_typer_parses(argv: list[str]) -> None:
-    result = CliRunner().invoke(probe_app, argv)
+def test_the_early_read_of_project_is_the_value_typer_parses(
+    argv: list[str], probe_at: tuple[typer.Typer, list[str]]
+) -> None:
+    app, before = probe_at
+    result = CliRunner().invoke(app, [*before, *argv])
     assert result.exit_code == 0, result.output
     parsed = json.loads(result.stdout)["project"]
-    read = project_argument(argv)
+    read = read_invocation(app, [*before, *argv]).project
     assert (None if read is None else str(read)) == parsed
 
 
@@ -144,7 +173,21 @@ def test_both_forms_of_project_give_the_same_result(
 ) -> None:
     project = _project(tmp_path / "project")
     monkeypatch.chdir(tmp_path)
-    edge = make_edge(argv)
+    edge = make_edge(argv, app=project_app)
+    assert edge.project_root == project.resolve()
+    result = CliRunner().invoke(project_app, argv, obj=edge)
+    assert (result.exit_code, result.output) == (0, f"{project.resolve()}\n")
+
+
+def test_a_project_option_given_as_another_option_s_value_is_not_read_as_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    """Review round 1: ``--label`` takes ``--project=label`` as its value, so the project is ``real``, and the
+    early read agrees with Typer instead of exiting 2 on valid input."""
+    project = _project(tmp_path / "real")
+    monkeypatch.chdir(tmp_path)
+    argv = ["--project", "real", "--label", "--project=label"]
+    edge = make_edge(argv, app=project_app)
     assert edge.project_root == project.resolve()
     result = CliRunner().invoke(project_app, argv, obj=edge)
     assert (result.exit_code, result.output) == (0, f"{project.resolve()}\n")
@@ -177,7 +220,24 @@ def test_help_is_what_main_printed_before_the_edge(
         main(MAIN_HELP[name])
     assert exited.value.code == 0
     expected = (Path(__file__).parent / "data" / f"main-help-{name}.txt").read_text(encoding="utf-8")
-    assert _lines(capsys.readouterr().out) == _lines(expected)
+    printed = capsys.readouterr()
+    assert _lines(printed.out) == _lines(expected)
+    # origin/main's main() was the bare Typer app, which prints help on stdout only.
+    assert printed.err == ""
+
+
+@pytest.mark.parametrize("argv", [[], ["record"]], ids=["root", "record"])
+def test_a_group_given_nothing_shows_its_help_without_edge_diagnostics(
+    tmp_path: Path, user_config_dir: Path, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    """A group given nothing prints its help and runs no command, as ``--help`` does, so no configuration
+    finding is printed."""
+    (user_config_dir / "benchhand.toml").write_text("[nope\n")
+    with pytest.raises(SystemExit):
+        main(argv)
+    printed = capsys.readouterr()
+    assert "Usage:" in printed.out
+    assert printed.err == ""
 
 
 def test_a_project_command_help_shows_project_as_its_option_defines_it() -> None:
@@ -248,11 +308,14 @@ Seen = list[CallContext]
 
 
 def _config_body(seen: Seen) -> BodyFactory:
-    """A body that uses the configuration, so it reports the files the edge read; it keeps its call's context."""
+    """A body that uses the configuration, so it reports the files the edge read, and returns the refusal when
+    one changed; it keeps its call's context when it goes on."""
 
     def factory(inputs: EdgeInputs) -> ToolBody:
         def body(call: CallState) -> Envelope:
-            inputs.report_config(call)
+            refused = inputs.report_config(call)
+            if refused is not None:
+                return refused
             seen.append(call.context)
             return Envelope(
                 status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
@@ -268,24 +331,32 @@ def _stamped(root: str | None, data: bytes) -> dict[str, str]:
     return stamped if root is None else {"root": root, **stamped}
 
 
+def _config_edge(make_edge: MakeEdge, tmp_path: Path, argv: list[str], seen: Seen) -> Edge:
+    return make_edge(
+        argv,
+        app=project_app,
+        bodies={CONFIG_TOOL: _config_body(seen)},
+        registry_folder=_write_registry(tmp_path / "tools", CONFIG_TOOL),
+    )
+
+
+def _inputs(envelope: Envelope) -> list[dict[str, Any]]:
+    assert envelope.provenance is not None
+    return [item.model_dump(mode="json", exclude_none=True) for item in envelope.provenance.inputs]
+
+
 def _call_config_tool(
     make_edge: MakeEdge, tmp_path: Path, argv: list[str]
 ) -> tuple[CallContext, list[dict[str, Any]]]:
     """Call the synthetic tool through the edge's chain; its context and the inputs of the result's stamp."""
     seen: Seen = []
-    edge = make_edge(
-        argv,
-        bodies={CONFIG_TOOL: _config_body(seen)},
-        registry_folder=_write_registry(tmp_path / "tools", CONFIG_TOOL),
-    )
-    envelope = edge.call(CONFIG_TOOL, b"{}")
+    envelope = _config_edge(make_edge, tmp_path, argv, seen).call(CONFIG_TOOL, b"{}")
     assert envelope.status is EnvelopeStatus.ok, envelope.findings
-    assert envelope.provenance is not None
     [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
     assert context.package_root is not None and (context.package_root / "flags.yaml").is_file()
-    return context, [item.model_dump(mode="json", exclude_none=True) for item in envelope.provenance.inputs]
+    return context, _inputs(envelope)
 
 
 def test_a_no_project_call_stamps_the_user_config_file_under_the_user_config_root(
@@ -310,11 +381,96 @@ def test_a_project_call_stamps_each_config_file_under_its_root(
     assert inputs == [_stamped(None, PROJECT_SETTINGS), _stamped("user-config", USER_SETTINGS)]
 
 
+def test_an_unchanged_config_file_is_stamped_with_the_digest_of_the_bytes_the_loader_parsed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    seen: Seen = []
+    edge = _config_edge(make_edge, tmp_path, [], seen)
+    envelope = edge.call(CONFIG_TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.ok, envelope.findings
+    [read] = edge.loaded.reads
+    assert [item["sha256"] for item in _inputs(envelope)] == [read.sha256]
+
+
+REPLACED = b"# replaced-while-running\n"
+
+
+def _replace(file: Path) -> None:
+    """Put new bytes at ``file`` the way an editor saves: a new file renamed over the old one."""
+    staged = file.with_name("staged.toml")
+    staged.write_bytes(REPLACED)
+    staged.replace(file)
+
+
+CHANGES: dict[str, tuple[str, Callable[[Path], None]]] = {
+    "user file replaced": ("user", _replace),
+    "project file replaced": ("project", _replace),
+    "project file removed": ("project", Path.unlink),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES.keys())
+def test_a_config_file_that_changes_after_the_edge_parsed_it_refuses_the_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_edge: MakeEdge,
+    user_config_dir: Path,
+    change: tuple[str, Callable[[Path], None]],
+) -> None:
+    """The stamp must name the bytes the run used; a file replaced between the parse and the report would be
+    stamped with bytes the run never used, so the call is refused (FR-058; review round 1)."""
+    which, alter = change
+    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
+    project = _project(tmp_path / "project")
+    (project / "benchhand.toml").write_bytes(PROJECT_SETTINGS)
+    monkeypatch.chdir(tmp_path)
+    seen: Seen = []
+    edge = _config_edge(make_edge, tmp_path, ["--project", "project"], seen)
+    alter((user_config_dir if which == "user" else project) / "benchhand.toml")
+    envelope = edge.call(CONFIG_TOOL, b"{}")
+    assert envelope.status is EnvelopeStatus.refused
+    assert seen == [], "the body did not go on"
+    [finding] = envelope.findings
+    assert (finding.code, finding.message) == (
+        "cli.config_changed",
+        "a configuration file changed while the command ran; run it again",
+    )
+    assert finding.path is None and finding.host_path is None
+    shown = envelope.model_dump_json(exclude={"provenance"})
+    assert str(tmp_path) not in shown and "replaced-while-running" not in shown
+
+
+def test_a_config_file_that_could_not_be_parsed_is_stamped_as_read_under_its_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    """The run fell back to defaults because of the file, so provenance names it (FR-058; review round 1)."""
+    user, project_bytes = b"[nope\n", b"hook = 1\n\xff\n"
+    (user_config_dir / "benchhand.toml").write_bytes(user)
+    project = _project(tmp_path / "project")
+    (project / "benchhand.toml").write_bytes(project_bytes)
+    monkeypatch.chdir(tmp_path)
+    context, inputs = _call_config_tool(make_edge, tmp_path, ["--project", "project"])
+    assert context.project_root == project.resolve()
+    assert inputs == [_stamped(None, project_bytes), _stamped("user-config", user)]
+
+
 def test_an_unreadable_registry_fails_the_edge_before_any_command(
     tmp_path: Path, make_edge: MakeEdge
 ) -> None:
     with pytest.raises(EdgeFailed, match="the tool registry can't be read"):
         make_edge([], registry_folder=tmp_path / "no-registry")
+
+
+@pytest.mark.parametrize("schema", ["input", "output"])
+def test_a_bundled_schema_that_is_not_a_json_object_fails_the_edge(
+    tmp_path: Path, make_edge: MakeEdge, schema: str
+) -> None:
+    folder = _write_registry(tmp_path / "tools", CONFIG_TOOL)
+    (folder / f"{CONFIG_TOOL}.{schema}.schema.json").write_text("[]")
+    with pytest.raises(EdgeFailed, match="the tool registry can't be read"):
+        make_edge([], bodies={CONFIG_TOOL: _config_body([])}, registry_folder=folder)
 
 
 def test_a_config_finding_is_printed_on_stderr_without_a_host_path_and_the_command_runs(

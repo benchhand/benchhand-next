@@ -10,15 +10,20 @@ from collections.abc import Sequence
 import typer
 
 from benchhand.cli.app import app as cli_app
-from benchhand.cli.edge import EdgeFailed, Host, build_edge, print_config_findings
+from benchhand.cli.edge import EdgeFailed, Host, build_edge, print_config_findings, read_invocation
 
 
 def main(args: Sequence[str] | None = None) -> None:
     """Run the CLI on ``args``, the command line without the program name (default: ``sys.argv``). The edge is
-    built once here, before any command runs, and every command gets it as the context object (FR-013)."""
+    built once here, before any command runs, and every command gets it as the context object (FR-013). Help
+    runs no command, so it builds no edge and prints what Typer prints, with no edge diagnostics."""
     argv = list(sys.argv[1:] if args is None else args)
+    invocation = read_invocation(cli_app, argv)
+    if invocation.help:
+        cli_app(args=argv, prog_name="benchhand")
+        return
     try:
-        edge = build_edge(argv, Host.current())
+        edge = build_edge(invocation.project, Host.current())
     except EdgeFailed as failed:
         # An edge failure before dispatch: the finding on stderr and exit 2 (FR-064).
         typer.echo(f"error {failed}", err=True)
