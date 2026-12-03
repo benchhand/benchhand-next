@@ -22,6 +22,7 @@ from benchhand_core.middleware.descriptors import (
     check_descriptors,
     defined_flags,
 )
+from benchhand_core.middleware.registry import REGISTRY_FOLDER
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 DOCTOR_ID = f"{BASE}/env/doctor.schema.json"
@@ -46,6 +47,7 @@ CONFORMANCE = {
         "access": "read",
         "input": DOCTOR_ID,
         "payload": REPORT_ID,
+        "version": "0.1.0",
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     },
     "env.setup": {
@@ -53,6 +55,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": SETUP_ID,
         "payload": RESULT_ID,
+        "version": "0.1.1",
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": True},
     },
     "rules.compile": {
@@ -60,6 +63,7 @@ CONFORMANCE = {
         "access": "admin",
         "input": COMPILE_ID,
         "payload": PAYLOAD_ID,
+        "version": "0.1.0",
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": False},
     },
 }
@@ -122,9 +126,9 @@ def _check(status: str, **fields: Any) -> dict[str, Any]:
 
 def _step(state: str, **fields: Any) -> dict[str, Any]:
     step = {
-        "id": "freecad.addons",
-        "title": "Install the FreeCAD addons",
-        "reason": "The drawing provider pins two addons.",
+        "id": "provider.environment.kernel_cadquery",
+        "title": "Build the CadQuery kernel's environment",
+        "reason": "The CadQuery kernel's environment is missing.",
         "kind": "automatic",
         "needs_freecad": False,
         "state": state,
@@ -365,8 +369,8 @@ def test_each_descriptor_has_its_conformance_values_in_the_registry(name: str) -
     assert descriptor["execution_mode"] == "sync"
     assert descriptor["phase"] == 3
     assert {"idempotency_key", "flag"}.isdisjoint(descriptor)
-    assert entry["input"] == {"id": expected["input"], "version": "0.1.0"}
-    assert entry["payload"] == {"id": expected["payload"], "version": "0.1.0"}
+    assert entry["input"] == {"id": expected["input"], "version": expected["version"]}
+    assert entry["payload"] == {"id": expected["payload"], "version": expected["version"]}
 
 
 @pytest.mark.parametrize("name", list(CONFORMANCE))
@@ -390,7 +394,9 @@ def test_each_description_is_the_plans_verbatim(name: str) -> None:
 
 def test_the_admin_tools_are_offered_on_the_cli_only_and_doctor_everywhere() -> None:
     flags = defined_flags(FLAGS_FILE)
-    registry = ToolRegistry.load(dict.fromkeys(CONFORMANCE, _body), defined_flags=flags, enabled_flags=flags)
+    shipped = json.loads((REGISTRY_FOLDER / "registry.json").read_text())["tools"]
+    bodies = dict.fromkeys((entry["descriptor"]["name"] for entry in shipped), _body)
+    registry = ToolRegistry.load(bodies, defined_flags=flags, enabled_flags=flags)
 
     assert set(registry.view(Surface.cli)) >= set(CONFORMANCE)
     for surface in (Surface.mcp, Surface.debug):

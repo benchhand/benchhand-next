@@ -38,12 +38,12 @@ from benchhand_contracts.models.common.finding_schema import BenchhandFinding, F
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.validation import I_JSON_RULE, SCHEMA_SUFFIX, redacted_pointer
 from pydantic import BaseModel
-from referencing import Registry, Resource
-from referencing.jsonschema import DRAFT202012
+from referencing import Registry
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.middleware.findings import Placement, place_owned
+from benchhand_core.middleware.self_contained import bundle_resource
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, JsonObject, RefusedArgument
 from benchhand_core.record.contracts import CONTRACTS_URI
 from benchhand_core.record.finding import Finding, Severity
@@ -158,7 +158,7 @@ class _ToolContract:
     @classmethod
     def of(cls, schemas: ToolSchemas) -> _ToolContract:
         output = copy.deepcopy(schemas.output_schema)
-        resource = Resource.from_contents(output, default_specification=DRAFT202012)
+        resource = bundle_resource(output)
         output_id = output["$id"]
         registry = Registry().with_resource(output_id, resource)
         return cls(schemas.input.id, input_model(schemas.input.id), output_id, registry)

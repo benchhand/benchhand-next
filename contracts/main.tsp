@@ -50,6 +50,7 @@ import "./env/setup.tsp";
 import "./envelope/envelope.tsp";
 import "./flow/activation.tsp";
 import "./flow/flow.tsp";
+import "./flow/migration.tsp";
 import "./flow/rules.tsp";
 import "./flow/view.tsp";
 import "./jobs/job.tsp";
