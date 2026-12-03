@@ -256,6 +256,14 @@ Each input model carries its descriptor as a `const` typed by `Tool.Descriptor.T
 `@extension("x-tool", …)` and `@extension("x-tool-payload", …)` (spec 011, R2). The values are in
 [plan.md, Spec 011 conformance](plan.md#spec-011-conformance).
 
+### Stub bodies (provisional)
+
+Until each tool's bead builds its body, `benchhand_core/tools/wiring.py` binds a stub, so the registry loads
+(011 FR-070). The stub ends the call in status `error` with one `tool.not_built` finding, "<tool> isn't built
+yet", provisional wording. A refusal can't carry it: the envelope requires a next action on `refused`, and no
+tool call fits. The stub reads and writes nothing. Each owner replaces its stub: `env.doctor` (bhn-95yf),
+`env.setup` (bhn-wqqi), `rules.compile` (bhn-iby0).
+
 ## Runtime entities, which have no contract
 
 | Entity | What it holds | Rule |
