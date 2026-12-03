@@ -9,7 +9,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **Created**: 2026-12-02
 
-**Status**: Draft (specified; clarify questions pending)
+**Status**: Clarified 2026-12-03 (Q1 to Q5); awaiting owner sign-off
 
 **Input**: The owner's spec list, item 16, "Decisions and approvals" (phase-2). It takes up `docs/specs/approvals.md`
 (blocks AP-1 to AP-9, requirements REQ-1 to REQ-22) for the capabilities `decision-records` and `scoped-reapproval`,
@@ -72,8 +72,28 @@ approvals. The flow engine (spec 001) runs on a stub decision writer until this 
 
 ## Clarifications
 
-Pending. The clarify step asks the owner five questions, Q1 to Q5, which FR-010, FR-024, FR-041 and FR-043 and the
-spec 001 boundary name. This spec records no answer until the owner gives one.
+### Session 2026-12-03
+
+The owner answered the five clarify questions, each with the recommended option A.
+
+- Q: Which field records the migrated decisions a gate approval confirms? → A: `gate_decision` gains `confirms` with
+  the name, shape and meaning of `design_decision.confirms`, so one field name covers both kinds and the freeze reads
+  `confirms` on any decision (FR-041, FR-046).
+- Q: Does a user-named VOID record carry the user's approval? → A: Yes. The record contract allows an approval on a
+  `void` gate decision, required when the user named the VOID and absent on the engine's own VOIDs: a minor bump
+  (FR-010, FR-047).
+- Q: Which items does a human-gate approval cover? → A: Every item of the five `ApprovedItemKind` kinds that exists
+  in the record at the approved version; the user approves the gate as a whole. Each item gets one sha256 over its
+  per-domain fingerprints. Concept, envelope and joint become new subjects of the evidence service in spec 007, and
+  every existing fingerprint stays as it is (FR-024, FR-025, FR-048).
+- Q: How do approval scopes relate to spec 001's hybrid-profile commitments? → A: One mechanism. This spec owns the
+  item fingerprint, the item states and the unconfirmed-items service. Spec 001's commitment staleness reads them, and
+  under the hybrid profile a commitment's basis is its gate decision's approval scope. Spec 001's re-confirmation act
+  stays spec 001's (FR-049).
+- Q: Is the decision writer's update exposed as a tool? → A: Not by this spec. A design-decision tool (write and
+  update design decisions) is deferred to a Phase 3 typed-record-operations spec (owner: TBD, pending owner
+  decision). The catalogue lists it as `record.write_decision` under `record-ops`, planned for Phase 3 (FR-043,
+  FR-050).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -99,6 +119,9 @@ refused request leaves the directory byte-identical.
    **Then** the decision records that channel, who and the quoted words, and the transition `from` and `to`.
 4. **Given** a human gate, **When** the request carries channel `form`, or a quote that is only whitespace, **Then**
    it is refused, the refusal names the field, and no file changes.
+5. **Given** a provisional decision, **When** the user names a VOID with `approval {channel: chat, by, quote}`,
+   **Then** the `void` decision keeps that approval and cites the provisional; an engine VOID after a failing full
+   check carries no approval.
 5. **Given** a flow with two edges through one gate, **When** a decision approves one edge, **Then** it doesn't
    authorise the other.
 6. **Given** a decision in the record for a backward gate the flow doesn't declare, **When** validate runs, **Then**
@@ -146,8 +169,9 @@ unchanged.
 
 **Acceptance Scenarios**:
 
-1. **Given** a human-gate approval of two interfaces and a part, **When** the decision is written, **Then** it lists
-   three items with their kinds, ids and fingerprints.
+1. **Given** a record whose approved version holds two interfaces and one part, and no concept, envelope or joint,
+   **When** the gate is approved, **Then** the decision lists exactly those three items with their kinds, ids and
+   fingerprints; the request names no items.
 2. **Given** an approved item, **When** one byte of a file it relies on changes, **Then** its fingerprint changes; a
    touched modification time with the same bytes keeps it.
 3. **Given** an approval, **When** an evidence file it relied on changes and the record is reloaded, **Then** the
@@ -203,7 +227,7 @@ freeze goes through.
 2. **Given** the next human gate, **When** its gate card is built, **Then** it lists the former gate approvals and
    not the ordinary design decision.
 3. **Given** that gate, **When** the user approves it through `flow.transition`, **Then** the decision written
-   records which migrated decisions it confirmed.
+   lists the migrated decisions it confirmed in its `confirms` field.
 4. **Given** an unconfirmed migrated decision, **When** a freeze is asked for, **Then** it is refused and the refusal
    names the decision.
 
@@ -296,9 +320,9 @@ equal, and run the migrate reference test.
 
 - **FR-005**: One decision writer MUST write every decision as `hw/decisions/DR-###-<slug>.md` in the record version
   3 shape, with front matter `id` matching the file name, `title`, `date` and `kind`, through the record store's
-  `save_decision` and its flow lock, inside spec 001's write boundary. The flow engine's gate decisions, its own VOIDs and provisional decisions, spec
-  001's policy service and spec 005's profile recorder MUST all write through it. Source: REQ-1, `docs/design-plan.md`
-  D3 and line 38, spec 001 FR-018 and FR-030, spec 005.
+  `save_decision` and its flow lock, inside spec 001's write boundary. The flow engine's gate decisions, its own
+  VOIDs and provisional decisions, spec 001's policy service and spec 005's profile recorder MUST all write through
+  it. Source: REQ-1, `docs/design-plan.md` D3 and line 38, spec 001 FR-018 and FR-030, spec 005.
 - **FR-006**: A new decision MUST take the number after the highest number of any decision file name, starting at
   DR-001, and the writer's documentation and result MUST state that rule. An explicit number that is taken MUST be
   refused, and a number above 999 MUST be refused. Source: REQ-1, REQ-22, IR-240,
@@ -312,9 +336,9 @@ equal, and run the migrate reference test.
   without an approval MUST be refused, and the refusal MUST name the missing approval in `next_actions`. Source:
   REQ-2, REQ-3, `docs/contract/flow.md:66`, spec 001 FR-011.
 - **FR-010**: A `void` the user names MUST carry an approval and MUST cite the provisional decision it withdraws, which
-  the engine finds by gate and version. A `void` with no such provisional MUST be refused. The engine's own VOIDs,
-  after a failing full check or a MAJOR light-review finding, carry no approval. Source: REQ-2,
-  `docs/contract/flow.md:56`, `:67`. See Clarifications, open question Q2, on how the record holds the approval.
+  the engine finds by gate and version. The written `void` decision MUST keep that approval (FR-047). A `void` with no
+  such provisional MUST be refused. The engine's own VOIDs, after a failing full check or a MAJOR light-review
+  finding, carry no approval. Source: REQ-2, REQ-3, `docs/contract/flow.md:56`, `:67`, owner 2026-12-03 (Q2).
 - **FR-011**: When a gate decision needs the citation of the decision that accepts unproved between-sample
   intervals, the engine MUST supply the accepting decision on the same version from the record, and MUST NOT cite
   one on an earlier version. Source: REQ-4, `docs/phases/phase-0-1.md:132`.
@@ -361,11 +385,14 @@ equal, and run the migrate reference test.
 **The approval scope (AP-5)**
 
 - **FR-024**: Each human-gate approval MUST record the items it approved, each with its kind, id and fingerprint at
-  approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. Which items an approval
-  covers is open question Q3. Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md:66`, `:70`.
-- **FR-025**: An item's fingerprint MUST be computed from the evidence service's fingerprints unchanged: the record's
-  values per domain, with each relied-on file's SHA-256 under its path, and no modification time. Changed bytes and a
-  moved file each change it. Source: REQ-9, `record/evidence/fingerprints.py:223-228`, `:513`.
+  approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. The approval MUST cover every
+  item of the kinds `concept`, `envelope`, `interface`, `joint` and `part` that exists in the record at the approved
+  version; the request names no items, and the user approves the gate as a whole. Source: REQ-8, ADR-0019 §1,
+  `docs/contract/flow.md:66`, `:70`, owner 2026-12-03 (Q3).
+- **FR-025**: An item's fingerprint MUST be one sha256 over the evidence service's per-domain fingerprints of that
+  item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no
+  modification time. Changed bytes and a moved file each change it. Source: REQ-9,
+  `record/evidence/fingerprints.py:223-228`, `:513`, owner 2026-12-03 (Q3).
 - **FR-026**: Making the fingerprint also cover the digest of the code that computed the evidence is NOT this spec's.
   It goes to `evidence-assessment` with a compatibility review. Source: REQ-9, owner 2026-11-28.
 - **FR-027**: An approval's optional `manifest_sha256` sits beside the approval scope and is spec 005's (FR-027 to
@@ -413,8 +440,8 @@ equal, and run the migrate reference test.
 - **FR-040**: The next human gate's gate card MUST list those decisions, and only those. Source: REQ-17, owner
   2026-11-28 (`docs/contract/flow.md:88`).
 - **FR-041**: The user's approval at that gate through `flow.transition` MUST confirm them, and the decision it writes
-  MUST record which migrated decisions it confirmed. Which field holds the list is open question Q1. Source: REQ-17,
-  owner 2026-11-28.
+  MUST list the migrated decisions it confirmed in its `confirms` field (FR-046). Source: REQ-17, owner 2026-11-28,
+  owner 2026-12-03 (Q1).
 - **FR-042**: A freeze MUST be refused while any migrated decision is unconfirmed, and the refusal MUST name each one.
   The unconfirmed-items service (FR-037) MUST list them too. Source: REQ-18, owner 2026-11-28
   (`docs/contract/flow.md:89`).
@@ -423,14 +450,37 @@ equal, and run the migrate reference test.
 
 - **FR-043**: This spec MUST define no MCP tool and no CLI command of its own. `flow.transition` is spec 001's tool,
   declared as a spec 011 descriptor whose input contract is FR-001's request. Its input validation, policy check,
-  audit, provenance, cache and telemetry are spec 011's. Source: spec 001 FR-052, spec 011, brief (owner
-  2026-11-28). Whether a Phase 3 tool exposes FR-013's update is open question Q5.
+  audit, provenance, cache and telemetry are spec 011's. FR-013's update is a library service of the writer. Source:
+  spec 001 FR-052, spec 011, brief (owner 2026-11-28), owner 2026-12-03 (Q5).
 - **FR-044**: Every refusal of the writer and the engine steps in this spec MUST be a finding with a stable code, the
   path and field it concerns, and a `next_actions` entry where a step can fix it, in spec 008's envelope. Source:
   RULE-05, constitution I and V, spec 008.
 - **FR-045**: The engine MUST NOT sign decisions or prevent a direct edit of `hw/decisions/`; validate reports a hand
   edit the contract or these rules refuse. Source: `docs/design-plan.md:176` (guidance, not security), D3, spec 001
   FR-018.
+
+**Clarified 2026-12-03**
+
+- **FR-046**: `gate_decision` MUST gain an optional `confirms`, with the name, shape and meaning of
+  `design_decision.confirms`: the migrated decisions the approval confirms. It is a minor bump. The freeze check
+  (FR-042) and the unconfirmed-items service (FR-037) MUST read `confirms` on a decision of either kind. Source: REQ-17,
+  owner 2026-12-03 (Q1).
+- **FR-047**: The record contract MUST allow an `approval` on a `void` gate decision, a loosening and a minor bump.
+  Validate MUST report a `void` with an approval through channel `auto`. The writer MUST fill the approval on a VOID the
+  user named and MUST leave it out on the engine's own VOIDs. Source: REQ-2, REQ-3, `docs/design-plan.md:176`, owner
+  2026-12-03 (Q2).
+- **FR-048**: The evidence service MUST gain `concept`, `envelope` and `joint` subjects, so every `ApprovedItemKind`
+  has fingerprints. This is spec 007's work. Every existing subject's fingerprint MUST stay byte-identical, so REQ-9's
+  compatibility review isn't triggered. AP-5's fingerprint work for those three kinds waits on spec 007's subject
+  work. Source: ADR-0019 §1, REQ-9, owner 2026-12-03 (Q3).
+- **FR-049**: The item fingerprint (FR-025), the approved-item states (FR-028) and the unconfirmed-items service
+  (FR-037) MUST be the one source that spec 001's commitment staleness reads. Under the hybrid profile a commitment's
+  basis MUST be the approval scope of its gate decision, so one item has one fingerprint and freeze has one answer.
+  Spec 001's re-confirmation act and its commitment records stay spec 001's. Source: ADR-0019, spec 001 FR-069 and
+  FR-075, owner 2026-12-03 (Q4).
+- **FR-050**: A design-decision tool (write and update design decisions) is deferred to a Phase 3 typed-record-operations spec (owner: TBD, pending owner decision).
+  The catalogue MUST list it as `record.write_decision` under `record-ops`, planned for Phase 3, with that owner. It
+  will wrap FR-005's writer and FR-013's update. Source: IR-214, owner 2026-12-03 (Q5).
 
 ### Key Entities
 
@@ -440,13 +490,14 @@ equal, and run the migrate reference test.
 - **Transition request**: what `flow.transition` takes: target stage, version, an optional `void`, and the approval.
 - **Approval**: channel (`chat`, `app` or `auto`), who decided and the quoted words.
 - **Transition**: the `from` and `to` stages of a declared flow edge that a gate decision approves.
-- **Approval scope**: the approved items of a human-gate decision, each with kind, id and fingerprint.
+- **Approval scope**: the approved items of a human-gate decision, each with kind, id and fingerprint: every item of
+  the five kinds in the record at the approved version. A hybrid-profile commitment's basis is this scope.
 - **Approved item state**: an approved item now: `approved` or `changed_since_approval`, with its current
   fingerprint and the decision that approved it.
 - **Addition**: an item that didn't exist at the approval; shown at the next gate, not a change.
 - **Evidence digest**: `evidence_sha256`, the assessment's canonical digest at the decision.
 - **Migrated gate approval**: a prototype gate decision that migrate turned into a design decision; covers no items
-  until confirmed.
+  until a later decision lists it in `confirms`.
 - **Unconfirmed items**: the changed items and migrated gate approvals that no later human gate has confirmed.
 
 ## Success Criteria *(mandatory)*
@@ -479,13 +530,16 @@ equal, and run the migrate reference test.
 - **Flow engine and gate policy (spec 001)**: owns the loader (FE-1), the interpreter and its refusals (FE-4), the
   VOID cascade (FE-6), the freeze (FE-12), the write boundary (FR-061), gate modes and the hybrid profile's
   commitments (FR-068 to FR-075). It calls this spec's writer and reads its item states. Its freeze calls FR-036 and
-  FR-042. How approval scopes and spec 001's commitments relate is open question Q4.
+  FR-042. Under the hybrid profile its commitment staleness reads this spec's item fingerprint, item states and
+  unconfirmed-items service, and a commitment's basis is its gate decision's approval scope (FR-049). Task-edge
+  candidate: spec 001's commitment-staleness task consumes this spec's unconfirmed-items service task.
 - **Record model extensions (spec 005)**: owns `manifest_sha256` (FR-027 there), which sits beside this spec's
   approval scope; its profile recorder writes through this spec's writer.
 - **Project storage (spec 003)**: owns the record paths, the `hw/` to `design/` rename (`bhn-aef`) and version
   snapshots, which a diff against an approved version reads.
 - **Record validation and evidence (spec 007)**: owns the evidence assessment, its fingerprints and its digest. FR-026
-  goes there.
+  goes there. It adds the `concept`, `envelope` and `joint` subjects of FR-048, keeping every existing fingerprint.
+  Task-edge candidate: this spec's per-item fingerprint task (AP-5) consumes spec 007's new-subjects task.
 - **Result envelope and guidance (spec 008)**: owns the envelope, findings and `next_actions` this spec's refusals use.
 - **Rules pipeline (spec 002)**: compiles `reapproval_scope` as it compiles the flow's other CEL.
 - **Gate packet (Phase 3), change impact, design recheck (IR-087), release packaging (Phase 4)**: read what this spec
@@ -507,22 +561,28 @@ equal, and run the migrate reference test.
   is this spec's plan's design.
 - A-8: Phases: the writer, contracts and item states are Phase 2; `flow.transition` is Phase 3 (spec 001); the
   release refusal is Phase 4.
+- A-9: The design-decision tool `record.write_decision` (FR-050) is Phase 3 and has no owning spec yet; until one
+  exists, design decisions are written by the library writer from tests and services only.
+- A-10: Hybrid-profile commitments (spec 001) take their basis from the approval scope (FR-049); spec 001's commitment
+  records keep their own shape.
 
 ## Existing beads
 
 | Bead | Covers | Single task? |
 |---|---|---|
 | `bhn-e8i` AP-9 | FR-001 to FR-004 | Yes (S). The contract feature; lands first. |
-| `bhn-pu2` AP-1 | FR-005 to FR-012 | No (M): split numbering and index, request rules and approval, interval citation. |
+| `bhn-pu2` AP-1 | FR-005 to FR-012, FR-047 | No (M): split numbering and index, request rules and approval, interval citation. |
 | `bhn-uoi` update_decision | FR-013 | Yes, under AP-1's feature. |
 | `bhn-pl62` rewrite keeps number | FR-006, FR-014 | Yes, under AP-1's feature, after `bhn-uoi`. |
 | `bhn-ej4` AP-2 | FR-015 to FR-017 | Yes (S). |
 | `bhn-ntv` AP-3 | FR-018, FR-019 | Yes (M, contract and reader). |
 | `bhn-xuc` AP-4 | FR-020 to FR-023 | Yes (S). |
-| `bhn-0mn` AP-5 | FR-024, FR-025, FR-027 | No (M): split the contract change from the per-item fingerprint. |
+| `bhn-0mn` AP-5 | FR-024, FR-025, FR-027 | No (M): split the contract change from the per-item fingerprint; the latter waits on spec 007 (FR-048). |
 | `bhn-cy7` AP-6 | FR-028 to FR-033 | No (M): split item states and `reapproval_scope` from the evidence-digest binding. |
-| `bhn-3jc` AP-7 | FR-034 to FR-038 | No (M): split the gate listing and re-approval from the freeze refusal and service. |
-| `bhn-4ic` AP-8 | FR-039 to FR-042 | No (M): split finding the former approvals from confirmation and the freeze refusal. |
+| `bhn-3jc` AP-7 | FR-034 to FR-038, FR-049 | No (M): split the gate listing and re-approval from the freeze refusal and service. |
+| `bhn-4ic` AP-8 | FR-039 to FR-042, FR-046 | No (M): split finding the former approvals from confirmation and the freeze refusal. |
 
-No other open bead without a `spec_id` belongs here. FR-026 has no bead; it is `evidence-assessment`'s. FR-043 to
-FR-045 are cross-cutting and land with the blocks above. Nothing is created or reparented at specify.
+No other open bead without a `spec_id` belongs here. FR-026 has no bead; it is `evidence-assessment`'s. FR-048 is
+spec 007's work. FR-050 has no bead yet: it is filed under the Phase 3 typed-record-operations epic once the owner
+names it. FR-043 to FR-045 are cross-cutting and land with the blocks above. Nothing is created or reparented at
+clarify.
