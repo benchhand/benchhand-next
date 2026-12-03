@@ -63,7 +63,7 @@ Every block is Phase 4. Until K4b passes its end-to-end test, the `model.*` tool
 - limits come from the registry, marked `STUB(bhn-ektj)` until an entry exists (ADR-0024);
 - no new dependency in `benchhand-core`.
 
-**Scale/Scope**: 62 FRs, 7 stories, 8 tools. The largest fixture is lamp-arm, with 19 STEP files.
+**Scale/Scope**: 63 FRs, 7 stories, 8 tools. The largest fixture is lamp-arm, with 19 STEP files.
 
 ## Constitution Check (before design)
 
@@ -80,10 +80,10 @@ Every block is Phase 4. Until K4b passes its end-to-end test, the `model.*` tool
 | VII. STEP AP242 | Pass | Every build writes STEP AP242 with a fixed header (FR-019, FR-022), and a product file and a scene file (FR-021). |
 | VIII. Rewrite to the prototype's behaviour | Pass | No prototype code is copied. The prototype's tests are ported as named cases, and `reference/` stays read-only. |
 | IX. Tests test real behaviour | Pass | Kernel tests run the real kernels in their own environments. API tests use a fake provider over the real host. All fixtures are synthetic or lamp-arm. |
-| X. Public by default | Pass for the SDK. Pending D1 for the provider code | New files carry SPDX headers, and logs carry no home paths (spec 010 FR-073). The `benchhand-sdk` licence is settled: MPL-2.0 (the owner's licence decision, 2026-12-03; spec FR-054, A-13). The licence and distribution of the provider code, `benchhand-kernel`, are part of D1, which is with the owner. The plan recommends MPL-2.0, and that isn't decided. |
+| X. Public by default | Pass | New files carry SPDX headers, and logs carry no home paths (spec 010 FR-073). The `benchhand-sdk` licence is MPL-2.0 (the owner's licence decision, 2026-12-03; spec FR-054, A-13). The provider code ships as `benchhand-kernel`, also MPL-2.0 and published to PyPI at every release (owner decision D1, 2026-12-03; spec FR-063). |
 | Constraints | Pass, with one flag | The kernel tools sit behind the flag `kernel-tools` until K4b's end-to-end test passes. The flag's owner is this spec, and its removal date is the Phase 4 review gate. |
 
-No principle fails. Principle X stays pending for the provider code until the owner decides D1.
+No principle fails.
 
 ## Project Structure
 
@@ -153,7 +153,7 @@ packages/benchhand-core/src/benchhand_core/kernel/
 └── diff.py                           # the STEP-sha256 fast path; the rest goes to the provider
 ```
 
-**Structure decision**: the provider code is one distribution, `benchhand-kernel`, under `providers/kernel/`, as a uv workspace member. That follows the lead ruling of 2026-12-03 for spec 015, which adds `providers/*` to the workspace members. Two manifests make two providers from it, `kernel-cadquery` and `kernel-build123d` (FR-006). How a user's machine gets the distribution is owner decision D1.
+**Structure decision**: the provider code is one distribution, `benchhand-kernel`, under `providers/kernel/`, as a uv workspace member. That follows the lead ruling of 2026-12-03 for spec 015, which adds `providers/*` to the workspace members. Two manifests make two providers from it, `kernel-cadquery` and `kernel-build123d` (FR-006). It ships as the PyPI package `benchhand-kernel`, MPL-2.0, published at every release (owner decision D1, 2026-12-03; FR-063).
 
 ## Contracts (TypeSpec under `contracts/`)
 
@@ -222,8 +222,8 @@ What each block holds:
   - the build123d thread helper with its always-on guard (FR-048);
   - `describe.py` (FR-049);
   - the MPL-2.0 licence and the PyPI metadata (FR-054).
-- **K3** (FR-006 to FR-013):
-  - the distribution, two manifests and two locks;
+- **K3** (FR-006 to FR-013, FR-063):
+  - the distribution `benchhand-kernel`, two manifests and two locks, with the MPL-2.0 licence and the PyPI metadata (FR-063);
   - the inline header parser (FR-008) and the kernel adapters;
   - the worker pool, with results in request order (FR-018);
   - the write guard and its refusal test (FR-011, FR-056);
@@ -364,7 +364,8 @@ Each bead is enrolled under its block's feature at the tasks step with `bd updat
 | X9 | spec 014 | Registration and the `sdk://describe` resource | Nothing to wait on. Spec 014 registers from the registry. |
 | X10 | spec 015 | None. The STEP file is the only boundary (015 A-3, X6). | This spec neither feeds spec 015 nor waits on it. |
 | X11 | list items 30, 31, 33, 34, 35, 36, 39 | Consumers of K1 and K2 | They block on K1's or K2's contract bead. |
-| X12 | list item 42 | PyPI publishing of `benchhand-sdk`, and of the provider distributions if D1 is accepted | K8's swap. |
+| X12 | list item 42 | PyPI publishing of `benchhand-sdk` and `benchhand-kernel` at every release, in its release workflow (owner decision D1, 2026-12-03) | K8's swap. The first publish of each name is an owner action, which the orchestrator tracks on an owner-review bead. This spec plans no publishing task. |
+| X20 | spec 015 | One package per provider family (owner decision D1, 2026-12-03) | Spec 015's plan ships `providers/freecad` as `benchhand-freecad`, MPL-2.0, published at every release. This spec needs nothing from it. |
 | X13 | spec 010 and spec 015 | The kernel's pins (FR-005) | Spec 010's environment key (010 FR-030) is the single source. Spec 015's `RuntimeReport` reports what is installed and pins nothing, so this spec doesn't read it (lead ruling, 2026-12-03). |
 | X14 | spec 010 | A provider-backed job is one request on one connection (010 FR-047). This spec builds within that constraint and leaves spec 010 unchanged. | The build coordinator runs one child job per provider, and one for the assembly, under one parent build job (FR-057; research R16). Spec 010 stays unchanged (lead ruling, plan review round 1, 2026-12-03). |
 | X15 | spec 010 | The environment key before a provider starts (010 FR-030), and the code digest of 010 FR-029 as provenance only | Both reuse keys use the environment key, and the `initialize` digest stays provenance (FR-059; research R4). Spec 010 owns the key's rule. |
@@ -387,12 +388,13 @@ Every other row is unchanged. No principle fails.
 
 ## Decisions for the owner
 
-This decision is hard to reverse, and no source makes it.
+The owner decided the one open decision on 2026-12-03.
 
-- **D1. How the provider code reaches a user's machine. Pending owner.** It covers the kernel providers and spec 015's FreeCAD provider with one rule (former reviewer question 1, folded in by the lead on 2026-12-03). Spec 010 installs a provider's code into its environment from the manifest's dependencies (spec 010 research, discovery), so something must publish that code.
-  - **Recommended**: each built-in provider's code is one distribution under MPL-2.0, published to PyPI with each release at benchhand's exact version, as `benchhand-sdk` is. For the kernels that distribution is `benchhand-kernel`, with two manifests. For FreeCAD it is spec 015's provider package, installed from its lock. Each manifest pins its distribution with `==<version>` beside its other pins. In development and CI, the manifest's source is a wheel built from the workspace member.
-  - **Alternatives**: two kernel distributions, one per kernel, which copy the kernel-free code or need a third shared package. Or wheels shipped as package data of `benchhand`, for which spec 010's builder would need a new source kind.
-  - **Why**: one rule and one route for every built-in provider, no copied code, and the same route as the SDK. A published name can't be taken back.
+- **D1. How the provider code reaches a user's machine. Decided by the owner (Inbox, 2026-12-03): one package per provider family.** It covers the kernel providers and spec 015's FreeCAD provider with one rule. Spec 010 installs a provider's code into its environment from the manifest's dependencies (spec 010 research, discovery).
+  - `benchhand-kernel`, at `providers/kernel/` as a uv workspace member, holds the CadQuery and build123d kernel providers, with two manifests in one package (FR-006, FR-063).
+  - `benchhand-freecad` holds spec 015's FreeCAD provider, `providers/freecad` (X20).
+  - Both are MPL-2.0, and each is published to PyPI at every release at benchhand's exact version, as `benchhand-sdk` is. Each manifest pins its distribution with `==<version>` beside its other pins. In development and CI, the manifest's source is a wheel built from the workspace member.
+  - Publishing at every release belongs to list item 42's release workflow (X12). The first PyPI publish of each name is an owner action, which the orchestrator tracks on an owner-review bead, so no block or bead of this spec holds it.
 
 ## Rulings on the plan's decisions
 
@@ -412,7 +414,7 @@ The lead approved the fix list for the round 1 review of `30e2b0c9` on 2026-12-0
 - **P1-2, the assembly request.** A post-build request carries verified geometry for every product and scene leaf, so a tree can mix parts that either kernel built with parts reused from storage (FR-058; research R17).
 - **P1-3, the reuse key.** Wheel-pinned provider code is keyed by spec 010's environment key, which is known before the provider starts, so reuse never needs the `initialize` digest of 010 FR-029. Code that key doesn't cover is reused only under a digest the host verified itself, and an absent digest is never a match (FR-059; research R4).
 - **P2, a Boolean running at the diff deadline.** It runs in a pool worker, which is killed at the deadline. Its part is `unknown`, and completed rows are kept (FR-040; research R13).
-- **Low.** The constitution check marks the provider code's licence pending under D1, and the quickstart uses `just contracts-check`.
+- **Low.** The constitution check marks the provider code's licence pending under D1, which the owner has since decided (see D1), and the quickstart uses `just contracts-check`.
 
 ## Rulings on plan review round 2
 

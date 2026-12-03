@@ -13,7 +13,7 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 - **Decision.** One distribution, `benchhand-kernel`, under `providers/kernel/`, as a uv workspace member. Its `pyproject.toml` names no kernel. Each of its two manifests, `kernel-cadquery` and `kernel-build123d`, names a hash-pinned lock that adds the kernel and its pins (spec 010 FR-030). The workspace environment holds no kernel, so the two OCP versions stay in separate resolutions.
 - **Why.** The lead ruled on 2026-12-03, for spec 015, that `providers/*` become workspace members, laid out like the providers that spec 010 and this spec add. Most of the provider code is the same for both kernels: the pool, the header parser, the guard, the STEP header, the 3MF writer, the mesh checks and the hook wiring. Only the adapters differ.
 - **Alternatives.** Two distributions, which copy the shared code or need a third package. A workspace member that depends on a kernel, which can't resolve, because CadQuery pins OCP 7.9 and build123d OCP 8.0.
-- **Open.** How a user's machine gets the distribution is owner decision D1.
+- **Distribution.** The PyPI package `benchhand-kernel`, MPL-2.0, published at every release by list item 42's release workflow (owner decision D1, 2026-12-03; spec FR-063). Each manifest pins it with `==<version>`. The first publish of the name is an owner action.
 
 ## R2. The kernel hook contracts
 
