@@ -6,21 +6,25 @@
 FR-035, FR-036; docs/contract/policy.md, "Provider contributions").
 
 A kind's lists run in one fixed order: each policy provider's contributed list in ascending provider name, then
-the flow's own list, whose result is final. Spec 002's host evaluates each list and gives its result (002, FR-030).
-A failed evaluation has no value and carries `cel.eval.unknown`, and a dispatch `"unknown"` carries
+the flow's own list, whose result is final. The caller passes each list as an evaluator, and the merge runs each
+one only when it reaches it, so the order is the merge's. Spec 002's host evaluates each list and gives its result
+(002, FR-030). A failed evaluation has no value and carries `cel.eval.unknown`, and a dispatch `"unknown"` carries
 `cel.dispatch.unknown`. The merge decides what falls through:
 
 - for `checks_by_iteration`, `dispatch` and `fidelity`, a contributed list that gives its kind's no-match value
-  (`[]`, `"unknown"`, `"none"`) passes to the next list, and the first other value is the result;
-- a failed evaluation is never a no-match: it stops the merge, and the result is UNKNOWN with its finding;
-- `rigor` is the union of every list's messages, each once, in the order first given, so no list waives a
-  message (FR-031);
+  (`[]`, `"unknown"`, `"none"`) with no finding passes to the next list, as does a dispatch `"unknown"` whose only
+  finding is the host's `cel.dispatch.unknown`. The first other result decides, and no later list runs; the flow's
+  own list runs only when every contribution passed (FR-035);
+- a result that carries any other finding, a failed evaluation included, is never a no-match: it stops the
+  merge, and the result is UNKNOWN with its finding, whatever value it holds;
+- `rigor` runs every list, and is the union of every list's messages, each once, in the order first given, so no
+  list waives a message (FR-031);
 - a merged fidelity outside `F0` to `F3`, a dispatch handler id that no handler has, and a `"none"` from the
   flow's own fidelity list are UNKNOWN with a finding, never a pass (FR-022).
 
-A finding names the kind, the list that gave the result and the domain the value missed. It never quotes the value
-itself, which a list can compute from the record or hold as a CEL literal (FR-064). Only a reserved value, `"none"`
-or `"unknown"`, which comes from a closed set, is named.
+A finding names the kind, the list that gave the result and the domain the value missed. It never quotes the value,
+a reserved one included: a list can compute a value from the record or hold it as a CEL literal (FR-022, FR-064).
+Every finding the merge returns is a copy, so a caller's later change to an input finding doesn't reach it.
 
 These types cross no process boundary, so ADR-0017 doesn't apply to them.
 """
@@ -28,7 +32,7 @@ These types cross no process boundary, so ADR-0017 doesn't apply to them.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from benchhand_contracts import Finding
@@ -43,9 +47,11 @@ __all__ = [
     "FIDELITIES",
     "FIDELITY_NONE",
     "FIDELITY_OUT_OF_RANGE",
+    "HOST_DISPATCH_UNKNOWN",
     "NO_MATCH",
     "NO_VALUE",
     "OUTPUT_TYPE",
+    "Evaluate",
     "GateRequirement",
     "GateStepCheck",
     "ListResult",
@@ -61,6 +67,10 @@ DISPATCH_NO_HANDLER = "flow.merge.dispatch_no_handler"
 DISPATCH_UNKNOWN = "flow.merge.dispatch_unknown"
 OUTPUT_TYPE = "flow.merge.output_type"
 NO_VALUE = "flow.merge.no_value"
+
+# STUB(bhn-jyf5): spec 002's host defines this code with its rule-list evaluation (002 data-model, "Finding codes").
+HOST_DISPATCH_UNKNOWN = "cel.dispatch.unknown"
+"""The host's finding on a dispatch list that gave `"unknown"`: a no-match, the one finding that falls through."""
 
 FIDELITIES = ("F0", "F1", "F2", "F3")
 NO_MATCH: Mapping[RuleListKind, str | tuple[str, ...]] = {
@@ -84,6 +94,10 @@ class ListResult(Protocol):
 
     @property
     def unknown(self) -> Finding | None: ...
+
+
+Evaluate = Callable[[], ListResult]
+"""One list's evaluation, which the merge runs only when it reaches that list."""
 
 
 @dataclass(frozen=True)
@@ -122,6 +136,25 @@ def _no_match(kind: RuleListKind, value: Value) -> bool:
     return isinstance(value, str) and value == NO_MATCH[kind]
 
 
+def _copy(finding: Finding | None) -> Finding | None:
+    return None if finding is None else finding.model_copy(deep=True)
+
+
+def _failure(kind: RuleListKind, result: ListResult) -> Finding | None:
+    """The finding that makes `result` a failure: any it carries, except the host's no-match finding on a dispatch
+    `"unknown"` (spec 002, FR-030). A failure is UNKNOWN whatever value it holds, and never falls through."""
+    unknown = result.unknown
+    if unknown is None:
+        return None
+    dispatch_no_match = kind is RuleListKind.dispatch and _no_match(kind, result.value)
+    return None if dispatch_no_match and unknown.code == HOST_DISPATCH_UNKNOWN else unknown
+
+
+def _passes(kind: RuleListKind, result: ListResult) -> bool:
+    """Whether a contributed result passes to the next list: its kind's no-match value, and no failure."""
+    return _no_match(kind, result.value) and _failure(kind, result) is None
+
+
 def _failed(kind: RuleListKind, origin: str | None, result: ListResult) -> Finding:
     """The finding of a list that gave no usable value: its own, or one that says so (fail closed)."""
     if result.unknown is not None:
@@ -138,10 +171,14 @@ def _fidelity(value: str, origin: str | None) -> Merged:
     kind = RuleListKind.fidelity
     if value in FIDELITIES:
         return Merged(kind, value, origin, None)
+    domain = ", ".join(FIDELITIES)
     if value == NO_MATCH[kind]:
-        message = f'{_list_name(kind, origin)} gave the reserved "none", so the fidelity is UNKNOWN'
+        message = (
+            f"{_list_name(kind, origin)} gave the reserved no-match value, which only a contributed list may "
+            f"give; a fidelity is one of {domain}, so it is UNKNOWN"
+        )
         return Merged(kind, None, origin, _finding(FIDELITY_NONE, kind, message))
-    message = f"{_list_name(kind, origin)} gave a fidelity that isn't one of {', '.join(FIDELITIES)}, so it is UNKNOWN"
+    message = f"{_list_name(kind, origin)} gave a fidelity that isn't one of {domain}, so it is UNKNOWN"
     return Merged(kind, None, origin, _finding(FIDELITY_OUT_OF_RANGE, kind, message))
 
 
@@ -149,7 +186,7 @@ def _dispatch(value: str, origin: str | None, unknown: Finding | None, handlers:
     kind = RuleListKind.dispatch
     if value == NO_MATCH[kind]:
         message = (
-            f'{_list_name(kind, origin)} gave "unknown": no handler covers it, so its coverage is UNKNOWN'
+            f"{_list_name(kind, origin)} names no handler for this obligation, so its coverage is UNKNOWN"
         )
         return Merged(kind, value, origin, unknown or _finding(DISPATCH_UNKNOWN, kind, message))
     if value in handlers:
@@ -159,14 +196,16 @@ def _dispatch(value: str, origin: str | None, unknown: Finding | None, handlers:
 
 
 def _result(kind: RuleListKind, origin: str | None, result: ListResult, handlers: frozenset[str]) -> Merged:
-    """The merged result a list gives, once it is the one that decides: checked against its kind's domain."""
+    """The merged result a list gives, once it is the one that decides: a failure first, whatever its value, then
+    the value checked against its kind's domain."""
+    failure = _failure(kind, result)
+    if failure is not None:
+        return Merged(kind, None, origin, failure)
     value = result.value
     if value is None:
         return Merged(kind, None, origin, _failed(kind, origin, result))
     if kind is RuleListKind.dispatch and isinstance(value, str):
         return _dispatch(value, origin, result.unknown, handlers)
-    if result.unknown is not None:
-        return Merged(kind, None, origin, result.unknown)
     if kind is RuleListKind.fidelity and isinstance(value, str):
         return _fidelity(value, origin)
     checks = _strings(value)
@@ -175,11 +214,12 @@ def _result(kind: RuleListKind, origin: str | None, result: ListResult, handlers
     return _wrong_type(kind, origin)
 
 
-def _rigor(ordered: Sequence[tuple[str | None, ListResult]]) -> Merged:
+def _rigor(ordered: Sequence[tuple[str | None, Evaluate]]) -> Merged:
     kind = RuleListKind.rigor
     messages: dict[str, None] = {}
     unknown: Finding | None = None
-    for origin, result in ordered:
+    for origin, evaluate in ordered:
+        result = evaluate()
         given = _strings(result.value)
         if given is None or result.unknown is not None:
             unknown = unknown or _failed(kind, origin, result)
@@ -188,23 +228,33 @@ def _rigor(ordered: Sequence[tuple[str | None, ListResult]]) -> Merged:
     return Merged(kind, tuple(messages), None, unknown)
 
 
+def _first_decisive(
+    kind: RuleListKind, ordered: Sequence[tuple[str, Evaluate]], flow: Evaluate, handlers: frozenset[str]
+) -> Merged:
+    for origin, evaluate in ordered:
+        result = evaluate()
+        if not _passes(kind, result):
+            return _result(kind, origin, result, handlers)
+    return _result(kind, None, flow(), handlers)
+
+
 def merge_rule_lists(
     kind: RuleListKind,
-    contributed: Mapping[str, ListResult],
-    flow: ListResult,
+    contributed: Mapping[str, Evaluate],
+    flow: Evaluate,
     *,
     handlers: frozenset[str] = frozenset(),
 ) -> Merged:
-    """The merged result of `kind`: the contributed lists' results, keyed by provider name, run in ascending
-    provider name, then the flow's own list's result, which is final (FR-035). `handlers` are the dispatch
-    handler ids that exist (FR-022)."""
-    ordered: list[tuple[str | None, ListResult]] = [(name, contributed[name]) for name in sorted(contributed)]
+    """The merged result of `kind`. `contributed` holds each provider's list as an evaluator, keyed by provider
+    name, and `flow` the flow's own list. The merge runs them in ascending provider name, then the flow's list,
+    whose result is final (FR-035). For a fall-through kind it stops at the first result that doesn't pass, so no
+    later list runs; rigor runs every list (FR-031). `handlers` are the dispatch handler ids that exist (FR-022)."""
+    ordered = [(name, contributed[name]) for name in sorted(contributed)]
     if kind is RuleListKind.rigor:
-        return _rigor([*ordered, (None, flow)])
-    for origin, result in ordered:
-        if result.value is None or not _no_match(kind, result.value):
-            return _result(kind, origin, result, handlers)
-    return _result(kind, None, flow, handlers)
+        merged = _rigor([*ordered, (None, flow)])
+    else:
+        merged = _first_decisive(kind, ordered, flow, handlers)
+    return replace(merged, unknown=_copy(merged.unknown))
 
 
 @dataclass(frozen=True)
@@ -272,7 +322,7 @@ def check_gate_step(
     for requirement in gate_requirements(loaded, gate, step):
         result = evaluate(requirement)
         if result.unknown is not None or not isinstance(result.value, bool):
-            unknown.append(result.unknown or _requirement_unknown(gate, requirement))
+            unknown.append(_copy(result.unknown) or _requirement_unknown(gate, requirement))
         elif not result.value:
             unmet.append(requirement)
     return GateStepCheck(tuple(unmet), tuple(unknown))

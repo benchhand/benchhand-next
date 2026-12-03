@@ -26,8 +26,10 @@ from benchhand_core.flow.merge import (
     DISPATCH_UNKNOWN,
     FIDELITY_NONE,
     FIDELITY_OUT_OF_RANGE,
+    HOST_DISPATCH_UNKNOWN,
     NO_VALUE,
     OUTPUT_TYPE,
+    Evaluate,
     GateRequirement,
     Merged,
     check_gate_step,
@@ -38,9 +40,6 @@ from benchhand_core.record.finding import Severity
 from cel_expr_python import cel
 
 from .conftest import PROTOTYPE_FLOW
-
-# STUB(bhn-jyf5): the code spec 002's host gives a dispatch "unknown" (002, FR-030).
-CEL_DISPATCH_UNKNOWN = "cel.dispatch.unknown"
 
 
 def _value(value: object) -> bool | str | tuple[str, ...]:
@@ -67,7 +66,7 @@ def _evaluate(rule_list: dict[str, Any], data: dict[str, Any]) -> Evaluation:
             return Evaluation(None, eval_finding(EVAL_UNKNOWN, "test", "the evaluation failed"))
         value = _value(output.plain_value())
         if rule_list["name"].endswith("dispatch") and value == "unknown":
-            return Evaluation(value, eval_finding(CEL_DISPATCH_UNKNOWN, "rules.dispatch", "no handler"))
+            return Evaluation(value, eval_finding(HOST_DISPATCH_UNKNOWN, "rules.dispatch", "no handler"))
         return Evaluation(value, None)
     raise AssertionError("no choice matched: the last choice of a rule list must be unconditional")
 
@@ -96,10 +95,20 @@ def _merge(
     flow_list: dict[str, Any] | None = None,
     handlers: frozenset[str] = frozenset(),
 ) -> Merged:
-    """The engine's merge of `kind` on `data`, over the contributed lists by provider name and the flow's list."""
+    """The engine's merge of `kind` on `data`, over the contributed lists by provider name and the flow's list,
+    each evaluated only when the merge runs it."""
     flow = _flow_list(kind) if flow_list is None else flow_list
-    results = {provider: _evaluate(rule_list, data) for provider, rule_list in contributed.items()}
-    return merge_rule_lists(RuleListKind(kind), results, _evaluate(flow, data), handlers=handlers)
+    evaluators = {provider: _lazy(rule_list, data) for provider, rule_list in contributed.items()}
+    return merge_rule_lists(RuleListKind(kind), evaluators, _lazy(flow, data), handlers=handlers)
+
+
+def _lazy(rule_list: dict[str, Any], data: dict[str, Any]) -> Evaluate:
+    return lambda: _evaluate(rule_list, data)
+
+
+def _given(result: Evaluation) -> Evaluate:
+    """An evaluator that gives `result`, as spec 002's host would."""
+    return lambda: result
 
 
 WELDED = "record.welded_parts.size() > 0"
@@ -215,14 +224,17 @@ def test_the_flows_unknown_dispatch_is_final_and_means_unknown_coverage() -> Non
     merged = _merge("dispatch", {}, data, handlers=HANDLERS)
     assert (merged.value, merged.origin) == ("unknown", None)
     assert merged.unknown is not None
-    assert merged.unknown.code == CEL_DISPATCH_UNKNOWN
+    assert merged.unknown.code == HOST_DISPATCH_UNKNOWN
 
 
 def test_an_unknown_dispatch_without_its_own_finding_is_still_unknown() -> None:
     # Fail closed: the merge records UNKNOWN on a final "unknown" whose result carries no finding.
-    merged = merge_rule_lists(RuleListKind.dispatch, {}, Evaluation("unknown", None), handlers=HANDLERS)
+    merged = merge_rule_lists(
+        RuleListKind.dispatch, {}, _given(Evaluation("unknown", None)), handlers=HANDLERS
+    )
     assert merged.unknown is not None
     assert merged.unknown.code == DISPATCH_UNKNOWN
+    assert "unknown" not in merged.unknown.message
 
 
 def test_the_flows_empty_checks_list_is_final_and_runs_no_check() -> None:
@@ -293,7 +305,9 @@ def test_a_none_fidelity_from_the_flows_own_list_is_unknown() -> None:
     assert (merged.value, merged.origin) == (None, None)
     assert merged.unknown is not None
     assert merged.unknown.code == FIDELITY_NONE
-    assert '"none"' in merged.unknown.message
+    # FR-022 as amended: the finding names the domain, never the rejected value, a reserved one included.
+    assert "none" not in merged.unknown.message
+    assert "F0, F1, F2, F3" in merged.unknown.message
 
 
 def test_a_contributed_none_fidelity_falls_through_to_the_flows_stage_fidelity() -> None:
@@ -311,14 +325,16 @@ def test_a_contributed_none_fidelity_falls_through_to_the_flows_stage_fidelity()
     ],
 )
 def test_a_value_of_another_type_is_unknown(kind: RuleListKind, value: bool | str | tuple[str, ...]) -> None:
-    merged = merge_rule_lists(kind, {"welding": Evaluation(value, None)}, Evaluation(None, None))
+    merged = merge_rule_lists(
+        kind, {"welding": _given(Evaluation(value, None))}, _given(Evaluation(None, None))
+    )
     assert (merged.value, merged.origin) == (None, "welding")
     assert merged.unknown is not None
     assert merged.unknown.code == OUTPUT_TYPE
 
 
 def test_a_result_with_no_value_and_no_finding_is_unknown() -> None:
-    merged = merge_rule_lists(RuleListKind.fidelity, {}, Evaluation(None, None))
+    merged = merge_rule_lists(RuleListKind.fidelity, {}, _given(Evaluation(None, None)))
     assert merged.unknown is not None
     assert merged.unknown.code == NO_VALUE
 
@@ -326,8 +342,133 @@ def test_a_result_with_no_value_and_no_finding_is_unknown() -> None:
 def test_a_value_that_carries_an_unknown_finding_is_unknown() -> None:
     # Fail closed: only a dispatch "unknown" has a value beside its finding (spec 002, FR-030).
     finding = eval_finding(EVAL_UNKNOWN, "rules.fidelity", "the evaluation failed")
-    merged = merge_rule_lists(RuleListKind.fidelity, {}, Evaluation("F1", finding))
+    merged = merge_rule_lists(RuleListKind.fidelity, {}, _given(Evaluation("F1", finding)))
     assert (merged.value, merged.unknown) == (None, finding)
+
+
+# Spec 002 FR-030 and analyze check T8: a failed evaluation is never a no-match, whatever value it holds. The
+# values below are each kind's no-match value and a value that would decide, both in each kind's domain.
+NO_MATCH_VALUES: dict[str, bool | str | tuple[str, ...]] = {
+    "checks_by_iteration": (),
+    "dispatch": "unknown",
+    "fidelity": "none",
+}
+DECIDING_VALUES: dict[str, bool | str | tuple[str, ...]] = {
+    "checks_by_iteration": ("weld.bead",),
+    "dispatch": "process.welding.bead",
+    "fidelity": "F3",
+}
+
+
+def _failure() -> Finding:
+    return eval_finding(EVAL_UNKNOWN, "rules", "the evaluation failed")
+
+
+def _recorded(calls: list[str], name: str, result: Evaluation) -> Evaluate:
+    """An evaluator that gives `result` and records that it ran."""
+
+    def evaluate() -> Evaluation:
+        calls.append(name)
+        return result
+
+    return evaluate
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("values", [NO_MATCH_VALUES, DECIDING_VALUES], ids=["no-match", "deciding"])
+def test_a_contributed_value_that_carries_a_failure_is_unknown_and_the_flow_never_runs(
+    kind: str, values: dict[str, bool | str | tuple[str, ...]]
+) -> None:
+    # The deciding dispatch value is a registered handler id, which must not erase the failure.
+    calls: list[str] = []
+    contributed = {"welding": _recorded(calls, "welding", Evaluation(values[kind], _failure()))}
+    flow = _recorded(calls, "flow", Evaluation(DECIDING_VALUES[kind], None))
+    merged = merge_rule_lists(RuleListKind(kind), contributed, flow, handlers=HANDLERS)
+    assert (merged.value, merged.origin) == (None, "welding")
+    assert merged.unknown is not None
+    assert merged.unknown.code == EVAL_UNKNOWN
+    assert calls == ["welding"]
+
+
+def test_the_flows_dispatch_to_a_registered_handler_that_carries_a_failure_is_unknown() -> None:
+    merged = merge_rule_lists(
+        RuleListKind.dispatch, {}, _given(Evaluation("process.welding.bead", _failure())), handlers=HANDLERS
+    )
+    assert merged.value is None
+    assert merged.unknown is not None
+    assert merged.unknown.code == EVAL_UNKNOWN
+
+
+def test_only_the_hosts_dispatch_no_match_finding_falls_through() -> None:
+    host = eval_finding(HOST_DISPATCH_UNKNOWN, "rules.dispatch", "no handler")
+    flow = _given(Evaluation("route.operation_plan", None))
+    passed = merge_rule_lists(
+        RuleListKind.dispatch, {"welding": _given(Evaluation("unknown", host))}, flow, handlers=HANDLERS
+    )
+    assert (passed.value, passed.origin, passed.unknown) == ("route.operation_plan", None, None)
+    # The host's code on a value other than "unknown" is no no-match: it stops the merge.
+    stopped = merge_rule_lists(
+        RuleListKind.dispatch,
+        {"welding": _given(Evaluation("process.welding.bead", host))},
+        flow,
+        handlers=HANDLERS,
+    )
+    assert (stopped.value, stopped.origin) == (None, "welding")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_list_runs_in_ascending_provider_name_then_the_flow_when_each_passes(kind: str) -> None:
+    calls: list[str] = []
+    passing = Evaluation(NO_MATCH_VALUES[kind], None)
+    contributed = {name: _recorded(calls, name, passing) for name in ("zinc", "alpha", "mid")}
+    flow = _recorded(calls, "flow", Evaluation(DECIDING_VALUES[kind], None))
+    merged = merge_rule_lists(RuleListKind(kind), contributed, flow, handlers=HANDLERS)
+    assert calls == ["alpha", "mid", "zinc", "flow"]
+    assert (merged.value, merged.origin) == (DECIDING_VALUES[kind], None)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_no_list_runs_after_the_first_deciding_result(kind: str) -> None:
+    # FR-035: the first value that isn't the no-match value is the result, so neither a later provider's list nor
+    # the flow's runs.
+    calls: list[str] = []
+    contributed = {
+        "zinc": _recorded(calls, "zinc", Evaluation(DECIDING_VALUES[kind], None)),
+        "alpha": _recorded(calls, "alpha", Evaluation(NO_MATCH_VALUES[kind], None)),
+        "mid": _recorded(calls, "mid", Evaluation(DECIDING_VALUES[kind], None)),
+    }
+    flow = _recorded(calls, "flow", Evaluation(DECIDING_VALUES[kind], None))
+    merged = merge_rule_lists(RuleListKind(kind), contributed, flow, handlers=HANDLERS)
+    assert calls == ["alpha", "mid"]
+    assert merged.origin == "mid"
+
+
+def test_rigor_runs_every_list_in_ascending_provider_name_then_the_flow() -> None:
+    calls: list[str] = []
+    contributed = {
+        name: _recorded(calls, name, Evaluation((f"{name} message",), None)) for name in ("zinc", "alpha")
+    }
+    flow = _recorded(calls, "flow", Evaluation(("flow message",), None))
+    merged = merge_rule_lists(RuleListKind.rigor, contributed, flow)
+    assert calls == ["alpha", "zinc", "flow"]
+    assert merged.value == ("alpha message", "zinc message", "flow message")
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [
+        pytest.param(RuleListKind.fidelity, None, id="fidelity-failed"),
+        pytest.param(RuleListKind.dispatch, "unknown", id="dispatch-unknown"),
+        pytest.param(RuleListKind.rigor, None, id="rigor-failed"),
+    ],
+)
+def test_a_merged_finding_is_a_copy_of_the_input_finding(kind: RuleListKind, value: str | None) -> None:
+    given = eval_finding(HOST_DISPATCH_UNKNOWN if value else EVAL_UNKNOWN, "rules", "the original message")
+    merged = merge_rule_lists(kind, {}, _given(Evaluation(value, given)), handlers=HANDLERS)
+    assert merged.unknown == given
+    given.message = "changed after the merge"
+    assert merged.unknown is not None
+    assert merged.unknown.message == "the original message"
 
 
 def _rigor_activation(rigor: str, *, turns_check_off: bool, welded_parts: list[str]) -> dict[str, Any]:
@@ -473,3 +614,11 @@ def test_a_requirement_that_gives_no_true_or_false_is_unknown_never_a_pass(
     assert not check.held
     assert check.unmet == ()
     assert [finding.code for finding in check.unknown] == [code]
+
+
+def test_a_gate_steps_finding_is_a_copy_of_the_input_finding() -> None:
+    given = eval_finding(EVAL_UNKNOWN, "flow.gate", "the original message")
+    check = check_gate_step(_loaded(WELDING), "release", "human", lambda _: Evaluation(None, given))
+    assert check.unknown[0] == given
+    given.message = "changed after the check"
+    assert [finding.message for finding in check.unknown] == ["the original message"] * 4
