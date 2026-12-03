@@ -9,7 +9,10 @@ never the tool's outcome."""
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import multiprocessing
+import os
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any, ClassVar, Self
@@ -141,16 +144,36 @@ def test_the_oldest_files_by_day_and_part_go_first_at_chain_start(
     for name in names:
         (folder / name).write_bytes(b"{}" + b" " * 97 + b"\n")  # 100 bytes
     (folder / "notes.txt").write_bytes(b"x" * 10_000)  # not an audit file: neither counted nor removed
-    # The others must leave the day's new file its rotation size: at most 300 bytes, three of the five.
+    # The others must leave the day's new file its rotation size: at most 200 bytes, two of the five. Taken by
+    # name, "2026-11-02.10" would sort before "2026-11-02.2" and "2026-11-02" and go first.
     rotate = line_bytes + 50
-    chain = _chain(budget=rotate + 300, rotate=rotate)
+    chain = _chain(budget=rotate + 200, rotate=rotate)
 
     result = chain.call("example.read", encoded({}), context(project))
 
     assert result.findings == []
     assert sorted(_sizes(folder)) == sorted(
-        ["2026-11-02.2.jsonl", "2026-11-02.10.jsonl", "2026-11-03.jsonl", f"{DAY}.jsonl", "notes.txt"]
+        ["2026-11-02.10.jsonl", "2026-11-03.jsonl", f"{DAY}.jsonl", "notes.txt"]
     )
+
+
+def test_a_writer_rotates_to_the_highest_part_of_the_day_plus_one(project: Path, clock: type[_Day]) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    for name in (f"{DAY}.jsonl", f"{DAY}.9.jsonl", f"{DAY}.10.jsonl"):
+        (folder / name).write_bytes(b"{}\n" * 100)  # 300 bytes, full
+    step = AuditStep(AuditSettings(budget_bytes=10_000, rotate_bytes=300))
+
+    step._append(context(project), DAY, b"{}\n")
+
+    assert (folder / f"{DAY}.11.jsonl").read_bytes() == b"{}\n"
+    assert [
+        (folder / name).stat().st_size for name in (f"{DAY}.jsonl", f"{DAY}.9.jsonl", f"{DAY}.10.jsonl")
+    ] == [
+        300,
+        300,
+        300,
+    ]
 
 
 def _outcome(result: Any) -> tuple[Any, ...]:
@@ -174,9 +197,9 @@ def test_a_budget_smaller_than_an_entry_stops_writing_and_keeps_every_outcome(
     for result in results:
         assert [finding.code for finding in result.findings][-1] == findings.AUDIT_NOT_WRITTEN
         assert result.findings[-1].message == (
-            "This call's audit entry was not written: the audit folder can't be held under its byte budget."
+            "This call's audit entry was not written: the entry is longer than the rotation size."
         )
-    assert list((project / AUDIT_PATH).iterdir()) == []
+    assert not (project / AUDIT_PATH).exists()
 
 
 def test_an_old_file_that_cant_be_removed_stops_writing_and_is_kept(
@@ -262,3 +285,120 @@ def test_two_processes_appending_under_one_budget_stay_under_it_with_whole_lines
     # Every line left is a whole entry: no file was removed or rotated while the other process wrote to it.
     assert len(entries_in(folder)) >= 6
     assert f"{DAY}.jsonl" not in sizes
+
+
+# The boundaries below append fixed lines through the step's own append, so each size is exact.
+
+
+def _line(size: int) -> bytes:
+    return b"{}" + b" " * (size - 3) + b"\n"
+
+
+def _step(budget: int, rotate: int) -> AuditStep:
+    return AuditStep(AuditSettings(budget_bytes=budget, rotate_bytes=rotate))
+
+
+def _not_written(step: AuditStep, project: Path, line: bytes) -> str:
+    """The warning's message of an append of ``line`` that the step refuses, as the chain would add it."""
+    with pytest.raises(audit_module._NotWritten) as refused:
+        step._append(context(project), DAY, line)
+    return refused.value.why
+
+
+def test_a_locked_old_file_is_neither_removed_nor_left_uncounted(project: Path, clock: type[_Day]) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    victim = folder / "2026-11-01.jsonl"
+    victim.write_bytes(_line(100))
+    held = os.open(victim, os.O_RDWR)  # an older process's append, holding only the file's lock
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        why = _not_written(_step(budget=150, rotate=100), project, _line(100))
+        survived = victim.exists()
+    finally:
+        os.close(held)
+
+    assert why == "the audit folder can't be held under its byte budget"
+    assert survived
+    assert list(_sizes(folder)) == ["2026-11-01.jsonl"]
+
+
+def test_a_file_the_budget_scan_cant_read_refuses_the_write_with_its_errno(
+    project: Path, clock: type[_Day], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    (folder / "2026-11-01.jsonl").write_bytes(_line(100))
+    chain = _chain(budget=10_000, rotate=5_000)
+    real_stat = os.stat
+
+    def failing(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if path == "2026-11-01.jsonl":
+            raise OSError(errno.EIO, "host text")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(audit_module.os, "stat", failing)
+    result = chain.call("example.read", encoded({}), context(project))
+    monkeypatch.setattr(audit_module.os, "stat", real_stat)
+
+    assert result.status.value == "ok"
+    assert [finding.message for finding in result.findings] == [
+        "This call's audit entry was not written: the audit folder or file refused the write (EIO)."
+    ]
+    assert list(_sizes(folder)) == ["2026-11-01.jsonl"]
+
+
+def test_a_line_that_exactly_fits_the_budget_is_written(project: Path, clock: type[_Day]) -> None:
+    _step(budget=100, rotate=100)._append(context(project), DAY, _line(100))
+
+    assert _sizes(project / AUDIT_PATH) == {f"{DAY}.jsonl": 100}
+
+
+def test_a_clean_file_fills_to_exactly_the_rotation_size_before_it_rotates(
+    project: Path, clock: type[_Day]
+) -> None:
+    step = _step(budget=1_000, rotate=200)
+
+    for _ in range(3):
+        step._append(context(project), DAY, _line(100))
+
+    assert _sizes(project / AUDIT_PATH) == {f"{DAY}.jsonl": 200, f"{DAY}.1.jsonl": 100}
+
+
+def test_a_torn_tail_costs_its_newline_against_the_rotation_size(project: Path, clock: type[_Day]) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    (folder / f"{DAY}.jsonl").write_bytes(b"x" * 99)  # a torn line, no newline
+
+    _step(budget=1_000, rotate=199)._append(context(project), DAY, _line(100))
+
+    assert _sizes(folder) == {f"{DAY}.jsonl": 99, f"{DAY}.1.jsonl": 100}
+
+
+def test_a_line_longer_than_the_rotation_size_is_refused_even_by_an_empty_file(
+    project: Path, clock: type[_Day]
+) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    (folder / f"{DAY}.jsonl").write_bytes(b"")
+
+    why = _not_written(_step(budget=1_000, rotate=100), project, _line(101))
+
+    assert why == "the entry is longer than the rotation size"
+    assert _sizes(folder) == {f"{DAY}.jsonl": 0}
+
+
+def test_a_day_whose_parts_are_spent_refuses_the_write(project: Path, clock: type[_Day]) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    last = f"{DAY}.{audit_module._MAX_PART}.jsonl"
+    (folder / last).write_bytes(_line(100))
+
+    why = _not_written(_step(budget=1_000, rotate=100), project, _line(100))
+
+    assert why == "the audit day has no file name left to rotate to"
+    assert list(_sizes(folder)) == [last]
+    assert audit_module._MAX_PART == 999_999_999
+    assert audit_module._AUDIT_FILE.match(last) and not audit_module._AUDIT_FILE.match(
+        f"{DAY}.1000000000.jsonl"
+    )
