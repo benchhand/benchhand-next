@@ -7,6 +7,7 @@ so an edge never holds a body (spec 011, FR-060; lead ruling (A) on PR 124)."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -17,6 +18,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import (
     BodyFactory,
+    CallContext,
     CallState,
     Envelope,
     RegistryRefused,
@@ -25,6 +27,7 @@ from benchhand_core.middleware import (
     ToolBody,
     build_chain,
 )
+from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.tools import wiring
 
@@ -91,3 +94,37 @@ def test_a_factory_for_a_tool_with_no_descriptor_raises_what_the_registry_raises
     with pytest.raises(RegistryRefused) as refused:
         build_chain(Inputs(), defined_flags=(), enabled_flags=(), folder=folder)
     assert [finding.subject for finding in refused.value.findings] == ["ghost.tool"]
+
+
+SHIPPED_TOOLS = [
+    entry["descriptor"]["name"]
+    for entry in json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
+]
+
+
+def test_every_shipped_descriptor_has_a_body_in_the_wiring() -> None:
+    assert SHIPPED_TOOLS
+    assert set(SHIPPED_TOOLS) <= set(wiring.BODIES)
+
+
+def test_the_shipped_registry_loads_with_the_real_wiring() -> None:
+    registry, _chain = build_chain(Inputs(), defined_flags=(), enabled_flags=())
+    assert set(registry.view(Surface.cli)) <= set(SHIPPED_TOOLS)
+
+
+@pytest.mark.parametrize("tool", SHIPPED_TOOLS)
+def test_a_stub_body_fails_with_tool_not_built_through_the_chain(tool: str, tmp_path: Path) -> None:
+    if wiring.BODIES[tool].__qualname__.split(".")[0] != "_not_built":
+        pytest.skip(f"{tool} has its real body")
+    _registry, chain = build_chain(Inputs(), defined_flags=(), enabled_flags=())
+    context = CallContext(
+        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
+    )
+    result = chain.call(tool, json.dumps(STUB_ARGUMENTS.get(tool, {})).encode(), context)
+    assert result.status == EnvelopeStatus.error
+    assert [(f.code, f.message) for f in result.findings] == [("tool.not_built", f"{tool} isn't built yet")]
+    assert result.next_actions == []
+
+
+STUB_ARGUMENTS = {"rules.compile": {"root": "design/rules"}}
+"""The arguments a tool needs beyond an empty object, to pass its input schema."""

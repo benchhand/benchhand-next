@@ -3,14 +3,53 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The body factory of each built tool, by tool name, which ``build_chain`` binds to a run's inputs (spec 011,
-FR-060). Each tool's owner adds its entry."""
+FR-060). Each tool's owner adds its entry.
+
+``ToolRegistry.load`` refuses a descriptor with no body (011 FR-070), so each shipped tool not yet built binds a
+stub that ends the call in an error with ``tool.not_built`` until its owner replaces it with the real body."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from benchhand_core.middleware.build import BodyFactory
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
-BODIES: Mapping[str, BodyFactory] = MappingProxyType({})
+from benchhand_core.middleware import findings as codes
+from benchhand_core.middleware.build import BodyFactory, RunInputs
+from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
+from benchhand_core.record.finding import Severity
+
+TOOL_NOT_BUILT = "tool.not_built"
+"""The code of the finding a stub body gives (provisional, from PR 124, bhn-5z9q)."""
+
+
+def _not_built(tool: str) -> BodyFactory:
+    """A factory of a stub body that fails the call, naming ``tool``; it reads and writes nothing."""
+
+    def factory(_inputs: RunInputs) -> ToolBody:
+        def body(_call: CallState) -> Envelope:
+            message = f"{tool} isn't built yet"
+            finding = codes.chain_finding(TOOL_NOT_BUILT, Severity.error, tool, message)
+            return Envelope(
+                status=EnvelopeStatus.error,
+                warm=True,
+                warm_reason=NO_PROVIDER_RAN,
+                findings=[finding],
+                next_actions=[],
+            )
+
+        return body
+
+    return factory
+
+
+BODIES: Mapping[str, BodyFactory] = MappingProxyType(
+    {
+        "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
+        "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
+    }
+)
 """The body factory of each built tool, by tool name."""
