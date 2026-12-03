@@ -3579,6 +3579,22 @@ tools:
     source:
       kind: plan
       ref: docs/design-plan.md:378
+  - name: record.write_decision
+    capability: record-ops
+    access: write
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: specs/012-decisions-approvals/spec.md:515
+    note: 'Writes and updates a design decision (retitle, status change,
+      supersede) through spec 012''s decision writer; flow.transition writes
+      the gate decisions. Owner: the Phase 3 typed record operations spec,
+      epic bhn-32ac, bead bhn-qnui (owner, 2026-12-03; spec 012 FR-050).'
   - name: record.check_machine_profile
     capability: machine-profile
     access: read

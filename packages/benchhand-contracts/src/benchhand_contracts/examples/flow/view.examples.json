@@ -43,7 +43,31 @@
               "accepted_not_verified": true
             }
           ],
-          "findings_by_route": []
+          "findings_by_route": [],
+          "packets": [],
+          "release_checks": [
+            {
+              "check": "sweep.full",
+              "iteration": "release",
+              "present": true,
+              "bound": true,
+              "sealed": true,
+              "complete": true
+            }
+          ],
+          "release_results": [
+            {
+              "check": "sweep.full",
+              "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+              "obligation": "assembly.access@op:op-1",
+              "outcome": "unknown",
+              "due": true,
+              "in_scope": true,
+              "accepted_not_verified": true
+            }
+          ],
+          "failed": [],
+          "outputs": []
         }
       ],
       "invalid": [
@@ -138,7 +162,31 @@
                 "accepted_not_verified": true
               }
             ],
-            "findings_by_route": []
+            "findings_by_route": [],
+            "packets": [],
+            "release_checks": [
+              {
+                "check": "sweep.full",
+                "iteration": "release",
+                "present": true,
+                "bound": true,
+                "sealed": true,
+                "complete": true
+              }
+            ],
+            "release_results": [
+              {
+                "check": "sweep.full",
+                "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                "obligation": "assembly.access@op:op-1",
+                "outcome": "unknown",
+                "due": true,
+                "in_scope": true,
+                "accepted_not_verified": true
+              }
+            ],
+            "failed": [],
+            "outputs": []
           }
         },
         {
@@ -168,6 +216,30 @@
               }
             ],
             "findings_by_route": [],
+            "packets": [],
+            "release_checks": [
+              {
+                "check": "sweep.full",
+                "iteration": "release",
+                "present": true,
+                "bound": true,
+                "sealed": true,
+                "complete": true
+              }
+            ],
+            "release_results": [
+              {
+                "check": "sweep.full",
+                "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                "obligation": "assembly.access@op:op-1",
+                "outcome": "unknown",
+                "due": true,
+                "in_scope": true,
+                "accepted_not_verified": true
+              }
+            ],
+            "failed": [],
+            "outputs": [],
             "x-conformance-unknown": true
           }
         },
@@ -197,7 +269,31 @@
                 "accepted_not_verified": true
               }
             ],
-            "findings_by_route": []
+            "findings_by_route": [],
+            "packets": [],
+            "release_checks": [
+              {
+                "check": "sweep.full",
+                "iteration": "release",
+                "present": true,
+                "bound": true,
+                "sealed": true,
+                "complete": true
+              }
+            ],
+            "release_results": [
+              {
+                "check": "sweep.full",
+                "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                "obligation": "assembly.access@op:op-1",
+                "outcome": "unknown",
+                "due": true,
+                "in_scope": true,
+                "accepted_not_verified": true
+              }
+            ],
+            "failed": [],
+            "outputs": []
           }
         }
       ]
@@ -317,7 +413,31 @@
               "accepted_not_verified": true
             }
           ],
-          "findings_by_route": []
+          "findings_by_route": [],
+          "packets": [],
+          "release_checks": [
+            {
+              "check": "sweep.full",
+              "iteration": "release",
+              "present": true,
+              "bound": true,
+              "sealed": true,
+              "complete": true
+            }
+          ],
+          "release_results": [
+            {
+              "check": "sweep.full",
+              "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+              "obligation": "assembly.access@op:op-1",
+              "outcome": "unknown",
+              "due": true,
+              "in_scope": true,
+              "accepted_not_verified": true
+            }
+          ],
+          "failed": [],
+          "outputs": []
         }
       ],
       "invalid": [
@@ -346,7 +466,31 @@
                 "accepted_not_verified": true
               }
             ],
-            "findings_by_route": []
+            "findings_by_route": [],
+            "packets": [],
+            "release_checks": [
+              {
+                "check": "sweep.full",
+                "iteration": "release",
+                "present": true,
+                "bound": true,
+                "sealed": true,
+                "complete": true
+              }
+            ],
+            "release_results": [
+              {
+                "check": "sweep.full",
+                "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                "obligation": "assembly.access@op:op-1",
+                "outcome": "unknown",
+                "due": true,
+                "in_scope": true,
+                "accepted_not_verified": true
+              }
+            ],
+            "failed": [],
+            "outputs": []
           }
         },
         {
@@ -376,6 +520,30 @@
               }
             ],
             "findings_by_route": [],
+            "packets": [],
+            "release_checks": [
+              {
+                "check": "sweep.full",
+                "iteration": "release",
+                "present": true,
+                "bound": true,
+                "sealed": true,
+                "complete": true
+              }
+            ],
+            "release_results": [
+              {
+                "check": "sweep.full",
+                "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                "obligation": "assembly.access@op:op-1",
+                "outcome": "unknown",
+                "due": true,
+                "in_scope": true,
+                "accepted_not_verified": true
+              }
+            ],
+            "failed": [],
+            "outputs": [],
             "x-conformance-unknown": true
           }
         },
@@ -405,7 +573,31 @@
                 "accepted_not_verified": true
               }
             ],
-            "findings_by_route": []
+            "findings_by_route": [],
+            "packets": [],
+            "release_checks": [
+              {
+                "check": "sweep.full",
+                "iteration": "release",
+                "present": true,
+                "bound": true,
+                "sealed": true,
+                "complete": true
+              }
+            ],
+            "release_results": [
+              {
+                "check": "sweep.full",
+                "bundle": ".benchhand/sealed/checks/v3/assembly-access",
+                "obligation": "assembly.access@op:op-1",
+                "outcome": "unknown",
+                "due": true,
+                "in_scope": true,
+                "accepted_not_verified": true
+              }
+            ],
+            "failed": [],
+            "outputs": []
           }
         }
       ]

@@ -130,6 +130,7 @@ uv run pytest packages/benchhand-core/tests/middleware/test_audit_step.py
 Expected:
 
 - each call, including a refused and a failed one, writes one line to `.benchhand/logs/audit/<date>.jsonl`;
+  after a rotation by size, it writes to `<date>.<n>.jsonl`, where n is 1, 2 and so on;
 - every line validates against `tool/audit`;
 - no line holds an argument value;
 - an unwritable logs folder leaves the call's status and payload as they were and adds the warning
