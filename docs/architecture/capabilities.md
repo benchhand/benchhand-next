@@ -591,7 +591,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
-| `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:717` | – |
+| `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:719` | – |
 | `selection.assess` | [selection-assessment](#selection-assessment) | read | not yet defined | `record/manufacturing-selection.schema.json` | sync | none | P3 | proposed | catalogue: `selection.py` | `selection.py` |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
