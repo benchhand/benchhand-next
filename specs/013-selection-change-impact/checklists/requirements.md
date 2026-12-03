@@ -41,5 +41,5 @@ SPDX-License-Identifier: MPL-2.0
 
 - The spec names record fields and tool names because they are the contract boundary other specs share
   (ADR-0017), not as an implementation choice.
-- The open points (refresh behaviour, recheck phase, recheck threshold writer, the approvals boundary and a
-  selection-currency flow fact) go to clarify, not as markers in the spec.
+- The five clarify questions (refresh behaviour, recheck phase, the `recheck_from` writer, the approvals
+  boundary and the selection-currency fact) were answered on 2026-12-03; see the spec's Clarifications.

@@ -14,7 +14,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **Input**: User description: "Platform spec 22 of the owner's list (phase-2), Selection, change impact and
 re-checks. It covers the `selection-assessment`, `change-impact` and `design-recheck` capabilities and their
-tools `selection.assess`, `flow.impact`, `recheck.stamp`, `recheck.verify` and `recheck.diff`."
+tools `selection.assess`, `flow.impact`, `recheck.stamp` and `recheck.verify`."
 
 A design record changes all the time. Three questions follow each change, and this spec answers them:
 
@@ -39,7 +39,23 @@ Actors:
 
 ## Clarifications
 
-None yet. The clarify questions are pending with the owner.
+### Session 2026-12-03
+
+- Q: What does the selection digest refresh do at a stage advance? → A: It re-runs the assessment on the
+  current record and records the result with the digest it read. A confirmed choice whose inputs changed is
+  reported reopened and is never restamped. (FR-002, FR-003)
+- Q: Does this spec deliver `design-recheck` (stamp and verify) in Phase 2? → A: Yes. The services land in
+  Phase 2 and the tools bind in Phase 3, and this spec resolves the open question `no-phase` for recheck.
+  Installing a git hook stays out of scope. (US6, FR-032 to FR-038)
+- Q: Who writes the lowered `recheck_from` that impact proposes? → A: Spec 001's flow engine applies the
+  proposal at the next transition, lowering only, with a decision record. Impact only proposes. (FR-026,
+  FR-043)
+- Q: Where is the line between this spec and the approvals spec (list item 16) for the approved items a change
+  affects? → A: This spec gives the change set: the changed subjects and domains, and the additions. The
+  approvals spec owns the CEL affected-items rule, the item fingerprints and `changed_since_approval`. (FR-027)
+- Q: Should the flow read a selection-currency fact before `layout_freeze`? → A: Yes. An optional `current`
+  fact on `SelectionFacts`, guarded with `has()` per spec 001 FR-060, which `layout_freeze` requires. Spec 001
+  owns the contract change, and this spec produces the fact. (FR-044)
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -66,6 +82,8 @@ current selection inputs.
    record the confirmation as current. The choice is reported reopened, and the next human gate confirms it.
 4. **Given** a record that fails its schema, **When** the refresh runs, **Then** it gives a named finding, writes
    nothing, and the advance gets the finding.
+5. **Given** a recorded assessment whose digest differs from the current one, **When** the flow reaches
+   `layout_freeze`, **Then** the selection-currency fact is false and the gate does not pass.
 
 ---
 
@@ -134,12 +152,12 @@ obligations and evidence stale.
 
 ### User Story 4 - A change reopens the right checks and approvals, not the stage (Priority: P2)
 
-After a change, the impact result says from which stage the checks must run again, and which approved items it
-touched. The stage stays where it is. After design freeze, it names the affected parts and their dependents for
-the engineering change.
+After a change, the impact result says from which stage the checks must run again, and gives the change set
+that the approvals spec reads to find the approved items it touched. The stage stays where it is. After design
+freeze, it names the affected parts and their dependents for the engineering change.
 
 **Why this priority**: ADR-0019 depends on it, but the approvals spec owns the approval state, so this story
-delivers the inputs and the recheck threshold.
+delivers the inputs and the proposed recheck threshold, which spec 001's flow engine applies.
 
 **Independent Test**: A change to one of two approved interfaces gives a change set that names only that
 interface. An orientation change at `analysis` proposes a recheck from `detail`, and never proposes a later
@@ -182,10 +200,11 @@ to get a changed `source` fingerprint, and no other domain changes.
 
 Before the user commits design changes past the recheck threshold, the agent stamps the staged record. The stamp
 binds the evidence packet of that record to the gate transition the stage was approved by. Verify refuses a
-missing, stale or malformed stamp with one named finding. Diff shows what changed since the stamp.
+missing, stale or malformed stamp with one named finding, and a stale stamp's finding lists what changed since
+the stamp.
 
-**Why this priority**: It guards the commit history, not the flow. Whether it ships in Phase 2 is a clarify
-question (the catalogue gives it no phase).
+**Why this priority**: It guards the commit history, not the flow. It ships in Phase 2 (clarified
+2026-12-03), with its tools bound in Phase 3.
 
 **Independent Test**: Port `reference/skills/cad-recheck/tests/test_recheck.py` (61 cases) and its
 `verify-project` fixture, with the IR-087 acceptance test.
@@ -227,12 +246,14 @@ question (the catalogue gives it no phase).
   reads. A part's colour and the confirmation of the choice MUST NOT be selection inputs, and a material profile
   MUST be one. (Source: `test_impact.py` class `Selection`; contract `record/manufacturing-selection`,
   `assessment.input_sha256`.)
-- **FR-002**: A refresh service MUST assess the selection on the current record and record the assessment with
-  the digest of the inputs it read, so that no placeholder digest or record is ever needed. (Source: IR-077,
-  IR-083; spec 001 FR-051.)
+- **FR-002**: A refresh service MUST re-run the selection assessment on the current record. It MUST record the
+  result with the digest of the inputs it read, so that no placeholder digest or record is ever needed. It MUST
+  NOT write the current digest without re-running the assessment. (Source: IR-077, IR-083; spec 001 FR-051;
+  owner, 2026-12-03, Q1.)
 - **FR-003**: The refresh MUST NOT record a confirmed choice as current when its inputs changed since the
-  confirmation; it MUST report the choice reopened. (Source: `test_impact.py`
-  `a_changed_selection_input_reopens_the_confirmed_choice`; ADR-0019 §2 and §3; constitution V.)
+  confirmation, and MUST NOT restamp it. It MUST report the choice reopened, for the next human gate to confirm.
+  (Source: `test_impact.py` `a_changed_selection_input_reopens_the_confirmed_choice`; ADR-0019 §2 and §3;
+  constitution V; owner, 2026-12-03, Q1.)
 - **FR-004**: The refresh MUST be callable by the flow engine at each stage advance through a service
   interface that spec 001's end-to-end test calls in place of its stub (bead `bhn-58gb`). It MUST write through
   the record store and nothing else. (Source: lead 001-Q6; spec 001 FR-051.)
@@ -302,12 +323,14 @@ question (the catalogue gives it no phase).
   read, through spec 006's assembly inventory, so no requirement or fingerprint is dropped. (Source: IR-068;
   `docs/specs/record-validation.md`, deferred to selection-assessment.)
 - **FR-026**: Impact MUST propose the earliest stage whose checks must run again as a recheck threshold. The
-  proposal MUST NOT be later than the recorded `recheck_from`, and impact MUST NOT propose a change to
-  `flow.stage`. (Source: ADR-0019 §2; `test_impact.py`
-  `a_reopened_stage_never_raises_the_recheck_threshold`.)
+  proposal MUST NOT be later than the recorded `recheck_from`. Impact MUST NOT write `recheck_from` and MUST
+  NOT propose a change to `flow.stage`; spec 001's flow engine applies the proposal (FR-043). (Source: ADR-0019
+  §2; `test_impact.py` `a_reopened_stage_never_raises_the_recheck_threshold`; owner, 2026-12-03, Q3.)
 - **FR-027**: Impact MUST give the change set that the approvals spec's affected-items rule reads: the changed
-  subjects and domains, and each new subject as an addition. It MUST NOT compute `changed_since_approval`
-  itself. (Source: ADR-0019 §1, §2, §4; design plan, design changes after an approval.)
+  subjects and domains, and each new subject as an addition. It MUST NOT evaluate the affected-items rule,
+  compute approved-item fingerprints or compute `changed_since_approval`; the approvals spec (list item 16)
+  owns all three. (Source: ADR-0019 §1, §2, §4; design plan, design changes after an approval; owner,
+  2026-12-03, Q4.)
 - **FR-028**: After design freeze, impact MUST name the changed parts and every part that depends on them as the
   engineering change's affected parts. (Source: ADR-0019 §5; contract `record/product`, `flow.change`.)
 - **FR-029**: A guideline set's edit MUST change the `source` fingerprint of only the parts whose capability
@@ -335,21 +358,34 @@ question (the catalogue gives it no phase).
   `the_recheck_threshold_may_move_earlier_but_never_later`.)
 - **FR-037**: Malformed stamp, decision or gate input MUST give one named finding with exit 1 on every path.
   (Source: IR-087; RULE-08.)
-- **FR-038**: Diff MUST list the record inputs that changed since the stamp. (Source: capability
-  `design-recheck`, `recheck.diff`.)
+- **FR-038**: When verify finds a stale stamp, its finding MUST list the record inputs that changed since the
+  stamp. The catalogue drops a separate `recheck.diff` tool, because the prototype's `stamp.py`
+  has no diff mode. (Source: capability `design-recheck`; catalogue, `recheck.diff` dropped.)
 
 **Tools and shared rules**
 
-- **FR-039**: `selection.assess`, `flow.impact` and `recheck.verify` and `recheck.diff` MUST be read tools, and
-  `recheck.stamp` a write tool, each with stage-gate class `none`, described as spec 011 tool descriptors and
-  bound in Phase 3. This spec MUST NOT specify their validation, policy check, audit, provenance, caching or
-  telemetry. (Source: spec 011 FR-001, FR-006, FR-008; owner, 2026-11-28.)
+- **FR-039**: `selection.assess`, `flow.impact` and `recheck.verify` MUST be read tools, and `recheck.stamp` a
+  write tool, each with stage-gate class `none`, described as spec 011 tool descriptors and bound in Phase 3.
+  This spec MUST NOT specify their validation, policy check, audit, provenance, caching or telemetry. (Source:
+  spec 011 FR-001, FR-006, FR-008; owner, 2026-11-28; owner, 2026-12-03, Q2.)
 - **FR-040**: A service whose work exceeds the synchronous budget MUST return a job through spec 004. (Source:
   ADR-0018; spec 004.)
-- **FR-041**: Every bound this spec needs, such as the size of an impact result or a diff, MUST be a named limit
+- **FR-041**: Every bound this spec needs, such as the size of an impact result or a changed-inputs list, MUST be a named limit
   in the registry of ADR-0024, never a hard-coded value. (Source: ADR-0024 §2.)
 - **FR-042**: Every finding MUST carry spec 008's finding shape, and every result MUST be spec 008's envelope.
   (Source: spec 008; constitution V.)
+
+**Clarified 2026-12-03**
+
+- **FR-043**: The proposed recheck threshold of FR-026 MUST be in the form spec 001's flow engine reads at the
+  next transition. The engine applies it only when it lowers `recheck_from`, and writes a decision record when
+  it does. This spec MUST NOT provide a writer of `recheck_from`. (Source: owner, 2026-12-03, Q3; spec 001, the
+  flow engine as the only writer of the flow state; IR-083.)
+- **FR-044**: This spec MUST produce the selection-currency fact: `current` is true when the recorded
+  assessment's digest equals the digest of the current selection inputs, and absent when no assessment is
+  recorded. The fact fills the optional `current` field of `SelectionFacts` that spec 001 adds, and
+  `layout_freeze` requires it under a `has()` guard, so a missing fact fails the gate and never passes it.
+  (Source: owner, 2026-12-03, Q5; spec 001 FR-060; constitution V.)
 
 ### Key Entities
 
@@ -361,6 +397,8 @@ question (the catalogue gives it no phase).
 - **Change set**: per subject, the dependency domains that changed between two record states, with the additions.
 - **Impact result**: the change set, stale obligations and evidence with their domains, carry-forward candidates,
   the selection comparison, the proposed recheck threshold and, after freeze, the affected parts.
+- **Selection-currency fact**: the `current` field of the flow's `SelectionFacts`. It says whether the recorded
+  assessment read the current inputs, and `layout_freeze` requires it (spec 001 owns the field).
 - **Recheck stamp**: the evidence packet of a staged record, bound to the gate transition, with the record and
   expected-obligation digests.
 
@@ -384,8 +422,9 @@ question (the catalogue gives it no phase).
 
 - **Owner's list.** This is item 22, phase-2. The services land in Phase 2, and the tools bind in Phase 3 with
   spec 011's chain, as in spec 001.
-- **Recheck phase.** The catalogue gives `design-recheck` no phase (open question `no-phase`), the register puts
-  IR-087 in Phase 2, and the owner's item 22 names re-checks. This spec assumes Phase 2 and asks the owner.
+- **Recheck phase.** The recheck services land in Phase 2 and their tools bind in Phase 3 (owner,
+  2026-12-03). This resolves the open question `no-phase` for `design-recheck` only; the middleware chain, the
+  provider host, `policy-default` and the work module keep it open.
 - **Record folder.** The spec says "the record". ADR-0023 renames `hw/` to `design/`; the code follows bead
   `bhn-aef`.
 - **Carry-forward acceptance.** Accepting a carry-forward is a decision, which the approvals spec records (bead
@@ -396,8 +435,14 @@ Other specs own these, and this spec depends on them:
 
 - **Spec 011**: tool descriptors and the middleware chain.
 - **Spec 001**: the flow engine, which calls the refresh at each advance, `flow.yaml` and the activation facts.
-- **The approvals spec, item 16 (012)**: decision records, the approval scope, `changed_since_approval` and the
-  affected-items rule that reads FR-027's change set.
+  Two answers of 2026-12-03 put work in spec 001:
+  - the flow engine applies the lowered `recheck_from` that impact proposes (FR-043);
+  - spec 001 owns the contract change that adds an optional `current` fact to `SelectionFacts`, and
+    `layout_freeze` requires it (FR-044). At the tasks step this is a task-edge candidate: the 013 task that
+    produces the fact consumes spec 001's contract task.
+- **The approvals spec, list item 16**: decision records, the approval scope, `changed_since_approval`, the item
+  fingerprints and the affected-items rule that reads FR-027's change set. Its own clarify answers on this
+  boundary (its Q4) were also A, so the two specs agree on the line.
 - **Spec 002**: the CEL pipeline that compiles that rule.
 - **Spec 003**: version snapshots, the `--since-version` baseline and the storage paths.
 - **Spec 004**: jobs.
@@ -415,7 +460,7 @@ Out of scope:
 
 ## Current state
 
-On `main` at `824286ce`:
+On `main` at `36ead471`:
 
 - **Contracts.** `record/manufacturing-selection` is generated
   (`packages/benchhand-contracts/src/benchhand_contracts/models/record/manufacturing_selection_schema.py`),
@@ -430,6 +475,7 @@ On `main` at `824286ce`:
 - **Not built.** No selection assessment, digest refresh, impact comparison, occurrence resolver or recheck
   service exists in `benchhand-core`. The tool registry
   (`packages/benchhand-contracts/src/benchhand_contracts/tools/registry.json`) holds three tools, none of this
-  spec's, and the catalogue check compares it with the catalogue, where all five tools are `proposed`.
+  spec's, and the catalogue check compares it with the catalogue. There, `selection.assess`, `flow.impact`,
+  `recheck.stamp` and `recheck.verify` are `proposed` and `recheck.diff` is `dropped`.
 - **Flow.** Spec 001's end-to-end test (bead `bhn-lnu`) is not on `main` yet. Its bead says it calls a stub
   selection-digest hook marked for bead `bhn-58gb`, which this spec's refresh replaces.
