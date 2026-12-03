@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``build_chain``: the chain package binds the wiring's body factories to a run's inputs and loads the registry,
+so an edge never holds a body (spec 011, FR-060; lead ruling (A) on PR 124)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+
+import pytest
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.config.load import ConfigRead
+from benchhand_core.middleware import (
+    BodyFactory,
+    CallState,
+    Envelope,
+    RegistryRefused,
+    RunInputs,
+    Surface,
+    ToolBody,
+    build_chain,
+)
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.tools import wiring
+
+from .conftest import tool_descriptor, write_registry
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """A run's inputs as a body factory sees them, with no configuration file."""
+
+    project_root: Path | None = None
+    config_files: tuple[ConfigRead, ...] = ()
+
+    def config(self) -> BenchhandConfig:
+        return BenchhandConfig()
+
+    def report_config(self, call: CallState) -> Envelope | None:
+        return None
+
+
+def _body(call: CallState) -> Envelope:
+    return Envelope(
+        status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+    )
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch, bodies: dict[str, BodyFactory]) -> None:
+    monkeypatch.setattr(wiring, "BODIES", MappingProxyType(bodies))
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    return write_registry(tmp_path / "tools", tool_descriptor("policy.get"))
+
+
+def test_each_factory_of_the_wiring_is_bound_to_the_run_s_inputs(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[RunInputs] = []
+
+    def factory(inputs: RunInputs) -> ToolBody:
+        given.append(inputs)
+        return _body
+
+    _wire(monkeypatch, {"policy.get": factory})
+    inputs = Inputs()
+    registry, _chain = build_chain(inputs, defined_flags=(), enabled_flags=(), folder=folder)
+    assert given == [inputs] and given[0] is inputs
+    assert list(registry.view(Surface.cli)) == ["policy.get"]
+
+
+def test_an_empty_wiring_gives_a_registry_with_no_bodies(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wire(monkeypatch, {})
+    registry, _chain = build_chain(Inputs(), defined_flags=(), enabled_flags=(), folder=folder)
+    assert registry.view(Surface.cli) == {}
+
+
+def test_a_factory_for_a_tool_with_no_descriptor_raises_what_the_registry_raises(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wire(monkeypatch, {"ghost.tool": lambda _inputs: _body})
+    with pytest.raises(RegistryRefused) as refused:
+        build_chain(Inputs(), defined_flags=(), enabled_flags=(), folder=folder)
+    assert [finding.subject for finding in refused.value.findings] == ["ghost.tool"]
