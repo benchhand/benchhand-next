@@ -345,7 +345,7 @@ def _chain(inputs: EdgeInputs, folder: Traversable) -> tuple[ToolRegistry, Chain
         return build_chain(
             inputs,
             defined_flags={flag.key for flag in FLAGS},
-            enabled_flags=inputs.flags.enabled(),
+            enabled_flags=inputs.flags.enabled,
             folder=folder,
         )
     except RegistryRefused as refused:
