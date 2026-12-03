@@ -208,20 +208,9 @@ export type Criterion = {
 /**
  * What a statement, finding or evidence is about: the product, a part (with an optional occurrence, component, operation, feature and region), an interface or an assembly operation. Faces and solids are named semantically, never by persistent index
  */
-export type Subject = (
-  | {
-      [k: string]: unknown;
-    }
-  | {
-      [k: string]: unknown;
-    }
-  | {
-      [k: string]: unknown;
-    }
-  | {
-      [k: string]: unknown;
-    }
-) & {
+export type Subject = {
+  [k: string]: unknown;
+} & {
   product?: true;
   /**
    * A part number
@@ -241,172 +230,7 @@ export type Subject = (
    */
   assembly_operation?: string;
   requirements?: RequirementIds;
-} & (
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-  ) & {
-    product?: true;
-    /**
-     * A part number
-     */
-    PN?: string;
-    /**
-     * One physical instance: @ followed by an occurrence id
-     */
-    occurrence?: string;
-    component?: string;
-    operation?: string;
-    feature?: string;
-    region?: string;
-    interface?: string;
-    /**
-     * an assembly.yaml operations id
-     */
-    assembly_operation?: string;
-    requirements?: RequirementIds;
-  } & (
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-  ) & {
-    product?: true;
-    /**
-     * A part number
-     */
-    PN?: string;
-    /**
-     * One physical instance: @ followed by an occurrence id
-     */
-    occurrence?: string;
-    component?: string;
-    operation?: string;
-    feature?: string;
-    region?: string;
-    interface?: string;
-    /**
-     * an assembly.yaml operations id
-     */
-    assembly_operation?: string;
-    requirements?: RequirementIds;
-  } & (
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-  ) & {
-    product?: true;
-    /**
-     * A part number
-     */
-    PN?: string;
-    /**
-     * One physical instance: @ followed by an occurrence id
-     */
-    occurrence?: string;
-    component?: string;
-    operation?: string;
-    feature?: string;
-    region?: string;
-    interface?: string;
-    /**
-     * an assembly.yaml operations id
-     */
-    assembly_operation?: string;
-    requirements?: RequirementIds;
-  } & (
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-  ) & {
-    product?: true;
-    /**
-     * A part number
-     */
-    PN?: string;
-    /**
-     * One physical instance: @ followed by an occurrence id
-     */
-    occurrence?: string;
-    component?: string;
-    operation?: string;
-    feature?: string;
-    region?: string;
-    interface?: string;
-    /**
-     * an assembly.yaml operations id
-     */
-    assembly_operation?: string;
-    requirements?: RequirementIds;
-  } & (
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-    | {
-        [k: string]: unknown;
-      }
-  ) & {
-    product?: true;
-    /**
-     * A part number
-     */
-    PN?: string;
-    /**
-     * One physical instance: @ followed by an occurrence id
-     */
-    occurrence?: string;
-    component?: string;
-    operation?: string;
-    feature?: string;
-    region?: string;
-    interface?: string;
-    /**
-     * an assembly.yaml operations id
-     */
-    assembly_operation?: string;
-    requirements?: RequirementIds;
-  };
+};
 /**
  * @minItems 1
  */
@@ -677,6 +501,141 @@ export type Texts1 = [string, ...string[]];
  * @minItems 1
  */
 export type Texts2 = [string, ...string[]];
+export type ObligationOutcome = {
+  [k: string]: unknown;
+} & {
+  /**
+   * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+   */
+  obligation: string;
+  /**
+   * A check obligation's result; unknown is never a pass
+   */
+  outcome: "pass" | "fail" | "unknown" | "not_applicable" | "not_assessed";
+  /**
+   * Why a check was not assessed: its calibration is off, or no capability profile exists for it
+   */
+  reason?: "calibration_off" | "no_capability_profile";
+  /**
+   * Independent evidence facets, not an ordinal badge: each requirement and part can hold several
+   */
+  level?:
+    "cad_valid" | "geometrically_manufacturable" | "process_planned" | "simulation_supported" | "physically_validated";
+  method: string;
+  source?: Source;
+  uncertainty?: string;
+  /**
+   * what the method covered, and what it did not
+   */
+  coverage: string;
+  findings?: SemanticIds;
+};
+/**
+ * @minItems 1
+ */
+export type SemanticIds = [string, ...string[]];
+/**
+ * One immutable producer finding: subject and severity, the measured value with units or why it is unknown, the criterion and its source, the method and evidence, uncertainty, functional consequence, remedy with alternatives, and the recheck it needs
+ */
+export type Finding = {
+  [k: string]: unknown;
+} & {
+  id: string;
+  /**
+   * A stable finding code, such as process.fdm.overhang
+   */
+  code: string;
+  /**
+   * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+   */
+  obligation?: string;
+  subject: Subject;
+  severity: "critical" | "major" | "minor" | "info";
+  /**
+   * A check obligation's result; unknown is never a pass
+   */
+  outcome: "pass" | "fail" | "unknown" | "not_applicable" | "not_assessed";
+  /**
+   * Why a check was not assessed: its calibration is off, or no capability profile exists for it
+   */
+  reason?: "calibration_off" | "no_capability_profile";
+  measured:
+    | Quantity
+    | {
+        text: string;
+      }
+    | FactUnknown;
+  criterion: Criterion | FactUnknown;
+  requirements?: RequirementIds;
+  method: {
+    name: string;
+    tool?: string;
+    /**
+     * @minItems 1
+     */
+    evidence?: [FileHash, ...FileHash[]];
+  };
+  /**
+   * the uncertainty or the missing information
+   */
+  uncertainty: string;
+  assumptions?: Texts;
+  coverage?: string;
+  /**
+   * the functional consequence
+   */
+  consequence: string;
+  remedy?: string;
+  /**
+   * @minItems 1
+   */
+  alternatives?: [
+    {
+      text: string;
+      tradeoffs: string;
+    },
+    ...{
+      text: string;
+      tradeoffs: string;
+    }[]
+  ];
+  recheck: {
+    /**
+     * @minItems 1
+     *
+     * Items: A check family, such as process.fdm.support or interface.fit
+     */
+    families: [string, ...string[]];
+    /**
+     * @minItems 1
+     */
+    scope?: [Subject, ...Subject[]];
+    inputs?: Texts;
+    /**
+     * A flow stage, in flow order
+     */
+    earliest_stage:
+      | "ground"
+      | "intent"
+      | "specify"
+      | "concept"
+      | "layout"
+      | "parts"
+      | "detail"
+      | "bom"
+      | "analysis"
+      | "critique"
+      | "reconcile"
+      | "design_freeze"
+      | "release";
+  };
+  /**
+   * @minItems 1
+   *
+   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   */
+  decisions?: [string, ...string[]];
+};
 
 /**
  * Brief: the obligations, with their verification method (FR-067)
@@ -1790,6 +1749,14 @@ export interface IterationsAndCoverageView {
    * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
+  /**
+   * The iterations: the version's expected checks, each at its iteration, as flow/activation's VersionFacts.expected_checks holds them (FR-067, FR-072)
+   */
+  iterations: ExpectedCheckFacts[];
+  /**
+   * The coverage: the results of the expected checks, one per check, bundle and obligation, as flow/activation's VersionFacts.results holds them, applicable or not (FR-067, FR-072)
+   */
+  coverage: ResultFacts[];
 }
 /**
  * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
@@ -1831,7 +1798,36 @@ export interface FlowPhase2 {
   optional?: boolean;
 }
 /**
- * Issue a revision: the packets and their entry criteria (FR-067)
+ * One expected check of a version, at one iteration
+ */
+export interface ExpectedCheckFacts {
+  /**
+   * A check id of the checks_by_iteration list, such as sweep.full or evidence.check
+   */
+  check: string;
+  /**
+   * The iteration a checks_by_iteration list is evaluated for: a unit's inner loop, a commit, the provisional gate, the full gate, the design freeze or the release
+   */
+  iteration: "inner" | "commit" | "provisional" | "full" | "design_freeze" | "release";
+  /**
+   * A result of the check exists on the version
+   */
+  present: boolean;
+  /**
+   * Its bundle is bound to the version's manifest
+   */
+  bound: boolean;
+  /**
+   * Its seal verifies over every file it lists
+   */
+  sealed: boolean;
+  /**
+   * It has an outcome for every expected obligation
+   */
+  complete: boolean;
+}
+/**
+ * Issue a revision: the packets and their entry criteria (FR-067). The entry criteria are the facts FR-072 reads for an issue: the expected checks at the release iteration, their results, the failed checks and the applicable outputs. The if, which every view meets, narrows release_checks to the release iteration without a sibling beside the items' $ref
  */
 export interface PacketsView {
   /**
@@ -1851,6 +1847,30 @@ export interface PacketsView {
    * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
+  /**
+   * The packets: the version's validated manufacturing-check packets, each a result.json that spec 007's evidence reader collects from a sealed result bundle bound to the version and that meets record/manufacturing-check-result, upgraded in memory when it is the prototype's. A packet the reader refuses is never here: it stays its packet.invalid or packet.unupgradable finding, in the result envelope's findings. At most the ceiling of flow.max_view_packets, which counts these packets; a version with more than its tuned value refuses the view, which never drops a packet
+   *
+   * @maxItems 3200
+   */
+  packets: BenchhandManufacturingIntentCheckResultResultJsonOfAHwChecksVSBundle[];
+  /**
+   * The version's expected checks at the release iteration, which keeps the freeze's checks (FR-072)
+   */
+  release_checks: ExpectedCheckFacts[];
+  /**
+   * The results of the release iteration's checks, as flow/activation's VersionFacts.results holds them, applicable or not (FR-072)
+   */
+  release_results: ResultFacts[];
+  /**
+   * The expected checks with a failed applicable result on the version, as flow/activation's VersionFacts.failed holds them. Any one keeps the version from issue for good (FR-072)
+   *
+   * Items: A check id of the checks_by_iteration list, such as sweep.full or evidence.check
+   */
+  failed: string[];
+  /**
+   * The version's applicable outputs, each with its seal, as flow/activation's VersionFacts.outputs holds them (FR-072)
+   */
+  outputs: OutputFacts[];
 }
 /**
  * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
@@ -1890,6 +1910,108 @@ export interface FlowPhase3 {
    * True for a phase the project switches on, such as Make and test. Absent means false
    */
   optional?: boolean;
+}
+/**
+ * One producer's required-check packet for one version: the obligations it was asked to cover (enumerated from the record before it ran), one outcome per obligation, its findings, the dependency fingerprints it read and whether it covered every expected obligation. A producer cannot shrink its scope by omission: an expected obligation without an outcome makes the packet incomplete, and unknown never counts as pass. Ported to v3 from the prototype's manufacturing-check-result schema at reference_commit 412b5d9: its record_version is the v3 record_version
+ */
+export interface BenchhandManufacturingIntentCheckResultResultJsonOfAHwChecksVSBundle {
+  schema_version: 1;
+  /**
+   * The record format version these contracts describe. Any other value is refused, never guessed
+   */
+  record_version: 3;
+  /**
+   * the writing tool and its version
+   */
+  producer: string;
+  /**
+   * @minItems 1
+   */
+  scope: [Subject, ...Subject[]];
+  expected: Obligation[];
+  outcomes: ObligationOutcome[];
+  findings: Finding[];
+  /**
+   * sha256 of each input the producer read, by name, such as the part record, material and capability profiles and the geometry
+   */
+  dependencies: {
+    [k: string]: string;
+  };
+  /**
+   * true only when every expected obligation has an outcome
+   */
+  complete: boolean;
+  /**
+   * A check obligation's result; unknown is never a pass
+   */
+  result: "pass" | "fail" | "unknown" | "not_applicable" | "not_assessed";
+}
+/**
+ * One expected check, enumerated by manufacturing_intent.required_checks before any producer runs
+ */
+export interface Obligation {
+  /**
+   * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
+   */
+  id: string;
+  /**
+   * A check family, such as process.fdm.support or interface.fit
+   */
+  family: string;
+  subject: Subject;
+  /**
+   * Independent evidence facets, not an ordinal badge: each requirement and part can hold several
+   */
+  level:
+    "cad_valid" | "geometrically_manufacturable" | "process_planned" | "simulation_supported" | "physically_validated";
+  /**
+   * A flow stage, in flow order
+   */
+  stage:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * why it is required: the route kind, function, interface, requirement or service input it derives from
+   */
+  basis: string;
+  requirement?: string;
+  criterion?: string;
+}
+export interface FileHash {
+  /**
+   * A file path relative to the project root, under hw/, with no . or .. segment
+   */
+  path: string;
+  sha256: string;
+}
+/**
+ * One applicable output of a version
+ */
+export interface OutputFacts {
+  /**
+   * A part number
+   */
+  part?: string;
+  /**
+   * The output's path, as the version manifest's files key it
+   */
+  path: string;
+  sha256: string;
+  /**
+   * The version's seal covers the output with this sha256
+   */
+  sealed: boolean;
 }
 /**
  * Make and test: the trials (FR-067)
