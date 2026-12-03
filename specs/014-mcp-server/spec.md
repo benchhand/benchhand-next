@@ -182,6 +182,8 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 - A call with no `arguments` member: the chain gets the bytes of an empty object.
 - The client cancels a synchronous call: the body isn't interrupted, the call completes and keeps its audit entry, and its response is dropped. A job is cancelled only through `jobs.cancel`.
 - A call still blocked when the shutdown grace ends: the server ends its jobs and providers and exits without waiting for it (FR-006).
+- A job operation queued behind a slow `jobs.cancel` when shutdown starts: it never runs, and its call gets a refusal (FR-006).
+- A project bound after start whose file lowers a `server.*` limit: the lower value applies from the binding on (FR-040).
 - A client advertises roots but answers late: the working directory doesn't bind first, and a root that holds a record wins (FR-026).
 - More calls than the in-flight budget: the rest wait in arrival order, and a cancelled waiting call never runs.
 - Two roots each hold a project, and none is the working directory: no project is bound, and `project.open` is the next action.
@@ -208,7 +210,7 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
   3. end every job through spec 004 and every provider through spec 010, also when a call is still running at the end of the grace;
   4. exit, with status 0 on end of input and on a signal it handled.
 
-  The grace is a registered limit, `server.shutdown_grace_s`, default 10 s. Shutdown MUST NOT depend on a client's cancel, and a client's cancel MUST NOT start shutdown (FR-020). A call still running when the server exits gets no audit entry, and the phase doc MUST name that gap. (Source: ADR-0004; 004 FR-001, FR-031; design plan §8, container termination, inside the container; plan review round 1.)
+  The grace is a registered limit, `server.shutdown_grace_s`, default 10 s. Shutdown MUST NOT depend on a client's cancel, and a client's cancel MUST NOT start shutdown (FR-020). At the first end signal the server MUST fix one exit deadline: the grace plus spec 004's stop allowance, the longest one job stop takes. It MUST start no queued job operation after that signal, MUST remove the `--http` token file, and MUST exit by that deadline even when a call, a job operation or a cleanup step is still running. A call still running when the server exits gets no audit entry, and the Phase 3 checklist MUST name that gap. (Source: ADR-0004; 004 FR-001, FR-031; design plan §8, container termination, inside the container; plan review rounds 1 and 2.)
 
 **Protocol and client capabilities**
 
@@ -226,7 +228,7 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 
 **The call path**
 
-- **FR-015**: For a tool call, the edge MUST pass the chain the tool name as sent, the original bytes of the request's `arguments` member where the transport keeps them, and a call context with surface `mcp`. The original bytes MUST be the member's bytes as the client sent them, never a re-serialised form, so the chain's argument bound counts what was sent. A missing `arguments` member MUST be passed as the bytes of an empty object. (Source: 011 FR-064, FR-067, FR-069; epic `bhn-3ca0` note; plan review round 1.)
+- **FR-015**: For a tool call, the edge MUST pass the chain the tool name as sent, the original bytes of the request's `arguments` member where the transport keeps them, and a call context with surface `mcp`. The original bytes MUST be the member's bytes as the client sent them, never a re-serialised form, so the chain's argument bound counts what was sent. An `arguments` member that isn't an object MUST still reach the chain, which gives its audited refusal: the SDK's own params check MUST NOT answer it. A missing `arguments` member MUST be passed as the bytes of an empty object. (Source: 011 FR-036, FR-064, FR-067, FR-069; epic `bhn-3ca0` note; plan review rounds 1 and 2.)
 - **FR-016**: Where the transport keeps no original bytes, the edge MUST pass the RFC 8785 bytes of the parsed value. The phase doc MUST name the gap: a duplicate key in such a request can't be detected at that edge. (Source: epic `bhn-3ca0` note, 011 PR #16 supervisor ruling.)
 - **FR-017**: An unknown or `admin` tool name MUST go to the chain like any other name, so the answer is the chain's envelope with its audit entry. The server MUST NOT answer such a call with a protocol error. (Source: 011 FR-064.)
 - **FR-018**: The call context MUST hold these fields:
@@ -254,7 +256,7 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
   2. the one client root that holds a record, or, when several do, the root equal to the working directory;
   3. the working directory.
 
-  A `--project` folder that holds no record MUST be a start error. The working directory MUST NOT bind until the client's roots are known or shown to be unavailable. The server MUST ask for the roots outside any tool call, so a client on an earlier revision that sends them only on request is still heard. (Source: design plan §8, steps 1 and host notes; capability `project-session`; plan review round 1.)
+  A `--project` folder that holds no record MUST be a start error. The working directory MUST NOT bind until the client's roots are known or shown to be unavailable, and it MUST wait no later than one discovery deadline fixed when the client initialises. The server MUST ask for the roots outside any tool call, so a client on an earlier revision that sends them only on request is still heard. (Source: design plan §8, steps 1 and host notes; capability `project-session`; plan review rounds 1 and 2.)
 - **FR-027**: `project.open` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. With no argument it MUST report the bound project; with an absolute folder it MUST bind the session to that folder when none is bound and the folder holds a record. Its payload MUST name the project root, the source that set it, and whether the project is read-only. Its input and payload contracts MUST have one TypeSpec source. (Source: catalogue `project.open`; capability `project-session`; ADR-0017; 011 FR-057.)
 - **FR-028**: `project.open` MUST be refused with a reason and a next action, never a raised error, in two cases:
   - the folder holds no record. The next action MUST be the GROUND spec's create tool once it is in the `mcp` view, and `flow.guide` until then;
@@ -279,9 +281,9 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 
 **Budgets**
 
-- **FR-038**: The server MUST refuse a request message over its request bound before parsing it whole, without reaching the chain, and keep serving. The bound is the registered limit `server.max_request_bytes`, default 2 MiB, ceiling 32 MiB. It MUST be at least the chain's argument bound in force plus 64 KiB, so that arguments between the two get the chain's audited `chain.validation.arguments_too_large` refusal. A lower value MUST be refused at start with `settings.limit_out_of_range`. (Source: 011 FR-069; epic `bhn-3ca0` note; ADR-0024; CWE-400.)
+- **FR-038**: The server MUST refuse a request message over its request bound before parsing it whole, without reaching the chain, and keep serving. The bound is the registered limit `server.max_request_bytes`, default 2 MiB, ceiling 32 MiB. It MUST be at least the chain's argument bound in force plus 64 KiB, so that arguments between the two get the chain's audited `chain.validation.arguments_too_large` refusal. A lower value MUST be refused at start with `settings.limit_out_of_range`. The bound in force MUST be the only request bound on each transport: no library default MAY refuse a smaller request first. (Source: 011 FR-069; epic `bhn-3ca0` note; ADR-0024; CWE-400.)
 - **FR-039**: The server MUST run at most `server.max_in_flight_calls` calls at once, default 8, ceiling 64. Further calls MUST wait in arrival order, at most `server.max_waiting_calls`, default 64, ceiling 1024. A call beyond that MUST get a protocol error with the code `server.busy`, logged on stderr. This edge refusal is the one call outcome without an audit entry, and the phase doc MUST name it. (Source: 011 FR-069; ADR-0024; CWE-770.)
-- **FR-040**: Every `server.*` limit MUST be registered in spec 009's limit registry with `project may raise` false. A project's file MAY lower any of them. Only the user's file or `--limit` on the `mcp` command MAY raise one. (Source: ADR-0024, decisions 2, 3 and 5; plan review round 1.)
+- **FR-040**: Every `server.*` limit MUST be registered in spec 009's limit registry with `project may raise` false. A project's file MAY lower any of them. Only the user's file or `--limit` on the `mcp` command MAY raise one. The project's values MUST apply whenever its project binds, at start or later through a root, the working directory or `project.open`. They MUST be cross-checked like the start values (FR-038) and applied with the binding in one step. A project value that fails a check MUST be ignored for that limit with `settings.limit_out_of_range`. (Source: ADR-0024, decisions 2, 3 and 5; plan review rounds 1 and 2.)
 
 **Loopback HTTP**
 

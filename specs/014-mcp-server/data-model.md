@@ -71,7 +71,8 @@ default, which matches the spec's numbers.
 ceiling.
 At start the server also refuses a `server.max_request_bytes` below the chain's argument bound in force plus 64 KiB
 (FR-038). That bound comes from a `--limit`, the user's file or a project's lowering, so the contract's static
-minimum can't express it. A project file that lowers `server.max_request_bytes` below it is refused the same way.
+minimum can't express it. A project file's value below it is ignored at binding, the startup value stays, and the
+finding `settings.limit_out_of_range` reports it (research R12).
 
 ## Server state (memory only)
 
@@ -80,14 +81,24 @@ minimum can't express it. A project file that lowers `server.max_request_bytes` 
 One per process (FR-025, FR-050).
 
 - `session_id`: 32 random bytes, URL-safe, made at start. It holds no path, time or count.
-- `binding`: the ProjectBinding, or none.
+- `state`: one immutable SessionState, swapped whole under the session's lock (research R12).
 - `legacy_profiles`: one ClientProfile per legacy logical MCP session: the stdio connection, or one
   `Mcp-Session-Id` on an HTTP revision before 2026-07-28. Never keyed by TCP connection (plan M7).
 - `read_only`: from the client profile that reported a sandbox state.
 - `roots_state`: `pending`, `complete` or `unavailable`, for the root discovery of research R8. The working
   directory binds only once it leaves `pending`.
-- `shutting_down`: set once, at the first end signal.
+- `discovery_deadline`: the one absolute instant after which `roots_state` is `unavailable` if still `pending`: the
+  client's `initialized`, or its first request on 2026-07-28, plus 2 s. A fixed value, not a setting (research R8).
+- `shutting_down`: set once, at the first end signal, with `exit_deadline`: that instant plus
+  `server.shutdown_grace_s` plus spec 004's stop allowance (research R11).
 - `in_flight`: the count of calls whose workers haven't returned, which shutdown waits on (research R11).
+
+### SessionState
+
+- `binding`: the ProjectBinding, or none.
+- `budget`: the RequestBudget in force for that binding.
+
+A call reads the state once, when it is admitted, and keeps it to the end.
 
 ### ProjectBinding
 
@@ -110,7 +121,24 @@ in `legacy_profiles` for that logical session.
 
 ### RequestBudget
 
-The four `server.*` values in force, read once at start from the limit registry.
+The four `server.*` values in force, and the chain's argument bound they were cross-checked against.
+
+- **The startup budget**: from the default, the user's file and `--limit`, and the `--project` folder's file when
+  `--project` binds at start. It fixes the SDK's HTTP body cap and the worker pool's size, and a failed cross-check
+  of a user or `--limit` value is a start error (FR-038).
+- **At a later binding** (a root, the working directory or `project.open`): resolved again with the bound project's
+  file as the project layer. A project only lowers (FR-040). A project value that is out of range, or that breaks
+  the FR-038 cross-check, is ignored for that limit with `settings.limit_out_of_range`, and the startup value
+  stays. The new budget and the binding are swapped in one SessionState (research R12).
+
+### JobThread
+
+The one thread that owns the job service and its journal connection (research R4, R11).
+
+- `queue`: first in, first out. Closed at the first end signal: an operation not yet started gets the
+  `shutting-down` outcome, and its body answers `refused`.
+- `active`: the operation running, if any. An active `jobs.cancel` can take spec 004's whole stop allowance.
+- The job service's close is the last item the thread takes.
 
 ### ToolPorts
 

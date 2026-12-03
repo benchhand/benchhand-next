@@ -57,8 +57,8 @@ their own argument models (research R1).
   schema digest in `contracts.describe`'s payload. No second copy is written.
 
 **Storage**: none of its own. The session lives in memory. The `--http` token is one file in the user's state
-folder, mode 0600, removed at exit (research R7). The audit, jobs and retrieve handles belong to specs 011, 004 and
-008.
+folder, mode 0600, removed by shutdown's explicit cleanup (research R7, R11). The audit, jobs and retrieve handles
+belong to specs 011, 004 and 008.
 
 **Testing** (`docs/testing.md`):
 
@@ -198,15 +198,15 @@ change, with its own review, and this spec edits neither file. Until each lands,
 | Block | Phase | Needs | Delivers, and what others block on |
 | --- | --- | --- | --- |
 | **B1. Contracts and the binding seam** (lands first) | 3 | spec 011's registry (`bhn-hrzx`, closed) and limit registry | C1 to C3, the four `server.*` limit entries, `bound_registry()` with its ports. **Spec 009's `debug call` (`bhn-li5a`) and read-only generator (`bhn-y6x2`) block on `bound_registry()`.** Every spec that binds a Phase 3 body adds it to `bindings.py` from here on. |
-| **B2. The stdio server** | 3 | B1; spec 009's bodies for the three registered descriptors (`bhn-95yf` and its admin peers) for the shipped start. Spec 008's envelope at its final 0.x (`bhn-9l9`) is enough for fixture development only. **Public registration, the shipped registry served to a real client, needs C6, the envelope at `1.0.0`.** | `serve()` that spec 009's launcher (`bhn-n48f`) hands over to; the transport, negotiation, instructions, listing, call path, budgets, result delivery, the telemetry boundary and shutdown. The tests of research R2 (both bounds apart, a whitespace-heavy `arguments` over the chain's bound, the byte-exact slice, a late `id` past the 64 KiB prefix followed by a valid request) and of R11 (exit and cleanup with a worker still blocked at the end of the grace). **`bhn-n48f` and the parity swap `bhn-ne1a` block on `serve()`.** Runs on a fixture registry until every shipped descriptor has a body and C6 has landed. |
-| **B3. Session, `project.open`, `contracts.describe`** | 3 | B2; spec 003's `ProjectLayout` (on `main`) | Project resolution, root discovery outside tool calls with the working directory held back until it ends (research R8), the read-only state, both bodies, the schema and accepted-values resources, C4 and C5. Tests of a late root that outranks the working directory and of a client with no `roots`. |
+| **B2. The stdio server** | 3 | B1; spec 009's bodies for the three registered descriptors (`bhn-95yf` and its admin peers) for the shipped start. Spec 008's envelope at its final 0.x (`bhn-9l9`) is enough for fixture development only. **Public registration, the shipped registry served to a real client, needs C6, the envelope at `1.0.0`.** | `serve()` that spec 009's launcher (`bhn-n48f`) hands over to; the transport, negotiation, instructions, listing, call path, budgets, result delivery, the telemetry boundary and shutdown. The tests of research R2 (both bounds apart, a whitespace-heavy `arguments` over the chain's bound, the byte-exact slice, a late `id` past the 64 KiB prefix followed by a valid request) and of R11 (exit and cleanup by the exit deadline with a worker still blocked at the end of the grace, the token file removed). The wire tests of the arguments placeholder over stdio: `[1]`, `"x"`, `3` and `null` as `arguments` each get the chain's audited envelope, never `INVALID_PARAMS` (research R2, 011 FR-036). Repeated `params` and `arguments` members dispatch the last occurrence's name and slice. **`bhn-n48f` and the parity swap `bhn-ne1a` block on `serve()`.** Runs on a fixture registry until every shipped descriptor has a body and C6 has landed. |
+| **B3. Session, `project.open`, `contracts.describe`** | 3 | B2; spec 003's `ProjectLayout` (on `main`) | Project resolution, root discovery outside tool calls with the working directory held back until it ends (research R8), the read-only state, both bodies, the schema and accepted-values resources, C4 and C5. Tests of a late root that outranks the working directory, of a client with no `roots`, and of the one discovery deadline. The budget swap of research R12: a project bound late by a root and by `project.open` applies its lowered limits with the binding in one step, a raise is ignored, and a value under the FR-038 cross-check keeps the startup value with `settings.limit_out_of_range`. |
 | **B4. Guide resources and prompts** | 3 | B3; spec 008's guide service (`bhn-gnok`) and instructions (`bhn-a6dy`). The named-stage reads need C8 (spec 008, `bhn-rfso`); until it lands they run behind `STUB(bhn-rfso)` | `guide://stage/<stage>`, `/benchhand:stage`, C9. The swap of `STUB(bhn-rfso)` for the `stage` argument once C8 lands. |
 | **B4b. Record resources** | 3 | B4; `record.read` registered by epic `bhn-32ac` | The record resources over `record.read` (FR-033, FR-052). |
-| **B5. The jobs tools, Phase 3 part** (bead `bhn-3ca0.1`) | 3 | B2. Spec 004's operations (`bhn-rgjg`, `bhn-mol-zg6.4`) and descriptors (`bhn-1i5p`). Spec 011's finaliser (`bhn-zjg6`). Spec 008's builder (`bhn-9l9`). Not C10. | The bodies of `jobs.status`, `jobs.result` and `jobs.cancel`, landed on their own, and the `JobServicePort` with its job thread (research R4). No `jobs.start` body. Tests of a dropped `jobs.result` call and a reconnect on a job started through spec 004's job service, of the outer `jobs.result` audit beside the inner digest, of the request budget at dispatch, and of concurrent job operations from `server.max_in_flight_calls` worker threads. C11. |
+| **B5. The jobs tools, Phase 3 part** (bead `bhn-3ca0.1`) | 3 | B2. Spec 004's operations (`bhn-rgjg`, `bhn-mol-zg6.4`) and descriptors (`bhn-1i5p`). Spec 011's finaliser (`bhn-zjg6`). Spec 008's builder (`bhn-9l9`). Not C10. | The bodies of `jobs.status`, `jobs.result` and `jobs.cancel`, landed on their own, and the `JobServicePort` with its job thread (research R4). No `jobs.start` body. Tests of a dropped `jobs.result` call and a reconnect on a job started through spec 004's job service, of the outer `jobs.result` audit beside the inner digest, of the request budget at dispatch, of concurrent job operations from `server.max_in_flight_calls` worker threads, and of a busy job thread at shutdown: a `jobs.cancel` on a job that ignores TERM holds the thread, a queued `jobs.status` behind it gets `refused` and never runs, and the process exits by the exit deadline (research R11). C11. |
 | **B5c. `jobs.start` bound behind its flag** | 3 | B5; C10 landed on `bhn-xh0h`, so `jobs.start`'s descriptor carries `jobs-start` | `jobs.start`'s body in `bindings.py`, in the same change that first puts its entry in the shipped registry. A test that with `jobs-start` off, `jobs.start` is neither listed nor callable. |
 | **B5b. `jobs.start` and its replays** | 4 | B5c; Phase 4 lifting `jobs-start`; the first registered job kind | `jobs.start` listed, the replay branches, and the dropped starting call. |
-| **B6. Loopback HTTP** | 3 | B2, B3, B5 | `--http` on loopback, the token file, the `Host`, `Origin` and bearer checks as ASGI middleware, the shared session, per-request client metadata on 2026-07-28 (FR-041, FR-042, FR-050, FR-008). The second-connection test of FR-051 and SC-008: the test seeds a running job through spec 004's real job service of the server's session, then one client reads its status and a second cancels it. A test that no bundled input schema carries `x-mcp-header` (research R7). |
-| **B7. Conformance and the Phase 3 gate** | 3 | B2 to B6 and B5c; every Phase 3 tool body registered; C6 landed; C8 landed and `STUB(bhn-rfso)` swapped | FR-044 to FR-047, FR-051, SC-001 to SC-010; spec 011's entry-surface check for MCP (011 FR-060); the phase-doc lines for the named gaps; no listed tool contract still provisional. A check that `STUB(bhn-rfso)` is gone and `jobs.start` isn't listed. |
+| **B6. Loopback HTTP** | 3 | B2, B3, B5 | `--http` on loopback, the token file, the `Host`, `Origin` and bearer checks as ASGI middleware, the shared session, per-request client metadata on 2026-07-28 (FR-041, FR-042, FR-050, FR-008). The SDK's body cap set from the startup budget, with a test above its 4 MiB default (research R7). The second-connection test of FR-051 and SC-008 against a `--http` child process: client A, over HTTP, calls a fixture tool `fixture.jobs_seed` that exists only in the test registry folder and starts a job through the child's own `JobServicePort`; client B, also over HTTP, reads its status and cancels it. The arguments-placeholder and repeated-member tests over HTTP. A test that no bundled input schema carries `x-mcp-header` (research R7). |
+| **B7. Conformance and the Phase 3 gate** | 3 | B2 to B6 and B5c; every Phase 3 tool body registered; C6 landed; C8 landed and `STUB(bhn-rfso)` swapped | FR-044 to FR-047, FR-051, SC-001 to SC-010; spec 011's entry-surface check for MCP (011 FR-060); the Phase 3 checklist lines for the named gaps (below); no listed tool contract still provisional. A check that `STUB(bhn-rfso)` is gone and `jobs.start` isn't listed. |
 
 Delivery order:
 
@@ -220,6 +220,17 @@ Delivery order:
 7. B7, at the Phase 3 gate, after both.
 
 B5b is Phase 4.
+
+### Phase 3 checklist: named gaps
+
+B7 writes each of these as one line in the Phase 3 phase doc, with the test that shows its bound:
+
+- FR-016: a transport with no original bytes can't detect a duplicate key. None in Phase 3.
+- FR-038: a request over the request bound gets no audit entry. Its id is answered only when it is in the first
+  64 KiB (research R2).
+- FR-039: the `server.busy` refusal gets no audit entry.
+- FR-006: a call still running when the server exits at shutdown gets no audit entry (research R11). A job
+  operation refused as `shutting-down` has one.
 
 ### What lands first for other specs
 
@@ -239,6 +250,7 @@ B5b is Phase 4.
 | M6 | 009 | Every descriptor in `registry.json` needs a body, and `env.doctor`, `env.setup` and `rules.compile` have none on `main`. | The shipped server can't start before spec 009's bodies land. | B2 runs on a fixture registry; the shipped start test is in B7. |
 | M7 | spec | FR-008 first kept one client profile in the session, but with `--http` several clients share one session (FR-050), and the 2026-07-28 revision is stateless. | One profile per session, or per TCP connection, is wrong on HTTP. | FR-008 amended at plan review round 1: per-request metadata on 2026-07-28, and an initialisation profile only per legacy logical MCP session (data-model.md). |
 | M8 | 008 | C6 moves the envelope to `1.0.0` when the first tools are listed. | Listing shipped tools on a 0.x envelope would publish a provisional contract. | B2's public registration waits on C6; fixture development runs on the final 0.x. |
+| M9 | 011, 009 | A project may lower `chain.max_arguments_bytes` too, and the chain reads that bound today as a constant marked `STUB(bhn-ektj)` (`packages/benchhand-core/src/benchhand_core/middleware/parse.py:22`). | The FR-038 cross-check at a late binding needs the project's value. | The cross-check reads the value that spec 009's `resolve_limits` gives for the project (research R12). Whether the chain applies it per call is spec 011's and spec 009's swap `bhn-ektj`; this spec changes neither. |
 
 ## Constitution Check (after design)
 

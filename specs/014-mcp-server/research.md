@@ -13,9 +13,12 @@ Each is rechecked when the dependency is added.
 
 - **Decision**: the low-level `mcp.server.lowlevel.Server`, with one `tools/call` handler and one `tools/list`
   handler for every tool. FastMCP and the `mcpserver` decorated tools aren't used.
-- **Facts**: the low-level server validates the request's params against `CallToolRequestParams` and hands the
-  handler `arguments: dict[str, Any] | None` (`mcp_types/_types.py:1449`). It doesn't check the arguments against
-  the tool's input schema or the result against its output schema: no `jsonschema` call is in
+- **Facts**: before any handler runs, the runner checks each spec method's params against its schema
+  (`_methods.validate_client_request`, `server/runner.py:195`). For `tools/call` that is `CallToolRequestParams`,
+  whose `arguments` is `dict[str, Any] | None` (`mcp_types/_types.py:1449`). So an `arguments` that isn't an object
+  is answered `INVALID_PARAMS` before dispatch, with no envelope and no audit entry, unless the edge changes what the
+  SDK sees (R2, "The arguments placeholder"). Past that check the SDK doesn't validate the arguments against the
+  tool's input schema or the result against its output schema: no `jsonschema` call is in
   `server/lowlevel/server.py`, and `validate_input` from 1.x is gone. The decorated tools build pydantic models
   from function signatures, which can coerce (011 research R13).
 - **Rationale**: validation is the chain's (011 FR-036). A second check answers some calls with an SDK
@@ -29,6 +32,15 @@ Each is rechecked when the dependency is added.
   and for each `tools/call` keeps the original bytes of the `arguments` member, keyed by connection and request id.
   It then hands the SDK the parsed `SessionMessage`, as `stdio_server` does. The call handler takes the kept bytes
   and passes them to `Chain.call`. The write side stays the SDK's.
+- **The arguments placeholder**: for every `tools/call` whose `params.name` is a string, the reader hands the SDK
+  the message with `params.arguments` set to `{}`, whatever was sent: an object, an array, a string, a number,
+  `null`, or a value the SDK's parse would refuse. The SDK's params check then always passes, and the call handler
+  ignores the SDK's `arguments` and passes the kept slice to `Chain.call`. The chain refuses a non-object or
+  malformed slice with its audited envelope (011 FR-036, FR-067). A missing member keeps FR-015's empty object. A
+  `tools/call` whose `name` isn't a string stays a protocol error, because no tool name exists to audit. The HTTP
+  body reader does the same to the body it hands the SDK (R7). The B2 and B6 wire tests send `arguments` as `[1]`,
+  `"x"`, `3`, `null` and an object with a duplicate key over each transport. Each gets the chain's envelope with
+  its audit entry, never `INVALID_PARAMS`.
 - **Facts**: the SDK's `stdio_server` reads `async for line in stdin` with no bound and parses each line with
   `jsonrpc_message_adapter.validate_json` (`server/stdio.py:187`). A duplicate key keeps its last value there, so
   the chain's duplicate-key refusal (011 FR-067) can't see it. `stdio_server` takes its own `stdin` stream, so a
@@ -39,7 +51,9 @@ Each is rechecked when the dependency is added.
   the client's whitespace, escapes, duplicate keys and non-finite tokens as sent. Nothing is re-serialised, so the
   chain's argument bound (011 FR-069) counts the bytes the client sent. When the envelope repeats `params` or
   `arguments`, the slice is the last occurrence, the one the SDK's parse dispatches, so the name and the bytes
-  belong to one call. The SDK then parses the line for its own dispatch, unchanged.
+  belong to one call. The reader's own parse, which builds the message it hands the SDK, uses the same last-wins
+  rule. A test on each transport sends an envelope with repeated `params` and repeated `arguments` members, and
+  checks that the tool called and the slice the chain gets both come from the last occurrence. The SDK then parses the line for its own dispatch, unchanged.
 - **Two bounds, tested apart**: the transport bound (`server.max_request_bytes`) applies to the whole line, and the
   chain's argument bound to the slice. The B2 tests cover each one alone:
   - a line of exactly the transport bound is read, and one byte more is refused at the edge;
@@ -59,7 +73,7 @@ Each is rechecked when the dependency is added.
 - **Keeping the framing narrow**: the reader owns only the line read, the bound and the slice. Dispatch, result
   writing and the write side stay the SDK's, and each SDK bump reruns the transport conformance of B7 (R10).
 - **FR-016's gap** then applies only where a transport gives no bytes: none in Phase 3 over stdio, and HTTP gets
-  the same treatment from the request body (R7). The phase doc names the gap in any case.
+  the same treatment from the request body (R7). The Phase 3 checklist names the gap in any case (plan).
 - **Alternatives**: the SDK's reader with the gap of FR-016 everywhere. Rejected: FR-038 needs a bounded read on
   stdio anyway, and the same reader then gives the bytes almost for free.
 
@@ -124,9 +138,19 @@ Each is rechecked when the dependency is added.
   1. the SDK's `TransportSecuritySettings` with DNS-rebinding protection on, `allowed_hosts` set to
      `127.0.0.1:<port>` and `localhost:<port>`, and `allowed_origins` to the same with `http://`;
   2. a bearer check that compares the `Authorization` header with the token in constant time;
-  3. the bounded body reader of R2, which keeps the argument bytes.
+  3. the bounded body reader of R2. It refuses a body over the request bound in force, keeps the argument bytes,
+     and hands the SDK the body with the arguments placeholder.
+- **The SDK's body cap**: the SDK's streamable HTTP app refuses a body over `max_request_body_size` with 413, and
+  its default is 4 MiB (`server/transport_security.py:15`, `server/streamable_http_manager.py:95`). Left at the
+  default, it would undercut a `server.max_request_bytes` above 4 MiB without a word. The server passes
+  `max_request_body_size` set to the startup budget's `server.max_request_bytes` to `streamable_http_app`
+  (`server/lowlevel/server.py:740`). A project bound later can only lower the bound (FR-040), and the reader of
+  layer 3 applies the lower value, so the SDK's cap is never the tighter one. A B6 test starts with
+  `--limit server.max_request_bytes=8388608` and posts a 6 MiB `tools/call`. The answer is the chain's audited
+  `chain.validation.arguments_too_large` envelope, not a 413.
 - **Token**: 32 bytes from `secrets.token_urlsafe`, written to `server/<pid>.token` in the user's state folder
-  (`platformdirs`), mode 0600, removed at exit. stderr prints the URL and the file path, never the token.
+  (`platformdirs`), mode 0600. Shutdown removes it explicitly before it exits (R11), because `os._exit` runs no
+  exit handler. stderr prints the URL and the file path, never the token.
 - **Session**: one per process (FR-050). With the 2026-07-28 stateless envelope there is no per-client MCP session
   to bind anything to. A client's capabilities and identity on that revision come from each request's own metadata
   and live only for that request. An initialisation profile is kept only for a legacy logical MCP session: the
@@ -157,10 +181,14 @@ Each is rechecked when the dependency is added.
      and again on `notifications/roots/list_changed` while nothing is bound. On 2026-07-28 the roots come with
      the request's own metadata.
   2. discovery is complete when that answer arrives, and unavailable when the client advertised no `roots`, the
-     request fails, or it takes longer than one call's wait. Only then does the working directory bind, as the
-     fallback of FR-026's third step.
-  3. a tool call that arrives before discovery ends waits for it, within that same bound, so it never binds the
-     working directory ahead of a root.
+     request fails, or the discovery deadline passes. The deadline is one absolute instant, fixed when the client
+     sends `initialized` (or at the first request on 2026-07-28): that instant plus 2 s. It isn't a setting. It
+     only orders two sources of one binding, and a longer wait only delays the working-directory fallback
+     (estimate: hosts in probe run 1 answer `roots/list` within milliseconds, untested). Only then does the
+     working directory bind, as the fallback of FR-026's third step. A root that arrives after the working
+     directory bound is refused like any second folder (FR-028).
+  3. a tool call that arrives before discovery ends waits until that same deadline, never longer, so it never binds
+     the working directory ahead of a root. Every waiting call shares the one deadline.
   A B3 test has a client advertise `roots` and answer late with a root that holds a record, while the working
   directory holds another record; the root wins. A second test has a client with no `roots` capability bind the
   working directory.
@@ -192,20 +220,68 @@ Each is rechecked when the dependency is added.
 
 - **Decision**: shutdown and client cancellation are separate paths.
   - A client cancel only drops the response of its call (R4, FR-020).
-  - Shutdown starts on end of input, or on SIGTERM, SIGINT or SIGHUP. It stops intake and waits for calls in
-    flight on a counter, not by joining their workers, for at most `server.shutdown_grace_s`.
-  - At the end of the grace, whether or not a worker shielded by `abandon_on_cancel=False` is still blocked, it
-    closes the job service on its job thread (spec 004, which ends every process group) and the provider host
-    (spec 010). It writes one stderr line per abandoned call, naming only the tool, then flushes and exits 0 with
-    `os._exit`. The interpreter's join of worker threads at exit would otherwise wait on the blocked worker.
-  - A second signal skips the wait.
-  - An abandoned call has no audit entry; the phase doc names that gap beside FR-039's.
-- **Bound on the cleanup**: job operations on the job thread are bounded by the journal's writer wait (spec 004), so
-  a blocked tool body can't hold the job thread, and the close starts within that bound after the grace
-  (assumption, shown by the test below).
-- **Test**: a B2 lifecycle test registers a fixture body that blocks on an event it never gets, starts a job and a
-  provider, calls the body, then sends SIGTERM. The process exits 0 within the grace plus 5 s, and no process of the
-  session remains (SC-005).
+  - Shutdown starts on end of input, or on SIGTERM, SIGINT or SIGHUP, at instant `T`. It fixes one absolute exit
+    deadline: `T` plus `server.shutdown_grace_s`, plus spec 004's stop allowance. The allowance is the longest one
+    process stop can take, its TERM-to-KILL grace plus its stop margin, 2 s plus 5 s today
+    (`packages/benchhand-core/src/benchhand_core/jobs/process.py:26`). It is derived, not a new setting.
+  - **Calls.** Intake stops at `T`. The server waits on the in-flight counter until `T` plus the grace. It never
+    joins a call's worker thread.
+  - **The job thread.** At `T` its queue closes. An operation that hasn't started is never dequeued: its port
+    call returns a `shutting-down` outcome, which the body turns into a `refused` envelope with its audit entry.
+    One operation may already be running. An active `jobs.cancel` waits on process termination, which can take
+    the whole stop allowance (`process.py:113`). The job service's close is the last item the thread takes, after
+    that operation.
+  - **Cleanup.** At `T` plus the grace, cleanup runs and has until the exit deadline. The job close runs on the
+    job thread. The provider host's shutdown (spec 010) runs at the same time on its own thread. The `--http`
+    token file is removed. One stderr line goes out per abandoned call, naming only the tool.
+  - **Exit.** When cleanup finishes or the exit deadline passes, whichever comes first, the server flushes and
+    exits 0 with `os._exit`. The interpreter's join of worker threads at exit would otherwise wait on a blocked
+    worker or on the job thread.
+  - A second signal moves the exit deadline to now, after the token is removed.
+- **What ends a job that cleanup didn't reach**: each job's supervisor kills its whole group when its owner ends,
+  however abruptly (`packages/benchhand-core/src/benchhand_core/jobs/supervisor.py:16`). So an exit at the deadline
+  still ends every job. For providers this spec relies on spec 010's host shutdown finishing within the same
+  deadline. It specifies nothing past that.
+- **Named gaps for the phase checklist** (plan, "Phase 3 checklist"): a call abandoned at the end of the grace has
+  no audit entry. An operation refused as `shutting-down` has one.
+- **Tests** (B2 and B5):
+  - a fixture body that blocks on an event it never gets, with a job and a provider running. On SIGTERM the process
+    exits 0 by the exit deadline, the token file is gone, and no process of the session remains (SC-005);
+  - a busy job thread. A fixture job ignores TERM, so its `jobs.cancel` holds the job thread for the stop
+    allowance, and a `jobs.status` call waits in the queue behind it. On SIGTERM the queued `jobs.status` gets the
+    `refused` envelope and never runs. The process exits by the exit deadline, and the job's group is gone.
 - **Rationale**: ADR-0004 and 004 FR-031. The SDK diverts file descriptor 1 to stderr while it serves
   (`server/stdio.py:178`), and the reader of R2 does the same for 0, so a child process can't write to the wire
   (FR-005).
+
+## R12. The budget, at start and at a later binding
+
+- **The startup budget**: the four `server.*` values that spec 009's `resolve_limits` gives from the default, the
+  user's file and `--limit`, plus the `--project` folder's file when `--project` binds at start
+  (`packages/benchhand-core/src/benchhand_core/config/limits.py:194`). The cross-checks run on it, and a failure of
+  a user or `--limit` value is a start error (FR-038). It fixes the SDK's HTTP body cap (R7) and the size of the
+  worker pool (R4).
+- **A later binding**: when a root, the working-directory fallback or `project.open` binds a project after start,
+  the server resolves the limits again with that project's file as the project layer. A project may lower any
+  `server.*` value and may raise none (FR-040, ADR-0024 decision 5). `resolve_limits` already ignores a raise and
+  refuses an out-of-range value, and the layer below gives that limit.
+- **Cross-checks on the new values**: the request bound must still be at least the chain's argument bound in
+  force for that project, `chain.max_arguments_bytes` as the registry resolves it, plus 64 KiB (FR-038). A project
+  value that breaks a cross-check is ignored like an out-of-range value: the startup value stays for that limit,
+  and the finding `settings.limit_out_of_range` names the limit on stderr and, for `project.open`, among its envelope's findings (spec 008's envelope, no
+  payload change). The
+  binding itself goes ahead.
+- **Atomic swap**: the binding and the new budget are one immutable `SessionState` value, which the session swaps
+  under its lock in one assignment. A call reads the state once, when it is admitted, and keeps it to the end. The
+  reader reads the request bound in force for each new line or body. The in-flight limiter's `total_tokens` is set
+  to the new value in the same swap; a lower value admits no new call until the count is under it, and stops no
+  running call. A lower `server.shutdown_grace_s` applies to a shutdown that starts after the swap.
+- **Not here**: whether the chain applies a project's lower `chain.max_arguments_bytes` per call belongs to spec 011
+  and spec 009's swap (`bhn-ektj`). The cross-check above reads the value; it doesn't apply it.
+- **Test** (B3): a project file lowers `server.max_request_bytes`, `server.max_in_flight_calls` and
+  `server.max_waiting_calls`, and tries to raise `server.shutdown_grace_s`. Before the binding, a request between
+  the lowered and the startup bound is read. After a late root binds the project, and again after `project.open`
+  binds it in a fresh server, that request is refused at the edge, the in-flight budget is the lowered one, and
+  the raise is ignored. A project value of `server.max_request_bytes` under the chain's bound plus 64 KiB keeps the
+  startup value and reports `settings.limit_out_of_range`. A call admitted before the swap finishes under the old
+  state.
