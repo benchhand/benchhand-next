@@ -56,6 +56,34 @@
     },
     {
       "descriptor": {
+        "name": "flow.migrate",
+        "title": "Move to the hybrid profile",
+        "description": "Shows what moving the project to the hybrid flow profile would do, and changes nothing. With apply and the digest of the preview the user saw, it makes the move, and refuses when the preview changed or doesn't show every section.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "flag": "flow-migration",
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult",
+        "version": "0.1.0"
+      },
+      "input_schema": "flow.migrate.input.schema.json",
+      "output_schema": "flow.migrate.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "rules.compile",
         "title": "Compile rule lists",
         "description": "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads nothing.",

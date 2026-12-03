@@ -42,14 +42,14 @@ def test_the_shipped_flags_file_defines_each_flag_with_its_default_variant() -> 
         assert definition["variants"][definition["defaultVariant"]] is flag.default, flag.key
 
 
-def test_the_shipped_flags_file_decides_record_migration_off() -> None:
-    assert flags.decide(flags.file_provider()) == flags.FlagDecisions(record_migration=False)
+def test_the_shipped_flags_file_decides_every_flag_off() -> None:
+    assert flags.decide(flags.file_provider()) == flags.FlagDecisions(record_migration=False, flow_migration=False)
 
 
-def test_a_flags_file_with_record_migration_on_decides_it_on(tmp_path: Path) -> None:
+def test_a_flags_file_with_every_flag_on_decides_each_on(tmp_path: Path) -> None:
     body = flags.FLAGS_FILE.read_text().replace('defaultVariant: "off"', 'defaultVariant: "on"')
     decisions = flags.decide(flags.file_provider(_flags_file(tmp_path, body)))
-    assert decisions.record_migration is True
+    assert decisions == flags.FlagDecisions(record_migration=True, flow_migration=True)
 
 
 def test_an_enabled_flag_serves_its_default_variant_on_or_off(tmp_path: Path) -> None:
