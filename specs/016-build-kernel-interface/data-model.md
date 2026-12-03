@@ -94,14 +94,14 @@ The fields of each contract that [plan.md](plan.md) lists. The TypeSpec under `c
 
 ### `KernelInspectParams` and `KernelInspectResult`
 
-- **Params**: `input.operation`, one of `measure`, `section`, `mass_props`, `interference`, `inspect`, `step_query` or `diff`, with that operation's arguments. Every operation takes a version; `step_query` takes one `AbsPath` to a STEP file instead. Containment is spec 011's check (FR-065 of spec 011).
+- **Params**: `input.operation`, one of `measure`, `section`, `mass_props`, `interference`, `inspect`, `step_query` or `diff`, with that operation's arguments. Every operation takes a version; `step_query` takes one `AbsPath` to a STEP file instead. The `diff` operation also takes `budget_s`, a number above 0, the budget in force that the host computed from its remaining deadline (FR-040; research R13). Containment is spec 011's check (FR-065 of spec 011).
 - **Result**: `output.values`, keyed by the operation, or `output.diff`, a `Model.Diff.VersionDiffResult`. Findings carry the measured value and its unit, never a verdict over the record (FR-034). A malformed query gives one finding with the code `kernel.query_invalid` (FR-035).
 
 ## `model/*`: the tools
 
 | Tool | Access | Execution | Input | Payload |
 | --- | --- | --- | --- | --- |
-| `model.build` | write | sync-or-job | `{parts?: pn[], kernel?: cadquery or build123d}` | `{job_id, built: pn[], reused: pn[], failed: pn[], assembly: built or reused or not_run}`. One `job_id` for the whole build, the parent job's (FR-057). |
+| `model.build` | write | sync-or-job | `{parts?: pn[], kernel?: cadquery or build123d}` | `{job_id, built: pn[], reused: pn[], failed: pn[], assembly: built or reused or not_run}`. `job_id` is always present: every build is a parent job, and a call that waits returns that job's finalised result (FR-016, FR-057). |
 | `model.export` | write | sync-or-job | `{version, parts?, formats}` | the export result's `files` and `checks` |
 | `model.measure` | read | sync | `{version, from, to}`, each a part, face or point reference | `{distance_mm, method: exact}` |
 | `model.section` | read | sync-or-job | `{version, plane, parts?}` | `{area_mm2, perimeter_mm, svg?}`, the SVG as an artifact |
@@ -119,7 +119,7 @@ Each tool's `stage_gate_class` is `none` (FR-015). `model.check` isn't here: it 
 | --- | --- | --- |
 | `a`, `b` | version labels | |
 | `parts` | `DiffRow[]` | One per part in either version, ordered by part number. |
-| `budget_s` | number | The budget in force. |
+| `budget_s` | number | The budget in force: the smaller of `kernel.diff_time_budget_s` and the host's remaining deadline less `kernel.diff_reply_headroom_s` (FR-040; research R13). |
 | `complete` | boolean | false when any row is `approximate` or `unknown`. |
 
 `DiffRow` has `pn`, `state` (`unchanged`, `changed`, `added`, `removed`, `error`), `method` (`hash`, `exact`, `approximate` or `unknown`), and for `changed` the fields `shared_mm3`, `a_only_mm3` and `b_only_mm3`. For `approximate` it also has `pitch_mm`, for `unknown` a `reason` (`budget`, when the budget ran out before or during its exact operation, or `provider_failed`), and for `error` a `message`. The result has no `verdict` (FR-041; IR-201).
@@ -150,6 +150,7 @@ Written by the provider under `outDir`, then copied by `model.build` into the st
 | --- | --- | --- | --- | --- |
 | `build_workers` | 4 | 1 | 64 | no |
 | `diff_time_budget_s` | 30 | 1 | 480 | no |
+| `diff_reply_headroom_s` | 5 | 1 | 80 | no |
 
 ## State transitions
 
@@ -159,10 +160,25 @@ A part in one build goes through this order:
 2. `reused`, when its key matches a stored record whose outputs all still hash right (FR-020, FR-059). Otherwise `dispatched`, in the `parts` request to its kernel's provider.
 3. A dispatched part ends as `pass` or `fail`.
 
-The build as a whole goes through this order (research R16):
+The build as a whole goes through this order (research R16). Each step runs inside the parent job, whether the call waits or not:
 
+0. `admitted`: the `model.build` body starts the parent job with its admission ticket (FR-061).
 1. `parts`: the `parts` requests run, one per provider with a part to build, in parallel.
 2. `assemble`: when every part has passed or was reused, the `assemble` request runs, unless its own key matches a stored assembly (research R17).
 3. `staging`: the server writes the staged build, with `build.json` last.
 
-A build fails when any part fails or any request fails, and is cancelled when its parent job is cancelled. In both cases every active request is cancelled, and nothing is written to staging (FR-057; spec 003 FR-022).
+A build fails when any part fails, any child fails, or a child is refused a job slot (FR-062). It is cancelled when its parent job is cancelled. In each case every active child is cancelled, and nothing is written to staging (FR-057; spec 003 FR-022). A build that a restart interrupts answers `interrupted`, with its children, and spec 004 removes its staging folder (FR-061).
+
+## `kernel/build-jobs`: the child jobs (internal)
+
+`contracts/kernel/build-jobs.tsp`, namespace `Kernel.BuildJobs`, 0.1.0 provisional (FR-060; research R18). No surface lists these descriptors.
+
+| Model | Fields | Rule |
+| --- | --- | --- |
+| `PartsJobInput` | `parent_job_id`, `ticket`, `provider`, `params` | `params` is the `stage: parts` input of `KernelBuildParams`, by reference. `provider` is `kernel-cadquery` or `kernel-build123d`. |
+| `AssembleJobInput` | `parent_job_id`, `ticket`, `provider`, `params` | `params` is the `stage: assemble` input, by reference. |
+| `BuildJobResult` | `provider`, `output`, `artifacts` | `output` is the provider's `KernelBuildResult` output, by reference. `artifacts` lists each host verified copy as `{path, sha256}` (spec 010 FR-015). |
+| descriptor `kernel.build_parts` | spec 011's descriptor fields | Input `PartsJobInput`, payload `BuildJobResult`, execution `job`, stage-gate class `none`, flag `kernel-tools`. |
+| descriptor `kernel.build_assemble` | spec 011's descriptor fields | Input `AssembleJobInput`, payload `BuildJobResult`, the rest as above. |
+
+`ticket` is a single-use admission value that the server mints in memory for one start. It is at most 64 characters and is not a secret (FR-061; spec 004 FR-053).

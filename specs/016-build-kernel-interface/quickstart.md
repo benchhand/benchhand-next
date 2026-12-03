@@ -21,7 +21,7 @@ just contracts-check
 uv run pytest -q tests/test_kernel_contracts.py
 ```
 
-Expected: no drift, and every example of the nine changed or new contracts validates. `kernel/build` accepts its `parts` and `assemble` stages, and `kernel/inspect` accepts each of its seven operations and refuses an unknown one.
+Expected: no drift, and every example of the ten changed or new contracts validates, the internal child-job contracts of `kernel/build-jobs` included. `kernel/build` accepts its `parts` and `assemble` stages, and `kernel/inspect` accepts each of its seven operations and refuses an unknown one.
 
 ## 2. The part SDK (K2)
 
@@ -66,13 +66,20 @@ Expected:
 - a two-kernel build returns one handle, sends one request on each provider's connection and one assembly request, and its progress sums the parts of both children;
 - cancelling that build cancels both children and leaves no file in staging, and so does a failing child (SC-010);
 - an assembly that mixes parts from both kernels with reused parts writes product and scene files byte-identical to a cold build (SC-010);
-- a provider whose code has no wheel hash in its environment key reuses nothing and reports `kernel.reuse_unkeyed`.
+- a provider whose code has no wheel hash in its environment key reuses nothing and reports `kernel.reuse_unkeyed`, for its parts and for an assembly it writes;
+- a build that ends inside the sync window returns the parent job's finalised result, with the parent's `job_id`, and its staging folder is named by that id;
+- `jobs.start` refuses `model/build`, `kernel/build-parts` and `kernel/build-assemble` without a ticket, and no surface lists `kernel.build_parts` or `kernel.build_assemble`;
+- with `jobs.max_running_jobs` at 2, a two-kernel build fails at once with `jobs.too_many_running` and stages nothing;
+- a restart during a build leaves the parent and its children `interrupted`, the next start removes the staging folder, and each next action is the original `model.build` call.
+
+Until spec 010's preflight accessor lands on `bhn-cy83`, the build reuses nothing, and the reuse cases run against a fake of that accessor.
 
 ## 5. Export, inspect and diff (K5 to K7)
 
 ```sh
 uv run pytest -q providers/kernel/tests/unit/test_threemf.py providers/kernel/tests/unit/test_mesh.py
 just kernel-test build123d -- providers/kernel/tests/kernel/test_inspect.py providers/kernel/tests/kernel/test_diff.py
+uv run pytest -q providers/kernel/tests/unit/test_diff_budget.py packages/benchhand-core/tests/api/test_model_tools.py -k diff
 ```
 
 Expected:
@@ -80,7 +87,8 @@ Expected:
 - every 3MF validates against the 3MF Consortium schemas, and two writes of one mesh are byte-identical (SC-005);
 - `model.inspect` on a synthetic STEP file gives its faces, bounds and a distance, the record is unchanged, and a malformed query gives one finding;
 - a diff of two versions that differ in one part returns status ok, no verdict and that one part. A diff past a 1 s budget reports no unreached part as unchanged (SC-008);
-- a diff whose exact operation on one slow part runs past a 1 s budget stops that operation, reports the part `unknown` with the reason `budget`, and keeps the rows already completed.
+- a diff whose exact operation on one slow part runs past a 1 s budget stops that operation, reports the part `unknown` with the reason `budget`, and keeps the rows already completed;
+- with the `kernel/inspect` deadline lowered to 4 s in a project `benchhand.toml`, the diff's `budget_s` is at most 4 s less `kernel.diff_reply_headroom_s`, the completed rows are kept, and the reply comes with no `provider-timeout`.
 
 ## 6. The standalone script (K8)
 
