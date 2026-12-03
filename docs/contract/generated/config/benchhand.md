@@ -18,7 +18,7 @@ Type: object
 | `setup` | [`SetupSettings`](#setupsettings) | no | The setup table, the bounds of the managed download and its extraction (spec 009, FR-068) |
 | `rules` | [`RulesSettings`](#rulessettings) | no | The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069) |
 | `flow` | [`FlowSettings`](#flowsettings) | no | The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19) |
-| `cel` | [`settings.schema.json`](../cel/settings.md) | no | The cel table, spec 002's CEL settings: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20) |
+| `cel` | [`CelLimits`](../cel/settings.md#cellimits) | no | The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown |
 | `storage` | [`StorageSettings`](#storagesettings) | no | The storage table, the bounds of project storage (spec 003, research R18) |
 | `jobs` | [`JobSettings`](../jobs/job.md#jobsettings) | no | The jobs table, spec 004's job settings (spec 004, research R21) |
 | `assembly` | [`AssemblySettings`](#assemblysettings) | no | The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) |

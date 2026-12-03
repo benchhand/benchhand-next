@@ -13,7 +13,7 @@ direction: right
     "setup": "SetupSettings"
     "rules": "RulesSettings"
     "flow": "FlowSettings"
-    "cel": "settings"
+    "cel": "CelLimits"
     "storage": "StorageSettings"
     "jobs": "JobSettings"
     "assembly": "AssemblySettings"
@@ -102,9 +102,9 @@ direction: right
     "max_arguments_depth": "integer"
   }
 }
-"stub__cel_settings": {
+"stub__cel_settings__CelLimits": {
   class: stub
-  label: "settings\n(cel/settings)"
+  label: "CelLimits\n(cel/settings)"
   link: "../../cel/settings/01-settings.svg"
 }
 "stub__jobs_job__JobSettings": {
@@ -128,7 +128,7 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."setup" -> "aggregate__config_benchhand"."config_benchhand__SetupSettings": "setup [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."rules" -> "aggregate__config_benchhand"."config_benchhand__RulesSettings": "rules [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."flow" -> "aggregate__config_benchhand"."config_benchhand__FlowSettings": "flow [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."cel" -> "stub__cel_settings": "cel [0..1]" { class: association }
+"aggregate__config_benchhand"."config_benchhand"."cel" -> "stub__cel_settings__CelLimits": "cel [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."storage" -> "aggregate__config_benchhand"."config_benchhand__StorageSettings": "storage [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."jobs" -> "stub__jobs_job__JobSettings": "jobs [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."assembly" -> "aggregate__config_benchhand"."config_benchhand__AssemblySettings": "assembly [0..1]" { class: composition }

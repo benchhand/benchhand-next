@@ -38,8 +38,8 @@ model BenchhandConfig {
   /** The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19) */
   flow?: FlowSettings;
 
-  /** The cel table, spec 002's CEL settings: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20) */
-  cel?: Cel.Settings.CelSettings;
+  /** The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown */
+  cel?: Cel.Settings.CelLimits;
 
   /** The storage table, the bounds of project storage (spec 003, research R18) */
   storage?: StorageSettings;

@@ -57,7 +57,7 @@ PROTO_ROOT = "benchhand.contracts"
 
 DECLARATION_MISMATCH = "the scope's declaration doesn't match its profile's variables, so it can't be used"
 
-# STUB(bhn-ektj): mirrors contracts_gen.cel_scopes.MAX_WALK_DEPTH until spec 009's limit registry gives it.
+# STUB(bhn-05iz): mirrors contracts_gen.cel_scopes.MAX_WALK_DEPTH until spec 009's limit registry gives it.
 MAX_SCHEMA_HOPS = 64
 """How many ``$ref`` hops, and how many nested combinators, the check follows before it refuses."""
 

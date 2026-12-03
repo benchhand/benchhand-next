@@ -102,7 +102,7 @@ _INTERRUPTED = 9  # SQLITE_INTERRUPT: only the start transaction's hold limit in
 # deadline is looked at on every step.
 _PROGRESS_STEPS = 1000
 _PRIVATE_FOLDER = 0o700
-# STUB(bhn-ektj): spec 009's limit registry gives `jobs.journal_queue_max` (ceiling 4,096, 16 times the
+# STUB(bhn-05iz): spec 009's limit registry gives `jobs.journal_queue_max` (ceiling 4,096, 16 times the
 # default). The writes held for the next call; past it a write raises JournalBusy, and none held is dropped.
 JOURNAL_QUEUE_MAX = 256
 

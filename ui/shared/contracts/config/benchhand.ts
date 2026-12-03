@@ -10,7 +10,7 @@ export interface BenchhandConfig {
   setup?: SetupSettings;
   rules?: RulesSettings;
   flow?: FlowSettings;
-  cel?: BenchhandCELSettingsProvisional;
+  cel?: CelLimits;
   storage?: StorageSettings;
   jobs?: JobSettings;
   assembly?: AssemblySettings;
@@ -152,9 +152,9 @@ export interface FlowSettings {
   max_view_packets?: number;
 }
 /**
- * The cel table, spec 002's CEL settings: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20)
+ * The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown
  */
-export interface BenchhandCELSettingsProvisional {
+export interface CelLimits {
   /**
    * The largest rule-list source, in bytes
    */
@@ -187,10 +187,6 @@ export interface BenchhandCELSettingsProvisional {
    * The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's message
    */
   max_authored_text_bytes?: number;
-  /**
-   * A development build of the compile tool, an absolute path. The environment variable BENCHHAND_CELCHECK overrides it. It has no default
-   */
-  celcheck_path?: string;
 }
 /**
  * The storage table, the bounds of project storage (spec 003, research R18)

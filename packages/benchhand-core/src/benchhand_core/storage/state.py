@@ -84,16 +84,16 @@ _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
 class StateLimits:
     """The state database's limits. Each is an estimate that a project and the CLI can tune (ADR-0024)."""
 
-    # STUB(bhn-ektj): spec 009's limit registry gives the value; SQLite's busy_timeout has no entry yet
+    # STUB(bhn-05iz): spec 009's limit registry gives the value; SQLite's busy_timeout has no entry yet
     # (research R18).
     busy_timeout_s: float = 5.0
     max_path_bytes: int = ENTRIES["storage.max_path_bytes"].default
     """The registry's entry ``storage.max_path_bytes`` (research R18), which bounds the read of a state
     subfolder's `project` file."""
-    # STUB(bhn-ektj): spec 009's limit registry gives the value; the integrity check's deadline has no entry
+    # STUB(bhn-05iz): spec 009's limit registry gives the value; the integrity check's deadline has no entry
     # yet. A check past it leaves the database unavailable, never reset.
     quick_check_s: float = 10.0
-    # STUB(bhn-ektj): spec 009's limit registry gives the value; no entry yet. 16 times 4,096 pages (16 MiB
+    # STUB(bhn-05iz): spec 009's limit registry gives the value; no entry yet. 16 times 4,096 pages (16 MiB
     # at SQLite's 4 KiB default page), an estimate. A larger file skips the integrity check, with a note.
     quick_check_max_pages: int = 65_536
 
