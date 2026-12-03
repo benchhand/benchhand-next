@@ -29,8 +29,6 @@ model ProviderSettings {
   )
   timeouts?: Record<ProviderSettingsTimeoutsValue>;
 
-  // STUB(bhn-ektj): registry registration pending. Spec 009's limit registry registers these two fields as
-  // providers.hook_timeout_s and providers.long_hook_timeout_s, with their ceilings.
   /** The deadline of a hook without an override or a manifest timeout, in seconds, except the long hooks */
   @minValue(1)
   hook_timeout_s?: integer = 300;

@@ -69,7 +69,7 @@ class LimitSetInput(ContractModel):
 
 class LimitUnit(StrEnum):
     """
-    What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary
+    What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary. attempts counts tries in a row, and chars counts the characters of a text
     """
 
     bytes = "bytes"
@@ -78,6 +78,8 @@ class LimitUnit(StrEnum):
     seconds = "seconds"
     milliseconds = "milliseconds"
     days = "days"
+    attempts = "attempts"
+    chars = "chars"
 
 
 class LimitSource(StrEnum):

@@ -4,7 +4,7 @@
   "title": "benchhand limit list, provisional",
   "description": "Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -246,7 +246,7 @@
       ]
     },
     "LimitUnit": {
-      "description": "What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary",
+      "description": "What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary. attempts counts tries in a row, and chars counts the characters of a text",
       "type": "string",
       "enum": [
         "bytes",
@@ -254,7 +254,9 @@
         "levels",
         "seconds",
         "milliseconds",
-        "days"
+        "days",
+        "attempts",
+        "chars"
       ]
     },
     "LimitSource": {
