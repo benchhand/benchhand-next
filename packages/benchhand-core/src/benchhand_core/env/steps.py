@@ -55,12 +55,13 @@ _VALUE = re.compile(
     r"""(?:"(?P<double>(?:[^"\\$`]|\\["\\$`])*)"|'(?P<single>[^']*)'|(?P<bare>[\w.+~/:@%,-]*))""",
     re.ASCII,
 )
+_IDENTIFIER = re.compile(r"[a-z0-9._-]+", re.ASCII)
 _ANCESTRY_KEYS = ("ID", "ID_LIKE")
-"""The keys that establish Debian ancestry: a malformed one leaves the whole file unable to."""
+"""The only keys read: they establish Debian ancestry. Every other line is ignored, unvalidated."""
 
 
 def _os_release_value(raw: str) -> str | None:
-    """``raw`` unquoted per os-release(5), or ``None`` when it is malformed."""
+    """``raw`` unquoted per os-release(5), or ``None`` when its quoting is malformed."""
     match = _VALUE.fullmatch(raw)
     if match is None:
         return None
@@ -69,19 +70,24 @@ def _os_release_value(raw: str) -> str | None:
     return match["single"] if match["single"] is not None else match["bare"]
 
 
+def _is_identifiers(value: str, *, single: bool) -> bool:
+    """Whether ``value`` is one identifier (``single``) or a non-empty list of them."""
+    tokens = value.split()
+    return (len(tokens) == 1 if single else bool(tokens)) and all(_IDENTIFIER.fullmatch(t) for t in tokens)
+
+
 def parse_os_release(text: str) -> dict[str, str]:
-    """The ``KEY=value`` lines of an ``os-release`` file, each value unquoted. A malformed line is ignored, but a
-    malformed ``ID`` or ``ID_LIKE`` leaves nothing, so the file can't establish Debian ancestry."""
+    """The ``ID`` and ``ID_LIKE`` of an ``os-release`` file, unquoted. If either is present but badly quoted, empty
+    or not made of identifiers, nothing is returned, so the file can't establish Debian ancestry."""
     fields: dict[str, str] = {}
     for line in text.splitlines():
         key, separator, raw = line.strip().partition("=")
-        if not separator or not key or key.startswith("#"):
+        if not separator or key not in _ANCESTRY_KEYS:
             continue
         value = _os_release_value(raw)
-        if value is not None:
-            fields[key] = value
-        elif key in _ANCESTRY_KEYS:
+        if value is None or not _is_identifiers(value, single=key == "ID"):
             return {}
+        fields[key] = value
     return fields
 
 

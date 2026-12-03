@@ -767,7 +767,7 @@ def test_no_libraries_step_off_linux(machine: Machine) -> None:
 def test_readable_os_release_is_parsed_and_unquoted(tmp_path: Path) -> None:
     path = tmp_path / "os-release"
     path.write_text("# note\nID=\"linuxmint\"\nID_LIKE='ubuntu debian'\nNAME=Mint\n", encoding="utf-8")
-    assert read_os_release(path) == {"ID": "linuxmint", "ID_LIKE": "ubuntu debian", "NAME": "Mint"}
+    assert read_os_release(path) == {"ID": "linuxmint", "ID_LIKE": "ubuntu debian"}
 
 
 def plan_kind(machine: Machine, reader: Callable[[], Mapping[str, str]]) -> str:
@@ -786,7 +786,11 @@ def plan_kind(machine: Machine, reader: Callable[[], Mapping[str, str]]) -> str:
         'ID=ubuntu"\n',
         'ID=linuxmint\nID_LIKE="ubuntu debian\n',
         "ID=linuxmint\nID_LIKE=ubuntu debian\n",
-        "ID=ub$untu\n",
+        "ID=ub$untu\nID_LIKE=debian\n",
+        "ID=ubuntu\nID_LIKE=\n",
+        'ID=""\nID_LIKE=debian\n',
+        'ID=ubuntu\nID_LIKE="ubuntu bad\\$token"\n',
+        'ID="ub\\"untu"\nID_LIKE=debian\n',
     ],
     ids=[
         "missing",
@@ -797,6 +801,10 @@ def plan_kind(machine: Machine, reader: Callable[[], Mapping[str, str]]) -> str:
         "unterminated ID_LIKE",
         "unquoted ID_LIKE with space",
         "disallowed character",
+        "empty ID_LIKE",
+        "empty ID",
+        "ID_LIKE token not an identifier",
+        "escaped quote in ID",
     ],
 )
 def test_os_release_that_cannot_establish_debian_plans_manual(
@@ -812,10 +820,20 @@ def test_os_release_that_cannot_establish_debian_plans_manual(
     assert plan_kind(machine, lambda: read_os_release(path)) == "manual"
 
 
-def test_well_formed_os_release_plans_automatic(machine: Machine, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "content",
+    [
+        'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nID=debian\n',
+        "NAME=Ubuntu\nID=ubuntu\nID_LIKE=debian\n",
+        "ID=linuxmint\nID_LIKE='ubuntu debian'\n",
+        '# a comment\n\nNAME="Can\\\'t"\n\nID="ubuntu"\nBAD LINE "\n# ID=nothing\n',
+    ],
+    ids=["debian", "ubuntu", "single-quoted ID_LIKE list", "unused odd line, comments, blanks"],
+)
+def test_well_formed_os_release_plans_automatic(machine: Machine, tmp_path: Path, content: str) -> None:
     """The counterpart: the same reader plans the install for a well-formed Debian-family file."""
     path = tmp_path / "os-release"
-    path.write_text('ID="ubuntu"\nBAD LINE "\n', encoding="utf-8")
+    path.write_text(content, encoding="utf-8")
 
     assert plan_kind(machine, lambda: read_os_release(path)) == "automatic"
 
