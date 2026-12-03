@@ -20,10 +20,14 @@ The run (FR-035, FR-036): steps run in plan order. A manual step is never run an
 needs FreeCAD is skipped when the FreeCAD download was declined, failed or was refused on its SHA-256, and every
 other step still runs. A failed step keeps the fix its source gave for that kind of failure.
 
-The planner fails closed. A source that raises, or plans a step the contract refuses, is never read as "nothing
-missing": the plan carries ``setup.source_failed`` and an apply of it is refused. The planner writes nothing of
-its own and registers no agent host (FR-038); every effect is a source's step. Its findings hold fixed messages,
-a step or source id and at most an errno or exception name, never a host path or a value a source returned."""
+The planner fails closed. A project root whose file-system identity can't be read gives
+``setup.root_unreadable``: no source is asked for a step, and the call is refused, so no digest can match it. A
+source that raises, or plans a step the contract refuses, is never read as "nothing missing": the plan, from its
+first call on, is refused with ``setup.source_failed``, and none of that source's steps is kept. A declined
+FreeCAD download adds the warning ``setup.freecad_declined``, with both ways to add FreeCAD later. The planner
+writes nothing of its own and registers no agent host (FR-038); every effect is a source's step. Its findings
+hold fixed messages, a step or source id and at most an errno or exception name, never a host path or a value a
+source returned. The four ``setup.*`` codes beyond the contract's two are provisional (data-model.md)."""
 
 from __future__ import annotations
 
@@ -45,9 +49,11 @@ from benchhand_core.middleware.digest import canonical_sha256
 
 __all__ = [
     "CONSENT_MISSING",
+    "FREECAD_DECLINED",
     "FREECAD_DOWNLOAD_STEP",
     "MAIN_LINE_STEP",
     "PLAN_CHANGED",
+    "ROOT_UNREADABLE",
     "SOURCE_FAILED",
     "STEP_FAILED",
     "WITHOUT_FREECAD",
@@ -70,9 +76,13 @@ CONSENT_MISSING = "setup.consent_missing"
 PLAN_CHANGED = "setup.plan_changed"
 """An apply whose reviewed digest isn't the recomputed plan's (FR-067)."""
 SOURCE_FAILED = "setup.source_failed"
-"""A source raised while planning, or planned a step the contract refuses."""
+"""A source raised while planning, or planned a step the contract refuses. Provisional."""
 STEP_FAILED = "setup.step_failed"
-"""A step whose source raised, or gave no outcome the planner knows, while it ran."""
+"""A step whose source raised, or gave no outcome the planner knows, while it ran. Provisional."""
+ROOT_UNREADABLE = "setup.root_unreadable"
+"""The project root's file-system identity, which the plan digest binds, can't be read. Provisional."""
+FREECAD_DECLINED = "setup.freecad_declined"
+"""The warning of a declined FreeCAD download (data-model.md, the envelope). Provisional."""
 
 MAIN_LINE_STEP = "record.main_line"
 """The main-line step's id, the only step that names a branch (``env/setup`` 0.1.0)."""
@@ -89,7 +99,13 @@ _OS_ERROR_FIX = (
     "Check that the step's destination is writable and has free space, then run benchhand setup again."
 )
 _ERROR_FIX = "Run benchhand doctor to find what is missing, then run benchhand setup again."
+_ROOT_FIX = "Check that the project folder exists and that you can read it, then run benchhand setup again."
 _DECLINED = "The FreeCAD download was declined."
+_FREECAD_FIXES = (
+    "Run benchhand setup again and agree to the FreeCAD download, or set FREECADCMD to a supported FreeCAD."
+)
+_INCOMPLETE = frozenset({SOURCE_FAILED, ROOT_UNREADABLE})
+"""The refusals of a plan that couldn't be made in full."""
 
 
 def installed_sources() -> tuple[StepSource, ...]:
@@ -162,8 +178,10 @@ class StepSource(Protocol):
 @dataclass(frozen=True)
 class SetupOutcome:
     """The result of one ``env.setup`` call. ``refusal`` is the reason code of a refused call, and ``result``
-    then holds the plan as it is now, with every step ``planned``. ``findings`` come in the order they arose:
-    a failed step's finding, or the refusal's. ``written`` names each file the run's steps wrote."""
+    then holds the plan as it is now, with every step ``planned``. A plan that couldn't be made in full, from its
+    first call on, is refused with ``setup.root_unreadable`` or ``setup.source_failed``. ``findings`` come in the
+    order they arose: a failed step's finding, the declined download's warning, or the refusal's. ``written``
+    names each file the run's steps wrote."""
 
     result: SetupResult
     findings: tuple[Finding, ...] = ()
@@ -183,6 +201,7 @@ class _Plan:
     identity: dict[str, JsonValue]
     planned: tuple[_Planned, ...]
     findings: tuple[Finding, ...]
+    refusal: str | None
 
     @property
     def steps(self) -> list[SetupStep]:
@@ -190,6 +209,7 @@ class _Plan:
 
     @property
     def digest(self) -> str:
+        # STUB(bhn-mol-rk7c.10): the document the digest hashes isn't in the contract yet; that bead pins it.
         return canonical_sha256(
             {"project_root": self.identity, "steps": [_bound(item.step) for item in self.planned]}
         )
@@ -216,20 +236,20 @@ class SetupPlanner:
     def plan(self, root: Path) -> SetupOutcome:
         """The plan for the project at ``root``, running nothing: the first call of research R8."""
         plan = self._plan(root)
-        return SetupOutcome(plan.result(), plan.findings)
+        return SetupOutcome(plan.result(), plan.findings, plan.refusal)
 
     def call(self, root: Path, arguments: SetupInput) -> SetupOutcome:
         """One ``env.setup`` call for the project at ``root``: the plan, a refusal, or the run of the plan."""
         plan = self._plan(root)
+        if plan.refusal is not None:
+            return SetupOutcome(plan.result(), plan.findings, plan.refusal)
         if (arguments.apply or arguments.download_freecad) and not arguments.consent:
             message = "Setup changes nothing without consent to the plan."
             return _refused(
                 plan, CONSENT_MISSING, message, "Run benchhand setup --yes, or answer yes at its prompt."
             )
         if not arguments.apply:
-            return SetupOutcome(plan.result(), plan.findings)
-        if plan.findings:
-            return SetupOutcome(plan.result(), plan.findings, SOURCE_FAILED)
+            return SetupOutcome(plan.result())
         if arguments.plan_sha256 != plan.digest:
             message = "The plan changed after it was reviewed, so no step ran."
             return _refused(
@@ -238,14 +258,18 @@ class SetupPlanner:
         return _Run(plan, arguments.download_freecad).outcome()
 
     def _plan(self, root: Path) -> _Plan:
-        context = SetupContext(root.resolve(), self._home)
+        resolved, identity, cause = _root_identity(root)
+        context = SetupContext(resolved, self._home)
+        if cause is not None:  # No source is asked for a step against a root the digest can't bind.
+            return _Plan(context, identity, (), (_root_failure(cause),), ROOT_UNREADABLE)
         planned: list[_Planned] = []
         findings: list[Finding] = []
         for source in self._sources:
             steps, failure = _source_steps(source, context, {item.step.id for item in planned})
             planned += [_Planned(source, step) for step in steps]
             findings += [] if failure is None else [failure]
-        return _Plan(context, _root_identity(context.root), tuple(planned), tuple(findings))
+        refusal = SOURCE_FAILED if findings else None
+        return _Plan(context, identity, tuple(planned), tuple(findings), refusal)
 
 
 class _Freecad(Enum):
@@ -290,6 +314,7 @@ class _Run:
             return step.model_copy(deep=True)
         if step.id == FREECAD_DOWNLOAD_STEP and not self.download_freecad:
             self.freecad = _Freecad.DECLINED
+            self.findings.append(_declined_warning())
             return _settled(step, StepState.skipped, skip_reason=_DECLINED)
         if step.needs_freecad and self.freecad is not _Freecad.PRESENT:
             return _settled(step, StepState.skipped, skip_reason=_NEEDS_FREECAD[self.freecad])
@@ -314,29 +339,36 @@ class _Run:
 def _source_steps(
     source: StepSource, context: SetupContext, taken: set[str]
 ) -> tuple[list[SetupStep], Finding | None]:
-    """The steps ``source`` plans, each a copy, or none and the finding of why they can't be planned."""
+    """The steps ``source`` plans, each rebuilt from its JSON, or none and the finding of why they can't be
+    planned. Reading, checking and copying them all happen inside the source's boundary, so a step that can't
+    even be serialised fails its source, never the plan."""
     try:
-        steps = list(source.plan(context))
+        steps = _normalised(source.plan(context), taken)
     except Exception as error:  # A source that can't tell what is missing fails the plan, never empties it.
         return [], _source_failure(source, _cause(error))
+    if steps is None:
+        return [], _source_failure(source, "a step the contract refuses")
+    return steps, None
+
+
+def _normalised(planned: Iterable[object], taken: set[str]) -> list[SetupStep] | None:
+    """Each of ``planned`` as a new ``SetupStep`` validated from its JSON, or None when one isn't a ``planned``
+    step the ``env/setup`` contract accepts, with its ``if``/``then`` rules, which the generated model leaves
+    out (the branch on ``record.main_line`` only, no destination on a manual step), or repeats a step id."""
     copies: list[SetupStep] = []
-    for step in steps:
-        if not _plannable(step) or step.id in taken:
-            return [], _source_failure(source, "a step the contract refuses")
-        taken = taken | {step.id}
-        copies.append(step.model_copy(deep=True))
-    return copies, None
-
-
-def _plannable(step: object) -> bool:
-    """Whether ``step`` is a ``planned`` step the ``env/setup`` contract accepts, with its ``if``/``then`` rules,
-    which the generated model leaves out: the branch on ``record.main_line`` only, no destination on a manual
-    step."""
-    if not isinstance(step, SetupStep):
-        return False
-    if step.state is not StepState.planned:
-        return False
-    return not violations(_STEP_SCHEMA, step.model_dump(mode="json", exclude_none=True))
+    ids = set(taken)
+    for step in planned:
+        if not isinstance(step, SetupStep):
+            return None
+        document = step.model_dump(mode="json", exclude_none=True)
+        if violations(_STEP_SCHEMA, document):
+            return None
+        copy = SetupStep.model_validate(document)
+        if copy.state is not StepState.planned or copy.id in ids:
+            return None
+        ids.add(copy.id)
+        copies.append(copy)
+    return copies
 
 
 def _invoke(item: _Planned, context: SetupContext) -> tuple[StepOutcome, str | None]:
@@ -347,19 +379,23 @@ def _invoke(item: _Planned, context: SetupContext) -> tuple[StepOutcome, str | N
         return StepFailed(STEP_FAILED, _OS_ERROR_FIX), _cause(error)
     except Exception as error:  # A step's source failing fails that step only (FR-035).
         return StepFailed(STEP_FAILED, _ERROR_FIX), _cause(error)
-    if isinstance(outcome, StepDone | StepSkipped | StepFailed) and _wellformed(outcome):
+    if _wellformed(outcome):
         return outcome, None
     return StepFailed(STEP_FAILED, _ERROR_FIX), "an outcome setup doesn't know"
 
 
-def _wellformed(outcome: StepOutcome) -> bool:
+def _wellformed(outcome: object) -> bool:
+    """Whether ``outcome`` is one the planner knows, each field of the type it declares: a source is typed
+    only by convention, and a field of another type would fail the finding or the step it fills."""
     match outcome:
-        case StepSkipped(reason=reason):
+        case StepDone(written=tuple() as written):
+            return all(isinstance(path, str) for path in written)
+        case StepSkipped(reason=str() as reason):
             return bool(reason)
-        case StepFailed(code=code, fix=fix):
+        case StepFailed(code=str() as code, fix=str() as fix, refused_sha256=bool()):
             return bool(fix) and not violations(_FINDING_CODE_SCHEMA, code)
         case _:
-            return all(isinstance(path, str) for path in outcome.written)
+            return False
 
 
 _FINDING_CODE_SCHEMA = (
@@ -383,6 +419,7 @@ def _settled(step: SetupStep, state: StepState, **fields: str) -> SetupStep:
 
 def _bound(step: SetupStep) -> dict[str, JsonValue]:
     """What the plan digest binds of ``step`` (``env/setup`` 0.1.0, ``SetupResult.plan_sha256``)."""
+    # STUB(bhn-mol-rk7c.10): this per-step layout is the planner's until that bead pins it in the contract.
     downloads: list[JsonValue] = [{"url": item.url, "sha256": item.sha256} for item in step.downloads or ()]
     return {
         "id": step.id,
@@ -393,14 +430,21 @@ def _bound(step: SetupStep) -> dict[str, JsonValue]:
     }
 
 
-def _root_identity(root: Path) -> dict[str, JsonValue]:
-    """The project root by its resolved path and its file-system identity, the device and inode numbers as
-    decimal text, since either can pass the I-JSON integer range. A root that can't be read has no identity."""
+def _root_identity(root: Path) -> tuple[Path, dict[str, JsonValue], str | None]:
+    """The project root resolved, and its identity: its resolved path and its file-system identity, the device
+    and inode numbers as decimal text, since either can pass the I-JSON integer range. A root that can't be
+    resolved or read has no identity, and its errno or exception name is the third value."""
     try:
-        status = root.stat()
-    except OSError:
-        return {"path": str(root), "device": None, "inode": None}
-    return {"path": str(root), "device": str(status.st_dev), "inode": str(status.st_ino)}
+        resolved = root.resolve()
+        status = resolved.stat()
+    except (OSError, RuntimeError) as error:  # RuntimeError: a symbolic-link loop, before Python 3.13.
+        return root, {"path": str(root), "device": None, "inode": None}, _cause(error)
+    identity: dict[str, JsonValue] = {
+        "path": str(resolved),
+        "device": str(status.st_dev),
+        "inode": str(status.st_ino),
+    }
+    return resolved, identity, None
 
 
 def _cause(error: BaseException) -> str:
@@ -422,6 +466,19 @@ def _source_failure(source: StepSource, cause: str) -> Finding:
     message = f"A setup step source couldn't plan its steps ({cause}), so the plan isn't complete."
     fields = {"code": SOURCE_FAILED, "severity": Severity.error, "message": message, "action": _ERROR_FIX}
     return Finding.model_validate(fields | _subject(source.name))
+
+
+def _root_failure(cause: str) -> Finding:
+    message = f"Setup can't read the project folder's identity ({cause}), so it made no plan."
+    fields = {"code": ROOT_UNREADABLE, "severity": Severity.error, "message": message, "action": _ROOT_FIX}
+    return Finding.model_validate(fields | {"subject": _TOOL})
+
+
+def _declined_warning() -> Finding:
+    unavailable = ", ".join(WITHOUT_FREECAD[:-1]) + " and " + WITHOUT_FREECAD[-1]
+    message = f"The FreeCAD download was declined, so {unavailable} stay unavailable until a supported FreeCAD is present."
+    fields = {"code": FREECAD_DECLINED, "severity": Severity.warning, "message": message}
+    return Finding.model_validate(fields | {"action": _FREECAD_FIXES, "subject": FREECAD_DOWNLOAD_STEP})
 
 
 def _step_failure(step: SetupStep, code: str, fix: str, cause: str | None) -> Finding:
@@ -447,14 +504,21 @@ def display_path(path: Path, home: Path | None) -> str:
     return path.as_posix()
 
 
-def render_plan(result: SetupResult) -> str:
+def render_plan(outcome: SetupOutcome) -> str:
     """The plan as the user approves it, at the prompt or in what ``--yes`` prints before it applies (FR-067):
-    the root, and each step with why it is needed, its destination, its branch and each download's URL and
-    SHA-256. Every value has its control characters escaped, so none can rewrite the terminal."""
+    the root, and each step with its id, why it is needed, its destination, its branch and each download's
+    URL, SHA-256 and size when known. A plan that couldn't be made in full says so, and is never "Nothing to set
+    up", which only a complete plan with no step is. Every value has its control characters escaped, so none
+    can rewrite the terminal."""
+    result = outcome.result
     root = _escaped(result.project_root)
-    if not result.steps:
+    complete = outcome.refusal not in _INCOMPLETE
+    if complete and not result.steps:
         return f"Nothing to set up for {root}.\n"
-    lines = [f"Setup plan for {root}:"]
+    end = ":" if result.steps else "."
+    lines = [f"Setup plan for {root}{end}" if complete else f"The setup plan for {root} is incomplete{end}"]
+    if not complete:
+        lines.append("Setup can't apply it until what its findings name is fixed.")
     for number, step in enumerate(result.steps, 1):
         lines += _step_lines(number, step)
     return "\n".join(lines) + "\n"
@@ -462,13 +526,18 @@ def render_plan(result: SetupResult) -> str:
 
 def _step_lines(number: int, step: SetupStep) -> list[str]:
     kind = "you run this step yourself" if step.kind is StepKind.manual else "setup runs this step"
-    lines = [f"{number}. {_escaped(step.title)} ({kind})", f"   Why: {_escaped(step.reason)}"]
+    lines = [
+        f"{number}. {_escaped(step.title)} ({kind})",
+        f"   Step: {_escaped(step.id)}",
+        f"   Why: {_escaped(step.reason)}",
+    ]
     if step.destination is not None:
         lines.append(f"   Writes to: {_escaped(step.destination)}")
     if step.branch is not None:
         lines.append(f"   Records the branch: {_escaped(step.branch)}")
     for download in step.downloads or ():
-        lines.append(f"   Downloads {_escaped(download.name)} from {_escaped(download.url)}")
+        size = "" if download.size_bytes is None else f" ({download.size_bytes:,} bytes)"
+        lines.append(f"   Downloads {_escaped(download.name)}{size} from {_escaped(download.url)}")
         lines.append(f"     SHA-256 {_escaped(download.sha256)}")
     return lines
 

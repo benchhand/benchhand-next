@@ -21,9 +21,11 @@ import pytest
 from benchhand_contracts.models.env.setup_schema import SetupResult, SetupStep
 from benchhand_core.env.setup import (
     CONSENT_MISSING,
+    FREECAD_DECLINED,
     FREECAD_DOWNLOAD_STEP,
     MAIN_LINE_STEP,
     PLAN_CHANGED,
+    ROOT_UNREADABLE,
     SOURCE_FAILED,
     STEP_FAILED,
     WITHOUT_FREECAD,
@@ -65,7 +67,8 @@ def step(identifier: str, **fields: Any) -> SetupStep:
 @dataclass
 class Source:
     """A step source double: plans ``steps`` (or raises ``plan_error``), and runs a step by writing a marker under
-    ``effects`` and returning its outcome in ``outcomes`` (or raising it), StepDone by default."""
+    ``effects`` and returning its outcome in ``outcomes`` (or raising it), StepDone by default. ``plans`` counts
+    its planning calls and ``runs`` names the steps it ran."""
 
     name: str
     steps: list[SetupStep]
@@ -73,8 +76,10 @@ class Source:
     outcomes: dict[str, StepOutcome | Exception] = field(default_factory=dict)
     plan_error: Exception | None = None
     runs: list[str] = field(default_factory=list)
+    plans: int = 0
 
     def plan(self, context: SetupContext) -> list[SetupStep]:
+        self.plans += 1
         if self.plan_error is not None:
             raise self.plan_error
         return [item.model_copy(deep=True) for item in self.steps]
@@ -151,8 +156,8 @@ def test_empty_plan_has_no_step(machine: Machine, planned: bool) -> None:
     applied = approve(planner, machine.root, reviewed, "yes")
 
     assert reviewed.result.steps == []
-    assert reviewed.findings == ()
-    assert render_plan(reviewed.result) == "Nothing to set up for ~/projects/lamp.\n"
+    assert (reviewed.refusal, reviewed.findings) == (None, ())
+    assert render_plan(reviewed) == "Nothing to set up for ~/projects/lamp.\n"
     assert (applied.refusal, applied.result.applied, applied.result.steps) == (None, False, [])
 
 
@@ -251,6 +256,52 @@ def test_declined_download_is_skipped_without_running(machine: Machine) -> None:
     (download,) = outcome.result.steps
     assert (download.state.value, download.skip_reason) == ("skipped", "The FreeCAD download was declined.")
     assert freecad.runs == []
+
+
+def test_declined_download_warns_with_both_fixes(machine: Machine) -> None:
+    """Research R8: a declined download gives ``ok`` with a warning that names what stays unavailable, and the two
+    ways to add FreeCAD later, a yes to setup's download or a supported FreeCAD through FREECADCMD (spec, Edge
+    cases)."""
+    freecad = machine.source(
+        "freecad", machine.freecad_download(), step("freecad.addons", needs_freecad=True)
+    )
+    render = machine.source("render", step("render.chromium"))
+    planner = SetupPlanner([freecad, render], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "prompt")
+
+    assert outcome.refusal is None
+    (warning,) = outcome.findings
+    assert (warning.code, warning.severity.value, warning.subject) == (
+        FREECAD_DECLINED,
+        "warning",
+        FREECAD_DOWNLOAD_STEP,
+    )
+    assert "drawings, assemblies and FEA stay unavailable" in warning.message
+    assert "benchhand setup" in (warning.action or "") and "FREECADCMD" in (warning.action or "")
+
+
+@pytest.mark.parametrize(
+    "returned",
+    [
+        StepFailed("setup.uv.failed", 5),  # type: ignore[arg-type]
+        StepSkipped(5),  # type: ignore[arg-type]
+        StepDone(5),  # type: ignore[arg-type]
+        StepFailed("setup.uv.failed", "Run benchhand setup again.", refused_sha256="yes"),  # type: ignore[arg-type]
+    ],
+    ids=["fix not text", "reason not text", "written not a tuple", "refused_sha256 not a bool"],
+)
+def test_outcome_of_the_wrong_type_fails_only_its_step(machine: Machine, returned: StepOutcome) -> None:
+    """A source is typed by convention only: an outcome whose field has another type fails its step, never the
+    run, and the steps after it still run."""
+    source = machine.source("uv", step("uv.install"), step("uv.python"), outcomes={"uv.install": returned})
+    planner = SetupPlanner([source], machine.home)
+
+    outcome = approve(planner, machine.root, planner.plan(machine.root), "yes")
+
+    assert states(outcome) == {"uv.install": "failed", "uv.python": "done"}
+    assert [(finding.code, finding.subject) for finding in outcome.findings] == [(STEP_FAILED, "uv.install")]
+    assert source.runs == ["uv.install", "uv.python"]
 
 
 def test_freecad_steps_run_after_a_verified_download(machine: Machine) -> None:
@@ -415,7 +466,7 @@ def test_invalid_step_fails_its_source(machine: Machine, steps: Callable[[Machin
     assert [(finding.code, finding.subject) for finding in reviewed.findings] == [
         (SOURCE_FAILED, "record.storage")
     ]
-    assert applied.refusal == SOURCE_FAILED
+    assert (reviewed.refusal, applied.refusal) == (SOURCE_FAILED, SOURCE_FAILED)
     assert (bad.runs, good.runs) == ([], [])
 
 
@@ -434,8 +485,66 @@ def test_raising_source_is_never_nothing_missing(machine: Machine) -> None:
     assert (finding.code, finding.severity.value) == (SOURCE_FAILED, "error")
     assert "ENOENT" in finding.message
     assert secret not in finding.model_dump_json() and "No such file" not in finding.message
+    # The planning call itself is refused, so the edge never reads the empty plan as a successful one (R8).
+    assert reviewed.refusal == SOURCE_FAILED
+    assert render_plan(reviewed) == (
+        "The setup plan for ~/projects/lamp is incomplete.\n"
+        "Setup can't apply it until what its findings name is fixed.\n"
+    )
     assert (applied.refusal, [item.code for item in applied.findings]) == (SOURCE_FAILED, [SOURCE_FAILED])
     assert snapshot(machine.home.parent) == before
+
+
+class Unserialisable:
+    """A value no JSON serialiser knows, in a step a source built without validation."""
+
+
+def test_malformed_step_fails_its_source_inside_its_boundary(machine: Machine) -> None:
+    """A step that can't even be serialised fails its own source, and none of that source's steps is kept."""
+    malformed = step(MAIN_LINE_STEP, branch="main").model_copy(update={"destination": Unserialisable()})
+    bad = machine.source("record.storage", step("record.hooks"), malformed)
+    good = machine.source("render", step("render.chromium"))
+    planner = SetupPlanner([bad, good], machine.home)
+
+    reviewed = planner.plan(machine.root)
+
+    assert [item.id for item in reviewed.result.steps] == ["render.chromium"]
+    assert [(finding.code, finding.subject) for finding in reviewed.findings] == [
+        (SOURCE_FAILED, "record.storage")
+    ]
+    assert reviewed.refusal == SOURCE_FAILED
+    assert "Unserialisable" not in reviewed.findings[0].message
+
+
+@pytest.mark.parametrize("parent_mode", [None, 0o000], ids=["root gone", "parent unreadable"])
+@pytest.mark.parametrize("path", sorted(CONSENT))
+def test_unreadable_root_refuses_plan_and_apply(machine: Machine, path: str, parent_mode: int | None) -> None:
+    """With no file-system identity for the root, the digest would match on nothing at all, so neither call asks a
+    source for anything, and no step, which could write, runs."""
+    source = machine.source("record.storage", machine.main_line(), step("record.hooks"))
+    planner = SetupPlanner([source], machine.home)
+    projects = machine.root.parent
+    if parent_mode is None:
+        machine.root.rmdir()
+    else:
+        projects.chmod(parent_mode)
+    try:
+        before = snapshot(machine.effects)
+        reviewed = planner.plan(machine.root)
+        applied = approve(planner, machine.root, reviewed, path)
+    finally:
+        projects.chmod(0o755)
+
+    for outcome in (reviewed, applied):
+        assert outcome.refusal == ROOT_UNREADABLE
+        (finding,) = outcome.findings
+        assert (finding.code, finding.severity.value) == (ROOT_UNREADABLE, "error")
+        assert ("ENOENT" if parent_mode is None else "EACCES") in finding.message
+        assert str(machine.home) not in finding.model_dump_json()
+        assert outcome.result.steps == []
+        assert "Nothing to set up" not in render_plan(outcome)
+    assert (source.plans, source.runs) == (0, [])
+    assert snapshot(machine.effects) == before
 
 
 # --- FR-067, security S2: the plan digest --------------------------------------------------------------------------
@@ -565,15 +674,18 @@ def test_plan_display_shows_effects(scenario: Scenario) -> None:
     machine = scenario.machine
     planner = SetupPlanner(scenario.sources, machine.home)
 
-    text = render_plan(planner.plan(machine.root).result)
+    text = render_plan(planner.plan(machine.root))
 
     assert text.startswith("Setup plan for ~/projects/lamp:\n")
     for shown in [
+        f"Step: {MAIN_LINE_STEP}\n",
+        "Step: record.hooks\n",
+        f"Step: {FREECAD_DOWNLOAD_STEP}\n",
         "~/projects/lamp/design/product.yaml",
         "~/projects/lamp/.git/hooks",
         "~/.local/share/benchhand/freecad",
         "Records the branch: main\n",
-        FREECAD_URL,
+        f"Downloads FreeCAD 1.1 (812,646,400 bytes) from {FREECAD_URL}\n",
         FREECAD_SHA,
     ]:
         assert shown in text
@@ -598,7 +710,7 @@ def test_plan_display_escapes_control_characters(machine: Machine) -> None:
         }
     )
 
-    text = render_plan(plan)
+    text = render_plan(SetupOutcome(plan))
 
     assert "Records the branch: main\\x1b[2J\\x0ddone\n" in text
     assert "Install\\x0alibGL \\\\x1b" in text
