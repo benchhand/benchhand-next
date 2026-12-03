@@ -12,6 +12,8 @@ lower each one and raise none (FR-074)."""
 
 from __future__ import annotations
 
+from types import MappingProxyType
+
 from benchhand_contracts.models.config.benchhand_schema import DoctorSettings, RulesSettings, SetupSettings
 
 from benchhand_core.config import LimitEntry, LimitUnit
@@ -30,3 +32,6 @@ LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("rules.max_lists", OWNER, RulesSettings, LimitUnit.entries),
 )
 """The nine entries of research R16, in its order. The registry loads them; this module registers nothing."""
+
+ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
+"""Each entry by its name."""

@@ -21,10 +21,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, replace
+from types import MappingProxyType
 
 import yaml
+from benchhand_contracts.models.config.benchhand_schema import FlowSettings
+from benchhand_contracts.models.config.limits_schema import LimitUnit
 
-from benchhand_core.config.limits import DEFAULT_CEILING_FACTOR, DEPTH_CEILING
+from benchhand_core.config.limits import LimitEntry
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadIssue
 
@@ -33,6 +36,25 @@ TOO_MANY_ISSUES = "flow.load.too_many_issues"
 ALIAS_NOT_ALLOWED = "flow.load.alias_not_allowed"
 EVAL_LIMIT_EXCEEDED = "flow.eval.limit_exceeded"
 
+OWNER = "001"
+
+LIMITS: tuple[LimitEntry, ...] = (
+    LimitEntry("flow.max_file_bytes", OWNER, FlowSettings, LimitUnit.bytes),
+    LimitEntry("flow.max_depth", OWNER, FlowSettings, LimitUnit.levels),
+    LimitEntry("flow.max_issues", OWNER, FlowSettings, LimitUnit.entries),
+    LimitEntry("flow.max_activation_entries", OWNER, FlowSettings, LimitUnit.entries),
+    LimitEntry("flow.excerpt_max_chars", OWNER, FlowSettings, LimitUnit.chars, project_may_raise=True),
+    LimitEntry("flow.settled_retention_days", OWNER, FlowSettings, LimitUnit.days, project_may_raise=True),
+    LimitEntry("flow.escalate_after_attempts", OWNER, FlowSettings, LimitUnit.attempts),
+    LimitEntry("flow.max_view_packets", OWNER, FlowSettings, LimitUnit.entries),
+)
+"""Research R19's eight entries, in its order. Each default and minimum comes from the `flow` table's generated
+field, and each ceiling is derived (ADR-0024, decision 7). A project may raise only the excerpt length and the
+retention (ADR-0024, decision 5). It may lower `flow.escalate_after_attempts`, which escalates sooner."""
+
+ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
+"""Each entry by its name."""
+
 
 @dataclass(frozen=True)
 class FlowLimits:
@@ -40,27 +62,19 @@ class FlowLimits:
     to its ceiling (ADR-0024); a project may only lower them (research R19). A field is the limit
     `flow.<field>`."""
 
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_file_bytes`.
-    max_file_bytes: int = 1_048_576
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_depth`.
-    max_depth: int = 64
+    max_file_bytes: int = ENTRIES["flow.max_file_bytes"].default
+    max_depth: int = ENTRIES["flow.max_depth"].default
     """The top-level collection of a file is level 1, and each collection inside it adds a level. An alias to a
     collection is refused (`flow.load.alias_not_allowed`), so the levels written are the levels there are."""
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_issues`.
-    max_issues: int = 100
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_activation_entries`.
-    max_activation_entries: int = 10_000
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.escalate_after_attempts` (research R19). A project may
-    # lower it, which escalates sooner, and may not raise it (ADR-0024, decision 5).
-    escalate_after_attempts: int = 3
+    max_issues: int = ENTRIES["flow.max_issues"].default
+    max_activation_entries: int = ENTRIES["flow.max_activation_entries"].default
+    escalate_after_attempts: int = ENTRIES["flow.escalate_after_attempts"].default
     """K of FR-070: a finding goes to chat for the owner once it has this many attempts in a row
     (`flow/routing.py`)."""
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.excerpt_max_chars` (FR-064).
-    excerpt_max_chars: int = 200
+    excerpt_max_chars: int = ENTRIES["flow.excerpt_max_chars"].default
     """The most characters of a finding's excerpt: a longer source line is cut to this many around the column
     (`bounded_excerpt`)."""
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_view_packets` (FR-067, a bound of FR-063).
-    max_view_packets: int = 200
+    max_view_packets: int = ENTRIES["flow.max_view_packets"].default
     """The most packets the issue view holds. A version with more refuses the view and names the bound, and never
     drops a packet. flow/view's PacketsView.packets takes at most the ceiling, the most a user may tune it to."""
 
@@ -72,12 +86,8 @@ class FlowLimits:
 
     @classmethod
     def ceiling(cls, name: str) -> int:
-        """The limit's ceiling: `DEPTH_CEILING` for the nesting depth, else `DEFAULT_CEILING_FACTOR` times its
-        default (ADR-0024, decision 7)."""
-        if name == "max_depth":
-            return DEPTH_CEILING
-        default: int = getattr(cls, name)
-        return DEFAULT_CEILING_FACTOR * default
+        """The ceiling of the limit `flow.<name>`, from its registry entry (ADR-0024, decision 7)."""
+        return ENTRIES[f"flow.{name}"].ceiling
 
 
 DEFAULT_LIMITS = FlowLimits()

@@ -23,6 +23,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
+from benchhand_core.env.limits import ENTRIES
+
 __all__ = [
     "DEFAULT_PROBE_LIMITS",
     "PROBE_MAX_OUTPUT_BYTES",
@@ -36,12 +38,10 @@ __all__ = [
     "run_probe",
 ]
 
-PROBE_TIMEOUT_S = (
-    5.0  # STUB(bhn-5gsb): the registry entry doctor.probe_timeout_s (ceiling 80), from bhn-9ljy.
-)
-PROBE_MAX_OUTPUT_BYTES = (
-    64 * 1024
-)  # STUB(bhn-5gsb): doctor.probe_max_output_bytes (ceiling 1 MiB), from bhn-9ljy.
+PROBE_TIMEOUT_S = float(ENTRIES["doctor.probe_timeout_s"].default)
+"""A probe's time limit, in seconds: the default of the registry's entry ``doctor.probe_timeout_s``."""
+PROBE_MAX_OUTPUT_BYTES = ENTRIES["doctor.probe_max_output_bytes"].default
+"""A probe's output cap, in bytes: the default of the registry's entry ``doctor.probe_max_output_bytes``."""
 
 _READ_CHUNK = 8192
 _REAP_S = 1.0

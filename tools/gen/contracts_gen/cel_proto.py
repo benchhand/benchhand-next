@@ -50,6 +50,7 @@ from pathlib import Path
 
 from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_core.cel.limits import ENTRIES
 
 from .cel_scopes import (
     LIMIT_EXCEEDED,
@@ -66,9 +67,9 @@ BUF_VERSION = "1.75.0"
 BUF_COMMAND = "buf"
 BUF_TIMEOUT_SECONDS = 120
 """How long one ``buf build`` may run. A generator setting, like D2's render timeout, and not a CEL limit."""
-# STUB(bhn-ektj): spec 009's limit registry gives `cel.max_artifact_bytes`.
-MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
-"""The largest descriptor set the host and the cel-go tool read (FR-048), so the largest one written."""
+MAX_ARTIFACT_BYTES = ENTRIES["cel.max_artifact_bytes"].default
+"""The largest descriptor set the host and the cel-go tool read (FR-048), so the largest one written: the default
+of the registry's entry ``cel.max_artifact_bytes``."""
 
 PROTO_DIR = "proto"
 DESCRIPTOR_SET_SUFFIX = ".binpb"

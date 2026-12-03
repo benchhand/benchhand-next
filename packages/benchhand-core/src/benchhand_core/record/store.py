@@ -66,6 +66,7 @@ from benchhand_core.record.formats import (
     split_front_matter,
 )
 from benchhand_core.record.ignore import is_junk
+from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import (
     MANUFACTURING_DOCUMENTS,
     Assembly,
@@ -89,24 +90,24 @@ from benchhand_core.storage.layout import ProjectLayout
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
 DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
 
-# FR-041's work bounds on the reads below. Each default is an estimate well above the lamp-arm record.
-# STUB(bhn-ektj): spec 009's limit registry gives `record.max_matrix_bytes`.
-MAX_MATRIX_BYTES = WorkLimit("record.max_matrix_bytes", 4 * 1024 * 1024, "bytes")
-# STUB(bhn-ektj): spec 009's limit registry gives `record.max_matrix_rows`.
-MAX_MATRIX_ROWS = WorkLimit("record.max_matrix_rows", 10_000, "rows")
-# STUB(bhn-ektj): spec 009's limit registry gives `record.max_bom_bytes`.
-MAX_BOM_BYTES = WorkLimit("record.max_bom_bytes", 2 * 1024 * 1024, "bytes")
-# STUB(bhn-ektj): spec 009's limit registry gives `record.max_bom_rows`.
-MAX_BOM_ROWS = WorkLimit("record.max_bom_rows", 5_000, "rows")
-# STUB(bhn-ektj): spec 009's limit registry gives `record.max_document_bytes`, for every other record file.
-MAX_DOCUMENT_BYTES = WorkLimit("record.max_document_bytes", 4 * 1024 * 1024, "bytes")
-# STUB(bhn-ektj): spec 009's limit registry gives `record.max_document_depth`.
-MAX_DOCUMENT_DEPTH = WorkLimit("record.max_document_depth", 64, "levels of nesting")
-# STUB(bhn-ektj): spec 009's limit registry gives `evidence.yaml_aliases`, the alias bound validate and the
-# assessment pass to the YAML reader.
-YAML_ALIASES = WorkLimit("evidence.yaml_aliases", 1_000, "aliases")
-# STUB(bhn-ektj): spec 009's limit registry gives `record.max_part_folders`.
-MAX_PART_FOLDERS = WorkLimit("record.max_part_folders", 5_000, "part folders")
+# FR-041's work bounds on the reads below, each the default of its registry entry (`record/limits.py`). Each
+# default is an estimate well above the lamp-arm record.
+
+
+def _work_limit(name: str, unit: str) -> WorkLimit:
+    return WorkLimit(name, ENTRIES[name].default, unit)
+
+
+MAX_MATRIX_BYTES = _work_limit("record.max_matrix_bytes", "bytes")
+MAX_MATRIX_ROWS = _work_limit("record.max_matrix_rows", "rows")
+MAX_BOM_BYTES = _work_limit("record.max_bom_bytes", "bytes")
+MAX_BOM_ROWS = _work_limit("record.max_bom_rows", "rows")
+MAX_DOCUMENT_BYTES = _work_limit("record.max_document_bytes", "bytes")
+"""For every record file without a bound of its own."""
+MAX_DOCUMENT_DEPTH = _work_limit("record.max_document_depth", "levels of nesting")
+YAML_ALIASES = _work_limit("evidence.yaml_aliases", "aliases")
+"""The alias bound validate and the assessment pass to the YAML reader."""
+MAX_PART_FOLDERS = _work_limit("record.max_part_folders", "part folders")
 
 
 def record_yaml_bounds() -> YamlBounds:

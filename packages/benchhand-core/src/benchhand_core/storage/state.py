@@ -39,6 +39,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.limits import ENTRIES
 
 __all__ = [
     "STORAGE_TABLES",
@@ -86,9 +87,9 @@ class StateLimits:
     # STUB(bhn-ektj): spec 009's limit registry gives the value; SQLite's busy_timeout has no entry yet
     # (research R18).
     busy_timeout_s: float = 5.0
-    # STUB(bhn-ektj): spec 009's limit registry gives `storage.max_path_bytes` (research R18), which bounds
-    # the read of a state subfolder's `project` file.
-    max_path_bytes: int = 4096
+    max_path_bytes: int = ENTRIES["storage.max_path_bytes"].default
+    """The registry's entry ``storage.max_path_bytes`` (research R18), which bounds the read of a state
+    subfolder's `project` file."""
     # STUB(bhn-ektj): spec 009's limit registry gives the value; the integrity check's deadline has no entry
     # yet. A check past it leaves the database unavailable, never reset.
     quick_check_s: float = 10.0

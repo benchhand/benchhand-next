@@ -57,6 +57,7 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
+from benchhand_core.middleware.limits import ENTRIES
 from benchhand_core.middleware.logs_zone import AUDIT_LOGS, PROJECT_LOGS, open_log_file, open_logs_folder
 from benchhand_core.middleware.step import CallContext, CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Severity
@@ -66,18 +67,16 @@ AUDIT_PATH = AUDIT_LOGS
 """The audit folder, relative to the project root; ``logs/audit/`` under the user state directory for a call with
 no project (FR-045)."""
 
-# STUB(bhn-ektj): spec 009's limit registry gives `audit.retention_days`.
-RETENTION_DAYS = 30
-RETENTION_DAYS_CEILING = 480
-# STUB(bhn-ektj): spec 009's limit registry gives `audit.lock_wait_ms`.
-LOCK_WAIT_MS = 1_000
-LOCK_WAIT_MS_CEILING = 16_000
-# STUB(bhn-ektj): spec 009's limit registry gives `audit.budget_bytes`.
-BUDGET_BYTES = 64 * 1024 * 1024
-BUDGET_BYTES_CEILING = 1024 * 1024 * 1024
-# STUB(bhn-ektj): spec 009's limit registry gives `audit.rotate_bytes`, at most `audit.budget_bytes`.
-ROTATE_BYTES = 8 * 1024 * 1024
-ROTATE_BYTES_CEILING = 128 * 1024 * 1024
+RETENTION_DAYS = ENTRIES["audit.retention_days"].default
+RETENTION_DAYS_CEILING = ENTRIES["audit.retention_days"].ceiling
+LOCK_WAIT_MS = ENTRIES["audit.lock_wait_ms"].default
+LOCK_WAIT_MS_CEILING = ENTRIES["audit.lock_wait_ms"].ceiling
+BUDGET_BYTES = ENTRIES["audit.budget_bytes"].default
+BUDGET_BYTES_CEILING = ENTRIES["audit.budget_bytes"].ceiling
+ROTATE_BYTES = ENTRIES["audit.rotate_bytes"].default
+ROTATE_BYTES_CEILING = ENTRIES["audit.rotate_bytes"].ceiling
+"""Each audit bound's default and ceiling, from its registry entry (``middleware/limits.py``). The rotation
+threshold is also at most the budget."""
 
 _LOCK_POLL_S = 0.005
 _PART_DIGITS = 9
