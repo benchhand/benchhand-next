@@ -27,7 +27,7 @@ from benchhand_contracts.models.tool.registry_schema import (
 )
 
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
-from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors
+from benchhand_core.middleware.descriptors import DeclaredTool, ToolDescriptor, check_descriptors
 from benchhand_core.middleware.dispatch import surface_admits
 from benchhand_core.middleware.step import JsonObject, Surface
 from benchhand_core.record.finding import Finding, error
@@ -100,16 +100,17 @@ class ToolRegistry:
         }
         return cls(tools, {tool.entry.descriptor.name: tool.schemas for tool in loaded})
 
-    def tools(self) -> dict[str, BoundTool]:
-        """Copies of every flag-on tool, admin tools included, by name: what the chain is built over. Dispatch,
-        not this set, keeps an admin tool off ``mcp`` and ``debug`` (FR-064)."""
+    def _tools_for_chain(self) -> dict[str, BoundTool]:
+        """Copies of every flag-on tool, admin tools included, by name: what the chain is built over. Private:
+        the registry hands a body only to the chain (FR-060). Dispatch, not this set, keeps an admin tool off
+        ``mcp`` and ``debug`` (FR-064)."""
         return {name: _copied(tool) for name, tool in self._tools.items()}
 
-    def view(self, surface: Surface) -> dict[str, BoundTool]:
-        """The tools ``surface`` may dispatch, by name, for listing them (an MCP ``tools/list``): ``mcp`` and
-        ``debug`` leave out admin descriptors. Build the chain over ``tools()``, not a view."""
+    def view(self, surface: Surface) -> dict[str, ToolDescriptor]:
+        """The descriptors ``surface`` may dispatch, by name, for listing them (an MCP ``tools/list``): ``mcp``
+        and ``debug`` leave out admin descriptors. A view holds no body (FR-060)."""
         return {
-            name: _copied(tool)
+            name: tool.descriptor.model_copy(deep=True)
             for name, tool in self._tools.items()
             if surface_admits(tool.descriptor, surface)
         }
@@ -119,9 +120,9 @@ class ToolRegistry:
         return copy.deepcopy(self._schemas[tool_name])
 
     def chain(self, slots: ChainSlots | None = None) -> Chain:
-        """The chain over ``tools()``, whose validation step checks each tool against its schemas here. Raises
+        """The chain over the tools, whose validation step checks each tool against its schemas here. Raises
         ``InputModelMissing`` when no generated model answers a tool's input contract."""
-        return Chain(self.tools(), slots, schemas=self._schemas)
+        return Chain(self._tools_for_chain(), slots, schemas=self._schemas)
 
 
 def _copied(tool: BoundTool) -> BoundTool:
