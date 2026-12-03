@@ -337,9 +337,9 @@ install one whose name matches a core command.
   through the server's tools. Only `policy set`, `record migrate` and `debug call` MAY write under the
   project's record folder, and `setup` MAY write only the main line of FR-039. `rules compile` MUST write
   only the bundle of each list it compiles, where spec 002 places it. For a project's list it MAY also write
-  the MAC and the per-user key that spec 002's compile writes. `config set` MAY write only a `benchhand.toml`,
-  and `provider trust` only the user's. (Source: ADR-0001; constitution I;
-  spec 002, clarify 2026-11-28; spec 003, plan Q2; owner, 009 Q6; ADR-0024.)
+  the MAC and the per-user key that spec 002's compile writes. `config set` MAY write only a `benchhand.toml`.
+  `provider trust` MAY write only the user's. (Sources: ADR-0001, constitution I,
+  spec 002 clarify 2026-11-28, spec 003 plan Q2, owner 009 Q6 and ADR-0024.)
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
   the host registration that spec 41 defines, and spec 41 declares its descriptor. For each of the three,
@@ -538,8 +538,8 @@ install one whose name matches a core command.
     `cel.bundle.key_unavailable` warning (spec 002, FR-045 and FR-048).
 
   Given the same list, key and tool, a project list's bundle and MAC MUST match a host load's byte for byte.
-  (Source: ADR-0020, amended 2026-11-28; spec 002, FR-013, FR-040, FR-041 and FR-045; lead decision 002-M7;
-  spec 002 analyze check T4/T8; owner, 009 Q6.)
+  (Sources: ADR-0020 as amended 2026-11-28, spec 002 FR-013, FR-040, FR-041 and FR-045, lead decision
+  002-M7, spec 002 analyze checks T4 and T8, and owner 009 Q6.)
 - **FR-044**: `rules compile` MUST run the same pinned tool at the same version as the server's compile, found
   by spec 002's lookup. The `benchhand-celcheck` wheel carries it: CI builds that wheel in Phase 3 and runs
   `rules compile` from it in an install smoke test, and distribution (list item 42) publishes it in Phase 7.
