@@ -1706,3 +1706,109 @@ def test_a_contribution_is_copied_at_the_boundary(flow_folder: Path) -> None:
     kept = load.flow.contributions[0].rule_lists[RuleListKind.fidelity]
     assert kept is not contribution.rule_lists[RuleListKind.fidelity]
     assert kept.bundle is not contribution.rule_lists[RuleListKind.fidelity].bundle
+
+
+# FR-004 and FR-064: each contributed gate requirement is checked into its checked program, and one that doesn't
+# check refuses the load with a fixed finding.
+
+
+def _requirements_only(provider: str, body: str) -> ContributionSource:
+    """A gate-only contribution file whose bytes are `body`, so a test knows where each expression sits."""
+    return ContributionSource(provider, "1.0.0", _CONTRIBUTION_FILE, body.encode(), {})
+
+
+def test_each_contributed_requirement_is_checked_into_its_program(flow_folder: Path) -> None:
+    checker = RuleCel()
+    gates = {"parts": {"provisional": ["true", "1 == 2"]}, "intent": {"human": ["2 > 1"]}}
+    load = load_flow(
+        flow_source(flow_folder),
+        cel=checker,
+        rule_lists=verified_bundles(flow_folder),
+        contributions=[_contribution("acme", gates=gates)],
+    )
+    assert load.flow is not None, load.issues
+    (contribution,) = load.flow.contributions
+    pointers = ["/gates/intent/human/0", "/gates/parts/provisional/0", "/gates/parts/provisional/1"]
+    assert sorted(expression.pointer for expression in contribution.expressions) == pointers
+    assert {expression.slot for expression in contribution.expressions} == {ScopeSlot.gate_requirement}
+    for text in ("true", "1 == 2", "2 > 1"):
+        assert (ScopeSlot.gate_requirement, text) in checker.checked
+    values = [checker.eval(contribution.program(pointer), {}) for pointer in pointers]
+    assert values == [True, True, False]
+    with pytest.raises(KeyError):
+        contribution.program("/gates/parts/provisional/2")
+
+
+def test_a_contributed_requirement_that_doesnt_check_is_refused_without_its_literal(
+    flow_folder: Path,
+) -> None:
+    body = f"gates:\n  parts:\n    provisional:\n      - 'record.x == \"{SECRET}\" &&'\n"
+    load = _load_contributions(flow_folder, _requirements_only("acme", body))
+    issue = _only(load, loader.EXPRESSION)
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/*/0")
+    assert issue.line == 4 and issue.column is not None and issue.column > 9
+    assert issue.excerpt is None
+    assert issue.message == "this contributed gate_requirement expression doesn't check"
+    shown = issue.finding().model_dump_json()
+    assert SECRET not in shown and "record.x" not in shown and "parts" not in shown
+
+
+def test_a_contributed_requirement_that_doesnt_give_bool_is_refused(flow_folder: Path) -> None:
+    text = 'size(record.made_parts) + size("' + SECRET + '")'
+    checker = TypedCel({text: CelCheck((), "int", object())})
+    load = load_flow(
+        flow_source(flow_folder),
+        cel=checker,
+        rule_lists=verified_bundles(flow_folder),
+        contributions=[_contribution("acme", gates={"parts": {"full": [text]}})],
+    )
+    issue = _only(load, loader.NOT_BOOLEAN)
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/*/0")
+    assert issue.message == "this contributed gate_requirement expression doesn't give bool"
+    assert SECRET not in issue.finding().model_dump_json()
+
+
+def test_a_contributed_requirement_the_checker_gives_no_program_for_is_refused(flow_folder: Path) -> None:
+    checker = TypedCel({"record.contributed.present": CelCheck((), "bool", None)})
+    load = load_flow(
+        flow_source(flow_folder),
+        cel=checker,
+        rule_lists=verified_bundles(flow_folder),
+        contributions=[_contribution("acme", gates={"parts": {"human": ["record.contributed.present"]}})],
+    )
+    assert load.flow is None
+    assert _only(load, loader.EXPRESSION).pointer == "/gates/*/*/0"
+
+
+class _ContributionsUnchecked(SyntaxOnlyCel):
+    """The stand-in, with no checker for the one expression only a contribution gives."""
+
+    def check(self, scope: ScopeSlot, expression: str) -> CelCheck:
+        if expression == "record.contributed.present":
+            raise CelUnavailableError(scope.value)
+        return super().check(scope, expression)
+
+
+def test_a_contributed_requirement_with_no_checker_refuses_the_load(flow_folder: Path) -> None:
+    load = load_flow(
+        flow_source(flow_folder),
+        cel=_ContributionsUnchecked(),
+        rule_lists=verified_bundles(flow_folder),
+        contributions=[_contribution("acme", gates={"parts": {"human": ["record.contributed.present"]}})],
+    )
+    assert load.flow is None
+    assert _codes(load) == [loader.CEL_UNAVAILABLE]
+
+
+def test_every_contributed_requirement_issue_is_reported_in_one_pass(flow_folder: Path) -> None:
+    acme = _contribution("acme", gates={"parts": {"provisional": ["true &&", "true"], "human": ["(("]}})
+    beta = _contribution("beta", gates={"intent": {"human": ["|| false"]}})
+    load = _load_contributions(flow_folder, acme, beta)
+    assert {issue.code for issue in load.issues} == {loader.EXPRESSION}
+    # One expression to a line: each broken one is reported, and the one that checks isn't.
+    lines = {(issue.file, issue.line) for issue in load.issues}
+    assert sorted(file for file, _ in lines) == [
+        f"provider/acme/{_CONTRIBUTION_FILE}",
+        f"provider/acme/{_CONTRIBUTION_FILE}",
+        f"provider/beta/{_CONTRIBUTION_FILE}",
+    ]

@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple, get_args
 
 import yaml
@@ -31,7 +31,7 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.validation import redacted_pointer
 from pydantic import BaseModel
 
-from benchhand_core.flow.cel import CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
+from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
 from benchhand_core.flow.definition import (
     CheckedExpression,
     Contribution,
@@ -935,9 +935,13 @@ def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLim
     return issues
 
 
-def _requirement_issue(code: str, document: _Document, parts: tuple[str, ...], message: str) -> LoadIssue:
-    """An issue at `parts` of a contribution file: located in the file, with the pointer's gate id redacted (FR-064)."""
-    location = document.locator.at(json_pointer(*parts))
+def _requirement_issue(
+    code: str, document: _Document, parts: tuple[str | int, ...], message: str, offset: int | None = None
+) -> LoadIssue:
+    """An issue at `parts` of a contribution file: located in the file, at `offset` in the scalar there when given,
+    with the pointer's gate id redacted (FR-064)."""
+    at = json_pointer(*parts)
+    location = document.locator.at(at) if offset is None else document.locator.at_offset(at, offset)
     return LoadIssue(
         code,
         document.file,
@@ -975,6 +979,64 @@ def _contributed_requirements(
             if getattr(requirements, step) is not None and step not in steps
         )
     return issues
+
+
+# The fixed text of a contributed requirement that doesn't check. A contribution's expression gives no excerpt and
+# none of the checker's text, so no CEL literal of it reaches a finding (FR-064).
+_CONTRIBUTED_INVALID = "this contributed gate_requirement expression doesn't check"
+_CONTRIBUTED_NOT_BOOLEAN = "this contributed gate_requirement expression doesn't give bool"
+_CONTRIBUTED_NO_PROGRAM = (
+    "the checker gave no checked program for this contributed gate_requirement expression"
+)
+
+
+def _requirement_expressions(contribution: Contribution) -> Iterable[tuple[tuple[str | int, ...], str]]:
+    """Each gate requirement a contribution gives, with its path in the contribution file, in file order of gate,
+    then step, then position."""
+    for gate_id, requirements in (contribution.contribution.gates or {}).items():
+        for step in PolicyGateRequirements.model_fields:
+            for position, expression in enumerate(getattr(requirements, step) or ()):
+                yield ("gates", gate_id, step, position), expression.root
+
+
+def _requirement_check(
+    source: _Document, parts: tuple[str | int, ...], text: str, result: CelCheck
+) -> list[LoadIssue]:
+    """The issues of one contributed requirement's check, each a fixed text at its place in the file: an issue the
+    checker found, an output that isn't bool, or no program with no issue, which is refused too (fail closed)."""
+    if result.issues:
+        return [
+            _requirement_issue(
+                EXPRESSION, source, parts, _CONTRIBUTED_INVALID, _offset(text, issue.line, issue.column)
+            )
+            for issue in result.issues
+        ]
+    if result.output_type not in (None, "bool"):
+        return [_requirement_issue(NOT_BOOLEAN, source, parts, _CONTRIBUTED_NOT_BOOLEAN, 0)]
+    if result.program is None:
+        return [_requirement_issue(EXPRESSION, source, parts, _CONTRIBUTED_NO_PROGRAM, 0)]
+    return []
+
+
+def _checked_requirements(
+    cel: FlowCel, contribution: Contribution, source: _Document
+) -> tuple[tuple[CheckedExpression, ...], list[LoadIssue]]:
+    """Each gate requirement a contribution gives, checked once against the gate-requirement scope into its checked
+    program, as the flow's own are (FR-004). A requirement that doesn't check refuses the load."""
+    checked = []
+    issues: list[LoadIssue] = []
+    for parts, text in _requirement_expressions(contribution):
+        try:
+            result = cel.check(ScopeSlot.gate_requirement, text)
+        except CelUnavailableError:
+            return (), [*issues, _issue(CEL_UNAVAILABLE, FLOW_FILE, None, _CEL_UNAVAILABLE_MESSAGE)]
+        found = _requirement_check(source, parts, text, result)
+        issues.extend(found)
+        if not found:
+            checked.append(
+                CheckedExpression(json_pointer(*parts), ScopeSlot.gate_requirement, result.program)
+            )
+    return tuple(checked), issues
 
 
 def _read_contribution(
@@ -1015,7 +1077,9 @@ def _contribution_issues(
         issues.extend(found)
         if contribution is None or source is None:
             continue
-        contributions.append(contribution)
+        checked, expression_issues = _checked_requirements(cel, contribution, source)
+        contributions.append(replace(contribution, expressions=checked))
+        issues.extend(expression_issues)
         issues.extend(_contributed_lists(cel, contribution, limits))
         if gates_clear:
             issues.extend(_contributed_requirements(contribution, source, flow))
@@ -1065,7 +1129,9 @@ def load_flow(
 
     `contributions` are the policy providers' contribution files as spec 002's host loaded them (FR-006; research R15):
     each file's raw bytes meet the bounds before the loader parses them. The engine calls no provider. A contributed list that doesn't end in its kind's no-match value, and a
-    requirement for a gate the flow doesn't declare or a step its gate lacks, are refused. `LoadedFlow` holds them
+    requirement for a gate the flow doesn't declare or a step its gate lacks, are refused. Each contributed gate
+    requirement is checked once into its checked program, as flow.yaml's are (FR-004), and one that doesn't check is
+    refused with a fixed finding that quotes none of it (FR-064). `LoadedFlow` holds them
     in ascending provider name.
 
     Without `cel`, the default `CelHostUnavailable` refuses the load with `flow.load.cel_unavailable`."""

@@ -123,16 +123,27 @@ class ContributionSource:
 class Contribution:
     """One policy provider's contribution as `load_flow` accepted it: its name and version, the path of its
     contribution file relative to the provider's root, the `PolicyContribution` model the loader parsed from that
-    file, and the verified bundle of each rule list the model names."""
+    file, the verified bundle of each rule list the model names, and the checked program of each gate requirement
+    the model gives (FR-004), by its JSON pointer in the contribution file (`/gates/<gate>/<step>/<position>`)."""
 
     provider: str
     version: str
     path: str
     contribution: PolicyContribution
     rule_lists: Mapping[RuleListKind, VerifiedRuleList]
+    expressions: tuple[CheckedExpression, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rule_lists", MappingProxyType(dict(self.rule_lists)))
+        object.__setattr__(self, "expressions", tuple(self.expressions))
+
+    def program(self, pointer: str) -> object:
+        """The checked program of the gate requirement at `pointer` in the contribution file. A requirement the
+        loader didn't check has none, and is a KeyError: it is never evaluated from its text (fail closed)."""
+        for expression in self.expressions:
+            if expression.pointer == pointer:
+                return expression.program
+        raise KeyError(pointer)
 
 
 def _provider(contribution: Contribution) -> str:
