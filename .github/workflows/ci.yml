@@ -2,23 +2,32 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
+# Each action is pinned to a full SHA with its version as a comment,
+# which zizmor and Dependabot read; those lines exceed 80 columns.
+# yamllint disable rule:line-length
 name: ci
+# Pull requests run everything; `main` gets no push run. Work lands on `main` as a squash merge of a pull request,
+# whose run already tested that tree, so a push run would repeat it. The nightly run tests `main` as it stands, so a
+# break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
+# and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
+# on demand.
 on:
-  push:
-    branches: [main]
   pull_request:
     paths-ignore: ["reference/**"]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # Cancel a superseded run on a PR branch only: every commit on main gets a full run.
+  # Cancel a superseded run on a PR branch only: every nightly run on main runs to the end.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 # The PR jobs run unit, contract and API tests (docs/testing.md). End-to-end tests
-# with real kernels and FreeCAD get their own job when they exist: main, nightly and
+# with real kernels and FreeCAD get their own job when they exist: nightly and
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded
@@ -39,20 +48,23 @@ jobs:
       - name: REUSE compliance
         uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
 
-  # The tests, four shards side by side. pytest-split deals the tests out by the durations committed in
+  # The tests, eight shards side by side. Each shard spends about 30 s on setup and 25 s on pytest's start-up, and
+  # the rest on its tests, so more shards shorten the run until that fixed part dominates. The shard count (8)
+  # appears in this job's name, matrix and `test-shard` call, in the `shards` job and in `check`: change all five
+  # together. pytest-split deals the tests out by the durations committed in
   # tests/.test_durations (`just test-durations` refreshes them; a test missing from the file counts as an
   # average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in parallel
   # with coverage and uploads its coverage data for the `check` job to merge. The tests check the committed
   # function map, inventory, issue register, catalogue and specs; with BENCHHAND_REFERENCE_DIR set and CI=true
   # the map's coverage and the inventory against the prototype are required, not skipped.
   tests:
-    name: tests (${{ matrix.group }}/4)
+    name: tests (${{ matrix.group }}/8)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        group: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -90,7 +102,7 @@ jobs:
       - name: Shard ${{ matrix.group }} of the tests, in parallel, with line coverage
         env:
           COVERAGE_FILE: coverage-shard-${{ matrix.group }}.data
-        run: just test-shard ${{ matrix.group }} 4
+        run: just test-shard ${{ matrix.group }} 8
       - name: Coverage data of this shard
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -112,8 +124,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
-      - name: The four shards collect the same tests as the full run
-        run: just test-shards-complete 4
+      - name: The eight shards collect the same tests as the full run
+        run: just test-shards-complete 8
 
   wheels:
     runs-on: ubuntu-latest
@@ -166,7 +178,7 @@ jobs:
         run: just contracts-check
 
   prose:
-    # A push to main has no base to diff against; the job is skipped, and `check` accepts that.
+    # A nightly or dispatched run has no base to diff against; the job is skipped, and `check` accepts that.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -212,7 +224,7 @@ jobs:
         if: needs.tests.result == 'success'
         run: |
           # A missing shard file would give a partial report that looks complete.
-          for group in 1 2 3 4; do
+          for group in 1 2 3 4 5 6 7 8; do
             if [ ! -s "coverage-shard-${group}.data" ]; then
               echo "::error::coverage-shard-${group}.data is missing: the coverage report would be partial"
               exit 1

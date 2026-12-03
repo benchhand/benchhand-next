@@ -2,21 +2,14 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
+# Each action is pinned to a full SHA with its version as a comment,
+# which zizmor and Dependabot read; those lines exceed 80 columns.
+# yamllint disable rule:line-length
 name: security
 # The vulnerability audit queries osv.dev, so a new advisory can fail it without a change in this repository:
-# it runs on a schedule as well as when a lockfile changes. `main` keeps a result for each push. The secret
-# scan is in secrets.yml: it must run on every change, which this workflow's path filter would prevent.
+# it runs weekly as well as on a pull request that changes a lockfile. A lockfile reaches `main` only through such a
+# pull request, so there is no push run. The secret scan is in secrets.yml.
 on:
-  push:
-    branches: [main]
-    paths:
-      - uv.lock
-      - ui/pnpm-lock.yaml
-      - contracts/pnpm-lock.yaml
-      - mise.toml
-      - mise.lock
-      - .github/workflows/security.yml
-      - .github/actions/mise-install-locked/**
   pull_request:
     paths:
       - uv.lock
