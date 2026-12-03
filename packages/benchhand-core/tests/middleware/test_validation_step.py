@@ -404,7 +404,9 @@ def test_every_value_outside_i_json_is_reported_in_document_order(stand_in_folde
 
 def direct_step(folder: Path) -> tuple[ContractValidation, CallState]:
     """The envelope stand-in's validation step, called directly with values the strict parser never returns."""
-    registry = ToolRegistry.load({}, defined_flags=set(), enabled_flags=set(), folder=folder)
+    registry = ToolRegistry.load(
+        dict.fromkeys(STAND_IN_INPUTS, Bodies().body), defined_flags=set(), enabled_flags=set(), folder=folder
+    )
     step = ContractValidation({ENVELOPE_TOOL: registry.schemas(ENVELOPE_TOOL)})
     return step, CallState(descriptor=tool_descriptor(ENVELOPE_TOOL), context=context())
 
