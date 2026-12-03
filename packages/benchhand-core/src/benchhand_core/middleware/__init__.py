@@ -33,10 +33,11 @@ from benchhand_core.middleware.step import (
     ToolReport,
     ValidationStep,
 )
-from benchhand_core.middleware.telemetry import Telemetry
+from benchhand_core.middleware.telemetry import TELEMETRY_FIELDS, Telemetry, TelemetryRecord
 from benchhand_core.middleware.validation import ContractValidation, InputModelMissing, ToolContractsMissing
 
 __all__ = [
+    "TELEMETRY_FIELDS",
     "ArgumentsRefused",
     "AuditStep",
     "BoundTool",
@@ -68,6 +69,7 @@ __all__ = [
     "Step",
     "Surface",
     "Telemetry",
+    "TelemetryRecord",
     "ToolBody",
     "ToolContractsMissing",
     "ToolRegistry",
