@@ -89,6 +89,20 @@
           ]
         },
         {
+          "id": "DR-024",
+          "kind": "design",
+          "title": "Layout freeze on v4",
+          "date": "2026-11-24",
+          "status": "accepted",
+          "decision_makers": [
+            "the user"
+          ],
+          "migrated_gate": {
+            "from": "layout",
+            "to": "parts"
+          }
+        },
+        {
           "id": "DR-003",
           "kind": "design",
           "title": "Press-fit pivot pins",
@@ -443,6 +457,63 @@
           "pointer": "/id",
           "instance": {
             "kind": "design",
+            "title": "Layout freeze on v4",
+            "date": "2026-11-24",
+            "status": "accepted",
+            "decision_makers": [
+              "the user"
+            ],
+            "migrated_gate": {
+              "from": "layout",
+              "to": "parts"
+            }
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-024",
+            "kind": "design",
+            "title": "Layout freeze on v4",
+            "date": "2026-11-24",
+            "status": "accepted",
+            "decision_makers": [
+              "the user"
+            ],
+            "migrated_gate": {
+              "from": "layout",
+              "to": "parts"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "design",
+            "title": "Layout freeze on v4",
+            "date": "2026-11-24",
+            "status": "accepted",
+            "decision_makers": [
+              "the user"
+            ],
+            "migrated_gate": {
+              "from": "layout",
+              "to": "parts"
+            }
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "kind": "design",
             "title": "Press-fit pivot pins",
             "date": "2026-10-26",
             "status": "superseded",
@@ -452,7 +523,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -468,7 +539,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -483,7 +554,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -497,7 +568,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -513,7 +584,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
