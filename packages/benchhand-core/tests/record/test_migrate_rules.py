@@ -105,3 +105,23 @@ def test_a_gate_key_the_trace_cant_hold_refuses_the_file_and_quotes_no_value(val
     ]
     shown = f"{rewrite.findings[0].message} {rewrite.findings[0].action}"
     assert not any(word in shown for word in ("nowhere", "via", "bom", "null"))
+
+
+@pytest.mark.parametrize(
+    ("status", "promised"),
+    [
+        ("accepted", True),
+        ("proposed", False),
+        ("rejected", False),
+        ("accepted\nsuperseded-by: [DR-025]", False),
+    ],
+)
+def test_the_gate_note_promises_a_commitment_only_for_an_accepted_approval(
+    status: str, promised: bool
+) -> None:
+    """Only an accepted decision can give a commitment, and only on an edge with a commitment gate; the note
+    says so, and promises nothing for any other."""
+    text = f"---\nstatus: {status}\ndate: 2026-11-24\ngate: {{from: layout, to: parts}}\n---\n\n# LAYOUT freeze\n"
+    [note] = decisions.gate(GATE_FILE, text).findings
+    assert note.code == "migrate.gate_decision"
+    assert note.action == (decisions._ACCEPTED_GATE if promised else decisions._OTHER_GATE)
