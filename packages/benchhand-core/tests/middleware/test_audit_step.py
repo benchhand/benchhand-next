@@ -440,6 +440,28 @@ def test_no_sleep_of_the_lock_wait_runs_past_what_is_left_of_it(tmp_path: Path) 
     assert clock.slept == pytest.approx([poll, poll, 0.4 * poll])
 
 
+def test_a_lock_a_retry_takes_once_the_wait_is_spent_is_let_go_and_gives_the_warning(tmp_path: Path) -> None:
+    held, mine = _held_lock(tmp_path)
+    # The clock's reads in turn: the start, before the sleep, after it (still inside the wait), then after the
+    # retry's flock, as if the process was paused past the wait between the check and the flock.
+    reads = iter([0.0, 0.0, 0.005, 1.0])
+    try:
+        with pytest.raises(audit_module._NotWritten):
+            audit_module._lock(
+                mine, 0.05, clock=lambda: next(reads), sleep=lambda _: fcntl.flock(held, fcntl.LOCK_UN)
+            )
+        other = os.open(tmp_path / "held.jsonl", os.O_RDWR)
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises BlockingIOError if the lock was kept
+        finally:
+            os.close(other)
+    finally:
+        os.close(mine)
+        os.close(held)
+
+    assert next(reads, None) is None
+
+
 def _aged(folder: Path, name: str, days: float) -> Path:
     path = folder / name
     path.write_text("{}\n")

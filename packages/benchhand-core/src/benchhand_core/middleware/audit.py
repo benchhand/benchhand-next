@@ -159,15 +159,24 @@ def _lock(
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """Take the exclusive flock on ``log``, waiting at most ``wait_s`` by ``clock``. No sleep runs past the wait
-    and no try begins once it is spent, so a holder that lets go after the wait still gives the warning."""
+    and no try begins once it is spent. A lock a retry takes after the wait is spent, because the process was
+    paused between the check and the try, is let go, so a holder that lets go after the wait still gives the
+    warning."""
     deadline = clock() + wait_s
-    while not _try_lock(log):
+    if _try_lock(log):
+        return
+    while True:
         remaining = deadline - clock()
         if remaining <= 0:
             raise _NotWritten(_LOCKED)
         sleep(min(_LOCK_POLL_S, remaining))
         if clock() >= deadline:
             raise _NotWritten(_LOCKED)
+        if _try_lock(log):
+            break
+    if clock() >= deadline:
+        fcntl.flock(log, fcntl.LOCK_UN)
+        raise _NotWritten(_LOCKED)
 
 
 def _try_lock(log: int) -> bool:
