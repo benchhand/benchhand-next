@@ -17,13 +17,14 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.config import limits_schema
 from benchhand_core.config.limits import LimitSource, LimitUnit
-from benchhand_core.middleware import CallState, Envelope, Surface, ToolRegistry
+from benchhand_core.middleware import Surface, ToolRegistry
 from benchhand_core.middleware.descriptors import (
     DeclaredTool,
     ToolDescriptor,
     check_descriptors,
     defined_flags,
 )
+from registry_bodies import shipped_bodies
 
 LIMITS_ID = "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json"
 LIST_INPUT_ID = f"{LIMITS_ID}#/$defs/LimitListInput"
@@ -85,10 +86,6 @@ def _schema_paths(schema_id: str, instance: Any) -> list[str]:
 def _plan_text() -> str:
     """plan.md with each run of whitespace folded to one space, so a description wrapped there reads whole."""
     return " ".join(PLAN.read_text().split())
-
-
-def _body(call: CallState) -> Envelope:
-    raise AssertionError("no tool body runs in a registry view test")
 
 
 # The inputs
@@ -229,7 +226,7 @@ def test_each_descriptor_passes_spec_011s_descriptor_check(name: str) -> None:
 
 def test_the_config_tools_are_offered_on_the_cli_only() -> None:
     flags = defined_flags(FLAGS_FILE)
-    registry = ToolRegistry.load(dict.fromkeys(INPUTS, _body), defined_flags=flags, enabled_flags=flags)
+    registry = ToolRegistry.load(shipped_bodies(), defined_flags=flags, enabled_flags=flags)
 
     assert set(registry.view(Surface.cli)) >= set(INPUTS)
     for surface in (Surface.mcp, Surface.debug):

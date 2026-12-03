@@ -15,13 +15,14 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_core.middleware import CallState, Envelope, Surface, ToolRegistry
+from benchhand_core.middleware import Surface, ToolRegistry
 from benchhand_core.middleware.descriptors import (
     DeclaredTool,
     ToolDescriptor,
     check_descriptors,
     defined_flags,
 )
+from registry_bodies import shipped_bodies
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 TRUST_ID = f"{BASE}/config/trust.schema.json"
@@ -71,10 +72,6 @@ def _schema_paths(schema_id: str, instance: Any) -> list[str]:
 
 def _pointers(schema_id: str, instance: Any) -> list[str]:
     return [violation.pointer for violation in violations(schema_id, instance)]
-
-
-def _body(call: CallState) -> Envelope:
-    raise AssertionError("no tool body runs in a registry view test")
 
 
 # The input
@@ -207,7 +204,7 @@ def test_the_descriptor_passes_spec_011s_descriptor_check() -> None:
 
 def test_provider_trust_is_offered_on_the_cli_only() -> None:
     flags = defined_flags(FLAGS_FILE)
-    registry = ToolRegistry.load({TOOL: _body}, defined_flags=flags, enabled_flags=flags)
+    registry = ToolRegistry.load(shipped_bodies(), defined_flags=flags, enabled_flags=flags)
 
     assert TOOL in registry.view(Surface.cli)
     assert TOOL not in registry.view(Surface.mcp)
