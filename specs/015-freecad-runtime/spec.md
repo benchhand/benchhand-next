@@ -46,6 +46,10 @@ The owner chose the recommended answer to each of the five questions.
 - Q: What does the compatibility suite cover, and who owns its golden cases? → A: This spec owns the suite's harness and its base cases: a headless start, the version read, the imports Part, TechDraw and Assembly, and the TechDraw templates. Each hook's spec adds its golden case as the hook lands. FEM isn't in the FreeCAD suite, because FEA runs in `solver-calculix` (CAD-libraries D-18) (FR-039, FR-045).
 - Q: Where does the managed FreeCAD go on macOS? → A: In the platform's user data folder for benchhand, under `freecad/<version>`. That is D5's path on Linux, honouring `XDG_DATA_HOME`, and the Application Support folder on macOS. One override variable replaces the folder for a shared or read-only home (FR-014, FR-044).
 
+### Session 2026-12-03 (plan)
+
+- Q: Which platforms does this spec support? → A: macOS on Apple silicon and Linux on x86_64 and aarch64. No Intel Mac. Windows becomes a future spec (owner, Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`; FR-004).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - benchhand finds a supported FreeCAD, and refuses any other with a fix (Priority: P1)
@@ -188,7 +192,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **FR-001**: benchhand MUST ship `freecad-versions.toml` with each release, validated against a contract under `contracts/env/`. Each entry MUST hold the three-part version, the status `supported`, `deprecated` or `removed`, the release page, and for each platform the archive kind, the url and the sha256 of the archive. A platform MUST appear at most once in an entry. (Source: ADR-0005; design plan D5; ADR-0017.)
 - **FR-002**: The list MUST start with FreeCAD 1.1.4 only, as `supported`. (Source: design plan §8, "The list starts with 1.1.4 only".)
 - **FR-003**: Status MUST govern use: `supported` is offered for the managed download and accepted on the host; `deprecated` is accepted with a warning and not offered; `removed` stays listed so it can be named, and is refused. (Source: ADR-0005; design plan §8; spec 009 FR-028.)
-- **FR-004**: The list MUST cover the platforms that benchhand runs on natively, macOS and Linux. Windows runs benchhand through the container (spec 010 A-2). (Source: spec 010 A-2.)
+- **FR-004**: The list MUST cover exactly three platforms: `macos-arm64`, `linux-x86_64` and `linux-aarch64`. An Intel Mac gets no managed download and no CI run. Windows is out of scope (see Out of scope). (Source: owner, Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`, 2026-12-03; spec 010 A-2.)
 
 **Lookup and version gating**
 
@@ -320,3 +324,8 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **A-11**: The Q1 answer changes two neighbouring specs. The lead files those edits after sign-off, and this spec depends on them:
   - spec 009 (epic `bhn-3muc`) drops its `freecad.addons` setup step and the example step in the setup contract;
   - spec 010 (epic `bhn-cy83`) changes FR-032 and bead `bhn-5lyd`, so that this spec installs the addons and locked packages in the `freecad` environment build, through spec 010's builder policy.
+
+## Out of scope
+
+- **FreeCAD on Windows**: the `7z` and `zip` archives, Windows paths and a Windows CI runner. They belong to the future-spec epic `bhn-7z0z` (owner, 2026-12-03). Until then a Windows user runs benchhand through the container (spec 010 A-2).
+- **FreeCAD on an Intel Mac**: no managed download, no list entry and no CI run (owner, 2026-12-03).
