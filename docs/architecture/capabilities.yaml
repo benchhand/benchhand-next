@@ -4901,6 +4901,42 @@ cli:
     source:
       kind: plan
       ref: docs/design-plan.md:249
+  - name: config list
+    capability: cli-app
+    status: planned
+    phase: 3
+    access: read
+    role: admin
+    source:
+      kind: plan
+      ref: specs/009-cli-setup-doctor/spec.md:739
+  - name: config get
+    capability: cli-app
+    status: planned
+    phase: 3
+    access: read
+    role: admin
+    source:
+      kind: plan
+      ref: specs/009-cli-setup-doctor/spec.md:739
+  - name: config set
+    capability: cli-app
+    status: planned
+    phase: 3
+    access: write
+    role: admin
+    source:
+      kind: plan
+      ref: specs/009-cli-setup-doctor/spec.md:739
+  - name: provider trust
+    capability: provider-host
+    status: planned
+    phase: 4
+    access: write
+    role: admin
+    source:
+      kind: plan
+      ref: specs/009-cli-setup-doctor/spec.md:598
   - name: policy get
     capability: gate-policy
     status: planned
