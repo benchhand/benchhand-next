@@ -26,7 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from benchhand_contracts import ProvenanceStamp, violations
+from benchhand_contracts import ProvenanceStamp, ProviderManifest, violations
 from benchhand_contracts.models.tool.provenance_schema import ProvenanceProvider
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 
@@ -57,6 +57,13 @@ class RegisteredProvider:
     name: str
     version: str
     code_sha256: str | None = None
+
+    @classmethod
+    def from_manifest(cls, manifest: ProviderManifest, code_sha256: str | None = None) -> RegisteredProvider:
+        """The provider as the host registered ``manifest``: its name and version and nothing else of the
+        manifest, with the code digest the provider's runtime reported, if any (FR-066). No other manifest field,
+        such as its summary, command or environment, reaches the stamp."""
+        return cls(name=str(manifest.name), version=str(manifest.version), code_sha256=code_sha256)
 
 
 class ProviderHost(Protocol):
