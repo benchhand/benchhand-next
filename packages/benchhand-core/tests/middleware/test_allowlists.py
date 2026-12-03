@@ -17,6 +17,7 @@ telemetry record's own fields, since no contract defines it yet."""
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -71,7 +72,40 @@ UNKNOWN = f"seeded.{SECRET}"
 PROJECT_INPUT = "rules/list.celpolicy"
 CONFIG_INPUT = "profiles/default.toml"
 CONTENT = f"token = {SECRET}\n".encode()
-CREDENTIAL = re.compile(r"pass(word|wd)?|secret|token|api_?key|credential|private_?key|auth", re.IGNORECASE)
+CREDENTIAL_WORDS = frozenset(
+    {"cookie", "session", "token", "secret", "password", "passwd", "credential", "credentials", "auth",
+     "authorization", "apikey", "bearer"}
+)  # fmt: skip
+"""Whole name tokens that name a credential. No contract carries a credential classification (no ``@secret``,
+``writeOnly`` or ``x-`` marker), so the guard matches the tokens of each property name."""
+CREDENTIAL_PAIRS = frozenset({("api", "key"), ("private", "key")})
+"""Two adjacent tokens that name a credential together: ``api_key``, ``apiKey``, ``private_key``."""
+
+# The allowlists as the spec writes them, independent of the code under test and of the generated models.
+AUDIT_ALLOWLIST = frozenset(
+    {"time", "call_id", "tool", "tool_sha256", "access", "stage_gate_class", "arguments_sha256", "status",
+     "reason_code", "finding_codes", "duration_ms", "job_id", "provenance"}
+)  # fmt: skip
+"""FR-043 and data-model.md, "Audit entry"."""
+STAMP_ALLOWLIST = frozenset(
+    {
+        "tool",
+        "tool_sha256",
+        "benchhand_version",
+        "contracts",
+        "arguments_sha256",
+        "inputs",
+        "providers",
+        "cached",
+    }
+)
+"""FR-049 and data-model.md, "Provenance stamp"."""
+STAMP_INPUT_ALLOWLIST = frozenset({"root", "path", "sha256"})
+STAMP_PROVIDER_ALLOWLIST = frozenset({"name", "version", "code_sha256"})
+TELEMETRY_ALLOWLIST = frozenset(
+    {"tool", "access", "stage_gate_class", "status", "finding_codes", "duration_ms", "cached"}
+)
+"""FR-066's seven telemetry fields: the tool name, access, class, status, finding codes, duration and cached."""
 
 
 def contract_fields(model: type[BaseModel]) -> frozenset[str]:
@@ -80,10 +114,6 @@ def contract_fields(model: type[BaseModel]) -> frozenset[str]:
         variants = typing.get_args(model.model_fields["root"].annotation)
         return frozenset().union(*(contract_fields(variant) for variant in variants))
     return frozenset(info.alias or name for name, info in model.model_fields.items())
-
-
-AUDIT_FIELDS = contract_fields(AuditEntry)
-STAMP_FIELDS = contract_fields(ProvenanceStamp)
 
 
 def sha256(data: bytes) -> str:
@@ -222,6 +252,7 @@ class Outputs:
     audit: JsonObject
     stamp: JsonObject
     telemetry: JsonObject
+    record: TelemetryRecord
     texts: tuple[str, ...]
 
 
@@ -231,7 +262,7 @@ def outputs_of(result: Envelope, folders: Folders, call_id: str, recorder: Recor
     stamp = ProvenanceStamp.model_validate(result.provenance).to_wire()
     [record] = recorder.records
     texts = (line, json.dumps(stamp), json.dumps(record.to_json()), repr(record))
-    return Outputs(json.loads(line), stamp, record.to_json(), texts)
+    return Outputs(json.loads(line), stamp, record.to_json(), record, texts)
 
 
 def assert_allowlisted(
@@ -240,14 +271,17 @@ def assert_allowlisted(
     """No output holds the secret, and each output's keys are its allowlist less the fields the call lacks."""
     for text in outputs.texts:
         assert SECRET not in text
-    assert set(outputs.audit) == AUDIT_FIELDS - audit_absent
-    assert set(outputs.stamp) == STAMP_FIELDS - stamp_absent
+    assert set(outputs.audit) == AUDIT_ALLOWLIST - audit_absent
+    assert set(outputs.stamp) == STAMP_ALLOWLIST - stamp_absent
     assert outputs.audit.get("provenance", outputs.stamp) == outputs.stamp
-    assert set(outputs.telemetry) == TELEMETRY_FIELDS - telemetry_absent
+    # The record the callback received holds the seven fields and no other, whatever its JSON form leaves out.
+    assert {item.name for item in dataclasses.fields(outputs.record)} == TELEMETRY_ALLOWLIST
+    assert set(vars(outputs.record)) == TELEMETRY_ALLOWLIST
+    assert set(outputs.telemetry) == TELEMETRY_ALLOWLIST - telemetry_absent
     for entry in outputs.stamp.get("inputs", []):
-        assert set(entry) <= contract_fields(ProvenanceInput)
+        assert set(entry) <= STAMP_INPUT_ALLOWLIST
     for entry in outputs.stamp.get("providers", []):
-        assert set(entry) <= contract_fields(ProvenanceProvider)
+        assert set(entry) <= STAMP_PROVIDER_ALLOWLIST
 
 
 def assert_metadata_unchanged(stamp: JsonObject) -> None:
@@ -262,13 +296,25 @@ def assert_metadata_unchanged(stamp: JsonObject) -> None:
 # --- the registry's input contracts (FR-066) ------------------------------------------------------------------
 
 
+def name_tokens(name: str) -> list[str]:
+    """The lowercase words of a property name, split at ``_``, ``-``, ``.`` and camelCase boundaries."""
+    return [word.lower() for word in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", name)]
+
+
+def names_credential(name: str) -> bool:
+    """Whether a token of ``name``, or two adjacent tokens, name a credential."""
+    tokens = name_tokens(name)
+    pairs = set(zip(tokens, tokens[1:], strict=False))
+    return bool(CREDENTIAL_WORDS.intersection(tokens)) or bool(CREDENTIAL_PAIRS & pairs)
+
+
 def credential_fields(schema: Any) -> list[str]:
     """Every property name anywhere in ``schema`` that names a credential."""
     if isinstance(schema, list):
         return [name for item in schema for name in credential_fields(item)]
     if not isinstance(schema, dict):
         return []
-    named = [name for name in schema.get("properties", {}) if CREDENTIAL.search(name)]
+    named = [name for name in schema.get("properties", {}) if names_credential(name)]
     return named + [name for value in schema.values() for name in credential_fields(value)]
 
 
@@ -282,6 +328,29 @@ def test_no_input_contract_in_the_registry_declares_a_credential_field() -> None
     )
     # The check finds a credential field where one is declared, nested or not.
     assert credential_fields({"properties": {"x": {"properties": {"api_key": {}}}}}) == ["api_key"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["cookie", "sessionToken", "session_id", "api_key", "apiKey", "APIKey", "private_key", "password", "passwd",
+     "authorization", "bearer", "client_secret", "auth", "credentials"],
+)  # fmt: skip
+def test_the_credential_guard_refuses_a_name_that_names_a_credential(name: str) -> None:
+    assert credential_fields({"properties": {name: {}}}) == [name]
+
+
+@pytest.mark.parametrize("name", ["author", "authored_by", "root", "keyboard", "passage", "tokenizer_kind"])
+def test_the_credential_guard_passes_a_name_that_only_contains_a_credential_word(name: str) -> None:
+    assert credential_fields({"properties": {name: {}}}) == []
+
+
+def test_the_spec_allowlists_are_the_contracts_fields() -> None:
+    """The literal allowlists match the generated contract models and the record, so neither drifts."""
+    assert contract_fields(AuditEntry) == AUDIT_ALLOWLIST
+    assert contract_fields(ProvenanceStamp) == STAMP_ALLOWLIST
+    assert contract_fields(ProvenanceInput) == STAMP_INPUT_ALLOWLIST
+    assert contract_fields(ProvenanceProvider) == STAMP_PROVIDER_ALLOWLIST
+    assert TELEMETRY_FIELDS == TELEMETRY_ALLOWLIST
 
 
 # --- the seeded calls (SC-009) --------------------------------------------------------------------------------
