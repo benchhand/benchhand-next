@@ -28,8 +28,11 @@ REPO_SOURCES = ("plan", "adr", "contract", "architecture", "code", "design")
 _LINE = re.compile(r"^(?P<path>[^:#]+)(?::(?P<line>[0-9]+)|#(?P<anchor>[A-Za-z0-9_-]+))?$")
 
 
-def check_catalogue(catalogue: Catalogue, repo_root: Path) -> list[str]:
-    """Every cross-reference problem, in file order; empty when the catalogue holds together."""
+def check_catalogue(catalogue: Catalogue, repo_root: Path, registry_file: str | None = None) -> list[str]:
+    """Every cross-reference problem, in file order; empty when the catalogue holds together.
+
+    ``registry_file`` is the tool registry to check against (absolute, or relative to ``repo_root``); it
+    defaults to the generated one, ``REGISTRY_FILE``."""
     return [
         *_duplicates(catalogue),
         *_references(catalogue),
@@ -44,7 +47,7 @@ def check_catalogue(catalogue: Catalogue, repo_root: Path) -> list[str]:
         *_owners(catalogue, repo_root),
         *_pointers(catalogue, repo_root),
         *_named_sources(catalogue, repo_root),
-        *_registry(catalogue, repo_root),
+        *_registry(catalogue, repo_root, registry_file or REGISTRY_FILE),
     ]
 
 
@@ -336,16 +339,16 @@ _TOOL_FIELDS = (
 """The catalogue field, the descriptor field and the label of each value the two must agree on."""
 
 
-def _registry(catalogue: Catalogue, repo_root: Path) -> list[str]:
-    path = repo_root / REGISTRY_FILE
+def _registry(catalogue: Catalogue, repo_root: Path, registry_file: str) -> list[str]:
+    path = repo_root / registry_file
     if not path.is_file():
-        return [f"the tool registry {REGISTRY_FILE} doesn't exist; run `just contracts`"]
+        return [f"the tool registry {registry_file} doesn't exist; run `just contracts`"]
     try:
         text = path.read_text(encoding="utf-8")
         BenchhandToolRegistryProvisional.model_validate_json(text)
         registry = json.loads(text)
     except (OSError, ValueError):  # a ValidationError and a JSON decode error are both a ValueError
-        return [f"the tool registry {REGISTRY_FILE} can't be read as a registry; run `just contracts`"]
+        return [f"the tool registry {registry_file} can't be read as a registry; run `just contracts`"]
     return check_registry(catalogue, registry)
 
 
@@ -354,21 +357,22 @@ def check_registry(catalogue: Catalogue, registry: dict[str, Any]) -> list[str]:
     with no descriptor, a descriptor with no catalogue entry, and a difference in access, stage-gate class,
     execution mode, phase or flag. The descriptor is the source and the catalogue is checked against it.
 
-    An admin descriptor is no MCP tool, so it matches the CLI entry of the same words (``policy.set`` matches
-    ``policy set``), and any MCP tool row of its name, built or planned, is a problem (FR-018). A CLI entry has
+    An admin descriptor is no MCP tool, so it matches the CLI entry that names it in ``descriptor``, or else the
+    entry of the same words (``policy.set`` matches ``policy set``). A ``descriptor`` that names no descriptor,
+    and two entries that claim one descriptor, are problems. Any MCP tool row of its name, built or planned, is a problem (FR-018). A CLI entry has
     no stage-gate class, execution mode or flag: it must have role ``admin``
     and the descriptor's phase."""
     descriptors = {entry["descriptor"]["name"]: entry["descriptor"] for entry in registry["tools"]}
     tools = {tool["name"]: tool for tool in catalogue.tools}
-    commands = {command["name"]: command for command in catalogue.cli}
-    problems = [
+    commands, problems = _commands_by_descriptor(catalogue, set(descriptors))
+    problems += [
         f"tool {name} is built and has no descriptor in the tool registry"
         for name, tool in tools.items()
         if tool["status"] == "built" and name not in descriptors
     ]
     for name, descriptor in descriptors.items():
         if descriptor["access"] == "admin":
-            problems += _admin_problems(name, descriptor, commands.get(name.replace(".", " ")))
+            problems += _admin_problems(name, descriptor, commands.get(name))
             if name in tools:
                 problems.append(
                     f"tool {name}: the descriptor's access is admin, and the catalogue lists an MCP tool for it"
@@ -377,6 +381,27 @@ def check_registry(catalogue: Catalogue, registry: dict[str, Any]) -> list[str]:
         else:
             problems += _tool_problems(name, descriptor, tools.get(name))
     return problems
+
+
+def _commands_by_descriptor(
+    catalogue: Catalogue, descriptors: set[str]
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Each CLI entry under the descriptor it claims, and the problems of a bad or doubled claim."""
+    claims: dict[str, list[dict[str, Any]]] = {}
+    problems: list[str] = []
+    for command in catalogue.cli:
+        claimed = command.get("descriptor") or command["name"].replace(" ", ".")
+        if "descriptor" in command and claimed not in descriptors:
+            problems.append(
+                f"CLI command {command['name']}: descriptor {claimed} is in no tool registry entry"
+            )
+        elif claimed in descriptors:
+            claims.setdefault(claimed, []).append(command)
+    for name, claimants in claims.items():
+        if len(claimants) > 1:
+            names = " and ".join(command["name"] for command in claimants)
+            problems.append(f"descriptor {name} is claimed by more than one CLI command: {names}")
+    return {name: claimants[0] for name, claimants in claims.items()}, problems
 
 
 def _admin_problems(name: str, descriptor: dict[str, Any], command: dict[str, Any] | None) -> Iterator[str]:
