@@ -401,7 +401,7 @@ def audit_entry(call: CallState, ended: datetime) -> AuditEntry:
         "call_id": call.context.call_id,
         "status": envelope.status.value,
         "finding_codes": found,
-        "duration_ms": max(0, int((time.monotonic() - call.facts.started) * 1000)),
+        "duration_ms": call.facts.duration_ms(),
     }
     wire.update(_tool_fields(call))
     if envelope.status is EnvelopeStatus.refused and found:

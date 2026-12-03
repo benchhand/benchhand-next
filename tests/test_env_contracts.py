@@ -15,13 +15,14 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_core.middleware import CallState, Envelope, Surface, ToolRegistry
+from benchhand_core.middleware import Surface, ToolRegistry
 from benchhand_core.middleware.descriptors import (
     DeclaredTool,
     ToolDescriptor,
     check_descriptors,
     defined_flags,
 )
+from registry_bodies import shipped_bodies
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 DOCTOR_ID = f"{BASE}/env/doctor.schema.json"
@@ -113,10 +114,6 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
 def _schema_paths(schema_id: str, instance: Any) -> list[str]:
     """The fragment of each violation's schema path, in the contract that holds the rule."""
     return [violation.schema_path.rsplit("#", 1)[1] for violation in violations(schema_id, instance)]
-
-
-def _body(call: CallState) -> Envelope:
-    raise AssertionError("no tool body runs in a registry view test")
 
 
 def _check(status: str, **fields: Any) -> dict[str, Any]:
@@ -393,7 +390,7 @@ def test_each_description_is_the_plans_verbatim(name: str) -> None:
 
 def test_the_admin_tools_are_offered_on_the_cli_only_and_doctor_everywhere() -> None:
     flags = defined_flags(FLAGS_FILE)
-    registry = ToolRegistry.load(dict.fromkeys(CONFORMANCE, _body), defined_flags=flags, enabled_flags=flags)
+    registry = ToolRegistry.load(shipped_bodies(), defined_flags=flags, enabled_flags=flags)
 
     assert set(registry.view(Surface.cli)) >= set(CONFORMANCE)
     for surface in (Surface.mcp, Surface.debug):

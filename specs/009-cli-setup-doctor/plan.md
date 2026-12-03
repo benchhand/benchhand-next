@@ -399,6 +399,44 @@ The descriptions, each saying what the tool does and its preconditions (FR-057):
   next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads
   nothing."
 
+The `config` tools and `provider.trust` (FR-054). Their titles, hints and descriptions are provisional, pending
+owner review (bead `bhn-xb05`):
+
+| Field | `config.list` | `config.get` | `config.set` | `provider.trust` |
+| --- | --- | --- | --- | --- |
+| `const` | `configListTool` | `configGetTool` | `configSetTool` | `providerTrustTool` |
+| File | `contracts/config/limits.tsp` | `contracts/config/limits.tsp` | `contracts/config/limits.tsp` | `contracts/config/trust.tsp` |
+| `title` | List the limits (provisional; owner review bhn-xb05) | Show a limit (provisional; owner review bhn-xb05) | Set a limit (provisional; owner review bhn-xb05) | Trust a provider manifest (provisional; owner review bhn-xb05) |
+| `access` | `admin` | `admin` | `admin` | `admin` |
+| `stage_gate_class` | `none` | `none` | `none` | `none` |
+| input | `LimitListInput` | `LimitGetInput` | `LimitSetInput` | `ProviderTrustInput` |
+| payload | `LimitList` | `LimitList` | `LimitList` | `ProviderTrustResult` |
+| `execution_mode` | `sync` | `sync` | `sync` | `sync` |
+| `idempotency_key` | none | none | none | none |
+| `phase` | 3 | 3 | 3 | 4 |
+| `flag` | none | none | none | none |
+| `read_only` | true | true | false | false |
+| `destructive` | false | false | false | false |
+| `idempotent` | true | true | true | true |
+| `open_world` | false | false | false | false |
+| CLI | `benchhand config list` | `benchhand config get` | `benchhand config set` | `benchhand provider trust` |
+
+Their descriptions (FR-057), each provisional; owner review bhn-xb05:
+
+- `config.list`: "Reports every registered limit with its value, default, minimum, ceiling, unit and source. The
+  source is the default, the user's benchhand.toml, the project's benchhand.toml or --limit. Merges the
+  project's file only inside a project. Writes nothing."
+- `config.get`: "Reports one registered limit with its value, default, minimum, ceiling, unit and source.
+  Refuses a name that no entry has. Writes nothing."
+- `config.set`: "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the
+  file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it
+  refuses a name that no entry has and a value outside the entry's range. It also refuses a project value that
+  the project may not raise."
+- `provider.trust`: "Reads the provider manifest at one location and reports its name and the SHA-256 of its
+  bytes. With consent and the SHA-256 the user saw, pins that location and digest in the user's benchhand.toml.
+  A new pin replaces a stale one. Refuses, writing nothing, when the manifest's bytes differ from the digest the
+  user saw. Needs a terminal. Starts, builds, installs and downloads nothing."
+
 `policy get` and `policy set` run spec 001's `policy.get` and `policy.set`. `install` will run spec 41's
 descriptor, and provider subcommands spec 010's mount descriptors. This spec declares none of them.
 

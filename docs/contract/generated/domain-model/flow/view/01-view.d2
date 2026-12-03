@@ -56,6 +56,8 @@ direction: right
     "decisions_on_version": "OwnerDecision[]" { constraint: "req" }
     "accepted_not_verified": "ResultFacts[]" { constraint: "req" }
     "findings_by_route": "FindingsOfActivity[]" { constraint: "req" }
+    "iterations": "ExpectedCheckFacts[]" { constraint: "req" }
+    "coverage": "ResultFacts[]" { constraint: "req" }
   }
   "flow_view__PacketsView": {
     class: owned
@@ -66,6 +68,11 @@ direction: right
     "decisions_on_version": "OwnerDecision[]" { constraint: "req" }
     "accepted_not_verified": "ResultFacts[]" { constraint: "req" }
     "findings_by_route": "FindingsOfActivity[]" { constraint: "req" }
+    "packets": "manufacturing-check-result[0..3200]" { constraint: "req" }
+    "release_checks": "ExpectedCheckFacts[]" { constraint: "req" }
+    "release_results": "ResultFacts[]" { constraint: "req" }
+    "failed": "check_id[]" { constraint: "req" }
+    "outputs": "OutputFacts[]" { constraint: "req" }
   }
   "flow_view__TrialsView": {
     class: owned
@@ -79,9 +86,19 @@ direction: right
     "trials": "trial[]" { constraint: "req" }
   }
 }
+"stub__flow_activation__ExpectedCheckFacts": {
+  class: stub
+  label: "ExpectedCheckFacts\n(flow/activation)"
+  link: "../activation/03-versionfacts.svg"
+}
 "stub__flow_activation__FindingFacts": {
   class: stub
   label: "FindingFacts\n(flow/activation)"
+  link: "../activation/03-versionfacts.svg"
+}
+"stub__flow_activation__OutputFacts": {
+  class: stub
+  label: "OutputFacts\n(flow/activation)"
   link: "../activation/03-versionfacts.svg"
 }
 "stub__flow_activation__ResultFacts": {
@@ -103,6 +120,11 @@ direction: right
   class: stub
   label: "gate_decision\n(record/decision)"
   link: "../../record/decision/01-decision.svg"
+}
+"stub__record_manufacturing_check_result": {
+  class: stub
+  label: "manufacturing-check-result\n(record/manufacturing-check-result)"
+  link: "../../record/manufacturing-check-result/01-manufacturing-check-result.svg"
 }
 "stub__record_manufacturing_selection": {
   class: stub
@@ -147,12 +169,16 @@ direction: right
 "aggregate__flow_view"."flow_view__RisksAndOptionsView"."selection" -> "stub__record_manufacturing_selection": "selection [0..1]" { class: association }
 "aggregate__flow_view"."flow_view__IterationsAndCoverageView"."phase" -> "stub__flow_flow__FlowPhase": "phase [1]" { class: association }
 "aggregate__flow_view"."flow_view__IterationsAndCoverageView"."decisions_on_version" -> "aggregate__flow_view"."flow_view__OwnerDecision": "decisions_on_version [0..*]" { class: composition }
-"aggregate__flow_view"."flow_view__IterationsAndCoverageView"."accepted_not_verified" -> "stub__flow_activation__ResultFacts": "accepted_not_verified [0..*]" { class: association }
+"aggregate__flow_view"."flow_view__IterationsAndCoverageView" -> "stub__flow_activation__ResultFacts": "accepted_not_verified, coverage [0..*]" { class: association }
 "aggregate__flow_view"."flow_view__IterationsAndCoverageView"."findings_by_route" -> "aggregate__flow_view"."flow_view__FindingsOfActivity": "findings_by_route [0..*]" { class: composition }
+"aggregate__flow_view"."flow_view__IterationsAndCoverageView"."iterations" -> "stub__flow_activation__ExpectedCheckFacts": "iterations [0..*]" { class: association }
 "aggregate__flow_view"."flow_view__PacketsView"."phase" -> "stub__flow_flow__FlowPhase": "phase [1]" { class: association }
 "aggregate__flow_view"."flow_view__PacketsView"."decisions_on_version" -> "aggregate__flow_view"."flow_view__OwnerDecision": "decisions_on_version [0..*]" { class: composition }
-"aggregate__flow_view"."flow_view__PacketsView"."accepted_not_verified" -> "stub__flow_activation__ResultFacts": "accepted_not_verified [0..*]" { class: association }
+"aggregate__flow_view"."flow_view__PacketsView" -> "stub__flow_activation__ResultFacts": "accepted_not_verified, release_results [0..*]" { class: association }
 "aggregate__flow_view"."flow_view__PacketsView"."findings_by_route" -> "aggregate__flow_view"."flow_view__FindingsOfActivity": "findings_by_route [0..*]" { class: composition }
+"aggregate__flow_view"."flow_view__PacketsView"."packets" -> "stub__record_manufacturing_check_result": "packets [0..3200]" { class: association }
+"aggregate__flow_view"."flow_view__PacketsView"."release_checks" -> "stub__flow_activation__ExpectedCheckFacts": "release_checks [0..*]" { class: association }
+"aggregate__flow_view"."flow_view__PacketsView"."outputs" -> "stub__flow_activation__OutputFacts": "outputs [0..*]" { class: association }
 "aggregate__flow_view"."flow_view__TrialsView"."phase" -> "stub__flow_flow__FlowPhase": "phase [1]" { class: association }
 "aggregate__flow_view"."flow_view__TrialsView"."decisions_on_version" -> "aggregate__flow_view"."flow_view__OwnerDecision": "decisions_on_version [0..*]" { class: composition }
 "aggregate__flow_view"."flow_view__TrialsView"."accepted_not_verified" -> "stub__flow_activation__ResultFacts": "accepted_not_verified [0..*]" { class: association }
