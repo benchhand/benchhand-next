@@ -116,7 +116,15 @@ def test_the_shipped_registry_loads_with_the_real_wiring() -> None:
 # Each case goes when its real body lands (the bead named is the one that builds it).
 @pytest.mark.parametrize(
     ("tool", "bead"),
-    [("env.doctor", "bhn-95yf"), ("env.setup", "bhn-wqqi"), ("rules.compile", "bhn-iby0")],
+    [
+        ("config.get", "bhn-4fhw"),
+        ("config.list", "bhn-4fhw"),
+        ("config.set", "bhn-4fhw"),
+        ("env.doctor", "bhn-95yf"),
+        ("env.setup", "bhn-wqqi"),
+        ("provider.trust", "bhn-kfd6"),
+        ("rules.compile", "bhn-iby0"),
+    ],
 )
 def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
     tool: str, bead: str, tmp_path: Path
@@ -136,5 +144,10 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
     assert result.next_actions == []
 
 
-STUB_ARGUMENTS = {"rules.compile": {"root": "design/rules"}}
+STUB_ARGUMENTS = {
+    "config.get": {"name": "jobs.result_max_bytes"},
+    "config.set": {"name": "jobs.result_max_bytes", "value": 1, "target": "user"},
+    "provider.trust": {"location": "providers/manifest.yaml"},
+    "rules.compile": {"root": "design/rules"},
+}
 """The arguments a tool needs beyond an empty object, to pass its input schema."""

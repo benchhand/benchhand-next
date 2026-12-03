@@ -47,8 +47,12 @@ def _not_built(tool: str) -> BodyFactory:
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
+        "config.get": _not_built("config.get"),  # STUB(bhn-4fhw)
+        "config.list": _not_built("config.list"),  # STUB(bhn-4fhw)
+        "config.set": _not_built("config.set"),  # STUB(bhn-4fhw)
         "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "provider.trust": _not_built("provider.trust"),  # STUB(bhn-kfd6)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
     }
 )
