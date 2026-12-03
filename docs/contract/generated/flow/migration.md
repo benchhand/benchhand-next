@@ -180,7 +180,7 @@ Example:
 
 ### `MigrationPreview`
 
-What the move to the hybrid profile would do, read-only (FR-075). A section the engine can't show yet is not available, never an empty list. preview_sha256 binds the whole preview, the project it read included
+What the move to the hybrid profile would do, read-only (FR-075). A section the engine can't show yet is not available, never an empty list. A ready preview shows every section. preview_sha256 binds the whole preview, the project it read included
 
 Type: object
 
@@ -198,6 +198,59 @@ Type: object
 | `preview_sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The digest that binds the preview. An apply passes it back, and the move runs only on the same preview |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "status": {
+        "const": "ready"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "phase": {
+        "properties": {
+          "available": {
+            "const": true
+          }
+        }
+      },
+      "commitments": {
+        "properties": {
+          "available": {
+            "const": true
+          }
+        }
+      },
+      "states": {
+        "properties": {
+          "available": {
+            "const": true
+          }
+        }
+      },
+      "failed_versions": {
+        "properties": {
+          "available": {
+            "const": true
+          }
+        }
+      },
+      "expected_checks": {
+        "properties": {
+          "available": {
+            "const": true
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 ### `PreviewStatus`
 

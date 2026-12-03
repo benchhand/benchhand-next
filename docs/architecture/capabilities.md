@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 5 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 109 (1 built, 39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
+MCP tools: 109 (40 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -529,7 +529,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.gate_packet` | [gate-packet](#gate-packet) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `the chat baseline of the human gate` | – |
 | `flow.guide` | [guide-service](#guide-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:309` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `impact.py` | `impact.py` |
-| `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | built | contract: `contracts/flow/migration.tsp:24` | – |
+| `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | planned | contract: `contracts/flow/migration.tsp:24` | – |
 | `flow.record_decision` | [decision-records](#decision-records) | write | `flow/flow.schema.json#/$defs/GateDecisionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
 | `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `contracts/envelope/envelope.tsp:123` | – |
 | `flow.transition` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |

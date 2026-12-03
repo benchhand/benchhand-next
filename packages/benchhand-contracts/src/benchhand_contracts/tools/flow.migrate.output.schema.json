@@ -956,7 +956,7 @@
       }
     },
     "flow.migration.MigrationPreview": {
-      "description": "What the move to the hybrid profile would do, read-only (FR-075). A section the engine can't show yet is not available, never an empty list. preview_sha256 binds the whole preview, the project it read included",
+      "description": "What the move to the hybrid profile would do, read-only (FR-075). A section the engine can't show yet is not available, never an empty list. A ready preview shows every section. preview_sha256 binds the whole preview, the project it read included",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1019,6 +1019,52 @@
         "preview_sha256": {
           "description": "The digest that binds the preview. An apply passes it back, and the move runs only on the same preview",
           "$ref": "#/$defs/provider.protocol.Sha256"
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "ready"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "phase": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            }
+          },
+          "commitments": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            }
+          },
+          "states": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            }
+          },
+          "failed_versions": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            }
+          },
+          "expected_checks": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            }
+          }
         }
       }
     },

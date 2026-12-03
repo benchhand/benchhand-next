@@ -65,7 +65,20 @@ model MigrationResult {
   preview: MigrationPreview;
 }
 
-/** What the move to the hybrid profile would do, read-only (FR-075). A section the engine can't show yet is not available, never an empty list. preview_sha256 binds the whole preview, the project it read included */
+/** What the move to the hybrid profile would do, read-only (FR-075). A section the engine can't show yet is not available, never an empty list. A ready preview shows every section. preview_sha256 binds the whole preview, the project it read included */
+@extension("if", #{ properties: #{ status: #{ `const`: "ready" } } })
+@extension(
+  "then",
+  #{
+    properties: #{
+      phase: #{ properties: #{ available: #{ `const`: true } } },
+      commitments: #{ properties: #{ available: #{ `const`: true } } },
+      states: #{ properties: #{ available: #{ `const`: true } } },
+      failed_versions: #{ properties: #{ available: #{ `const`: true } } },
+      expected_checks: #{ properties: #{ available: #{ `const`: true } } },
+    },
+  }
+)
 model MigrationPreview {
   status: PreviewStatus;
 

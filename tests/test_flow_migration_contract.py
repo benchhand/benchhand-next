@@ -30,6 +30,10 @@ def _ready() -> dict[str, Any]:
     return copy.deepcopy(_schema()["$defs"]["MigrationResult"]["examples"][0])
 
 
+def _incomplete() -> dict[str, Any]:
+    return copy.deepcopy(_schema()["$defs"]["MigrationResult"]["examples"][1])
+
+
 def _tool() -> dict[str, Any]:
     registry = json.loads((files("benchhand_contracts") / "tools" / "registry.json").read_text())
     [entry] = [entry for entry in registry["tools"] if entry["descriptor"]["name"] == "flow.migrate"]
@@ -38,12 +42,22 @@ def _tool() -> dict[str, Any]:
 
 @pytest.mark.parametrize("section", SECTIONS)
 def test_an_unavailable_section_holds_no_value_and_an_available_one_holds_its_value(section: str) -> None:
-    result = _ready()
+    result = _incomplete()
     result["preview"][section] = {"available": False, "value": []}
     assert violations(RESULT_ID, result) != []
     result["preview"][section] = {"available": True}
     assert violations(RESULT_ID, result) != []
     result["preview"][section] = {"available": False}
+    assert violations(RESULT_ID, result) == []
+
+
+@pytest.mark.parametrize("section", SECTIONS)
+def test_a_ready_preview_shows_every_section(section: str) -> None:
+    result = _ready()
+    assert violations(RESULT_ID, result) == []
+    result["preview"][section] = {"available": False}
+    assert violations(RESULT_ID, result) != []
+    result["preview"]["status"] = "incomplete"
     assert violations(RESULT_ID, result) == []
 
 
