@@ -3590,11 +3590,11 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/012-decisions-approvals/spec.md:482
+      ref: specs/012-decisions-approvals/spec.md:483
     note: 'Writes and updates a design decision (retitle, status change,
       supersede) through spec 012''s decision writer; flow.transition writes
-      the gate decisions. Owner: TBD (pending owner decision), a Phase 3
-      typed-record-operations spec (spec 012, clarify Q5, 2026-12-03).'
+      the gate decisions. Owner: the Phase 3 typed record operations spec,
+      epic bhn-32ac, bead bhn-qnui (owner, 2026-12-03; spec 012 FR-050).'
   - name: record.check_machine_profile
     capability: machine-profile
     access: read

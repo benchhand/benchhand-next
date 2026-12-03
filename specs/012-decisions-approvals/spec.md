@@ -91,9 +91,9 @@ The owner answered the five clarify questions, each with the recommended option 
   under the hybrid profile a commitment's basis is its gate decision's approval scope. Spec 001's re-confirmation act
   stays spec 001's (FR-049).
 - Q: Is the decision writer's update exposed as a tool? → A: Not by this spec. A design-decision tool (write and
-  update design decisions) is deferred to a Phase 3 typed-record-operations spec (owner: TBD, pending owner
-  decision). The catalogue lists it as `record.write_decision` under `record-ops`, planned for Phase 3 (FR-043,
-  FR-050).
+  update design decisions) is deferred to a Phase 3 typed-record-operations spec. The owner later named that spec:
+  list item "Typed record operations (Phase 3)", epic `bhn-32ac`, bead `bhn-qnui`. The catalogue lists the tool as
+  `record.write_decision` under `record-ops`, planned for Phase 3 (FR-043, FR-050).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -478,9 +478,10 @@ equal, and run the migrate reference test.
   basis MUST be the approval scope of its gate decision, so one item has one fingerprint and freeze has one answer.
   Spec 001's re-confirmation act and its commitment records stay spec 001's. Source: ADR-0019, spec 001 FR-069 and
   FR-075, owner 2026-12-03 (Q4).
-- **FR-050**: A design-decision tool (write and update design decisions) is deferred to a Phase 3 typed-record-operations spec (owner: TBD, pending owner decision).
+- **FR-050**: A design-decision tool (write and update design decisions) is deferred to the Phase 3 typed record
+  operations spec, epic `bhn-32ac`, which owns it as bead `bhn-qnui` (owner, 2026-12-03).
   The catalogue MUST list it as `record.write_decision` under `record-ops`, planned for Phase 3, with that owner. It
-  will wrap FR-005's writer and FR-013's update. Source: IR-214, owner 2026-12-03 (Q5).
+  will wrap FR-005's writer and FR-013's update. Source: IR-214, owner 2026-12-03 (Q5, and the record-ops ruling).
 
 ### Key Entities
 
@@ -561,8 +562,9 @@ equal, and run the migrate reference test.
   is this spec's plan's design.
 - A-8: Phases: the writer, contracts and item states are Phase 2; `flow.transition` is Phase 3 (spec 001); the
   release refusal is Phase 4.
-- A-9: The design-decision tool `record.write_decision` (FR-050) is Phase 3 and has no owning spec yet; until one
-  exists, design decisions are written by the library writer from tests and services only.
+- A-9: The design-decision tool `record.write_decision` (FR-050) is Phase 3 and belongs to the typed record
+  operations spec (epic `bhn-32ac`); until it lands, design decisions are written by the library writer from tests and
+  services only.
 - A-10: Hybrid-profile commitments (spec 001) take their basis from the approval scope (FR-049); spec 001's commitment
   records keep their own shape.
 
@@ -583,6 +585,5 @@ equal, and run the migrate reference test.
 | `bhn-4ic` AP-8 | FR-039 to FR-042, FR-046 | No (M): split finding the former approvals from confirmation and the freeze refusal. |
 
 No other open bead without a `spec_id` belongs here. FR-026 has no bead; it is `evidence-assessment`'s. FR-048 is
-spec 007's work. FR-050 has no bead yet: it is filed under the Phase 3 typed-record-operations epic once the owner
-names it. FR-043 to FR-045 are cross-cutting and land with the blocks above. Nothing is created or reparented at
-clarify.
+spec 007's work. FR-050 is bead `bhn-qnui` under the typed record operations epic `bhn-32ac`, not this spec's. FR-043
+to FR-045 are cross-cutting and land with the blocks above. Nothing is created or reparented before the tasks step.
