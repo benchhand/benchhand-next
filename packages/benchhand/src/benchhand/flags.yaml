@@ -12,3 +12,7 @@ flags:
     state: ENABLED
     variants: {"on": true, "off": false}
     defaultVariant: "off"
+  flow-migration:
+    state: ENABLED
+    variants: {"on": true, "off": false}
+    defaultVariant: "off"

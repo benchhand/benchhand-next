@@ -21,12 +21,16 @@ from benchhand_core.middleware import (
     Surface,
     ToolRegistry,
 )
+from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, ENTRY_WITHOUT_BODY, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
 from .conftest import tool_descriptor, write_registry
 
 FLAG = "example-flag"
+SHIPPED_FLAGS = (
+    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+)
 
 
 def body(call: CallState) -> Envelope:
@@ -175,8 +179,9 @@ def test_the_bodies_mapping_given_at_load_can_change_after(folder: Path) -> None
 
 def test_the_shipped_registry_loads() -> None:
     names = entry_names(REGISTRY_FOLDER)
+    flags = defined_flags(SHIPPED_FLAGS)
     registry = ToolRegistry.load(
-        dict.fromkeys(names, body), defined_flags=set(), enabled_flags=set(), folder=REGISTRY_FOLDER
+        dict.fromkeys(names, body), defined_flags=flags, enabled_flags=flags, folder=REGISTRY_FOLDER
     )
 
     assert sorted(registry.view(Surface.cli)) == sorted(names)

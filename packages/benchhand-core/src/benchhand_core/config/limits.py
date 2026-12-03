@@ -17,11 +17,11 @@ import re
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.config.limits_schema import LimitSource, LimitUnit
 
 from benchhand_core.config.lines import KeyPath
 from benchhand_core.config.load import ConfigLayer
@@ -46,26 +46,6 @@ CLI_DISPLAY = "--limit"
 
 _NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 """``<table>.<field>``, the limit's place in ``benchhand.toml``."""
-
-
-class LimitUnit(StrEnum):
-    """What a limit counts (ADR-0024, decision 2)."""
-
-    bytes = "bytes"
-    entries = "entries"
-    levels = "levels"
-    seconds = "seconds"
-    milliseconds = "milliseconds"
-    days = "days"
-
-
-class LimitSource(StrEnum):
-    """The layer that set a limit's value (FR-072)."""
-
-    default = "default"
-    user = "user"
-    project = "project"
-    cli = "cli"
 
 
 class DuplicateLimitError(ValueError):
