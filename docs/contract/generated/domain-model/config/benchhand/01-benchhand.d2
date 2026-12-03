@@ -1,0 +1,16 @@
+...@../../classes
+direction: right
+
+"config_benchhand": {
+  class: document
+  label: "benchhand  «document»"
+  shape: sql_table
+  "providers": "settings"
+}
+"stub__provider_settings": {
+  class: stub
+  label: "settings\n(provider/settings)"
+  link: "../../provider/settings/01-settings.svg"
+}
+
+"config_benchhand"."providers" -> "stub__provider_settings": "providers [0..1]" { class: association }

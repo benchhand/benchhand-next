@@ -4,4 +4,50 @@
 /**
  * Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused
  */
-export interface BenchhandConfig {}
+export interface BenchhandConfig {
+  providers?: BenchhandProviderSettingsProvisional;
+}
+/**
+ * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
+ */
+export interface BenchhandProviderSettingsProvisional {
+  /**
+   * The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
+   *
+   * Items: A manifest file a settings file lists: its relative path alone, or pinned to the bytes the user reviewed
+   *
+   * This interface was referenced by `BenchhandProviderSettingsProvisional`'s JSON-Schema
+   * via the `definition` "ProviderManifestEntry".
+   */
+  manifests?: (string | PinnedManifest)[];
+  /**
+   * Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve)
+   */
+  timeouts?: {
+    [k: string]: number;
+  };
+  /**
+   * The deadline of a hook without an override or a manifest timeout, in seconds, except the long hooks
+   */
+  hook_timeout_s?: number;
+  /**
+   * The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds
+   */
+  long_hook_timeout_s?: number;
+}
+/**
+ * A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused
+ *
+ * This interface was referenced by `BenchhandProviderSettingsProvisional`'s JSON-Schema
+ * via the `definition` "PinnedManifest".
+ */
+export interface PinnedManifest {
+  /**
+   * The manifest file, an absolute path or one relative to the file that holds it
+   */
+  path: string;
+  /**
+   * The SHA-256 of the manifest bytes the user reviewed
+   */
+  sha256: string;
+}
