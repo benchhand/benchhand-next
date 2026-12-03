@@ -100,13 +100,15 @@ class DoctorService:
         checks: list[DoctorCheck] = []
         seen: set[str] = set()
         for source in self._sources:
-            produced = _run_source(source, seen)
+            # Every other source's fallback id is reserved up front, so a source can't pre-empt it.
+            reserved = {other.id for other in self._sources if other is not source}
+            produced = _run_source(source, seen | reserved)
             seen.update(check.id for check in produced)
             checks.extend(produced)
         return checks
 
 
-def _run_source(source: CheckSource, seen: set[str]) -> list[DoctorCheck]:
+def _run_source(source: CheckSource, taken: set[str]) -> list[DoctorCheck]:
     try:
         raw = list(source.run())
     except Exception as error:  # noqa: BLE001 - FR-030: any failure in a source is that source's unknown check.
@@ -118,7 +120,7 @@ def _run_source(source: CheckSource, seen: set[str]) -> list[DoctorCheck]:
         return [_unknown(source, "The source returned a check that breaks the doctor contract.")]
     valid = [check for check in checks if check is not None]
     ids = [check.id for check in valid]
-    if len(set(ids)) != len(ids) or seen.intersection(ids):
+    if len(set(ids)) != len(ids) or taken.intersection(ids):
         return [_unknown(source, "The source returned a check id that is already in the report.")]
     return valid
 
@@ -138,7 +140,7 @@ def _checked(item: Any) -> DoctorCheck | None:
 
 def _reason_of(error: Exception) -> str:
     detail = type(error).__name__
-    if isinstance(error, OSError) and error.errno is not None and error.errno in errno.errorcode:
+    if isinstance(error, OSError) and type(error.errno) is int and error.errno in errno.errorcode:
         detail = errno.errorcode[error.errno]
     return f"The check could not run ({detail})."
 
