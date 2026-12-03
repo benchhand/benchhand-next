@@ -614,6 +614,10 @@
         "phase": {
           "$ref": "#/$defs/Phase"
         },
+        "flag": {
+          "description": "The feature flag that gates the tool, when its descriptor names one (spec 011, FR-015). Its form is the descriptor's.",
+          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/properties/flag"
+        },
         "status": {
           "description": "built: on main. planned: a plan phase or ADR names it. unresolved: a source names it only in an example, and an open question asks whether it exists; it has no phase until that is answered. proposed: no source names it. dropped: not carried over; the note says why.",
           "enum": [

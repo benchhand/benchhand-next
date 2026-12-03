@@ -14,16 +14,16 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
-| P2 | 26 | 1 | 1 | 23 | 1 | 0 | 25 | 1 |
+| P2 | 27 | 1 | 1 | 24 | 1 | 0 | 25 | 2 |
 | P3 | 11 | 0 | 1 | 8 | 2 | 0 | 9 | 2 |
-| P4 | 31 | 0 | 0 | 23 | 8 | 0 | 23 | 8 |
+| P4 | 32 | 0 | 0 | 24 | 8 | 0 | 23 | 9 |
 | P5 | 9 | 0 | 0 | 7 | 1 | 1 | 7 | 2 |
 | P6 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
-| no phase | 7 | 0 | 0 | 7 | 0 | 0 | 0 | 7 |
+| no phase | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 5 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 20. Doc corrections: 1.
+MCP tools: 108 (39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -53,12 +53,12 @@ MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 
 | [flow-engine](#flow-engine) | Flow engine | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core`, `flow` | 2 | 0 |
 | [cel-rule-pipeline](#cel-rule-pipeline) | CEL rule pipeline | core | `containers.md:celTypes` | planned | baseline | `packages/benchhand-core`, `tools/celcheck`, `tools/gen` | 0 | 1 |
 | [rule-lists](#rule-lists) | Rule lists | core | `layers.md:flowDir` | planned | baseline | `flow` | 0 | 0 |
-| [gate-policy](#gate-policy) | Gate policy | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 2 | 2 |
+| [gate-policy](#gate-policy) | Gate policy | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 2 |
 | [decision-records](#decision-records) | Gate decisions and decision records | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
-| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 1 | 2 |
+| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 2 | 2 |
 | [state-database](#state-database) | The project state database | core | `containers.md:runStore` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
@@ -70,6 +70,7 @@ MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 
 | [existing-equipment](#existing-equipment) | Existing equipment and occurrence roles | core | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | Assembly steps and joint evidence | core | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 1 | 0 |
 | [annotation-set](#annotation-set) | Annotation set | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
+| [middleware-chain](#middleware-chain) | Middleware chain | core | `containers.md:middleware` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
 | [freecad-environment-pins](#freecad-environment-pins) | FreeCAD addon pins and Python lock | contracts | `containers.md:freecadProvider` | built | baseline | `contracts` | 0 | 0 |
 | [purchased-part-fidelity](#purchased-part-fidelity) | Bought-part fidelity levels | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [supplier-calibration](#supplier-calibration) | Supplier data as calibration | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
@@ -90,7 +91,7 @@ MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 
 | [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand` | 0 | 0 |
 | [gate-packet](#gate-packet) | Gate packet | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
-| [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | proposed | deferred | `packages/benchhand`, `contracts` | 0 | 0 |
+| [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | proposed | deferred | `packages/benchhand`, `contracts` | 1 | 0 |
 | [docs-index](#docs-index) | benchhand's own manual over MCP | mcp-surface | `containers.md:surface` | proposed | deferred | `packages/benchhand` | 1 | 1 |
 
 ### P4
@@ -98,6 +99,7 @@ MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
 | [provider-runtime](#provider-runtime) | Provider runtime and conformance kit | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
+| [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
 | [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
 | [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 0 | 1 |
 | [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 0 | 1 |
@@ -161,10 +163,8 @@ MCP tools: 107 (37 planned, 64 proposed, 6 dropped). CLI commands: 30 (2 built, 
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [middleware-chain](#middleware-chain) | Middleware chain | core | `containers.md:middleware` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
 | [design-recheck](#design-recheck) | Design recheck record | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
 | [scratch-workspaces](#scratch-workspaces) | Scratch workspaces for worker units | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
-| [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
 | [policy-provider](#policy-provider) | Default policy provider | providers | `containers.md:policy` | planned | deferred | `providers/policy-default` | 0 | 0 |
 | [container-launcher](#container-launcher) | Container launcher | distribution | `layers.md:containerDir` | planned | deferred | `packages/benchhand`, `container` | 0 | 2 |
 | [hazards-risk-assessment](#hazards-risk-assessment) | Hazards and risk assessment | contracts | `containers.md:record` | planned | deferred | `contracts`, `packages/benchhand-core` | 0 | 0 |
@@ -209,6 +209,7 @@ flowchart LR
     existing_equipment["Existing equipment and occurrence roles<br/>P2, planned"]:::planned
     assembly_steps_and_coupons["Assembly steps and joint evidence<br/>P2, planned"]:::planned
     annotation_set["Annotation set<br/>P2, planned"]:::planned
+    middleware_chain["Middleware chain<br/>P2, planned"]:::planned
     freecad_environment_pins["FreeCAD addon pins and Python lock<br/>P2, built"]:::built
     purchased_part_fidelity["Bought-part fidelity levels<br/>P2, planned"]:::planned
     supplier_calibration["Supplier data as calibration<br/>P2, planned"]:::planned
@@ -231,6 +232,7 @@ flowchart LR
   end
   subgraph phase_P4["P4"]
     provider_runtime["Provider runtime and conformance kit<br/>P4, planned"]:::planned
+    provider_host["Provider host<br/>P4, planned"]:::planned
     provider_environments["Provider environments<br/>P4, planned"]:::planned
     provider_cli["Provider-declared CLI subcommands<br/>P4, planned"]:::planned
     freecad_runtime["FreeCAD provider and supported versions<br/>P4, planned"]:::planned
@@ -282,10 +284,8 @@ flowchart LR
     golden_parity["Golden end-to-end parity<br/>P7, planned"]:::planned
   end
   subgraph phase_no phase["no phase"]
-    middleware_chain["Middleware chain<br/>no phase, planned"]:::open
     design_recheck["Design recheck record<br/>no phase, planned"]:::open
     scratch_workspaces["Scratch workspaces for worker units<br/>no phase, planned"]:::open
-    provider_host["Provider host<br/>no phase, planned"]:::open
     policy_provider["Default policy provider<br/>no phase, planned"]:::open
     container_launcher["Container launcher<br/>no phase, planned"]:::open
     hazards_risk_assessment["Hazards and risk assessment<br/>no phase, planned"]:::open
@@ -331,8 +331,8 @@ flowchart LR
   assembly_steps_and_coupons -.-> record_store
   assembly_steps_and_coupons -.-> evidence_assessment
   annotation_set -.-> record_store
-  middleware_chain -.->|no phase| contract_validation
-  middleware_chain -.->|no phase| gate_policy
+  middleware_chain -.-> contract_validation
+  middleware_chain -.-> gate_policy
   design_recheck -.->|no phase| evidence_assessment
   scratch_workspaces -.->|no phase| record_store
   scratch_workspaces -.->|no phase| model_build
@@ -356,13 +356,13 @@ flowchart LR
   gate_packet -.-> evidence_assessment
   provider_runtime -.-> provider_protocol_contract
   provider_runtime -.-> contract_validation
-  provider_host -.->|no phase| provider_runtime
-  provider_host -.->|no phase| job_service
+  provider_host -.-> provider_runtime
+  provider_host -.-> job_service
   provider_environments -.-> provider_runtime
   provider_cli -.-> provider_runtime
-  provider_cli -.->|no phase| provider_host
+  provider_cli -.-> provider_host
   freecad_runtime -.-> provider_runtime
-  model_build -.->|no phase| provider_host
+  model_build -.-> provider_host
   model_build -.-> provider_environments
   model_build -.-> version_snapshots
   model_build -.-> existing_equipment
@@ -371,7 +371,7 @@ flowchart LR
   model_diff -.-> model_inspect
   model_diff -.-> version_snapshots
   generators -.-> part_sdk
-  process_checks -.->|no phase| provider_host
+  process_checks -.-> provider_host
   process_checks -.-> rule_lists
   check_orchestration -.-> evidence_assessment
   check_orchestration -.-> rule_lists
@@ -383,9 +383,9 @@ flowchart LR
   fea_analysis -.-> model_build
   motion_analysis -.-> model_build
   motion_analysis -.-> job_service
-  motion_analysis -.->|no phase| provider_host
+  motion_analysis -.-> provider_host
   render_output -.-> model_build
-  render_output -.->|no phase| provider_host
+  render_output -.-> provider_host
   render_output -.-> state_database
   drawings -.-> freecad_runtime
   drawings -.-> model_build
@@ -399,7 +399,7 @@ flowchart LR
   documentation_set -.-> drawings
   documentation_set -.-> render_output
   documentation_set -.-> existing_equipment
-  store_provider -.->|no phase| provider_host
+  store_provider -.-> provider_host
   policy_provider -.->|no phase| provider_host
   policy_provider -.->|no phase| gate_policy
   preview_host -.-> mcp_server
@@ -561,7 +561,6 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `parts.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `parts.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `policy.get` | [gate-policy](#gate-policy) | read | not yet defined | `record/policy.schema.json` | sync | none | P3 | proposed | catalogue: `D3 policy.* resources` | – |
-| `policy.set` | [gate-policy](#gate-policy) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `D3 policy.* resources` | – |
 | `preview.assembly` | [draft-preview](#draft-preview) | read | not yet defined | not yet defined | sync-or-job | none | P5 | planned | plan: `docs/design-plan.md:374` | – |
 | `preview.list` | [preview-host](#preview-host) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:377` | – |
 | `preview.part` | [draft-preview](#draft-preview) | read | not yet defined | not yet defined | sync-or-job | none | P5 | planned | plan: `docs/design-plan.md:374` | – |
@@ -590,10 +589,12 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
+| `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:715` | – |
 | `selection.assess` | [selection-assessment](#selection-assessment) | read | not yet defined | `record/manufacturing-selection.schema.json` | sync | none | P3 | proposed | catalogue: `selection.py` | `selection.py` |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `version.parts` | [version-snapshots](#version-snapshots) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 3, CLI table` | – |
+| `version.seal` | [version-snapshots](#version-snapshots) | write | not yet defined | not yet defined | sync-or-job | seal | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:496` | – |
 | `viewer.animate` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `viewer.py` | `viewer.py animate` |
 | `viewer.camera` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:376` | – |
 | `viewer.capture` | [viewer](#viewer) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:376` | `viewer.py capture` |
@@ -641,10 +642,10 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand doctor --clean` | [container-launcher](#container-launcher) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:249` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
-| `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | `policy.set` | write | admin | plan: `docs/design-plan.md:250` |
+| `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:251` |
 | `benchhand debug call` | [mcp-server](#mcp-server) | planned | P3 | – | write | dev | plan: `docs/design-plan.md:252` |
-| `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | write | provider | plan: `docs/design-plan.md:254` |
+| `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | admin | plan: `docs/design-plan.md:254` |
 | `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
 | `benchhand inspect` | [model-inspect](#model-inspect) | proposed | P3 | `model.inspect` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand measure` | [model-inspect](#model-inspect) | proposed | P3 | `model.measure` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
@@ -746,7 +747,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 ### Missing interfaces (125)
 
-#### Capabilities with no MCP tool (18)
+#### Capabilities with no MCP tool (17)
 
 - [scoped-reapproval](#scoped-reapproval) (P2, planned)
 - [annotation-set](#annotation-set) (P2, planned)
@@ -762,7 +763,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [decision-manifest-hash](#decision-manifest-hash) (P2, planned)
 - [hazards-risk-assessment](#hazards-risk-assessment) (no phase, planned)
 - [viewer-ocp](#viewer-ocp) (P5, dropped)
-- [bounded-results](#bounded-results) (P3, proposed)
 - [product-scene-structure](#product-scene-structure) (P2, proposed)
 - [sketch-mode](#sketch-mode) (P4, proposed)
 - [shared-parts](#shared-parts) (P4, proposed)
@@ -772,7 +772,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [record-ops](#record-ops): no tool returns the published schemas or the accepted values.
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (101)
+#### Tools with no contract (102)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -831,7 +831,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `parts.search`: input and output
 - `parts.show`: input and output
 - `policy.get`: input
-- `policy.set`: input and output
 - `preview.assembly`: input and output
 - `preview.list`: input and output
 - `preview.part`: input and output
@@ -858,10 +857,12 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `release.package`: input
 - `render.compare`: input and output
 - `render.product`: input and output
+- `result.retrieve`: input and output
 - `selection.assess`: input
 - `standards.search`: input and output
 - `standards.show`: input and output
 - `version.parts`: input and output
+- `version.seal`: input and output
 - `viewer.animate`: input and output
 - `viewer.camera`: input and output
 - `viewer.capture`: input and output
@@ -942,7 +943,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (95)
+### Proposals awaiting approval (94)
 
 #### Proposed capabilities (12)
 
@@ -959,7 +960,7 @@ None.
 - [sketch-mode](#sketch-mode) (P4): design: `docs/design/edit-loop-performance.md:288`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
-#### Proposed tools (64)
+#### Proposed tools (63)
 
 - `bom.rollup` ([bom](#bom), catalogue)
 - `checks.form` ([process-checks](#process-checks), catalogue)
@@ -997,7 +998,6 @@ None.
 - `parts.search` ([standards-parts-data](#standards-parts-data), study)
 - `parts.show` ([standards-parts-data](#standards-parts-data), study)
 - `policy.get` ([gate-policy](#gate-policy), catalogue)
-- `policy.set` ([gate-policy](#gate-policy), catalogue)
 - `project.check_profile` ([project-profile](#project-profile), catalogue)
 - `project.questions` ([project-profile](#project-profile), catalogue)
 - `project.record_profile` ([project-profile](#project-profile), catalogue)
@@ -1057,24 +1057,15 @@ None.
 
 None.
 
-### Dependencies on a later phase (17)
+### Dependencies on a later phase (8)
 
 - [provider-protocol-contract](#provider-protocol-contract) (P0) depends on [contracts-pipeline](#contracts-pipeline) (P1)
 - [env-doctor](#env-doctor) (P3) depends on [provider-environments](#provider-environments) (P4)
 - [setup](#setup) (P3) depends on [freecad-runtime](#freecad-runtime) (P4)
-- [provider-cli](#provider-cli) (P4) depends on [provider-host](#provider-host) (no phase)
-- [model-build](#model-build) (P4) depends on [provider-host](#provider-host) (no phase)
-- [process-checks](#process-checks) (P4) depends on [provider-host](#provider-host) (no phase)
-- [motion-analysis](#motion-analysis) (P4) depends on [provider-host](#provider-host) (no phase)
-- [render-output](#render-output) (P4) depends on [provider-host](#provider-host) (no phase)
-- [store-provider](#store-provider) (P4) depends on [provider-host](#provider-host) (no phase)
 - [distribution](#distribution) (P7) depends on [container-launcher](#container-launcher) (no phase)
 - [freecad-environment-pins](#freecad-environment-pins) (P2) depends on [provider-environments](#provider-environments) (P4)
 - [supplier-calibration](#supplier-calibration) (P2) depends on [machine-profile](#machine-profile) (P3)
 - [docs-index](#docs-index) (P3) depends on [part-sdk](#part-sdk) (P4)
-- [fact-cache](#fact-cache) (P4) depends on [middleware-chain](#middleware-chain) (no phase)
-- [fact-cache](#fact-cache) (P4) depends on [provider-host](#provider-host) (no phase)
-- [resident-kernels](#resident-kernels) (P4) depends on [provider-host](#provider-host) (no phase)
 - [product-scene-structure](#product-scene-structure) (P2) depends on [model-export](#model-export) (P4)
 
 ## Open questions
@@ -1092,16 +1083,6 @@ Which subcommands does the CLI have? The lists differ, and `main` has two comman
 - Blocking: yes. Owner: project-owner. Decision needed: The CLI subcommand list, reconciling D1, ADR-0001 and the version and record migrate commands on main, before the cli-app spec.
 - Cited by: [record-migrate](#record-migrate), [mcp-server](#mcp-server), [cli-app](#cli-app), `benchhand version`, `benchhand record migrate`, `benchhand rules compile`
 
-### policy-resources
-
-How does the agent read and change gate modes over MCP? D3 says the `policy.*` resources change them, but an MCP resource is read-only, and ADR-0018 makes a tool the baseline for readable content. No policy tool is named. (catalogue)
-
-- Pointers: `docs/design-plan.md:11`, `docs/adr/0018-baseline-and-no-forms.md:28`
-- `docs/design-plan.md:11`: `benchhand policy` and the `policy.*` resources change it, and every relaxation is recorded in a DR.
-- `docs/adr/0018-baseline-and-no-forms.md:28`: readable content comes from a tool; a resource is an enhancement.
-- Blocking: yes. Owner: project-owner. Decision needed: The tools that read and change gate modes over MCP, with the policy.* resources as an enhancement, or no MCP path at all.
-- Cited by: [gate-policy](#gate-policy), `policy.get`, `policy.set`
-
 ### cancel-tool
 
 The plan names jobs.start, jobs.status and jobs.result, and no cancel tool, although the job service cancels. (existing)
@@ -1112,11 +1093,11 @@ The plan names jobs.start, jobs.status and jobs.result, and no cancel tool, alth
 
 ### no-phase
 
-The plan names the middleware chain, the provider host, policy-default and the recheck and work modules, and no phase of its Steps delivers them. (existing)
+The plan names policy-default and the recheck and work modules, and no phase of its Steps delivers them. (existing)
 
 - Pointers: `docs/architecture/containers.md:178`
-- Blocking: yes. Owner: project-owner. Decision needed: The phase that delivers each of the middleware chain, the provider host, policy-default and the recheck and work modules.
-- Cited by: [middleware-chain](#middleware-chain), [design-recheck](#design-recheck), [scratch-workspaces](#scratch-workspaces), [provider-host](#provider-host), [policy-provider](#policy-provider), [fact-cache](#fact-cache), `recheck.stamp`, `recheck.verify`, `recheck.diff`, `work.init`, `work.build`, `work.deliver`
+- Blocking: yes. Owner: project-owner. Decision needed: The phase that delivers policy-default and the recheck and work modules.
+- Cited by: [design-recheck](#design-recheck), [scratch-workspaces](#scratch-workspaces), [policy-provider](#policy-provider), [fact-cache](#fact-cache), `recheck.stamp`, `recheck.verify`, `recheck.diff`, `work.init`, `work.build`, `work.deliver`
 
 ### artifact-placement
 
@@ -1233,14 +1214,6 @@ The CAD-libraries study (lane 8, adoption item 1) proposes a bounded envelope wi
 - Pointers: `contracts/envelope/envelope.tsp:18`
 - Blocking: yes. Owner: project-owner. Decision needed: Whether to accept the bounded envelope with truncated, estimate and a retrieve handle.
 - Cited by: [bounded-results](#bounded-results)
-
-### setup-over-mcp
-
-Can the agent run setup? The plan makes setup a CLI command that includes the managed FreeCAD install, and env.doctor only reports; no tool installs anything. (catalogue)
-
-- Pointers: `docs/design-plan.md:249`, `docs/design-plan.md:258`
-- Blocking: yes. Owner: project-owner. Decision needed: Whether the agent can run setup over MCP, or setup stays a CLI command that env.doctor points to.
-- Cited by: [setup](#setup), `benchhand setup`
 
 ### sketch-mode-checks
 
@@ -1456,13 +1429,12 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/policy.schema.json`, `policy/contribution.schema.json`
-- MCP tools: `policy.get`, `policy.set`
+- MCP tools: `policy.get`
 - CLI: `benchhand policy get`, `benchhand policy set`
 - Depends on: [flow-engine](#flow-engine), [decision-records](#decision-records), [rule-lists](#rule-lists)
 - ADRs: ADR-0003, ADR-0006, ADR-0020
 - Note: The owner decided the composition on 2026-11-27. Contributed lists run in ascending provider name, then the flow's list, which is final; a list that gives its kind's no-match value falls through; rigor is the union of every list's messages, and no list waives one (docs/phases/phase-0-1.md:125, docs/adr/0020-cel-rule-pipeline.md:228-234). The owner decided on 2026-11-28 that the design-freeze and release gates are never auto, and that another gate may be auto when the policy cites the decision that set it (docs/specs/flow-engine.md REQ-27, docs/contract/policy.md:15).
 - Source: plan: `docs/design-plan.md:552`
-- Open questions: [policy-resources](#policy-resources)
 
 ### decision-records
 
@@ -1535,7 +1507,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/bundle-manifest.schema.json`
-- MCP tools: `version.parts`
+- MCP tools: `version.parts`, `version.seal`
 - CLI: `benchhand parts list`, `benchhand parts show`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023
@@ -1716,7 +1688,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Middleware chain.** The chain every call passes through: validation, policy, audit, provenance, cache and telemetry. The reference map homes the prototype's build store and provenance in it.
 
 - Layer and container: core, `containers.md:middleware`
-- Phase and status: no phase, planned, deferred
+- Phase and status: P2, planned, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: –
@@ -1725,7 +1697,6 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - ADRs: ADR-0017
 - Source: plan: `docs/design-plan.md:65`
 - Prototype: `skills/cad-record/scripts/store.py`, `skills/cad-model/scripts/cadmodel/store.py`, `skills/cad-model/scripts/cadmodel/provenance.py`
-- Open questions: [no-phase](#no-phase)
 
 ### design-recheck
 
@@ -1837,7 +1808,6 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - ADRs: ADR-0001, ADR-0002, ADR-0005
 - Source: plan: `docs/design-plan.md:576`
 - Prototype: `skills/cad-flow/scripts/setup.py`
-- Open questions: [setup-over-mcp](#setup-over-mcp)
 
 ### record-ops
 
@@ -1919,7 +1889,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Provider host.** The core side of the provider protocol: start each provider in its own environment, negotiate, own the per-hook deadlines and the cancel grace period, verify artifacts, and kill the whole process group so no provider outlives the server. A missing provider or hook gives UNKNOWN coverage, never PASS.
 
 - Layer and container: core, `containers.md:providerHost`
-- Phase and status: no phase, planned, deferred
+- Phase and status: P4, planned, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: `provider/protocol.schema.json`
 - MCP tools: –
@@ -1928,7 +1898,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - ADRs: ADR-0004, ADR-0006, ADR-0013
 - Note: The owner decided on 2026-11-28 that a long provider call becomes a job of the job service whose work is one request on a connection the host keeps open, not a command that starts its own provider (specs/010-provider-runtime/spec.md:44). The request runs through spec 004's JobWork seam, the lead's decision 004-Q2 (specs/004-jobs/plan.md:222).
 - Source: plan: `docs/design-plan.md:66`
-- Open questions: [no-phase](#no-phase), [artifact-placement](#artifact-placement)
+- Open questions: [artifact-placement](#artifact-placement)
 
 ### provider-environments
 
@@ -2574,7 +2544,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P3, proposed, deferred
 - Owner: `packages/benchhand`, `contracts`
 - Contracts: `envelope/envelope.schema.json`
-- MCP tools: –
+- MCP tools: `result.retrieve`
 - CLI: –
 - Depends on: [result-envelope](#result-envelope), [job-service](#job-service)
 - ADRs: ADR-0018
@@ -2669,7 +2639,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [middleware-chain](#middleware-chain), [provider-host](#provider-host), [store-provider](#store-provider), [state-database](#state-database)
 - ADRs: ADR-0013, ADR-0017, ADR-0023
-- Note: The owner decided on 2026-11-27 that the fact cache belongs to Phase 4, with the kernel providers (Q4, docs/design/edit-loop-performance.md:284), and that a part's STEP input is keyed by the hash of the STEP data section only, ignoring the header (Q6, docs/design/edit-loop-performance.md:286). The middleware chain's own phase stays under no-phase. ADR-0023 puts the store on disk in the facts table of the state database, with the fingerprint memo, the interference pair cache and the checkpoints of long jobs (docs/adr/0023-storage-layout.md:49).
+- Note: The owner decided on 2026-11-27 that the fact cache belongs to Phase 4, with the kernel providers (Q4, docs/design/edit-loop-performance.md:284), and that a part's STEP input is keyed by the hash of the STEP data section only, ignoring the header (Q6, docs/design/edit-loop-performance.md:286). The middleware chain is Phase 2 and the provider host Phase 4 (spec 011, FR-019). ADR-0023 puts the store on disk in the facts table of the state database, with the fingerprint memo, the interference pair cache and the checkpoints of long jobs (docs/adr/0023-storage-layout.md:49).
 - Source: design: `docs/design/edit-loop-performance.md:35`
 - Contracts not yet published: a cache/fact contract with the fact key and entry (design note, gain 1); codeDigest in the provider protocol's InitializeResult
 - Open questions: [no-phase](#no-phase)
