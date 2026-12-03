@@ -49,8 +49,8 @@ def open_logs_folder(context: CallContext, *private: str) -> int:
     if context.project_root is not None:
         anchor, zone = context.project_root, PROJECT_LOGS.parts
     else:
-        # STUB(bhn-mol-fvtx.4): the edge resolves BENCHHAND_STATE_DIR into CallContext.state_dir; until then a
-        # no-project call writes under the platform user state folder.
+        # STUB(bhn-mol-fvtx.5): the MCP edge still has to resolve BENCHHAND_STATE_DIR into CallContext.state_dir;
+        # until it does, a no-project MCP call writes under the platform user state folder.
         anchor, zone = user_folders(context.state_dir).state, STATE_LOGS.parts
         os.makedirs(anchor, _FOLDER_MODE, exist_ok=True)
     folder = os.open(anchor, _DIRECTORY)
