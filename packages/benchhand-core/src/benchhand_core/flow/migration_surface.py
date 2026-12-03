@@ -28,7 +28,7 @@ from typing import Any, ClassVar
 from benchhand_contracts import Finding
 from benchhand_contracts.checked import SchemaCheckedModel
 from benchhand_contracts.models.flow.migration_schema import (
-    BenchhandFlowMigrateArgumentsProvisional,
+    FlowMigrateArgumentsProvisional,
     MigrationResult,
 )
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
@@ -67,7 +67,7 @@ __all__ = [
     "run_migration",
 ]
 
-MigrationArguments = BenchhandFlowMigrateArgumentsProvisional
+MigrationArguments = FlowMigrateArgumentsProvisional
 """The arguments of `flow.migrate`, the contract's input model."""
 
 RESULT_SCHEMA_ID = (

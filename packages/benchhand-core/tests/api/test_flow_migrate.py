@@ -15,9 +15,18 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.migration_surface import PROFILE_UNAVAILABLE, MigrationTarget
-from benchhand_core.middleware import CallContext, ChainSlots, Envelope, Surface, ToolRegistry
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    ChainSlots,
+    Envelope,
+    Surface,
+    ToolBody,
+    ToolRegistry,
+)
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.findings import DISPATCH_UNKNOWN_TOOL
+from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.record.store import save_decision
 from benchhand_core.tools.flow_migrate import NO_PROJECT, TOOL, flow_migrate_body
 from flow.conftest import lamp_arm as lamp_arm  # a migrated lamp-arm project root
@@ -37,9 +46,19 @@ def legacy(lamp_arm: Path) -> Path:
     return lamp_arm
 
 
+def _stand_in(call: CallState) -> Envelope:
+    raise AssertionError("only flow.migrate runs in these tests")
+
+
+def _bodies(body: ToolBody) -> dict[str, ToolBody]:
+    """`body` for flow.migrate and a stand-in for every other shipped entry, which the registry requires (FR-070)."""
+    shipped = json.loads((REGISTRY_FOLDER / "registry.json").read_text())["tools"]
+    return {**{entry["descriptor"]["name"]: _stand_in for entry in shipped}, TOOL: body}
+
+
 def _registry(target: MigrationTarget | None, *, enabled: frozenset[str] = frozenset({FLAG})) -> ToolRegistry:
     body = flow_migrate_body(lambda: target, lambda: TODAY)
-    return ToolRegistry.load({TOOL: body}, defined_flags=defined_flags(FLAGS_FILE), enabled_flags=enabled)
+    return ToolRegistry.load(_bodies(body), defined_flags=defined_flags(FLAGS_FILE), enabled_flags=enabled)
 
 
 def _call(registry: ToolRegistry, arguments: dict, root: Path | None) -> Envelope:
@@ -109,7 +128,7 @@ def test_with_the_flag_off_the_tool_is_in_no_view_and_no_call_reaches_it(legacy:
 
 def test_the_shipped_body_fails_closed_until_the_hybrid_profile_loads(legacy: Path) -> None:
     registry = ToolRegistry.load(
-        {TOOL: flow_migrate_body()}, defined_flags=defined_flags(FLAGS_FILE), enabled_flags={FLAG}
+        _bodies(flow_migrate_body()), defined_flags=defined_flags(FLAGS_FILE), enabled_flags={FLAG}
     )
     before = files_under(legacy)
     for arguments in ({}, {"apply": True, "preview_sha256": "0" * 64}):
