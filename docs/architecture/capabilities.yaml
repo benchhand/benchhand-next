@@ -4944,7 +4944,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:741
+      ref: specs/009-cli-setup-doctor/spec.md:742
   - name: config get
     capability: cli-app
     status: planned
@@ -4953,7 +4953,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:741
+      ref: specs/009-cli-setup-doctor/spec.md:742
   - name: config set
     capability: cli-app
     status: planned
@@ -4962,7 +4962,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:741
+      ref: specs/009-cli-setup-doctor/spec.md:742
   - name: provider trust
     capability: provider-host
     status: planned
@@ -4971,7 +4971,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:600
+      ref: specs/009-cli-setup-doctor/spec.md:601
   - name: policy get
     capability: gate-policy
     status: planned
