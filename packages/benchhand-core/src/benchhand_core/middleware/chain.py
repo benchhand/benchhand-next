@@ -21,13 +21,16 @@ the outbound and commit passes like any envelope."""
 from __future__ import annotations
 
 import copy
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
 
+from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from pydantic import BaseModel
 
 from benchhand_core.middleware import bounding, failures
+from benchhand_core.middleware.audit import AuditStep, audit_defaults
 from benchhand_core.middleware.cache import Cache, CacheStep
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.digest import text_sha256
@@ -39,6 +42,7 @@ from benchhand_core.middleware.provenance import ProvenanceStep
 from benchhand_core.middleware.step import (
     CacheOutcome,
     CallContext,
+    CallFacts,
     CallState,
     Envelope,
     JsonObject,
@@ -73,6 +77,10 @@ class ChainSlots:
     stage_check: StageCheck = field(default_factory=StageCheckUnavailable)
     """The policy step's stage check, asked about every ``seal``, ``freeze`` and ``release`` call (FR-040). The
     default refuses each of them (FR-032)."""
+    audit: AuditSettings = field(default_factory=audit_defaults, kw_only=True)
+    """The audit's retention and lock wait (FR-047, FR-068), given by keyword only so the positional order stays
+    ``stage_check``, ``cache``, ``telemetry``. STUB(bhn-3ncn): the default stands until spec 009's audit table in
+    ``benchhand.toml`` gives them (plan.md, M9)."""
     cache: Cache | None = None
     """The cache; None passes every call through (FR-053)."""
     telemetry: Telemetry | None = None
@@ -109,7 +117,7 @@ def _steps_for(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSt
     return ChainSteps(
         validation=ContractValidation(schemas),
         policy=PolicyStep(slots.stage_check),
-        audit=PassThroughStep(),
+        audit=AuditStep(slots.audit),
         provenance=ProvenanceStep(schemas),
         cache=PassThroughStep() if slots.cache is None else CacheStep(slots.cache),
         telemetry=PassThroughStep() if slots.telemetry is None else TelemetryStep(slots.telemetry),
@@ -153,13 +161,17 @@ class Chain:
         (FR-064, FR-067, FR-069). The chain owns what it works on: it copies the registry's descriptor, the body's
         envelope and a step's answer as each comes in, and the envelope it returns, so no step or body can change
         an object the caller, the registry or a step keeps."""
+        started = time.monotonic()
         dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface)
+        facts = CallFacts(started=started, dispatch_refused=isinstance(dispatched, DispatchRefused))
         tool = dispatched.tool
         if tool is None:
             # The raw name stays here: the call's state holds only its digest (FR-066).
-            call = CallState(descriptor=None, unknown_tool_digest=text_sha256(tool_name), context=context)
+            call = CallState(
+                descriptor=None, unknown_tool_digest=text_sha256(tool_name), context=context, facts=facts
+            )
         else:
-            call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context)
+            call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context, facts=facts)
         run = _Run(call)
         if isinstance(dispatched, DispatchRefused):
             call.envelope = dispatched.envelope.model_copy(deep=True)
@@ -229,6 +241,7 @@ class _Snapshot:
     refusal: tuple[RefusedArgument, ...] | None
     descriptor: ToolDescriptor | None
     unknown_tool_digest: str | None
+    facts: CallFacts
     envelope: Envelope | None
     cache_outcome: CacheOutcome | None
     report: ToolReport
@@ -250,6 +263,7 @@ class _Snapshot:
             call.refusal,
             descriptor,
             call.unknown_tool_digest,
+            call.facts,
             envelope,
             call.cache_outcome,
             report,
@@ -265,9 +279,10 @@ class _Snapshot:
             self.refusal,
             self.envelope,
         )
-        call.descriptor, call.unknown_tool_digest, call.cache_outcome, call.report = (
+        call.descriptor, call.unknown_tool_digest, call.facts, call.cache_outcome, call.report = (
             self.descriptor,
             self.unknown_tool_digest,
+            self.facts,
             self.cache_outcome,
             self.report,
         )

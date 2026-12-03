@@ -53,6 +53,16 @@ def posix_only() -> None:
         pytest.skip("process groups are POSIX only")
 
 
+@pytest.fixture(autouse=True)
+def private_user_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the platform's user state folder in a folder of the test's own, apart from its project: a chain call
+    with no project writes its audit entry there (spec 011, FR-045)."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_STATE_HOME", str(home / ".local" / "state"))
+    monkeypatch.delenv("BENCHHAND_STATE_DIR", raising=False)
+
+
 @pytest.fixture
 def pids(tmp_path: Path) -> Iterator[Pids]:
     holder = Pids(tmp_path)
