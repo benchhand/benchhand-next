@@ -401,11 +401,24 @@ def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
     from the system (FR-065)."""
     if command_word(argv) in CONFIG_REPORTERS or not edge.loaded.findings:
         return
+    settings = [finding for finding in edge.loaded.findings if finding.action is None]
     for finding in edge.loaded.findings:
+        if finding.action is not None:
+            _print_with_fix(finding)
+    for finding in settings:
         whose = "project's" if finding.path is not None else "user's"
         typer.echo(
             f"{finding.severity.value} {finding.code}: the {whose} {CONFIG_FILE} has a setting benchhand can't "
             "use, so that setting takes its default",
             err=True,
         )
-    typer.echo(f"  fix: run `{APP_NAME} doctor` to see each file, line and key", err=True)
+    if settings:
+        typer.echo(f"  fix: run `{APP_NAME} doctor` to see each file, line and key", err=True)
+
+
+def _print_with_fix(finding: Finding) -> None:
+    """Print a finding about a whole file, such as ``settings.outside_roots``, with its own fix, which needs no
+    other command (``doctor`` is bhn-wh1k). Its message and fix are the loader's fixed text, which names the
+    file and its folder as ``~/…``, ``<user-config>`` or the project folder, never a host path (FR-065)."""
+    typer.echo(f"{finding.severity.value} {finding.code}: {finding.message}", err=True)
+    typer.echo(f"  fix: {finding.action}", err=True)

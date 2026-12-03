@@ -481,11 +481,11 @@ def test_a_config_file_turned_into_a_link_out_of_the_roots_after_the_parse_refus
     assert "chain.provenance.input_outside_roots" in codes
 
 
-def test_a_config_link_out_of_the_roots_reaches_the_findings_doctor_reads_and_is_never_read(
+def test_a_config_link_out_of_the_roots_is_an_edge_finding_with_its_fix_and_is_never_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:
-    """``doctor`` isn't built on this branch; it reports ``edge.loaded.findings`` (FR-063), so the test checks the
-    finding is there, with its fix and no host path, and that the file gives no read for a body to rely on."""
+    """The edge holds the finding, with its fix and no host path, and the file gives no read for a body to rely
+    on. Doctor reporting is deferred to bhn-wh1k, so this test claims none."""
     (tmp_path / "dotfiles").mkdir()
     (tmp_path / "dotfiles" / "benchhand.toml").write_bytes(USER_SETTINGS)
     (user_config_dir / "benchhand.toml").symlink_to(tmp_path / "dotfiles" / "benchhand.toml")
@@ -543,6 +543,26 @@ def test_a_config_finding_is_printed_on_stderr_without_a_host_path_and_the_comma
     assert "settings.unknown_key: the user's benchhand.toml has a setting" in printed.err
     assert "fix: run `benchhand doctor`" in printed.err
     assert str(tmp_path) not in printed.err and "nope" not in printed.err
+
+
+def test_a_config_link_out_of_the_roots_prints_its_own_fix_and_points_at_no_other_command(
+    tmp_path: Path, user_config_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review round 3: no ``doctor`` command exists on this branch (bhn-wh1k), so the warning carries the fix,
+    with the folder by its display label, and the command runs."""
+    (tmp_path / "dotfiles").mkdir()
+    (tmp_path / "dotfiles" / "benchhand.toml").write_bytes(USER_SETTINGS)
+    (user_config_dir / "benchhand.toml").symlink_to(tmp_path / "dotfiles" / "benchhand.toml")
+    with pytest.raises(SystemExit) as exited:
+        main(["version"])
+    assert exited.value.code == 0
+    printed = capsys.readouterr()
+    assert printed.out.strip() != ""
+    assert _lines(printed.err) == [
+        "error settings.outside_roots: <user-config>/benchhand.toml: leads outside <user-config>, so it isn't read",
+        "  fix: replace the link with the file, or move it inside <user-config>",
+    ]
+    assert "doctor" not in printed.err and str(tmp_path) not in printed.err
 
 
 FLAG_EVALUATION = re.compile(

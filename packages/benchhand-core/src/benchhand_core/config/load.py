@@ -242,6 +242,8 @@ def _read_source(source: _Source) -> tuple[bytes | None, list[Finding]]:
     """The bytes of one file, read once; None for a missing file, or with a finding for one that can't be
     read or that resolves outside the folder that holds it."""
     if not _inside_its_folder(source.file):
+        # ``_finding``, not ``described()``: a filesystem refusal, not a contract violation, whose fixed text
+        # names the file and its folder by their display labels and quotes no path, link target or OS text.
         refused = _finding(source, SETTINGS_OUTSIDE_ROOTS, f"leads outside {source.root}, so it isn't read")
         action = f"replace the link with the file, or move it inside {source.root}"
         return None, [Finding.model_validate({**refused.model_dump(exclude_none=True), "action": action})]
