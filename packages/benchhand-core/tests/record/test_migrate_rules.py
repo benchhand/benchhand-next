@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from benchhand_core.record.migrate import RULES, Rule, service
+from benchhand_core.record.migrate import RULES, Rule, decisions, service
 
 FIXTURES = Path(__file__).parent / "migrate_fixtures"
 
@@ -77,3 +77,31 @@ def test_a_layout_the_editor_cannot_locate_is_refused_naming_the_file_and_pointe
         assert all(finding.action for finding in refusals)
         found.extend(f"error {f.code} {f.path} {f.pointer or ''}".rstrip() for f in refusals)
     assert found == (fixture / "findings.txt").read_text(encoding="utf-8").splitlines()
+
+
+GATE_FILE = "hw/decisions/DR-024-layout-freeze-on-v4.md"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "nowhere",  # a scalar
+        "[layout, parts]",  # a list
+        "{from: layout}",  # without to
+        "{from: layout, to: nowhere}",  # an unknown stage
+        "{from: layout, to: parts, via: bom}",  # an extra key
+        "{from: 3, to: parts}",  # a number
+        "null",
+    ],
+)
+def test_a_gate_key_the_trace_cant_hold_refuses_the_file_and_quotes_no_value(value: str) -> None:
+    """The prototype's reader refuses each of these gate keys, so the migration refuses the file as it stands
+    rather than dropping the key as if it were absent, and its finding quotes nothing of the key."""
+    text = f"---\nstatus: accepted\ndate: 2026-11-24\ngate: {value}\n---\n\n# LAYOUT freeze on v4\n"
+    rewrite = decisions.gate(GATE_FILE, text)
+    assert rewrite.text == text
+    assert [(f.severity.value, f.code, f.pointer) for f in rewrite.findings] == [
+        ("error", "migrate.gate_unreadable", "/gate")
+    ]
+    shown = f"{rewrite.findings[0].message} {rewrite.findings[0].action}"
+    assert not any(word in shown for word in ("nowhere", "via", "bom", "null"))

@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
+import pydantic
+from benchhand_contracts.models.record.decision_schema import MigratedGate
 from yaml.nodes import Node, ScalarNode, SequenceNode
 
 from benchhand_core.record.finding import Finding, error, info
@@ -77,25 +79,43 @@ def _decision_id(path: str) -> str | None:
 
 
 def gate(path: str, text: str) -> Rewrite:
-    """A MADR gate decision (gate: {from, to}) stays kind: design with its mapped status, without the gate
-    key: a migrated record has no approval channel, approver or quote to make it a kind: gate decision."""
+    """A MADR gate decision (gate: {from, to}) stays kind: design with its mapped status, and its gate key becomes
+    migrated_gate: a migrated record has no approval channel, approver or quote to make it a kind: gate decision.
+    The trace is provenance only and grants no consent. A gate key the record version 3 trace can't hold, which the
+    prototype's reader refuses too, refuses the file: it is never dropped as if absent. Neither finding quotes the
+    key's value."""
     record = madr(text)
     if record is None or "gate" not in record.data:
         return Rewrite(text)
-    value = record.data["gate"]
-    shown = f"{value.get('from')} to {value.get('to')}" if isinstance(value, dict) else repr(value)
+    try:
+        MigratedGate.model_validate(record.data["gate"])
+    except pydantic.ValidationError:
+        return Rewrite(text, (_unreadable_gate(path),))
     note = info(
         "migrate.gate_decision",
         path,
-        f"this decision recorded the gate from {shown}. It stays a design decision with its status, and "
-        "its gate key is removed: a migrated record has no approval channel, approver or quote, which a "
-        "kind: gate decision carries.",
+        "this decision recorded a prototype gate. It stays a design decision with its status, and its gate key "
+        "becomes migrated_gate, a trace that grants no consent: a migrated record has no approval channel, "
+        "approver or quote, which a kind: gate decision carries.",
         pointer="/gate",
         subject=_decision_id(path),
-        action="No change is needed. Gates the flow approves from now on are recorded as kind: gate.",
+        action="No change is needed. A move to the hybrid flow profile takes an unconfirmed commitment from it, "
+        "which the owner confirms. Gates the flow approves from now on are recorded as kind: gate.",
     )
-    record.document.remove_entries(record.target, ("gate",))
+    record.document.rename_key(record.target, "gate", "migrated_gate")
     return Rewrite(record.edited(), (note,))
+
+
+def _unreadable_gate(path: str) -> Finding:
+    return error(
+        "migrate.gate_unreadable",
+        path,
+        "the gate key isn't a mapping of from and to, each a flow stage, so the migration can't keep it",
+        pointer="/gate",
+        subject=_decision_id(path),
+        action="Set gate to {from: <stage>, to: <stage>}, the flow edge the decision approved, or remove the "
+        "key, then migrate again.",
+    )
 
 
 def deprecated(path: str, text: str) -> Rewrite:

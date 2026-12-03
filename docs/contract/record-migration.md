@@ -46,7 +46,7 @@ Prototype decisions are MADR 4.0.0 files. The front matter holds `status` (`prop
 - The Markdown body stays as written. No section is required.
 - A decision cited as the approval of a freeze (`flow.frozen.decision`), an engineering change (`flow.change.decision`) or the flow profile (`flow.profile.decision`) must be a gate with status `approved` or a design decision with status `accepted`.
 
-Mapping: a MADR record with `superseded-by` becomes `kind: design, status: superseded`. Any other record becomes `kind: design` with the same status. A record with `gate: {from, to}` and a record with `status: deprecated` follow the [decided defaults](#decided-defaults). Name lists left empty (`consulted: []`) are removed, because record v3 states each list with at least one name.
+Mapping: a MADR record with `superseded-by` becomes `kind: design, status: superseded`. Any other record becomes `kind: design` with the same status. A record with `gate: {from, to}` keeps it as `migrated_gate`, and a record with `status: deprecated` follows the [decided defaults](#decided-defaults). Name lists left empty (`consulted: []`) are removed, because record v3 states each list with at least one name.
 
 ## Schema files
 
@@ -70,7 +70,7 @@ The prototype at `reference_commit` 412b5d9 reads `record_version: 2` only and h
 | `verification-column` | `hw/verification.csv` | `requirement_id` header cell | 164ab11c |
 | `evidence-configuration-rev` | `hw/manufacturing/evidence.yaml` | `entries[].configuration.part_rev` | b0bce410 |
 | `waiver-valid-until` | `evidence.yaml`, `findings.yaml` | a waiver's `expires` | b0bce410 |
-| `decision-gate` | `hw/decisions/DR-*.md` | removes `gate: {from, to}` and reports it | 6575b883 (#318) |
+| `decision-gate` | `hw/decisions/DR-*.md` | renames `gate: {from, to}` to `migrated_gate` and reports it; refuses a `gate` value the trace can't hold | 6575b883 (#318) |
 | `decision-deprecated` | `hw/decisions/DR-*.md` | refuses `status: deprecated` without `superseded-by` | 1a7efb7e (#110) |
 | `decision-front-matter` | `hw/decisions/DR-*.md` | adds `id`, `kind: design`, `title`; renames `decision-makers`, `superseded-by`; status `superseded` | 1a7efb7e (#110) |
 
@@ -140,6 +140,9 @@ The CLI is `benchhand record migrate [--apply [--resume]] HW`, and `benchhand re
 The supervisor settled the first three open items as conservative, reversible defaults (2026-11-25). The owner decided the fourth on 2026-11-27.
 
 1. **`flow.profile.human_approval`.** Migration writes no `hw/policy.yaml`, so every gate asks, which is the v3 default. It removes the key and its `flow.profile.asked` entry. A value other than `all` let a passing full check approve the middle gates without the user. For such a value, the info finding `migrate.gates_now_ask` says those gates now ask, and its action says how to set `hw/policy.yaml`.
-2. **A MADR decision with `gate: {from, to}`** stays `kind: design` with its mapped status, and the `gate` key is removed. It does not become `kind: gate`, because a migrated record has no approval channel, approver or quote to give it. Each such file gets the info finding `migrate.gate_decision`.
+2. **A MADR decision with `gate: {from, to}`** stays `kind: design` with its mapped status. It does not become `kind: gate`, because a migrated record has no approval channel, approver or quote to give it. Each such file gets the info finding `migrate.gate_decision`.
+   - The `gate` key becomes `migrated_gate: {from, to}` (`decision.schema.json` 1.2.0), with the same two stages. The trace is provenance only and grants no consent. A move to the hybrid flow profile takes an unconfirmed commitment from an accepted one, on the gate the profile puts on that edge, and never a brief (spec 001, FR-075). The trace names no version, so the move reads the version from its version facts, and refuses while they can't supply it.
+   - Only `record migrate` writes `migrated_gate`. That is an exception to spec 001's FR-018 and FR-061, under which the engine is the normal writer, through the write boundary. The engine only reads the trace, and its write boundary refuses a decision that carries one with `flow.write.migrated_gate` (spec 012, FR-053).
+   - A `gate` value the trace can't hold, such as a scalar, a missing `to`, an extra key or a name that isn't a stage, refuses the file with `migrate.gate_unreadable`. The prototype's own reader refuses the same values. The key is never dropped as if it were absent. Neither finding quotes the value.
 3. **`status: deprecated`.** With `superseded-by`, it becomes `superseded` with `superseded_by`. Without it, the migration always refuses that file with `migrate.deprecated_status`. The finding asks the user to pick `accepted`, `rejected` or `superseded`, and the dry run lists it. The body is not searched for words such as "never adopted", because such a phrase can describe another option. No real record has a deprecated decision: 0 in `benchhand-test-project`, `benchhand-test-src`, the reference examples and the prototype at 412b5d9.
 4. **A migrated decision has no approval scope** (ADR-0019). The migrate rules can't attach one, because a prototype approval doesn't list the items it covers. The owner decided on 2026-11-27 that such a decision needs confirmation at the next human gate. It doesn't count as covering the whole stage. This is a Phase 2 requirement. How the confirmation is recorded and whether the stage can freeze or release before it, which this amendment left open, the owner answered on 2026-11-28 ([flow contract](flow.md#approval-scope)). Migrate itself doesn't change.
