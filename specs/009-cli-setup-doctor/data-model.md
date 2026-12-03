@@ -40,8 +40,9 @@ Rules:
   FR-065, research R6).
 - `load_config` checks each path, links followed, before the read. A file that leads outside the folder that
   holds it is never read. The finding is `settings.outside_roots` (provisional wording). Its fix says to
-  replace the link with the file, or to move the file inside that folder. The file's settings take their
-  defaults (FR-058, FR-063, FR-065).
+  replace the link with the file, or to move the file inside that folder. The refused file contributes no
+  settings, and the values of the other valid layer still apply, so its keys take their defaults only where no
+  other layer sets them (FR-058, FR-061, FR-063, FR-065).
 - A field that is a registered limit takes its default and its minimum from its owner's model. The registry
   adds its ceiling and whether a project may raise it. A layer's value outside the range is refused per layer,
   and a project's raise of an entry without `project_may_raise` is ignored (FR-071 to FR-074, research R16).
