@@ -25,6 +25,18 @@ from openfeature.provider import FeatureProvider
 MakeEdge = Callable[..., Edge]
 
 
+@pytest.fixture(autouse=True)
+def private_user_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep HOME and the XDG folders in a folder of the test's own, and leave ``BENCHHAND_STATE_DIR`` unset: a
+    chain call with no project writes its audit entry under the user state folder (spec 011, FR-045)."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    for name in ("XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+        monkeypatch.setenv(name, str(home / name.lower()))
+    monkeypatch.delenv("BENCHHAND_STATE_DIR", raising=False)
+    return home
+
+
 @pytest.fixture
 def user_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The scratch user configuration directory, which ``main()`` also uses."""
@@ -35,7 +47,15 @@ def user_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def make_edge(tmp_path: Path, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> MakeEdge:
+def edge_environ() -> Mapping[str, str]:
+    """The environment ``make_edge`` gives its host: empty, unless a test module overrides this fixture."""
+    return {}
+
+
+@pytest.fixture
+def make_edge(
+    tmp_path: Path, user_config_dir: Path, edge_environ: Mapping[str, str], monkeypatch: pytest.MonkeyPatch
+) -> MakeEdge:
     """Build an edge as ``main()`` does, from ``argv`` of ``app`` in the current working directory. ``bodies``, when
     given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060)."""
 
@@ -54,6 +74,7 @@ def make_edge(tmp_path: Path, user_config_dir: Path, monkeypatch: pytest.MonkeyP
             package_dir=Path(edge_module.__file__).parent.parent,
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
+            environ=edge_environ,
         )
         if bodies is not None:
             monkeypatch.setattr(wiring, "BODIES", MappingProxyType(dict(bodies)))

@@ -639,7 +639,9 @@ their calls, and compare the envelopes.
   `BENCHHAND_STATE_DIR` when set, or else the platform's user state folder for `benchhand`. That folder is
   `$XDG_STATE_HOME/benchhand` on Linux, with `$HOME/.local/state` when `XDG_STATE_HOME` is unset, and
   `$HOME/Library/Application Support/benchhand` on macOS. Spec 003 uses the same folder. The core reads no environment variable (spec 003), so the edge resolves
-  `BENCHHAND_STATE_DIR` and passes it to the chain as the call context's state folder. The audit MUST NOT be
+  `BENCHHAND_STATE_DIR` and passes it to the chain as the call context's state folder. An empty value counts as
+  unset. The edge MUST refuse a relative value before any call, with finding `state.dir_not_absolute`
+  (provisional), and MUST NOT fall back to the platform folder (lead ruling on bhn-mol-fvtx.4, 2026-12-03). The audit MUST NOT be
   the only copy of anything that matters: approvals, policy changes, seals and releases live in decision records
   and sealed manifests. (Source: ADR-0023 §1, §5 and §6; constitution VI; lead, 2026-11-28 and lead ruling on PR #125, 2026-12-03; ledger 003-M11.)
 - **FR-046**: No step, tool, validation rule or gate MAY read the audit to decide anything. (Source: ADR-0023

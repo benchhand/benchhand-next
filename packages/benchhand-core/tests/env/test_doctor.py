@@ -2,29 +2,62 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""DoctorService: the fold, source isolation, timing and provider-name ids (spec 009, FR-020 to FR-030).
-Ports reference/skills/cad-flow/tests/test_preflight.py:70 (a required failure fails the report) and :78
-(the report carries elapsed time)."""
+"""DoctorService: the fold, source isolation, timing and provider-name ids (spec 009, FR-020 to FR-030), and the
+Phase 3 sources with the probe budget (B4; research R7; FR-010, FR-019, FR-021, FR-025, FR-031, FR-063, FR-066;
+security S6). Ports reference/skills/cad-flow/tests/test_preflight.py:70 (a required failure fails the report)
+and :78 (the report carries elapsed time)."""
 
 from __future__ import annotations
 
 import errno
-from collections.abc import Sequence
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import textwrap
+import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from benchhand_contracts import Finding
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorStatus
+from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.env import (
+    CHROMIUM_PLACEHOLDER,
+    DEFAULT_PROBE_LIMITS,
+    FREECAD_PLACEHOLDER,
+    PROBE_MAX_OUTPUT_BYTES,
+    PROBE_TIMEOUT_S,
     PROVIDER_NAMES_CHECK_ID,
+    UV_PROBE,
+    VIEWER_PLACEHOLDER,
     CheckSource,
+    ConfigCheck,
     DoctorService,
+    FeaSolverCheck,
+    Probe,
+    ProbeLimits,
+    ProbeOutcome,
+    ProbeResult,
     ProviderNameError,
+    UvCheck,
     check_from_finding,
+    phase3_sources,
     provider_id_segment,
     provider_id_segments,
+    provider_placeholders,
+    run_probe,
 )
+from benchhand_core.env import probe as probe_module
+from benchhand_core.env.probe import probe_environment
+from benchhand_core.record.migrate import MigrationStatus, migrate
+from job_support import running, wait_until
 
 P, W, F, S, U = (
     CheckStatus.pass_,
@@ -55,6 +88,7 @@ class Source:
     title: str = "A source"
     owner: str = "test"
     required: bool = True
+    probe: Probe | None = None
     calls: list[int] = field(default_factory=list)
 
     def run(self) -> Sequence[DoctorCheck]:
@@ -159,6 +193,7 @@ class _FlakyId:
     has (``None`` makes the read raise). ``run`` returns ``result`` or raises ``error``."""
 
     title, owner, required = "A source", "test", True
+    probe: Probe | None = None
 
     def __init__(
         self, before: str | None, after: str | None, *, result: Any = None, error: Exception | None = None
@@ -286,3 +321,594 @@ def test_finding_message_and_action_reach_the_check() -> None:
         "message": "A configuration path leads outside its folder.",
     }
     assert report.status is DoctorStatus.fail
+
+
+# --- Phase 3 sources (B4) -----------------------------------------------------------------------------------
+
+TEMPLATE_HW = Path(__file__).resolve().parents[4] / "reference/skills/cad-record/assets/project-template/hw"
+SECRET = "sk-SEEDED-0123456789abcdef"  # gitleaks:allow (a seeded test value, never a credential)
+PROFILE = {
+    "stack_up": "auto",
+    "critique": "light",
+    "motion": "auto",
+    "storage_results_in_git": False,
+    "processes": {
+        "fdm": {
+            "orientation": "propose",
+            "supports": "allowed",
+            "overhang_deg": "calibrated",
+            "bridge_mm": "calibrated",
+            "min_wall_mm": "calibrated",
+            "min_feature_mm": "calibrated",
+            "warp": "calibrated",
+            "cosmetic_faces": False,
+            "print_in_place": False,
+            "pip_clearance_mm": {"xy": "calibrated", "z": "calibrated"},
+        }
+    },
+}
+FEA_OFF = {"enabled": False}
+FEA_ON = {"enabled": True, "mode": "accurate"}
+SMALL = ProbeLimits(timeout_s=1.5, max_output_bytes=1024)
+
+
+@pytest.fixture(scope="session")
+def template_product(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The project template's product.yaml, migrated to this release's record version once per session."""
+    work = tmp_path_factory.mktemp("template")
+    shutil.copytree(TEMPLATE_HW, work / "hw")
+    assert migrate(work, apply=True).status == MigrationStatus.applied
+    return yaml.safe_load((work / "hw" / "product.yaml").read_text(encoding="utf-8"))
+
+
+def project_with(tmp_path: Path, template: dict[str, Any], profile: Any = None) -> Path:
+    """A project root whose hw/product.yaml is the template's, with ``profile`` as flow.profile (none if None)."""
+    root = tmp_path / "project"
+    (root / "hw").mkdir(parents=True)
+    product = json.loads(json.dumps(template))
+    if profile is not None:
+        product["flow"]["profile"] = profile
+    (root / "hw" / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
+    return root
+
+
+def machine(tmp_path: Path, uv_script: str | None = None) -> dict[str, str]:
+    """An environment whose PATH holds only a folder of the test's own, with ``uv`` as ``uv_script`` (a POSIX
+    shell body) when given, and whose HOME and cache folders are inside the test's folder."""
+    bin_dir, home = tmp_path / "bin", tmp_path / "home"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    home.mkdir(exist_ok=True)
+    if uv_script is not None:
+        uv = bin_dir / "uv"
+        uv.write_text("#!/bin/sh\n" + textwrap.dedent(uv_script), encoding="utf-8")
+        uv.chmod(0o755)
+    return {"PATH": str(bin_dir), "HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}
+
+
+def only(source: CheckSource) -> DoctorCheck:
+    report = DoctorService([source], benchhand_version="1").run()
+    assert len(report.checks) == 1
+    return report.checks[0]
+
+
+def facts_of(check: DoctorCheck) -> dict[str, str]:
+    return {fact.name: fact.value for fact in check.facts or []}
+
+
+UV_OK = 'echo "uv 0.9.7 (0adb44480 2025-10-30)"\n'
+
+
+# uv
+
+
+def test_uv_passes_with_the_version_it_reports(tmp_path: Path) -> None:
+    check = only(UvCheck(machine(tmp_path, UV_OK)))
+    assert (check.status, check.required, check.owner) == (P, True, "cli")
+    assert check.facts is not None
+    assert [(fact.name, fact.value) for fact in check.facts] == [("version", "0.9.7")]
+
+
+def test_missing_uv_fails_with_a_fix_that_names_benchhand_setup(tmp_path: Path) -> None:
+    check = only(UvCheck(machine(tmp_path)))
+    assert check.status is F
+    assert check.fix is not None and "benchhand setup" in check.fix
+
+
+def test_a_relative_path_entry_is_not_searched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    environ = machine(tmp_path, UV_OK)
+    monkeypatch.chdir(tmp_path)
+    assert only(UvCheck({**environ, "PATH": "bin"})).status is F
+    assert only(UvCheck({**environ, "PATH": f"bin{os.pathsep}{environ['PATH']}"})).status is P
+
+
+@pytest.mark.parametrize(
+    "script",
+    ['echo "uv 0.9.7"; exit 2\n', "echo hello\n", "exit 0\n", 'echo "uv 0.9"\n', 'echo "xuv 0.9.7"\n'],
+)
+def test_uv_that_reports_no_version_fails(tmp_path: Path, script: str) -> None:
+    check = only(UvCheck(machine(tmp_path, script)))
+    assert check.status is F
+    assert check.fix is not None and "uv" in check.fix
+
+
+def test_uv_that_cannot_start_is_unknown_with_the_errno_name_only(tmp_path: Path) -> None:
+    def refuse(command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str]) -> ProbeResult:
+        raise PermissionError(errno.EACCES, "denied", command[0])
+
+    check = only(UvCheck(machine(tmp_path, UV_OK), runner=refuse))
+    assert (check.status, check.reason) == (U, "The check could not run (EACCES).")
+    assert str(tmp_path) not in json.dumps(check.model_dump(mode="json"))
+
+
+def test_probe_timeout(tmp_path: Path) -> None:
+    """A hung probe ends within 5 s with doctor.uv.probe_timeout, and its process group is killed."""
+    pids = tmp_path / "pids"
+    environ = machine(tmp_path, f"/bin/sleep 60 &\necho $$ $! > {pids}\nwait\n")
+    started = time.monotonic()
+    check = only(UvCheck(environ, budget=SMALL))
+    assert time.monotonic() - started < 5
+    assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_timeout"})
+    assert check.reason and check.fix
+    for pid in (int(pid) for pid in pids.read_text().split()):
+        assert wait_until(lambda pid=pid: not running(pid), 5), f"process {pid} survived the probe"
+
+
+def test_probe_timeout_after_the_output_ends(tmp_path: Path) -> None:
+    environ = machine(tmp_path, "echo 'uv 0.9.7'\nexec 1>&-\n/bin/sleep 60\n")
+    check = only(UvCheck(environ, budget=SMALL))
+    assert facts_of(check) == {"code": "doctor.uv.probe_timeout"}
+
+
+def test_probe_output_cap(tmp_path: Path) -> None:
+    """Output over 64 KiB, under the real default limits, gives doctor.uv.probe_output."""
+    check = only(UvCheck(machine(tmp_path, f"/usr/bin/head -c {64 * 1024 + 1} /dev/zero\n")))
+    assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_output"})
+    assert check.reason and check.fix
+
+
+def test_endless_output_ends_at_the_cap_not_the_time_limit(tmp_path: Path) -> None:
+    started = time.monotonic()
+    check = only(UvCheck(machine(tmp_path, "/usr/bin/yes\n"), budget=ProbeLimits(30, 1024)))
+    assert facts_of(check) == {"code": "doctor.uv.probe_output"}
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize(("size", "outcome"), [(100, ProbeOutcome.done), (101, ProbeOutcome.output)])
+def test_output_at_the_cap_is_read_and_one_byte_past_it_is_refused(size: int, outcome: ProbeOutcome) -> None:
+    result = run_probe(
+        ["head", "-c", str(size), "/dev/zero"], ProbeLimits(10, 100), {"PATH": "/usr/bin:/bin"}
+    )
+    assert result.outcome is outcome
+    if outcome is ProbeOutcome.done:
+        assert (result.returncode, len(result.output)) == (0, 100)
+
+
+@pytest.mark.parametrize(
+    ("script", "outcome", "stdout"),
+    [
+        ("head -c 101 /dev/zero >&2", ProbeOutcome.output, None),
+        ("head -c 100 /dev/zero >&2", ProbeOutcome.done, b""),
+        ("head -c 60 /dev/zero; head -c 41 /dev/zero >&2", ProbeOutcome.output, None),
+        ("head -c 41 /dev/zero >&2; head -c 60 /dev/zero", ProbeOutcome.output, None),
+        ("printf ab; head -c 98 /dev/zero >&2", ProbeOutcome.done, b"ab"),
+    ],
+    ids=["stderr-past", "stderr-at", "split-past", "split-past-stderr-first", "split-at"],
+)
+def test_stdout_and_stderr_share_one_cap_and_stderr_is_never_kept(
+    script: str, outcome: ProbeOutcome, stdout: bytes | None
+) -> None:
+    result = run_probe(["/bin/sh", "-c", script], ProbeLimits(10, 100), {"PATH": "/usr/bin:/bin"})
+    assert result.outcome is outcome
+    if stdout is not None:
+        assert (result.returncode, result.output) == (0, stdout)
+
+
+def test_endless_stderr_gives_probe_output_at_the_cap(tmp_path: Path) -> None:
+    started = time.monotonic()
+    environ = machine(tmp_path, "echo 'uv 0.9.7'\n/usr/bin/yes >&2\n")
+    check = only(UvCheck(environ, budget=ProbeLimits(30, 1024)))
+    assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_output"})
+    assert time.monotonic() - started < 5
+
+
+def test_a_full_stderr_pipe_does_not_block_stdout(tmp_path: Path) -> None:
+    """256 KiB on stderr, past a pipe's buffer, then the version on stdout: both are read as they fill."""
+    script = f"/usr/bin/head -c {256 * 1024} /dev/zero >&2\n{UV_OK}"
+    check = only(UvCheck(machine(tmp_path, script), budget=ProbeLimits(3, 1024 * 1024)))
+    assert (check.status, facts_of(check)) == (P, {"version": "0.9.7"})
+
+
+def test_probe_limit_defaults() -> None:
+    assert (PROBE_TIMEOUT_S, PROBE_MAX_OUTPUT_BYTES) == (5.0, 65536)
+    assert DEFAULT_PROBE_LIMITS == ProbeLimits(timeout_s=5.0, max_output_bytes=65536)
+    assert UvCheck({}).probe == Probe("uv", ("--version",))
+
+
+def test_a_check_keeps_a_smaller_declared_limit_and_is_held_to_the_budget() -> None:
+    smaller, larger = ProbeLimits(1, 10), ProbeLimits(100, 10**7)
+    assert Probe("x", limits=smaller).limits_within(DEFAULT_PROBE_LIMITS) == smaller
+    assert Probe("x", limits=larger).limits_within(DEFAULT_PROBE_LIMITS) == DEFAULT_PROBE_LIMITS
+    assert Probe("x", limits=ProbeLimits(1, 10**7)).limits_within(SMALL) == ProbeLimits(1, 1024)
+    assert Probe("x").limits_within(SMALL) == SMALL
+
+
+@pytest.mark.parametrize(("timeout", "cap"), [(0, 1), (-1, 1), (1, 0), (float("nan"), 1)])
+def test_a_limit_must_be_positive(timeout: float, cap: int) -> None:
+    with pytest.raises(ValueError, match="positive"):
+        ProbeLimits(timeout, cap)
+
+
+def test_uv_runs_its_probe_under_the_budget(tmp_path: Path) -> None:
+    seen: list[tuple[list[str], ProbeLimits, dict[str, str]]] = []
+
+    def record(command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str]) -> ProbeResult:
+        seen.append((list(command), limits, dict(environment)))
+        return ProbeResult(ProbeOutcome.done, 0, b"uv 0.9.7\n")
+
+    environ = machine(tmp_path, UV_OK)
+    assert only(UvCheck({**environ, "API_TOKEN": SECRET}, budget=SMALL, runner=record)).status is P
+    assert seen == [
+        (
+            [str(tmp_path / "bin" / "uv"), "--version"],
+            SMALL,
+            {"PATH": environ["PATH"], "HOME": environ["HOME"]},
+        )
+    ]
+
+
+def test_uv_runs_the_probe_it_declares(tmp_path: Path) -> None:
+    """A source's smaller declared limit is the one its run uses: uv's version line is past a 10-byte cap."""
+
+    class SmallUv(UvCheck):
+        probe = Probe("uv", ("--version",), limits=ProbeLimits(timeout_s=1, max_output_bytes=10))
+
+    seen: list[ProbeLimits] = []
+
+    def record(command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str]) -> ProbeResult:
+        seen.append(limits)
+        return run_probe(command, limits, environment)
+
+    check = only(SmallUv(machine(tmp_path, UV_OK), runner=record))
+    assert seen == [ProbeLimits(timeout_s=1, max_output_bytes=10)]
+    assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_output"})
+    assert only(UvCheck(machine(tmp_path, UV_OK))).status is P
+
+
+def test_a_probe_gets_only_path_and_home() -> None:
+    environ = {
+        "PATH": f"/usr/bin{os.pathsep}rel{os.pathsep}{os.pathsep}/bin",
+        "HOME": "/h",
+        "API_TOKEN": SECRET,
+    }
+    environment = probe_environment(environ)
+    assert environment == {"PATH": f"/usr/bin{os.pathsep}/bin", "HOME": "/h"}
+    result = run_probe(["/usr/bin/env"], DEFAULT_PROBE_LIMITS, environment)
+    names = {line.split("=", 1)[0] for line in result.output.decode().splitlines()}
+    assert names == {"PATH", "HOME"}
+
+
+def test_the_real_uv_passes_and_writes_nothing(tmp_path: Path) -> None:
+    real = shutil.which("uv")
+    if real is None:
+        pytest.skip("uv isn't on PATH")
+    environ = machine(tmp_path)
+    (tmp_path / "bin" / "uv").symlink_to(os.path.realpath(real))
+    before = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*"))
+    check = only(UvCheck(environ))
+    assert check.status is P, check
+    assert sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*")) == before
+
+
+# config
+
+
+def test_config_without_findings_passes() -> None:
+    check = only(ConfigCheck([]))
+    assert (check.id, check.status, check.owner, check.required, check.facts) == (
+        "config",
+        P,
+        "cli",
+        True,
+        None,
+    )
+
+
+def config_findings(tmp_path: Path, user_text: str) -> tuple[Finding, ...]:
+    user = tmp_path / "user" / "benchhand.toml"
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text(user_text, encoding="utf-8")
+    return load_config(ConfigPaths(user_file=user, project_file=None, home=tmp_path)).findings
+
+
+def test_a_broken_config_file_is_a_failed_check_with_its_finding(tmp_path: Path) -> None:
+    findings = config_findings(tmp_path, "[providers\n")
+    check = only(ConfigCheck(findings))
+    assert check.status is F
+    assert facts_of(check)["code"] == "settings.parse_error"
+    assert facts_of(check)["message"] == findings[0].message
+    assert check.fix == "Correct the file the message names, then run benchhand doctor again."
+
+
+def test_the_most_severe_finding_sets_the_status_and_every_finding_is_a_fact() -> None:
+    def finding(code: str, severity: str) -> Finding:
+        return Finding.model_validate(
+            {"code": code, "severity": severity, "path": "benchhand.toml", "message": code}
+        )
+
+    check = only(ConfigCheck([finding("settings.a", "warning"), finding("settings.b", "error")]))
+    assert check.status is F
+    codes = [fact.value for fact in check.facts or [] if fact.name == "code"]
+    assert codes == ["settings.b", "settings.a"]
+    assert only(ConfigCheck([finding("settings.a", "warning")])).status is W
+
+
+@pytest.mark.parametrize(
+    "user_text",
+    [
+        f'[providers\napi_token = "{SECRET}"\n',
+        f'[providers.timeouts]\n"solver/solve" = "{SECRET}"\n',
+        f'api_token = "{SECRET}"\n',
+        f'[providers]\nmanifests = "{SECRET}"\n',
+        f'token = "{SECRET}\n',
+    ],
+)
+def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], user_text: str) -> None:
+    """A secret seeded in a malformed config, and in the caller's environment, reaches no fact, reason or fix."""
+    findings = config_findings(tmp_path, user_text)
+    assert findings, "the seeded config must be malformed"
+    environ = {**machine(tmp_path, UV_OK), "API_TOKEN": SECRET}
+    sources = phase3_sources(
+        environ=environ,
+        config_findings=findings,
+        project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF}),
+        provider_names=["kernel-local"],
+    )
+    report = DoctorService(sources, benchhand_version="1").run()
+    config = next(check for check in report.checks if check.id == "config")
+    assert config.status is F
+    assert SECRET not in report.model_dump_json()
+
+
+# fea.solver
+
+
+def test_fea_without_a_project_is_skipped() -> None:
+    check = only(FeaSolverCheck(None))
+    assert (check.status, check.owner) == (S, "solver-provider")
+    assert check.reason
+
+
+def test_fea_off_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
+    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF})))
+    assert (check.status, check.reason) == (S, "The project's profile doesn't enable FEA.")
+
+
+def test_fea_on_is_unknown_until_the_solver_provider_lands(
+    tmp_path: Path, template_product: dict[str, Any]
+) -> None:
+    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})))
+    assert check.status is U
+    assert check.reason and check.fix
+
+
+def test_a_product_without_a_profile_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
+    """FR-025: no profile enables FEA, so the check is skipped; the default FEA on is for a profile's fea."""
+    root = project_with(tmp_path, template_product, None)
+    product = yaml.safe_load((root / "hw" / "product.yaml").read_text(encoding="utf-8"))
+    assert product["flow"].get("profile") is None
+    check = only(FeaSolverCheck(root))
+    assert (check.status, check.reason) == (
+        S,
+        "The project's product.yaml has no profile, so no profile enables FEA.",
+    )
+
+
+def test_a_record_version_value_reaches_no_fact(tmp_path: Path, template_product: dict[str, Any]) -> None:
+    """FR-065: the record service's message quotes the record_version it found; the check keeps the finding's
+    code and location under the doctor's own message."""
+    root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
+    product = tmp_path / "project" / "hw" / "product.yaml"
+    data = yaml.safe_load(product.read_text(encoding="utf-8"))
+    product.write_text(yaml.safe_dump({**data, "record_version": SECRET}), encoding="utf-8")
+    report = DoctorService([FeaSolverCheck(root)], benchhand_version="1").run()
+    check = report.checks[0]
+    assert SECRET not in report.model_dump_json()
+    assert check.status is F
+    assert [(fact.name, fact.value) for fact in check.facts or []] == [
+        ("code", "record.version_unsupported"),
+        ("message", "product.yaml's record_version isn't the one this release reads."),
+        ("path", "hw/product.yaml"),
+        ("pointer", "/record_version"),
+    ]
+    assert SECRET not in json.dumps(report.model_dump(mode="json"))
+
+
+def test_a_malformed_profile_fails_with_its_validation_finding(
+    tmp_path: Path, template_product: dict[str, Any]
+) -> None:
+    check = only(
+        FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": {"enabled": SECRET}}))
+    )
+    assert check.status is F
+    facts = [(fact.name, fact.value) for fact in check.facts or []]
+    assert ("code", "record.schema") in facts
+    assert ("path", "hw/product.yaml") in facts
+    assert ("pointer", "/flow/profile/fea/enabled") in facts
+    assert SECRET not in check.model_dump_json()
+    assert check.fix
+
+
+def test_a_missing_product_fails_with_the_record_finding(tmp_path: Path) -> None:
+    (tmp_path / "project").mkdir()
+    check = only(FeaSolverCheck(tmp_path / "project"))
+    assert (check.status, facts_of(check)["code"]) == (F, "record.missing")
+
+
+# placeholders
+
+
+@pytest.mark.parametrize(
+    ("placeholder", "required"),
+    [(CHROMIUM_PLACEHOLDER, True), (VIEWER_PLACEHOLDER, False), (FREECAD_PLACEHOLDER, False)],
+    ids=lambda value: getattr(value, "id", str(value)),
+)
+def test_a_placeholder_is_unknown_with_its_reason_and_fix(placeholder: CheckSource, required: bool) -> None:
+    check = only(placeholder)
+    assert (check.status, check.required) == (U, required)
+    assert check.reason and check.reason.endswith("isn't installed.")
+    assert check.fix and check.fix.startswith("Upgrade benchhand")
+
+
+def test_provider_placeholders_per_name() -> None:
+    sources = provider_placeholders(["kernel-cadquery", "solver"])
+    assert [source.id for source in sources] == [
+        "provider.manifest.kernel_cadquery",
+        "provider.manifest.solver",
+        "provider.environment.kernel_cadquery",
+        "provider.environment.solver",
+    ]
+    check = only(sources[2])
+    assert (check.status, check.required, check.owner) == (U, True, "provider-runtime")
+    assert (check.reason, check.fix) == (
+        "The provider runtime isn't installed.",
+        "Upgrade benchhand to a version with the provider runtime.",
+    )
+
+
+def test_colliding_provider_names_give_no_placeholder_and_the_service_reports_them(tmp_path: Path) -> None:
+    names = ["a-b", "a_b"]
+    assert provider_placeholders(names) == ()
+    sources = phase3_sources(
+        environ=machine(tmp_path, UV_OK), config_findings=(), project_root=None, provider_names=names
+    )
+    report = DoctorService(sources, benchhand_version="1", provider_names=names).run()
+    assert [check.id for check in report.checks] == [PROVIDER_NAMES_CHECK_ID]
+
+
+def test_phase3_report_is_unknown_and_freecad_never_changes_it(tmp_path: Path) -> None:
+    environ = machine(tmp_path, UV_OK)
+    report = DoctorService(
+        phase3_sources(environ=environ, config_findings=(), project_root=None), benchhand_version="1"
+    ).run()
+    assert [check.id for check in report.checks] == [
+        "uv",
+        "config",
+        "chromium",
+        "viewer.threejs",
+        "freecad",
+        "fea.solver",
+    ]
+    assert report.status is DoctorStatus.unknown
+    optional_only = DoctorService(
+        [UvCheck(environ), ConfigCheck(()), FREECAD_PLACEHOLDER, VIEWER_PLACEHOLDER], benchhand_version="1"
+    ).run()
+    assert optional_only.status is DoctorStatus.pass_
+
+
+# every fix (SC-001)
+
+
+def every_fix(tmp_path: Path, template: dict[str, Any]) -> dict[str, str]:
+    """Each fix the sources can give, by the case that gives it."""
+    scripts = {
+        "uv.missing": None,
+        "uv.broken": "exit 1\n",
+        "uv.timeout": "/bin/sleep 60\n",
+        "uv.output": "/usr/bin/yes\n",
+    }
+    fixes: dict[str, str] = {}
+    for case, script in scripts.items():
+        check = only(UvCheck(machine(tmp_path / case, script), budget=SMALL))
+        fixes[case] = check.fix or ""
+    fixes["config"] = only(ConfigCheck(config_findings(tmp_path, "[providers\n"))).fix or ""
+    fixes["fea.on"] = (
+        only(FeaSolverCheck(project_with(tmp_path / "on", template, {**PROFILE, "fea": FEA_ON}))).fix or ""
+    )
+    malformed = project_with(tmp_path / "bad", template, {**PROFILE, "fea": {"enabled": "yes"}})
+    fixes["fea.malformed"] = only(FeaSolverCheck(malformed)).fix or ""
+    placeholders = [
+        *provider_placeholders(["kernel-local"]),
+        CHROMIUM_PLACEHOLDER,
+        VIEWER_PLACEHOLDER,
+        FREECAD_PLACEHOLDER,
+    ]
+    for source in placeholders:
+        fixes[source.id] = only(source).fix or ""
+    return fixes
+
+
+def test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup(
+    tmp_path: Path, template_product: dict[str, Any]
+) -> None:
+    fixes = every_fix(tmp_path, template_product)
+    assert all(fixes.values()), fixes
+    assert [case for case, fix in fixes.items() if "mise" in fix.lower()] == []
+    assert "benchhand setup" in fixes["uv.missing"]
+
+
+# the probe budget (security S6)
+
+
+def test_probe_allowlist(
+    tmp_path: Path, template_product: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each check is passive or runs its one named probe: only uv runs one, uv --version, and no check opens a
+    network connection."""
+    sources = phase3_sources(
+        environ=machine(tmp_path, UV_OK),
+        config_findings=(),
+        project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON}),
+        provider_names=["kernel-local"],
+    )
+    assert {source.id: source.probe for source in sources if source.probe is not None} == {"uv": UV_PROBE}
+    assert UV_PROBE == Probe("uv", ("--version",))
+
+    started: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def recording_popen(args: Sequence[str], *rest: Any, **kwargs: Any) -> Any:
+        started.append(list(args))
+        return real_popen(args, *rest, **kwargs)
+
+    network: list[str] = []
+
+    def refuse(name: str) -> Any:
+        def refused(*args: Any, **kwargs: Any) -> Any:
+            network.append(name)
+            raise OSError(errno.ENETUNREACH, "no network in this test")
+
+        return refused
+
+    monkeypatch.setattr(probe_module.subprocess, "Popen", recording_popen)
+    for name in ("connect", "connect_ex", "sendto"):
+        monkeypatch.setattr(socket.socket, name, refuse(name))
+    monkeypatch.setattr(socket, "create_connection", refuse("create_connection"))
+    monkeypatch.setattr(socket, "getaddrinfo", refuse("getaddrinfo"))
+
+    report = DoctorService(sources, benchhand_version="1").run()
+    assert started == [[str(tmp_path / "bin" / "uv"), "--version"]]
+    assert network == []
+    assert next(check for check in report.checks if check.id == "uv").status is P
+
+
+def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_product: dict[str, Any]) -> None:
+    """No provider code reaches core: running every source loads no package that importing them hadn't."""
+    root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
+    script = textwrap.dedent(
+        """
+        import json, sys
+        from pathlib import Path
+        from benchhand_core.env import DoctorService, phase3_sources
+        environ, root = json.loads(sys.argv[1]), Path(sys.argv[2])
+        sources = phase3_sources(environ=environ, config_findings=(), project_root=root, provider_names=["k"])
+        before = {name.split(".")[0] for name in sys.modules}
+        DoctorService(sources, benchhand_version="1").run()
+        after = {name.split(".")[0] for name in sys.modules}
+        print(json.dumps(sorted(after - before - set(sys.stdlib_module_names))))
+        """
+    )
+    environ = json.dumps(machine(tmp_path, UV_OK))
+    done = subprocess.run(
+        [sys.executable, "-c", script, environ, str(root)], capture_output=True, text=True, check=True
+    )
+    assert json.loads(done.stdout) == []

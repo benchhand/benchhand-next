@@ -6,6 +6,9 @@
  */
 export interface BenchhandConfig {
   providers?: BenchhandProviderSettingsProvisional;
+  doctor?: DoctorSettings;
+  setup?: SetupSettings;
+  rules?: RulesSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -50,4 +53,106 @@ export interface PinnedManifest {
    * The SHA-256 of the manifest bytes the user reviewed
    */
   sha256: string;
+}
+/**
+ * The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066)
+ */
+export interface DoctorSettings {
+  /**
+   * How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
+   */
+  probe_timeout_s?: number;
+  /**
+   * The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
+   */
+  probe_max_output_bytes?: number;
+}
+/**
+ * The setup table, the bounds of the managed download and its extraction (spec 009, FR-068)
+ */
+export interface SetupSettings {
+  /**
+   * How long the managed download may take, in seconds (FR-068)
+   */
+  download_timeout_s?: number;
+  /**
+   * The most bytes the managed download may fetch (FR-068)
+   */
+  download_max_bytes?: number;
+  /**
+   * The most bytes the extraction of a download may write (FR-068)
+   */
+  extract_max_bytes?: number;
+  /**
+   * The most archive entries the extraction of a download may write (FR-068)
+   */
+  extract_max_entries?: number;
+}
+/**
+ * The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069)
+ */
+export interface RulesSettings {
+  /**
+   * The most directory entries the walk of rules compile may visit under its root (FR-069)
+   */
+  max_walk_entries?: number;
+  /**
+   * How many levels below its root the walk of rules compile may descend (FR-069)
+   */
+  max_walk_depth?: number;
+  /**
+   * The most rule lists one run of rules compile may compile (FR-069)
+   */
+  max_lists?: number;
+}
+/**
+ * The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ */
+export interface DoctorSettings1 {
+  /**
+   * How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
+   */
+  probe_timeout_s?: number;
+  /**
+   * The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
+   */
+  probe_max_output_bytes?: number;
+}
+/**
+ * The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ */
+export interface SetupSettings1 {
+  /**
+   * How long the managed download may take, in seconds (FR-068)
+   */
+  download_timeout_s?: number;
+  /**
+   * The most bytes the managed download may fetch (FR-068)
+   */
+  download_max_bytes?: number;
+  /**
+   * The most bytes the extraction of a download may write (FR-068)
+   */
+  extract_max_bytes?: number;
+  /**
+   * The most archive entries the extraction of a download may write (FR-068)
+   */
+  extract_max_entries?: number;
+}
+/**
+ * The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ */
+export interface RulesSettings1 {
+  /**
+   * The most directory entries the walk of rules compile may visit under its root (FR-069)
+   */
+  max_walk_entries?: number;
+  /**
+   * How many levels below its root the walk of rules compile may descend (FR-069)
+   */
+  max_walk_depth?: number;
+  /**
+   * The most rule lists one run of rules compile may compile (FR-069)
+   */
+  max_lists?: number;
 }

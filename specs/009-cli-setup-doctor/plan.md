@@ -328,7 +328,7 @@ What each block holds:
   mount (`bhn-07u5`). Two swaps run spec 010's real discovery and host: the authority rule at launch, and the
   provider-start failure's exit code.
 - **B13**:
-  - `benchhand_core/config/limits.py`, with `LimitEntry`, `register()` and `resolve_limits()`;
+  - `benchhand_core/config/limits.py`, with `LimitEntry`, the registry that loads each owner's `LIMITS` (`config/limit_owners.py`) and `resolve_limits()`;
   - `write.py`, the `tomlkit` writer, and `--limit` at the edge;
   - the `config.*` contract, bodies and commands, and the `config` check's listing;
   - the swap of the marked constants;
