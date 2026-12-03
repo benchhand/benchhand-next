@@ -24,13 +24,15 @@ from benchhand_core.middleware import (
     ToolBody,
     ToolRegistry,
 )
+from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.findings import DISPATCH_UNKNOWN_TOOL
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.record.store import save_decision
 from benchhand_core.tools.flow_migrate import NO_PROJECT, TOOL, flow_migrate_body
 from flow.conftest import lamp_arm as lamp_arm  # a migrated lamp-arm project root
-from flow.test_migration import LEGACY_GATES, TODAY, facts_of, files_under
+from flow.test_migration import LEGACY_GATES, TODAY, facts_of
+from flow.test_migration import files_under as all_files
 from flow.test_migration_surface import hybrid as hybrid  # the shipped hybrid profile, as a fixture
 
 FLAGS_FILE = (
@@ -44,6 +46,13 @@ def legacy(lamp_arm: Path) -> Path:
     for decision in LEGACY_GATES:
         save_decision(lamp_arm, decision)
     return lamp_arm
+
+
+def files_under(root: Path) -> dict[str, bytes]:
+    """Every file under `root` but the chain's audit log, which every call through the chain appends to (spec 011,
+    FR-045)."""
+    audit = f"{AUDIT_PATH.as_posix()}/"
+    return {path: data for path, data in all_files(root).items() if not path.startswith(audit)}
 
 
 def _stand_in(call: CallState) -> Envelope:
