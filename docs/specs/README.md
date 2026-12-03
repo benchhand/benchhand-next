@@ -5,6 +5,7 @@ specs:
   - approvals
   - record-validation
 not_yet_specced:
+  - middleware-chain
   - guide-service
   - version-snapshots
   - project-profile

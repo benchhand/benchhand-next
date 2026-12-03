@@ -14,11 +14,14 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
 from reference_map.entries import load_map
 
 from .catalogue import SCHEMAS_DIR, Catalogue
 
 REFERENCE_MAP = "docs/architecture/reference-map.yaml"
+REGISTRY_FILE = "packages/benchhand-contracts/src/benchhand_contracts/tools/registry.json"
+"""The generated tool registry (spec 011, FR-010), which the catalogue is checked against."""
 ARCHITECTURE_DIR = "docs/architecture"
 REPO_SOURCES = ("plan", "adr", "contract", "architecture", "code", "design")
 """Source kinds that point into the repository."""
@@ -41,6 +44,7 @@ def check_catalogue(catalogue: Catalogue, repo_root: Path) -> list[str]:
         *_owners(catalogue, repo_root),
         *_pointers(catalogue, repo_root),
         *_named_sources(catalogue, repo_root),
+        *_registry(catalogue, repo_root),
     ]
 
 
@@ -318,3 +322,79 @@ def _named_on_line(repo_root: Path, pointer: str, name: str, named: Callable[[st
         return problem
     line = (repo_root / found["path"]).read_text(encoding="utf-8").splitlines()[int(found["line"]) - 1]
     return None if named(name, line) else f"{pointer} doesn't name {name}"
+
+
+# --- the generated tool registry (spec 011, FR-015, research R12) ---------------------------------------------
+
+_TOOL_FIELDS = (
+    ("access", "access", "access"),
+    ("gate", "stage_gate_class", "stage-gate class"),
+    ("envelope", "execution_mode", "execution mode"),
+    ("phase", "phase", "phase"),
+    ("flag", "flag", "flag"),
+)
+"""The catalogue field, the descriptor field and the label of each value the two must agree on."""
+
+
+def _registry(catalogue: Catalogue, repo_root: Path) -> list[str]:
+    path = repo_root / REGISTRY_FILE
+    if not path.is_file():
+        return [f"the tool registry {REGISTRY_FILE} doesn't exist; run `just contracts`"]
+    try:
+        text = path.read_text(encoding="utf-8")
+        BenchhandToolRegistryProvisional.model_validate_json(text)
+        registry = json.loads(text)
+    except (OSError, ValueError):  # a ValidationError and a JSON decode error are both a ValueError
+        return [f"the tool registry {REGISTRY_FILE} can't be read as a registry; run `just contracts`"]
+    return check_registry(catalogue, registry)
+
+
+def check_registry(catalogue: Catalogue, registry: dict[str, Any]) -> list[str]:
+    """Every disagreement between the catalogue and ``registry`` (the parsed ``registry.json``): a built tool
+    with no descriptor, a descriptor with no catalogue entry, and a difference in access, stage-gate class,
+    execution mode, phase or flag. The descriptor is the source and the catalogue is checked against it.
+
+    An admin descriptor is no MCP tool, so it matches the CLI entry of the same words (``policy.set`` matches
+    ``policy set``), and any MCP tool row of its name, built or planned, is a problem (FR-018). A CLI entry has
+    no stage-gate class, execution mode or flag: it must have role ``admin``
+    and the descriptor's phase."""
+    descriptors = {entry["descriptor"]["name"]: entry["descriptor"] for entry in registry["tools"]}
+    tools = {tool["name"]: tool for tool in catalogue.tools}
+    commands = {command["name"]: command for command in catalogue.cli}
+    problems = [
+        f"tool {name} is built and has no descriptor in the tool registry"
+        for name, tool in tools.items()
+        if tool["status"] == "built" and name not in descriptors
+    ]
+    for name, descriptor in descriptors.items():
+        if descriptor["access"] == "admin":
+            problems += _admin_problems(name, descriptor, commands.get(name.replace(".", " ")))
+            if name in tools:
+                problems.append(
+                    f"tool {name}: the descriptor's access is admin, and the catalogue lists an MCP tool for it"
+                    " (an admin command has no MCP tool, spec 011 FR-018)"
+                )
+        else:
+            problems += _tool_problems(name, descriptor, tools.get(name))
+    return problems
+
+
+def _admin_problems(name: str, descriptor: dict[str, Any], command: dict[str, Any] | None) -> Iterator[str]:
+    if command is None:
+        yield f"descriptor {name} has no catalogue entry: no CLI command {name.replace('.', ' ')}"
+        return
+    where = f"CLI command {command['name']}, the entry of descriptor {name}"
+    if command["role"] != "admin":
+        yield f"{where}: access is admin in the descriptor and the entry's role is {command['role']}"
+    if command["phase"] != descriptor["phase"]:
+        yield f"{where}: phase is {descriptor['phase']} in the descriptor and {command['phase']} in the catalogue"
+
+
+def _tool_problems(name: str, descriptor: dict[str, Any], tool: dict[str, Any] | None) -> Iterator[str]:
+    if tool is None:
+        yield f"descriptor {name} has no catalogue entry"
+        return
+    for catalogue_field, descriptor_field, label in _TOOL_FIELDS:
+        declared, listed = descriptor.get(descriptor_field), tool.get(catalogue_field)
+        if declared != listed:
+            yield f"tool {name}: {label} is {declared} in the descriptor and {listed} in the catalogue"
