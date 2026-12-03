@@ -3387,6 +3387,24 @@ tools:
       ref: impact.py
     replaces:
       - impact.py
+  - name: flow.migrate
+    capability: flow-engine
+    access: write
+    input: flow/migration.schema.json
+    output: flow/migration.schema.json#/$defs/MigrationResult
+    envelope: sync
+    gate: none
+    phase: 3
+    flag: flow-migration
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/flow/migration.tsp:24
+    note: The opt-in move to the hybrid flow profile (spec 001, FR-075).
+      A preview unless apply, which takes the preview's digest. Behind the
+      flow-migration feature flag, off by default. The contract and the
+      body exist; no edge binds the body yet (spec 011, FR-022), and the
+      body refuses until the hybrid profile loads (bhn-fl87).
   - name: project.open
     capability: project-session
     access: read

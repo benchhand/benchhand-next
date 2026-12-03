@@ -22,6 +22,7 @@ from benchhand_core.middleware.descriptors import (
     check_descriptors,
     defined_flags,
 )
+from benchhand_core.middleware.registry import REGISTRY_FOLDER
 
 BASE = "https://benchhand.github.io/benchhand/contracts"
 DOCTOR_ID = f"{BASE}/env/doctor.schema.json"
@@ -393,7 +394,9 @@ def test_each_description_is_the_plans_verbatim(name: str) -> None:
 
 def test_the_admin_tools_are_offered_on_the_cli_only_and_doctor_everywhere() -> None:
     flags = defined_flags(FLAGS_FILE)
-    registry = ToolRegistry.load(dict.fromkeys(CONFORMANCE, _body), defined_flags=flags, enabled_flags=flags)
+    shipped = json.loads((REGISTRY_FOLDER / "registry.json").read_text())["tools"]
+    bodies = dict.fromkeys((entry["descriptor"]["name"] for entry in shipped), _body)
+    registry = ToolRegistry.load(bodies, defined_flags=flags, enabled_flags=flags)
 
     assert set(registry.view(Surface.cli)) >= set(CONFORMANCE)
     for surface in (Surface.mcp, Surface.debug):
