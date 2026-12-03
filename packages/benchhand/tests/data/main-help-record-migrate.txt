@@ -1,0 +1,22 @@
+
+ Usage: benchhand record migrate [OPTIONS] [hw]
+
+ Experimental, not offered in this release: migrate a prototype record
+ (record_version 2) to record version 3. Off unless the record-migration
+ feature flag is on.
+
+ A dry run unless --apply, which first backs up the files it changes to
+ .benchhand/migrate-backups/. Stop
+ every other process that writes under hw/ first.
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────╮
+│   hw      <path>  The project's hw/ directory.                               │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --apply         <bool>  Write the changes; else print them.                  │
+│ --resume        <bool>  With --apply: finish a stopped apply from its        │
+│                         backup.                                              │
+│ --undo          BACKUP  Put back the files an apply changed, from BACKUP.    │
+│ --help          <bool>  Show this message and exit.                          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+

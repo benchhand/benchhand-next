@@ -13,7 +13,9 @@ the value, the source text or a full host path (security S3, FR-065)."""
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import os
 import re
 import tomllib
 from collections.abc import Collection, Mapping, Sequence
@@ -40,6 +42,10 @@ SETTINGS_UNKNOWN_KEY = "settings.unknown_key"
 """A table or key the closed contract doesn't have, such as a typo."""
 SETTINGS_INVALID_VALUE = "settings.invalid_value"
 """A value that breaks its key's contract, such as a string where an integer belongs."""
+SETTINGS_OUTSIDE_ROOTS = "settings.outside_roots"
+"""A file whose path, links followed, lies outside the folder that holds it: the project folder or the
+``user-config`` root. The loader refuses it before reading it, as it refuses an unreadable file (provisional,
+spec 009 data-model.md)."""
 
 USER_CONFIG_LABEL = "<user-config>"
 """How a finding names the user configuration directory when the file isn't below the home folder, since a
@@ -86,7 +92,9 @@ class ConfigPaths:
 @dataclass(frozen=True)
 class LoadedConfig[ModelT: ContractModel]:
     """The merged configuration, with every setting a file leaves out at its default, a finding for each file
-    or value that was refused, and each file that was read as its own layer, user file first."""
+    or value that was refused, and each file that was read as its own layer, user file first. ``reads`` names
+    every file whose bytes were read, user file first, including one that gave no layer because it couldn't be
+    parsed or checked."""
 
     config: ModelT
     findings: tuple[Finding, ...]
@@ -95,6 +103,17 @@ class LoadedConfig[ModelT: ContractModel]:
     """The handoff to spec 010's discovery: the manifest locations the user's file authorized, each resolved
     under its root, and the read-only list of those the loader didn't authorize (FR-061; spec 010, FR-074).
     Discovery reads this, never ``config.providers.manifests``."""
+    reads: tuple[ConfigRead, ...] = ()
+
+
+@dataclass(frozen=True)
+class ConfigRead:
+    """One file the loader read: where it is, and the sha256 of the exact bytes it parsed, or tried to. The edge
+    reports each to provenance, and checks the bytes reported are these (spec 009, FR-058)."""
+
+    file: Path
+    in_project: bool
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -110,6 +129,8 @@ class ConfigLayer:
     """How a finding names the file: its name in a project, or ``~/…`` for the user's (FR-065)."""
     values: dict[str, Any]
     positions: dict[KeyPath, Position]
+    sha256: str
+    """The sha256 of the bytes this layer was parsed from."""
     kept: dict[KeyPath, tuple[int, ...]] = field(default_factory=dict)
     """For each array the contract check removed an item from, by its path as written: the original index of
     each item left in ``values``, so a finding about an item points at its own line."""
@@ -138,6 +159,8 @@ class _Source:
     file: Path
     in_project: bool
     display: str
+    root: str = ""
+    """How a finding names the folder that holds the file, which the file must resolve inside."""
 
 
 @dataclass(frozen=True)
@@ -181,15 +204,24 @@ def load_config(
 ) -> LoadedConfig[Any]:
     """Load the user's file, then the project's over it per key within a table (FR-061). A missing file adds
     nothing; settings no file sets take the defaults of the generated ``model``. Never raises on bad input: a
-    file or value that is refused gives a finding and adds nothing.
+    file or value that is refused gives a finding and adds nothing. A file whose path, links followed, leaves
+    the folder that holds it is refused that way before it is read, so its settings take their defaults with a
+    finding, never silently.
 
     ``limit_paths`` are the key paths of the registered limits. A value there that breaks only its minimum
     gets no finding here: it stays in its layer, and the registry refuses it with the allowed range (FR-073)."""
     merged: dict[str, Any] = {}
     findings: list[Finding] = []
     layers: list[ConfigLayer] = []
+    reads: list[ConfigRead] = []
     for source in _sources(paths):
-        data, found, layer = _load_source(source, schema_id, frozenset(limit_paths))
+        raw, unread = _read_source(source)
+        findings.extend(unread)
+        if raw is None:
+            continue
+        read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest())
+        reads.append(read)
+        data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
         merged = _merge(merged, without_project_manifests(data, in_project=source.in_project))
         if layer is not None:
@@ -197,39 +229,65 @@ def load_config(
     handoff, refused = provider_locations(layers)
     findings.extend(refused)
     return LoadedConfig(
-        config=model.model_validate(merged), findings=tuple(findings), layers=tuple(layers), providers=handoff
+        config=model.model_validate(merged),
+        findings=tuple(findings),
+        layers=tuple(layers),
+        providers=handoff,
+        reads=tuple(reads),
     )
 
 
 def _sources(paths: ConfigPaths) -> list[_Source]:
     sources = []
     if paths.user_file is not None:
-        sources.append(_Source(paths.user_file, False, _host_path(paths.user_file, paths.home)))
+        user_root = _host_path(paths.user_file.parent, paths.home, folder=True)
+        sources.append(_Source(paths.user_file, False, _host_path(paths.user_file, paths.home), user_root))
     if paths.project_file is not None:
-        sources.append(_Source(paths.project_file, True, paths.project_file.name))
+        sources.append(_Source(paths.project_file, True, paths.project_file.name, "the project folder"))
     return sources
 
 
-def _host_path(file: Path, home: Path | None) -> str:
-    """``~/…`` below the home folder, else the file's name in the user configuration directory: never the full
-    path (FR-065)."""
+def _host_path(file: Path, home: Path | None, *, folder: bool = False) -> str:
+    """``~/…`` below the home folder, else the file's name in the user configuration directory, or that
+    directory's label for the ``folder`` itself: never the full path (FR-065)."""
     if home is not None and file.is_relative_to(home):
         return "~/" + file.relative_to(home).as_posix()
-    return f"{USER_CONFIG_LABEL}/{file.name}"
+    return USER_CONFIG_LABEL if folder else f"{USER_CONFIG_LABEL}/{file.name}"
 
 
-def _load_source(
-    source: _Source, schema_id: str, limit_paths: frozenset[KeyPath]
-) -> tuple[dict[str, Any], list[Finding], ConfigLayer | None]:
-    """The valid part of one file, a finding for each part that isn't, and the file as a layer."""
+def _read_source(source: _Source) -> tuple[bytes | None, list[Finding]]:
+    """The bytes of one file, read once; None for a missing file, or with a finding for one that can't be
+    read or that resolves outside the folder that holds it."""
+    if not _inside_its_folder(source.file):
+        # ``_finding``, not ``described()``: a filesystem refusal, not a contract violation, whose fixed text
+        # names the file and its folder by their display labels and quotes no path, link target or OS text.
+        refused = _finding(source, SETTINGS_OUTSIDE_ROOTS, f"leads outside {source.root}, so it isn't read")
+        action = f"replace the link with the file, or move it inside {source.root}"
+        return None, [Finding.model_validate({**refused.model_dump(exclude_none=True), "action": action})]
     try:
-        raw = source.file.read_bytes()
+        return source.file.read_bytes(), []
     except FileNotFoundError:
-        return {}, [], None
+        return None, []
     except OSError as error:
         # The OS's message can quote the path, so only the errno name is kept (FR-065).
         what = f"can't be read ({errno_name(error)})"
-        return {}, [_finding(source, SETTINGS_UNREADABLE, what)], None
+        return None, [_finding(source, SETTINGS_UNREADABLE, what)]
+
+
+def _inside_its_folder(file: Path) -> bool:
+    """Whether ``file``, links followed, lies under the folder that holds it, links followed, as the
+    containment walk of spec 011 resolves it (FR-065). A missing file resolves to itself, so it is inside."""
+    try:
+        return Path(os.path.realpath(file)).is_relative_to(os.path.realpath(file.parent))
+    except (OSError, ValueError):
+        return False
+
+
+def _load_source(
+    source: _Source, raw: bytes, sha256: str, schema_id: str, limit_paths: frozenset[KeyPath]
+) -> tuple[dict[str, Any], list[Finding], ConfigLayer | None]:
+    """The valid part of one file's bytes ``raw``, a finding for each part that isn't, and the file as a layer
+    whose digest is ``sha256``."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -265,6 +323,7 @@ def _load_source(
         source.display,
         values,
         positions,
+        sha256,
         {parts: tuple(indices) for parts, indices in pruner.kept.items()},
     )
     return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0)), layer

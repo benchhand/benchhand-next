@@ -6,7 +6,7 @@ The YAML front matter between the two --- lines at the top of a decision record;
 
 ## Diagrams
 
-6 types in 1 diagrams.
+7 types in 1 diagrams.
 
 ### 1. `decision`
 
@@ -20,6 +20,7 @@ Relationships in diagram 1:
 | gate_decision | composition via `commits` | commitment_scope | 0..1 |
 | OwnerDecision (flow/view) | inheritance (the source is the parent) | gate_decision | — |
 | design_decision | composition via `accepts` | acceptance_scope | 0..1 |
+| design_decision | composition via `migrated_gate` | migrated_gate | 0..1 |
 | OwnerDecision (flow/view) | inheritance (the source is the parent) | design_decision | — |
 | decision | inheritance (the source is the parent) | gate_decision | — |
 | decision | inheritance (the source is the parent) | design_decision | — |
@@ -84,6 +85,7 @@ A design decision. superseded names the decisions that replace it in superseded_
 | `informed` | `people` | no |  |
 | `accepts` | `acceptance_scope` | no | The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result |
 | `confirms` | `decisions` | no | The migrated decisions the owner confirms by this decision, which lifts their block on freeze and issue |
+| `migrated_gate` | `migrated_gate` | no | The prototype gate this decision recorded, kept by record migrate when it turns a prototype gate decision into a design decision (docs/contract/record-migration.md). Provenance only: it grants no consent, and the commitment a migration to the hybrid profile takes from it is unconfirmed (spec 001, FR-075). Only record migrate writes it; the engine only reads it, and its write boundary refuses it on any other write |
 
 ### `acceptance_scope`
 
@@ -96,6 +98,15 @@ The one result row a decision accepts as not verified (spec 001, FR-071): the re
 | `version` | `version` | yes |  |
 | `bundle` | `sealed_bundle_path` | yes |  |
 | `result` | `sha256` | yes |  |
+
+### `migrated_gate`
+
+A prototype gate, by the flow edge it approved: the stage it moved from and the stage it moved to
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `from` | `stage` | yes |  |
+| `to` | `stage` | yes |  |
 
 ### `decision` «abstract»
 

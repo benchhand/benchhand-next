@@ -11,6 +11,7 @@ not_yet_specced:
   - project-profile
   - selection-assessment
   - change-impact
+  - design-recheck
   - existing-equipment
   - assembly-steps-and-coupons
   - product-scene-structure
