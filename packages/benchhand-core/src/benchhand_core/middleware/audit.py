@@ -2,26 +2,32 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The audit step (spec 011, FR-034, FR-043 to FR-047, FR-066, FR-068; research R9, R16, R21): one JSON line per
-call, written at commit, pruned by age.
+"""The audit step (spec 011, FR-034, FR-043 to FR-047, FR-066, FR-068, FR-071; research R9, R16, R21): one JSON
+line per call, written at commit, pruned by age and held under a byte budget.
 
 At commit the step builds one ``AuditEntry`` from its own allowlist (data-model.md, "Audit entry"): codes and
 digests only, the final envelope's status, and for an unknown tool name the sha256 of the name in its place. It
 writes the generated model's JSON, one line, to ``<logs zone>/audit/<YYYY-MM-DD>.jsonl`` by the UTC day: in the
-project, or under the user state directory for a call with no project (``logs_zone``). The folder is set to mode
-0700 and each file to 0600 before each append, whatever the umask or an earlier mode; one that can't be set gives
-the warning below and no line (FR-068).
+project, or under the user state directory for a call with no project (``logs_zone``). A day's file that would
+pass the rotation size rotates to ``<YYYY-MM-DD>.<n>.jsonl``, with ``n`` counting up from 1. The folder is set to
+mode 0700 and each file to 0600 before each append, whatever the umask or an earlier mode; one that can't be set
+gives the warning below and no line (FR-068).
 
-Each append takes ``fcntl.flock(LOCK_EX)`` on the file, waiting at most the lock wait, reads the file's last byte
-with ``os.pread`` and writes a newline first when the file doesn't end in one, so a torn tail from any process or
-an earlier run stays one unreadable line and never joins the entry. The line then goes out in one ``os.write`` on
-the file opened ``O_APPEND``; the descriptor holds no buffer, so nothing waits to be flushed. A lock not taken in
-time, a write that fails or writes part of the line adds the warning ``chain.audit.not_written`` and keeps the
-call's status and payload (FR-034). Its message is fixed text and the errno name, never a path or the OS's text.
+Each append first takes ``fcntl.flock(LOCK_EX)`` on the audit folder, then on the file, waiting at most the lock
+wait for both together. Under the folder's lock it picks the file, removes old files and checks the budget, so
+two processes appending at once can't overshoot the budget or remove a file the other is writing. It reads the
+file's last byte with ``os.pread`` and writes a newline first when the file doesn't end in one, so a torn tail
+from any process or an earlier run stays one unreadable line and never joins the entry. The line then goes out in
+one ``os.write`` on the file opened ``O_APPEND``; the descriptor holds no buffer, so nothing waits to be flushed.
+A lock not taken in time, a write that fails or writes part of the line adds the warning
+``chain.audit.not_written`` and keeps the call's status and payload (FR-034). Its message is fixed text and the
+errno name, never a path or the OS's text.
 
-The first entry the chain writes to an audit folder first removes the files of that folder older than the
-retention setting (FR-047). The audit is best-effort local history that isn't tamper-evident, and nothing reads
-it (FR-046)."""
+The first entry the chain writes to an audit folder, and each rotation, first removes the folder's files older
+than the retention setting (FR-047), then the oldest files, by day and part, until the others leave the file
+being written room to reach the rotation size within the budget (FR-071). An append that would still take the
+folder over the budget removes old files again, and when the budget can't be met it writes nothing and adds the
+warning. The audit is best-effort local history that isn't tamper-evident, and nothing reads it (FR-046)."""
 
 from __future__ import annotations
 
@@ -32,6 +38,7 @@ import re
 import stat
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from benchhand_contracts import AuditEntry
@@ -56,18 +63,30 @@ RETENTION_DAYS_CEILING = 480
 # STUB(bhn-ektj): spec 009's limit registry gives `audit.lock_wait_ms`.
 LOCK_WAIT_MS = 1_000
 LOCK_WAIT_MS_CEILING = 16_000
+# STUB(bhn-ektj): spec 009's limit registry gives `audit.budget_bytes`.
+BUDGET_BYTES = 64 * 1024 * 1024
+BUDGET_BYTES_CEILING = 1024 * 1024 * 1024
+# STUB(bhn-ektj): spec 009's limit registry gives `audit.rotate_bytes`, at most `audit.budget_bytes`.
+ROTATE_BYTES = 8 * 1024 * 1024
+ROTATE_BYTES_CEILING = 128 * 1024 * 1024
 
 _LOCK_POLL_S = 0.005
-_AUDIT_FILE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl\Z")
+_AUDIT_FILE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?:\.(?P<part>[1-9][0-9]{0,8}))?\.jsonl\Z")
 _SECONDS_PER_DAY = 86_400
 
 _LOCKED = "the audit file stayed locked past the lock wait"
 _PARTIAL = "the append wrote only part of the line"
+_OVER_BUDGET = "the audit folder can't be held under its byte budget"
 
 
 def audit_defaults() -> AuditSettings:
     """The audit settings a chain takes when its configuration gives none."""
-    return AuditSettings(retention_days=RETENTION_DAYS, lock_wait_ms=LOCK_WAIT_MS)
+    return AuditSettings(
+        retention_days=RETENTION_DAYS,
+        budget_bytes=BUDGET_BYTES,
+        rotate_bytes=ROTATE_BYTES,
+        lock_wait_ms=LOCK_WAIT_MS,
+    )
 
 
 class _NotWritten(Exception):
@@ -86,6 +105,8 @@ class AuditStep:
         chosen = settings or audit_defaults()
         self._retention_days = min(chosen.retention_days, RETENTION_DAYS_CEILING)
         self._lock_wait_s = min(chosen.lock_wait_ms, LOCK_WAIT_MS_CEILING) / 1000
+        self._budget_bytes = min(chosen.budget_bytes, BUDGET_BYTES_CEILING)
+        self._rotate_bytes = min(chosen.rotate_bytes, ROTATE_BYTES_CEILING, self._budget_bytes)
         self._pruned: set[tuple[int, int]] = set()
 
     def inbound(self, call: CallState) -> Envelope | None:
@@ -98,39 +119,132 @@ class AuditStep:
         ended = datetime.now(UTC)
         line = audit_entry(call, ended).to_wire_json().encode("utf-8") + b"\n"
         try:
-            self._append(call.context, f"{ended:%Y-%m-%d}.jsonl", line)
+            self._append(call.context, f"{ended:%Y-%m-%d}", line)
         except _NotWritten as failed:
             call.add_finding(_not_written(failed.why))
         except OSError as failed:
             name = errno.errorcode.get(failed.errno or 0, "no errno")
             call.add_finding(_not_written(f"the audit folder or file refused the write ({name})"))
 
-    def _append(self, context: CallContext, name: str, line: bytes) -> None:
+    def _append(self, context: CallContext, day: str, line: bytes) -> None:
+        """Append ``line`` to the audit file of the UTC ``day``, under the folder's lock and then the file's."""
+        deadline = time.monotonic() + self._lock_wait_s
         folder = open_logs_folder(context, AUDIT_FOLDER)
         try:
-            self._prune_once(folder)
-            log = open_log_file(folder, name, readable=True)
+            _lock(folder, self._lock_wait_s)
+            try:
+                # A torn tail costs one more byte, the newline written before the line.
+                name = self._make_room(folder, day, len(line) + 1)
+                log = open_log_file(folder, name, readable=True)
+                try:
+                    _lock(log, max(0.0, deadline - time.monotonic()))
+                    try:
+                        _append_line(log, line)
+                    finally:
+                        fcntl.flock(log, fcntl.LOCK_UN)
+                finally:
+                    os.close(log)
+            finally:
+                fcntl.flock(folder, fcntl.LOCK_UN)
         finally:
             os.close(folder)
-        try:
-            _lock(log, self._lock_wait_s)
-            try:
-                _append_line(log, line)
-            finally:
-                fcntl.flock(log, fcntl.LOCK_UN)
-        finally:
-            os.close(log)
 
-    def _prune_once(self, folder: int) -> None:
-        """Remove the audit files older than the retention setting, once per folder since the chain started. The
-        folder is known by its device and inode, so two calls that reach one folder by different anchors prune it
-        once and two folders under one anchor are each pruned."""
+    def _make_room(self, folder: int, day: str, size: int) -> str:
+        """Under the folder's lock: the name of the file ``size`` more bytes go to, rotated by size and day, with
+        old files removed at chain start, at each rotation and when the bytes wouldn't fit the budget. Raises
+        ``_NotWritten`` when the budget can't be met."""
+        files = _audit_files(folder)
+        target = _target(files, day, size, self._rotate_bytes)
+        if self._first_visit(folder) or target.rotates:
+            prune(folder, self._retention_days)
+            files = _audit_files(folder)
+            room = self._budget_bytes - max(self._rotate_bytes, target.size + size)
+            _hold_budget(folder, files, target.name, room)
+            files = _audit_files(folder)
+        if _held(files) + size > self._budget_bytes:
+            _hold_budget(folder, files, target.name, self._budget_bytes - target.size - size)
+            files = _audit_files(folder)
+        if _held(files) + size > self._budget_bytes:
+            raise _NotWritten(_OVER_BUDGET)
+        return target.name
+
+    def _first_visit(self, folder: int) -> bool:
+        """Whether the chain reaches ``folder`` for the first time since it started. The folder is known by its
+        device and inode, so two calls that reach one folder by different anchors prune it once and two folders
+        under one anchor are each pruned."""
         status = os.fstat(folder)
         identity = (status.st_dev, status.st_ino)
         if identity in self._pruned:
-            return
+            return False
         self._pruned.add(identity)
-        prune(folder, self._retention_days)
+        return True
+
+
+@dataclass(frozen=True)
+class _AuditFile:
+    """One regular audit file of a folder: its name, its day and part, and its size and last change."""
+
+    name: str
+    day: str
+    part: int
+    size: int
+    changed: float
+
+
+@dataclass(frozen=True)
+class _Target:
+    """The file the next line goes to, its present size, and whether writing it starts a new file."""
+
+    name: str
+    size: int
+    rotates: bool
+
+
+def _audit_files(folder: int) -> list[_AuditFile]:
+    """The regular files in ``folder`` named by a UTC day and part, oldest first. Raises ``OSError`` when the
+    folder can't be listed; a file that goes or can't be read meanwhile is left out."""
+    with os.scandir(folder) as entries:
+        named = [(entry.name, _AUDIT_FILE.match(entry.name)) for entry in entries]
+    found: list[_AuditFile] = []
+    for name, matched in named:
+        if matched is None:
+            continue
+        try:
+            status = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        except OSError:
+            continue
+        if stat.S_ISREG(status.st_mode):
+            part = int(matched["part"] or 0)
+            found.append(_AuditFile(name, matched["day"], part, status.st_size, status.st_mtime))
+    return sorted(found, key=lambda file: (file.day, file.part))
+
+
+def _target(files: list[_AuditFile], day: str, size: int, rotate_bytes: int) -> _Target:
+    """The day's latest file while ``size`` more bytes keep it within ``rotate_bytes``, else the day's next part.
+    An empty file takes the bytes whatever their size."""
+    today = [file for file in files if file.day == day]
+    if not today:
+        return _Target(f"{day}.jsonl", 0, rotates=True)
+    latest = today[-1]
+    if latest.size == 0 or latest.size + size <= rotate_bytes:
+        return _Target(latest.name, latest.size, rotates=False)
+    return _Target(f"{day}.{latest.part + 1}.jsonl", 0, rotates=True)
+
+
+def _held(files: list[_AuditFile]) -> int:
+    return sum(file.size for file in files)
+
+
+def _hold_budget(folder: int, files: list[_AuditFile], keep: str, room: int) -> None:
+    """Remove the oldest files of ``files`` but ``keep`` until the others hold at most ``room`` bytes; one that
+    can't be removed is left, and the budget check after it fails."""
+    others = [file for file in files if file.name != keep]
+    held = _held(others)
+    for file in others:
+        if held <= room:
+            return
+        if _remove(folder, file.name):
+            held -= file.size
 
 
 def prune(folder: int, retention_days: int) -> None:
@@ -138,17 +252,23 @@ def prune(folder: int, retention_days: int) -> None:
     named by a UTC day are removed; one that can't be is left for the next chain."""
     cutoff = time.time() - retention_days * _SECONDS_PER_DAY
     try:
-        with os.scandir(folder) as entries:
-            names = [entry.name for entry in entries if _AUDIT_FILE.match(entry.name)]
+        files = _audit_files(folder)
     except OSError:
         return
-    for name in names:
-        try:
-            status = os.stat(name, dir_fd=folder, follow_symlinks=False)
-            if stat.S_ISREG(status.st_mode) and status.st_mtime < cutoff:
-                os.unlink(name, dir_fd=folder)
-        except OSError:
-            continue
+    for file in files:
+        if file.changed < cutoff:
+            _remove(folder, file.name)
+
+
+def _remove(folder: int, name: str) -> bool:
+    """Remove the file ``name`` from ``folder``; whether it is gone."""
+    try:
+        os.unlink(name, dir_fd=folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def _lock(
