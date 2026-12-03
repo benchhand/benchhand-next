@@ -43,7 +43,7 @@ stale check is refused, with the check named in `next_actions`.
 An approval of a record with two interfaces and one part records three items. Change one interface, reload the
 record from disk: only that one is `changed_since_approval`, and `flow.stage` is unchanged. The IR-060 test: change
 an evidence file, reload, and the approval no longer authorises the advance. An approval of a record with none of
-the five kinds records an empty scope, distinct from a migrated decision with none (FR-057). A deleted part is
+the nine kinds of FR-058 records an empty scope, distinct from a migrated decision with none (FR-057). A deleted part is
 `removed`, and the next gate's confirmation of the removal clears the freeze (FR-056).
 
 ## 6. Confirmation and migrated decisions (B8 to B10; US4, US5; FR-034 to FR-042, FR-049)

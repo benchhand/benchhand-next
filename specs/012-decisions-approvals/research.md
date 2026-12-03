@@ -38,8 +38,10 @@ The writer's documentation and its result state the rule (IR-240).
 
 ## R3. The per-item fingerprint
 
-**Decision**: An item's fingerprint is `digest()` of its per-domain fingerprints `{domain: sha256}` from
-`subject_fingerprints` (`record/evidence/fingerprints.py:513`). `digest()` is the shared helper in
+**Decision** (ruled as plan D6): one function for every kind and for spec 001's commitment bases. A concept,
+envelope, interface, joint or part's fingerprint is `digest()` of its per-domain fingerprints `{domain: sha256}`
+from `subject_fingerprints` (`record/evidence/fingerprints.py:513`). A requirement, verification plan, chosen
+variant or candidate's scores is `digest()` of the item's value as spec 001's basis gives it (FR-058). `digest()` is the shared helper in
 `benchhand_core.record.evidence.fingerprints` (`fingerprints.py:134`), already on `main`; this spec calls it and
 keeps no copy. It is the evidence service's canonical form, not RFC 8785, as spec 007 assumes.
 
@@ -47,7 +49,8 @@ keeps no copy. It is the evidence service's canonical form, not RFC 8785, as spe
 the two is spec 007's, not this spec's.
 
 **Why**: It takes the evidence fingerprints unchanged (REQ-9), and a change in any one domain changes the item.
-Concept, envelope and joint become subjects in spec 007 (FR-048) and are fingerprinted the same way.
+Concept, envelope and joint become subjects in spec 007 (FR-048) and are fingerprinted the same way. Spec 001
+moves its basis from RFC 8785 to this function in task `bhn-o0p6`; each spec keeps its own staleness rule.
 
 **Set aside**: one fingerprint over the whole record (it reopens everything), and a new fingerprint scheme (which
 REQ-9 forbids without a compatibility review).

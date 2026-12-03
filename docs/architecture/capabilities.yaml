@@ -3590,7 +3590,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/012-decisions-approvals/spec.md:501
+      ref: specs/012-decisions-approvals/spec.md:503
     note: 'Writes and updates a design decision (retitle, status change,
       supersede) through spec 012''s decision writer; flow.transition writes
       the gate decisions. Owner: the Phase 3 typed record operations spec,

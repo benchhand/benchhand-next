@@ -53,7 +53,7 @@ Added, each optional:
 ### Approval scope and item state (`flow/flow`, read)
 
 `ApprovalScope.items[]` is `{kind, id, fingerprint}`, and may be empty (FR-057): an empty scope covers no items, and a missing `scope` marks an unscoped decision. `ApprovedItemState` is `{kind, id, decision, status,
-fingerprint}`, with `status` `approved`, `changed_since_approval` or `removed`; a removed item has no current fingerprint (FR-056, shape per plan D7). Both stay `x-status: provisional` until the
+fingerprint}`, with `status` `approved`, `changed_since_approval` or `removed`; a removed item has no current fingerprint (FR-056, FR-059, plan D7). `ApprovedItemKind` holds nine kinds: `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and `scores` (FR-058, plan D6). A confirming gate decision lists confirmed removals in `removes` (FR-059). Both stay `x-status: provisional` until the
 owner decides after B7.
 
 ## In-process entities, which are not wire shapes

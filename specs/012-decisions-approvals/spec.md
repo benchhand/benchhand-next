@@ -185,7 +185,7 @@ unchanged.
    and the next gate, and no earlier stage reopens.
 6. **Given** a `reapproval_scope` in `flow.yaml` that doesn't compile, **When** the flow loads, **Then** loading
    fails with a finding that names the expression.
-7. **Given** an approved version with no concept, envelope, interface, joint or part, **When** the gate is approved,
+7. **Given** an approved version with no item of the kinds of FR-058, **When** the gate is approved,
    **Then** the decision records `scope` with an empty `items` list, needs no confirmation, and isn't listed as an
    unscoped decision; a migrated decision with no `scope` key is (FR-057).
 
@@ -401,12 +401,13 @@ equal, and run the migrate reference test.
 
 - **FR-024**: Each human-gate approval MUST record the items it approved, each with its kind, id and fingerprint at
   approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. The approval MUST cover every
-  item of the kinds `concept`, `envelope`, `interface`, `joint` and `part` that exists in the record at the approved
-  version; the request names no items, and the user approves the gate as a whole. When no such item exists, the
+  item of the kinds `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and
+  `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the
   approval MUST record an explicit empty scope (FR-057). Source: REQ-8, ADR-0019 §1,
   `docs/contract/flow.md:66`, `:70`, owner 2026-12-03 (Q3).
-- **FR-025**: An item's fingerprint MUST be one sha256 over the evidence service's per-domain fingerprints of that
-  item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no
+- **FR-025**: An item's fingerprint MUST be computed by the one shared function `digest()` in
+  `benchhand_core.record.evidence.fingerprints` (plan D6). For a concept, envelope, interface, joint or part it is
+  `digest()` over the evidence service's per-domain fingerprints of that item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no
   modification time. Changed bytes and a moved file each change it. Source: REQ-9,
   `record/evidence/fingerprints.py:223-228`, `:513`, owner 2026-12-03 (Q3).
 - **FR-026**: Making the fingerprint also cover the digest of the code that computed the evidence is NOT this spec's.
@@ -493,8 +494,9 @@ equal, and run the migrate reference test.
   work. Source: ADR-0019 §1, REQ-9, owner 2026-12-03 (Q3).
 - **FR-049**: The item fingerprint (FR-025) MUST be one shared computation that this spec's approval scopes and
   spec 001's commitment bases both use, and the unconfirmed-items service (FR-037) MUST be the one list that spec
-  001's freeze reads. The basis types and staleness rules stay as FR-055 states until the lead rules on plan D6 and
-  B8 is wired into spec 001. Spec 001's re-confirmation act and its commitment records stay spec 001's. Source:
+  001's freeze reads. A commitment's basis is its gate decision's approval scope, over the widened kinds of FR-058
+  (plan D6). Each spec keeps its own staleness rule (FR-055). Spec 001 adopts the shared function and the kinds in
+  its task `bhn-o0p6`. Spec 001's re-confirmation act and its commitment records stay spec 001's. Source:
   ADR-0019, spec 001 FR-069 and FR-075, owner 2026-12-03 (Q4), review round 1.
 - **FR-050**: A design-decision tool (write and update design decisions) is deferred to the Phase 3 typed record
   operations spec, epic `bhn-32ac`, which owns it as bead `bhn-qnui` (owner, 2026-12-03).
@@ -524,23 +526,35 @@ equal, and run the migrate reference test.
   `gate: release`, `stage: release` and no `transition`. The writer MUST accept it, and validate MUST accept it, only
   for that gate; a gate decision without a transition for any other gate is refused by the writer (FR-016) and
   reported by validate (FR-017). Source: spec 001 FR-057, RULE-35, review round 1.
-- **FR-055**: Until the lead rules on plan D6 and B8 is wired into spec 001, spec 001's commitments MUST keep their
-  own basis items (`record/product`'s `basis_item`: `requirement:`, `verification:`, `variant:chosen`, `scores:`,
-  `interface:` and sealed paths) and their own invalidation, which stays in place when bytes are restored until the
-  owner re-confirms (spec 001 FR-069). This spec MUST NOT change that rule. The approval scope's five kinds don't
-  hold the hybrid brief's requirements and verification plans, so reconciling the two basis types is plan D6, and any
-  change on spec 001's side is a cross-spec request to spec 001. Source: spec 001 FR-069, ADR-0019, review round 1.
+- **FR-055**: Each spec MUST keep its own staleness rule. An approval item returns to `approved` when its
+  fingerprint matches again (FR-028). A spec 001 commitment stays invalidated after a byte restore until the owner
+  re-confirms (spec 001 FR-069), which is deliberate. This spec MUST NOT change that rule. Until spec 001's task
+  `bhn-o0p6` lands, its commitments keep their current basis items and hashes. Source: spec 001 FR-069,
+  ADR-0019, review round 1, lead ruling D6.
 - **FR-056**: An approved item that is no longer in the record MUST have state `removed`, with no current
   fingerprint. It MUST count as unconfirmed (FR-037) and block a freeze (FR-036). The next human gate MUST list it as
   a removal, and approving that gate MUST confirm the removal explicitly in the new decision, which cites the original.
-  The confirmed removal MUST clear the freeze blocker. The field shapes are plan D7; each is a minor bump of its
-  file. Source: ADR-0019 §2 and §3, REQ-15, review round 1.
+  The confirmed removal MUST clear the freeze blocker. A removal that no approving decision lists in `removes`
+  (FR-059) is unconfirmed, and the next gate's step is refused like any unconfirmed item. Migration never produces
+  `removed`. Source: ADR-0019 §2 and §3, REQ-15, review round 1, lead ruling D7.
 - **FR-057**: `ApprovalScope.items` MUST accept an empty list, which loosens `@minItems(1)`
   (`contracts/flow/flow.tsp:314`): a minor bump of `flow/flow`. A human-gate approval whose approved version holds no
-  item of the five kinds MUST record `scope` with an empty `items` list. A decision with an empty scope covers no items
+  item of the kinds of FR-058 MUST record `scope` with an empty `items` list. A decision with an empty scope covers no items
   and needs no confirmation. A decision with no `scope` key is unscoped, a migrated or legacy decision (FR-039), and
   MUST stay distinguishable from it in validate, the item states and the unconfirmed list. Source: REQ-8, ADR-0019,
   review round 1.
+
+**Plan rulings 2026-12-03 (lead, D6 and D7)**
+
+- **FR-058**: `ApprovedItemKind` MUST gain `requirement`, `verification`, `variant` and `scores` beside `concept`,
+  `envelope`, `interface`, `joint` and `part`. The ids follow spec 001's basis items: a requirement id for
+  `requirement` and `verification`, `chosen` for `variant`, and a candidate id for `scores`. Their fingerprint is
+  `digest()` over the item's value as spec 001's basis gives it. The change rides B1's single bump; there is no
+  second bump. Source: owner 2026-12-03 (Q4), spec 001 FR-068 and FR-069, lead ruling D6.
+- **FR-059**: `ApprovedItemStatus` MUST gain `removed`, and `ApprovedItemState.fingerprint` MUST be required
+  except when the status is `removed`, which has none. `gate_decision` MUST gain an optional `removes`, the
+  `{kind, id}` of each removal the approval confirms. Both ride B1's single bump of their file. Source: FR-056,
+  lead ruling D7.
 
 ### Key Entities
 
@@ -551,7 +565,8 @@ equal, and run the migrate reference test.
 - **Approval**: channel (`chat`, `app` or `auto`), who decided and the quoted words.
 - **Transition**: the `from` and `to` stages of a declared flow edge that a gate decision approves.
 - **Approval scope**: the approved items of a human-gate decision, each with kind, id and fingerprint: every item of
-  the five kinds in the record at the approved version. A hybrid-profile commitment's basis is this scope.
+  the nine kinds of FR-058 in the record at the approved version. A hybrid-profile commitment's basis is this
+  scope.
 - **Approved item state**: an approved item now: `approved`, `changed_since_approval` or `removed`, with its current
   fingerprint (none when removed) and the decision that approved it.
 - **Addition**: an item that didn't exist at the approval; shown at the next gate, not a change.
