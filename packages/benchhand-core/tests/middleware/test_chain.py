@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -32,7 +31,6 @@ from benchhand_core.middleware import (
     JsonObject,
     RefusedArgument,
     Surface,
-    bounding,
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps
@@ -41,11 +39,11 @@ from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Finding, Severity
 
 from .conftest import encoded, no_argument_schemas
+from .recording import VALIDATED, Log, Recorders, RecordingValidation, recorders, recording_steps, spy_on_cut
 
 TOOL = "example.tool"
 SEED = "seed-7f3a"
 RAW: JsonObject = {"value": SEED}
-VALIDATED: JsonObject = {"value": "validated"}
 INBOUND = ["validation.check", "policy.inbound", "audit.inbound", "provenance.inbound", "cache.inbound"]
 INBOUND += ["telemetry.inbound"]
 OUTBOUND_BEFORE_CUT = ["telemetry.outbound", "cache.outbound", "provenance.outbound"]
@@ -82,80 +80,6 @@ def envelope(status: EnvelopeStatus = EnvelopeStatus.ok, *found: Finding) -> Env
     )
 
 
-@dataclass
-class Log:
-    """Every step call in order, with what each step saw of the call."""
-
-    events: list[str] = field(default_factory=list)
-    seen: dict[str, tuple[JsonObject | None, tuple[RefusedArgument, ...] | None, str]] = field(
-        default_factory=dict
-    )
-    contexts: dict[str, CallContext] = field(default_factory=dict)
-
-    def record(self, event: str, call: CallState) -> None:
-        self.events.append(event)
-        self.seen[event] = (call.arguments, call.refusal, repr(call))
-        self.contexts[event] = call.context
-
-
-@dataclass
-class RecordingStep:
-    log: Log
-    name: str
-    answer: Envelope | None = None
-    adds: dict[str, list[Finding]] = field(default_factory=dict)
-
-    def _act(self, method: str, call: CallState) -> None:
-        self.log.record(f"{self.name}.{method}", call)
-        for added in self.adds.get(method, []):
-            call.add_finding(added)
-
-    def inbound(self, call: CallState) -> Envelope | None:
-        self._act("inbound", call)
-        return self.answer
-
-    def outbound(self, call: CallState) -> None:
-        self._act("outbound", call)
-
-    def commit(self, call: CallState) -> None:
-        self._act("commit", call)
-
-
-@dataclass
-class RecordingValidation(RecordingStep):
-    refusal: tuple[RefusedArgument, ...] | None = None
-    raw_seen: list[JsonObject] = field(default_factory=list)
-
-    def check(self, raw: JsonObject, call: CallState) -> Envelope | None:
-        self.raw_seen.append(raw)
-        if self.refusal is None:
-            call.arguments = VALIDATED
-        else:
-            call.refusal = self.refusal
-        self.log.record(f"{self.name}.check", call)
-        return self.answer
-
-
-@dataclass
-class Recorders:
-    """The recording steps of one chain, by step name."""
-
-    validation: RecordingValidation
-    later: dict[str, RecordingStep]
-
-    def steps(self) -> ChainSteps:
-        return ChainSteps(validation=self.validation, **self.later)
-
-
-def recorders(log: Log, **answers: Envelope) -> Recorders:
-    later = {name: RecordingStep(log, name, answers.get(name)) for name in ChainSteps._fields[1:]}
-    return Recorders(RecordingValidation(log, "validation", answers.get("validation")), later)
-
-
-def recording_steps(log: Log, **answers: Envelope) -> ChainSteps:
-    return recorders(log, **answers).steps()
-
-
 def recording_chain(log: Log, steps: ChainSteps) -> Chain:
     def body(call: CallState) -> Envelope:
         log.record("body", call)
@@ -167,15 +91,7 @@ def recording_chain(log: Log, steps: ChainSteps) -> Chain:
 @pytest.fixture
 def cut_log(monkeypatch: pytest.MonkeyPatch) -> Log:
     """A log that also records each call of the cut."""
-    log = Log()
-    real = bounding.bound
-
-    def recording_bound(result: Envelope, call_context: CallContext) -> Envelope:
-        log.events.append("cut")
-        return real(result, call_context)
-
-    monkeypatch.setattr(bounding, "bound", recording_bound)
-    return log
+    return spy_on_cut(Log(), monkeypatch)
 
 
 def test_steps_act_inbound_in_order_outbound_in_reverse_then_commit(cut_log: Log) -> None:
@@ -196,7 +112,7 @@ def test_only_the_mcp_surface_is_cut(cut_log: Log, surface: Surface) -> None:
 
 def test_a_refusal_ends_the_inbound_pass_and_every_step_acts_outbound(cut_log: Log) -> None:
     refusal = envelope(EnvelopeStatus.error, finding("example.refused", Severity.error))
-    chain = recording_chain(cut_log, recording_steps(cut_log, policy=refusal))
+    chain = recording_chain(cut_log, recording_steps(cut_log, {"policy": refusal}))
 
     result = chain.call(TOOL, encoded(RAW), context())
 
@@ -213,7 +129,7 @@ def test_a_refusal_ends_the_inbound_pass_and_every_step_acts_outbound(cut_log: L
 
 def test_a_cache_answer_ends_the_inbound_pass_and_every_step_acts_outbound(cut_log: Log) -> None:
     answer = envelope(EnvelopeStatus.ok, finding("example.cached", Severity.info))
-    chain = recording_chain(cut_log, recording_steps(cut_log, cache=answer))
+    chain = recording_chain(cut_log, recording_steps(cut_log, {"cache": answer}))
 
     result = chain.call(TOOL, encoded(RAW), context())
 
