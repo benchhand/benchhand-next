@@ -123,7 +123,7 @@ providers/kernel/                     # one distribution, benchhand-kernel; a uv
 │   ├── provider.py                   # hook registration on benchhand-provider
 │   ├── header.py                     # the model.py inline script header (FR-008)
 │   ├── pool.py                       # the per-part worker pool (FR-018)
-│   ├── guard.py                      # the write guard (FR-011, owner decision D2)
+│   ├── guard.py                      # the write guard (FR-011, FR-056; ruling D2)
 │   ├── quiet.py                      # OCCT printers to $/log (FR-012)
 │   ├── capture.py                    # part stdout and stderr, the report hook (FR-013)
 │   ├── build.py, readback.py, manufacture.py, fonts.py
@@ -221,7 +221,7 @@ What each block holds:
   - the distribution, two manifests and two locks;
   - the inline header parser (FR-008) and the kernel adapters;
   - the worker pool, with results in request order (FR-018);
-  - the write guard (FR-011);
+  - the write guard and its refusal test (FR-011, FR-056);
   - quiet OCCT logs, beads `bhn-bjed` and `bhn-8ru` (FR-012);
   - the stdout and stderr capture, bead `bhn-i7m` (FR-013);
   - the pins, bead `bhn-s63`, and the bd_warehouse row audit (FR-009);
@@ -233,7 +233,7 @@ What each block holds:
   - the product and scene files from the tree message, bead `bhn-cpd`;
   - the GLB-to-STEP agreement, and the solid and validity read-back;
   - the manufacturing state, fonts and the error location.
-- **K4b** (FR-014 to FR-020, FR-028, FR-029, FR-051 to FR-053, FR-055):
+- **K4b** (FR-014 to FR-020, FR-028, FR-029, FR-051 to FR-053, FR-055, and FR-056's descriptor text):
   - the descriptor;
   - the budget and completeness checks before dispatch;
   - the part key and reuse, and the tree message;
@@ -259,7 +259,7 @@ Each case is ported as behaviour under the name given, never as code. Kernel cas
 
 | Prototype test (`reference/skills/cad-model/tests/`) | Ported to | FR |
 | --- | --- | --- |
-| `test_runner_parallel.py`: `test_default_is_half_the_cpus_capped_by_parts_and_four`, `test_results_follow_request_order_not_completion_order`, `test_a_failing_part_fails_alone_with_the_serial_error`, `test_one_job_and_several_give_the_same_results_and_step_bytes`, `test_a_worker_that_dies_fails_only_the_parts_it_did_not_finish`, `test_killing_the_runners_group_takes_the_server_and_every_worker` | `providers/kernel/tests/kernel/test_pool.py` | FR-018, FR-019 |
+| `test_runner_parallel.py`: `test_default_is_half_the_cpus_capped_by_parts_and_four`, `test_results_follow_request_order_not_completion_order`, `test_a_failing_part_fails_alone_with_the_serial_error`, `test_one_job_and_several_give_the_same_results_and_step_bytes`, `test_a_worker_that_dies_fails_only_the_parts_it_did_not_finish`, `test_killing_the_runners_group_takes_the_server_and_every_worker` | `providers/kernel/tests/kernel/test_pool.py`. The default case changes with the lead's ruling: 4, capped by the CPU count and the parts, in place of half the CPUs. | FR-018, FR-019 |
 | `test_scriptenv.py`: `test_a_script_without_one_header_block_is_rejected`, `test_pins_and_dependency_names_come_from_the_header` | `providers/kernel/tests/unit/test_header.py` | FR-008 |
 | `test_cad_model.py`: `test_explicit_kernel_must_match_every_part`, `test_ap242_header_and_product_names_read_back`, `test_an_invalid_made_part_blocks_the_version`, `test_the_hashed_manifest_holds_no_volatile_field`, `test_kernels_produce_identical_json`, `test_text_fixtures_build_identically_in_both_kernels`, `test_runner_refuses_text_without_font_path` | `providers/kernel/tests/kernel/test_build.py` | FR-008, FR-019, FR-022, FR-025, FR-027 |
 | `test_cad_model.py`: `test_a_hook_needs_its_declaration_and_a_declaration_its_callable_hook`, `test_a_different_state_without_a_tolerance_is_refused_before_the_kernels`, `test_volume_drift_solid_count_and_an_invalid_state_block_the_version` | `providers/kernel/tests/kernel/test_manufacture.py` | FR-026 |
@@ -315,7 +315,8 @@ Each bead is enrolled under its block's feature at the tasks step with `bd updat
 | X9 | spec 014 | Registration and the `sdk://describe` resource | Nothing to wait on. Spec 014 registers from the registry. |
 | X10 | spec 015 | None. The STEP file is the only boundary (015 A-3, X6). | This spec neither feeds spec 015 nor waits on it. |
 | X11 | list items 30, 31, 33, 34, 35, 36, 39 | Consumers of K1 and K2 | They block on K1's or K2's contract bead. |
-| X12 | list item 42 | PyPI publishing of `benchhand-sdk`, and of `benchhand-kernel` if D1 is accepted | K8's swap. |
+| X12 | list item 42 | PyPI publishing of `benchhand-sdk`, and of the provider distributions if D1 is accepted | K8's swap. |
+| X13 | spec 010 and spec 015 | The kernel's pins (FR-005) | Spec 010's environment key (010 FR-030) is the single source. Spec 015's `RuntimeReport` reports what is installed and pins nothing, so this spec doesn't read it (lead ruling, 2026-12-03). |
 
 ## Constitution Check (after design)
 
@@ -330,16 +331,22 @@ Every other row is unchanged. No principle fails.
 
 ## Decisions for the owner
 
-These are hard to reverse, and no source makes them. Each has a recommendation.
+This decision is hard to reverse, and no source makes it.
 
-- **D1. How the kernel provider code reaches a user's machine.** Spec 010 installs a provider's code into its environment from the manifest's dependencies (spec 010 research, discovery). Something must publish that code.
-  - **Recommended**: one distribution, `benchhand-kernel`, under MPL-2.0. It is published to PyPI with each release at benchhand's exact version, as `benchhand-sdk` is. Each manifest pins `benchhand-kernel==<version>` beside its kernel's pins. In development and CI, the manifest's source is a wheel built from the workspace member.
-  - **Alternatives**: two distributions, one per kernel, which copy the kernel-free code or need a third shared package. Or a wheel shipped as package data of `benchhand`, for which spec 010's builder would need a new source kind.
-  - **Why**: one name to publish, no copied code, and the same route as the SDK. A published name can't be taken back. Spec 015's FreeCAD provider has the same gap (reviewer question 1).
-- **D2. How far the write guard of FR-011 goes.**
-  - **Recommended**: a Python audit hook in the kernel worker that refuses each write, rename, remove and `chdir` outside the run folder, and each subprocess start, before the model runs. It stops an accident in agent-written code. It isn't a sandbox against hostile code, because native code can bypass it. The docs say so. The container is the route for untrusted models.
-  - **Alternatives**: an OS sandbox, Landlock on Linux. macOS has no supported equivalent (`sandbox-exec` is deprecated), so the two platforms would differ.
-  - **Why**: the model is the agent's own code, run with the user's authority, like its shell. IR-189's acceptance asks for a refused write, which the hook gives on both platforms.
+- **D1. How the provider code reaches a user's machine. Pending owner.** It covers the kernel providers and spec 015's FreeCAD provider with one rule (former reviewer question 1, folded in by the lead on 2026-12-03). Spec 010 installs a provider's code into its environment from the manifest's dependencies (spec 010 research, discovery), so something must publish that code.
+  - **Recommended**: each built-in provider's code is one distribution under MPL-2.0, published to PyPI with each release at benchhand's exact version, as `benchhand-sdk` is. For the kernels that distribution is `benchhand-kernel`, with two manifests. For FreeCAD it is spec 015's provider package, installed from its lock. Each manifest pins its distribution with `==<version>` beside its other pins. In development and CI, the manifest's source is a wheel built from the workspace member.
+  - **Alternatives**: two kernel distributions, one per kernel, which copy the kernel-free code or need a third shared package. Or wheels shipped as package data of `benchhand`, for which spec 010's builder would need a new source kind.
+  - **Why**: one rule and one route for every built-in provider, no copied code, and the same route as the SDK. A published name can't be taken back.
+
+## Rulings on the plan's decisions
+
+The lead ruled on the plan at `1a37c5e7` on 2026-12-03.
+
+- **Approved as written**: the delivery order K1 to K8 with the lamp-arm end-to-end test, the flag `kernel-tools` off until that test passes, the contract list and the bead map. `bhn-8ru` is marked as a duplicate of `bhn-bjed` with a note and a related edge. It stays open until the lead confirms.
+- **D2, the write guard: accepted.** A Python audit hook in the kernel worker refuses each write, rename, remove and `chdir` outside the run folder, and each subprocess start, before the model runs (research R9). Its stated limit is in spec FR-056, and the same words go into the `model.build` descriptor's `description`: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container." K3's test `providers/kernel/tests/kernel/test_guard.py::test_a_write_outside_the_run_folder_is_refused` shows the refusal, with `kernel.write_refused` and the part failed.
+- **Kernel pins**: spec 010's environment key is the single source (spec A-12). Spec 015's `RuntimeReport` only reports what is installed and pins nothing. See X13.
+- **`benchhand` depends on `benchhand-sdk`**: approved. Both are MPL-2.0 (spec A-13; research R15).
+- **`kernel.build_workers`**: a registry entry with default 4, minimum 1 and ceiling 64, which is 16 times the default (ADR-0024 decision 7). It is an estimate. A project's file may lower it and never raise it. The pool caps it at use by the CPU count and the number of parts. It stays a constant marked `STUB(bhn-ektj)` until the entry lands (research R11).
 
 ## Extension hooks
 

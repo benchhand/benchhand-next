@@ -65,9 +65,9 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 
 ## R9. The write guard
 
-- **Decision.** A `sys.addaudithook` hook, installed in the worker before the model runs. It refuses `open` for writing, `os.rename`, `os.remove`, `shutil.rmtree`, `os.chdir` and `subprocess.Popen` outside the part's run folder. A refusal fails the part with `kernel.write_refused` and the path relative to the run folder. The extent of this guard is owner decision D2.
+- **Decision.** A `sys.addaudithook` hook, installed in the worker before the model runs. It refuses `open` for writing, `os.rename`, `os.remove`, `shutil.rmtree`, `os.chdir` and `subprocess.Popen` outside the part's run folder. A refusal fails the part with `kernel.write_refused` and the path relative to the run folder. The lead accepted this guard on 2026-12-03 (plan, ruling D2). K3's test shows a write outside the run folder refused.
 - **Why.** IR-189 asks for a refused write. An audit hook gives that on both platforms without a native sandbox.
-- **Limit.** Native code can bypass an audit hook, so the guard catches accidents, not hostile code. The docs say so.
+- **Limit.** Spec FR-056 states it, and the `model.build` descriptor's `description` repeats it: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container."
 
 ## R10. Quiet OCCT logs
 
@@ -81,11 +81,11 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 
   | Name | Default | Minimum | Ceiling | Project may raise |
   | --- | --- | --- | --- | --- |
-  | `kernel.build_workers` | 4 | 1 | 16 | no |
+  | `kernel.build_workers` | 4 | 1 | 64 | no |
   | `kernel.diff_time_budget_s` | 30 | 1 | 480 | no |
 
-  The pool uses the smallest of the limit, half the CPUs (at least 1) and the number of parts. A registry default can't depend on the machine, so the CPU cap is applied at use, as in the prototype.
-- **Why.** ADR-0024 decisions 2, 5 and 7. 480 is 16 times the diff default.
+  The pool uses the smallest of the limit, the CPU count and the number of parts. A registry default can't depend on the machine, so the CPU cap is applied at use. Both defaults are estimates, and a project's file may lower either one (lead ruling, 2026-12-03).
+- **Why.** ADR-0024 decisions 2, 5 and 7. Each ceiling is 16 times its default: 64 workers and 480 s.
 
 ## R12. The flag
 

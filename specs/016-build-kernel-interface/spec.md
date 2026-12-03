@@ -308,13 +308,14 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 
   | Name | Default | Ceiling | Note |
   |---|---|---|---|
-  | `kernel.build_workers` | half the CPUs, at most 4 | 16 | The prototype's default; never more than the parts. Estimate. |
+  | `kernel.build_workers` | 4 | 64 | Capped at use by the CPU count and the number of parts. An estimate. A project's file may lower it and never raise it (ADR-0024). Ceiling 16 times the default (lead ruling, 2026-12-03). |
   | `kernel.diff_time_budget_s` | 30 | 480 | Estimate; bead `bhn-3muc.1` re-measures it. |
 
 - **FR-052**: This spec MUST NOT define a resident worker, the `warm` field or the fact cache. A kernel provider MAY declare `resident = true` only once list item 30 lands. (Source: spec 010 FR-064; capability `resident-kernels`.)
 - **FR-053**: The kernel tools MUST NOT validate arguments, check policy, write audit entries, build the provenance stamp or cache results themselves. Spec 011's chain does that. (Source: spec 011; spec 010 FR-070.)
 - **FR-054**: `benchhand-sdk` MUST be licensed MPL-2.0 and MUST be published to PyPI with each benchhand release, so that the version a standalone script pins can be installed. The publishing pipeline belongs to list item 42. (Source: owner, 2026-12-03, Q5 and its licence decision; decision bead `bhn-hdy4`.)
 - **FR-055**: No kernel provider MAY write into the record, `.benchhand/staging/` or `.benchhand/sealed/`. It writes only under the request's `outDir`, and the server is the only writer of the staged build. (Source: owner, 2026-12-03, Q4; spec 010 FR-015; IR-189.)
+- **FR-056**: The write guard of FR-011 MUST be a Python audit hook in the kernel worker, installed before the model runs. It MUST refuse a write, rename, remove or `chdir` outside the part's run folder, and a subprocess start, and fail the part with `kernel.write_refused`. A provider test MUST show the hook refusing a write outside the run folder. The guard has a stated limit, which the spec, the docs and the `model.build` descriptor's `description` give in these words: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container." (Source: lead ruling on plan D2, 2026-12-03; IR-189.)
 
 ### Key Entities
 
@@ -353,3 +354,5 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **A-9**: Test data is synthetic or the public lamp-arm example (RULE-22, constitution X).
 - **A-10**: List item 33 specs the fragment generators and list item 34 the sheet flanges (owner, 2026-12-03, Q2). Neither has a spec dir yet.
 - **A-11**: List item 42, distribution (epic `bhn-x4uy`), publishes `benchhand-sdk` to PyPI. Until it does, SC-009 runs against a locally built wheel of the same version.
+- **A-12**: The pins of FR-005 have one source, spec 010's environment key (spec 010 FR-030). Spec 015's `RuntimeReport` only reports what is installed and pins nothing, so this spec doesn't read it (lead ruling, 2026-12-03).
+- **A-13**: `benchhand` depends on `benchhand-sdk`, so that `sdk.describe` answers without a provider. Both are MPL-2.0 (owner, 2026-12-03; lead ruling, 2026-12-03).

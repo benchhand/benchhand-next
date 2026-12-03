@@ -16,7 +16,7 @@ The fields of each contract that [plan.md](plan.md) lists. The TypeSpec under `c
 | --- | --- | --- |
 | `input.parts` | `KernelBuildPart[]`, 1 or more | Unique by `pn`. The result follows this order (FR-002). |
 | `input.trees` | `ExportTree[]` | One per exported model, an assembly or a single part (FR-021). |
-| `input.workers` | integer, 1 to 16 | The host's `kernel.build_workers`, already capped by the CPUs and the parts. |
+| `input.workers` | integer, 1 to 64 | The host's `kernel.build_workers`, already capped by the CPUs and the parts. |
 | `input.font` | `{path: AbsPath, sha256}`, optional | The pinned font. Required when a part has text (FR-027). |
 
 ### `KernelBuildPart`
@@ -122,7 +122,7 @@ Written by the provider under `outDir`, then copied by `model.build` into the st
 
 | Field | Default | Minimum | Ceiling | Project may raise |
 | --- | --- | --- | --- | --- |
-| `build_workers` | 4 | 1 | 16 | no |
+| `build_workers` | 4 | 1 | 64 | no |
 | `diff_time_budget_s` | 30 | 1 | 480 | no |
 
 ## State transitions
