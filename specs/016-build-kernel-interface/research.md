@@ -190,4 +190,3 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 - **Why.** A child's result is one provider's reply, not the whole build, so spec 011 FR-062 would refuse it as a `model.build` output with `chain.job.output_invalid`. A generated contract per child keeps the coordinator's input typed and lets spec 004 validate each child's arguments before it journals them (004 FR-054).
 - **Review.** The contract task for this file gets its own independent review on GPT-6.2-sol before it merges.
 - **Alternatives.** Running each child through the chain as a `model.build` call, which FR-062 refuses. A finaliser outside the chain, whose bytes `jobs.result` couldn't serve as an envelope (004 FR-049). A public tool per child, which would let the agent start half a build.
-
