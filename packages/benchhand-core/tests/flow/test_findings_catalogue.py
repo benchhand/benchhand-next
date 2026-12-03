@@ -17,14 +17,22 @@ imports its constant. These tests read the source with `ast`, so none imports a 
   conditional of those. Anything else is refused: `.format()`, `%`, `+`, `str(...)`, an attribute, a call, a name
   bound elsewhere, an unchecked parameter, and a message another function returns.
 
-An emitter is a call of a sink: `Finding`, `LoadIssue`, the record helpers `error`, `warning` and `info`, and every
+Emitters are the flow engine's modules (`benchhand_core/flow/`, `tools/flow_migrate.py`), where every sink call is
+checked, and every other source of every package, where a sink call is checked when its code is a catalogue
+constant, and refused when its code is a flow code literal or can't be resolved (a `**` mapping, a call, an f-string,
+a conditional). A code that is a plain name or attribute is taken as another layer's code. An emitter is a call of a sink: `Finding`, `LoadIssue`, the record helpers `error`, `warning` and `info`, and every
 function that passes one of its parameters on as the message or the code of a sink, found by following the calls
 until no function is added. A function that passes a parameter on is checked at each of its call sites, so its own
 use of the parameter is allowed.
 
 Two forms go beyond the rule above, because the engine holds its fixed messages in module-level tables: a name
 bound once at module level to a string literal, and a lookup (`TABLE[key]`, `TABLE.get(key, default)`) in a
-module-level dict whose values are all string literals. Each is as fixed as a literal at the call site.
+module-level dict whose values are all string literals. Each is as fixed as a literal at the call site, for as long as nothing writes to the table: a subscript store, `del`
+or augmented assignment on it, a call of `update`, `setdefault`, `pop`, `popitem`, `clear` or `__setitem__`, or a
+rebinding of its name in its module withdraws the approval.
+
+A code argument the scan can't see (a `**` mapping, a `*` argument, an omitted argument) is refused; a forwarded or
+partial call is listed by name in `SITE_CODES`, with why.
 
 Limits. It is a lint, not a proof. It resolves a call by name: in the module that defines the function, then in the
 module a `from benchhand_core.flow.<module> import` names. It judges an interpolated expression by its text: `kind`
@@ -32,6 +40,10 @@ passes at a site that allows it, so a `kind` that held a record name would pass 
 `module:function`, each expression a message there may interpolate and why its value is a position or comes from
 a closed set, and `SITE_CODES` names each code there that is no catalogue constant and why; a new expression has to
 be argued into the site that needs it.
+
+Stated limit. These guards catch accidental leaks and accidental codes missing from the catalogue, not deliberate evasion:
+reflection, `setattr`, `globals()`, `getattr` on a module, `exec` and `eval`, and values built in another module
+and imported are out of reach. Review covers those cases.
 """
 
 from __future__ import annotations
@@ -39,7 +51,7 @@ from __future__ import annotations
 import ast
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -147,6 +159,15 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
+    },
+    "record/rules/assembly_steps.py:validator_findings": {
+        "item['code']": "the code the assembly-order validator gives each finding of its own; a `verification.*` code"
+    },
+    "record/rules/evidence_cells.py:_cell": {
+        "_FOUND_CODES[found]": "a lookup in a module table whose values are `verification.*` code literals"
+    },
+    "record/rules/trials.py:_unknown": {
+        "f'trial.{side}_unknown'": "a `trial.*` code; `side` is the fixed word `revision` or `specimen`, and no flow code"
     },
 }
 
@@ -324,8 +345,12 @@ def _trees() -> dict[str, ast.Module]:
 
 
 def test_the_code_grammar_is_the_contracts() -> None:
-    assert CODE_PATTERN == r"^[a-z][a-z0-9]*(\.[a-z0-9_]+)+$"  # contracts/common/finding.tsp, FindingCode
-    assert CODE.fullmatch("flow.load.invalid_v2")
+    # The pattern is read from the generated schema; samples say what it must accept, so a contract update that
+    # keeps them true doesn't break this test.
+    for accepted in ("flow.load.not_yaml", "flow.load.invalid_v2", "record.version_unsupported"):
+        assert CODE.fullmatch(accepted)
+    for rejected in ("Flow.load", "flow", "flow..x", "flow.load.Bad", "1flow.x"):
+        assert CODE.fullmatch(rejected) is None
     assert is_flow_code("flow.load.invalid_v2")
 
 
@@ -494,7 +519,7 @@ def _argument(call: ast.Call, spec: Spec) -> ast.expr | None:
     if (
         index is not None
         and index < len(call.args)
-        and not any(isinstance(a, ast.Starred) for a in call.args)
+        and not any(isinstance(a, ast.Starred) for a in call.args[: index + 1])
     ):
         return call.args[index]
     return None
@@ -629,12 +654,43 @@ class Context:
         return replace(self, qualname=qualname, scope=scope, passed=frozenset())
 
 
+_MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear", "__setitem__"})
+
+
+def _is_name(node: ast.AST, name: str) -> bool:
+    return isinstance(node, ast.Name) and node.id == name
+
+
+def _writes(node: ast.AST, name: str) -> bool:
+    """Whether `node` writes to the table `name`, or binds the name again."""
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.ctx, ast.Store | ast.Del) and _is_name(node.value, name)
+    if isinstance(node, ast.AugAssign):
+        return _is_name(node.target, name)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return node.func.attr in _MUTATORS and _is_name(node.func.value, name)
+    if isinstance(node, ast.Import | ast.ImportFrom):
+        return any((alias.asname or alias.name.split(".")[0]) == name for alias in node.names)
+    return isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Del)
+
+
+def _table_writes(tree: ast.Module, name: str) -> list[str]:
+    """Each write to the module-level table `name` anywhere in its module, by line."""
+    return [
+        f"line {getattr(node, 'lineno', 0)}: {ast.unparse(node)}"
+        for node in ast.walk(tree)
+        if _writes(node, name)
+    ]
+
+
 def _lookup_faults(table: ast.expr, ctx: Context) -> list[str]:
     """Why `table` isn't a module-level dict whose values are all permitted message forms, judged at the module's
     own site (`<module>`)."""
     value = _module_value(ctx.tree, table.id) if isinstance(table, ast.Name) else None
-    if not isinstance(value, ast.Dict):
+    if not isinstance(value, ast.Dict) or not isinstance(table, ast.Name):
         return [f"`{ast.unparse(table)}` is no module-level table of messages"]
+    if written := _table_writes(ctx.tree, table.id):
+        return [f"`{table.id}` is written to, so it isn't fixed text: {text}" for text in written]
     inner = ctx.at("<module>", ctx.tree)
     return [f"in {inner.site}: {fault}" for item in value.values for fault in _why_not(item, inner)]
 
@@ -731,10 +787,13 @@ class Unit:
     origins: Mapping[str, str]
 
 
-def message_faults(unit: Unit, sinks: Sinks, rules: Rules) -> list[str]:
-    """Each message that reaches a finding in `unit` and isn't a permitted form."""
+def message_faults(unit: Unit, sinks: Sinks, rules: Rules, only: frozenset[int] | None = None) -> list[str]:
+    """Each message that reaches a finding in `unit` and isn't a permitted form. `only` limits the check to the
+    calls (by `id`) it holds."""
     faults = []
     for use in _uses(unit.module, unit.tree):
+        if only is not None and id(use.node) not in only:
+            continue
         specs = _lookup(sinks["message"], use, unit.origins)
         if not specs:
             continue
@@ -782,13 +841,79 @@ def code_faults(unit: Unit, sinks: Sinks, rules: Rules) -> list[str]:
         site = f"{unit.module}:{use.qualname}"
         for spec in sorted(_lookup(sinks["code"], use, unit.origins), key=str):
             arg = _argument(use.node, spec)
-            if arg is None or _is_catalogue_ref(arg, unit.tree, passed, rules.names):
+            if arg is not None and _is_catalogue_ref(arg, unit.tree, passed, rules.names):
                 continue
-            if ast.unparse(arg) in rules.codes.get(site, {}):
-                rules.used.add((site, ast.unparse(arg)))
+            text = ast.unparse(arg) if arg is not None else _unseen(use.node)
+            if text in rules.codes.get(site, {}):
+                rules.used.add((site, text))
                 continue
-            faults.append(f"{site}:{use.node.lineno}: code is `{ast.unparse(arg)}`, no catalogue constant")
+            faults.append(f"{site}:{use.node.lineno}: code is `{text}`, no catalogue constant")
     return faults
+
+
+def _unseen(call: ast.Call) -> str:
+    """What stands for a code argument the scan can't see: the `**` mapping or `*` argument, else `<absent>`."""
+    for keyword in call.keywords:
+        if keyword.arg is None:
+            return f"**{ast.unparse(keyword.value)}"
+    starred = [arg for arg in call.args if isinstance(arg, ast.Starred)]
+    return f"*{ast.unparse(starred[0].value)}" if starred else "<absent>"
+
+
+def _code_kind(arg: ast.expr, unit: Unit, rules: Rules) -> str:
+    """What a code argument outside the flow engine is: `flow` (a catalogue constant), `other` (a plain name or
+    attribute, or a literal that is no flow code: another layer's code) or `unresolved` (anything else, and a flow
+    code literal)."""
+    if isinstance(arg, ast.Name):
+        return "flow" if _imports(unit.tree).get(arg.id) in rules.names else "other"
+    if _is_catalogue_ref(arg, unit.tree, set(), rules.names):
+        return "flow"
+    text = _text(arg)
+    if text is not None:
+        return "unresolved" if is_flow_code(text) else "other"
+    return "other" if isinstance(arg, ast.Name | ast.Attribute) else "unresolved"
+
+
+def _sink_specs(sinks: Sinks, use: Use, origins: Mapping[str, str]) -> set[Spec]:
+    """The code specs of a call outside the flow engine: a record helper counts only as a bare name, so `log.info`
+    is none."""
+    key = _resolve(sinks["code"], use, origins)
+    if key is None:
+        return set()
+    if key == (ANY, _callee(use.node)) and _callee(use.node) in _RECORD_HELPERS:
+        return sinks["code"][key] if isinstance(use.node.func, ast.Name) else set()
+    return sinks["code"][key]
+
+
+def outside_faults(unit: Unit, sinks: Sinks, rules: Rules) -> list[str]:
+    """Each sink call in a module outside the flow engine whose code is a flow code literal or can't be resolved,
+    and each message of a call whose code is a catalogue constant that isn't a permitted form."""
+    faults = []
+    flow: set[int] = set()
+    for use in _uses(unit.module, unit.tree):
+        site = f"{unit.module}:{use.qualname}"
+        for spec in sorted(_sink_specs(sinks, use, unit.origins), key=str):
+            arg = _argument(use.node, spec)
+            kind = "unresolved" if arg is None else _code_kind(arg, unit, rules)
+            text = ast.unparse(arg) if arg is not None else _unseen(use.node)
+            if kind == "flow":
+                flow.add(id(use.node))
+            elif kind == "unresolved" and text in rules.codes.get(site, {}):
+                rules.used.add((site, text))
+            elif kind == "unresolved":
+                faults.append(f"{site}:{use.node.lineno}: code is `{text}`, no catalogue constant")
+    return [*faults, *message_faults(unit, sinks, rules, frozenset(flow))]
+
+
+def _name(path: Path) -> str:
+    """A source's name: under `benchhand_core/` when it is in that package, else under `packages/`."""
+    return path.relative_to(SOURCE if path.is_relative_to(SOURCE) else PACKAGES).as_posix()
+
+
+def _other_trees() -> dict[str, ast.Module]:
+    """Every other source of every package."""
+    skip = {path for root in EMITTERS for path in ([root] if root.is_file() else root.rglob("*.py"))}
+    return {_name(path): _parse(path) for path in _sources() if path not in skip}
 
 
 def _emitter_trees() -> dict[str, ast.Module]:
@@ -800,7 +925,9 @@ def _emitter_trees() -> dict[str, ast.Module]:
     }
 
 
-def unchecked_helpers(trees: Mapping[str, ast.Module], sinks: Sinks) -> list[str]:
+def unchecked_helpers(
+    trees: Mapping[str, ast.Module], sinks: Sinks, reported: Collection[str] | None = None
+) -> list[str]:
     """Each function that passes a parameter on to a finding and that no scanned call site calls: its parameter
     reaches a finding unchecked."""
     origins = {module: _origins(module, tree) for module, tree in trees.items()}
@@ -810,18 +937,24 @@ def unchecked_helpers(trees: Mapping[str, ast.Module], sinks: Sinks) -> list[str
         f"{module}:{name}: passes a parameter on to a finding, and no call site is checked"
         for known in sinks.values()
         for module, name in sorted(known)
-        if module != ANY and (module, name) not in called
+        if module != ANY and (reported is None or module in reported) and (module, name) not in called
     ]
 
 
-def emitter_faults(trees: dict[str, ast.Module], rules: Rules) -> list[str]:
-    """Every message and code at an emitter of `trees` that isn't a permitted form."""
-    sinks = derive_sinks(trees)
-    faults = unchecked_helpers(trees, sinks)
+def emitter_faults(
+    trees: dict[str, ast.Module], rules: Rules, others: Mapping[str, ast.Module] | None = None
+) -> list[str]:
+    """Every message and code at an emitter of `trees` that isn't a permitted form, and every flow emitter of
+    `others` (the sources outside the flow engine) that isn't one."""
+    every = {**trees, **(others or {})}
+    sinks = derive_sinks(every)
+    faults = unchecked_helpers(every, sinks, trees)
     for module, tree in trees.items():
         unit = Unit(module, tree, _origins(module, tree))
         faults += message_faults(unit, sinks, rules)
         faults += code_faults(unit, sinks, rules)
+    for module, tree in (others or {}).items():
+        faults += outside_faults(Unit(module, tree, _origins(module, tree)), sinks, rules)
     return faults
 
 
@@ -831,13 +964,13 @@ def _names() -> set[str]:
 
 def test_every_message_and_code_that_reaches_a_finding_is_permitted() -> None:
     rules = Rules(SITE_ALLOWED, SITE_CODES, _names(), set())
-    assert emitter_faults(_emitter_trees(), rules) == []
+    assert emitter_faults(_emitter_trees(), rules, _other_trees()) == []
 
 
 def test_every_allowlisted_expression_is_in_use() -> None:
     # An allowlist entry no message or code at its site uses is a stale argument; each stays only while one needs it.
     rules = Rules(SITE_ALLOWED, SITE_CODES, _names(), set())
-    emitter_faults(_emitter_trees(), rules)
+    emitter_faults(_emitter_trees(), rules, _other_trees())
     listed = {
         (site, text)
         for table in (SITE_ALLOWED, SITE_CODES)
@@ -1011,3 +1144,107 @@ def test_a_helper_that_emits_a_finding_is_checked_for_its_code_at_each_call_site
         'def f():\n    return h("flow.load.x", "fixed")'
     )
     assert _sites(_faults(body)) == ["f"]
+
+
+def test_a_code_argument_the_scan_cannot_see_is_refused() -> None:
+    body = 'def f(candidate):\n    return Finding(**{"code": candidate}, message="fixed")'
+    faults = _faults(body)
+    assert len(faults) == 1
+    assert "**{'code': candidate}" in faults[0]
+
+
+def test_a_code_argument_that_is_not_visible_is_allowed_where_it_is_listed() -> None:
+    body = 'def f(candidate):\n    return Finding(**{"code": candidate}, message="fixed")'
+    codes = {"m.py:f": {"**{'code': candidate}": "a forwarded call"}}
+    assert _faults(body, codes=codes) == []
+
+
+def test_a_code_argument_in_a_starred_call_is_refused() -> None:
+    assert len(_faults('def f(args):\n    return Finding(*args, message="fixed")')) == 1
+
+
+def _outside(body: str, codes: Mapping[str, Mapping[str, str]] | None = None) -> list[str]:
+    """The faults of a module outside the flow engine made of `body`, as module `other.py`."""
+    rules = Rules({}, codes or {}, _NAMES, set())
+    return emitter_faults({}, rules, {"other.py": ast.parse(_HEAD + body)})
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        '".".join(("flow", "load", "invalid_v2"))',
+        '"flow.load.not_yaml"',
+        'f"flow.{a}.x"',
+        "pick(a)",
+        "NOT_YAML if a else NOT_BOOLEAN",
+    ],
+)
+def test_a_flow_code_that_is_not_a_catalogue_constant_is_refused_in_another_package(code: str) -> None:
+    faults = _outside(f'def f(a):\n    return Finding(code={code}, message="x")')
+    assert len(faults) == 1
+    assert "no catalogue constant" in faults[0]
+
+
+def test_a_code_argument_the_scan_cannot_see_is_refused_in_another_package() -> None:
+    assert len(_outside('def f(a):\n    return Finding(**a, message="x")')) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'def f(text):\n    return Finding(code="cel.bad", message=f"at {text}")',
+        "def f(code, text):\n    return Finding(code=code, message=text)",
+        'def f(text):\n    return Finding(code=text.code, message=f"at {text}")',
+        'def f(log, text):\n    log.info(f"at {text}")\n    log.error(f"at {text}")',
+        'def f():\n    return Finding(code=NOT_YAML, message="fixed")',
+        'def f():\n    return Finding(code=findings.NOT_YAML, message="fixed")',
+    ],
+)
+def test_another_layers_code_and_a_catalogue_code_with_fixed_text_pass_in_another_package(body: str) -> None:
+    assert _outside(body) == []
+
+
+def test_a_message_that_reaches_a_catalogue_code_is_checked_in_another_package() -> None:
+    faults = _outside('def f(text):\n    return Finding(code=NOT_YAML, message=f"at {text}")')
+    assert len(faults) == 1
+    assert "interpolates {text}" in faults[0]
+
+
+def test_an_unresolved_code_is_allowed_in_another_package_where_it_is_listed() -> None:
+    body = 'def f(a):\n    return Finding(code=pick(a), message="x")'
+    assert _outside(body, {"other.py:f": {"pick(a)": "another layer's code"}}) == []
+
+
+_TABLE = 'TABLE = {1: "a", 2: "b"}\n'
+_LOOKUP = "\ndef f(k):\n    return Finding(code=NOT_YAML, message=TABLE[k])"
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        'TABLE["k"] = text',
+        'TABLE[3] += "x"',
+        "del TABLE[1]",
+        "TABLE |= other",
+        'TABLE.update({1: "x"})',
+        'TABLE.setdefault(3, "x")',
+        "TABLE.pop(1)",
+        "TABLE.popitem()",
+        "TABLE.clear()",
+        'TABLE.__setitem__(1, "x")',
+        'TABLE = {1: "x"}',
+        "del TABLE",
+        "from elsewhere import TABLE",
+    ],
+)
+def test_a_table_that_is_written_to_is_not_fixed_text(write: str) -> None:
+    assert _faults(_TABLE + write + _LOOKUP) != []
+    assert _faults(_TABLE + _LOOKUP + "\ndef g(text, other):\n    " + write) != []
+
+
+def test_a_table_that_is_only_read_is_fixed_text() -> None:
+    assert _faults(_TABLE + "COPY = dict(TABLE)\nVALUE = TABLE[1]" + _LOOKUP) == []
+
+
+def test_a_write_to_another_name_leaves_the_table_fixed() -> None:
+    assert _faults(_TABLE + 'OTHER = {}\nOTHER["k"] = 1\nOTHER.update({})' + _LOOKUP) == []
