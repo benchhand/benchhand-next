@@ -113,10 +113,17 @@ def test_the_shipped_registry_loads_with_the_real_wiring() -> None:
     assert set(registry.view(Surface.cli)) <= set(SHIPPED_TOOLS)
 
 
-@pytest.mark.parametrize("tool", SHIPPED_TOOLS)
-def test_a_stub_body_fails_with_tool_not_built_through_the_chain(tool: str, tmp_path: Path) -> None:
-    if wiring.BODIES[tool].__qualname__.split(".")[0] != "_not_built":
-        pytest.skip(f"{tool} has its real body")
+# Each case goes when its real body lands (the bead named is the one that builds it).
+@pytest.mark.parametrize(
+    ("tool", "bead"),
+    [("env.doctor", "bhn-95yf"), ("env.setup", "bhn-wqqi"), ("rules.compile", "bhn-iby0")],
+)
+def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
+    tool: str, bead: str, tmp_path: Path
+) -> None:
+    assert wiring.BODIES[tool].__qualname__.split(".")[0] == "_not_built", (
+        f"{tool} ({bead}) is no longer a stub"
+    )
     _registry, chain = build_chain(Inputs(), defined_flags=(), enabled_flags=())
     context = CallContext(
         project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
@@ -124,6 +131,8 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(tool: str, tmp_
     result = chain.call(tool, json.dumps(STUB_ARGUMENTS.get(tool, {})).encode(), context)
     assert result.status == EnvelopeStatus.error
     assert [(f.code, f.message) for f in result.findings] == [("tool.not_built", f"{tool} isn't built yet")]
+    # FR-006: an error whose first finding is infra.* exits 2; a stub must stay at exit 1.
+    assert not result.findings[0].code.startswith("infra.")
     assert result.next_actions == []
 
 
