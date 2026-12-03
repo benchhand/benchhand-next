@@ -40,8 +40,10 @@ it read through, so a preview of one copy never authorizes another. `migrate` op
 read it judges from goes through that folder, never by reopening its path. Every outcome carries the recovery
 the call did first, apart from its own findings. When that recovery settles a commit cleanly, `migrate` lists
 the decisions again under the same flock and reads each file the recovery installed, such as the migration's
-own decision after a stop between its publish and its decision file, so a retry reports the recovered
-migration, with no conflict, and commits nothing more.
+own decision after a stop between its publish and its decision file. If that recovery already migrated the
+record, a retry reports the recovered migration, with no conflict, and commits nothing more. Otherwise a
+judged decision lies outside the session's read set, whose bytes the boundary doesn't recheck before its
+publish, so `migrate` refuses with `flow.write.conflict`, writes nothing, and a rerun reads it in its session.
 
 Known limits:
 
@@ -654,6 +656,13 @@ def _apply(
     if recovery is not None and recovery.findings:  # a recovery conflict refuses the call's own commit
         return MigrationOutcome(judged, None, recovery.findings, recovery)
     if set(_record_paths(at)) != set(files):
+        return MigrationOutcome(
+            judged, None, (error(CONFLICT, documents.DECISIONS_DIR, _FILES_CHANGED),), recovery
+        )
+    # A decision the recovery installed was read outside the session's read set, so the boundary's check before
+    # its publish never rechecks its bytes (FR-061): refuse, and let a rerun read it in its session. A record the
+    # recovery already migrated writes nothing, so it needs no rerun.
+    if judged.status is not PreviewStatus.migrated and not set(files) <= set(session.state.files):
         return MigrationOutcome(
             judged, None, (error(CONFLICT, documents.DECISIONS_DIR, _FILES_CHANGED),), recovery
         )

@@ -710,3 +710,36 @@ def test_a_retry_after_a_stop_before_the_decision_reports_the_recovered_migratio
     assert product_flow(legacy)["definition"] == {"id": HYBRID.id, "revision": HYBRID.revision}
     assert len(list((legacy / documents.DECISIONS_DIR).glob("DR-018-*"))) == 1
     assert not list((legacy / documents.DECISIONS_DIR).glob("DR-019-*"))
+
+
+def test_a_decision_a_clean_recovery_installs_on_a_legacy_record_refuses_the_migration(
+    legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier flow write stopped before its decision file, and the record still runs the legacy profile: the
+    call's recovery installs that decision cleanly, outside the session's read set, so the boundary would never
+    recheck its bytes before the publish (FR-061). The migration refuses with a conflict and writes nothing, and
+    a rerun migrates."""
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    settle = boundary_module.settle
+
+    def stop_before_the_decision(root: Any, commit: Any, path: str) -> Any:
+        monkeypatch.setattr(boundary_module, "settle", settle)
+        raise OSError(errno.EIO, "injected")
+
+    monkeypatch.setattr(boundary_module, "settle", stop_before_the_decision)
+    text = (legacy / PRODUCT).read_text(encoding="utf-8") + "# a flow write\n"
+    with pytest.raises(OSError), boundary(legacy).write([PRODUCT]) as session:
+        session.commit(_design("DR-001", Status1.proposed), {PRODUCT: text})
+    assert commit_states(legacy) == {"DR-018": CommitState.unsettled}
+    assert not list((legacy / documents.DECISIONS_DIR).glob("DR-018-*"))
+    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert outcome.write is None and not outcome.written
+    assert [f.code for f in outcome.findings] == [CONFLICT]
+    assert outcome.recovery is not None and outcome.recovery.state is CommitState.done
+    assert commit_states(legacy) == {"DR-018": CommitState.done}
+    assert (legacy / PRODUCT).read_text(encoding="utf-8") == text
+    assert not list((legacy / documents.DECISIONS_DIR).glob("DR-019-*"))
+    again = migrate(boundary(legacy), hybrid, facts, preview(legacy, hybrid, facts), today=TODAY)
+    assert again.written and again.findings == ()
+    assert product_flow(legacy)["definition"] == {"id": HYBRID.id, "revision": HYBRID.revision}
