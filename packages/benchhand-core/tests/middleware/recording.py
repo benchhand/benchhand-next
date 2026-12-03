@@ -8,6 +8,7 @@ The helpers keep no expected trace: each test states its own."""
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -38,9 +39,10 @@ class Log:
     contexts: dict[str, CallContext] = field(default_factory=dict)
 
     def record(self, event: str, call: CallState) -> None:
+        """Log ``event`` with copies of what the step saw, so nothing done to the call later rewrites them."""
         self.events.append(event)
-        self.seen[event] = (call.arguments, call.refusal, repr(call))
-        self.contexts[event] = call.context
+        self.seen[event] = (copy.deepcopy(call.arguments), copy.deepcopy(call.refusal), repr(call))
+        self.contexts[event] = copy.deepcopy(call.context)
 
 
 @dataclass
@@ -78,9 +80,9 @@ class RecordingValidation(RecordingStep):
     raw_seen: list[JsonObject] = field(default_factory=list)
 
     def check(self, raw: JsonObject, call: CallState) -> Envelope | None:
-        self.raw_seen.append(raw)
+        self.raw_seen.append(copy.deepcopy(raw))
         if self.refusal is None:
-            call.arguments = VALIDATED
+            call.arguments = copy.deepcopy(VALIDATED)
         else:
             call.refusal = self.refusal
         self.log.record(f"{self.name}.check", call)

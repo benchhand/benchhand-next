@@ -22,6 +22,7 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.middleware import ChainSlots, findings
 from benchhand_core.middleware import audit as audit_module
 from benchhand_core.middleware.audit import AUDIT_PATH, AuditStep
+from benchhand_core.middleware.step import CallFacts
 
 from .conftest import encoded
 from .test_audit_step import bound, chain_of, context, entries_in
@@ -56,8 +57,10 @@ def project(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def line_bytes(tmp_path: Path, clock: type[_Day]) -> int:
-    """The size of one entry of ``example.read``, written to a folder of its own."""
+def line_bytes(tmp_path: Path, clock: type[_Day], monkeypatch: pytest.MonkeyPatch) -> int:
+    """The size of one entry of ``example.read``, written to a folder of its own. Every call's ``duration_ms`` is
+    held at 0 from here on, so each entry of the test is this size whatever its wall time."""
+    monkeypatch.setattr(CallFacts, "duration_ms", lambda _facts: 0)
     elsewhere = tmp_path / "measure"
     elsewhere.mkdir()
     chain_of(bound("example.read")).call("example.read", encoded({}), context(elsewhere))
