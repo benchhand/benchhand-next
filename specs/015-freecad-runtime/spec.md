@@ -241,7 +241,14 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 **The probe subcommand**
 
 - **FR-036**: The FreeCAD provider's manifest MUST declare the `probe` subcommand with access `read`, mounted by spec 010 as `benchhand freecad probe`. It is described by spec 011 descriptors through spec 010's mount. (Source: design plan §7; spec 010 FR-051 to FR-054, A-13, A-15; spec 011.)
-- **FR-037**: The probe MUST report a verdict (`supported`, `deprecated`, `unsupported`, `absent` or `unknown`), the executable, the place, the version, its listed status and whether each needed module imported. `supported` and `deprecated` MUST need a clean exit and every needed module imported, not only a listed version. Its report MUST have one source in `contracts/`. (Source: ADR-0005; prior branch `env/freecad-probe`; ADR-0017; Constitution V.)
+- **FR-037**: When the FreeCAD provider starts, the probe MUST report these facts:
+  - a verdict: `supported`, `deprecated`, `unsupported` or `unknown`;
+  - the executable, the place, the version and its listed status;
+  - whether each needed module imported.
+
+  `supported` and `deprecated` MUST need a clean exit and every needed module imported, not only a listed version. `unsupported` there means a module failed to import or FreeCAD exited non-zero. Its report MUST have one source in `contracts/`. (Source: ADR-0005, ADR-0017, Constitution V and the prior branch's `env/freecad-probe`.)
+
+  A missing or refused FreeCAD gets no probe report, because spec 010's host starts the provider only under a FreeCAD the lookup selects. The probe's answer MUST then be the lookup's refusal. The mount prints it as its `infra.provider.*` finding with the fix. (Source: spec 010 FR-032; lead ruling D3, 2026-12-03.)
 - **FR-038**: The probe MUST leave the design record, sealed output, releases and flow state byte for byte unchanged. (Source: spec 010 FR-051 to FR-054, SC-013.)
 
 **Qualifying a new version**
