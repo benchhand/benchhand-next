@@ -75,7 +75,7 @@ class _PinnedDay(datetime):
 
     @classmethod
     def now(cls, tz: tzinfo | None = None) -> Self:
-        return cls(2026, 11, 29, 23, 59, 59, 999_000, tzinfo=UTC)
+        return cls(2026, 11, 29, 23, 59, 59, 999_000, tzinfo=tz or UTC)
 
 
 PINNED_FILE = "2026-11-29.jsonl"
