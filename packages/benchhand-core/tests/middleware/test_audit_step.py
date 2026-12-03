@@ -9,24 +9,26 @@ concurrent and torn appends, a warning in place of a lost entry, and pruning by 
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import multiprocessing
 import os
 import shutil
 import stat
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import platformdirs
 import pytest
-from benchhand_contracts import AuditEntry, violations
+from benchhand_contracts import AuditEntry, schema_at, violations
 from benchhand_contracts.audit import AUDIT_SCHEMA_ID
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_contracts.models.tool.descriptor_schema import Access, StageGateClass
+from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -39,14 +41,57 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware import audit as audit_module
 from benchhand_core.middleware.audit import AUDIT_PATH, AuditStep
+from benchhand_core.middleware.registry import ToolSchemas
 from benchhand_core.middleware.step import CallFacts
 
-from .conftest import encoded, no_argument_schemas, tool_descriptor
+from .conftest import (
+    CONTRACTS,
+    NO_PAYLOAD_ID,
+    encoded,
+    no_argument_schemas,
+    open_output_schema,
+    tool_descriptor,
+)
 from .test_policy_step import STAND_IN_CODE, ShippedFlowStandIn, ok
 from .test_policy_step import descriptor as checked_descriptor
 
 SEED = "s3cr3t-seeded-value-4f1c"
 """A value that no audit line may hold (FR-044)."""
+ECHO = "example.echo"
+"""A tool whose input contract is the envelope's, so an argument holding ``SEED`` passes validation."""
+ENVELOPE_ID = f"{CONTRACTS}envelope/envelope.schema.json"
+SEEDED_ARGUMENTS: dict[str, Any] = {
+    "status": "ok",
+    "warm": False,
+    "warm_reason": SEED,
+    "findings": [],
+    "next_actions": [],
+}
+
+
+class _PinnedDay(datetime):
+    """The audit step's clock in a test that names the day's file: a millisecond before UTC midnight, so a test
+    that read the real clock would name one file and the call write another."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        return cls(2026, 11, 29, 23, 59, 59, 999_000, tzinfo=UTC)
+
+
+PINNED_FILE = "2026-11-29.jsonl"
+
+
+def pin_day() -> str:
+    """Pin the audit step's clock to ``_PinnedDay``, in a process of its own; the name of the day's file."""
+    audit_module.datetime = _PinnedDay
+    return PINNED_FILE
+
+
+@pytest.fixture
+def day(monkeypatch: pytest.MonkeyPatch) -> str:
+    """The name of the audit file every call of the test writes to, its day pinned."""
+    monkeypatch.setattr(audit_module, "datetime", _PinnedDay)
+    return PINNED_FILE
 
 
 def context(
@@ -72,11 +117,14 @@ def bound(name: str, access: Access = Access.read) -> BoundTool:
 
 def chain_of(*tools: BoundTool, slots: ChainSlots | None = None) -> Chain:
     schemas = {tool.descriptor.name: no_argument_schemas(tool.descriptor.name) for tool in tools}
+    if ECHO in schemas:
+        schemas[ECHO] = ToolSchemas(
+            input=ContractReference.model_validate({"id": ENVELOPE_ID, "version": "0.1.0"}),
+            payload=ContractReference.model_validate({"id": NO_PAYLOAD_ID, "version": "0.1.0"}),
+            input_schema=schema_at(ENVELOPE_ID),
+            output_schema=open_output_schema(ECHO),
+        )
     return Chain({tool.descriptor.name: tool for tool in tools}, slots, schemas=schemas)
-
-
-def today() -> str:
-    return f"{datetime.now(UTC):%Y-%m-%d}.jsonl"
 
 
 def lines_in(folder: Path) -> list[str]:
@@ -103,6 +151,7 @@ def test_each_call_refused_and_failed_included_writes_one_line_with_its_final_st
     sealing = BoundTool(checked_descriptor(StageGateClass.seal), lambda call: ok())
     chain = chain_of(
         bound("example.read"),
+        bound(ECHO),
         BoundTool(tool_descriptor("example.failing"), failing),
         bound("example.admin", Access.admin),
         sealing,
@@ -110,6 +159,7 @@ def test_each_call_refused_and_failed_included_writes_one_line_with_its_final_st
     )
     calls = [
         ("example.read", {}),
+        (ECHO, SEEDED_ARGUMENTS),  # passes validation
         ("example.read", {"value": SEED}),  # refused by validation
         ("example.failing", {}),
         ("example.admin", {}),  # refused by dispatch on mcp
@@ -121,12 +171,29 @@ def test_each_call_refused_and_failed_included_writes_one_line_with_its_final_st
 
     written = entries_in(project / AUDIT_PATH)
     assert [entry["status"] for entry in written] == [result.status.value for result in results]
-    assert [entry["status"] for entry in written] == ["ok", "error", "error", "error", "refused", "error"]
+    assert [entry["status"] for entry in written] == [
+        "ok",
+        "ok",
+        "error",
+        "error",
+        "error",
+        "refused",
+        "error",
+    ]
     assert [entry["finding_codes"] for entry in written] == [
         [finding.code for finding in result.findings] for result in results
     ]
-    assert [entry.get("reason_code") for entry in written] == [None, None, None, None, STAND_IN_CODE, None]
+    assert [entry.get("reason_code") for entry in written] == [
+        None,
+        None,
+        None,
+        None,
+        None,
+        STAND_IN_CODE,
+        None,
+    ]
     assert [("access" in entry, "arguments_sha256" in entry) for entry in written] == [
+        (True, True),
         (True, True),
         (True, False),
         (True, True),
@@ -136,14 +203,56 @@ def test_each_call_refused_and_failed_included_writes_one_line_with_its_final_st
     ]
     assert "tool" not in written[-1]
     assert all(entry["call_id"] == "call-1" and "job_id" not in entry for entry in written)
+    # The accepted argument is in its line only as its digest: RFC 8785 for these strings, booleans and empty
+    # arrays is sorted keys, no spaces and UTF-8.
+    canonical = json.dumps(SEEDED_ARGUMENTS, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert written[1]["arguments_sha256"] == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     assert SEED not in "".join(lines_in(project / AUDIT_PATH))
 
 
-def test_the_folder_is_private_and_each_file_too(project: Path) -> None:
+def test_the_folder_is_private_and_each_file_too(project: Path, day: str) -> None:
     chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
 
     assert stat.S_IMODE((project / AUDIT_PATH).stat().st_mode) == 0o700
-    assert stat.S_IMODE((project / AUDIT_PATH / today()).stat().st_mode) == 0o600
+    assert stat.S_IMODE((project / AUDIT_PATH / day).stat().st_mode) == 0o600
+
+
+def test_an_open_folder_and_file_an_earlier_run_left_are_made_private_before_the_append(
+    project: Path, day: str
+) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    folder.chmod(0o755)
+    (folder / day).write_bytes(b"")
+    (folder / day).chmod(0o644)
+
+    result = chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
+
+    assert result.findings == []
+    assert (stat.S_IMODE(folder.stat().st_mode), stat.S_IMODE((folder / day).stat().st_mode)) == (
+        0o700,
+        0o600,
+    )
+    assert len(entries_in(folder)) == 1
+
+
+def test_a_umask_that_masks_the_owner_still_leaves_a_private_file_the_next_call_appends_to(
+    project: Path, day: str
+) -> None:
+    chain = chain_of(bound("example.read"))
+    before = os.umask(0o277)
+    try:
+        results = [chain.call("example.read", encoded({}), context(project)) for _ in range(2)]
+    finally:
+        os.umask(before)
+
+    assert [[finding.message for finding in result.findings] for result in results] == [[], []]
+    folder = project / AUDIT_PATH
+    assert (stat.S_IMODE(folder.stat().st_mode), stat.S_IMODE((folder / day).stat().st_mode)) == (
+        0o700,
+        0o600,
+    )
+    assert len(entries_in(folder)) == 2
 
 
 def test_a_call_with_no_project_writes_under_the_state_directory_the_edge_passes(tmp_path: Path) -> None:
@@ -214,7 +323,8 @@ def test_a_write_that_fails_part_way_warns_and_the_next_entry_starts_its_own_lin
 
 
 def _append_calls(project: str, count: int, start: Any) -> None:
-    """One process's appends, begun when ``start`` is set."""
+    """One process's appends, begun when ``start`` is set, on the pinned day."""
+    pin_day()
     start.wait()
     # The longest lock wait, so a loaded host can't turn a slow lock into a skipped entry: these tests are about whole lines.
     slots = ChainSlots(audit=AuditSettings(retention_days=30, lock_wait_ms=16_000))
@@ -244,9 +354,11 @@ def test_two_processes_appending_at_once_leave_only_whole_lines(project: Path) -
     assert len(entries_in(project / AUDIT_PATH)) == 50
 
 
-def test_after_a_torn_tail_a_fresh_process_writes_a_whole_entry_on_its_own_line(project: Path) -> None:
+def test_after_a_torn_tail_a_fresh_process_writes_a_whole_entry_on_its_own_line(
+    project: Path, day: str
+) -> None:
     (project / AUDIT_PATH).mkdir(parents=True)
-    (project / AUDIT_PATH / today()).write_bytes(b'{"time": "2026-11-29T10:00:00Z", "call_id": "cut sh')
+    (project / AUDIT_PATH / day).write_bytes(b'{"time": "2026-11-29T10:00:00Z", "call_id": "cut sh')
 
     _processes(project, count=1, processes=1)
 
@@ -255,10 +367,10 @@ def test_after_a_torn_tail_a_fresh_process_writes_a_whole_entry_on_its_own_line(
     AuditEntry.model_validate_json(whole)
 
 
-def test_a_file_locked_past_the_lock_wait_gives_the_warning_and_no_line(project: Path) -> None:
+def test_a_file_locked_past_the_lock_wait_gives_the_warning_and_no_line(project: Path, day: str) -> None:
     chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(lock_wait_ms=50)))
     (project / AUDIT_PATH).mkdir(parents=True)
-    held = os.open(project / AUDIT_PATH / today(), os.O_RDWR | os.O_CREAT, 0o600)
+    held = os.open(project / AUDIT_PATH / day, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(held, fcntl.LOCK_EX)
         began = time.monotonic()
@@ -271,6 +383,61 @@ def test_a_file_locked_past_the_lock_wait_gives_the_warning_and_no_line(project:
     assert "locked" in result.findings[0].message
     assert waited >= 0.05
     assert lines_in(project / AUDIT_PATH) == []
+
+
+class _Clock:
+    """A clock that moves only when the lock wait sleeps, by the sleep plus ``overshoot``; it keeps each sleep."""
+
+    def __init__(self, overshoot: float = 0.0, on_sleep: Any = None) -> None:
+        self.now = 0.0
+        self.slept: list[float] = []
+        self._overshoot = overshoot
+        self._on_sleep = on_sleep
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds + self._overshoot
+        if self._on_sleep is not None:
+            self._on_sleep()
+
+
+def _held_lock(tmp_path: Path) -> tuple[int, int]:
+    """A file locked by one handle, and a second handle of it that the lock wait runs on."""
+    path = tmp_path / "held.jsonl"
+    held = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    return held, os.open(path, os.O_RDWR)
+
+
+def test_a_holder_that_lets_go_after_the_lock_wait_still_gives_the_warning(tmp_path: Path) -> None:
+    held, mine = _held_lock(tmp_path)
+    # The holder lets go while the waiting process oversleeps the wait.
+    clock = _Clock(overshoot=1.0, on_sleep=lambda: fcntl.flock(held, fcntl.LOCK_UN))
+    try:
+        with pytest.raises(audit_module._NotWritten):
+            audit_module._lock(mine, 0.05, clock=clock, sleep=clock.sleep)
+    finally:
+        os.close(mine)
+        os.close(held)
+
+    assert clock.slept == [audit_module._LOCK_POLL_S]
+
+
+def test_no_sleep_of_the_lock_wait_runs_past_what_is_left_of_it(tmp_path: Path) -> None:
+    held, mine = _held_lock(tmp_path)
+    poll = audit_module._LOCK_POLL_S
+    clock = _Clock()
+    try:
+        with pytest.raises(audit_module._NotWritten):
+            audit_module._lock(mine, 2.4 * poll, clock=clock, sleep=clock.sleep)
+    finally:
+        os.close(mine)
+        os.close(held)
+
+    assert clock.slept == pytest.approx([poll, poll, 0.4 * poll])
 
 
 def _aged(folder: Path, name: str, days: float) -> Path:
@@ -296,6 +463,22 @@ def test_files_older_than_the_retention_setting_are_removed_at_chain_start(proje
     assert not old.exists()
     assert recent.exists() and other.exists()
     assert aged_later.exists()  # pruned once, when the chain started
+
+
+def test_a_project_call_and_a_call_with_the_project_as_state_directory_each_prune_their_own_folder(
+    project: Path,
+) -> None:
+    folders = [project / AUDIT_PATH, project / "logs" / "audit"]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    old = [_aged(folder, "2020-01-01.jsonl", days=3) for folder in folders]
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(retention_days=2)))
+
+    chain.call("example.read", encoded({}), context(project))
+    chain.call("example.read", encoded({}), context(None, project))
+
+    assert [path.exists() for path in old] == [False, False]
+    assert [len(entries_in(folder)) for folder in folders] == [1, 1]
 
 
 def test_the_retention_setting_is_held_to_its_ceiling(project: Path) -> None:

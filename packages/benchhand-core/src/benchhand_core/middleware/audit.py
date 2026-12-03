@@ -8,8 +8,9 @@ call, written at commit, pruned by age.
 At commit the step builds one ``AuditEntry`` from its own allowlist (data-model.md, "Audit entry"): codes and
 digests only, the final envelope's status, and for an unknown tool name the sha256 of the name in its place. It
 writes the generated model's JSON, one line, to ``<logs zone>/audit/<YYYY-MM-DD>.jsonl`` by the UTC day: in the
-project, or under the user state directory for a call with no project (``logs_zone``). The folder is made mode
-0700 and each file 0600.
+project, or under the user state directory for a call with no project (``logs_zone``). The folder is set to mode
+0700 and each file to 0600 before each append, whatever the umask or an earlier mode; one that can't be set gives
+the warning below and no line (FR-068).
 
 Each append takes ``fcntl.flock(LOCK_EX)`` on the file, waiting at most the lock wait, reads the file's last byte
 with ``os.pread`` and writes a newline first when the file doesn't end in one, so a torn tail from any process or
@@ -30,8 +31,8 @@ import os
 import re
 import stat
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 
 from benchhand_contracts import AuditEntry
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -42,7 +43,6 @@ from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.logs_zone import PROJECT_LOGS, open_log_file, open_logs_folder
 from benchhand_core.middleware.step import CallContext, CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Severity
-from benchhand_core.storage.state import user_folders
 
 AUDIT_FOLDER = "audit"
 AUDIT_PATH = PROJECT_LOGS / AUDIT_FOLDER
@@ -86,7 +86,7 @@ class AuditStep:
         chosen = settings or audit_defaults()
         self._retention_days = min(chosen.retention_days, RETENTION_DAYS_CEILING)
         self._lock_wait_s = min(chosen.lock_wait_ms, LOCK_WAIT_MS_CEILING) / 1000
-        self._pruned: set[Path] = set()
+        self._pruned: set[tuple[int, int]] = set()
 
     def inbound(self, call: CallState) -> Envelope | None:
         return None  # the entry is built at commit, from the final envelope
@@ -108,7 +108,7 @@ class AuditStep:
     def _append(self, context: CallContext, name: str, line: bytes) -> None:
         folder = open_logs_folder(context, AUDIT_FOLDER)
         try:
-            self._prune_once(context, folder)
+            self._prune_once(folder)
             log = open_log_file(folder, name, readable=True)
         finally:
             os.close(folder)
@@ -121,14 +121,15 @@ class AuditStep:
         finally:
             os.close(log)
 
-    def _prune_once(self, context: CallContext, folder: int) -> None:
-        """Remove the audit files older than the retention setting, once per folder since the chain started."""
-        # STUB(bhn-mol-fvtx.4): the edge resolves BENCHHAND_STATE_DIR into CallContext.state_dir; until then a
-        # no-project call writes under the platform user state folder.
-        anchor = context.project_root or user_folders(context.state_dir).state
-        if anchor in self._pruned:
+    def _prune_once(self, folder: int) -> None:
+        """Remove the audit files older than the retention setting, once per folder since the chain started. The
+        folder is known by its device and inode, so two calls that reach one folder by different anchors prune it
+        once and two folders under one anchor are each pruned."""
+        status = os.fstat(folder)
+        identity = (status.st_dev, status.st_ino)
+        if identity in self._pruned:
             return
-        self._pruned.add(anchor)
+        self._pruned.add(identity)
         prune(folder, self._retention_days)
 
 
@@ -150,17 +151,31 @@ def prune(folder: int, retention_days: int) -> None:
             continue
 
 
-def _lock(log: int, wait_s: float) -> None:
-    """Take the exclusive flock on ``log``, waiting at most ``wait_s``."""
-    deadline = time.monotonic() + wait_s
-    while True:
-        try:
-            fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                raise _NotWritten(_LOCKED) from None
-            time.sleep(_LOCK_POLL_S)
+def _lock(
+    log: int,
+    wait_s: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Take the exclusive flock on ``log``, waiting at most ``wait_s`` by ``clock``. No sleep runs past the wait
+    and no try begins once it is spent, so a holder that lets go after the wait still gives the warning."""
+    deadline = clock() + wait_s
+    while not _try_lock(log):
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise _NotWritten(_LOCKED)
+        sleep(min(_LOCK_POLL_S, remaining))
+        if clock() >= deadline:
+            raise _NotWritten(_LOCKED)
+
+
+def _try_lock(log: int) -> bool:
+    try:
+        fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
 
 
 def _append_line(log: int, line: bytes) -> None:
