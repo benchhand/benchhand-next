@@ -147,7 +147,7 @@ class PacketsView(ContractModel):
         Field(max_length=3200),
     ]
     """
-    The packets: the result.json of each of the version's result bundles. At most the ceiling of flow.max_view_packets; a version with more than its tuned value refuses the view, which never drops a packet
+    The packets: the version's validated manufacturing-check packets, each a result.json that spec 007's evidence reader collects from a sealed result bundle bound to the version and that meets record/manufacturing-check-result, upgraded in memory when it is the prototype's. A packet the reader refuses is never here: it stays its packet.invalid or packet.unupgradable finding, in the result envelope's findings. At most the ceiling of flow.max_view_packets, which counts these packets; a version with more than its tuned value refuses the view, which never drops a packet
     """
     release_checks: list[activation_schema.ExpectedCheckFacts]
     """
