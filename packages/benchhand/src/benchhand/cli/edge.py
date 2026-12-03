@@ -5,8 +5,9 @@
 """The edge: everything a command needs, settled once in ``main()`` before any command runs (spec 009, FR-011,
 FR-013, FR-058, FR-061; research R1, R6, R14; data-model.md, "Runtime entities", ``Edge``).
 
-It decides the flags, finds and loads both ``benchhand.toml`` files, resolves the project, binds the tool bodies
-into spec 011's runtime registry and builds the chain. A command calls a tool through ``Edge.call``, whose
+It decides the flags, finds and loads both ``benchhand.toml`` files and resolves the project. ``build_chain`` of
+spec 011's chain package binds the tool bodies to the run's ``EdgeInputs`` and builds the registry and the chain,
+so the edge never holds a body (spec 011, FR-060). A command calls a tool through ``Edge.call``, whose
 ``CallContext`` has surface ``cli``, the project root or none, and the folders of the named roots
 ``user-config``, ``package`` and ``provider`` (spec 011, FR-065). The edge evaluates every flag and reads the
 host; benchhand-core takes the values."""
@@ -17,12 +18,11 @@ import errno
 import json
 import os
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated
 
 import typer
@@ -40,8 +40,8 @@ from benchhand_core.middleware import (
     InputOutsideRoots,
     RegistryRefused,
     Surface,
-    ToolBody,
     ToolRegistry,
+    build_chain,
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
@@ -180,13 +180,6 @@ def _config_changed(call: CallState) -> Envelope:
     )
 
 
-BodyFactory = Callable[[EdgeInputs], ToolBody]
-"""Binds a tool body in benchhand-core to this run's inputs."""
-
-BODIES: Mapping[str, BodyFactory] = MappingProxyType({})
-"""The body factory of each built tool, by tool name; each tool's owner adds its entry."""
-
-
 @dataclass(frozen=True)
 class Edge:
     """One run's settled state (data-model.md, ``Edge``): the flag decisions, the loaded configuration, the
@@ -309,10 +302,11 @@ def resolve_project(given: Path | None, cwd: Path) -> Path | None:
         return None
 
 
-def build_edge(given: Path | None, host: Host, bodies: Mapping[str, BodyFactory] = BODIES) -> Edge:
+def build_edge(given: Path | None, host: Host) -> Edge:
     """Build the run's edge from the command line's ``--project`` value ``given`` and ``host``: decide every
-    flag once, resolve the project, load the configuration, bind ``bodies`` and build the chain. Raises
-    ``EdgeFailed`` when the tool registry or the chain can't be built."""
+    flag once, resolve the project, load the configuration and have the chain package bind the tool bodies and
+    build the chain, so the edge never holds a body (spec 011, FR-060). Raises ``EdgeFailed`` when the tool
+    registry or the chain can't be built."""
     decisions = decide(host.flag_provider())
     project = resolve_project(given, host.cwd)
     user_config_root = _resolved(host.user_config_dir)
@@ -328,7 +322,7 @@ def build_edge(given: Path | None, host: Host, bodies: Mapping[str, BodyFactory]
         project_root=project,
         _config=loaded.config,
     )
-    registry, chain = _chain(bodies, inputs, host.registry_folder)
+    registry, chain = _chain(inputs, host.registry_folder)
     return Edge(
         flags=decisions,
         loaded=loaded,
@@ -344,19 +338,16 @@ def build_edge(given: Path | None, host: Host, bodies: Mapping[str, BodyFactory]
     )
 
 
-def _chain(
-    bodies: Mapping[str, BodyFactory], inputs: EdgeInputs, folder: Traversable
-) -> tuple[ToolRegistry, Chain]:
-    bound = {name: factory(inputs) for name, factory in bodies.items()}
+def _chain(inputs: EdgeInputs, folder: Traversable) -> tuple[ToolRegistry, Chain]:
+    """The registry and chain ``build_chain`` builds over ``inputs``, each failure mapped to ``EdgeFailed``."""
     try:
         _require_object_schemas(folder)
-        registry = ToolRegistry.load(
-            bound,
+        return build_chain(
+            inputs,
             defined_flags={flag.key for flag in FLAGS},
             enabled_flags=inputs.flags.enabled(),
             folder=folder,
         )
-        return registry, registry.chain()
     except RegistryRefused as refused:
         raise EdgeFailed(refused.findings, "the tool registry refused to load") from None
     except InputModelMissing:

@@ -23,7 +23,7 @@ import typer
 from benchhand import flags
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
-from benchhand.cli.edge import BodyFactory, Edge, EdgeFailed, EdgeInputs, ProjectOption, read_invocation
+from benchhand.cli.edge import Edge, EdgeFailed, EdgeInputs, ProjectOption, read_invocation
 from benchhand.flags import FLAGS
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
@@ -38,9 +38,11 @@ from benchhand_contracts.models.tool.registry_schema import (
     ToolRegistryEntry,
 )
 from benchhand_core.middleware import (
+    BodyFactory,
     CallContext,
     CallState,
     Envelope,
+    RunInputs,
     Surface,
     ToolBody,
 )
@@ -313,7 +315,7 @@ def _config_body(seen: Seen) -> BodyFactory:
     """A body that uses the configuration, so it reports the files the edge read, and returns the refusal when
     one changed; it keeps its call's context when it goes on."""
 
-    def factory(inputs: EdgeInputs) -> ToolBody:
+    def factory(inputs: RunInputs) -> ToolBody:
         def body(call: CallState) -> Envelope:
             refused = inputs.report_config(call)
             if refused is not None:
@@ -359,6 +361,33 @@ def _call_config_tool(
     assert context.user_config_root == (tmp_path / "user-config").resolve()
     assert context.package_root is not None and (context.package_root / "flags.yaml").is_file()
     return context, _inputs(envelope)
+
+
+def test_a_body_factory_in_the_wiring_receives_the_run_s_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
+) -> None:
+    """The chain package binds the wiring's factories to the edge's inputs (lead ruling (A)); the edge takes no
+    bodies of its own."""
+    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
+    project = _project(tmp_path / "project")
+    monkeypatch.chdir(tmp_path)
+    given: list[RunInputs] = []
+
+    def factory(inputs: RunInputs) -> ToolBody:
+        given.append(inputs)
+        return _config_body([])(inputs)
+
+    edge = make_edge(
+        ["--project", "project"],
+        app=project_app,
+        bodies={CONFIG_TOOL: factory},
+        registry_folder=_write_registry(tmp_path / "tools", CONFIG_TOOL),
+    )
+    [inputs] = given
+    assert isinstance(inputs, EdgeInputs)
+    assert inputs.flags is edge.flags
+    assert (inputs.project_root, inputs.config_files) == (project.resolve(), edge.loaded.reads)
+    assert CONFIG_TOOL in edge.registry.view(Surface.cli)
 
 
 def test_a_no_project_call_stamps_the_user_config_file_under_the_user_config_root(
