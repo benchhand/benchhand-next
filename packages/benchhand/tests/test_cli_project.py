@@ -25,6 +25,7 @@ from benchhand.cli import edge as edge_module
 from benchhand.cli import main
 from benchhand.cli.edge import Edge, EdgeFailed, EdgeInputs, ProjectOption, read_invocation
 from benchhand.flags import FLAGS
+from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
@@ -57,6 +58,7 @@ MakeEdge = Callable[..., Edge]
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 NO_ARGUMENTS_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoArguments"
 NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
+ENVELOPE_SCHEMA_ID = f"{CONTRACTS}envelope/envelope.schema.json"
 CONFIG_TOOL = "synthetic.config"
 USER_SETTINGS = b"# the user's settings\n"
 PROJECT_SETTINGS = b"# the project's settings\n"
@@ -301,9 +303,20 @@ def _write_registry(folder: Path, name: str) -> Path:
     )
     registry = BenchhandToolRegistryProvisional(tools=[entry])
     (folder / "registry.json").write_text(registry.model_dump_json(exclude_none=True))
-    input_schema = {"$id": f"{CONTRACTS}tools/{name}.input.schema.json", "properties": {"value": {}}}
+    input_schema = {
+        "$id": f"{CONTRACTS}tools/{name}.input.schema.json",
+        "x-version": "0.1.0",
+        "x-contract": {"id": NO_ARGUMENTS_ID, "version": "0.1.0"},
+        "properties": {"value": {}},
+    }
     (folder / entry.input_schema).write_text(json.dumps(input_schema))
-    output_schema = {"$id": f"{CONTRACTS}tools/{name}.output.schema.json", "properties": {"payload": {}}}
+    output_schema = {
+        "$id": f"{CONTRACTS}tools/{name}.output.schema.json",
+        "x-version": "0.1.0",
+        "x-contract": {"id": ENVELOPE_SCHEMA_ID, "version": schema_at(ENVELOPE_SCHEMA_ID)["x-version"]},
+        "x-payload": {"id": NO_PAYLOAD_ID, "version": "0.1.0"},
+        "properties": {"payload": {}},
+    }
     (folder / entry.output_schema).write_text(json.dumps(output_schema))
     return folder
 

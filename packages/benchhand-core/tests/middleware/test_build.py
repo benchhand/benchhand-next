@@ -80,17 +80,18 @@ def test_each_factory_of_the_wiring_is_bound_to_the_run_s_inputs(
 
 
 def test_an_empty_wiring_gives_a_registry_with_no_bodies(
-    folder: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _wire(monkeypatch, {})
-    registry, _chain = build_chain(Inputs(), defined_flags=(), enabled_flags=(), folder=folder)
+    empty = write_registry(tmp_path / "empty")
+    registry, _chain = build_chain(Inputs(), defined_flags=(), enabled_flags=(), folder=empty)
     assert registry.view(Surface.cli) == {}
 
 
 def test_a_factory_for_a_tool_with_no_descriptor_raises_what_the_registry_raises(
     folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _wire(monkeypatch, {"ghost.tool": lambda _inputs: _body})
+    _wire(monkeypatch, {"policy.get": lambda _inputs: _body, "ghost.tool": lambda _inputs: _body})
     with pytest.raises(RegistryRefused) as refused:
         build_chain(Inputs(), defined_flags=(), enabled_flags=(), folder=folder)
     assert [finding.subject for finding in refused.value.findings] == ["ghost.tool"]
