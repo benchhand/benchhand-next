@@ -168,8 +168,13 @@ def test_one_owner_declaring_a_name_twice_is_refused(owners: _Owners) -> None:
 
 @pytest.mark.parametrize(
     "body",
-    ["NOT_LIMITS = ()\n", f"LIMITS = [{HOOK}]\n", "LIMITS = ('providers.hook_timeout_s',)\n"],
-    ids=["missing", "a list", "not entries"],
+    [
+        "NOT_LIMITS = ()\n",
+        f"LIMITS = [{HOOK}]\n",
+        "LIMITS = ('providers.hook_timeout_s',)\n",
+        "LIMITS = ()\n",
+    ],
+    ids=["missing", "a list", "not entries", "empty"],
 )
 def test_an_owner_without_a_tuple_of_entries_fails_the_read(owners: _Owners, body: str) -> None:
     good = owners.write("good", f"LIMITS = ({LONG_HOOK},)\n")
@@ -224,15 +229,18 @@ def test_concurrent_first_reads_see_every_entry_or_an_exception(owners: _Owners)
     assert len(full) == readers - 1, f"a reader saw a partial or empty set: {seen}"
 
 
-def test_an_owner_reading_during_its_own_import_does_not_deadlock_or_publish_part(owners: _Owners) -> None:
+def test_an_owner_reading_during_its_own_import_gets_a_typed_error_and_does_not_deadlock(
+    owners: _Owners,
+) -> None:
     owner = owners.write(
         "reader",
         f"""\
+        from benchhand_core.config import LimitRegistryError
+        LIMITS = ({HOOK},)
         try:
             SEEN_DURING_IMPORT = [entry.name for entry in hold.REGISTRY.entries()]
-        except TypeError as error:
+        except LimitRegistryError as error:
             SEEN_DURING_IMPORT = str(error)
-        LIMITS = ({HOOK},)
         """,
     )
     registry = LimitRegistry((owner,))
@@ -244,7 +252,34 @@ def test_an_owner_reading_during_its_own_import_does_not_deadlock_or_publish_par
     reader.join(timeout=30)
 
     assert not reader.is_alive(), "the read deadlocked on the owner's import"
-    assert "doesn't export LIMITS" in sys.modules[owner].SEEN_DURING_IMPORT, (
-        "the early read published nothing"
-    )
+    assert "read while its owners were being imported" in sys.modules[owner].SEEN_DURING_IMPORT
     assert names == ["providers.hook_timeout_s"]
+
+
+def test_an_owner_that_reads_then_raises_leaves_nothing_published_and_a_retry_starts_clean(
+    owners: _Owners,
+) -> None:
+    owner = owners.write(
+        "readraise",
+        f"""\
+        from benchhand_core.config import LimitRegistryError
+        LIMITS = ({HOOK},)
+        try:
+            hold.REGISTRY.entries()
+        except LimitRegistryError:
+            hold.NESTED_REFUSED = True
+        if hold.RUNS.count(__name__) == 1:
+            raise RuntimeError("the owner's first import fails")
+        """,
+    )
+    registry = LimitRegistry((owner,))
+    owners.holder.REGISTRY = registry
+    owners.holder.NESTED_REFUSED = False
+
+    with pytest.raises(RuntimeError, match="first import fails"):
+        registry.entries()
+    assert owners.holder.NESTED_REFUSED, "the nested read got the typed error"
+    assert registry._entries is None, "the nested read published the owner's unfinished entries"
+
+    assert _names(registry) == ["providers.hook_timeout_s"]
+    assert owners.holder.RUNS.count(owner) == 2, "the retry ran the owner again"

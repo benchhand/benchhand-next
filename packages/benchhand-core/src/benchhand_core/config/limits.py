@@ -56,6 +56,10 @@ class DuplicateLimitError(ValueError):
     """A name that two declared entries share."""
 
 
+class LimitRegistryError(RuntimeError):
+    """A registry read made on the thread that is importing the owners, before they are all collected."""
+
+
 @dataclass(frozen=True)
 class LimitEntry:
     """One registered limit (FR-071). ``settings`` is the owner's generated settings model; its field named by
@@ -146,8 +150,7 @@ class LimitRegistry:
     publishes them all at once under the lock. A failed import, a missing or malformed ``LIMITS`` or a name
     declared twice makes the read raise and publishes nothing, so the next read starts again from a clean state.
     A reader therefore sees every owner's entries or an exception, never part of them. An owner that reads the
-    registry during its own import reads its own partly run module, so the read publishes only if the owner has
-    already set ``LIMITS``, which is then whole.
+    registry during its own import, on the collecting thread, gets ``LimitRegistryError`` and nothing is published.
 
     Tests build a registry over owners of their own; the module's ``REGISTRY`` is built over ``LIMIT_OWNERS``."""
 
@@ -155,6 +158,7 @@ class LimitRegistry:
         self._owners = tuple(owners)
         self._entries: Mapping[str, LimitEntry] | None = None
         self._lock = threading.Lock()
+        self._local = threading.local()
 
     def entries(self) -> tuple[LimitEntry, ...]:
         """Every entry, sorted by name, once the owners' entries are published."""
@@ -169,7 +173,13 @@ class LimitRegistry:
         published = self._entries
         if published is not None:
             return published
-        collected = _collect(self._owners)
+        if getattr(self._local, "collecting", False):
+            raise LimitRegistryError("the limit registry was read while its owners were being imported")
+        self._local.collecting = True
+        try:
+            collected = _collect(self._owners)
+        finally:
+            self._local.collecting = False
         with self._lock:
             if self._entries is None:
                 self._entries = collected
@@ -182,8 +192,12 @@ def _collect(owners: Sequence[str]) -> Mapping[str, LimitEntry]:
     declared: list[LimitEntry] = []
     for owner in owners:
         limits = getattr(importlib.import_module(owner), "LIMITS", None)
-        if not isinstance(limits, tuple) or not all(isinstance(entry, LimitEntry) for entry in limits):
-            raise TypeError(f"limit owner {owner} doesn't export LIMITS, a tuple of LimitEntry")
+        if (
+            not isinstance(limits, tuple)
+            or not limits
+            or not all(isinstance(entry, LimitEntry) for entry in limits)
+        ):
+            raise TypeError(f"limit owner {owner} doesn't export LIMITS, a non-empty tuple of LimitEntry")
         declared.extend(limits)
     names = [entry.name for entry in declared]
     taken = sorted({name for name in names if names.count(name) > 1})

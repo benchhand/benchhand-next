@@ -6,7 +6,11 @@
 owner declares its entries as a module-level tuple of ``LimitEntry`` named ``LIMITS``, and the registry imports
 the listed modules on its first read, so an owner left off the list would leave its limits unchecked. The scan
 runs both ways: every module that defines a module-level tuple of ``LimitEntry`` is listed, and every listed
-module exports ``LIMITS``."""
+module exports ``LIMITS``.
+
+Limit of the scan: it doesn't resolve package aliases (``import benchhand_core as bh;
+bh.config.LimitEntry(...)``) or relative imports (``from ..config import LimitEntry``). It is a lint aid; the
+authoritative check is the run-time one, that each listed owner exports a non-empty ``LIMITS`` tuple."""
 
 from __future__ import annotations
 
