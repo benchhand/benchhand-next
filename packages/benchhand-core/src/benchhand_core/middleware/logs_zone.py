@@ -22,12 +22,16 @@ import stat
 from pathlib import Path
 
 from benchhand_core.middleware.step import CallContext
+from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.state import user_folders
 
-PROJECT_LOGS = Path(".benchhand") / "logs"
-"""The logs zone, relative to the project root."""
-# STUB(bhn-p33n): spec 003's logs zone gives the folder.
-STATE_LOGS = Path("logs")
+_LAYOUT = ProjectLayout(Path())
+"""A layout rooted at the empty path, so that its zone paths are the parts below any anchor."""
+PROJECT_LOGS = _LAYOUT.logs
+"""The logs zone, relative to the project root (spec 003's layout)."""
+AUDIT_LOGS = _LAYOUT.audit_logs
+"""The audit folder inside it, relative to the project root (spec 003's layout)."""
+STATE_LOGS = Path("logs")  # FR-045: fixed at <state>/logs/audit/, independent of the project layout.
 """The logs zone of a call with no project, relative to the user state directory (FR-045)."""
 
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
@@ -59,11 +63,16 @@ def open_logs_folder(context: CallContext, *private: str) -> int:
     return folder
 
 
-def open_log_file(folder: int, name: str, *, readable: bool = False) -> int:
+def open_log_file(folder: int, name: str, *, readable: bool = False, create: bool = True) -> int:
     """The handle of the log file ``name`` in ``folder``, opened to append and set to mode 0600; also to read
-    when ``readable``. Raises ``OSError`` when it isn't a regular file with one link or its mode can't be set."""
+    when ``readable``; made when missing unless ``create`` is False, when a missing file raises
+    ``FileNotFoundError``. Raises ``OSError`` when it isn't a regular file with one link or its mode can't be
+    set."""
     access = os.O_RDWR if readable else os.O_WRONLY
-    log = _open_creating(folder, name, access)
+    if create:
+        log = _open_creating(folder, name, access)
+    else:
+        log = os.open(name, access | (_LOG_FILE & ~os.O_CREAT), dir_fd=folder)
     try:
         status = os.fstat(log)
         if not stat.S_ISREG(status.st_mode):

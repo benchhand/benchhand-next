@@ -113,6 +113,9 @@ class _NoFacts:
     def newly_expected_checks(self) -> Sequence[str] | None:
         return None
 
+    def migrated_gate_version(self, decision: str) -> str | None:
+        return None
+
 
 NO_FACTS: MigrationFacts = _NoFacts()
 

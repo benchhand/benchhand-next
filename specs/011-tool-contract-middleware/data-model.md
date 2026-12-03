@@ -102,6 +102,11 @@ Source: `contracts/tool/audit.tsp`, namespace `Tool.Audit`, model `AuditEntry`. 
 `.benchhand/logs/audit/<YYYY-MM-DD>.jsonl`, or in `logs/audit/` under the user state directory for a call with no
 project (research R9).
 
+Each audit file's name starts with its UTC day. The day's first file is `<YYYY-MM-DD>.jsonl`. Each rotation by size
+starts `<YYYY-MM-DD>.<n>.jsonl`, where n is 1, 2 and so on. Under the audit's write lock, a writer picks n as the
+highest n of that day plus 1. Pruning by age and by the byte budget removes the oldest file first, ordered by the
+parsed date and then n as a number, never by the file name's text (FR-047, FR-071).
+
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `time` | when the call ended | `Jobs.Job.Timestamp` | FR-043 |

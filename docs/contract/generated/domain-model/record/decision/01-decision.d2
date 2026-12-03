@@ -52,6 +52,7 @@ direction: right
     "informed": "people"
     "accepts": "acceptance_scope"
     "confirms": "decisions"
+    "migrated_gate": "migrated_gate"
   }
   "record_decision__acceptance_scope": {
     class: owned
@@ -62,6 +63,13 @@ direction: right
     "version": "version" { constraint: "req" }
     "bundle": "sealed_bundle_path" { constraint: "req" }
     "result": "sha256" { constraint: "req" }
+  }
+  "record_decision__migrated_gate": {
+    class: owned
+    label: "migrated_gate  «type»"
+    shape: sql_table
+    "from": "stage" { constraint: "req" }
+    "to": "stage" { constraint: "req" }
   }
   "record_decision": {
     class: union
@@ -84,3 +92,4 @@ direction: right
 "aggregate__record_decision"."record_decision__gate_decision"."approval" -> "aggregate__record_decision"."record_decision__approval": "approval [0..1]" { class: composition }
 "aggregate__record_decision"."record_decision__gate_decision"."commits" -> "aggregate__record_decision"."record_decision__commitment_scope": "commits [0..1]" { class: composition }
 "aggregate__record_decision"."record_decision__design_decision"."accepts" -> "aggregate__record_decision"."record_decision__acceptance_scope": "accepts [0..1]" { class: composition }
+"aggregate__record_decision"."record_decision__design_decision"."migrated_gate" -> "aggregate__record_decision"."record_decision__migrated_gate": "migrated_gate [0..1]" { class: composition }

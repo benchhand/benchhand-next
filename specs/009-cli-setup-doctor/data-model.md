@@ -215,6 +215,16 @@ failed step gives `error` with its finding first. `apply` without `consent` give
 `setup.plan_changed` and the new plan as its payload, and no step runs (FR-067). A dry run, a decline and a
 refusal make no setup change; the chain still writes its audit entry for each call (FR-070).
 
+**Provisional setup findings** (from PR 134, bead bhn-yvp5; wording under owner review on bhn-xb05). The
+planner adds these codes beyond the two above, until the owner settles them:
+
+| Code | When | Message |
+| --- | --- | --- |
+| `setup.source_failed` | A step source raised while making its plan, or gave a step the contract refuses. The planner refuses the planning call and any apply, and keeps none of that source's steps. | A setup step source couldn't plan its steps (errno or exception name), so the plan isn't complete. |
+| `setup.step_failed` | A step's source raised while it ran, or gave an outcome the planner doesn't know. Only that step fails. | The step (step id) failed (errno or exception name). |
+| `setup.root_unreadable` | The planner can't read the project root's file-system identity, which the digest binds. It refuses the planning call and any apply before it calls a source. | Setup can't read the project folder's identity (errno name), so it made no plan. |
+| `setup.freecad_declined` | The user declined the FreeCAD download. This warning's action names both ways to add FreeCAD later. | The FreeCAD download was declined, so drawings, assemblies and FEA stay unavailable until a supported FreeCAD is present. |
+
 ### Warm-up (Phase 4)
 
 Source: `contracts/env/warm.tsp`, namespace `Env.Warm`. `WarmInput` is `Tool.Descriptor.NoArguments` and carries

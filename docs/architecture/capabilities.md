@@ -14,16 +14,16 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
-| P2 | 27 | 1 | 1 | 24 | 1 | 0 | 25 | 2 |
+| P2 | 28 | 1 | 1 | 25 | 1 | 0 | 25 | 3 |
 | P3 | 11 | 0 | 1 | 8 | 2 | 0 | 9 | 2 |
 | P4 | 32 | 0 | 0 | 24 | 8 | 0 | 23 | 9 |
 | P5 | 9 | 0 | 0 | 7 | 1 | 1 | 7 | 2 |
 | P6 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
-| no phase | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 5 |
+| no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 109 (40 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
+MCP tools: 110 (41 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -71,6 +71,7 @@ MCP tools: 109 (40 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | Assembly steps and joint evidence | core | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 1 | 0 |
 | [annotation-set](#annotation-set) | Annotation set | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [middleware-chain](#middleware-chain) | Middleware chain | core | `containers.md:middleware` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
+| [design-recheck](#design-recheck) | Design recheck record | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
 | [freecad-environment-pins](#freecad-environment-pins) | FreeCAD addon pins and Python lock | contracts | `containers.md:freecadProvider` | built | baseline | `contracts` | 0 | 0 |
 | [purchased-part-fidelity](#purchased-part-fidelity) | Bought-part fidelity levels | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [supplier-calibration](#supplier-calibration) | Supplier data as calibration | contracts | `containers.md:record` | planned | baseline | `contracts`, `packages/benchhand-core` | 0 | 0 |
@@ -87,7 +88,7 @@ MCP tools: 109 (40 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 1 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 0 | 1 |
-| [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 6 | 0 |
+| [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 7 | 0 |
 | [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand` | 0 | 0 |
 | [gate-packet](#gate-packet) | Gate packet | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
@@ -163,7 +164,6 @@ MCP tools: 109 (40 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [design-recheck](#design-recheck) | Design recheck record | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
 | [scratch-workspaces](#scratch-workspaces) | Scratch workspaces for worker units | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
 | [policy-provider](#policy-provider) | Default policy provider | providers | `containers.md:policy` | planned | deferred | `providers/policy-default` | 0 | 0 |
 | [container-launcher](#container-launcher) | Container launcher | distribution | `layers.md:containerDir` | planned | deferred | `packages/benchhand`, `container` | 0 | 2 |
@@ -210,6 +210,7 @@ flowchart LR
     assembly_steps_and_coupons["Assembly steps and joint evidence<br/>P2, planned"]:::planned
     annotation_set["Annotation set<br/>P2, planned"]:::planned
     middleware_chain["Middleware chain<br/>P2, planned"]:::planned
+    design_recheck["Design recheck record<br/>P2, planned"]:::planned
     freecad_environment_pins["FreeCAD addon pins and Python lock<br/>P2, built"]:::built
     purchased_part_fidelity["Bought-part fidelity levels<br/>P2, planned"]:::planned
     supplier_calibration["Supplier data as calibration<br/>P2, planned"]:::planned
@@ -284,7 +285,6 @@ flowchart LR
     golden_parity["Golden end-to-end parity<br/>P7, planned"]:::planned
   end
   subgraph phase_no phase["no phase"]
-    design_recheck["Design recheck record<br/>no phase, planned"]:::open
     scratch_workspaces["Scratch workspaces for worker units<br/>no phase, planned"]:::open
     policy_provider["Default policy provider<br/>no phase, planned"]:::open
     container_launcher["Container launcher<br/>no phase, planned"]:::open
@@ -333,7 +333,7 @@ flowchart LR
   annotation_set -.-> record_store
   middleware_chain -.-> contract_validation
   middleware_chain -.-> gate_policy
-  design_recheck -.->|no phase| evidence_assessment
+  design_recheck -.-> evidence_assessment
   scratch_workspaces -.->|no phase| record_store
   scratch_workspaces -.->|no phase| model_build
   scratch_workspaces -.->|no phase| state_database
@@ -572,8 +572,8 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `project.questions` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py questions` |
 | `project.record_profile` | [project-profile](#project-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py record` |
 | `recheck.diff` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | dropped | catalogue: `stamp.py` | – |
-| `recheck.stamp` | [design-recheck](#design-recheck) | write | not yet defined | not yet defined | sync | none | no phase | proposed | catalogue: `stamp.py` | `stamp.py` |
-| `recheck.verify` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | proposed | catalogue: `stamp.py` | `stamp.py --verify`, `stamp.py --verify --committed` |
+| `recheck.stamp` | [design-recheck](#design-recheck) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `stamp.py` | `stamp.py` |
+| `recheck.verify` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `stamp.py` | `stamp.py --verify`, `stamp.py --verify --committed` |
 | `record.add_bom_row` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.add_evidence` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.add_interface` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
@@ -587,6 +587,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.set_machine_profile` | [machine-profile](#machine-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py write` |
 | `record.set_route` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
 | `record.validate` | [record-validate](#record-validate) | read | not yet defined | `common/finding.schema.json` | sync | none | P3 | proposed | catalogue: `validate.py` | `validate.py` |
+| `record.write_decision` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/012-decisions-approvals/spec.md:515` | – |
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
@@ -750,7 +751,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (125)
+### Missing interfaces (126)
 
 #### Capabilities with no MCP tool (17)
 
@@ -777,7 +778,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [record-ops](#record-ops): no tool returns the published schemas or the accepted values.
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (102)
+#### Tools with no contract (103)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -859,6 +860,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `record.set_machine_profile`: input and output
 - `record.set_route`: input and output
 - `record.validate`: input
+- `record.write_decision`: input and output
 - `release.package`: input
 - `render.compare`: input and output
 - `render.product`: input and output
@@ -1102,7 +1104,7 @@ The plan names policy-default and the recheck and work modules, and no phase of 
 
 - Pointers: `docs/architecture/containers.md:178`
 - Blocking: yes. Owner: project-owner. Decision needed: The phase that delivers policy-default and the recheck and work modules.
-- Cited by: [design-recheck](#design-recheck), [scratch-workspaces](#scratch-workspaces), [policy-provider](#policy-provider), [fact-cache](#fact-cache), `recheck.stamp`, `recheck.verify`, `recheck.diff`, `work.init`, `work.build`, `work.deliver`
+- Cited by: [scratch-workspaces](#scratch-workspaces), [policy-provider](#policy-provider), [fact-cache](#fact-cache), `recheck.diff`, `work.init`, `work.build`, `work.deliver`
 
 ### artifact-placement
 
@@ -1708,16 +1710,16 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Design recheck record.** Write or verify the recheck record for the staged index before a commit of hw/ changes, and show what changed since it was stamped.
 
 - Layer and container: core, `containers.md:domain`
-- Phase and status: no phase, planned, deferred
+- Phase and status: P2, planned, deferred
 - Owner: `packages/benchhand-core`
 - Contracts: –
 - MCP tools: `recheck.stamp`, `recheck.verify`, `recheck.diff`
 - CLI: –
 - Depends on: [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0003
+- Note: Open question no-phase resolved for this capability by spec 013 (owner, 2026-12-03, clarify Q2). Phase 2 delivers the recheck services and Phase 3 binds their tools; installing a git hook is out of scope.
 - Source: plan: `docs/design-plan.md:505`
 - Prototype: `skills/cad-recheck/scripts/stamp.py`
-- Open questions: [no-phase](#no-phase)
 
 ### scratch-workspaces
 
@@ -1822,7 +1824,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P3, planned, baseline
 - Owner: `packages/benchhand`, `packages/benchhand-core`
 - Contracts: `record/requirements.schema.json`, `record/interfaces.schema.json`, `record/part.schema.json`, `record/bom-row.schema.json`, `record/manufacturing-evidence.schema.json`
-- MCP tools: `record.add_requirement`, `record.add_interface`, `record.add_part`, `record.set_route`, `record.add_evidence`, `record.add_bom_row`
+- MCP tools: `record.add_requirement`, `record.add_interface`, `record.add_part`, `record.set_route`, `record.add_evidence`, `record.add_bom_row`, `record.write_decision`
 - CLI: –
 - Depends on: [record-store](#record-store), [mcp-server](#mcp-server)
 - ADRs: ADR-0007, ADR-0017, ADR-0018

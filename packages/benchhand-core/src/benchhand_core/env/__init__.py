@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The environment doctor (spec 009, FR-019 to FR-030): ``DoctorService`` runs ``CheckSource`` objects and folds
-their checks into a ``DoctorReport``."""
+their checks into a ``DoctorReport``. The setup planner lives in ``benchhand_core.env.setup``."""
 
 from __future__ import annotations
 
