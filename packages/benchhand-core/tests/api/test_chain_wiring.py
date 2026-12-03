@@ -28,7 +28,10 @@ from benchhand_core.middleware import (
     findings,
 )
 from benchhand_core.middleware.cache import CacheStep
+from benchhand_core.middleware.chain import ChainSteps
+from benchhand_core.middleware.provenance import ProvenanceStep
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR
+from benchhand_core.middleware.step import CacheOutcome, Step
 from benchhand_core.record.finding import Finding, Severity
 from middleware.conftest import encoded, write_registry
 
@@ -151,10 +154,12 @@ def test_a_registry_load_with_a_body_that_has_no_descriptor_is_refused(tmp_path:
 @dataclass
 class StandInCache:
     """A recording stand-in for the cache slot. It keeps a deep copy of each envelope it stores, answers a later
-    lookup with a copy, and fails a store when told to."""
+    lookup with a copy, and fails a store when told to. ``received`` keeps each object ``store`` got, uncopied,
+    so a test can check that the step handed over a copy."""
 
     lookups: int = 0
     stores: list[Envelope] = field(default_factory=list)
+    received: list[Envelope] = field(default_factory=list)
     failing: bool = False
 
     def lookup(self, call: CallState) -> Envelope | None:
@@ -162,9 +167,46 @@ class StandInCache:
         return copy.deepcopy(self.stores[-1]) if self.stores else None
 
     def store(self, envelope: Envelope) -> None:
+        self.received.append(envelope)
         if self.failing:
             raise OSError("the store is down")
         self.stores.append(copy.deepcopy(envelope))
+
+
+@dataclass
+class AddsAFindingOnLookup(StandInCache):
+    """A cache whose lookup adds a finding to the call it gets and answers a miss."""
+
+    def lookup(self, call: CallState) -> Envelope | None:
+        call.added.append(Finding(code="synthetic.lookup", severity=Severity.info, path="x", message="seen"))
+        return super().lookup(call)
+
+
+class MarksAHitThenRaises:
+    """A step in the cache's place that marks the call a hit on the way in and then fails."""
+
+    def inbound(self, call: CallState) -> Envelope | None:
+        call.cache_outcome = CacheOutcome.hit
+        raise RuntimeError("fails after marking a hit")
+
+    def outbound(self, call: CallState) -> None:
+        return None
+
+    def commit(self, call: CallState) -> None:
+        return None
+
+
+class FailsOutbound:
+    """A step that fails on the way out, as a provenance step that leaves no stamp does."""
+
+    def inbound(self, call: CallState) -> Envelope | None:
+        return None
+
+    def outbound(self, call: CallState) -> None:
+        raise RuntimeError("no stamp")
+
+    def commit(self, call: CallState) -> None:
+        return None
 
 
 @dataclass
@@ -195,12 +237,19 @@ def without_chain_warnings(result: Envelope) -> list[BenchhandFinding]:
     return [f for f in result.findings if not f.code.startswith("chain.")]
 
 
+def cache_steps(registry: ToolRegistry, log: Log, cache: Step) -> ChainSteps:
+    """Recording steps, with the real provenance step, whose stamp a stored miss needs, and ``cache`` in the
+    cache's place."""
+    provenance = ProvenanceStep({name: registry.schemas(name) for name in TOOLS})
+    return recording_steps(log)._replace(provenance=provenance, cache=cache)
+
+
 def cache_chain(registry: ToolRegistry, log: Log, cache: StandInCache, tool: str, body: Envelope) -> Chain:
-    """The real chain's wiring with a recording step in every place but the cache, over ``tool`` returning
-    ``body``."""
+    """The real chain's wiring with the real provenance and cache steps and a recording step in every other
+    place, over ``tool`` returning ``body``."""
     bound = registry.tools()[tool]
     tools = {tool: replace(bound, body=lambda call: body)}
-    return Chain._with_steps(tools, recording_steps(log)._replace(cache=CacheStep(cache)))  # noqa: SLF001
+    return Chain._with_steps(tools, cache_steps(registry, log, CacheStep(cache)))  # noqa: SLF001
 
 
 @pytest.mark.parametrize("tool", TOOLS)
@@ -270,19 +319,60 @@ def test_slots_a_failed_store_stores_nothing_and_warns_after_the_envelope_is_val
     assert cache.stores == []
     assert result.status is EnvelopeStatus.ok
     assert [f.code for f in result.findings] == [findings.CACHE_FAILED]
+    assert result.findings[0].after_cut is True  # added at commit, after the MCP cut (FR-028)
     assert log.events.count("validation.outbound") == 2  # the warning is checked, after the first pass
     assert log.events[-2:] == ["validation.outbound", "telemetry.commit"]
+
+
+def test_slots_an_ok_result_with_no_stamp_leaves_the_cache_empty(registry: ToolRegistry, log: Log) -> None:
+    cache = StandInCache()
+    steps = cache_steps(registry, log, CacheStep(cache))._replace(provenance=FailsOutbound())
+    chain = recording_chain(registry, steps)
+
+    first = chain.call(READ, ARGUMENTS, context())
+    second = chain.call(READ, ARGUMENTS, context())
+
+    assert cache.stores == []
+    assert (first.status, first.provenance) == (EnvelopeStatus.ok, None)
+    assert log.events.count(f"body:{READ}") == 2  # the second call missed too
+    for result in (first, second):
+        assert [f.code for f in result.findings] == [findings.PROVENANCE_NOT_STAMPED]
+
+
+def test_slots_a_cache_step_that_marks_a_hit_and_raises_leaves_the_call_a_stamped_miss(
+    registry: ToolRegistry, log: Log
+) -> None:
+    chain = recording_chain(registry, cache_steps(registry, log, MarksAHitThenRaises()))
+
+    result = chain.call(READ, ARGUMENTS, context())
+
+    assert f"body:{READ}" in log.events
+    assert [f.code for f in result.findings] == [findings.CACHE_FAILED]
+    assert result.provenance is not None  # the failed step's hit mark was undone, so the result is stamped
+    assert result.provenance.cached is False
+
+
+def test_slots_a_lookup_gets_a_copy_of_the_call(registry: ToolRegistry, log: Log) -> None:
+    cache = AddsAFindingOnLookup()
+
+    result = cache_chain(registry, log, cache, READ, ok_envelope()).call(READ, ARGUMENTS, context())
+
+    assert cache.lookups == 1
+    assert result.findings == []  # the finding the lookup added to its copy never reached the call
+    assert len(cache.stores) == 1
 
 
 def test_slots_a_step_after_the_cache_that_edits_the_envelope_in_place_and_raises_leaves_the_stored_entry_unchanged(
     registry: ToolRegistry, log: Log
 ) -> None:
     cache = StandInCache()
-    steps = recording_steps(log)._replace(cache=CacheStep(cache), telemetry=EditsInPlaceThenRaises())
+    steps = cache_steps(registry, log, CacheStep(cache))._replace(telemetry=EditsInPlaceThenRaises())
 
     result = recording_chain(registry, steps).call(READ, ARGUMENTS, context())
 
     assert len(cache.stores) == 1
+    # The step handed the store a copy, which the later step's edit in place didn't reach.
+    assert (cache.received[0].findings, cache.received[0].warm) == ([], True)
     assert cache.stores[0].findings == []
     assert cache.stores[0].warm is True
     assert result.warm is True  # the chain undid the failed step's edit too

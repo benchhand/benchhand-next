@@ -9,8 +9,9 @@ already carries the stamp's ``cached`` flag, so the step list doesn't change whe
 
 The step asks the cache for an answer on the way in (after validation and policy, so a refused call never reaches
 it), and offers it the miss at commit, on the final stamped envelope, when the status is ``ok`` (research R6, "The
-commit phase"). A failed ``store`` gives the ``chain.cache.failed`` warning and nothing stored; a failed lookup
-runs the body as a miss.
+commit phase"). A miss that has no stamp, because the provenance step failed, isn't offered: a later lookup would
+refuse it. A failed ``store`` gives the ``chain.cache.failed`` warning and nothing stored; a failed lookup
+runs the body as a miss. The lookup gets a copy of the call, so it can't change the call it answers.
 
 Whatever fills the slot MUST:
 
@@ -25,6 +26,7 @@ Whatever fills the slot MUST:
 
 from __future__ import annotations
 
+import copy
 from typing import Protocol
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -36,14 +38,14 @@ class Cache(Protocol):
     """What fills the cache slot."""
 
     def lookup(self, call: CallState) -> Envelope | None:
-        """The stored envelope of the call, with the miss's stamp in it, or None on a miss. Return a copy. The
-        step marks the stamp ``cached`` true, so the cache needn't."""
+        """The stored envelope of the call, with the miss's stamp in it, or None on a miss. ``call`` is a copy, and
+        the answer must be one too. The step marks the stamp ``cached`` true, so the cache needn't."""
         ...
 
     def store(self, envelope: Envelope) -> None:
-        """Keep the final envelope of a miss whose status is ``ok``. It is a copy the step made, but the cache
-        still keeps its own deep copy, and publishes atomically as its last operation that can fail. Raise to
-        report that nothing was stored."""
+        """Keep the final envelope of a miss whose status is ``ok`` and that has its stamp. It is a copy the step
+        made, but the cache still keeps its own deep copy, and publishes atomically as its last operation that can
+        fail. Raise to report that nothing was stored."""
         ...
 
 
@@ -55,7 +57,7 @@ class CacheStep:
         self._cache = cache
 
     def inbound(self, call: CallState) -> Envelope | None:
-        hit = self._cache.lookup(call)
+        hit = self._cache.lookup(copy.deepcopy(call))
         if hit is None:
             call.cache_outcome = CacheOutcome.miss
             return None
@@ -71,11 +73,13 @@ class CacheStep:
         return None
 
     def commit(self, call: CallState) -> None:
-        # Only a call that reached the cache and missed is offered, and only an ok result (FR-053).
+        # Only a call that reached the cache and missed is offered, only an ok result (FR-053), and only with the
+        # stamp a hit replays (FR-050).
         envelope = call.envelope
         if (
             call.cache_outcome is CacheOutcome.miss
             and envelope is not None
             and envelope.status is EnvelopeStatus.ok
+            and envelope.provenance is not None
         ):
             self._cache.store(envelope.model_copy(deep=True))

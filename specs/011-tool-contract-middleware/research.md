@@ -395,8 +395,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   | the job follow-up action: `jobs.status` or `jobs.result` and a job id of at most 64 characters | about 200 |
   | `truncated` with its counts and payload size, the status, the verdict and the keys | about 250 |
   | `FALLBACK_BYTES`, `pending` | about 14,150 |
-  | `CHAIN_RESERVE_BYTES`: four fixed findings of about 400 each | about 1,600 |
-  | total, against spec 008's 20,000-byte bound | about 15,750 |
+  | `CHAIN_RESERVE_BYTES`: five fixed findings of about 400 each | about 2,000 |
+  | total, against spec 008's 20,000-byte bound | about 16,150 |
 
   A `refused` fallback holds `FALLBACK_REASON_BYTES` (1 KiB) in place of the job handle and its follow-up
   action, so it is about 10 KB smaller.

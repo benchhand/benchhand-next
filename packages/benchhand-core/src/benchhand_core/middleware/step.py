@@ -279,7 +279,8 @@ class Step(Protocol):
         ...
 
     def commit(self, call: CallState) -> None:
-        """After the whole outbound pass, on the audit and telemetry steps only: record the final result."""
+        """After the whole outbound pass, on the audit, cache and telemetry steps only, in that order: record the
+        final result, and on the cache step store an ``ok`` miss."""
         ...
 
 

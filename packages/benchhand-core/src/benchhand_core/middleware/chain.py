@@ -10,7 +10,8 @@ audit, provenance, cache, telemetry. Inbound they act in
 that order, and the first envelope a step returns, a refusal or a cache answer, ends the inbound pass and skips
 the body. Outbound every step acts in reverse on whatever envelope the call has, with the cut between
 provenance and audit (FR-063). Then audit, cache and telemetry commit, in that order, on the final envelope; a
-warning a commit adds is placed after the cut, and the envelope is validated once more.
+warning a commit adds is placed after the cut, carries ``after_cut: true`` on a call that was cut, and the
+envelope is validated once more.
 
 Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
 envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
@@ -36,6 +37,7 @@ from benchhand_core.middleware.findings import Placement, place_owned
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.provenance import ProvenanceStep
 from benchhand_core.middleware.step import (
+    CacheOutcome,
     CallContext,
     CallState,
     Envelope,
@@ -197,9 +199,9 @@ class Chain:
     def _commit(self, run: _Run) -> None:
         steps = self._steps
         _attempt(run, "audit", ChainPass.commit, _commit_of(steps.audit))
-        warned = _place_added(run.call, Placement.after_cut)
+        warned = _place_committed(run.call)
         _attempt(run, "cache", ChainPass.commit, _commit_of(steps.cache))
-        warned = _place_added(run.call, Placement.after_cut) or warned
+        warned = _place_committed(run.call) or warned
         if warned:
             # A warning added at commit comes after the outbound validation check, so the envelope is checked
             # once more (research R6, "The commit phase").
@@ -228,6 +230,7 @@ class _Snapshot:
     descriptor: ToolDescriptor | None
     unknown_tool_digest: str | None
     envelope: Envelope | None
+    cache_outcome: CacheOutcome | None
     report: ToolReport
     added: list[Finding]
     added_owners: list[str | None]
@@ -248,6 +251,7 @@ class _Snapshot:
             descriptor,
             call.unknown_tool_digest,
             envelope,
+            call.cache_outcome,
             report,
             added,
             list(call.added_owners),
@@ -261,9 +265,10 @@ class _Snapshot:
             self.refusal,
             self.envelope,
         )
-        call.descriptor, call.unknown_tool_digest, call.report = (
+        call.descriptor, call.unknown_tool_digest, call.cache_outcome, call.report = (
             self.descriptor,
             self.unknown_tool_digest,
+            self.cache_outcome,
             self.report,
         )
         call.added[:] = self.added
@@ -336,6 +341,14 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
             run.call.report.freeze()
         _attribute_added(run.call, None)
     return envelope.model_copy(deep=True)
+
+
+def _place_committed(call: CallState) -> bool:
+    """Place the findings a commit added after the cut. On a call that was cut, each carries ``after_cut: true``,
+    because it isn't in the saved result (FR-028; plan A9). True when it placed any."""
+    if bounding.cuts(call.context):
+        call.added[:] = [finding.model_copy(update={"after_cut": True}) for finding in call.added]
+    return _place_added(call, Placement.after_cut)
 
 
 def _place_added(call: CallState, placement: Placement) -> bool:
