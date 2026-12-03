@@ -116,7 +116,7 @@ A user without FreeCAD runs `benchhand setup` and agrees to the download. Spec 0
 
 A provider's manifest lists addons at full commit ids and a hashed lock of their pure-Python dependencies, as SheetMetal needs networkx. Before the provider runs, the runtime installs each addon at its commit, checks that the checkout is that commit, installs the locked packages, and makes them visible only to that provider's FreeCAD.
 
-**Why this priority**: Sheet-metal unfold (spec 34) and the part-source generators need addons (CAD-libraries D-44, D-45). Spec 005 handed this spec the commit check (plan M19).
+**Why this priority**: Sheet-metal unfold (list item 34) and the part-source generators need addons (CAD-libraries D-44, D-45). Spec 005 handed this spec the commit check (plan M19).
 
 **Independent Test**: Build a FreeCAD environment for a synthetic provider with two addons from local fixture repositories and a lock. Then move one repository's commit so that the checkout differs from the pin, and change one byte of the lock.
 
