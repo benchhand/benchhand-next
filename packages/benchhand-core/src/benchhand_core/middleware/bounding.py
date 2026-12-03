@@ -18,7 +18,12 @@ def bound(envelope: Envelope, context: CallContext) -> Envelope:
     return envelope
 
 
+def cuts(context: CallContext) -> bool:
+    """Whether a call in ``context`` is cut: only one that came through the MCP surface is."""
+    return context.surface is Surface.mcp
+
+
 def cut(call: CallState) -> None:
     """Cut the call's envelope when the call came through the MCP surface."""
-    if call.context.surface is Surface.mcp and call.envelope is not None:
+    if cuts(call.context) and call.envelope is not None:
         call.envelope = bound(call.envelope, call.context)

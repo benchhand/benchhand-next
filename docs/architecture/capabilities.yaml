@@ -1680,11 +1680,13 @@ capabilities:
     no_tool_reason: A CLI extension point.
   - id: freecad-runtime
     title: FreeCAD provider and supported versions
-    purpose: Find FreeCAD (FREECADCMD, PATH, the macOS bundle, an
-      AppImage, the managed directory), install a supported version
-      with consent from freecad-versions.toml, refuse a version that
-      isn't on the list with a fix, and run freecadcmd jobs. A compatibility
-      suite qualifies each new FreeCAD release in CI.
+    purpose: Find FreeCAD (FREECADCMD, which never falls back, then
+      the managed directory, PATH, the macOS bundle and an AppImage, taking
+      the first supported one), install a supported version with consent
+      from freecad-versions.toml into the user data folder, refuse a version
+      that isn't on the list with a fix, and run each hook call as its own
+      freecadcmd job. A compatibility suite qualifies each new FreeCAD release
+      in CI.
     layer: providers
     container: containers.md:freecadProvider
     phase: 4
@@ -2752,8 +2754,9 @@ capabilities:
       - contracts/provider/manifest.tsp
     note: The contract is built (manifest schema 1.1.0), so contracts owns
       it. Installing the addons, checking each commit after checkout and
-      checking the lock's bytes are runtime work, deferred to the environment
-      builder (spec 010) and the FreeCAD runtime (spec 28, providers/freecad).
+      installing the hashed lock are runtime work of the FreeCAD runtime
+      (spec 015, providers/freecad), in the freecad environment build under
+      spec 010's builder policy (owner, clarify 2026-12-03).
     source:
       kind: plan
       ref: docs/design-plan.md:690
@@ -3384,6 +3387,24 @@ tools:
       ref: impact.py
     replaces:
       - impact.py
+  - name: flow.migrate
+    capability: flow-engine
+    access: write
+    input: flow/migration.schema.json
+    output: flow/migration.schema.json#/$defs/MigrationResult
+    envelope: sync
+    gate: none
+    phase: 3
+    flag: flow-migration
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/flow/migration.tsp:24
+    note: The opt-in move to the hybrid flow profile (spec 001, FR-075).
+      A preview unless apply, which takes the preview's digest. Behind the
+      flow-migration feature flag, off by default. The contract and the
+      body exist; no edge binds the body yet (spec 011, FR-022), and the
+      body refuses until the hybrid profile loads (bhn-fl87).
   - name: project.open
     capability: project-session
     access: read
@@ -4376,7 +4397,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:715
+      ref: specs/011-tool-contract-middleware/spec.md:717
     note: Spec 008 owns its input contract, which holds the retrieve
       handle, and its payload contract.
   - name: docs.get

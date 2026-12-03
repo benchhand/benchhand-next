@@ -9,7 +9,9 @@ skips every inbound step and the body (``dispatch``). The six steps sit in a fix
 audit, provenance, cache, telemetry. Inbound they act in
 that order, and the first envelope a step returns, a refusal or a cache answer, ends the inbound pass and skips
 the body. Outbound every step acts in reverse on whatever envelope the call has, with the cut between
-provenance and audit (FR-063). Then audit and telemetry commit, in that order, on the final envelope.
+provenance and audit (FR-063). Then audit, cache and telemetry commit, in that order, on the final envelope; a
+warning a commit adds is placed after the cut, carries ``after_cut: true`` on a call that was cut, and the
+envelope is validated once more.
 
 Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
 envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
@@ -19,13 +21,17 @@ the outbound and commit passes like any envelope."""
 from __future__ import annotations
 
 import copy
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
 
+from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from pydantic import BaseModel
 
 from benchhand_core.middleware import bounding, failures
+from benchhand_core.middleware.audit import AuditStep, audit_defaults
+from benchhand_core.middleware.cache import Cache, CacheStep
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.digest import text_sha256
 from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
@@ -34,7 +40,9 @@ from benchhand_core.middleware.findings import Placement, place_owned
 from benchhand_core.middleware.policy import PolicyStep, StageCheck, StageCheckUnavailable
 from benchhand_core.middleware.provenance import ProvenanceStep
 from benchhand_core.middleware.step import (
+    CacheOutcome,
     CallContext,
+    CallFacts,
     CallState,
     Envelope,
     JsonObject,
@@ -43,6 +51,7 @@ from benchhand_core.middleware.step import (
     ToolReport,
     ValidationStep,
 )
+from benchhand_core.middleware.telemetry import Telemetry, TelemetryStep
 from benchhand_core.middleware.validation import ContractValidation
 from benchhand_core.record.finding import Finding
 
@@ -68,10 +77,14 @@ class ChainSlots:
     stage_check: StageCheck = field(default_factory=StageCheckUnavailable)
     """The policy step's stage check, asked about every ``seal``, ``freeze`` and ``release`` call (FR-040). The
     default refuses each of them (FR-032)."""
-    cache: None = None
-    """The cache; bhn-w1l5 gives the slot its type."""
-    telemetry: None = None
-    """The telemetry; bhn-w1l5 gives the slot its type."""
+    audit: AuditSettings = field(default_factory=audit_defaults, kw_only=True)
+    """The audit's retention and lock wait (FR-047, FR-068), given by keyword only so the positional order stays
+    ``stage_check``, ``cache``, ``telemetry``. STUB(bhn-3ncn): the default stands until spec 009's audit table in
+    ``benchhand.toml`` gives them (plan.md, M9)."""
+    cache: Cache | None = None
+    """The cache; None passes every call through (FR-053)."""
+    telemetry: Telemetry | None = None
+    """The telemetry; None passes every call through (FR-054)."""
 
 
 class ChainSteps(NamedTuple):
@@ -99,15 +112,15 @@ class PassThroughStep:
 
 
 def _steps_for(slots: ChainSlots, schemas: Mapping[str, ToolSchemas]) -> ChainSteps:
-    # The cache and telemetry slots are empty until bhn-w1l5 gives them types, so those positions pass through.
+    # An empty cache or telemetry slot passes through.
     # The provenance step's provider host is NoProviderHost, STUB(bhn-funs), so the Phase 2 provider list is empty.
     return ChainSteps(
         validation=ContractValidation(schemas),
         policy=PolicyStep(slots.stage_check),
-        audit=PassThroughStep(),
+        audit=AuditStep(slots.audit),
         provenance=ProvenanceStep(schemas),
-        cache=PassThroughStep(),
-        telemetry=PassThroughStep(),
+        cache=PassThroughStep() if slots.cache is None else CacheStep(slots.cache),
+        telemetry=PassThroughStep() if slots.telemetry is None else TelemetryStep(slots.telemetry),
     )
 
 
@@ -148,13 +161,17 @@ class Chain:
         (FR-064, FR-067, FR-069). The chain owns what it works on: it copies the registry's descriptor, the body's
         envelope and a step's answer as each comes in, and the envelope it returns, so no step or body can change
         an object the caller, the registry or a step keeps."""
+        started = time.monotonic()
         dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface)
+        facts = CallFacts(started=started, dispatch_refused=isinstance(dispatched, DispatchRefused))
         tool = dispatched.tool
         if tool is None:
             # The raw name stays here: the call's state holds only its digest (FR-066).
-            call = CallState(descriptor=None, unknown_tool_digest=text_sha256(tool_name), context=context)
+            call = CallState(
+                descriptor=None, unknown_tool_digest=text_sha256(tool_name), context=context, facts=facts
+            )
         else:
-            call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context)
+            call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context, facts=facts)
         run = _Run(call)
         if isinstance(dispatched, DispatchRefused):
             call.envelope = dispatched.envelope.model_copy(deep=True)
@@ -192,9 +209,17 @@ class Chain:
             )
 
     def _commit(self, run: _Run) -> None:
-        _attempt(run, "audit", ChainPass.commit, _commit_of(self._steps.audit))
-        _place_added(run.call, Placement.after_cut)
-        _attempt(run, "telemetry", ChainPass.commit, _commit_of(self._steps.telemetry))
+        steps = self._steps
+        _attempt(run, "audit", ChainPass.commit, _commit_of(steps.audit))
+        warned = _place_committed(run.call)
+        _attempt(run, "cache", ChainPass.commit, _commit_of(steps.cache))
+        warned = _place_committed(run.call) or warned
+        if warned:
+            # A warning added at commit comes after the outbound validation check, so the envelope is checked
+            # once more (research R6, "The commit phase").
+            _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+            _place_added(run.call, Placement.validation_first)
+        _attempt(run, "telemetry", ChainPass.commit, _commit_of(steps.telemetry))
 
 
 @dataclass
@@ -216,7 +241,9 @@ class _Snapshot:
     refusal: tuple[RefusedArgument, ...] | None
     descriptor: ToolDescriptor | None
     unknown_tool_digest: str | None
+    facts: CallFacts
     envelope: Envelope | None
+    cache_outcome: CacheOutcome | None
     report: ToolReport
     added: list[Finding]
     added_owners: list[str | None]
@@ -236,7 +263,9 @@ class _Snapshot:
             call.refusal,
             descriptor,
             call.unknown_tool_digest,
+            call.facts,
             envelope,
+            call.cache_outcome,
             report,
             added,
             list(call.added_owners),
@@ -250,9 +279,11 @@ class _Snapshot:
             self.refusal,
             self.envelope,
         )
-        call.descriptor, call.unknown_tool_digest, call.report = (
+        call.descriptor, call.unknown_tool_digest, call.facts, call.cache_outcome, call.report = (
             self.descriptor,
             self.unknown_tool_digest,
+            self.facts,
+            self.cache_outcome,
             self.report,
         )
         call.added[:] = self.added
@@ -327,12 +358,21 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     return envelope.model_copy(deep=True)
 
 
-def _place_added(call: CallState, placement: Placement) -> None:
+def _place_committed(call: CallState) -> bool:
+    """Place the findings a commit added after the cut. On a call that was cut, each carries ``after_cut: true``,
+    because it isn't in the saved result (FR-028; plan A9). True when it placed any."""
+    if bounding.cuts(call.context):
+        call.added[:] = [finding.model_copy(update={"after_cut": True}) for finding in call.added]
+    return _place_added(call, Placement.after_cut)
+
+
+def _place_added(call: CallState, placement: Placement) -> bool:
     """Move the findings steps added into the envelope by ``placement``, dropping none (FR-028, FR-029), and keep
     the owner of each finding beside it. An envelope whose ``findings`` is no list keeps them waiting, so outbound
-    validation still sees the malformed result, and rebuilds it with them."""
+    validation still sees the malformed result, and rebuilds it with them. True when it placed any."""
     envelope = _envelope(call)
-    if call.added and isinstance(envelope.findings, list):
+    placed = bool(call.added) and isinstance(envelope.findings, list)
+    if placed:
         findings, owners = place_owned(
             envelope.findings, call.owners_of_findings(), call.added, call.added_owners, placement
         )
@@ -340,6 +380,7 @@ def _place_added(call: CallState, placement: Placement) -> None:
         call.finding_owners = owners
         call.added.clear()
         call.added_owners.clear()
+    return placed
 
 
 def _envelope(call: CallState) -> Envelope:

@@ -210,8 +210,12 @@ def context(project: Path | None = None, surface: Surface = Surface.mcp) -> Call
 
 
 def snapshot(folder: Path) -> dict[str, bytes]:
+    """Every file of the project but the logs zone, where each call writes its audit entry (FR-043, FR-045)."""
+    logs = folder / ".benchhand" / "logs"
     return {
-        path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()
+        path.relative_to(folder).as_posix(): path.read_bytes()
+        for path in folder.rglob("*")
+        if path.is_file() and not path.is_relative_to(logs)
     }
 
 
@@ -400,7 +404,9 @@ def test_every_value_outside_i_json_is_reported_in_document_order(stand_in_folde
 
 def direct_step(folder: Path) -> tuple[ContractValidation, CallState]:
     """The envelope stand-in's validation step, called directly with values the strict parser never returns."""
-    registry = ToolRegistry.load({}, defined_flags=set(), enabled_flags=set(), folder=folder)
+    registry = ToolRegistry.load(
+        dict.fromkeys(STAND_IN_INPUTS, Bodies().body), defined_flags=set(), enabled_flags=set(), folder=folder
+    )
     step = ContractValidation({ENVELOPE_TOOL: registry.schemas(ENVELOPE_TOOL)})
     return step, CallState(descriptor=tool_descriptor(ENVELOPE_TOOL), context=context())
 
