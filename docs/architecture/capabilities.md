@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 5 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 109 (40 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
+MCP tools: 110 (41 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
 
 ## Capabilities by phase
 
