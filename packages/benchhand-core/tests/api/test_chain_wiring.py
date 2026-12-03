@@ -247,7 +247,7 @@ def cache_steps(registry: ToolRegistry, log: Log, cache: Step) -> ChainSteps:
 def cache_chain(registry: ToolRegistry, log: Log, cache: StandInCache, tool: str, body: Envelope) -> Chain:
     """The real chain's wiring with the real provenance and cache steps and a recording step in every other
     place, over ``tool`` returning ``body``."""
-    bound = registry.tools()[tool]
+    bound = registry._tools_for_chain()[tool]  # noqa: SLF001 (the registry's chain-only tool set)
     tools = {tool: replace(bound, body=lambda call: body)}
     return Chain._with_steps(tools, cache_steps(registry, log, CacheStep(cache)))  # noqa: SLF001
 
