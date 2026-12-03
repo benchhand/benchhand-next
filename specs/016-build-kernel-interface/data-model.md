@@ -12,12 +12,34 @@ The fields of each contract that [plan.md](plan.md) lists. The TypeSpec under `c
 
 ### `KernelBuildParams` (extends `HookParamsBase`)
 
+`input` is a union on `input.stage`. One build sends one `parts` request to each kernel provider it needs, then one `assemble` request (FR-057, FR-058; research R16, R17).
+
+#### `stage: parts`
+
 | Field | Type | Rule |
 | --- | --- | --- |
-| `input.parts` | `KernelBuildPart[]`, 1 or more | Unique by `pn`. The result follows this order (FR-002). |
-| `input.trees` | `ExportTree[]` | One per exported model, an assembly or a single part (FR-021). |
+| `input.stage` | `"parts"` | |
+| `input.parts` | `KernelBuildPart[]`, 1 or more | Unique by `pn`. The result follows this order (FR-002). Every part names this provider's kernel. |
 | `input.workers` | integer, 1 to 64 | The host's `kernel.build_workers`, already capped by the CPUs and the parts. |
 | `input.font` | `{path: AbsPath, sha256}`, optional | The pinned font. Required when a part has text (FR-027). |
+
+#### `stage: assemble`
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `input.stage` | `"assemble"` | |
+| `input.trees` | `ExportTree[]`, 1 or more | One per exported model, an assembly or a single part (FR-021). |
+| `input.geometry` | `PartGeometry[]` | Unique by `pn`. Exactly one entry for each part that a leaf of any tree names, and no other. |
+| `input.outputs` | `{model, productStep, sceneStep, productGlb, sceneGlb}[]`, each path an `AbsPath` under `outDir` | One per tree. |
+
+### `PartGeometry`
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `pn` | part number | |
+| `step` | `{path: AbsPath, sha256}` | A host verified copy (spec 010 FR-015) or a stored output that passed the reuse check (FR-020). The provider hashes the file before it reads it, and fails the request with `kernel.geometry_mismatch` on a difference. |
+| `glb` | `{path: AbsPath, sha256}` | The same rule. |
+| `source` | `built` or `reused` | For the log and the payload only. The provider treats both alike. |
 
 ### `KernelBuildPart`
 
@@ -39,14 +61,18 @@ The fields of each contract that [plan.md](plan.md) lists. The TypeSpec under `c
 | `model` | `assembly` id or part number | |
 | `product` and `scene` | `TreeNode` | From spec 006's resolver (research R14). |
 
-`TreeNode` has `key` (a subassembly id or a reserved group name), `label`, `hidden` and `children`. A child is another `TreeNode` or a leaf `{occurrence, pn, placement}`. `placement` is a 4×4 row-major matrix of 16 numbers in millimetres. The role, context group and purchased class come from `Records.Assembly` and `Records.Part` by reference (spec 006 plan, M6).
+`TreeNode` has `key` (a subassembly id or a reserved group name), `label`, `hidden` and `children`. A child is another `TreeNode` or a leaf `{occurrence, pn, placement}`. A leaf's `pn` resolves to its `PartGeometry` entry, so the leaf carries no path of its own. `placement` is a 4×4 row-major matrix of 16 numbers in millimetres. The role, context group and purchased class come from `Records.Assembly` and `Records.Part` by reference (spec 006 plan, M6).
 
 ### `KernelBuildResult` (extends `HookResultBase`)
 
+`output` follows the request's stage.
+
 | Field | Type | Rule |
 | --- | --- | --- |
+| `output.stage` | `"parts"` or `"assemble"` | The request's stage. |
 | `output.kernel` | `{name, version}` | FR-005. The pins come from the host's environment key, not from the provider (research R4). |
-| `output.parts` | `KernelBuildPartResult[]` | One per requested part, in request order (FR-002). |
+| `output.parts` | `KernelBuildPartResult[]` | `parts` only. One per requested part, in request order (FR-002). |
+| `output.models` | `{model, files: {path, sha256}[]}[]` | `assemble` only. One per tree, in request order, each also listed as an artifact. |
 
 ### `KernelBuildPartResult`
 
@@ -75,7 +101,7 @@ The fields of each contract that [plan.md](plan.md) lists. The TypeSpec under `c
 
 | Tool | Access | Execution | Input | Payload |
 | --- | --- | --- | --- | --- |
-| `model.build` | write | sync-or-job | `{parts?: pn[], kernel?: cadquery or build123d}` | `{job_id, built: pn[], reused: pn[], failed: pn[]}` |
+| `model.build` | write | sync-or-job | `{parts?: pn[], kernel?: cadquery or build123d}` | `{job_id, built: pn[], reused: pn[], failed: pn[], assembly: built or reused or not_run}`. One `job_id` for the whole build, the parent job's (FR-057). |
 | `model.export` | write | sync-or-job | `{version, parts?, formats}` | the export result's `files` and `checks` |
 | `model.measure` | read | sync | `{version, from, to}`, each a part, face or point reference | `{distance_mm, method: exact}` |
 | `model.section` | read | sync-or-job | `{version, plane, parts?}` | `{area_mm2, perimeter_mm, svg?}`, the SVG as an artifact |
@@ -96,7 +122,7 @@ Each tool's `stage_gate_class` is `none` (FR-015). `model.check` isn't here: it 
 | `budget_s` | number | The budget in force. |
 | `complete` | boolean | false when any row is `approximate` or `unknown`. |
 
-`DiffRow` has `pn`, `state` (`unchanged`, `changed`, `added`, `removed`, `error`), `method` (`hash`, `exact`, `approximate` or `unknown`), and for `changed` the fields `shared_mm3`, `a_only_mm3` and `b_only_mm3`. For `approximate` it also has `pitch_mm`, and for `error` a `message`. The result has no `verdict` (FR-041; IR-201).
+`DiffRow` has `pn`, `state` (`unchanged`, `changed`, `added`, `removed`, `error`), `method` (`hash`, `exact`, `approximate` or `unknown`), and for `changed` the fields `shared_mm3`, `a_only_mm3` and `b_only_mm3`. For `approximate` it also has `pitch_mm`, for `unknown` a `reason` (`budget`, when the budget ran out before or during its exact operation, or `provider_failed`), and for `error` a `message`. The result has no `verdict` (FR-041; IR-201).
 
 ### `SdkDescription` (`contracts/sdk/describe.tsp`)
 
@@ -110,7 +136,7 @@ Written by the provider under `outDir`, then copied by `model.build` into the st
 | --- | --- | --- |
 | `pn` | part number | |
 | `kernel` | `{name, version}` | |
-| `part_key` | sha256 | From `benchhand_core.kernel.keys` (research R4). The host fills it in. |
+| `part_key` | sha256 | From `benchhand_core.kernel.keys` (research R4). The host fills it in. Absent when the provider's code isn't covered by its environment key, and then the record never stands in for a build (FR-059). |
 | `outputs` | `{path, sha256, step_data_sha256?}[]` | `step_data_sha256` for STEP only (research R5). Paths are relative to `build/`. |
 | `metrics` | `{volume_mm3, solids, faces, bounds_mm}` | |
 | `readback` | `{valid, solids_match, agreement}` | `agreement` is `agree`, `disagree` or `unknown` (FR-024). |
@@ -130,7 +156,13 @@ Written by the provider under `outDir`, then copied by `model.build` into the st
 A part in one build goes through this order:
 
 1. `requested`.
-2. `reused`, when its key matches a stored record whose outputs all still hash right (FR-020). Otherwise `dispatched`.
+2. `reused`, when its key matches a stored record whose outputs all still hash right (FR-020, FR-059). Otherwise `dispatched`, in the `parts` request to its kernel's provider.
 3. A dispatched part ends as `pass` or `fail`.
 
-A build fails when any part fails, and it then writes no `build.json` (spec 003 FR-022). It writes `build.json` last only when every part has passed or was reused.
+The build as a whole goes through this order (research R16):
+
+1. `parts`: the `parts` requests run, one per provider with a part to build, in parallel.
+2. `assemble`: when every part has passed or was reused, the `assemble` request runs, unless its own key matches a stored assembly (research R17).
+3. `staging`: the server writes the staged build, with `build.json` last.
+
+A build fails when any part fails or any request fails, and is cancelled when its parent job is cancelled. In both cases every active request is cancelled, and nothing is written to staging (FR-057; spec 003 FR-022).

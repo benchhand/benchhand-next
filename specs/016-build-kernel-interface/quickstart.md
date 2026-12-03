@@ -17,11 +17,11 @@ How a reviewer checks that the spec is met once its blocks have landed. The shap
 ## 1. The contracts (K1)
 
 ```sh
-just contracts --check
+just contracts-check
 uv run pytest -q tests/test_kernel_contracts.py
 ```
 
-Expected: no drift, and every example of the nine changed or new contracts validates. `kernel/inspect` accepts each of its seven operations and refuses an unknown one.
+Expected: no drift, and every example of the nine changed or new contracts validates. `kernel/build` accepts its `parts` and `assemble` stages, and `kernel/inspect` accepts each of its seven operations and refuses an unknown one.
 
 ## 2. The part SDK (K2)
 
@@ -50,7 +50,8 @@ Expected: both providers pass spec 010's kit (SC-001). A model with no header, o
 ## 4. A build (K4)
 
 ```sh
-just kernel-test build123d -- providers/kernel/tests/kernel/test_build.py
+just kernel-test build123d -- providers/kernel/tests/kernel/test_build.py providers/kernel/tests/kernel/test_assemble.py
+uv run pytest -q packages/benchhand-core/tests/kernel/test_coordinator.py packages/benchhand-core/tests/kernel/test_keys.py
 uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k build
 ```
 
@@ -61,7 +62,11 @@ Expected:
 - two builds of the same inputs, and builds with 1 and 4 workers, give byte-identical STEP files and manifests (SC-002);
 - a one-part change rebuilds exactly that part (SC-003);
 - stderr holds no OCCT banner byte and no ANSI escape (SC-006);
-- the product and scene trees of the synthetic assembly, with one context part, one tool and one kit item, match spec 006's expected trees (SC-004).
+- the product and scene trees of the synthetic assembly, with one context part, one tool and one kit item, match spec 006's expected trees (SC-004);
+- a two-kernel build returns one handle, sends one request on each provider's connection and one assembly request, and its progress sums the parts of both children;
+- cancelling that build cancels both children and leaves no file in staging, and so does a failing child (SC-010);
+- an assembly that mixes parts from both kernels with reused parts writes product and scene files byte-identical to a cold build (SC-010);
+- a provider whose code has no wheel hash in its environment key reuses nothing and reports `kernel.reuse_unkeyed`.
 
 ## 5. Export, inspect and diff (K5 to K7)
 
@@ -74,7 +79,8 @@ Expected:
 
 - every 3MF validates against the 3MF Consortium schemas, and two writes of one mesh are byte-identical (SC-005);
 - `model.inspect` on a synthetic STEP file gives its faces, bounds and a distance, the record is unchanged, and a malformed query gives one finding;
-- a diff of two versions that differ in one part returns status ok, no verdict and that one part. A diff past a 1 s budget reports no unreached part as unchanged (SC-008).
+- a diff of two versions that differ in one part returns status ok, no verdict and that one part. A diff past a 1 s budget reports no unreached part as unchanged (SC-008);
+- a diff whose exact operation on one slow part runs past a 1 s budget stops that operation, reports the part `unknown` with the reason `budget`, and keeps the rows already completed.
 
 ## 6. The standalone script (K8)
 

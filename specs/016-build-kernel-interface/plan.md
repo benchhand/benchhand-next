@@ -17,7 +17,7 @@ The plan gives the `kernel` provider kind real hook contracts, two built-in kern
 1. **K1, the contracts.** The kernel hook params and results, the tool inputs and descriptors, the version-diff result, the part build record and the kernel settings table. This is what other specs block on, so it lands first and alone.
 2. **K2, the part SDK** (`benchhand-sdk`). It needs no host and no provider, so it runs in parallel with K3.
 3. **K3, the kernel provider package**: header parsing, the worker pool, the write guard, quiet OCCT logs and the stdout capture.
-4. **K4, the build**, in two halves: the `kernel/build` hook in the provider (K4a), and `model.build` in the server (K4b), which writes the staged build.
+4. **K4, the build**, in two halves. K4a is the `kernel/build` hook in the provider, with its `parts` and `assemble` stages. K4b is `model.build` in the server: its build coordinator runs one child job per provider and one for the assembly, then writes the staged build.
 5. **K5, export** (STL and the 3MF writer). **K6, inspect.** **K7, diff.** These three can run in parallel once K4a lands.
 6. **K8, the standalone script** (FR-050), and the closing end-to-end build.
 
@@ -39,7 +39,7 @@ Every block is Phase 4. Until K4b passes its end-to-end test, the `model.*` tool
 
 **Testing** (`docs/testing.md`):
 
-- Unit tests: `packages/benchhand-core/tests/kernel/` for the host side (part key, tree message, staging write, limits), and `providers/kernel/tests/unit/` for the parts that need no kernel (header parser, 3MF writer, mesh checks, STEP header fixer, the diff budget logic).
+- Unit tests: `packages/benchhand-core/tests/kernel/` for the host side (part key, build coordinator, tree message, staging write, limits), and `providers/kernel/tests/unit/` for the parts that need no kernel (header parser, 3MF writer, mesh checks, STEP header fixer, the diff budget logic).
 - Contract tests in `tests/`, for the new contracts' examples.
 - API tests in `packages/benchhand-core/tests/api/test_model_tools.py`. They drive the tools through spec 011's chain and spec 010's host against a fake kernel provider, with no real kernel.
 - Kernel tests, which need a real kernel, are the provider's own tests (`docs/testing.md`, Rules). They live in `providers/kernel/tests/kernel/` and `packages/benchhand-sdk/tests/`, and run in each kernel's environment as their own CI job (`just kernel-test cadquery|build123d`).
@@ -63,7 +63,7 @@ Every block is Phase 4. Until K4b passes its end-to-end test, the `model.*` tool
 - limits come from the registry, marked `STUB(bhn-ektj)` until an entry exists (ADR-0024);
 - no new dependency in `benchhand-core`.
 
-**Scale/Scope**: 55 FRs, 7 stories, 8 tools. The largest fixture is lamp-arm, with 19 STEP files.
+**Scale/Scope**: 59 FRs, 7 stories, 8 tools. The largest fixture is lamp-arm, with 19 STEP files.
 
 ## Constitution Check (before design)
 
@@ -80,10 +80,10 @@ Every block is Phase 4. Until K4b passes its end-to-end test, the `model.*` tool
 | VII. STEP AP242 | Pass | Every build writes STEP AP242 with a fixed header (FR-019, FR-022), and a product file and a scene file (FR-021). |
 | VIII. Rewrite to the prototype's behaviour | Pass | No prototype code is copied. The prototype's tests are ported as named cases, and `reference/` stays read-only. |
 | IX. Tests test real behaviour | Pass | Kernel tests run the real kernels in their own environments. API tests use a fake provider over the real host. All fixtures are synthetic or lamp-arm. |
-| X. Public by default | Pass | New files carry SPDX headers, and the SDK and provider package are MPL-2.0. Logs carry no home paths (spec 010 FR-073). |
+| X. Public by default | Pass for the SDK. Pending D1 for the provider code | New files carry SPDX headers, and logs carry no home paths (spec 010 FR-073). The `benchhand-sdk` licence is settled: MPL-2.0 (the owner's licence decision, 2026-12-03; spec FR-054, A-13). The licence and distribution of the provider code, `benchhand-kernel`, are part of D1, which is with the owner. The plan recommends MPL-2.0, and that isn't decided. |
 | Constraints | Pass, with one flag | The kernel tools sit behind the flag `kernel-tools` until K4b's end-to-end test passes. The flag's owner is this spec, and its removal date is the Phase 4 review gate. |
 
-No principle fails.
+No principle fails. Principle X stays pending for the provider code until the owner decides D1.
 
 ## Project Structure
 
@@ -127,6 +127,7 @@ providers/kernel/                     # one distribution, benchhand-kernel; a uv
 │   ├── quiet.py                      # OCCT printers to $/log (FR-012)
 │   ├── capture.py                    # part stdout and stderr, the report hook (FR-013)
 │   ├── build.py, readback.py, manufacture.py, fonts.py
+│   ├── assemble.py                   # the assemble stage: product and scene files from verified geometry (FR-058)
 │   ├── step.py                       # AP242 write, fixed header, data-section sha256
 │   ├── glb.py                        # per-face GLB and the edge layer
 │   ├── threemf.py, stl.py, mesh.py   # kernel-free: the 3MF writer and the mesh checks
@@ -141,7 +142,8 @@ packages/benchhand-sdk/src/benchhand_sdk/
 
 packages/benchhand-core/src/benchhand_core/kernel/
 ├── tools.py                          # the model.* and sdk.describe handlers
-├── build.py                          # model.build: budget, completeness, part keys, dispatch, staging write
+├── build.py                          # model.build: budget, completeness, part keys, dispatch
+├── coordinator.py                    # the parent build: one child job per provider, then the assembly, then staging (FR-057)
 ├── keys.py                           # the part key, on fingerprints.digest
 ├── trees.py                          # the product and scene tree message, from spec 006's resolver
 ├── staging.py                        # the writer half of the staged build, on spec 003's storage
@@ -157,7 +159,7 @@ Each new contract starts provisional at `0.1.0` (`docs/contract/versioning.md`).
 
 | File | Change | Kind | Owner |
 | --- | --- | --- | --- |
-| `contracts/provider/protocol.tsp` | `KernelBuildParams`, `KernelBuildResult`, `KernelExportParams`, `KernelExportResult`, `KernelInspectParams` and `KernelInspectResult` replace the hook-base placeholders. `KernelBuildPart` and `KernelBuildPartResult` gain their fields. The inspect params carry an operation union, which includes `diff`. | minor, the next free minor at merge (`1.3.0` if no other lands first). Narrowing an open `input` is allowed before the first release, and no provider implements the kernel hooks yet (spec 010 plan, its own 1.2.0 note). | spec 016 (spec 010 FR-063 leaves them here) |
+| `contracts/provider/protocol.tsp` | `KernelBuildParams`, `KernelBuildResult`, `KernelExportParams`, `KernelExportResult`, `KernelInspectParams` and `KernelInspectResult` replace the hook-base placeholders. `KernelBuildPart` and `KernelBuildPartResult` gain their fields. The build params and result are a union on `stage`, `parts` or `assemble`, and the assemble stage adds `PartGeometry` and `ExportTree` (FR-058). The inspect params carry an operation union, which includes `diff`. | minor, the next free minor at merge (`1.3.0` if no other lands first). Narrowing an open `input` is allowed before the first release, and no provider implements the kernel hooks yet (spec 010 plan, its own 1.2.0 note). | spec 016 (spec 010 FR-063 leaves them here) |
 | `contracts/model/build.tsp` | New `Model.Build`: `BuildInput`, `BuildPayload` and the `model.build` descriptor. | new, 0.1.0 provisional | spec 016 |
 | `contracts/model/export.tsp` | New `Model.Export`: `ExportInput`, `ExportPayload` and the descriptor. | new, 0.1.0 provisional | spec 016 |
 | `contracts/model/inspect.tsp` | New `Model.Inspect`: one input model per tool, with five descriptors, and a shared `InspectPayload`. | new, 0.1.0 provisional | spec 016 |
@@ -227,21 +229,22 @@ What each block holds:
   - the pins, bead `bhn-s63`, and the bd_warehouse row audit (FR-009);
   - the conformance kit in CI (FR-007);
   - the `just kernel-env` and `just kernel-test` recipes, and the CI job that runs the kernel suites.
-- **K4a** (FR-002 to FR-005, FR-019, FR-021 to FR-027):
+- **K4a** (FR-002 to FR-005, FR-019, FR-021 to FR-027, FR-058's provider half):
   - STEP AP242, with the fixed header and the data-section sha256;
   - the per-face GLB and its edge layer;
-  - the product and scene files from the tree message, bead `bhn-cpd`;
+  - the `assemble` stage: the product and scene files from the tree message and the verified geometry of every leaf, whichever kernel built the part or whether it was reused, bead `bhn-cpd` (research R17);
   - the GLB-to-STEP agreement, and the solid and validity read-back;
   - the manufacturing state, fonts and the error location.
-- **K4b** (FR-014 to FR-020, FR-028, FR-029, FR-051 to FR-053, FR-055, and FR-056's descriptor text):
+- **K4b** (FR-014 to FR-020, FR-028, FR-029, FR-051 to FR-053, FR-055, FR-057, FR-058's host half, FR-059, and FR-056's descriptor text):
   - the descriptor;
   - the budget and completeness checks before dispatch;
-  - the part key and reuse, and the tree message;
-  - the job and the staging writer;
+  - the part key on spec 010's environment key, the rule for code that key doesn't cover, and reuse (research R4);
+  - the tree message and the assembly key (research R17);
+  - the build coordinator: the parent job, one child job per provider, then the assembly job, the aggregated progress, cancel-all and the all-or-nothing staging write (research R16);
   - the `PARAMS` comparison and the limits.
 - **K5** (FR-030 to FR-033): STL, the 3MF writer, the mesh checks and `model.export`.
 - **K6** (FR-034 to FR-038): the five inspect operations, the STEP query, the strict Boolean report and the five tools.
-- **K7** (FR-039 to FR-042): the fast path on the host, the exact partition under the budget, the labelled fallback, error rows and `model.diff`.
+- **K7** (FR-039 to FR-042): the fast path on the host, the exact partition under the budget with each Boolean in a pool worker that is killed at the deadline (research R13), the labelled fallback, error rows and `model.diff`.
 - **K8** (FR-050, SC-009): the standalone run of a build123d `model.py` with the pinned SDK, in a fresh environment.
 - **Closing**: `tests/e2e/test_lamp_arm_build.py`, which builds, exports, inspects and diffs lamp-arm through MCP. Then the flag's removal, and the kernel section of `docs/phases/phase-4.md`.
 
@@ -282,6 +285,31 @@ New cases with no prototype oracle:
 - the diff's status and verdict (IR-201), and a small valid intersection (IR-125);
 - the standalone script (FR-050).
 
+New cases from plan review round 1 (lead ruling, 2026-12-03):
+
+- **The build coordinator** (FR-057; research R16), in `packages/benchhand-core/tests/kernel/test_coordinator.py`, against two fake kernel providers over spec 010's real host and spec 004's real job service:
+  - `test_a_two_kernel_build_returns_one_handle_and_runs_one_request_per_provider_connection`: each fake provider counts the requests on its connection, and each count is 1;
+  - `test_the_parent_progress_sums_the_parts_of_every_child_and_never_decreases`;
+  - `test_cancelling_the_parent_cancels_every_active_child_and_stages_nothing`: both children are mid-request when the cancel arrives, and the staging folder holds no file afterwards;
+  - `test_a_failing_child_cancels_the_other_and_stages_nothing`, with every part's result still in the payload;
+  - `test_staging_is_written_only_after_the_last_child_finishes`;
+  - `test_a_child_refused_for_the_job_limit_fails_the_parent_at_once`.
+- **The assembly request** (FR-058; research R17):
+  - `providers/kernel/tests/kernel/test_assemble.py::test_a_tree_of_parts_from_both_kernels_assembles_on_one_provider`: one CadQuery part and one build123d part in one synthetic assembly, with the trees compared against spec 006's expected groups;
+  - `test_assemble.py::test_a_geometry_file_whose_sha256_differs_fails_the_request`;
+  - `tests/api/test_model_tools.py::test_a_mixed_kernel_build_stages_one_product_and_one_scene_file`;
+  - `test_model_tools.py::test_a_warm_build_assembles_reused_parts_without_a_parts_request`: every part is reused and one placement changes, so only the assembly request is sent, and its product file matches a cold build's byte for byte (SC-010);
+  - `test_model_tools.py::test_an_unchanged_build_sends_no_request` (SC-003).
+- **The reuse rule** (FR-059; research R4), in `packages/benchhand-core/tests/kernel/test_keys.py`:
+  - `test_the_key_takes_the_environment_key_and_is_known_before_the_provider_starts`: the host computes it with no provider process running;
+  - `test_a_changed_initialize_digest_alone_leaves_the_key_unchanged`;
+  - `test_a_provider_whose_code_has_no_wheel_hash_never_reuses`, which reports `kernel.reuse_unkeyed`;
+  - `test_an_absent_digest_is_never_a_match`.
+- **The slow Boolean in a diff** (FR-040; research R13):
+  - `providers/kernel/tests/unit/test_diff_budget.py::test_a_running_operation_is_killed_at_the_deadline_and_completed_rows_are_kept`: a fake exact operation for one part blocks past a 1 s budget, while two others return. The blocked worker is killed, its row is `unknown` with the reason `budget`, the two rows are kept, and the reply comes within the budget plus one second;
+  - `providers/kernel/tests/kernel/test_diff.py::test_one_slow_part_is_unknown_and_the_others_are_exact`: one synthetic part with a high face count under a 1 s budget, and a queue of unreached parts in a second case;
+  - `test_model_tools.py::test_a_provider_that_dies_in_a_diff_leaves_the_fast_path_rows_and_unknown_rows`.
+
 **Not ported**: `test_holes.py` and `test_check_recipe.py`, which test the prototype's form check and read-back recipe. They belong to list item 31 (clarify Q1). `test_output_budget.py` tests the prototype's summary output, which spec 008 owns. `test_store.py`'s garbage collection cases belong to spec 003.
 
 ## Existing beads
@@ -317,6 +345,9 @@ Each bead is enrolled under its block's feature at the tasks step with `bd updat
 | X11 | list items 30, 31, 33, 34, 35, 36, 39 | Consumers of K1 and K2 | They block on K1's or K2's contract bead. |
 | X12 | list item 42 | PyPI publishing of `benchhand-sdk`, and of the provider distributions if D1 is accepted | K8's swap. |
 | X13 | spec 010 and spec 015 | The kernel's pins (FR-005) | Spec 010's environment key (010 FR-030) is the single source. Spec 015's `RuntimeReport` reports what is installed and pins nothing, so this spec doesn't read it (lead ruling, 2026-12-03). |
+| X14 | spec 010 | A provider-backed job is one request on one connection (010 FR-047). This spec builds within that constraint and leaves spec 010 unchanged. | The build coordinator runs one child job per provider, and one for the assembly, under one parent build job (FR-057; research R16). Spec 010 stays unchanged (lead ruling, plan review round 1, 2026-12-03). |
+| X15 | spec 010 | The environment key before a provider starts (010 FR-030), and the code digest of 010 FR-029 as provenance only | The part key uses the environment key, and keeps the `initialize` digest for provenance (FR-059; research R4). |
+| X16 | spec 004 | A `JobWork` that isn't a POSIX process (004 FR-056, FR-058), child jobs started through the same service, its cancel path and its running-jobs limit (004 FR-055) | The parent build is such a `JobWork`. Spec 004 needs no parent field, because the coordinator holds its children's ids (research R16). |
 
 ## Constitution Check (after design)
 
@@ -324,7 +355,8 @@ Each bead is enrolled under its block's feature at the tasks step with `bd updat
 | --- | --- | --- |
 | II | Pass | Seven new contracts and two changed ones, all in `contracts/`. The diff result is one contract that list item 30 reuses. |
 | III | Pass | One provider distribution with two manifests, so no kernel code sits in two places. The import test of spec 010 covers `benchhand_kernel`. |
-| V | Pass | The fast path compares data-section hashes, so a header change never reads as a geometry change (edit-loop Q6). |
+| V | Pass | The fast path compares data-section hashes, so a header change never reads as a geometry change (edit-loop Q6). A Boolean stopped at the diff deadline reports `unknown`, never unchanged. A provider's code that the environment key doesn't cover is never reused. |
+| VI | Pass | A failed or cancelled build writes nothing to staging (FR-057). |
 | IX | Pass | Kernel tests run in the kernels' own environments, as `docs/testing.md` asks. |
 
 Every other row is unchanged. No principle fails.
@@ -347,6 +379,16 @@ The lead ruled on the plan at `1a37c5e7` on 2026-12-03.
 - **Kernel pins**: spec 010's environment key is the single source (spec A-12). Spec 015's `RuntimeReport` only reports what is installed and pins nothing. See X13.
 - **`benchhand` depends on `benchhand-sdk`**: approved. Both are MPL-2.0 (spec A-13; research R15).
 - **`kernel.build_workers`**: a registry entry with default 4, minimum 1 and ceiling 64, which is 16 times the default (ADR-0024 decision 7). It is an estimate. A project's file may lower it and never raise it. The pool caps it at use by the CPU count and the number of parts. It stays a constant marked `STUB(bhn-ektj)` until the entry lands (research R11).
+
+## Rulings on plan review round 1
+
+The lead approved the fix list for the round 1 review of `30e2b0c9` on 2026-12-03.
+
+- **P1-1, several providers in one build: ruling (A).** A host-side build coordinator in this spec runs one spec 010 job per provider, each obeying 010 FR-047, under one parent build handle. It aggregates part progress across the children, cancels every active child, and stages only after every child finishes. A failed or cancelled child stages nothing. Spec 010 stays unchanged (FR-057; research R16; X14).
+- **P1-2, the assembly request.** A post-build request carries verified geometry for every product and scene leaf, so a tree can mix parts that either kernel built with parts reused from storage (FR-058; research R17).
+- **P1-3, the reuse key.** Wheel-pinned provider code is keyed by spec 010's environment key, which is known before the provider starts, so reuse never needs the `initialize` digest of 010 FR-029. Code that key doesn't cover is reused only under a digest the host verified itself, and an absent digest is never a match (FR-059; research R4).
+- **P2, a Boolean running at the diff deadline.** It runs in a pool worker, which is killed at the deadline. Its part is `unknown`, and completed rows are kept (FR-040; research R13).
+- **Low.** The constitution check marks the provider code's licence pending under D1, and the quickstart uses `just contracts-check`.
 
 ## Extension hooks
 

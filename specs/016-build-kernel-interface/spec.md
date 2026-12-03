@@ -215,6 +215,9 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - A part prints to stdout. The build job's log shows the line under that part (IR-219).
 - A part's process has no checks. The inspection gives a result with no checks and a not-applicable reason (IR-118).
 - A strict Boolean check fails on a bd_warehouse thread. It is reported, never a gate (CAD D-47).
+- A build needs both kernel providers, and the agent cancels it. Every active child job is cancelled, and nothing is staged (FR-057).
+- A build needs both kernel providers, and one of them fails. The other child's results are reported, and nothing is staged (FR-057).
+- A diff's exact operation on one large part is still running when the budget runs out. That operation is stopped, its part is reported unknown, and the rows already completed are kept (FR-040).
 
 ## Requirements *(mandatory)*
 
@@ -243,12 +246,12 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 
 - **FR-014**: `model.build` MUST take a record and return STEP AP242, GLB and the build manifest as artifacts of a staged build in spec 003's staging folder. `model.build`, in the server, MUST write the verified copies that spec 010's host hands it, and MUST write `build.json` last. It MUST NOT write under `.benchhand/sealed/`. Spec 003's `version.seal` moves the staged outputs into `.benchhand/sealed/` and the object store. (Source: ADR-0007; spec 003 FR-015, FR-022, FR-054; spec 010 FR-015. The owner's answer to Q4, 2026-12-03, resolves `artifact-placement`.)
 - **FR-015**: `model.build` MUST be a spec 011 tool descriptor. It MUST NOT be checked against `flow.stage`: building runs at any stage. (Source: spec 011; owner, 2026-11-28, capability `model-build` note.)
-- **FR-016**: A build that can run past about 30 s MUST return a spec 004 job handle, with progress per part. (Source: spec 010 FR-047; spec 004.)
+- **FR-016**: A build that can run past about 30 s MUST return a spec 004 job handle, with progress per part. A build that needs several providers still returns one handle (FR-057). (Source: spec 010 FR-047; spec 004.)
 - **FR-017**: The build MUST run spec 006's record budget check, and spec 007's completeness rule, before it dispatches anything to a provider. A refused record reaches no kernel. (Source: 006 FR-055; 007 FR-018.)
 - **FR-018**: Each part MUST build in its own worker, in parallel up to the limit `kernel.build_workers`. The effective count MUST be at most the number of parts. A failing part MUST fail alone, with the same error a serial build gives. (Source: prototype `test_runner_parallel.py`.)
 - **FR-019**: The STEP bytes, GLB bytes and manifest MUST be the same for one worker and for several, and for two builds of the same inputs. The STEP `FILE_NAME` timestamp MUST be fixed, and the hashed manifest MUST hold no volatile field. (Source: ADR-0023 Decision 12; plan, storage phases; prototype `test_cad_model.py` "the hashed manifest holds no volatile field".)
-- **FR-020**: A build MUST build again only the parts whose inputs changed. A part's key MUST change with every build input (its part folder files except metadata, its runner sources and its runtime) and never with output paths. A stored part result stands in only for a successful build whose files are all present and still hash to their names. (Source: IR-185; prototype `test_store.py`.)
-- **FR-021**: The build MUST write a product file and a scene file for each exported model, an assembly or a single part. GLB files MUST hold the same occurrences. Both follow spec 006 FR-034 to FR-047 and FR-052. (Source: IR-227; constitution VII; bead `bhn-cpd`.)
+- **FR-020**: A build MUST build again only the parts whose inputs changed. A part's key MUST change with every build input (its part folder files except metadata, its runner sources and its runtime, keyed as FR-059 states) and never with output paths. A stored part result stands in only for a successful build whose files are all present and still hash to their names. (Source: IR-185; prototype `test_store.py`.)
+- **FR-021**: The build MUST write a product file and a scene file for each exported model, an assembly or a single part. GLB files MUST hold the same occurrences. Both follow spec 006 FR-034 to FR-047 and FR-052, and the assembly request of FR-058 writes them. (Source: IR-227; constitution VII; bead `bhn-cpd`.)
 - **FR-022**: Each STEP MUST be AP242, with each part's product name read back as the record names it. (Source: constitution VII; prototype "ap242 header and product names read back".)
 - **FR-023**: Each part's GLB MUST hold one glTF primitive per B-rep face, plus an edge layer, and every node's mesh MUST exist with at least one primitive. (Source: CAD D-21; IR-158.)
 - **FR-024**: As a build-time read-back, the build MUST check that each GLB depicts the STEP shape it is placed for. An agreement that abstains MUST be UNKNOWN, never a pass. The result measures the build and judges nothing in the record. (Source: prototype `test_agreement.py`; constitution V; owner, 2026-12-03, Q1.)
@@ -282,7 +285,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 **Diff (`model.diff`)**
 
 - **FR-039**: `model.diff` MUST compare two versions part by part, as an operation on the `kernel/inspect` hook. A part whose STEP data sections hash equal MUST count as unchanged without a geometry comparison. A changed part MUST give its shared, A-only and B-only volumes, by an exact partition. (Source: capability `model-diff`; edit-loop Q6; prototype `test_safe_edits.py` diff cases; owner, 2026-12-03, Q3.)
-- **FR-040**: The exact partition MUST run under the limit `kernel.diff_time_budget_s`. A part the budget doesn't reach MUST be compared by a fallback labelled approximate, or reported unknown, never unchanged. (Source: CAD D-1 B17a; capability `model-diff`.)
+- **FR-040**: The exact partition MUST run under the limit `kernel.diff_time_budget_s`. A part the budget doesn't reach MUST be compared by a fallback labelled approximate, or reported unknown, never unchanged. An exact operation that is still running when the budget runs out MUST be stopped, and its part reported unknown. Every row completed before the budget ran out MUST be kept in the result. (Source: CAD D-1 B17a; capability `model-diff`; lead ruling on plan review round 1, 2026-12-03.)
 - **FR-041**: A successful diff MUST return status ok and no verdict. A failure on one part MUST be an error row for that part, and the diff MUST continue. (Source: IR-201; prototype "diff reports any failure as an error row and keeps going".)
 - **FR-042**: This spec MUST publish the version-diff result as its own contract in `contracts/`, and list item 30's edit loop MUST be able to reuse it unchanged. (Source: capability `model-diff`; capability `edit-loop`; owner, 2026-12-03, Q3.)
 
@@ -317,6 +320,12 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **FR-055**: No kernel provider MAY write into the record, `.benchhand/staging/` or `.benchhand/sealed/`. It writes only under the request's `outDir`, and the server is the only writer of the staged build. (Source: owner, 2026-12-03, Q4; spec 010 FR-015; IR-189.)
 - **FR-056**: The write guard of FR-011 MUST be a Python audit hook in the kernel worker, installed before the model runs. It MUST refuse a write, rename, remove or `chdir` outside the part's run folder, and a subprocess start, and fail the part with `kernel.write_refused`. A provider test MUST show the hook refusing a write outside the run folder. The guard has a stated limit, which the spec, the docs and the `model.build` descriptor's `description` give in these words: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container." (Source: lead ruling on plan D2, 2026-12-03; IR-189.)
 
+**Build coordination, assembly and reuse**
+
+- **FR-057**: A `model.build` MUST send one build request to each kernel provider that its parts need, and then one assembly request (FR-058). When the build runs as a job (FR-016), it MUST be one spec 004 job, the parent build, which returns the build's one handle. Each request MUST then run as its own child job, one request on one connection, as spec 010 FR-047 requires, and the parent MUST NOT send a second request on a child's connection. The parent's progress MUST aggregate the part progress of every child. Cancelling the parent MUST cancel every active child. In either mode, the build MUST write the staged build only after every request has finished, and MUST write nothing to staging when any request fails or is cancelled. (Source: spec 010 FR-047, FR-048; spec 004 FR-056; spec 003 FR-022; lead ruling on plan review round 1, 2026-12-03.)
+- **FR-058**: After every part is built or reused, the build MUST write the product and scene files of FR-021 through one assembly request, which runs as its own child job when the build is a job. The request MUST carry each tree, and the verified geometry of every part that a leaf names. That geometry is the part's STEP and GLB with their sha256, taken from the host's verified copies (spec 010 FR-015) or from the stored outputs that a reused part stands in with. The provider MUST check each sha256 before it reads the file, and MUST fail the request on a mismatch. A tree MAY mix parts built by either kernel and parts reused from storage. The provider that assembles MUST be a fixed function of the set of kernels the record uses, so the same inputs give the same bytes. An assembly whose trees, geometry digests and environment key are unchanged MUST be reused like a part (FR-020). (Source: IR-227; spec 010 FR-015, FR-047; lead ruling on plan review round 1, 2026-12-03.)
+- **FR-059**: The runtime input of a part key MUST be spec 010's environment key (010 FR-030) of the provider that builds the part, which the host knows before it starts that provider. Where the environment key names the provider's code as a distribution with its wheel sha256, that key covers the code. The part key MUST then leave out the code digest that a running provider reports in its `initialize` reply (010 FR-029). Where the environment key doesn't cover the provider's code, a stored result MUST NOT stand in for a build unless a digest that the host verified itself covers that code. An absent digest, or one that only the provider reports, MUST never count as a match. (Source: spec 010 FR-029, FR-030; spec A-12; IR-185; lead ruling on plan review round 1, 2026-12-03.)
+
 ### Key Entities
 
 - **Kernel build request**: the parts to build, each with its part number, model file, model frame, output paths and manufacturing state.
@@ -324,7 +333,9 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **Kernel export request and result**: the built version, the formats, and one artifact per part and format with its sha256.
 - **Kernel inspect request and result**: the operation (measure, section, mass properties, interference, static inspection, a STEP query or a diff), its targets, and exact values or findings, never a verdict over the record.
 - **Version diff result**: a published contract that this spec owns. Per part, it gives unchanged, changed with its shared, A-only and B-only volumes and its method, or an error row, and never a verdict.
-- **Part key**: the hash of a part's build inputs, its runner sources and its runtime, that decides reuse.
+- **Part key**: the hash of a part's build inputs, its runner sources and its runtime, that decides reuse. Its runtime input is spec 010's environment key (FR-059).
+- **Parent build**: the one spec 004 job of a `model.build` that runs as a job. It runs one child job per kernel provider and one assembly job, aggregates their progress, cancels them together, and stages the build only when all of them have finished (FR-057).
+- **Assembly request**: the trees of each exported model, with the verified STEP and GLB of every part a leaf names, whichever kernel built it or whether it was reused (FR-058).
 - **Part SDK**: the importable helpers and their signatures listing, published to PyPI under MPL-2.0.
 
 ## Success Criteria *(mandatory)*
@@ -340,6 +351,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **SC-007**: Every wrong control cut and fuse of the prototype's study B1 and B2 cases fails its opt-in guard, and every unguarded call still passes.
 - **SC-008**: A diff of two versions that differ in one part returns status ok, no verdict and that one part, and a diff past its budget reports no unreached part as unchanged.
 - **SC-009**: A synthetic build123d part with its parameters file rebuilds in an environment with only build123d and the `benchhand-sdk` version its header pins, installed from the package index.
+- **SC-010**: In every tested case, a build of a synthetic assembly that mixes parts from both kernels with parts reused from storage writes `product.step` and `scene.step` byte-identical to a cold build of the same inputs. A cancelled two-provider build leaves no file in staging.
 
 ## Assumptions
 

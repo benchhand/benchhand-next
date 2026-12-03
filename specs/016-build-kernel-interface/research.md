@@ -33,9 +33,12 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 
 ## R4. The part key
 
-- **Decision.** `benchhand_core.kernel.keys` computes the key on the host with `benchhand_core.record.evidence.fingerprints.digest`. The key covers the part number, the kernel, the sha256 of each file of the part folder except metadata, the provider's code digest (spec 010 FR-029) and the environment key (spec 010 FR-030). Output paths and times are left out of it. A stored `PartBuildRecord` stands in for a build only when its key matches and every output it names is present and still hashes to its recorded sha256 (FR-020).
-- **Why.** The environment key already names every distribution with its version and wheel hash, and the code digest covers the provider's own source. Together they are the prototype's "runner sources and runtime" (`test_store.py`). The lead's ruling allows one digest helper only.
-- **Alternatives.** A key computed inside the provider. The host would then have to start a provider to learn that nothing changed, which costs the kernel import that SC-003 exists to avoid.
+- **Decision.** `benchhand_core.kernel.keys` computes the key on the host with `benchhand_core.record.evidence.fingerprints.digest`. The key covers the part number, the kernel, the sha256 of each file of the part folder except metadata, and the environment key of the provider that builds the part (spec 010 FR-030). Output paths and times are left out of it. A stored `PartBuildRecord` stands in for a build only when its key matches and every output it names is present and still hashes to its recorded sha256 (FR-020).
+- **The provider's code (FR-059).** The key leaves out the code digest of spec 010 FR-029. That digest arrives only in a running provider's `initialize` reply, so the host would have to start the provider, and pay the kernel import, to decide that it needn't start it. 010 FR-029 also forbids treating an absent digest as a match. Instead:
+  - **Wheel-pinned code.** Each kernel manifest names a lock, and the lock pins `benchhand-kernel` by name, version and wheel sha256, as it pins every other distribution. The environment key names that wheel hash (010 FR-030), so it covers the provider's code. The host computes the key from the manifest and the lock before it builds the environment or starts the provider. This follows the lead's ruling that kernel pins come from spec 010's environment key (spec A-12, plan X13).
+  - **Code the environment key doesn't cover.** This covers a manifest with no lock, and a provider distribution installed from a directory, an editable install or a VCS source, which has no wheel sha256 in the resolved set. Such a part's key gets no runtime input that the host can trust. A stored result then stands in only when a digest that the host verified itself covers the code. On 2026-12-03 the only such digests are the wheel sha256 and the pinned-file sha256 that the environment builder checks (010 FR-030, FR-071), so in practice every part of such a provider is built again. The build reports this once, as `kernel.reuse_unkeyed` with the provider's name. An absent digest, or one that only the provider reports, is never a match.
+- **Why.** The environment key already names every distribution with its version and wheel hash, so with the provider's own wheel in the lock it is the prototype's "runner sources and runtime" (`test_store.py`). The lead's ruling allows one digest helper only. The rule for uncovered code errs towards a rebuild: a wrong reuse is silent wrong geometry, and a rebuild costs only time.
+- **Alternatives.** A key computed inside the provider. The host would then have to start a provider to learn that nothing changed, which costs the kernel import that SC-003 exists to avoid. Using the `initialize` digest when it is present, which has the same cost and relies on a value that nobody attests (010 FR-029, FR-046).
 
 ## R5. The STEP header and the data-section hash
 
@@ -95,12 +98,21 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 ## R13. The diff
 
 - **Decision.** The fast path runs on the host. A part whose two `PartBuildRecord`s give equal STEP data-section hashes is unchanged. The other parts go to the provider as one `diff` operation. It runs the exact partition, a common and two cuts, part by part under one budget for the whole request. A part the budget doesn't reach is compared by a voxel count at a stated pitch, labelled `approximate`, or is `unknown` when that also can't run. A failure is an error row, and the diff goes on. The result has no verdict.
-- **Why.** The prototype's diff and the CAD-libraries study (D-1 B17a) give this order. IR-201 makes the status ok with no verdict.
-- **Alternatives.** A budget per part, which lets one large part starve the others less visibly.
+- **Stopping a running Boolean (FR-040).** An OCCT Boolean can't be relied on to stop when asked, so the provider never runs one on the thread that keeps time. Each part's exact partition runs in a worker of the pool (R8), one part per worker at a time. The provider's request thread holds the deadline. When the budget runs out:
+  1. the provider kills each worker that is still running an exact operation, with the worker's process kill, and lets the pool replace it;
+  2. each part that was running gets the row `unknown`, with the reason `budget`. Its partial result is dropped, and no voxel count is started for it;
+  3. each part that no worker reached follows the rule above;
+  4. each row that a worker returned before the deadline is kept as it is. Rows are collected as each worker returns, so a kill can't lose them;
+  5. the provider replies with every row, in part-number order.
+
+  Each kernel manifest's `timeouts` entry for `kernel/inspect` is above the budget's ceiling of 480 s (spec 010 FR-019), so the provider replies before the host's deadline would cancel the request. If the provider still dies or misses its deadline, the host keeps its fast-path rows and reports each part it sent as `unknown`, never as unchanged.
+- **Why.** The prototype's diff and the CAD-libraries study (D-1 B17a) give this order. IR-201 makes the status ok with no verdict. A process kill is the only stop that works for native code on both platforms, and the pool already replaces a worker that dies (`test_a_worker_that_dies_fails_only_the_parts_it_did_not_finish`).
+- **Untested.** Whether OCCT's progress indicator, with a user break, stops a Boolean on both OCP versions. If it does, it may be tried before the kill. The kill stays the guarantee.
+- **Alternatives.** A budget per part, which lets one large part starve the others less visibly. Running the Booleans on the request thread, which a long Boolean blocks past every deadline.
 
 ## R14. The tree message
 
-- **Decision.** `benchhand_core.kernel.trees` builds, for each exported model, a product tree and a scene tree from spec 006's resolved group paths. Each node has its stable key, its label and its hidden flag, and each leaf names an occurrence, its part and its placement. `kernel/build` carries the trees. The provider writes `product.step`, `scene.step` and their GLB files from them, and invents no grouping of its own.
+- **Decision.** `benchhand_core.kernel.trees` builds, for each exported model, a product tree and a scene tree from spec 006's resolved group paths. Each node has its stable key, its label and its hidden flag, and each leaf names an occurrence, its part and its placement. The assembly request of R17 carries the trees, and the part requests carry none. The provider writes `product.step`, `scene.step` and their GLB files from them, and invents no grouping of its own.
 - **Why.** Spec 006's research R11 leaves this message to this spec, and its plan's M6 asks for both trees from its resolver, so the rules exist once.
 
 ## R15. `sdk.describe`
@@ -108,3 +120,28 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 - **Decision.** The SDK ships a signature listing as package data, generated from its public functions when the wheel is built. A drift test regenerates it and fails on a difference. `sdk.describe` reads the listing without importing a kernel. `benchhand` depends on `benchhand-sdk`, which has no dependency of its own.
 - **Why.** The tool must answer without a provider. The SDK imports without a kernel (FR-043), so reading its data is safe for the core, and spec 010's import test still holds.
 - **Alternatives.** A `describe` operation on the inspect hook, which starts a kernel to list signatures.
+
+## R16. The build coordinator
+
+- **Decision.** `benchhand_core.kernel.coordinator` runs every build (FR-057). It sends one build request to each kernel provider that the parts need, then one assembly request (R17), then writes the staged build. A provider with nothing to build gets no request.
+  - **As a job.** The build is one spec 004 job of the kind `model.build`, the parent. Its `JobWork` is the coordinator, which isn't a POSIX process and so reports 0 for success and 1 for failure (004 FR-056, FR-058). The kind's registration names both kernel providers (004 FR-054). Each request is a child job of its own: a spec 010 provider-backed job, one request on one connection (010 FR-047). It starts through spec 004's service with the `model.build` descriptor, so it passes spec 011's chain. The coordinator keeps its children's job ids. Spec 004 needs no parent field, because the link is the coordinator's own state.
+  - **Synchronously.** A short build sends the same requests in the same order without child jobs, and follows the same staging rule.
+- **Progress.** Each child's progress comes from its request's `$/progress` (010 FR-048). The parent reports the parts finished over the parts requested, summed across every child, as one fraction that never decreases. The assembly request counts as one more unit.
+- **Cancel.** Cancelling the parent through spec 004's cancel path cancels every child that is still active, through the same path. The parent then ends `cancelled` and writes nothing.
+- **Failure.** When a child fails, the parent cancels the children still active. The payload still lists each part's result, built or failed, so every error reaches the caller. Nothing is staged. A part that passed in a failed build is not stored, so the next build builds it again.
+- **Staging.** The coordinator writes the staged build only after every child has finished and succeeded. It writes the verified copies of each built part's outputs and its `PartBuildRecord`, the stored outputs of each reused part, and the assembly's outputs, with `build.json` last (FR-014, spec 003 FR-022). A server that dies during the write leaves no `build.json`, so spec 003 treats the folder as incomplete.
+- **The job limit.** Spec 004 bounds the running jobs per service (004 FR-055). A two-kernel build holds up to three slots at once: the parent and two children. When spec 004's start returns the limit's finding for a child, the parent fails with that finding at once and cancels the other children. It doesn't wait, so a parent can never wait on a slot that it holds itself.
+- **Why.** Spec 010 FR-047 makes a provider-backed job exactly one request on one connection, and the lead ruled on 2026-12-03 that spec 010 stays unchanged. A record that mixes kernels needs two providers, so one build is several such jobs under one handle.
+- **Alternatives.** One job that sends two requests, which breaks 010 FR-047. Two handles returned to the agent, which pushes the aggregation, the cancel and the all-or-nothing staging onto every caller.
+
+## R17. The assembly request
+
+- **Decision.** The product and scene files come from a second request on the `kernel/build` hook, an assembly request, which runs after every part is built or reused (FR-058). The hook's `input` becomes a union with a `stage` discriminator: `parts` builds parts, and `assemble` writes the trees. The request carries:
+  - each exported model's product tree and scene tree (R14);
+  - for every part that a leaf names, its verified geometry: the STEP and GLB paths with their sha256. For a built part these are the host's verified copies (010 FR-015). For a reused part they are the stored outputs that its `PartBuildRecord` names, after the reuse check has hashed them (FR-020).
+- **Checking.** The provider hashes each file before it reads it, and fails the request with `kernel.geometry_mismatch` on a difference. It reads every part as STEP through OCCT, so a tree may hold parts that either kernel built and parts reused from storage.
+- **Which provider assembles.** A fixed function of the set of kernels the record uses, so the same inputs give the same bytes: the only kernel when there is one, and `kernel-build123d` when there are both (build123d is the default kernel, FR-010).
+- **Reuse.** The assembly has a key of its own, a digest of the tree message, every leaf's STEP and GLB sha256, and the environment key of the provider that assembles (R4). When it matches a stored assembly whose outputs still hash right, the request isn't sent. A build with nothing changed then sends no request at all (SC-003).
+- **Why.** A provider that builds one batch holds only that batch's shapes. It can't place a part that the other kernel built, or one that came from storage, unless the request hands it that part's geometry.
+- **Untested.** That the assembling provider reads STEP files written under the other OCP version without loss, and writes the placed product file byte-stably across runs. The K4a task's first assembly test checks both, on a CadQuery part and a build123d part.
+- **Alternatives.** A fourth hook, `kernel/assemble`, which spec A-1 rules out. Sending the trees with the part requests, which works only when one provider builds every part and nothing is reused.
