@@ -7,13 +7,14 @@ loader's minimum rule for registered limits, and the ceilings derived from the t
 to FR-074; ADR-0024).
 
 ``BenchhandConfig`` 0.1.0 has no tables yet, so the files load against the ``provider/settings`` contract, the
-future ``providers`` table, and each layer is placed under that table. The entries are registered in a
-``LimitRegistry`` of the test's own, so the module's ``REGISTRY`` holds no test entry."""
+future ``providers`` table, and each layer is placed under that table. The entries are declared by an owner of
+the test's own, in a ``LimitRegistry`` of its own, so the module's ``REGISTRY`` holds no test entry."""
 
 from __future__ import annotations
 
-import threading
-import time
+import itertools
+import sys
+import types
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,7 +29,6 @@ from benchhand_core.config import (
     SETTINGS_LIMIT_UNKNOWN,
     ConfigLayer,
     ConfigPaths,
-    DuplicateLimitError,
     LimitEntry,
     LimitRegistry,
     LimitSource,
@@ -68,9 +68,21 @@ JSON_DEPTH = LimitEntry(
 
 
 def _registry(*entries: LimitEntry) -> LimitRegistry:
-    registry = LimitRegistry()
-    registry.register(*(entries or (HOOK,)))
+    """A registry over one owner of the test's own that declares ``entries``, published before it returns, so
+    the owner module leaves ``sys.modules`` again."""
+    name = f"_test_limit_owner_{next(_OWNER_NUMBERS)}"
+    owner = types.ModuleType(name)
+    owner.LIMITS = tuple(entries or (HOOK,))  # type: ignore[attr-defined]
+    sys.modules[name] = owner
+    try:
+        registry = LimitRegistry((name,))
+        registry.entries()
+    finally:
+        del sys.modules[name]
     return registry
+
+
+_OWNER_NUMBERS = itertools.count()
 
 
 def _paths(tmp_path: Path, user: str | None = None, project: str | None = None) -> ConfigPaths:
@@ -306,52 +318,6 @@ def test_a_cli_name_no_entry_has_is_unknown(tmp_path: Path) -> None:
         (SETTINGS_LIMIT_UNKNOWN, "--limit: providers.hook_timeout is not a limit"),
         (SETTINGS_LIMIT_UNKNOWN, "--limit: the name given is not a limit"),
     ]
-
-
-def test_a_second_entry_with_one_name_is_refused() -> None:
-    registry = _registry(HOOK)
-
-    with pytest.raises(DuplicateLimitError, match="providers.hook_timeout_s"):
-        registry.register(JSON_DEPTH, replace(HOOK, owner="another"))
-    with pytest.raises(DuplicateLimitError, match="cel.max_json_depth"):
-        LimitRegistry().register(JSON_DEPTH, JSON_DEPTH)
-    assert registry.entries() == (HOOK,), "a refused call registers none of its entries"
-
-
-class _SlowEntries(dict[str, LimitEntry]):
-    """A registry's entries whose membership check pauses, so two unguarded registrations would both pass it."""
-
-    def __contains__(self, key: object) -> bool:
-        held = super().__contains__(key)
-        time.sleep(0.05)
-        return held
-
-
-def test_two_threads_registering_one_name_leave_one_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    registry = LimitRegistry()
-    monkeypatch.setattr(registry, "_entries", _SlowEntries())
-    candidates = [replace(HOOK, owner="first"), replace(HOOK, owner="second")]
-    start = threading.Barrier(len(candidates))
-    registered: list[LimitEntry] = []
-    refused: list[DuplicateLimitError] = []
-
-    def attempt(entry: LimitEntry) -> None:
-        start.wait()
-        try:
-            registry.register(entry)
-        except DuplicateLimitError as error:
-            refused.append(error)
-        else:
-            registered.append(entry)
-
-    threads = [threading.Thread(target=attempt, args=(entry,)) for entry in candidates]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-    assert (len(registered), len(refused)) == (1, 1)
-    assert registry.entries() == (registered[0],), "the winner's entry is not overwritten"
 
 
 def test_the_units_are_the_six_of_adr_0024() -> None:

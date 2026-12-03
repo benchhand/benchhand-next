@@ -2,9 +2,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The registry loads its owners before any read (ADR-0024; spec 009, FR-071 and FR-077): a fresh process
-that imports only the config API sees spec 009's limits, an owner that won't import fails the read, and an
-owner's ``register()`` during its own import doesn't deadlock."""
+"""The registry loads its owners' declared limits on its first read and publishes them all at once (ADR-0024;
+spec 009, FR-071 and FR-077). A fresh process that imports only the config API sees spec 009's limits; an owner
+that fails, or a name two owners declare, publishes nothing and the next read starts clean; concurrent first
+reads see every entry or an exception; an owner that reads the registry during its own import doesn't deadlock.
+
+The owners here are the test's own modules, written under ``tmp_path`` and run as real imports."""
 
 from __future__ import annotations
 
@@ -12,12 +15,14 @@ import json
 import os
 import subprocess
 import sys
+import textwrap
 import threading
 import types
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from benchhand_core.config import REGISTRY, LimitRegistry, limit_owners, resolve_limits
+from benchhand_core.config import REGISTRY, DuplicateLimitError, LimitRegistry, limit_owners, resolve_limits
 
 SPEC_009_NAMES = [
     "doctor.probe_max_output_bytes",
@@ -49,7 +54,13 @@ def test_a_fresh_process_resolves_the_owners_limits_without_importing_them(tmp_p
         "PYTHONPYCACHEPREFIX": str(tmp_path / "pycache"),
     }
     done = subprocess.run(
-        [sys.executable, "-c", FRESH], env=env, cwd=tmp_path, capture_output=True, text=True, check=True
+        [sys.executable, "-c", FRESH],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
     )
 
     out = json.loads(done.stdout)
@@ -72,36 +83,168 @@ def test_an_owner_that_fails_to_import_fails_every_read() -> None:
             read()
 
 
-OWNER_SOURCE = """\
+HOOK = (
+    'LimitEntry("providers.hook_timeout_s", "010", BenchhandProviderSettingsProvisional, LimitUnit.seconds)'
+)
+LONG_HOOK = 'LimitEntry("providers.long_hook_timeout_s", "010", BenchhandProviderSettingsProvisional, LimitUnit.seconds)'
+OWNER_HEADER = """\
+import sys
 from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
 from benchhand_core.config import LimitEntry, LimitUnit
 
-from {holder} import REGISTRY
-
-REGISTRY.register(
-    LimitEntry("providers.hook_timeout_s", "010", BenchhandProviderSettingsProvisional, LimitUnit.seconds)
-)
-SEEN_DURING_IMPORT = [entry.name for entry in REGISTRY.entries()]
+hold = sys.modules[{holder!r}]
+hold.RUNS.append(__name__)
 """
 
 
-def test_an_owner_registering_and_reading_during_its_own_import_does_not_deadlock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    holder, owner = f"limit_holder_{tmp_path.name}", f"limit_owner_{tmp_path.name}"
+class _Owners:
+    """Owner modules of the test's own under ``tmp_path``, and a holder module they reach for the test's
+    events and counters. Every module is dropped from ``sys.modules`` at the end."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.root, self.prefix = tmp_path, f"limit_owner_{tmp_path.name}"
+        self.holder = types.SimpleNamespace(RUNS=[], STARTED=threading.Event(), RELEASE=threading.Event())
+        self._monkeypatch = monkeypatch
+        monkeypatch.setitem(sys.modules, f"{self.prefix}_holder", self.holder)
+        monkeypatch.syspath_prepend(str(tmp_path))
+
+    def write(self, suffix: str, body: str) -> str:
+        name = f"{self.prefix}_{suffix}"
+        header = OWNER_HEADER.format(holder=f"{self.prefix}_holder")
+        (self.root / f"{name}.py").write_text(header + textwrap.dedent(body), encoding="utf-8")
+        self._monkeypatch.delitem(sys.modules, name, raising=False)
+        return name
+
+
+@pytest.fixture
+def owners(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Owners]:
+    made = _Owners(tmp_path, monkeypatch)
+    yield made
+    for name in [name for name in sys.modules if name.startswith(made.prefix)]:
+        del sys.modules[name]
+
+
+def _names(registry: LimitRegistry) -> list[str]:
+    return [entry.name for entry in registry.entries()]
+
+
+def test_an_owner_that_raises_publishes_nothing_and_a_retry_starts_clean(owners: _Owners) -> None:
+    good = owners.write("good", f"LIMITS = ({LONG_HOOK},)\n")
+    flaky = owners.write(
+        "flaky",
+        f"""\
+        LIMITS = ({HOOK},)
+        if hold.RUNS.count(__name__) == 1:
+            raise RuntimeError("the owner's first import fails")
+        """,
+    )
+    registry = LimitRegistry((good, flaky))
+
+    with pytest.raises(RuntimeError, match="first import fails"):
+        registry.entries()
+    assert registry._entries is None, "the good owner's entries are not published alone"
+
+    assert _names(registry) == ["providers.hook_timeout_s", "providers.long_hook_timeout_s"]
+    assert owners.holder.RUNS.count(flaky) == 2, "the retry ran the owner again, from a clean state"
+
+
+def test_a_name_two_owners_declare_is_refused_and_nothing_is_published(owners: _Owners) -> None:
+    first = owners.write("first", f"LIMITS = ({HOOK}, {LONG_HOOK})\n")
+    second = owners.write("second", f"LIMITS = ({HOOK},)\n")
+    registry = LimitRegistry((first, second))
+
+    for read in (registry.entries, registry.key_paths, lambda: resolve_limits((), registry=registry)):
+        with pytest.raises(DuplicateLimitError, match=r"providers\.hook_timeout_s"):
+            read()
+    assert registry._entries is None, "a refused read publishes no entry"
+
+
+def test_one_owner_declaring_a_name_twice_is_refused(owners: _Owners) -> None:
+    owner = owners.write("twice", f"LIMITS = ({HOOK}, {HOOK})\n")
+
+    with pytest.raises(DuplicateLimitError, match=r"providers\.hook_timeout_s"):
+        LimitRegistry((owner,)).entries()
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["NOT_LIMITS = ()\n", f"LIMITS = [{HOOK}]\n", "LIMITS = ('providers.hook_timeout_s',)\n"],
+    ids=["missing", "a list", "not entries"],
+)
+def test_an_owner_without_a_tuple_of_entries_fails_the_read(owners: _Owners, body: str) -> None:
+    good = owners.write("good", f"LIMITS = ({LONG_HOOK},)\n")
+    bad = owners.write("bad", body)
+    registry = LimitRegistry((good, bad))
+
+    with pytest.raises(TypeError, match=f"{bad} doesn't export LIMITS"):
+        registry.entries()
+    assert registry._entries is None, "the good owner's entries are not published alone"
+
+
+def test_concurrent_first_reads_see_every_entry_or_an_exception(owners: _Owners) -> None:
+    fast = owners.write("fast", f"LIMITS = ({LONG_HOOK},)\n")
+    slow = owners.write(
+        "slow",
+        f"""\
+        hold.STARTED.set()
+        assert hold.RELEASE.wait(30), "the test never released the owner's import"
+        if hold.RUNS.count(__name__) == 1:
+            raise RuntimeError("the owner's first import fails")
+        LIMITS = ({HOOK},)
+        """,
+    )
+    registry = LimitRegistry((fast, slow))
+    readers = 6
+    start = threading.Barrier(readers)
+    seen: list[list[str] | BaseException] = []
+
+    def read() -> None:
+        start.wait()
+        try:
+            seen.append(_names(registry))
+        except Exception as error:  # noqa: BLE001 - each reader's outcome is the result
+            seen.append(error)
+
+    threads = [threading.Thread(target=read, daemon=True) for _ in range(readers)]
+    for thread in threads:
+        thread.start()
+    assert owners.holder.STARTED.wait(30)
+    owners.holder.RELEASE.set()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert not any(thread.is_alive() for thread in threads), "a reader deadlocked"
+    errors = [outcome for outcome in seen if isinstance(outcome, BaseException)]
+    full = [
+        outcome
+        for outcome in seen
+        if outcome == ["providers.hook_timeout_s", "providers.long_hook_timeout_s"]
+    ]
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError), seen
+    assert len(full) == readers - 1, f"a reader saw a partial or empty set: {seen}"
+
+
+def test_an_owner_reading_during_its_own_import_does_not_deadlock_or_publish_part(owners: _Owners) -> None:
+    owner = owners.write(
+        "reader",
+        f"""\
+        try:
+            SEEN_DURING_IMPORT = [entry.name for entry in hold.REGISTRY.entries()]
+        except TypeError as error:
+            SEEN_DURING_IMPORT = str(error)
+        LIMITS = ({HOOK},)
+        """,
+    )
     registry = LimitRegistry((owner,))
-    monkeypatch.setitem(sys.modules, holder, types.SimpleNamespace(REGISTRY=registry))
-    (tmp_path / f"{owner}.py").write_text(OWNER_SOURCE.format(holder=holder), encoding="utf-8")
-    monkeypatch.syspath_prepend(str(tmp_path))
+    owners.holder.REGISTRY = registry
     names: list[str] = []
 
-    reader = threading.Thread(
-        target=lambda: names.extend(entry.name for entry in registry.entries()), daemon=True
-    )
+    reader = threading.Thread(target=lambda: names.extend(_names(registry)), daemon=True)
     reader.start()
     reader.join(timeout=30)
 
     assert not reader.is_alive(), "the read deadlocked on the owner's import"
+    assert "doesn't export LIMITS" in sys.modules[owner].SEEN_DURING_IMPORT, (
+        "the early read published nothing"
+    )
     assert names == ["providers.hook_timeout_s"]
-    assert sys.modules[owner].SEEN_DURING_IMPORT == ["providers.hook_timeout_s"]
-    monkeypatch.delitem(sys.modules, owner)

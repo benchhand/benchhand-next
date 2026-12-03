@@ -22,7 +22,6 @@ from .limits import (
     LimitUnit,
     LimitValue,
     ResolvedLimits,
-    register,
     resolve_limits,
 )
 from .load import (
@@ -78,6 +77,5 @@ __all__ = [
     "UnauthorizedLocation",
     "UnauthorizedReason",
     "load_config",
-    "register",
     "resolve_limits",
 ]

@@ -2,10 +2,11 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The modules that register limits (ADR-0024, decision 2). Each owner registers its entries from its own module;
-this list only names them, so ``REGISTRY`` imports each before its first read and a reader never sees a registry
-an owner hasn't filled. ``tests/test_limit_owners.py`` checks the list against every module that calls the
-registry's ``register()``."""
+"""The modules that declare limits (ADR-0024, decision 2). Each owner declares its entries in its own module, as
+a ``LIMITS`` tuple of ``LimitEntry``, and registers nothing when imported. ``REGISTRY`` imports each module listed
+here on its first read and publishes every ``LIMITS`` at once. ``tests/test_limit_owners.py`` checks the list
+against every module that defines a module-level tuple of ``LimitEntry``, and that each listed module exports
+``LIMITS``."""
 
 from __future__ import annotations
 

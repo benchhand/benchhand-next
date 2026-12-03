@@ -348,8 +348,9 @@ imports change when `cli.py` becomes a package.
     `tomlkit` is MIT, has no dependencies, and joins `tests/test_package_licences.py`.
   - **The registry** is `benchhand_core.config.limits`: a `LimitEntry` per limit, with its name, its owner,
     its owner's generated settings field (which gives the default and the minimum), its ceiling, its unit and
-    `project_may_raise`. An owner registers its entries in its own module through one `register()` call, and
-    the registry refuses a second entry with one name at import. Core takes values. The edge parses `--limit`.
+    `project_may_raise`. An owner declares its entries in its own module (a `LIMITS` tuple), and the registry
+    loads the owners listed in `benchhand_core.config.limit_owners` on its first read, publishing them all at
+    once; it refuses a name declared twice and publishes nothing then. Core takes values. The edge parses `--limit`.
   - **Resolution.** After R6's per-file contract check, `resolve_limits(layers)` walks default, user file,
     project file and `--limit` for each entry. A project value above the value the default and the user's
     file give is ignored unless the entry sets `project_may_raise`. It returns a `LimitValue` per entry, with
