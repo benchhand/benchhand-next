@@ -105,3 +105,15 @@ def test_with_the_flag_off_the_tool_is_in_no_view_and_no_call_reaches_it(legacy:
     refused = _call(registry, {"apply": True, "preview_sha256": "0" * 64}, legacy)
     assert DISPATCH_UNKNOWN_TOOL in {finding.code for finding in refused.findings}
     assert files_under(legacy) == before
+
+
+def test_the_shipped_body_fails_closed_until_the_hybrid_profile_loads(legacy: Path) -> None:
+    registry = ToolRegistry.load(
+        {TOOL: flow_migrate_body()}, defined_flags=defined_flags(FLAGS_FILE), enabled_flags={FLAG}
+    )
+    before = files_under(legacy)
+    for arguments in ({}, {"apply": True, "preview_sha256": "0" * 64}):
+        answer = _call(registry, arguments, legacy)
+        assert answer.status is EnvelopeStatus.error and answer.payload is None
+        assert [finding.code for finding in answer.findings] == [PROFILE_UNAVAILABLE]
+    assert files_under(legacy) == before

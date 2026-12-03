@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 5 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 109 (1 built, 39 planned, 63 proposed, 6 dropped). CLI commands: 31 (3 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
+MCP tools: 109 (1 built, 39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -50,7 +50,7 @@ MCP tools: 109 (1 built, 39 planned, 63 proposed, 6 dropped). CLI commands: 31 (
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [flow-engine](#flow-engine) | Flow engine | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core`, `flow` | 3 | 1 |
+| [flow-engine](#flow-engine) | Flow engine | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core`, `flow` | 3 | 0 |
 | [cel-rule-pipeline](#cel-rule-pipeline) | CEL rule pipeline | core | `containers.md:celTypes` | planned | baseline | `packages/benchhand-core`, `tools/celcheck`, `tools/gen` | 0 | 1 |
 | [rule-lists](#rule-lists) | Rule lists | core | `layers.md:flowDir` | planned | baseline | `flow` | 0 | 0 |
 | [gate-policy](#gate-policy) | Gate policy | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 2 |
@@ -631,9 +631,8 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 
 | Command | Capability | Status | Phase | MCP equivalent | Access | Role | Source |
 |---|---|---|---|---|---|---|---|
-| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:38` |
-| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:52` |
-| `benchhand flow migrate` | [flow-engine](#flow-engine) | built | P3 | `flow.migrate` | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:96` |
+| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:28` |
+| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:42` |
 | `benchhand mcp` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --http` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --container` | [container-launcher](#container-launcher) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md:10` |
@@ -1081,9 +1080,9 @@ Which subcommands does the CLI have? The lists differ, and `main` has two comman
 - Pointers: `docs/design-plan.md:9`, `docs/adr/0001-mcp-only-interface.md:11`, `docs/architecture/layers.md:157`
 - `docs/design-plan.md:9`: D1 lists mcp, serve, install, doctor, setup, policy, rules compile and debug call.
 - `docs/adr/0001-mcp-only-interface.md:11`: ADR-0001 lists mcp, serve, install, doctor, setup, policy and debug call, without rules compile (ADR-0020 adds it).
-- `packages/benchhand/src/benchhand/cli/app.py:25`: main has version and record migrate, and neither list names them.
+- `packages/benchhand/src/benchhand/cli/app.py:17`: main has version and record migrate, and neither list names them.
 - Blocking: yes. Owner: project-owner. Decision needed: The CLI subcommand list, reconciling D1, ADR-0001 and the version and record migrate commands on main, before the cli-app spec.
-- Cited by: [record-migrate](#record-migrate), [mcp-server](#mcp-server), [cli-app](#cli-app), `benchhand version`, `benchhand record migrate`, `benchhand flow migrate`, `benchhand rules compile`
+- Cited by: [record-migrate](#record-migrate), [mcp-server](#mcp-server), [cli-app](#cli-app), `benchhand version`, `benchhand record migrate`, `benchhand rules compile`
 
 ### cancel-tool
 
@@ -1337,7 +1336,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:674`, `packages/benchhand/src/benchhand/cli/app.py:53`, `packages/benchhand/src/benchhand/flags.py:36`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:674`, `packages/benchhand/src/benchhand/cli/app.py:43`, `packages/benchhand/src/benchhand/flags.py:35`
 - Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
 - Open questions: [cli-command-list](#cli-command-list)
 
@@ -1384,7 +1383,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand-core`, `flow`
 - Contracts: `flow/flow.schema.json`, `record/product.schema.json`, `common/cel.schema.json`
 - MCP tools: `flow.advance`, `flow.transition`, `flow.migrate`
-- CLI: `benchhand flow migrate`
+- CLI: –
 - Depends on: [record-store](#record-store), [cel-rule-pipeline](#cel-rule-pipeline)
 - ADRs: ADR-0003, ADR-0014, ADR-0019, ADR-0020
 - Note: The owner decided on 2026-11-28 that only a tool that seals, freezes or releases is checked against flow.stage, and that a freeze requires evidence_sha256 and is refused when the assessment refuses (docs/specs/flow-engine.md REQ-23 and REQ-24, docs/contract/flow.md:73-74).
@@ -1761,7 +1760,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand version`
 - Depends on: [record-migrate](#record-migrate)
 - ADRs: ADR-0001
-- Evidence: `packages/benchhand/src/benchhand/cli/app.py:25`
+- Evidence: `packages/benchhand/src/benchhand/cli/app.py:17`
 - Note: Only version and record migrate are on main; the plan's subcommands arrive in Phases 3 to 6.
 - Open questions: [cli-command-list](#cli-command-list), [read-only-cli](#read-only-cli)
 

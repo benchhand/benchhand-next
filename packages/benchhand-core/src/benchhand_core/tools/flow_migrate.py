@@ -9,7 +9,12 @@ result as the envelope's payload. A preview is `ok`, with a next action that app
 holds the preview's own findings. An apply that makes the move, or finds the record already under the hybrid
 profile, is `ok`. Any other apply is `refused`, with the engine's findings, the new preview, and a next action that
 previews again. A call with no project root, or where the edge can't load the hybrid profile, is an `error` with one
-fixed finding."""
+fixed finding.
+
+Limits: the hybrid profile can't be loaded outside the tests yet. `load_flow` without a CEL host adapter refuses it
+with `flow.load.cel_unavailable`, and its rule lists are unverified, so `hybrid_target` answers None and every call
+fails closed with `flow.migration.profile_unavailable`. The call's provenance lists no inputs, because the engine
+opens the record itself rather than through `open_input` (spec 011, FR-051)."""
 
 from __future__ import annotations
 
@@ -32,7 +37,7 @@ from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record import documents
 from benchhand_core.record.finding import error
 
-__all__ = ["NO_PROJECT", "TOOL", "flow_migrate_body"]
+__all__ = ["NO_PROJECT", "TOOL", "flow_migrate_body", "hybrid_target"]
 
 TOOL = "flow.migrate"
 NO_PROJECT = "flow.migration.no_project"
@@ -73,8 +78,17 @@ def _of(migrated: MigrationCall) -> Envelope:
     return _envelope("ok", migrated.findings, payload=payload, next_actions=actions)
 
 
+def hybrid_target() -> MigrationTarget | None:
+    """The loaded hybrid profile and the preview's facts, or None where they can't be loaded.
+
+    STUB(bhn-fl87): no CEL host adapter or verified rule lists exist yet to load the hybrid profile with, so it
+    answers None and the tool fails closed with `flow.migration.profile_unavailable`."""
+    return None
+
+
 def flow_migrate_body(
-    target: Callable[[], MigrationTarget | None], today: Callable[[], datetime.date]
+    target: Callable[[], MigrationTarget | None] = hybrid_target,
+    today: Callable[[], datetime.date] = datetime.date.today,
 ) -> ToolBody:
     """The body of `flow.migrate` over `target`, which gives the loaded hybrid profile and its facts or None where
     the edge can't load it, dated by `today`."""
