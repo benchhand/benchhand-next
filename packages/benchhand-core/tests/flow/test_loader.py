@@ -189,7 +189,7 @@ def test_an_edge_naming_an_undeclared_gate_is_refused(flow_folder: Path) -> None
 
 def test_a_literal_none_output_of_the_flows_fidelity_list_is_refused(flow_folder: Path) -> None:
     text = _seed(flow_folder, "fidelity.celpolicy", """output: '"F0"'""", """output: '"none"'""")
-    issue = _only(_load(flow_folder), loader.FIDELITY_NONE)
+    issue = _only(_load(flow_folder), loader.LOAD_FIDELITY_NONE)
     _located(issue, "fidelity.celpolicy", "/rule/match/3/output", _where(text, """'"none"'"""))
 
 
@@ -199,7 +199,7 @@ def test_a_literal_none_output_of_the_flows_fidelity_list_is_refused(flow_folder
 )
 def test_an_escaped_literal_none_output_of_the_flows_fidelity_list_is_refused(flow_folder: Path) -> None:
     _seed(flow_folder, "fidelity.celpolicy", """output: '"F0"'""", """output: '"\\x6eone"'""")
-    _only(_load(flow_folder), loader.FIDELITY_NONE)
+    _only(_load(flow_folder), loader.LOAD_FIDELITY_NONE)
 
 
 def test_the_fidelity_list_is_checked_on_the_bytes_its_bundle_verified(flow_folder: Path) -> None:
@@ -207,7 +207,7 @@ def test_the_fidelity_list_is_checked_on_the_bytes_its_bundle_verified(flow_fold
     # The file changes after the host verified it: the loader reads the verified bytes, not the file again.
     _seed(flow_folder, "fidelity.celpolicy", """output: '"F0"'""", """output: '"none"'""")
     assert _load(flow_folder, rule_lists).issues == ()
-    assert _codes(_load(flow_folder)) == [loader.FIDELITY_NONE]
+    assert _codes(_load(flow_folder)) == [loader.LOAD_FIDELITY_NONE]
 
 
 def test_a_guard_syntax_error_and_an_undeclared_gate_are_reported_together(flow_folder: Path) -> None:
@@ -269,7 +269,7 @@ def test_a_checker_message_never_quotes_a_literal(flow_folder: Path) -> None:
     answers = {expression: CelCheck((CelIssue(1, 28, f"no overload for '\"{SECRET}'"),), None, None)}
     issue = _only(_load(flow_folder, cel=TypedCel(answers)), loader.EXPRESSION)
     assert SECRET not in issue.finding().message and "no overload" not in issue.message
-    assert issue.message == f"this edge_guard expression doesn't check: {loader.CHECKER_WITHHELD}"
+    assert issue.message == "this edge_guard expression doesn't check"
 
 
 def test_a_checker_message_never_quotes_a_later_line_of_a_literal(flow_folder: Path) -> None:
@@ -280,21 +280,18 @@ def test_a_checker_message_never_quotes_a_later_line_of_a_literal(flow_folder: P
         answers = {expression: CelCheck((CelIssue(2, 1, message),), None, None)}
         issue = _only(_load(flow_folder, cel=TypedCel(answers)), loader.EXPRESSION)
         assert SECRET not in issue.finding().message and "on the second" not in issue.message
-        assert issue.message.endswith(loader.CHECKER_WITHHELD)
+        assert issue.message == "this edge_guard expression doesn't check"
 
 
-def test_a_checker_message_about_an_expression_without_literals_keeps_its_first_line(
+def test_a_checker_message_about_an_expression_without_literals_is_fixed_text(
     flow_folder: Path,
 ) -> None:
     expression = "record.use_case.present && 1 == 2.5"
     error = _checker_error(expression)
     _seed(flow_folder, "flow.yaml", "guard: record.use_case.present}", f"guard: {expression}}}")
     issue = _only(_load(flow_folder, cel=_CheckerTextCel()), loader.EXPRESSION)
-    first, rest = error.message.split("\n", 1)
-    assert issue.message == f"this edge_guard expression doesn't check: {first}"
-    assert rest.strip() and all(
-        line.strip() not in issue.message for line in rest.splitlines() if line.strip()
-    )
+    assert issue.message == "this edge_guard expression doesn't check"
+    assert all(line.strip() not in issue.message for line in error.message.splitlines() if line.strip())
 
 
 def test_an_escaped_quoted_guard_is_located_at_its_start_without_an_excerpt(flow_folder: Path) -> None:
@@ -504,8 +501,8 @@ def test_cel_excerpt_elides_literal(flow_folder: Path, literal: str, elided: str
         assert elided in shown
     assert issue.caret.index("^") == column - 1
     assert issue.excerpt[column - 1] in (text.splitlines()[line - 1][column - 1], "*")
-    # The checker's text quotes the literal, so the message gives the fixed clause in its place.
-    assert issue.message == f"this edge_guard expression doesn't check: {loader.CHECKER_WITHHELD}"
+    # The checker's text quotes the literal, so the message carries none of it.
+    assert issue.message == "this edge_guard expression doesn't check"
 
 
 # Expressions whose literal bounds the scan can't be sure of, each with the canary after the place it is unsure of.
@@ -542,7 +539,7 @@ def test_cel_literal_bounds_unsure_withhold_excerpt_and_checker_text(
     )
     assert issue.excerpt is None
     message = issue.finding().message
-    assert message == f"this edge_guard expression doesn't check: {loader.CHECKER_WITHHELD}"
+    assert message == "this edge_guard expression doesn't check"
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert CANARY not in message and CANARY not in logged
 

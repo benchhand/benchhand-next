@@ -39,8 +39,8 @@ from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.files import FlowFileError
+from benchhand_core.flow.findings import PREVIEW_CHANGED, PROFILE_UNAVAILABLE
 from benchhand_core.flow.migration import (
-    PREVIEW_CHANGED,
     JudgedCommitments,
     MigrationFacts,
     MigrationPreview,
@@ -73,7 +73,6 @@ MigrationArguments = FlowMigrateArgumentsProvisional
 RESULT_SCHEMA_ID = (
     "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult"
 )
-PROFILE_UNAVAILABLE = "flow.migration.profile_unavailable"
 
 _PRODUCT = documents.PRODUCT.path
 _CHANGED = "the record changed after the preview, so the migration shows its preview again before it runs"

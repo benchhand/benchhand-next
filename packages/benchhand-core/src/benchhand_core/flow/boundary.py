@@ -83,6 +83,7 @@ from benchhand_core.flow.commits import (
 )
 from benchhand_core.flow.decisions import DecisionWriter
 from benchhand_core.flow.files import FlowFileError, Root, project_anchor, read_confined, sha256_hex
+from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
 from benchhand_core.flow.records import safe_path
 from benchhand_core.flow.swap import CONFLICTING, has_sidecar, keep_aside, plan, resolve, settle
 from benchhand_core.record import documents
@@ -90,9 +91,6 @@ from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import DECISION_FILE, FLOW_EFFECT_DOCUMENTS, flow_lock
-
-CONFLICT = "flow.write.conflict"
-MIGRATED_GATE = "flow.write.migrated_gate"
 
 _CHANGED = "this file changed after the call read it"
 _STALE_PARENT = "another flow write settled after the call read the record"

@@ -46,6 +46,38 @@ from benchhand_core.flow.definition import (
 )
 from benchhand_core.flow.expected import FULL_SWEEP, PINNED_CHECK_IDS, pinned_evidence, same_value
 from benchhand_core.flow.expressions import FoundExpression, standalone_expressions
+from benchhand_core.flow.findings import (
+    ASKS_USER_MISSING,
+    BUNDLE_UNVERIFIED,
+    CEL_UNAVAILABLE,
+    CHECK_EVIDENCE_REMAPPED,
+    CHECK_UNKNOWN,
+    COMMITMENT_KIND,
+    COMMITMENT_MOVED,
+    COMMITMENT_NOT_ASKING,
+    COMMITMENT_UNBOUND,
+    COMMITMENT_UNDECLARED_GATE,
+    COMMITMENTS_MISSING,
+    CONTRACT,
+    CONTRIBUTION_LAST_CHOICE,
+    CONTRIBUTION_NO_STEP,
+    CONTRIBUTION_UNDECLARED_GATE,
+    DUPLICATE_GATE,
+    DUPLICATE_KEY,
+    EXPRESSION,
+    FULL_SWEEP_REMAPPED,
+    LOAD_FIDELITY_NONE,
+    NOT_BOOLEAN,
+    NOT_YAML,
+    OPTIONAL_PHASE_STAGES,
+    PHASE_MISSING_STAGE,
+    PHASE_REPEATED_STAGE,
+    REAPPROVAL_SCOPE,
+    RESERVED_ROOT,
+    ROUTE_ACTIVITY_UNDECLARED,
+    UNDECLARED_GATE,
+    UNKNOWN_SLOT,
+)
 from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, bounded_excerpt, capped, file_bound
 from benchhand_core.flow.literals import scan
 from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
@@ -63,37 +95,6 @@ _PROJECT_PATH = (
 CONTRIBUTION_SCHEMA = "https://benchhand.github.io/benchhand/contracts/policy/contribution.schema.json"
 # STUB(bhn-rfso.2): the named root of a provider's files, written as the first segment of a finding's `path`.
 PROVIDER_ROOT = "provider"
-
-NOT_YAML = "flow.load.not_yaml"
-DUPLICATE_KEY = "flow.load.duplicate_key"
-CONTRACT = "flow.load.contract"
-DUPLICATE_GATE = "flow.load.duplicate_gate"
-UNDECLARED_GATE = "flow.load.undeclared_gate"
-REAPPROVAL_SCOPE = "flow.load.reapproval_scope_unsupported"
-UNKNOWN_SLOT = "flow.load.unknown_slot"
-RESERVED_ROOT = "flow.load.reserved_root"
-EXPRESSION = "flow.load.expression_invalid"
-NOT_BOOLEAN = "flow.load.expression_not_bool"
-CEL_UNAVAILABLE = "flow.load.cel_unavailable"
-FIDELITY_NONE = "flow.load.fidelity_none"
-BUNDLE_UNVERIFIED = "flow.load.bundle_unverified"
-PHASE_MISSING_STAGE = "flow.load.phase_missing_stage"
-PHASE_REPEATED_STAGE = "flow.load.phase_repeated_stage"
-OPTIONAL_PHASE_STAGES = "flow.load.optional_phase_stages"
-COMMITMENTS_MISSING = "flow.load.commitments_missing"
-COMMITMENT_MOVED = "flow.load.commitment_moved"
-COMMITMENT_UNDECLARED_GATE = "flow.load.commitment_undeclared_gate"
-COMMITMENT_NOT_ASKING = "flow.load.commitment_not_asking"
-ASKS_USER_MISSING = "flow.load.asks_user_missing"
-ROUTE_ACTIVITY_UNDECLARED = "flow.load.route_activity_undeclared"
-FULL_SWEEP_REMAPPED = "flow.load.full_sweep_remapped"
-COMMITMENT_UNBOUND = "flow.load.commitment_unbound"
-COMMITMENT_KIND = "flow.load.commitment_kind"
-CHECK_UNKNOWN = "flow.load.check_unknown"
-CHECK_EVIDENCE_REMAPPED = "flow.load.check_evidence_remapped"
-CONTRIBUTION_LAST_CHOICE = "flow.load.contribution_last_choice"
-CONTRIBUTION_UNDECLARED_GATE = "flow.load.contribution_undeclared_gate"
-CONTRIBUTION_NO_STEP = "flow.load.contribution_no_step"
 
 # Each commitment, by its kind, and the gate whose human step makes it (spec 001, FR-068). No profile drops or moves
 # one, and none of these gates may set asks_user false (FR-027, FR-074).
@@ -171,10 +172,6 @@ _GATE_STEPS = _gate_steps()
 # The strict loader states the line of the key it refuses as "line N: …" (record/formats.py).
 _STRICT_LINE = re.compile(r"line (\d+):")
 
-# In place of the checker's text about an expression that holds a literal, or that the scan can't read surely: a
-# checker can quote a fragment of a literal unquoted, so no masking of its text is safe (FR-064).
-CHECKER_WITHHELD = "the checker's text isn't shown, since the expression holds a literal"
-
 
 def _caret(location: Location | None) -> str:
     return "" if location is None else " " * (location.column - 1) + "^"
@@ -205,21 +202,15 @@ class _Document:
         location = self.locator.at(at)
         return LoadIssue(code, self.file, at, location.line, location.column, None, _caret(location), message)
 
-    def expression_issue(
-        self, code: str, found: FoundExpression, offset: int, message: str, checker: str | None = None
-    ) -> LoadIssue:
+    def expression_issue(self, code: str, found: FoundExpression, offset: int, message: str) -> LoadIssue:
         """An issue at `offset` in a standalone expression, with the expression's source line as its excerpt, each
         literal's content elided (FR-064). The excerpt is left out when the literal scan is unsure of a literal's
-        bounds. `checker` is the checker's text about the expression: the message adds its first line only when
-        the expression surely holds no literal, and a fixed clause in its place otherwise (fail closed)."""
+        bounds. The message is fixed text: it carries none of the checker's text (FR-064)."""
         location = self.locator.at_offset(found.pointer, offset)
         scanned = scan(found.text)
         excerpt = (
             self.locator.excerpt(found.pointer, location.line, scanned.masked) if scanned.certain else None
         )
-        if checker is not None:
-            shown = checker.split("\n", 1)[0] if scanned.plain else CHECKER_WITHHELD
-            message = f"{message}: {shown}"
         return LoadIssue(
             code, self.file, found.pointer, location.line, location.column, excerpt, _caret(location), message
         )
@@ -250,14 +241,14 @@ def _duplicate_issue(file: str, schema_id: str, found: DuplicateKey) -> LoadIssu
         found.location.column,
         None,
         _caret(found.location),
-        f"{file} gives this key twice in one mapping",
+        "this file gives this key twice in one mapping",
     )
 
 
 def _not_yaml(file: str, error: FormatError | None) -> list[LoadIssue]:
     location = Location(1, 1) if error is None else _structural_location(error)
     return [
-        _issue(NOT_YAML, file, location, f"{file} can't be read as YAML, so nothing else in it is checked")
+        _issue(NOT_YAML, file, location, "this file can't be read as YAML, so nothing else in it is checked")
     ]
 
 
@@ -288,7 +279,7 @@ def _parse(file: str, schema_id: str, raw: bytes) -> tuple[_Document | None, lis
     except UnicodeDecodeError as error:
         location = Location(raw[: error.start].count(b"\n") + 1, 1)
         return None, [
-            _issue(NOT_YAML, file, location, f"{file} isn't UTF-8 text, so nothing else in it is checked")
+            _issue(NOT_YAML, file, location, "this file isn't UTF-8 text, so nothing else in it is checked")
         ]
     try:
         data = parse_yaml(text)
@@ -593,17 +584,21 @@ def _asks_user(document: _Document) -> list[LoadIssue]:
     return issues
 
 
+_NO_STAGE = "stage"
+_NO_ROLE = "role"
+
+
 def _route_activity(document: _Document, activity: str) -> str | None:
-    """Why a well-formed route activity names nothing the flow declares, or None when its stage and role exist or
-    a repeated key makes them ambiguous."""
+    """Why a well-formed route activity names nothing the flow declares (`_NO_STAGE` or `_NO_ROLE`), or None when
+    its stage and role exist or a repeated key makes them ambiguous."""
     stage, role = activity.split("/", 1)
     if not document.clear(json_pointer("stages", stage, "guides", role)):
         return None
     guides = _field(_field(_field(document.data, "stages"), stage), "guides")
     if not isinstance(guides, dict):
-        return "this route's activity names a stage the flow doesn't have"
+        return _NO_STAGE
     if role not in guides:
-        return "this route's activity names a role its stage's guides don't declare"
+        return _NO_ROLE
     return None
 
 
@@ -616,9 +611,14 @@ def _finding_routes(document: _Document) -> list[LoadIssue]:
             continue  # the contract's issue
         reason = _route_activity(document, activity)
         if reason is not None:
+            message = (
+                "this route's activity names a stage the flow doesn't have"
+                if reason == _NO_STAGE
+                else "this route's activity names a role its stage's guides don't declare"
+            )
             issues.append(
                 document.issue(
-                    ROUTE_ACTIVITY_UNDECLARED, json_pointer("finding_routes", index, "activity"), reason
+                    ROUTE_ACTIVITY_UNDECLARED, json_pointer("finding_routes", index, "activity"), message
                 )
             )
     return issues
@@ -725,15 +725,12 @@ class _Expressions:
                 found,
                 _offset(found.text, issue.line, issue.column),
                 f"this {slot.value} expression doesn't check",
-                issue.message,
             )
             for issue in result.issues
         ]
         if not issues and result.output_type not in (None, "bool"):
             message = f"this {slot.value} expression doesn't give bool"
-            issues.append(
-                document.expression_issue(NOT_BOOLEAN, found, 0, message, f"it gives {result.output_type}")
-            )
+            issues.append(document.expression_issue(NOT_BOOLEAN, found, 0, message))
         if not issues and result.program is not None:
             self.checked.append(CheckedExpression(found.pointer, slot, result.program))
         return issues
@@ -753,7 +750,7 @@ def _rule_file(document: _Document, kind: RuleListKind) -> str | None:
 
 def _reserved_root(document: _Document, kind: RuleListKind) -> LoadIssue:
     """The issue for a rule list of the flow in a top-level `provider` folder: a finding about it would read as a
-    policy provider's file (`_provider_file`), so the list is refused and not admitted."""
+    policy provider's file (`provider_file`), so the list is refused and not admitted."""
     message = (
         f"the {kind.value} rule list's file is in a top-level folder named {PROVIDER_ROOT}, the name findings keep "
         "for a policy provider's files, so it can't be told apart from one: move the file"
@@ -807,7 +804,7 @@ def _none_outputs(document: _Document) -> list[LoadIssue]:
     rule = document.data.get("rule") if isinstance(document.data, dict) else None
     return [
         document.issue(
-            FIDELITY_NONE,
+            LOAD_FIDELITY_NONE,
             json_pointer("rule", "match", index, "output"),
             'this output is the literal "none", the no-match value only a contributed fidelity list may give',
         )
@@ -829,7 +826,7 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
     return [*issues, *_contract_issues(document, RULES_SCHEMA), *_none_outputs(document)]
 
 
-def _provider_file(provider: str, relative: str) -> str:
+def provider_file(provider: str, relative: str) -> str:
     """A provider's file as findings name it: the named root `provider`, the provider's name and the file's path
     relative to the provider's root (FR-064).
 
@@ -889,7 +886,7 @@ def _contributed_list(
 ) -> list[LoadIssue]:
     """One contributed rule list: bound to the file and bytes its bundle verified, within the bounds before any
     parse, a valid list, and ending in its kind's no-match value. A file over a bound is refused, never absent."""
-    name = _provider_file(contribution.provider, file)
+    name = provider_file(contribution.provider, file)
     verified = contribution.rule_lists.get(kind)
     if verified is None or not _bound(verified, kind, file):
         message = (
@@ -929,7 +926,7 @@ def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLim
             message = f"this provider gives a {kind.value} bundle that its contribution doesn't name"
             issues.append(
                 _issue(
-                    BUNDLE_UNVERIFIED, _provider_file(contribution.provider, contribution.path), None, message
+                    BUNDLE_UNVERIFIED, provider_file(contribution.provider, contribution.path), None, message
                 )
             )
     return issues
@@ -1049,7 +1046,7 @@ def _read_contribution(
     """The contribution file's bytes, bounded before any parse (FR-063), parsed and validated against the
     contribution contract, then built as the generated model. A refused file gives its issues and no contribution:
     it is never treated as absent."""
-    name = _provider_file(item.provider, item.path)
+    name = provider_file(item.provider, item.path)
     raw = bytes(item.source)
     over = file_bound(name, raw, limits)
     if over is not None:

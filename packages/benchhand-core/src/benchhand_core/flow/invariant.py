@@ -26,18 +26,19 @@ from collections.abc import Iterator, Sequence
 from benchhand_contracts.models.flow.activation_schema import ResultFacts, ResultOutcome, VersionFacts
 
 from benchhand_core.flow.expected import CASE_CHECKS, MissingCase
+from benchhand_core.flow.findings import (
+    CASE_MISSING,
+    CHECK_FAILED,
+    CHECK_INCOMPLETE,
+    CHECK_MISSING,
+    CHECK_SEAL_UNVERIFIED,
+    CHECK_UNBOUND,
+    FACTS_ABSENT,
+    OUTPUT_UNSEALED,
+    RESULT_NOT_PASSED,
+    VERSION_UNSEALED,
+)
 from benchhand_core.record.finding import Finding, error
-
-FACTS_ABSENT = "flow.invariant.facts_absent"
-VERSION_UNSEALED = "flow.invariant.version_unsealed"
-CHECK_FAILED = "flow.invariant.check_failed"
-CHECK_MISSING = "flow.invariant.check_missing"
-CASE_MISSING = "flow.invariant.case_missing"
-CHECK_UNBOUND = "flow.invariant.check_unbound"
-CHECK_SEAL_UNVERIFIED = "flow.invariant.check_seal_unverified"
-CHECK_INCOMPLETE = "flow.invariant.check_incomplete"
-RESULT_NOT_PASSED = "flow.invariant.result_not_passed"
-OUTPUT_UNSEALED = "flow.invariant.output_unsealed"
 
 SEALED_VERSIONS = ".benchhand/sealed/versions"
 
