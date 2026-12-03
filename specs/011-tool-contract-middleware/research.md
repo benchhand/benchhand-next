@@ -238,6 +238,9 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - A byte budget holds the folder under 64 MiB, with a file rotated at 8 MiB or the UTC day. The oldest files go
     first, at chain start and at each rotation. When the budget can't be met, the step stops writing and adds
     `chain.audit.not_written` (FR-071, analyze S8).
+  - The day's first file is `<YYYY-MM-DD>.jsonl`, and each rotation by size starts `<YYYY-MM-DD>.<n>.jsonl`,
+    where n is 1, 2 and so on. Under the write lock, a writer picks n as the day's highest n plus 1. The oldest
+    file goes first by the parsed date and then n as a number, never by the name's text (lead, PR 141).
   - The entry's fields come from an allowlist: codes and digests, and a `reason_code` in place of the free-text
     reason (FR-066, analyze S3).
 - **What the audit is** (owner, 2026-11-28, analyze S5): best-effort local history that isn't tamper-evident.
@@ -329,8 +332,10 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 ## R14. The cache and telemetry slots
 
 - **Decision**: both are pass-through steps that add nothing. The cache slot's interface already carries the
-  stamp's `cached` flag and runs after policy (FR-053). The telemetry slot sees the finished envelope read-only
-  (FR-054). No OpenTelemetry dependency lands now.
+  stamp's `cached` flag and runs after policy (FR-053). At commit, the telemetry step gets one record built from
+  the allowlist of FR-066, not the envelope (data-model.md, "Telemetry"; FR-054). The record holds the tool name,
+  access, class, status, finding codes, duration and `cached`, and no paths or digests.
+  No OpenTelemetry dependency lands now.
 - **Rationale**: the step list must be fixed now so that the later steps fit without changing any tool (US7).
 
 ## R15. Flags

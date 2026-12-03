@@ -51,10 +51,18 @@ FLAGS = (RECORD_MIGRATION, FLOW_MIGRATION)
 
 @dataclass(frozen=True)
 class FlagDecisions:
-    """Every flag the CLI reads, decided once for a run. The registry's flags, such as flow-migration, are read
-    from flags.yaml at load."""
+    """Every flag in ``FLAGS``, decided once for a run. ``enabled`` holds the key of each one that is on, for the
+    views of spec 011's tool registry, so a flag added to ``FLAGS`` is honoured with no new field. A flag the CLI
+    itself branches on also has a typed property, read from ``enabled``."""
 
-    record_migration: bool
+    enabled: frozenset[str]
+    """The key of every flag in ``FLAGS`` that is on. A key flags.yaml defines but ``FLAGS`` doesn't is never
+    decided, so it is never here."""
+
+    @property
+    def record_migration(self) -> bool:
+        """Whether `benchhand record migrate` is on."""
+        return RECORD_MIGRATION.key in self.enabled
 
 
 def file_provider(path: Path = FLAGS_FILE) -> FeatureProvider:
@@ -65,8 +73,8 @@ def file_provider(path: Path = FLAGS_FILE) -> FeatureProvider:
 
 
 def decide(provider: FeatureProvider) -> FlagDecisions:
-    """Bind ``provider``, decide every flag, and release the provider. A provider that fails to start serves
-    each flag's default."""
+    """Bind ``provider``, decide each flag in ``FLAGS`` once, and release the provider. A provider that fails to
+    start, or can't serve a flag, gives that flag its default."""
     from openfeature import api
     from openfeature.exception import OpenFeatureError
 
@@ -75,7 +83,7 @@ def decide(provider: FeatureProvider) -> FlagDecisions:
     try:
         client = api.get_client(DOMAIN)
         return FlagDecisions(
-            record_migration=client.get_boolean_value(RECORD_MIGRATION.key, RECORD_MIGRATION.default)
+            enabled=frozenset(flag.key for flag in FLAGS if client.get_boolean_value(flag.key, flag.default))
         )
     finally:
         api.clear_providers()

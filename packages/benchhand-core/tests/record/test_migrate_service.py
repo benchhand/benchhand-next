@@ -878,3 +878,51 @@ def test_a_failed_directory_sync_after_a_rename_counts_the_file_as_written(
     [refusal] = result.refusals
     assert refusal.code == "migrate.not_durable" and "power loss" in refusal.message
     assert result.recovery is not None and result.recovery in (refusal.action or "")
+
+
+def _prototype_decision(extra: str) -> str:
+    return f"---\nstatus: accepted\ndate: 2026-11-24\n{extra}---\n\n# LAYOUT freeze on v4\n"
+
+
+TRACE = "migrated_gate:\n  from: layout\n  to: parts\n"
+
+
+@pytest.mark.parametrize(
+    "extra", [TRACE, f"gate:\n  from: intent\n  to: specify\n{TRACE}"], ids=["trace only", "trace and gate"]
+)
+def test_a_prototype_decision_that_already_holds_a_migrated_gate_refuses_the_record(
+    extra: str, tmp_path: Path
+) -> None:
+    """Only the migration writes migrated_gate, so a prototype decision that already holds one would pass for the
+    migrator's provenance: the record is refused, nothing is written, and the finding names the decision and
+    quotes none of the key's values."""
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    decision = root / "hw" / "decisions" / "DR-024-layout-freeze-on-v4.md"
+    decision.write_text(_prototype_decision(extra), encoding="utf-8")
+    before = _tree(root / "hw")
+    result = migrate(root, apply=True)
+    assert result.status == MigrationStatus.refused
+    [refusal] = result.refusals
+    assert (refusal.code, refusal.path, refusal.pointer, refusal.subject) == (
+        "migrate.migrated_gate_reserved",
+        "hw/decisions/DR-024-layout-freeze-on-v4.md",
+        "/migrated_gate",
+        "DR-024",
+    )
+    assert not any(
+        word in f"{refusal.message} {refusal.action}" for word in ("layout", "parts", "intent", "specify")
+    )
+    assert _tree(root / "hw") == before
+
+
+def test_a_migrated_gate_the_migration_wrote_migrates_again_unchanged(tmp_path: Path) -> None:
+    """The migration's own output keeps its trace: a second run changes nothing and refuses nothing."""
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    decision = root / "hw" / "decisions" / "DR-024-layout-freeze-on-v4.md"
+    decision.write_text(_prototype_decision("gate:\n  from: layout\n  to: parts\n"), encoding="utf-8")
+    assert migrate(root, apply=True).status == MigrationStatus.applied
+    assert "migrated_gate:" in decision.read_text(encoding="utf-8")
+    after = {path: data for path, data in _tree(root / "hw").items() if not path.startswith(".")}
+    again = migrate(root, apply=True)
+    assert again.refusals == () and again.written == ()
+    assert {path: data for path, data in _tree(root / "hw").items() if not path.startswith(".")} == after

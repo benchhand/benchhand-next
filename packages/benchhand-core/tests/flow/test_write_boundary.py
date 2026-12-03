@@ -20,11 +20,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts.models.record.decision_schema import MigratedGate
 from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow import commits as commits_module
 from benchhand_core.flow import swap as swap_module
 from benchhand_core.flow.boundary import (
     CONFLICT,
+    MIGRATED_GATE,
     DecisionStatus,
     WriteBoundary,
     WriteOutcome,
@@ -252,6 +254,25 @@ def test_boundary_conflict(lamp_arm: Path) -> None:
     assert {
         path: data for path, data in files_under(lamp_arm).items() if not path.startswith(".benchhand")
     } == {path: data for path, data in before.items() if not path.startswith(".benchhand")}
+
+
+def test_a_decision_carrying_a_migrated_gate_is_refused_and_nothing_is_written(lamp_arm: Path) -> None:
+    """Only record migrate writes the migrated_gate trace (spec 012, FR-053), so a flow write that carries one is
+    refused with a fixed message that quotes neither the trace nor the decision, and writes nothing."""
+    decision = the_decision(lamp_arm)
+    trace = MigratedGate.model_validate({"from": "layout", "to": "parts"})
+    traced = dataclasses.replace(decision, front=decision.front.model_copy(update={"migrated_gate": trace}))
+    before = {p: d for p, d in files_under(lamp_arm).items() if not p.startswith(FLOW)}
+    with make_boundary(lamp_arm).write([PRODUCT]) as session:
+        outcome = session.commit(traced, {PRODUCT: moved_text(lamp_arm)})
+
+    assert not outcome.written
+    assert [(f.code, f.path, f.message) for f in outcome.findings] == [
+        (MIGRATED_GATE, documents.DECISIONS_DIR, boundary_module._MIGRATED_GATE)
+    ]
+    assert commit_states(lamp_arm) == {}
+    assert {p: d for p, d in files_under(lamp_arm).items() if not p.startswith(FLOW)} == before
+    assert write(lamp_arm, moved_text(lamp_arm)).decision_id == NEW_ID  # the same decision without it writes
 
 
 def test_boundary_parent_mismatch(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from benchhand.flags import FLAGS_FILE, RECORD_MIGRATION, FlagDecisions, decide, file_provider
+from benchhand.cli.edge import Edge
+from benchhand.flags import FLAGS_FILE, RECORD_MIGRATION
 
 if TYPE_CHECKING:
     from benchhand_core.record.migrate import Migration
@@ -33,10 +34,8 @@ def version() -> None:
 
 
 @record.callback()
-def record_group(ctx: typer.Context) -> None:
+def record_group() -> None:
     """Work on a project's hw/ record."""
-    if not isinstance(ctx.obj, FlagDecisions):
-        ctx.obj = decide(file_provider())
 
 
 @record.command("migrate")
@@ -57,8 +56,8 @@ def record_migrate(
 
     A dry run unless --apply, which first backs up the files it changes to .benchhand/migrate-backups/. Stop
     every other process that writes under hw/ first."""
-    decisions = ctx.find_object(FlagDecisions)
-    if decisions is None or not decisions.record_migration:
+    edge = ctx.find_object(Edge)
+    if edge is None or not edge.flags.record_migration:
         _refuse_disabled()
     from benchhand_core.record.migrate import migrate
     from benchhand_core.record.migrate import undo as undo_migration

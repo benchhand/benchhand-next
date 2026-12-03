@@ -35,17 +35,16 @@ from benchhand_core.middleware.step import CacheOutcome, Step
 from benchhand_core.middleware.telemetry import TelemetryRecord
 from benchhand_core.record.finding import Finding, Severity
 from middleware.conftest import encoded, write_registry
+from middleware.recording import Log, recording_steps
 
 from .conftest import (
     JOB,
     READ,
     TOOLS,
     WRITE,
-    Log,
     context,
     ok_envelope,
     recording_chain,
-    recording_steps,
     synthetic_descriptors,
 )
 

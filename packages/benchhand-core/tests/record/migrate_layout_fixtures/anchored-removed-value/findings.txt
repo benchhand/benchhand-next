@@ -1,1 +1,1 @@
-error migrate.unsupported_layout hw/decisions/DR-024-layout-freeze-on-v4.md /gate
+error migrate.unsupported_layout hw/decisions/DR-024-anchored-empty-name-list.md /informed
