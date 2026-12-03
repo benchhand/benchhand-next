@@ -32,31 +32,17 @@ doc_corrections:
       - docs/adr/0018-baseline-and-no-forms.md:27
       - docs/adr/0018-baseline-and-no-forms.md:36
       - docs/architecture/data-flow.md:349
+  - pointer: docs/architecture/data-flow.md:353
+    says: the plan's CLI list (D1) still has no `record migrate`, an
+      open question `cli-command-list`.
+    correction: the question is closed; the CLI list is spec 009's
+      FR-001, which includes `record migrate` behind the
+      `record-migration` flag.
+    settled_by:
+      - specs/009-cli-setup-doctor/spec.md:324
+      - specs/009-cli-setup-doctor/spec.md:333
 
 open_questions:
-  - id: cli-command-list
-    blocking: true
-    owner: project-owner
-    decision_needed: 'The CLI subcommand list, reconciling D1, ADR-0001
-      and the version and record migrate commands on main, before the
-      cli-app spec.'
-    origin: catalogue
-    question: Which subcommands does the CLI have? The lists differ,
-      and `main` has two commands neither list names.
-    pointers:
-      - docs/design-plan.md:9
-      - docs/adr/0001-mcp-only-interface.md:11
-      - docs/architecture/layers.md:157
-    positions:
-      - source: docs/design-plan.md:9
-        says: D1 lists mcp, serve, install, doctor, setup, policy,
-          rules compile and debug call.
-      - source: docs/adr/0001-mcp-only-interface.md:11
-        says: ADR-0001 lists mcp, serve, install, doctor, setup, policy
-          and debug call, without rules compile (ADR-0020 adds it).
-      - source: packages/benchhand/src/benchhand/cli/app.py:18
-        says: main has version and record migrate, and neither list
-          names them.
   - id: cancel-tool
     blocking: true
     owner: project-owner
@@ -451,8 +437,6 @@ capabilities:
     depends_on:
       - record-store
       - record-validate
-    open_questions:
-      - cli-command-list
     adrs:
       - 15
       - 17
@@ -1298,8 +1282,6 @@ capabilities:
       - result-envelope
       - contract-validation
       - guide-service
-    open_questions:
-      - cli-command-list
     adrs:
       - 1
       - 4
@@ -1326,7 +1308,6 @@ capabilities:
     depends_on:
       - record-migrate
     open_questions:
-      - cli-command-list
       - read-only-cli
     adrs:
       - 1
@@ -4842,8 +4823,6 @@ cli:
     source:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/app.py:29
-    open_questions:
-      - cli-command-list
   - name: record migrate
     capability: record-migrate
     status: built
@@ -4857,8 +4836,6 @@ cli:
       ref: packages/benchhand/src/benchhand/cli/app.py:41
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
-    open_questions:
-      - cli-command-list
   - name: mcp
     capability: mcp-server
     status: planned
@@ -4878,7 +4855,7 @@ cli:
       kind: plan
       ref: docs/design-plan.md:246
   - name: mcp --container
-    capability: container-launcher
+    capability: distribution
     status: planned
     phase: null
     access: write
@@ -4907,7 +4884,7 @@ cli:
       kind: plan
       ref: docs/design-plan.md:248
   - name: install --container
-    capability: harness-install
+    capability: distribution
     status: planned
     phase: 6
     access: write
@@ -4927,7 +4904,7 @@ cli:
       kind: plan
       ref: docs/design-plan.md:249
   - name: doctor --clean
-    capability: container-launcher
+    capability: distribution
     status: planned
     phase: null
     access: write
@@ -4938,12 +4915,24 @@ cli:
     open_questions:
       - container-launcher-phase
     note: Removes containers whose launcher is gone.
+  - name: doctor --warm
+    capability: env-doctor
+    status: planned
+    phase: 4
+    access: admin
+    role: admin
+    source:
+      kind: plan
+      ref: specs/009-cli-setup-doctor/spec.md:443
+    note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
+      registers with the provider environments. The entry claims no
+      descriptor until the registry has it.
   - name: setup
     descriptor: env.setup
     capability: setup
     status: planned
     phase: 3
-    access: write
+    access: admin
     role: admin
     source:
       kind: plan
@@ -4952,7 +4941,7 @@ cli:
     capability: cli-app
     status: planned
     phase: 3
-    access: read
+    access: admin
     role: admin
     source:
       kind: plan
@@ -4961,7 +4950,7 @@ cli:
     capability: cli-app
     status: planned
     phase: 3
-    access: read
+    access: admin
     role: admin
     source:
       kind: plan
@@ -4970,7 +4959,7 @@ cli:
     capability: cli-app
     status: planned
     phase: 3
-    access: write
+    access: admin
     role: admin
     source:
       kind: plan
@@ -4979,7 +4968,7 @@ cli:
     capability: provider-host
     status: planned
     phase: 4
-    access: write
+    access: admin
     role: admin
     source:
       kind: plan
@@ -4999,7 +4988,7 @@ cli:
     capability: gate-policy
     status: planned
     phase: 3
-    access: write
+    access: admin
     role: admin
     source:
       kind: plan
@@ -5010,13 +4999,12 @@ cli:
     capability: cel-rule-pipeline
     status: planned
     phase: 3
-    access: write
+    access: admin
     role: admin
     source:
       kind: plan
       ref: docs/design-plan.md:251
     open_questions:
-      - cli-command-list
       - user-bundle-location
   - name: debug call
     capability: mcp-server
