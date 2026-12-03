@@ -17,6 +17,7 @@ from pathlib import Path
 
 from benchhand_contracts import Finding, violations
 
+from benchhand_core.flow.findings import UNVALIDATED
 from benchhand_core.record import documents
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.errors import (
@@ -31,8 +32,6 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.finding import error
 from benchhand_core.record.model import Record
 from benchhand_core.record.store import RECORD_VERSION, read_record
-
-UNVALIDATED = "flow.record.unvalidated"
 
 _MESSAGES: dict[type[RecordError], str] = {
     RecordMissingError: "this required record file is missing",

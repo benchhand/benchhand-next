@@ -22,7 +22,7 @@ one only when it reaches it, so the order is the merge's. Spec 002's host evalua
 - a merged fidelity outside `F0` to `F3`, a dispatch handler id that no handler has, and a `"none"` from the
   flow's own fidelity list are UNKNOWN with a finding, never a pass (FR-022).
 
-A finding names the kind, the list that gave the result and the domain the value missed. It never quotes the value,
+A finding names the kind, whether the flow's own list or a provider's gave the result, and the domain the value missed. It never quotes the value,
 a reserved one included: a list can compute a value from the record or hold it as a CEL literal (FR-022, FR-064).
 Every finding the merge returns is a copy, so a caller's later change to an input finding doesn't reach it.
 
@@ -38,15 +38,23 @@ from typing import Protocol
 from benchhand_contracts import Finding
 
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow, RuleListKind
+from benchhand_core.flow.findings import (
+    DISPATCH_NO_HANDLER,
+    DISPATCH_UNKNOWN,
+    FIDELITY_OUT_OF_RANGE,
+    MERGE_FIDELITY_NONE,
+    NO_VALUE,
+    OUTPUT_TYPE,
+)
 from benchhand_core.record.finding import Severity
 
 __all__ = [
     "DISPATCH_NO_HANDLER",
     "DISPATCH_UNKNOWN",
     "FIDELITIES",
-    "FIDELITY_NONE",
     "FIDELITY_OUT_OF_RANGE",
     "HOST_DISPATCH_UNKNOWN",
+    "MERGE_FIDELITY_NONE",
     "NO_MATCH",
     "NO_VALUE",
     "OUTPUT_TYPE",
@@ -59,13 +67,6 @@ __all__ = [
     "gate_requirements",
     "merge_rule_lists",
 ]
-
-FIDELITY_OUT_OF_RANGE = "flow.merge.fidelity_out_of_range"
-FIDELITY_NONE = "flow.merge.fidelity_none"
-DISPATCH_NO_HANDLER = "flow.merge.dispatch_no_handler"
-DISPATCH_UNKNOWN = "flow.merge.dispatch_unknown"
-OUTPUT_TYPE = "flow.merge.output_type"
-NO_VALUE = "flow.merge.no_value"
 
 # STUB(bhn-jyf5): spec 002's host defines this code with its rule-list evaluation (002 data-model, "Finding codes").
 HOST_DISPATCH_UNKNOWN = "cel.dispatch.unknown"
@@ -115,7 +116,7 @@ class Merged:
 def _list_name(kind: RuleListKind, origin: str | None) -> str:
     if origin is None:
         return f"the flow's own {kind.value} list"
-    return f"the {kind.value} list of provider {origin}"
+    return f"a provider's {kind.value} list"
 
 
 def _finding(code: str, kind: RuleListKind, message: str) -> Finding:
@@ -176,7 +177,7 @@ def _fidelity(value: str, origin: str | None) -> Merged:
             f"{_list_name(kind, origin)} gave the reserved no-match value, which only a contributed list may "
             f"give; a fidelity is one of {domain}, so it is UNKNOWN"
         )
-        return Merged(kind, None, origin, _finding(FIDELITY_NONE, kind, message))
+        return Merged(kind, None, origin, _finding(MERGE_FIDELITY_NONE, kind, message))
     message = f"{_list_name(kind, origin)} gave a fidelity that isn't one of {domain}, so it is UNKNOWN"
     return Merged(kind, None, origin, _finding(FIDELITY_OUT_OF_RANGE, kind, message))
 
@@ -300,7 +301,9 @@ def check_gate_step(
 
 def _requirement_unknown(gate: str, requirement: GateRequirement) -> Finding:
     """The finding of a requirement that gave no true or false and carries no finding of its own (fail closed).
-    It is grouped by its gate id as subject, and names where the requirement comes from."""
-    origin = "flow.yaml" if requirement.provider is None else f"provider {requirement.provider}"
-    message = f"a gate requirement of {origin} gave no true or false, so it is UNKNOWN"
+    It is grouped by its gate id as subject, and names whether the flow or a provider gave it."""
+    if requirement.provider is None:
+        message = "a gate requirement of flow.yaml gave no true or false, so it is UNKNOWN"
+    else:
+        message = "a gate requirement of a provider gave no true or false, so it is UNKNOWN"
     return Finding(code=NO_VALUE, severity=Severity.error, subject=gate, message=message)

@@ -29,9 +29,9 @@ from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.merge import (
     DISPATCH_NO_HANDLER,
     DISPATCH_UNKNOWN,
-    FIDELITY_NONE,
     FIDELITY_OUT_OF_RANGE,
     HOST_DISPATCH_UNKNOWN,
+    MERGE_FIDELITY_NONE,
     NO_VALUE,
     OUTPUT_TYPE,
     Evaluate,
@@ -290,7 +290,7 @@ def test_a_result_outside_its_kinds_domain_is_unknown_never_a_pass(
     assert (merged.value, merged.origin) == (None, "welding")
     assert merged.unknown is not None
     assert (merged.unknown.code, merged.unknown.severity) == (code, Severity.error)
-    assert "welding" in merged.unknown.message
+    assert "welding" not in merged.unknown.message  # a provider's name is open text; `origin` carries it
     _no_value_quoted(merged.unknown, value)
 
 
@@ -309,7 +309,7 @@ def test_a_none_fidelity_from_the_flows_own_list_is_unknown() -> None:
     merged = _merge("fidelity", {}, FALL_THROUGH["fidelity"].missing, flow_list=flow_list)
     assert (merged.value, merged.origin) == (None, None)
     assert merged.unknown is not None
-    assert merged.unknown.code == FIDELITY_NONE
+    assert merged.unknown.code == MERGE_FIDELITY_NONE
     # FR-022 as amended: the finding names the domain, never the rejected value, a reserved one included.
     assert "none" not in merged.unknown.message
     assert "F0, F1, F2, F3" in merged.unknown.message
