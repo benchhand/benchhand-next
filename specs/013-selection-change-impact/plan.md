@@ -34,8 +34,8 @@ Most of the machinery exists on `main`. Spec 007 ported the domain fingerprints,
 staleness, guideline digests, the snapshot reader and both geometry readers (`record/evidence/`). Spec 006 ported
 the assembly inventory with its occurrence lookup (`record/rules/assembly.py`). Change impact is mostly a
 composition over those, and the new code is the selection assessment, the refresh, the impact result and the
-recheck stamp. Four questions are left for the owner (see [Decisions for the owner](#decisions-for-the-owner)).
-B1 waits on D4 only, and B2 to B4 depend on none of them.
+recheck stamp. The lead ruled on D1, D2 and D4 on 2026-12-03 (see [Lead rulings](#lead-rulings-2026-12-03)). D2
+waits on a change to spec 003, and D3 is still with the owner. B1 to B5 depend on neither.
 
 ## Technical Context
 
@@ -47,7 +47,9 @@ and `rfc8785` through `middleware.digest`, all already in core. No new dependenc
 `git -C` subprocess pattern of `record/evidence/path_judge.py` (research R11).
 
 **Storage**: the refresh writes `assessment` and `status` in `manufacturing/selection.yaml` through
-`record.store` (FR-004). The recheck stamp is one tracked JSON file whose place is decision D2. Nothing goes in
+`record.store` (FR-004), holding 001's flow lock (see [Refresh cost and the write
+boundary](#refresh-cost-and-the-write-boundary)). The recheck stamp is one tracked JSON file. Its place waits on
+spec 003 (D2). Nothing goes in
 `state.sqlite`, and no cache is added: every result is recomputed from the record (constitution VI).
 
 **Testing**: pytest, with the kinds in `docs/testing.md`:
@@ -72,7 +74,9 @@ and reports `recheck.git_unavailable` when it isn't (FR-037).
 
 - the selection digest and the currency fact under 50 ms on the lamp-arm fixture, because the flow reads the
   fact on every activation;
-- one refresh under 500 ms. Spec 001's transition estimate is 100 ms, so the phase doc reports both;
+- one refresh that runs the assessment under 500 ms. It runs after the transition's commit and only when the
+  selection inputs changed, so spec 001's 100 ms transition estimate doesn't include it (see [Refresh cost and
+  the write boundary](#refresh-cost-and-the-write-boundary));
 - one impact comparison against a sealed version under 2 s for 50 parts. That keeps every tool `sync`
   (ADR-0018's 30 s line), and FR-040's job path is not needed in Phase 2.
 
@@ -96,7 +100,7 @@ about 177 ported cases, 44 FRs and 8 register entries.
 | I. MCP is the workflow | Pass | Four tools as spec 011 descriptors, bound by list item 24 in Phase 3 (FR-039). Descriptions say what each tool does, never when (011 FR-005). No step needs more than tool calls with text results. |
 | II. Contracts have one source | Pass | The assessment report, the impact result, the stamp, the tool inputs and the settings table are new TypeSpec. Changes to 001's and 009's contracts are requested from their owners (Contracts, below). |
 | III. Every integration is a provider | Pass | No provider and no kernel. Geometry is the digest of each part's `model.py`, as on `main` (`record/evidence/reader.py:302`). |
-| IV. Flow is data, gates guide | Pass, with D1 open | Impact proposes a stage and leaves `flow.stage` and `recheck_from` to spec 001's engine (FR-026, FR-043). The currency fact is a guarded optional fact (FR-044). Whether the domain-to-stage table is flow data or a CEL rule list is D1. |
+| IV. Flow is data, gates guide | Pass | Impact proposes a stage and leaves `flow.stage` and `recheck_from` to spec 001's engine (FR-026, FR-043). The currency fact is a guarded optional fact (FR-044). Whether the domain-to-stage table is flow data or a CEL rule list is D1. |
 | V. Results are honest | Pass | A stale selection is never restamped (FR-003). Missing digests read "not compared" (FR-022). Evidence without metadata is `unrecorded` (FR-020). Malformed input gives one named finding (FR-037). |
 | VI. Record is the truth | Pass | Selection and impact are read-only (FR-006, FR-030). The refresh writes only `assessment` and `status`. Nothing is cached. |
 | VII. STEP AP242 | Not applicable | No geometry export. |
@@ -127,7 +131,7 @@ specs/013-selection-change-impact/
 contracts/
 ├── record/selection-assessment.tsp   # new: the selection.assess payload (B2)
 ├── record/change-impact.tsp          # new: the flow.impact payload and ImpactSettings (B4)
-├── record/recheck-stamp.tsp          # new: the stamp document (B6; place per D2)
+├── record/recheck-stamp.tsp          # new: the stamp document (B6; its place waits on spec 003, D2)
 ├── selection/assess.tsp              # new: selection.assess descriptor and input (B7)
 ├── flow/impact.tsp                   # new, owned here: flow.impact descriptor and input (B7)
 └── recheck/{stamp,verify}.tsp        # new: recheck.stamp and recheck.verify (B7)
@@ -183,7 +187,8 @@ tools in Phase 3. The fields are in [data-model.md](data-model.md).
 | `packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml` and `hybrid.yaml` | `layout_freeze` requires `has(record.selection.current) && record.selection.current` (flow data, not a contract) | spec 001 | flow data |
 | `contracts/config/benchhand.tsp` | the optional `impact` table, `ImpactSettings` | spec 009 | minor, additive |
 | `contracts/record/decision.tsp` | the transition a gate decision approves, which the stamp binds to (RULE-35, AP-2) | list item 16 | as its plan says |
-| `contracts/flow/rules.tsp`, `flow/flow.tsp` | a `recheck_stage` rule-list kind and its slot, only if D1 is (a) | specs 002 and 001 | minor |
+| `contracts/flow/flow.tsp` | optional `recheck_domains` on `FlowStage`: the dependency domains whose change reopens the stage's checks (D1) | spec 001 | minor, 0.3.1 to 0.4.0 |
+| `packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml` and `hybrid.yaml` | each stage's `recheck_domains`, ported from the prototype's table (flow data) | spec 001 | flow data |
 
 `record/manufacturing-selection` doesn't change: `assessment.input_sha256` already holds the digest.
 
@@ -198,19 +203,19 @@ edges between those tasks carry the order. A block that waits on another spec li
 
 | Block | Phase | Waits on | Stub until then, and its swap point |
 | --- | --- | --- | --- |
-| **B1. Selection digest and currency fact** (first deliverable) | 2 | nothing; D4 for the canonical form | none. Spec 001's contract task for `SelectionFacts.current` blocks on this block's task (task-edge candidate from clarify Q5). |
+| **B1. Selection digest and currency fact** (first deliverable) | 2 | nothing: the canonical form is `fingerprints.digest`, on `main` (D4) | none. Spec 001's contract task for `SelectionFacts.current` blocks on this block's task (task-edge candidate from clarify Q5). |
 | **B2. Selection assessment and the occurrence resolver** | 2 | B1; spec 008's finding (on `main`) | none |
-| **B3. The refresh and the confirmation** | 2 | B2; spec 001's write boundary for the in-transition write; D3 for `confirm()` | Standalone, the refresh writes through `record.store`. **Swap**: bead `bhn-58gb` replaces 001's stub hook with this service. `confirm()` lands when D3 is answered. |
+| **B3. The refresh and the confirmation** | 2 | B2; spec 001's flow lock (FR-061); D3 for `confirm()` | Standalone, the refresh writes through `record.store` under the flow lock. **Swap**: bead `bhn-58gb` replaces 001's stub hook with this service. `confirm()` lands when D3 is answered. |
 | **B4. Change impact** | 2 | B1; spec 003's sealed-version reader | The two sides read the legacy version folder through `read_snapshot` (`record/evidence/reader.py:268`). **Swap**: spec 003's snapshot reader, once it lands. |
-| **B5. What a change reopens** | 2 | B4; D1 | The domain-to-stage table is a module constant ported from the prototype. **Swap**: to the form D1 chooses. List item 16's affected-items rule reads the change set; it needs no stub here. |
-| **B6. Recheck stamp and verify** | 2 | B4; D2; list item 16's transition field | Until the transition field lands, the stamp binds to the gate decision's id, gate and stage, which already identify the transition. **Swap**: add the transition when AP-2 lands. |
+| **B5. What a change reopens** | 2 | B4; spec 001's `recheck_domains` field (D1) | B5 reads `recheck_domains` from a test flow until spec 001's contract task ships the field. **Swap**: the shipped `flow.yaml`. List item 16's affected-items rule reads the change set; it needs no stub here. |
+| **B6. Recheck stamp and verify** | 2 | B4; spec 003's answer on the stamp's place (D2); list item 16's transition field | Until the transition field lands, the stamp binds to the gate decision's id, gate and stage, which already identify the transition. **Swap**: add the transition when AP-2 lands. B6 doesn't start before spec 003 answers D2. |
 | **B7. Tool descriptors and payload contracts** | 2, bound in 3 | B2, B4, B6; spec 011's descriptor contract (on `main`) | The MCP server (list item 24) registers them in Phase 3. |
 
 What each block holds:
 
 - **B1**:
   - `DIGEST_SCOPE`, the list of record inputs a selection reads, and `input_digest()` over it (FR-001;
-    research R2);
+    research R2). It hashes through spec 007's `fingerprints.digest` (D4);
   - `is_current()`, which gives true, false or absent (FR-044), and the finding `selection.assessment_stale`
     (FR-005);
   - ported: the digest cases of `test_impact.py` class `Selection`, and
@@ -261,53 +266,76 @@ What each block holds:
 | With | Interface | Direction |
 | --- | --- | --- |
 | Spec 001 | `FactReader.selection_current()` gives `SelectionFacts.current`; `layout_freeze` requires it | 013 produces, 001 owns the field and the requirement |
-| Spec 001 | `SelectionRefresh.plan()` gives a write that 001's write boundary puts in the decision's commit | 001 calls 013 |
+| Spec 001 | `SelectionRefresh.plan()` and `apply()`, which the engine calls after the transition's commit is done, under the flow lock | 001 calls 013 |
+| Spec 001 | each stage's `recheck_domains` in `flow.yaml` (D1) | 013 reads 001 |
 | Spec 001 | `ChangeImpact.proposed_recheck_from`, which the engine applies at the next transition, lowering only, with a decision record | 001 reads 013 |
 | List item 16 | the change set, with each changed subject's domains and the additions | 16 reads 013 |
 | List item 16 | the transition on a gate decision, which the stamp binds to | 013 reads 16 |
-| Spec 003 | the sealed-version reader, and `--since-version` | 013 reads 003 |
+| Spec 003 | the sealed-version reader, `--since-version`, and the place of the recheck stamp (D2, requested) | 013 reads 003 |
 | Spec 006 | `Inventory.resolve` and `endpoint` | 013 reads 006 |
-| Spec 007 | the domain fingerprints, the snapshot reader and the evidence assessment the stamp binds | 013 reads 007 |
+| Spec 007 | the domain fingerprints and their `digest` helper, the snapshot reader, and the evidence assessment the stamp binds | 013 reads 007 |
 | Spec 008 | the finding and the envelope | 013 uses 008 |
 | Spec 009 | the limit registry and the `impact` table | 013 registers |
 | Spec 011 | the descriptor contract and the chain | 013 declares |
+
+## Refresh cost and the write boundary
+
+The refresh stays out of the transition path. Spec 001 estimates one transition at about 100 ms, and running the
+assessment is estimated at about 500 ms, so the assessment can't run inside it. Nothing in the sources requires
+the digest to be written inside the transition's commit, so the plan keeps the two apart:
+
+- **Currency on read.** The flow never reads the recorded status to decide whether the selection is current. It
+  reads `SelectionFacts.current`, which B1 computes on read by comparing the recorded digest with the digest of
+  the current inputs (FR-044). That comparison hashes the selection inputs and runs no assessment. It is
+  estimated under 50 ms and fits inside the transition. No cache is kept: the digest is the currency check.
+- **The refresh runs after the commit.** At each stage advance, spec 001's engine calls the refresh once the
+  transition's commit is done (001 FR-061, Completion). `plan()` first compares digests. When they match, the
+  common case, it writes nothing and runs no assessment. Only when the inputs changed does it run the assessment
+  and write the new `assessment` and `status`. The transition's own commit, and its 100 ms estimate, never
+  include that work.
+- **Measured, not assumed.** Both figures are estimates. The closing test measures the transition with and
+  without a changed selection, and the phase doc reports them. If the refresh after a change crosses the host's
+  synchronous budget, the plan returns to the owner. It doesn't turn the refresh into a job on its own.
+- **Inside the lock span.** The refresh writes only while it holds 001's advisory flock on
+  `.benchhand/flow/.lock`. It takes the lock for its own read-check-write, from reading `selection.yaml` through
+  the write, as 001 FR-061 ("One writer at a time") requires of in-process record tools that write a flow file.
+  It never writes while it doesn't hold the lock, and it never writes into another call's commit. FR-061 lists
+  `product.yaml`, `policy.yaml` and `decisions/` as the files those tools write. The plan asks spec 001 to add
+  `manufacturing/selection.yaml` to that list at its tasks step, as a cross-spec note.
 
 ## Constitution Check (after design)
 
 No result changes. Two points were checked again:
 
-- **IV.** Until D1 is answered, B5 ports the table as a module constant, which isn't flow data. The constant is
-  a stub with a swap bead. B5 reaches the phase gate only after that swap.
-- **VI.** The refresh writes the record at a stage advance. Its write holds only the `assessment` and `status`
-  it computed from the record. It never creates `selection.yaml`. Inside a transition, the write lands in the
-  decision's commit with the decision.
+- **IV.** The domain-to-stage table is flow data in `flow.yaml`, each stage's `recheck_domains` (D1), and holds
+  no condition, so ADR-0014's CEL rule doesn't apply to it.
+- **VI.** The refresh writes the record after a stage advance, under the flow lock. Its write holds only the
+  `assessment` and `status` it computed from the record. It never creates `selection.yaml`.
+
+## Lead rulings, 2026-12-03
+
+- **D1, the domain-to-stage table: a data field per stage in `flow.yaml`.** Spec 001 adds the optional
+  `recheck_domains` to `FlowStage` and fills it in the shipped flows (Contracts, above). There is no new
+  rule-list kind, so neither spec 002 nor spec 001 adds one.
+- **D2, the recheck stamp's place: `design/recheck.json`, only if spec 003 allows it.** Pending. Spec 003's
+  storage layout doesn't list it today:
+  - 003 FR-001 puts the authored record in `design/` and says benchhand MUST NOT write generated output there.
+    A stamp is written by a tool;
+  - 003 FR-063 gives `design/` read access, with two exceptions: the storage setup writes `design/product.yaml`,
+    and 001's write boundary writes `product.yaml`, `policy.yaml` and `decisions/`. Neither names a stamp.
+
+  So the plan doesn't fix a path. A cross-epic request on spec 003's epic `bhn-zmoz` asks for a `docs(spec):`
+  change that either admits `design/recheck.json` as a tool-written record document, with its writer and
+  root access, or names another tracked place. B6 waits on that answer.
+- **D4, the digest's canonical form: spec 007's fingerprint form, through one shared helper.** The helper is
+  `digest()` in `benchhand_core.record.evidence.fingerprints` (`record/evidence/fingerprints.py:134`), on
+  `main`: sorted keys, no whitespace, UTF-8. B1 calls it and keeps no copy, so B1 blocks on nothing.
+  `record/evidence/digest.py` holds a near copy, `canonical_sha`, which also refuses NaN. Merging the two
+  belongs to spec 007, and this plan doesn't depend on it.
 
 ## Decisions for the owner
 
-None of the sources decides these four. Each is hard to reverse.
-
-Each decision below gives its options and a recommendation. Its research entry holds the reasoning.
-
-1. **D1. The table that maps a changed domain to the stage whose checks rerun** (research R7). The prototype
-   keeps it in code. The options:
-   - (a) a new cel-policy rule-list kind `recheck_stage`, compiled by spec 002's pipeline and declared in
-     `flow.yaml` by spec 001;
-   - (b) a plain data field in `flow.yaml`, where each stage lists the domains that reopen it;
-   - (c) a constant in this spec's module.
-
-   **Recommended**: option (b). ADR-0014 makes the flow's conditions CEL. This table holds no condition. Option (a)
-   adds a rule-list kind to ADR-0020's restricted profile with no condition to evaluate. Option (c) puts part of
-   the stage graph outside `flow.yaml` (constitution IV).
-2. **D2. Where the recheck stamp lives** (research R11). Verify reads it from the index or HEAD, so it must be
-   tracked. The options:
-   - (a) `design/recheck.json`, a record document with its own contract;
-   - (b) a file under `.benchhand/sealed/`, which ADR-0023 tracks by default and keeps immutable;
-   - (c) a git note on the commit.
-
-   **Recommended**: option (a). A tool writes the stamp. The user reviews it in the commit like the rest of
-   `design/`. The sealed folder holds immutable bundles, but a stamp is replaced at every commit. A git note
-   isn't pushed by default.
-3. **D3. How a reopened selection is confirmed again** (research R3). ADR-0019 §3 confirms a changed item at the
+1. **D3. How a reopened selection is confirmed again** (research R3). ADR-0019 §3 confirms a changed item at the
    next human gate. Clarify Q5 makes `layout_freeze` require `current`. A stale selection would then block the
    gate that confirms it. The options:
    - (a) the user confirms the selection in a design decision before the gate. The design-decision tool of the
@@ -318,17 +346,8 @@ Each decision below gives its options and a recommendation. Its research entry h
 
    **Recommended**: option (a). The requirement stays one plain fact. The gate passes on a current selection
    and refuses otherwise. Option (b) puts list item 16's answer shape inside a spec 001 requirement.
-4. **D4. The canonical form of the selection digest** (research R2). A later change makes every recorded digest
-   stale at once. Every confirmed selection then needs confirming again. The options:
-   - (a) the prototype's form: JSON with sorted keys and no whitespace, as spec 007's domain fingerprints hash
-     (`record/evidence/fingerprints.py:134`);
-   - (b) RFC 8785, which spec 001's basis items use (`flow/basis.py`).
 
-   **Recommended**: option (a). The impact comparison sets the selection digest beside the evidence fingerprints'
-   selection domain. The prototype's tests also expect a record to keep its recorded digest. If the owner wants
-   one form, a follow-up can move both families to RFC 8785 together.
-
-B1 waits on D4 for its canonical form. B2 to B4 don't depend on any of the four.
+Only `confirm()` in B3 waits on D3.
 
 ## Extension hooks
 
@@ -337,4 +356,4 @@ was not run.
 
 ## Complexity Tracking
 
-None. No principle is violated. The module constant of B5 is a stub with a swap, listed under D1.
+None. No principle is violated.

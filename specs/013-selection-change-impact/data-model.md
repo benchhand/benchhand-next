@@ -54,7 +54,8 @@ integer with its default from the settings model (ADR-0024).
 
 ### Recheck stamp (`record/recheck-stamp`, new)
 
-One tracked document; its place is D2 (recommended: `design/recheck.json`).
+One tracked document. Its place waits on spec 003 (D2): the lead's ruling is `design/recheck.json` if spec 003
+admits it.
 
 | Field | Type | Rule |
 | --- | --- | --- |
@@ -87,6 +88,7 @@ One tracked document; its place is D2 (recommended: `design/recheck.json`).
 - `Flow.Activation.SelectionFacts` gains `current?: boolean` (spec 001, minor). It is absent when no assessment
   is recorded, and `layout_freeze` guards it with `has()`.
 - `Config.Benchhand.BenchhandConfig` gains `impact?: ImpactSettings` (spec 009, minor).
+- `Flow.Flow.FlowStage` gains `recheck_domains?`, a list of dependency domains (spec 001, minor; D1).
 - The gate decision gains its transition (list item 16), which the stamp copies.
 
 ## In-process entities, which are not wire shapes
@@ -97,7 +99,7 @@ One tracked document; its place is D2 (recommended: `design/recheck.json`).
 | `RefreshPlan` | `unchanged`, `assessed` with the new `assessment` and `status`, `reopened` with its finding, or `absent` | from `SelectionRefresh.plan(record)`; `apply(plan)` writes it |
 | `OccurrenceResolution` | the part, the occurrence, or the unresolved reference's finding | over spec 006's `Inventory` |
 | `RecordSide` | a `Record`, its geometry map and its guideline catalog | a sealed version or the current record |
-| `StageTable` | for each stage, the domains that reopen it | a stub constant until D1 |
+| `StageTable` | for each stage, the domains that reopen it | read from each stage's `recheck_domains` in `flow.yaml` (D1) |
 
 ## State of the selection
 

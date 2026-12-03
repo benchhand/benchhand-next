@@ -8,8 +8,8 @@ SPDX-License-Identifier: MPL-2.0
 
 **Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Date**: 2026-12-03
 
-Each entry states the decision, the reason and the alternatives considered. Four entries end at a decision for the owner
-(D1 to D4 in the plan), with the recommendation the plan works to.
+Each entry states the decision, the reason and the alternatives considered. The lead ruled on D1, D2 and D4 on
+2026-12-03 (plan, Lead rulings). D2 waits on spec 003, and D3 is still with the owner.
 
 ## R1. Where the code lives
 
@@ -31,8 +31,8 @@ Each entry states the decision, the reason and the alternatives considered. Four
   - each part's intent, material and route, and the candidates.
 
   Colour, `status`, `assessment` and `recommendation` are left out (FR-001), so confirming a choice doesn't change
-  the digest. The canonical form is D4. The plan works to (a), the prototype's sorted-keys JSON, through the same
-  function as spec 007's fingerprints.
+  the digest. The canonical form is spec 007's (D4, lead ruling): `input_digest()` hashes through `digest()` in
+  `benchhand_core.record.evidence.fingerprints` (`fingerprints.py:134`), on `main`, and keeps no copy of it.
 - **Rationale**: the prototype's tests fix the scope: a colour change keeps a confirmed selection current, and a
   material profile change reopens it (`test_impact.py` class `Selection`). One digest function for the
   selection and the evidence domains keeps the impact comparison's selection side and its `selection` domain in
@@ -43,8 +43,8 @@ Each entry states the decision, the reason and the alternatives considered. Four
 
 ## R3. The refresh, and how a choice is confirmed again (D3)
 
-- **Decision**: the refresh has two halves. `plan(record)` runs the assessment, compares its digest with the
-  recorded one, and returns one of:
+- **Decision**: the refresh has two halves. `plan(record)` first compares the digest of the current inputs with
+  the recorded one, and runs the assessment only when they differ. It returns one of:
   - `unchanged`: the recorded digest is current; no write;
   - `assessed`: the status is `not_assessed` or `assessed`; the write sets `status: assessed` and a new
     `assessment` with the digest, the method and the date;
@@ -53,9 +53,10 @@ Each entry states the decision, the reason and the alternatives considered. Four
   - `absent`: there is no `selection.yaml`; no write, since candidates are authored and a placeholder is never
     written (IR-077).
 
-  `apply(plan)` writes through `record.store`. Inside a transition, spec 001's write boundary takes the write as
-  one more target of the decision's commit, so the refreshed digest and the decision land together. The date
-  comes from an injected clock, so the refresh tests are deterministic.
+  `apply(plan)` writes through `record.store` while it holds spec 001's flow lock (001 FR-061, "One writer at a
+  time"). The engine calls the refresh after the transition's commit is done, so the transition's commit never
+  includes it (plan, Refresh cost and the write boundary). The date comes from an injected clock, so the refresh
+  tests are deterministic.
 - **Confirmation (D3)**: the plan works to (a). A design decision confirms the selection, and `confirm(decision)`
   writes `status: confirmed` with `assessment.decision` and the current digest. The new decision cites the one it
   replaces (ADR-0019 §3). The design-decision tool belongs to the typed record operations spec (epic
@@ -111,13 +112,14 @@ Each entry states the decision, the reason and the alternatives considered. Four
 ## R7. The recheck threshold (D1)
 
 - **Decision**: the proposal is the earliest stage whose table entry names a changed domain, never later than the
-  recorded `recheck_from` (FR-026). Spec 001's engine applies it (FR-043). The table's form is D1; the plan works
-  to (b), a field on each stage in `flow.yaml`, and ports the prototype's table as a stub constant until then.
+  recorded `recheck_from` (FR-026). Spec 001's engine applies it (FR-043). By the lead's ruling on D1, the table
+  is a data field on each stage in `flow.yaml`, `recheck_domains`, which spec 001 adds to `FlowStage` and fills
+  from the prototype's table.
 - **Rationale**: the stage outputs in `flow.yaml` cover three stages only (ground, specify, layout), so they can't
   give `detail` for an orientation change. The table is part of the stage graph, which constitution IV puts in
   `flow.yaml`. It holds no condition, so ADR-0014's CEL rule doesn't call for a rule list.
-- **Alternatives**: (a) a rule-list kind compiled by spec 002, which needs a new slot type and profile entry;
-  (c) a constant in this spec's module.
+- **Alternatives**: a constant in this spec's module, rejected because it puts part of the stage graph outside
+  `flow.yaml`.
 
 ## R8. The change set for list item 16 (FR-027)
 
@@ -149,7 +151,9 @@ Each entry states the decision, the reason and the alternatives considered. Four
 - **git**: through `git -C <root>` as `record/evidence/path_judge.py:46` does: `git show :<path>` for the index,
   `git show HEAD:<path>` for HEAD, and `git ls-files` for stray files. git missing or failing gives one named
   finding.
-- **Place (D2)**: the plan works to (a), `design/recheck.json`, with the contract `record/recheck-stamp`.
+- **Place (D2)**: pending. The lead's ruling is `design/recheck.json`, with the contract `record/recheck-stamp`,
+  only if spec 003 allows it. Spec 003 doesn't today: its FR-001 forbids generated output in `design/`, and its
+  FR-063 names no stamp writer under `design/`. A cross-epic request on `bhn-zmoz` asks spec 003 for the place.
 - **Rationale**: the prototype's stamp sat in `hw/.cad/`, which ADR-0023 moves into ignored machine data, but
   verify needs it tracked.
 - **Alternatives**: `.benchhand/sealed/` (immutable bundles, and a stamp is replaced at each commit); a git note
