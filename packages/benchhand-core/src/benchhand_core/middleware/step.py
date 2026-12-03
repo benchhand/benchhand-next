@@ -234,7 +234,7 @@ class ToolReport:
         nor any other failure here. The checks of ``open_input`` still apply (FR-065): a refused input is kept in
         ``refusals`` and raises ``InputOutsideRoots``. An ``expected_sha256`` that breaks the contract's pattern
         raises ``ValueError`` with a fixed message before the file is opened, as in ``pre_read_input``."""
-        expected = _given_digest(str(path), None, expected_sha256)
+        expected = _given_digest(None, expected_sha256)
         contained = self._open_contained(path)
         with contained.handle as handle:
             data = handle.read()
@@ -259,10 +259,15 @@ class ToolReport:
         carries that digest, so it names the bytes the loader read and validated, and the file isn't read again.
 
         The checks of ``open_input`` still apply (FR-065): the file is opened and closed unread, and ``path`` must
-        be the contained relative path of ``root``. A refused input is kept in ``refusals`` and raises
-        ``InputOutsideRoots``. A ``sha256`` that breaks the contract's pattern raises ``ValueError`` with a fixed
-        message and registers nothing; giving both or neither of ``data`` and ``sha256`` raises ``TypeError``."""
-        digest = _given_digest(str(path), data, sha256)
+        be the contained relative path of ``root``. A file missing inside ``root`` raises ``FileNotFoundError``.
+        One that isn't a regular file contained under ``root`` is refused: its finding is kept in ``refusals`` and
+        ``InputOutsideRoots`` is raised. Neither registers anything. A ``sha256`` that breaks the contract's
+        pattern raises ``ValueError`` with a fixed message before the file is opened and registers nothing;
+        giving both or neither of ``data`` and ``sha256`` raises ``TypeError``.
+
+        This checks where the file lies, never its bytes: the trusted edge that calls it vouches that ``data`` or
+        ``sha256`` is what its own earlier read of that file gave."""
+        digest = _given_digest(data, sha256)
         try:
             check_contained(root, str(path), self.context)
         except InputOutsideRoots as refused:
@@ -284,15 +289,14 @@ class ToolReport:
         return copied
 
 
-def _given_digest(path: str, data: bytes | None, sha256: str | None) -> str:
+def _given_digest(data: bytes | None, sha256: str | None) -> str:
     """The digest of an input read before the call: of ``data``, or ``sha256`` once it meets the contract."""
     if (data is None) == (sha256 is None):
         raise TypeError("Report an input read before the call with either its bytes or its sha256.")
     if data is not None:
         return hashlib.sha256(bytes(data)).hexdigest()
     digest = str(sha256)
-    pointers = (violation.pointer for violation in violations(INPUT_DEF, {"path": path, "sha256": digest}))
-    if any(pointer.startswith("/sha256") for pointer in pointers):
+    if violations(f"{INPUT_DEF}/properties/sha256", digest):  # judged alone, so no path violation can hide it
         raise ValueError(_DIGEST_REFUSED)
     return digest
 

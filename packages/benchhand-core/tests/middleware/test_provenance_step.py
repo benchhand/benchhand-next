@@ -41,6 +41,7 @@ from benchhand_core.middleware import (
     ToolReport,
     findings,
 )
+from benchhand_core.middleware import step as step_module
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
@@ -440,6 +441,27 @@ def test_an_input_read_before_the_call_under_a_named_root_is_stamped_with_its_di
     assert stamp_of(result)["inputs"] == [{"root": "user-config", "path": "settings.toml", "sha256": digest}]
 
 
+def test_an_input_read_before_the_call_under_a_relative_named_root_needs_no_project(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.write("settings.toml", b"theme = 'dark'\n", under=project.config)
+    monkeypatch.chdir(tmp_path)
+    projectless = CallContext(
+        project_root=None,
+        session_id="session",
+        call_id="call-1",
+        benchhand_version=VERSION,
+        surface=Surface.mcp,
+        user_config_root=Path(project.config.name),
+    )
+    report = ToolReport(projectless)
+
+    report.pre_read_input(NamedRoot.user_config, "settings.toml", data=b"theme = 'dark'\n")
+
+    assert report.refusals == []
+    assert [(given.root, given.path) for given in report.inputs] == [(NamedRoot.user_config, "settings.toml")]
+
+
 @pytest.mark.parametrize(
     ("root", "path"),
     [
@@ -583,6 +605,34 @@ def test_an_input_expected_with_a_bad_digest_is_refused(project: Project, digest
     assert report.inputs == []
     assert report.refusals == []
     assert not digest or digest not in str(raised.value)
+
+
+@pytest.mark.parametrize("method", ["pre_read_input", "read_input_matching"])
+def test_a_bad_digest_beside_a_surrogate_escaped_path_is_refused_before_any_open(
+    project: Project, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    # A name that isn't UTF-8, as os.fsdecode gives it: the path's own violation must not hide the digest's.
+    path = "name\udce9.toml"
+    opened: list[str] = []
+
+    def spy(*given: Any) -> Any:
+        opened.append(method)
+        raise AssertionError("opened before the digest was checked")
+
+    monkeypatch.setattr(step_module, "open_contained", spy)
+    monkeypatch.setattr(step_module, "check_contained", spy)
+    report = ToolReport(context(project))
+    calls: dict[str, Callable[[], object]] = {
+        "pre_read_input": lambda: report.pre_read_input(None, path, sha256="A" * 64),
+        "read_input_matching": lambda: report.read_input_matching(path, "A" * 64),
+    }
+
+    with pytest.raises(ValueError, match="sha256"):
+        calls[method]()
+
+    assert opened == []
+    assert report.inputs == []
+    assert report.refusals == []
 
 
 def test_an_expected_input_outside_the_roots_is_refused(project: Project, tmp_path: Path) -> None:
