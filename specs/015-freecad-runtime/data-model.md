@@ -113,14 +113,42 @@ A wheel for another ABI fails the build with `freecad.lock_abi_mismatch` (FR-046
 
 An optional object in the `initialize` result: the runtime's name (`freecad`) and version, and each addon's url and commit. The host keeps it per process, as it keeps `codeDigest`, and gives it to spec 011's stamp through `ProviderUse`. Until spec 010's minor lands, F5 carries it as a provider-side stub that the host ignores.
 
-## FreeCAD job (*in-process*, `providers/freecad`)
+## FreeCAD job (`contracts/provider/freecad-job.tsp`, new, 0.1.0)
 
-`JobSpec`: the run id, the hook, its params, the result path inside `outDir` and the deadline. `JobResult`: the run id, a status and the hook's result body. A result whose run id differs, or that isn't complete JSON, is refused (FR-029).
+The runner writes the job spec to a file that a separate FreeCAD process reads, and the job writes its result back, so both are published contracts (ADR-0017, FR-048). Their bindings are generated into `benchhand-contracts`, which the job imports under FreeCAD's Python.
+
+`JobSpec`:
+
+| Field | Rule |
+| --- | --- |
+| `run_id` | a fresh id for each call |
+| `hook` | the `cad-app` hook id, such as `cad-app/drawing` |
+| `params` | the hook's params, as the params model that the hook's own spec adds to `provider/protocol` |
+| `result_path` | inside the request's `outDir` |
+| `deadline` | spec 004's `Timestamp` |
+
+`JobResult`:
+
+| Field | Rule |
+| --- | --- |
+| `run_id` | equal to the spec's, or the result is refused (FR-029) |
+| `status` | `ok` or `failed` |
+| `result` | with `ok`: the hook's result, as the result model that the hook's own spec adds |
+| `finding` | with `failed`: one finding, filtered as FR-035 says |
+
+A result that isn't complete JSON, or that fails the contract, is refused (FR-029).
+
+Each job leads its own process group and session. It holds the read end of a pipe from the provider, and ends its own group at that pipe's end-of-file (FR-047, research R8).
 
 ```text
-written → running → result seen → reaped
-             └──→ deadline or cancel → killed → hook fails with spec 010's outcome
+written → running → result seen → its own group reaped → provider answers
+             ├──→ deadline or cancel → its own group killed → hook fails with spec 010's outcome
+             └──→ provider gone (pipe EOF) → the job ends its own group
 ```
+
+## Qualification evidence (CI record, research R10)
+
+One record per platform and run: the platform, the result, the run's URL and the key of FR-049. The key holds the FreeCAD archive's SHA-256, the host runtime's code digest, the lock's SHA-256 and the suite revision. The record is a CI artifact that only the gate job reads, so it stays outside `contracts/`.
 
 ## Limits (`contracts/config/benchhand.tsp`, `freecad` table, minor)
 

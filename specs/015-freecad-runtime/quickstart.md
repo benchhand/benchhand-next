@@ -74,7 +74,7 @@ uv run pytest -q providers/freecad/tests
 uv run benchhand-provider conformance -- <the provider's command with a stand-in freecadcmd>
 ```
 
-Expected: the five ported runner cases pass, with zero processes of a job's group left 5 s after its hook returns over 20 runs (SC-003), and every kit case passes or doesn't apply.
+Expected: the provider answers its next request after a lingering job is reaped (`test_provider_answers_after_a_lingering_job_is_reaped`). The runtime report reaches the provenance stamp once spec 010's and spec 011's minors land (`test_runtime_report_reaches_the_stamp`). The five ported runner cases pass, with zero processes of a job's group left 5 s after its hook returns over 20 runs (SC-003), and every kit case passes or doesn't apply.
 
 ## 6. The probe (F6, User Story 5)
 

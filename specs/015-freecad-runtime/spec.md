@@ -232,10 +232,10 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 **The FreeCAD provider and the job runner**
 
 - **FR-026**: benchhand MUST ship a built-in `cad-app` provider whose environment kind is `freecad`. It runs under the FreeCAD Python that the lookup returns and speaks spec 010's provider protocol. (Source: design plan §6, §8; ADR-0006; ADR-0013.)
-- **FR-027**: The provider MUST offer a job runner to its hooks. Each hook call MUST run its FreeCAD work as its own headless FreeCAD job, a fresh process in the provider's process group, with a job spec and a result path, under the hook's deadline. (Source: design plan §8, "the freecadcmd job runner, redesigned from freecad_runtime.py"; owner, clarify 2026-12-03, Q3.)
+- **FR-027**: The provider MUST offer a job runner to its hooks. Each hook call MUST run its FreeCAD work as its own headless FreeCAD job: a fresh child process of the provider, in a process group of its own (FR-047), with a job spec and a result path, under the hook's deadline. (Source: design plan §8, "the freecadcmd job runner, redesigned from freecad_runtime.py"; owner, clarify 2026-12-03, Q3.)
 - **FR-028**: A job MUST write its result atomically, so that no partial file ever appears at the result path. (Source: prototype `test_freecad_assembly.py:108`.)
 - **FR-029**: The runner MUST accept only a complete result that carries this run's id, and MUST read the result again after the job exits, so that a job ending between two reads isn't lost. A stale, partial or invalid result MUST fail the hook with a finding. (Source: prototype `test_freecad_assembly.py:31`, `:99`, `:103`.)
-- **FR-030**: The runner MUST return as soon as a valid result exists, and MUST end the job's whole process group, including a child that lingers. (Source: prototype `test_freecad_assembly.py:44`; spec 010 FR-024.)
+- **FR-030**: The runner MUST return as soon as a valid result exists, and MUST end the job's own process group, including a child that lingers. It MUST NOT signal the provider's process group, so the provider and its other calls keep running. (Source: prototype `test_freecad_assembly.py:44`; spec 010 FR-024; review round 1, P1.)
 - **FR-031**: A job past its deadline, or cancelled, MUST be stopped with its process group, and the hook MUST answer with spec 010's timeout or cancel outcome. (Source: spec 010 FR-018 to FR-022; Constitution V.)
 - **FR-032**: The hook bodies of `cad-app` (`drawing`, `assembly`, `fem`, `unfold`) and their params and results MUST NOT be defined here. This spec gives them the runner and the environment. (Source: spec 010 FR-063; capability `sheet-metal-unfold`; design plan §6.)
 - **FR-033**: The provider MUST report FreeCAD's version and each addon's url and commit once per process, as the runtime report of its `initialize` result. The host keeps it per process, as it keeps the code digest, so spec 011's provenance stamp carries it. (Source: spec 011 FR-049 as spec 010 FR-029 cites it; CAD-libraries D-20; lead ruling D2, 2026-12-03.)
@@ -263,7 +263,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
   - the imports Part, TechDraw and Assembly;
   - the TechDraw templates.
 
-  The suite holds no FEM case (FR-045). A version that fails MUST NOT be marked `supported`. A CI check MUST refuse a `supported` entry that hasn't passed. (Source: ADR-0005; design plan §8; Constitution IX; owner, clarify 2026-12-03, Q4.)
+  The suite holds no FEM case (FR-045). A version that fails MUST NOT be marked `supported`. A CI check MUST refuse a `supported` entry that hasn't passed, with the evidence rule of FR-049. (Source: ADR-0005; design plan §8; Constitution IX; owner, clarify 2026-12-03, Q4.)
 
 **Limits**
 
@@ -287,6 +287,13 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **FR-045**: The spec of each hook that runs in FreeCAD MUST add its golden case to the compatibility suite when that hook lands: drawings, assembly solve and motion, and sheet-metal unfold. After that, FR-039's refusal MUST cover a failed golden case as well. The FreeCAD suite holds no FEM case, because FEA runs in `solver-calculix`. (Source: owner, clarify 2026-12-03, Q4; CAD-libraries D-18.)
 - **FR-046**: The lock of a built-in FreeCAD provider MUST hold the addons' packages and the provider's own, each pinned by hash. Its wheels MUST match the Python ABI of the FreeCAD it runs under: `cp311` for FreeCAD 1.1.4. When FreeCAD's bundled Python has another ABI, the environment build MUST refuse with one finding that names both ABIs. (Source: spec 005 FR-032; lead ruling D1, 2026-12-03.)
 
+**Added at review round 1 (2026-12-03)**
+
+- **FR-047**: Each FreeCAD job MUST start in a process group of its own, so that the runner can end one job without touching the provider or a sibling call. The job MUST end its own group when the provider goes away. It watches a pipe from the provider, and the pipe's end-of-file means the provider is gone. On shutdown the provider MUST end every running job's group before it exits. Spec 010 FR-024 MUST still hold for these descendants, and this spec depends on spec 010 for that (A-12). (Source: review round 1, P1; spec 010 FR-024; owner, clarify 2026-12-03, Q3.)
+- **FR-048**: The job spec and the job result that pass between the runner and the FreeCAD job MUST be published contracts under `contracts/`, with generated bindings (ADR-0017). Each carries the hook's params or result as the owning hook spec's contract, by reference. (Source: ADR-0017; review round 1, P2.)
+- **FR-049**: A qualification run MUST record its evidence per platform, keyed by the FreeCAD archive's SHA-256, the host runtime's code digest, the provider's lock SHA-256 and the suite revision. The CI check of FR-039 MUST require evidence for the candidate's key on every listed platform, so a pass for an older runtime, lock or suite doesn't count. A change to any of the four inputs MUST trigger qualification. (Source: review round 1, P1; ADR-0005.)
+- **FR-050**: Spec 011's provenance stamp MUST carry the runtime report of FR-033 for each provider that sent one: the runtime's name and version, and each addon's url and commit. This needs a minor change to spec 011's `tool/provenance` contract, and this spec depends on spec 011 for it (A-12). (Source: CAD-libraries D-20; lead ruling D2; review round 1, P1.)
+
 ### Key Entities
 
 - **Supported-version list**: the shipped `freecad-versions.toml`; entries of version, status, release page and per-platform downloads.
@@ -304,11 +311,11 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 - **SC-001**: Across the lookup fixtures of User Story 1, the lookup gives the expected outcome in 100% of cases. No present-but-unsupported FreeCAD is reported absent, and an unlisted version never yields PASS.
 - **SC-002**: On a machine without FreeCAD, the lookup answers within 2 s, starts zero provider processes and opens zero network connections.
-- **SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs.
+- **SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs. After each reaped job, the provider answers its next request.
 - **SC-004**: A digest mismatch, a path escape, an outside link, a swapped destination and an oversize transfer each leave zero usable FreeCAD from that download and zero bytes written outside the managed folder. An interrupted publication leaves the earlier install usable in 100% of runs.
 - **SC-005**: An addon archive whose bytes differ from the lock's SHA-256 is refused in 100% of builds. After every build, the FreeCAD install and the user's FreeCAD folders are byte for byte unchanged.
 - **SC-006**: Spec 009's swap beads `bhn-mfw8` and `bhn-unr7` and spec 010's `bhn-k9ib` pass against this spec's real lookup and download step.
-- **SC-007**: Every `supported` entry in a release has a passing compatibility-suite run on each listed platform.
+- **SC-007**: Every `supported` entry in a release has, on each listed platform, a passing compatibility-suite run for the release's host runtime, the provider's lock and the suite revision (FR-049).
 
 ## Assumptions
 
@@ -325,6 +332,9 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **A-11**: The Q1 answer changes two neighbouring specs. The lead files those edits after sign-off, and this spec depends on them:
   - spec 009 (epic `bhn-3muc`) drops its `freecad.addons` setup step and the example step in the setup contract;
   - spec 010 (epic `bhn-cy83`) changes FR-032 and bead `bhn-5lyd`, so that this spec installs the addons and locked packages in the `freecad` environment build, through spec 010's builder policy.
+- **A-12**: The review round 1 fixes need two more changes in neighbouring specs, which the lead files:
+  - spec 010 (epic `bhn-cy83`): FR-024's reaping covers a provider's descendants in their own process groups, such as FreeCAD jobs (FR-047), and its protocol gains the runtime report (FR-033);
+  - spec 011 (epic `bhn-pbxi`): `tool/provenance` gains the runtime report on each provider, as a minor version (FR-050).
 
 ## Out of scope
 

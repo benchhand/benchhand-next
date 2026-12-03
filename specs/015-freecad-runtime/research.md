@@ -83,9 +83,15 @@ The spec has no open clarification. Each entry records a design decision, the re
 
 ## R8. The job runner
 
-- **Decision**: each hook call writes a job spec to its `outDir`, then starts `freecadcmd job_main.py` as a fresh process in the provider's process group (FR-027, FR-043). The job spec's path travels in an environment variable, because `freecadcmd` opens every argument after the script as a document. The job writes its result to a temporary name and renames it, and the result carries the run's id (FR-028). The runner polls for a complete result, reads it once more after the job exits, and kills the job's group when it returns or at the deadline (FR-029 to FR-031).
-- **Rationale**: these are the prototype's runner behaviours, each with a test (R11). The environment-variable channel is from the prior branch's probe and the prototype's `CAD_DRAWING_JOB` (`reference/skills/cad-drawings/tests/freecad_views_job.py`).
-- **Alternatives**: running the hook's work in the provider's own FreeCAD process. Clarify Q3 chose fresh processes.
+- **Decision**: each hook call writes a job spec to its `outDir` as a `Provider.FreecadJob.JobSpec` document (FR-048). It then starts `freecadcmd job_main.py` as a child of the provider with `start_new_session=True`, so the job leads a process group and session of its own (FR-027, FR-043, FR-047). The job spec's path travels in an environment variable, because `freecadcmd` opens every argument after the script as a document. The job writes a `JobResult` to a temporary name and renames it, and the result carries the run's id (FR-028).
+  - **Success, timeout and cancel**: the runner polls for a complete result and reads it once more after the job exits. It kills the job's own group when it returns, at the deadline or on cancel, and never signals the provider's group (FR-029 to FR-031). The provider then answers the hook.
+  - **The provider goes away**: the runner gives each job the read end of a pipe whose write end only the provider holds. A thread in `job_main.py` blocks on it. At end-of-file, which also comes when the provider is killed outright, the job kills its own group. On a clean shutdown the provider kills every running job's group before it exits (FR-047).
+  - **Spec 010**: its host still kills the provider's group on every exit path (010 FR-024). The pipe rule carries that kill to each job group. Spec 010's FR-024 and SC-003 must say that they cover descendants in their own groups. That is a change the lead files in spec 010 (spec A-12), and how spec 010 checks it is spec 010's design.
+- **Rationale**: the prototype's runner killed its job's group, and in the prototype that group was the job's own (`reference/skills/cad-motion/tests/test_freecad_assembly.py:44`). A job in the provider's group would take the provider and its sibling calls down with it. The pipe works on macOS and Linux alike; Linux's parent-death signal has no macOS equivalent.
+- **Alternatives**:
+  - the job in the provider's group, as the plan first had it. It kills the provider (review round 1, P1);
+  - a parent-death signal. It is Linux only;
+  - the provider reporting each job's group to the host for the host to kill. It puts this spec's process tree into spec 010's protocol.
 
 ## R9. The probe
 
@@ -95,9 +101,20 @@ The spec has no open clarification. Each entry records a design decision, the re
 
 ## R10. The compatibility suite in CI
 
-- **Decision**: `tests/freecad_compat/` runs in its own workflow, `freecad-compat.yml`. It runs on a pull request that changes `freecad-versions.toml` or `providers/freecad`, and nightly on `main`, on `ubuntu-24.04`, `ubuntu-24.04-arm` and `macos-14` runners, one for each platform. It installs each `supported` and candidate entry through the real download step, and caches the archives by sha256. The base cases are a headless start, the version read, the imports Part, TechDraw and Assembly, the TechDraw templates, and the private user folder of R6. A hook spec adds its golden case under the same harness (FR-045). A check in the PR job refuses a list in which an entry became `supported` without a passing run for its sha256 (FR-039).
-- **Rationale**: `docs/testing.md` keeps FreeCAD out of the PR job. The nightly run catches a runner image change. Checking by the archive's sha256 ties the pass to the exact file.
-- **Alternatives**: run the suite in the end-to-end job. It would run on every labelled PR and nightly, but it couldn't gate the list change on its own.
+- **Decision**: `tests/freecad_compat/` runs in its own workflow, `freecad-compat.yml`, on `ubuntu-24.04`, `ubuntu-24.04-arm` and `macos-14` runners, one for each platform.
+  - **Triggers**: a pull request or a push to `main` that changes any input of the evidence key: `freecad-versions.toml`, `packages/benchhand-core/src/benchhand_core/freecad/`, `providers/freecad/` with its lock, or `tests/freecad_compat/`. It also runs nightly on `main`, and refetches the pinned archives there (R7).
+  - **Evidence**: each platform job writes one record with its key, its result and the run's URL (FR-049). The key holds four inputs:
+    - the FreeCAD archive's SHA-256, from the list;
+    - the host runtime's code digest: the code digest of spec 010 FR-029, computed over `benchhand_core.freecad` and `providers/freecad`'s source;
+    - the provider's lock SHA-256;
+    - the suite revision: the code digest of `tests/freecad_compat/`.
+  - **Gate**: a final job in the same run needs every platform job. It computes the key for the head commit and fails unless each `supported` entry has a passing record with that key on each listed platform. So a pass from an earlier run for the same archive doesn't count.
+  - **Required check**: the gate is a required status check. A path-filtered workflow leaves a required check pending on a pull request that changes none of its paths. So the workflow always starts, and a first job decides from the changed files whether to qualify or to report a skip as a pass.
+  - **Cases**: a headless start, the version read, the imports Part, TechDraw and Assembly, the TechDraw templates, and the private user folder of R6. A hook spec adds its golden case under the same harness (FR-045).
+- **Rationale**: `docs/testing.md` keeps FreeCAD out of the PR job. Keying the evidence by every input means a host or lock change that breaks headless start fails the gate, even with the archive unchanged (review round 1, P1).
+- **Alternatives**:
+  - evidence keyed by the archive's SHA-256 alone, as the plan first had it. A host change could break FreeCAD while an old pass still satisfied the gate;
+  - the suite in the end-to-end job. It couldn't gate a list change on its own.
 - **Windows**: no Windows runner in this spec. It belongs to the epic `bhn-7z0z`.
 
 ## R11. The prototype oracles ported as tests
@@ -135,3 +152,13 @@ Not ported:
 - **Decision**: F1 registers the four entries of FR-040 in spec 009's registry, with `project may raise` false and ceilings of 16 times the default (ADR-0024 decision 7). F3 reads spec 009's `setup.download_*` entries, which spec 009 registers (`bhn-9ljy`). F5 registers no limit of its own, because the hook deadlines are spec 010's.
 - **Rationale**: ADR-0024 decisions 2, 5 and 7.
 - **Alternatives**: hook-level deadlines for each job. They would double spec 010's timers.
+
+## R13. The runtime report in the provenance stamp
+
+- **Decision**: the report travels in three steps, each owned by one spec:
+  1. the provider sends it in its `initialize` result (spec 010's protocol, minor; FR-033);
+  2. the host keeps it per process and puts it on `ProviderUse` (spec 010);
+  3. spec 011's provenance step copies it into the stamp's provider entry, with a new optional `runtime` object on `ProvenanceProvider`. It holds the runtime's name and version and each addon's url and commit (spec 011's `tool/provenance`, minor; FR-050).
+- **Test**: `test_runtime_report_reaches_the_stamp` (F5, API) starts the FreeCAD provider with a stand-in `freecadcmd` and two addons, calls a hook through spec 011's chain, and reads FreeCAD's version and both commits from the emitted stamp. Until both minors land, the test is marked with the stub's swap bead and is expected to fail.
+- **Rationale**: `contracts/tool/provenance.tsp` has `name`, `version` and `code_sha256` on a provider, and no place for the FreeCAD version or the addon commits (review round 1, P1).
+- **Alternatives**: packing them into `version` as text. That loses the addon list's structure, and a reader would have to parse it.
