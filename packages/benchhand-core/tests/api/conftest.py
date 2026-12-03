@@ -160,4 +160,4 @@ def registry(tmp_path: Path, log: Log) -> ToolRegistry:
 
 def recording_chain(registry: ToolRegistry, steps: ChainSteps) -> Chain:
     """The real chain and dispatch over the registry's tools, with recording steps in the six places."""
-    return Chain._with_steps(registry.tools(), steps)  # noqa: SLF001 (the chain's test-only constructor)
+    return Chain._with_steps(registry._tools_for_chain(), steps)  # noqa: SLF001 (the chain's test-only constructor)

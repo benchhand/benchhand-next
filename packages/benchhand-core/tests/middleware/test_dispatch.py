@@ -151,7 +151,7 @@ def registry(tmp_path: Path) -> ToolRegistry:
 
 def chain(registry: ToolRegistry, recorder: Recorder) -> Chain:
     """A chain over the whole registry, as an edge builds it, with recording steps and bodies."""
-    tools = registry.tools()
+    tools = registry._tools_for_chain()  # noqa: SLF001
 
     def recording(tool: BoundTool) -> BoundTool:
         def run(call: CallState) -> Envelope:
@@ -325,7 +325,7 @@ def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegi
         telemetry=Spy(real.telemetry, seen, fails_on_commit=True),
     )
 
-    result = Chain._with_steps(registry.tools(), spied).call(
+    result = Chain._with_steps(registry._tools_for_chain(), spied).call(  # noqa: SLF001
         name, encoded({}), context(Surface.mcp, tmp_path)
     )
 

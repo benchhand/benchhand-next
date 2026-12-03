@@ -81,11 +81,18 @@ def test_an_entry_with_no_body_is_in_no_view(folder: Path) -> None:
     assert list(registry.view(Surface.cli)) == ["policy.get"]
 
 
-def test_the_view_binds_each_body_to_its_descriptor(folder: Path) -> None:
-    tool = load(folder, "policy.get").view(Surface.mcp)["policy.get"]
+def test_the_chain_set_binds_each_body_to_its_descriptor(folder: Path) -> None:
+    tool = load(folder, "policy.get")._tools_for_chain()["policy.get"]  # noqa: SLF001
 
     assert tool.body is body
     assert tool.descriptor == tool_descriptor("policy.get")
+
+
+def test_the_view_holds_descriptors_and_no_body(folder: Path) -> None:
+    descriptor = load(folder, "policy.get").view(Surface.mcp)["policy.get"]
+
+    assert descriptor == tool_descriptor("policy.get")
+    assert not hasattr(descriptor, "body")
 
 
 def test_a_registry_failing_a_descriptor_check_is_refused_at_load(tmp_path: Path) -> None:
@@ -131,13 +138,13 @@ def test_the_schemas_are_the_bundles_and_the_entry_contracts(folder: Path) -> No
 def test_a_caller_changes_nothing_the_registry_holds(folder: Path) -> None:
     registry = load(folder, "policy.get")
 
-    registry.view(Surface.mcp)["policy.get"].descriptor.title = "changed"
+    registry.view(Surface.mcp)["policy.get"].title = "changed"
     registry.view(Surface.mcp).clear()
     schemas = registry.schemas("policy.get")
     schemas.input_schema["properties"]["value"] = "changed"
     schemas.input.version = "9.9.9"
 
-    assert registry.view(Surface.mcp)["policy.get"].descriptor == tool_descriptor("policy.get")
+    assert registry.view(Surface.mcp)["policy.get"] == tool_descriptor("policy.get")
     again = registry.schemas("policy.get")
     assert again.input_schema["properties"] == {"value": {}}
     assert again.input.version == "0.1.0"

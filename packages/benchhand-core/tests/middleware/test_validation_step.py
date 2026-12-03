@@ -457,7 +457,7 @@ def spied_chain(tools: Tools, seen: Seen) -> Chain:
     real = _steps_for(ChainSlots(), schemas)
     assert isinstance(real.validation, ContractValidation)
     steps = real._replace(validation=SpiedValidation(real.validation, seen), policy=PolicySpy(seen))
-    return Chain._with_steps(registry.tools(), ChainSteps(*steps))
+    return Chain._with_steps(registry._tools_for_chain(), ChainSteps(*steps))  # noqa: SLF001
 
 
 def test_the_policy_step_and_the_body_get_the_very_object_validation_checked(tools: Tools) -> None:
@@ -548,7 +548,7 @@ def test_a_chain_added_part_that_breaks_the_contract_is_dropped_with_a_warning_n
 ) -> None:
     registry = tools.stand_ins
     real = _steps_for(ChainSlots(), {ENVELOPE_TOOL: registry.schemas(ENVELOPE_TOOL)})
-    chain = Chain._with_steps(registry.tools(), real._replace(provenance=AddsAnInvalidFinding()))
+    chain = Chain._with_steps(registry._tools_for_chain(), real._replace(provenance=AddsAnInvalidFinding()))  # noqa: SLF001
     tools.bodies.result[ENVELOPE_TOOL] = ok(PAYLOAD)
 
     result = chain.call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE), context())
@@ -735,7 +735,7 @@ def malformed(message: str = "broken") -> Finding:
 def provenance_chain(tools: Tools, finding: Finding) -> Chain:
     registry = tools.stand_ins
     real = _steps_for(ChainSlots(), {ENVELOPE_TOOL: registry.schemas(ENVELOPE_TOOL)})
-    return Chain._with_steps(registry.tools(), real._replace(provenance=AddsAFinding(finding)))
+    return Chain._with_steps(registry._tools_for_chain(), real._replace(provenance=AddsAFinding(finding)))  # noqa: SLF001
 
 
 def test_each_of_two_equal_findings_keeps_its_own_owner(tools: Tools) -> None:
@@ -926,7 +926,7 @@ def test_each_step_finding_the_validator_reports_one_at_a_time_is_dropped_and_th
     )
     tools.bodies.result[ENVELOPE_TOOL] = ok(PAYLOAD)
 
-    result = Chain._with_steps(registry.tools(), steps).call(
+    result = Chain._with_steps(registry._tools_for_chain(), steps).call(  # noqa: SLF001
         ENVELOPE_TOOL, encoded(VALID_ENVELOPE), context()
     )
 
