@@ -10,7 +10,9 @@ name: codeql
 # and on demand, never on a push to `main`. A landing is a squash merge of a pull request that this workflow already
 # analysed, and default setup can't be told to skip push events, so this advanced setup replaces it: switch default
 # setup off once this workflow is on `main`, or the two analyses would both run and collide. The nightly run keeps
-# the `main` analysis that pull request alerts are compared with current. Go and Rust live only under `research/`.
+# the `main` analysis that pull request alerts are compared with current. Go and Rust live only under `research/`, so a
+# pull request analyses actions, JavaScript/TypeScript and Python, and the nightly and on-demand runs add Go and Rust.
+# Rust is the slowest analysis by far.
 on:
   pull_request:
     paths-ignore:
@@ -39,18 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: actions
-            build-mode: none
-          - language: go
-            # CodeQL has no `none` mode for Go.
-            build-mode: autobuild
-          - language: javascript-typescript
-            build-mode: none
-          - language: python
-            build-mode: none
-          - language: rust
-            build-mode: none
+        language: ${{ fromJSON(github.event_name == 'pull_request' && '["actions","javascript-typescript","python"]' || '["actions","go","javascript-typescript","python","rust"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -58,7 +49,8 @@ jobs:
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          # CodeQL has no `none` mode for Go.
+          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:${{ matrix.language }}"
