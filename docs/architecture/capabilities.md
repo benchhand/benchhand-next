@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 110 (41 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
+MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 17. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -83,7 +83,7 @@ MCP tools: 110 (41 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 0 | 3 |
+| [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 3 |
 | [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 4 |
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 1 |
@@ -507,6 +507,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `concept.check` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `concept.py` | `concept.py check` |
 | `concept.set_primitive` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `concept.snapshot` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
+| `contracts.describe` | [mcp-server](#mcp-server) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/014-mcp-server/spec.md:311` | – |
 | `docs.get` | [docs-index](#docs-index) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 6, item 5` | – |
 | `docset.build` | [product-docs](#product-docs) | write | not yet defined | not yet defined | job | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | `build_guide.py` |
 | `docset.list` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
@@ -620,7 +621,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | [record-store](#record-store) | `record` | – | – | `record.read` (candidate) | P3 | plan: `docs/design-plan.md:574` |
 | [gate-policy](#gate-policy) | `policy.*` | – | – | `policy.get` (candidate) | P3 | plan: `docs/design-plan.md:11` |
 | [guide-service](#guide-service) | `guide://stage/<stage>` | `/benchhand:stage` | – | `flow.guide` | P3 | plan: `docs/design-plan.md:320` |
-| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read` (candidate); **missing:** no tool returns the published schemas or the accepted values. | P3 | plan: `docs/design-plan.md:574` |
+| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read` (candidate), `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
 | [part-sdk](#part-sdk) | `sdk://describe` | – | – | **missing:** no tool returns the SDK signatures that sdk://describe lists. | P4 | plan: `docs/design-plan.md:366` |
 | [viewer](#viewer) | – | – | `ui://benchhand/viewer` | `viewer.show`, `preview.serve` | P5 | plan: `docs/design-plan.md:342` |
 | [rich-interactions](#rich-interactions) | – | – | `gate card`, `ui://benchhand/viewer`, `structured-question form` | `flow.gate_packet` (candidate), `flow.transition`, `viewer.show`, `project.questions` (candidate), `project.record_profile` (candidate) | P5 | plan: `docs/design-plan.md:597`; plan: `docs/design-plan.md:344` |
@@ -773,12 +774,11 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [sketch-mode](#sketch-mode) (P4, proposed)
 - [shared-parts](#shared-parts) (P4, proposed)
 
-#### MCP surfaces with a missing baseline (2)
+#### MCP surfaces with a missing baseline (1)
 
-- [record-ops](#record-ops): no tool returns the published schemas or the accepted values.
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (103)
+#### Tools with no contract (104)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -787,6 +787,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `concept.check`: input and output
 - `concept.set_primitive`: input and output
 - `concept.snapshot`: input and output
+- `contracts.describe`: input and output
 - `docs.get`: input and output
 - `docset.build`: input and output
 - `docset.list`: input and output
@@ -895,9 +896,9 @@ None.
 - `emit.py --sarif` ([result-envelope](#result-envelope))
 - `layout.py` ([version-snapshots](#version-snapshots))
 
-### Intentional CLI or internal replacements (44)
+### Intentional CLI or internal replacements (43)
 
-#### Capabilities with no MCP tool by design (34)
+#### Capabilities with no MCP tool by design (33)
 
 - [contracts-pipeline](#contracts-pipeline): Build-time tooling; nothing runs it through MCP.
 - [contract-validation](#contract-validation): A library that every boundary calls.
@@ -913,7 +914,6 @@ None.
 - [run-leases](#run-leases): Internal to the job and version services.
 - [existing-equipment](#existing-equipment): Record fields that the build, BOM, drawing and release tools read.
 - [middleware-chain](#middleware-chain): Runs inside every tool call.
-- [mcp-server](#mcp-server): The server hosts the tools; it has none of its own.
 - [cli-app](#cli-app): The CLI is a launcher, not a workflow surface (ADR-0001).
 - [setup](#setup): The plan makes setup a CLI command (section 7).
 - [interaction-chat-fallbacks](#interaction-chat-fallbacks): It shapes how the other tools answer.
@@ -1013,7 +1013,7 @@ None.
 - `record.check_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.cite_source` ([standards-parts-data](#standards-parts-data), study)
 - `record.propose_coupons` ([assembly-steps-and-coupons](#assembly-steps-and-coupons), catalogue): The plan says a tool proposes the coupons and adds them to the calibration print job, and names none.
-- `record.read` ([record-store](#record-store), catalogue): The tool behind the record resources, which Claude Desktop and Pi -p don't pass to the agent.
+- `record.read` ([record-store](#record-store), catalogue): The tool behind the record resources, which Claude Desktop and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014 clarify Q5), typed record operations spec (bhn-32ac).
 - `record.set_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.validate` ([record-validate](#record-validate), catalogue)
 - `release.package` ([release-packaging](#release-packaging), catalogue)
@@ -1187,16 +1187,6 @@ Is the structured .FCStd export a cad-app hook? Phase 4 names `cad-app` `documen
 - `docs/contract/provider-protocol.md:77`: the cad-app hooks are cad-app/drawing, cad-app/assembly and cad-app/fem.
 - Blocking: yes. Owner: project-owner. Decision needed: Whether the structured .FCStd export is a cad-app hook, and if so the provider protocol change.
 - Cited by: [documentation-set](#documentation-set)
-
-### new-project
-
-What creates a new project's hw/? The reference map homes the prototype's project template in the CLI package (Phase 3), and neither the CLI list nor any tool names a command that creates a project. (catalogue)
-
-- Pointers: `docs/architecture/reference-map.yaml:919`, `docs/design-plan.md:246`
-- `docs/architecture/reference-map.yaml:919`: skills/cad-record/assets/project-template/ goes to packages/benchhand/src/benchhand/cli/, Phase 3.
-- `docs/design-plan.md:246`: the CLI subcommands are mcp, serve, install, doctor, setup, policy, rules compile and debug call.
-- Blocking: yes. Owner: project-owner. Decision needed: The command or tool that creates a new project's hw/ from the template.
-- Cited by: [project-session](#project-session)
 
 ### read-only-cli
 
@@ -1746,7 +1736,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P3, planned, baseline
 - Owner: `packages/benchhand`
 - Contracts: `envelope/envelope.schema.json`
-- MCP tools: –
+- MCP tools: `contracts.describe`
 - CLI: `benchhand mcp`, `benchhand mcp --http`, `benchhand debug call`
 - Depends on: [result-envelope](#result-envelope), [contract-validation](#contract-validation), [guide-service](#guide-service)
 - ADRs: ADR-0001, ADR-0004, ADR-0010, ADR-0011, ADR-0017, ADR-0018
@@ -1782,9 +1772,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [mcp-server](#mcp-server), [record-store](#record-store)
 - ADRs: ADR-0001, ADR-0009
+- Note: Owner, 2026-12-03 (spec 014 clarify Q1), the GROUND stage spec (list item 1, bhn-ayew) owns the tool that creates a new project's record. Until it exists, project.open names flow.guide as its next action.
 - Source: plan: `docs/design-plan.md:573`
 - Prototype: `skills/cad-record/assets/project-template/`
-- Open questions: [new-project](#new-project)
 
 ### env-doctor
 
