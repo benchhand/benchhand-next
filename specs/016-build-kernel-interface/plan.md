@@ -170,7 +170,7 @@ Each new contract starts provisional at `0.1.0` (`docs/contract/versioning.md`).
 | `contracts/record/part-build.tsp` | New `Records.PartBuild`: `PartBuildRecord`, written per part into the staged build and listed in `build.json`'s `outputs`. | new, 0.1.0 provisional | spec 016 |
 | `contracts/kernel/settings.tsp` | New `Kernel.Settings`: `KernelSettings` with `build_workers`, `diff_time_budget_s` and `diff_reply_headroom_s`. | new, 0.1.0 provisional | spec 016 |
 | `contracts/kernel/build-jobs.tsp` | New `Kernel.BuildJobs`: `PartsJobInput`, `AssembleJobInput` and `BuildJobResult`, each naming the protocol's kernel build models by reference, and the internal descriptors `kernel.build_parts` and `kernel.build_assemble`, which no surface lists (FR-060; research R18). It doesn't exist on `main`, and no open PR touches it. Its contract task gets its own independent review on GPT-6.2-sol. | new, 0.1.0 provisional | spec 016 |
-| `contracts/config/benchhand.tsp` | An optional `kernel: Kernel.Settings.KernelSettings` table. | minor, 0.1.0 to 0.2.0 | spec 009 (009 FR-062; requested here, made in spec 009's contract task) |
+| `contracts/config/benchhand.tsp` | An optional `kernel: Kernel.Settings.KernelSettings` table. | a separate minor after spec 009's `bhn-9ljy` bump lands, taking the next minor at that time | spec 009 (009 FR-062; requested here, made in spec 009's contract task) |
 
 **Not changed**: `contracts/record/staged-build.tsp` and `bundle-manifest.tsp` (spec 003). The part build records are ordinary outputs of the staged build, so `build.json` needs no new field (research R3). `contracts/record/assembly.tsp` and `part.tsp` (specs 005 and 006): the tree message refers to their `role`, `context_group` and `purchased_class` as they are (spec 006 plan, M6).
 
@@ -188,7 +188,7 @@ Each block becomes one feature bead at the tasks step, with its tasks under it. 
 | **K2. Part SDK** | K1 (the `sdk.describe` payload only) | none |
 | **K3. Kernel provider package** | K1; spec 010's runtime package and conformance kit | none. The block waits on spec 010's runtime feature. |
 | **K4a. The `kernel/build` hook** | K2, K3 | none |
-| **K4b. `model.build` in the server** | K1 and K4a, and six other specs (list below the table) | The `kernel.*` limits are constants marked `STUB(bhn-ektj)`. **Swap**: spec 009's swap task registers them once `contracts/config/benchhand.tsp` 0.2.0 lands. The environment key comes from a stand-in marked `STUB(bhn-cy83)` that gives no key, so nothing is reused (research R4). **Swap**: K4b's swap task calls spec 010's preflight accessor once it lands on `bhn-cy83`, and turns on the reuse tests marked below. |
+| **K4b. `model.build` in the server** | K1 and K4a, and six other specs (list below the table) | The `kernel.*` limits are constants marked `STUB(bhn-ektj)`. **Swap**: spec 009's swap task registers them once the separate minor of `contracts/config/benchhand.tsp` lands, taken after spec 009's `bhn-9ljy` bump, at the next minor at that time. The environment key comes from a stand-in marked `STUB(bhn-cy83)` that gives no key, so nothing is reused (research R4). **Swap**: K4b's swap task calls spec 010's preflight accessor once it lands on `bhn-cy83`, and turns on the reuse tests marked below. |
 | **K5. Export** | K4a; K4b for the tool | none |
 | **K6. Inspect** | K4a; K4b for the tools | none |
 | **K7. Diff** | K6 (the inspect hook); spec 003's version snapshots | none |
