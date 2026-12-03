@@ -31,7 +31,13 @@ the file being written room to reach the rotation size within the budget (FR-071
 its own lock, taken without waiting, so a file another process holds locked stays and counts against the budget.
 An append that would still take the
 folder over the budget removes old files again, and when the budget can't be met it writes nothing and adds the
-warning. The audit is best-effort local history that isn't tamper-evident, and nothing reads it (FR-046)."""
+warning. The audit is best-effort local history that isn't tamper-evident, and nothing reads it (FR-046).
+
+Two limits hold under the single-user threat model (spec 003, FR-063). A process running the code from before the
+byte budget, which has opened a file but not yet locked it, can append to a file that the budget just removed.
+Restart such processes before you rely on the budget. The check that a name still points at the opened file
+and the unlink after it are two steps, so another process of the same user can change the folder between them.
+The walk still starts from the logs zone's handle and follows no links."""
 
 from __future__ import annotations
 
@@ -139,9 +145,8 @@ class AuditStep:
 
     def _append(self, context: CallContext, day: str, line: bytes) -> None:
         """Append ``line`` to the audit file of the UTC ``day``, under the folder's lock and then the file's, both
-        within the one lock wait."""
-        if len(line) > self._rotate_bytes:
-            raise _NotWritten(_TOO_LONG)
+        within the one lock wait. An entry longer than the rotation size is refused under the folder's lock, after
+        the chain's first visit to the folder has removed its old files."""
         deadline = time.monotonic() + self._lock_wait_s
         folder = open_logs_folder(context, AUDIT_FOLDER)
         try:
@@ -155,11 +160,18 @@ class AuditStep:
 
     def _append_locked(self, folder: int, day: str, line: bytes, deadline: float) -> None:
         """Under the folder's lock: append ``line`` to the day's latest file while it stays within the rotation
-        size, else to the day's next file, after making room for it in the budget."""
+        size, else to the day's next file, after making room for it in the budget. The latest file is opened only
+        when its scanned size leaves room for the line, so a full file that can't be opened doesn't stop the
+        rotation; the size under its lock decides the rest."""
+        if len(line) > self._rotate_bytes:
+            if self._first_visit(folder):
+                self._clean(folder, keep="", after=0)
+            raise _NotWritten(_TOO_LONG)
         files = _audit_files(folder)
         today = [file for file in files if file.day == day]
         latest = today[-1] if today else None
-        if latest is not None and self._write(folder, latest.name, line, deadline, rotates=False):
+        fits = latest is not None and latest.size + len(line) <= self._rotate_bytes
+        if fits and latest is not None and self._write(folder, latest.name, line, deadline, rotates=False):
             return
         name = _next_name(day, latest)
         self._make_room(folder, name, len(line), rotates=True)
@@ -195,16 +207,20 @@ class AuditStep:
         until the others leave ``keep`` room to reach the rotation size. Raises ``_NotWritten`` when the budget
         can't be met, and ``OSError`` when the folder or a file in it can't be read."""
         if self._first_visit(folder) or rotates:
-            prune(folder, self._retention_days)
-            _hold_budget(
-                folder, _audit_files(folder), keep, self._budget_bytes - max(self._rotate_bytes, after)
-            )
+            self._clean(folder, keep=keep, after=after)
         files = _audit_files(folder)
         if _held_besides(files, keep) + after > self._budget_bytes:
             _hold_budget(folder, files, keep, self._budget_bytes - after)
             files = _audit_files(folder)
         if _held_besides(files, keep) + after > self._budget_bytes:
             raise _NotWritten(_OVER_BUDGET)
+
+    def _clean(self, folder: int, *, keep: str, after: int) -> None:
+        """The cleanup of chain start and of each rotation: remove the files past retention, then the oldest but
+        ``keep`` until the others leave it room to reach the rotation size, or ``after`` bytes when more."""
+        prune(folder, self._retention_days)
+        room = self._budget_bytes - max(self._rotate_bytes, after)
+        _hold_budget(folder, _audit_files(folder), keep, room)
 
     def _first_visit(self, folder: int) -> bool:
         """Whether the chain reaches ``folder`` for the first time since it started. The folder is known by its

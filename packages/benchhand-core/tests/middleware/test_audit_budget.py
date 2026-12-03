@@ -199,7 +199,7 @@ def test_a_budget_smaller_than_an_entry_stops_writing_and_keeps_every_outcome(
         assert result.findings[-1].message == (
             "This call's audit entry was not written: the entry is longer than the rotation size."
         )
-    assert not (project / AUDIT_PATH).exists()
+    assert list((project / AUDIT_PATH).iterdir()) == []
 
 
 def test_an_old_file_that_cant_be_removed_stops_writing_and_is_kept(
@@ -402,3 +402,39 @@ def test_a_day_whose_parts_are_spent_refuses_the_write(project: Path, clock: typ
     assert audit_module._AUDIT_FILE.match(last) and not audit_module._AUDIT_FILE.match(
         f"{DAY}.1000000000.jsonl"
     )
+
+
+def test_entries_longer_than_the_rotation_size_still_clean_a_folder_over_a_lowered_budget(
+    project: Path, clock: type[_Day], tmp_path: Path
+) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    for name in ("2026-11-01.jsonl", "2026-11-02.jsonl", "2026-11-03.jsonl"):
+        (folder / name).write_bytes(_line(100))
+    # Every entry is longer than the rotation size, and the folder's 300 bytes are over the lowered budget.
+    chain = _chain(budget=200, rotate=100)
+    reference = chain_of(bound("example.read"))
+
+    results = [chain.call("example.read", encoded({}), context(project)) for _ in range(3)]
+    expected = reference.call("example.read", encoded({}), context(tmp_path))
+
+    assert [_outcome(result) for result in results] == [_outcome(expected)] * 3
+    assert all(
+        [finding.message for finding in result.findings]
+        == ["This call's audit entry was not written: the entry is longer than the rotation size."]
+        for result in results
+    )
+    # Chain start leaves the oldest out until the others leave a new file its rotation size.
+    assert list(_sizes(folder)) == ["2026-11-03.jsonl"]
+
+
+def test_a_full_read_only_latest_file_still_rotates(project: Path, clock: type[_Day]) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    full = folder / f"{DAY}.jsonl"
+    full.write_bytes(_line(100) * 3)
+    full.chmod(0o400)
+
+    _step(budget=10_000, rotate=300)._append(context(project), DAY, _line(100))
+
+    assert _sizes(folder) == {f"{DAY}.jsonl": 300, f"{DAY}.1.jsonl": 100}
