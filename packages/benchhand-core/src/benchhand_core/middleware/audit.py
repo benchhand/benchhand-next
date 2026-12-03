@@ -40,15 +40,14 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
-from benchhand_core.middleware.logs_zone import PROJECT_LOGS, open_log_file, open_logs_folder
+from benchhand_core.middleware.logs_zone import AUDIT_LOGS, PROJECT_LOGS, open_log_file, open_logs_folder
 from benchhand_core.middleware.step import CallContext, CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Severity
 
-AUDIT_FOLDER = "audit"
-AUDIT_PATH = PROJECT_LOGS / AUDIT_FOLDER
+AUDIT_FOLDER = AUDIT_LOGS.relative_to(PROJECT_LOGS).as_posix()
+AUDIT_PATH = AUDIT_LOGS
 """The audit folder, relative to the project root; ``logs/audit/`` under the user state directory for a call with
 no project (FR-045)."""
-# STUB(bhn-p33n): spec 003's logs zone gives the folder.
 
 # STUB(bhn-ektj): spec 009's limit registry gives `audit.retention_days`.
 RETENTION_DAYS = 30
