@@ -331,11 +331,12 @@ equal, and run the migrate reference test.
 - **FR-005**: One decision writer MUST write every decision as `hw/decisions/DR-###-<slug>.md` in the record version
   3 shape, with front matter `id` matching the file name, `title`, `date` and `kind`. It MUST reuse the record store's
   decision checks and rendering (the file name, front matter and id checks behind `render_new_decision`), and MUST NOT
-  call `save_decision` or take the flow lock itself. Spec 001's write boundary alone takes the lock under
-  `.benchhand/flow/.lock` and publishes (plan D1, research R1). The flow engine's gate decisions, its own
-  VOIDs and provisional decisions, spec 001's policy service and spec 005's profile recorder MUST all write through
-  it. Source: REQ-1, `docs/design-plan.md` D3 and line 38, spec 001 FR-018, FR-030 and FR-061, spec 005, review
-  round 1.
+  call `save_decision` or take any lock itself. The renderer is lock-free, and each caller publishes through its own
+  single transaction, with no nested lock: spec 001's write boundary, under `.benchhand/flow/.lock`, for the flow
+  engine's gate decisions, its own VOIDs and provisional decisions and spec 001's policy service (plan D1, research
+  R1); and spec 005's `RecordTransaction`, for the profile recorder's decision with its profile (spec 005 T022 and
+  T037). A test MUST show that the spec 005 path takes exactly one lock. Source: REQ-1, `docs/design-plan.md` D3 and
+  line 38, spec 001 FR-018, FR-030 and FR-061, spec 005 FR-081, review rounds 1 and 2.
 - **FR-006**: A new decision MUST take the number after the highest number of any decision file name, starting at
   DR-001, and the writer's documentation and result MUST state that rule. An explicit number that is taken MUST be
   refused, and a number above 999 MUST be refused. Source: REQ-1, REQ-22, IR-240,
@@ -345,9 +346,14 @@ equal, and run the migrate reference test.
 - **FR-008**: Every write MUST regenerate `hw/decisions/index.md` from the decisions in number order, overwriting a
   hand edit. The index MUST NOT be read as a decision. Source: oracle `test_decision_records.py:411-440`, `:216`.
 - **FR-009**: A human gate's decision MUST carry the request's approval: channel `chat` or `app`, `by` and `quote`,
-  unless the gate's mode is `auto`, when the engine records `channel: auto` and takes no approval. A human gate
+  unless spec 001's effective step ownership makes the step agent-owned: the gate's mode is `auto`, or the active
+  profile gives the step `asks_user: false` (spec 001 FR-011 and FR-074). The engine then records `channel: auto`,
+  takes no approval, and cites the profile or the mode. The writer MUST read that ownership from spec 001's loaded
+  flow, never from the request. A test MUST show that a default hybrid step with `asks_user: false`, such as the
+  `detail` gate's, is written with `channel: auto` and no approval, and that a commitment step without an approval is
+  refused. A human gate
   without an approval MUST be refused, and the refusal MUST name the missing approval in `next_actions`. Source:
-  REQ-2, REQ-3, `docs/contract/flow.md:66`, spec 001 FR-011.
+  REQ-2, REQ-3, `docs/contract/flow.md:66`, spec 001 FR-011 and FR-074, review round 2.
 - **FR-010**: A `void` the user names MUST carry an approval and MUST cite the provisional decision it withdraws, which
   the engine finds by gate and version. The written `void` decision MUST keep that approval (FR-047). A `void` with no
   such provisional MUST be refused. The engine's own VOIDs, after a failing full check or a MAJOR light-review
@@ -443,8 +449,9 @@ equal, and run the migrate reference test.
   `docs/design-plan.md:563`.
 - **FR-035**: Approving that gate MUST re-approve the listed items with their current fingerprints in the new
   decision, which MUST cite the decision that first approved them. Source: REQ-14, ADR-0019 §3.
-- **FR-036**: A freeze MUST be refused while any approved item is `changed_since_approval`, and the refusal MUST name
-  each such item. Source: REQ-15, ADR-0019 §3, spec 001 FR-024 (removed there, owned here).
+- **FR-036**: A freeze MUST be refused while any approved item is `changed_since_approval` or an unconfirmed
+  `removed`, after the removals its own decision confirms (this spec's FR-061), and the refusal MUST name each such
+  item. Source: REQ-15, ADR-0019 §3, spec 001 FR-024 (removed there, owned here).
 - **FR-037**: A service MUST list the unconfirmed items, so `release-packaging` can refuse a release in Phase 4.
   Source: REQ-15, `docs/specs/approvals.md` Non-goals.
 - **FR-038**: A flow test MUST show that a change to one approved item reopens only that item's approval, and that
@@ -494,8 +501,8 @@ equal, and run the migrate reference test.
   work. Source: ADR-0019 §1, REQ-9, owner 2026-12-03 (Q3).
 - **FR-049**: The item fingerprint (FR-025) MUST be one shared computation that this spec's approval scopes and
   spec 001's commitment bases both use, and the unconfirmed-items service (FR-037) MUST be the one list that spec
-  001's freeze reads. A commitment's basis is its gate decision's approval scope, over the widened kinds of FR-058
-  (plan D6). Each spec keeps its own staleness rule (FR-055). Spec 001 adopts the shared function and the kinds in
+  001's freeze reads. The approval scope stays whole, over the widened kinds of FR-058 (plan D6), and each commitment
+  derives its named subset from its gate decision's scope (FR-060). Each spec keeps its own staleness rule (FR-055). Spec 001 adopts the shared function and the kinds in
   its task `bhn-o0p6`. Spec 001's re-confirmation act and its commitment records stay spec 001's. Source:
   ADR-0019, spec 001 FR-069 and FR-075, owner 2026-12-03 (Q4), review round 1.
 - **FR-050**: A design-decision tool (write and update design decisions) is deferred to the Phase 3 typed record
@@ -535,8 +542,8 @@ equal, and run the migrate reference test.
   fingerprint. It MUST count as unconfirmed (FR-037) and block a freeze (FR-036). The next human gate MUST list it as
   a removal, and approving that gate MUST confirm the removal explicitly in the new decision, which cites the original.
   The confirmed removal MUST clear the freeze blocker. A removal that no approving decision lists in `removes`
-  (FR-059) is unconfirmed, and the next gate's step is refused like any unconfirmed item. Migration never produces
-  `removed`. Source: ADR-0019 §2 and §3, REQ-15, review round 1, lead ruling D7.
+  (FR-059) is unconfirmed, and the next gate's step is refused like any unconfirmed item. When that next human gate
+  is a freeze, this spec's FR-061 orders it. Migration never produces `removed`. Source: ADR-0019 §2 and §3, REQ-15, review round 1, lead ruling D7.
 - **FR-057**: `ApprovalScope.items` MUST accept an empty list, which loosens `@minItems(1)`
   (`contracts/flow/flow.tsp:314`): a minor bump of `flow/flow`. A human-gate approval whose approved version holds no
   item of the kinds of FR-058 MUST record `scope` with an empty `items` list. A decision with an empty scope covers no items
@@ -556,6 +563,22 @@ equal, and run the migrate reference test.
   `{kind, id}` of each removal the approval confirms. Both ride B1's single bump of their file. Source: FR-056,
   lead ruling D7.
 
+**Review round 2 (2026-12-03)**
+
+- **FR-060**: A commitment's basis MUST be the named subset of its gate decision's approval scope that spec 001
+  FR-068 gives it, with each item's fingerprint taken from the scope: the brief, its `requirement` and
+  `verification` items; the approach, `variant`, `scores` and `interface` items. A change to an item outside a
+  commitment's subset, such as an interface edit, MUST NOT invalidate it; it still changes that item's state in
+  the scope (FR-028). Freeze and issue keep their sealed-file bindings (spec 001 FR-069), which the scope doesn't
+  replace. Source: spec 001 FR-068 and FR-069, lead ruling D6, review round 2.
+- **FR-061**: A freeze step MUST list every unconfirmed item, removals included, and the approving freeze decision
+  MAY confirm the removals it listed, in its `removes`, in the same transaction as the freeze. The freeze check MUST
+  run after those confirmations, on what remains: a confirmed removal no longer blocks it, and any other change,
+  any removal the decision doesn't list and any unconfirmed migrated decision still refuses it (FR-036, FR-042).
+  A removal the owner wasn't shown MUST NOT be confirmed. A test MUST cover the order: an item approved at
+  analysis and deleted before design freeze is confirmed by the freeze decision and the freeze goes through, while
+  a second, changed item still refuses it. Source: ADR-0019 §3, REQ-15, review round 2.
+
 ### Key Entities
 
 - **Decision record**: one `hw/decisions/DR-###-<slug>.md` file; a gate decision or a design decision. Its number is
@@ -565,8 +588,8 @@ equal, and run the migrate reference test.
 - **Approval**: channel (`chat`, `app` or `auto`), who decided and the quoted words.
 - **Transition**: the `from` and `to` stages of a declared flow edge that a gate decision approves.
 - **Approval scope**: the approved items of a human-gate decision, each with kind, id and fingerprint: every item of
-  the nine kinds of FR-058 in the record at the approved version. A hybrid-profile commitment's basis is this
-  scope.
+  the nine kinds of FR-058 in the record at the approved version. A hybrid-profile commitment's basis is its named
+  subset of this scope (FR-060).
 - **Approved item state**: an approved item now: `approved`, `changed_since_approval` or `removed`, with its current
   fingerprint (none when removed) and the decision that approved it.
 - **Addition**: an item that didn't exist at the approval; shown at the next gate, not a change.
@@ -583,8 +606,8 @@ equal, and run the migrate reference test.
   or by the agent.
 - **SC-002**: 100% of the ported oracle write, numbering and index cases of `test_decision_records.py` pass against
   the version 3 shape, and every refused write leaves `hw/decisions/` byte-identical.
-- **SC-003**: 100% of written gate decisions carry their transition and `evidence_sha256`, and every human-gate
-  approval carries its approval scope.
+- **SC-003**: 100% of written gate decisions carry `evidence_sha256`, every one except the edgeless release decision
+  (FR-054) carries its transition, and every human-gate approval carries its approval scope.
 - **SC-004**: 0 provisional decisions are written for a version with a failing or stale fast check, and a repeated
   step writes 0 files.
 - **SC-005**: In the REQ-16 flow test, changing 1 of N approved items marks exactly 1 item `changed_since_approval`,

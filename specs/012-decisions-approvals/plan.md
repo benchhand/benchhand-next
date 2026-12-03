@@ -172,15 +172,15 @@ minor) and this spec. The rules:
 
 | Block | Phase | Needs | Lands | FRs | Beads |
 | --- | --- | --- | --- | --- | --- |
-| **B1. Contract feature** | 2 | none (D2 to D5 ruled); the lead is asked before its PR opens | the request, one `record/decision` minor bump, the envelope example, the contract tests | FR-001 to FR-004, FR-015, FR-018, FR-024 (field only), FR-032 (field only), FR-046, FR-047, FR-051 to FR-053 (fields), FR-054 (contract part), FR-057 | `bhn-e8i` (AP-9), with the field parts of `bhn-ej4`, `bhn-ntv`, `bhn-0mn`, `bhn-cy7`, `bhn-4ic` |
-| **B2. Writer: new decisions** | 2 | B1; spec 001's task `bhn-mol-g7o.7` (D1) | the writer reuses the store's checks and rendering and never takes the lock (FR-005); numbering, the index, request rules, approval, VOID with approval, interval citation, read-back; implements `DecisionWriter`, which ends stub `bhn-6en6` | FR-005 to FR-012, FR-044, FR-047 (writer part), FR-019, FR-054 (writer and validate) | `bhn-pu2` (AP-1); AP-3's remaining task from `bhn-ntv`: FR-019's read/write round trip of the chosen options and the carry-forward disposition, and the migrate reference regression (IR-084 test) |
+| **B1. Contract feature** | 2 | none (D2 to D5 ruled); the lead is asked before its PR opens | the request, one `record/decision` minor bump, the envelope example, the contract tests | FR-001 to FR-004, FR-015, FR-018, FR-024 (field only), FR-032 (field only), FR-046, FR-047, FR-051 to FR-053 (fields), FR-054 (contract part), FR-057, FR-058 (the nine kinds), FR-059 (`removed` with its conditional fingerprint, and `removes`) | `bhn-e8i` (AP-9), with the field parts of `bhn-ej4`, `bhn-ntv`, `bhn-0mn`, `bhn-cy7`, `bhn-4ic` |
+| **B2. Writer: new decisions** | 2 | B1; spec 001's task `bhn-mol-g7o.7` (D1) | the lock-free renderer (FR-005). 001's boundary or 005's `RecordTransaction` publishes, one lock each; a test shows the 005 path takes one lock. Approval follows 001's effective step ownership, `asks_user` included (FR-009). numbering, the index, request rules, approval, VOID with approval, interval citation, read-back; implements `DecisionWriter`, which ends stub `bhn-6en6` | FR-005 to FR-012, FR-044, FR-047 (writer part), FR-019, FR-054 (writer and validate) | `bhn-pu2` (AP-1); AP-3's remaining task from `bhn-ntv`: FR-019's read/write round trip of the chosen options and the carry-forward disposition, and the migrate reference regression (IR-084 test) |
 | **B3. Writer: update** | 2 | B2; spec 001's task `bhn-mol-g7o.7` (D1) | retitle with rename and link rewrite, status change, supersede, rewrite keeping its number | FR-013, FR-014 | `bhn-uoi`, then `bhn-pl62` |
 | **B4. Undeclared transitions** | 2 | B2; spec 001 FE-1 | the writer's refusal and validate's finding | FR-016, FR-017 | `bhn-ej4` (AP-2) |
 | **B5. Provisional step** | 2 | B2; spec 001 FE-4 | the fast-check gate, the idempotent decision | FR-020 to FR-023 | `bhn-xuc` (AP-4) |
 | **B6. Approval scope** | 2 | B2; spec 007's new subjects for three kinds; spec 001's task `bhn-o0p6` (D6) | the item set over nine kinds, the per-item sha256 by the shared `digest()` | FR-024, FR-025, FR-057 (empty scope), FR-058, FR-027 (boundary only), FR-048 (consumer) | `bhn-0mn` (AP-5) |
 | **B7. Item states** | 2 | B6; spec 001 FE-1, FE-4; spec 002 for `reapproval_scope` | `ApprovedItemState`, additions, the evidence-digest binding | FR-028 to FR-033, FR-056 (the `removed` state) | `bhn-cy7` (AP-6) |
-| **B8. Unconfirmed-items service** | 2 | B7 | the one list of changed items and unconfirmed migrated decisions | FR-037, FR-049, FR-055 (commitments keep their own rule until D6) | part of `bhn-3jc` (AP-7) |
-| **B9. Confirmation at the next gate** | 2 | B8; spec 001 FE-4, FE-12 | the gate listing with diffs, re-approval citing the original, the freeze refusal | FR-034 to FR-036, FR-038, FR-056 (confirming a removal) | rest of `bhn-3jc` (AP-7) |
+| **B8. Unconfirmed-items service** | 2 | B7 | the one list of changed items and unconfirmed migrated decisions | FR-037, FR-049, FR-055, FR-060 (each commitment's named subset of the scope) | part of `bhn-3jc` (AP-7) |
+| **B9. Confirmation at the next gate** | 2 | B8; spec 001 FE-4, FE-12 | the gate listing with diffs, re-approval citing the original, the freeze refusal | FR-034 to FR-036, FR-038, FR-056 (confirming a removal), FR-061 (the freeze confirms the removals it listed, then checks what remains) | rest of `bhn-3jc` (AP-7) |
 | **B10. Migrated gate approvals** | 2 | B9; the trace field of B1 and its migrate rule (D5) | finding them after reload, the gate card, `confirms`, the freeze refusal | FR-039 to FR-042 | `bhn-4ic` (AP-8) |
 | **B11. Flow test and record copy** | 2 | B2 to B10 | REQ-16 end to end; the record-copy run in the phase document | FR-038, FR-045, SC-001 to SC-010 | none (a task under the implement step) |
 
@@ -359,6 +359,17 @@ An independent review at `fb012ef3` returned six findings. The fixes:
 - **Empty scope (P1).** `ApprovalScope.items` accepts an empty list, a minor bump of `flow/flow`. An empty scope differs from a missing one (FR-057). B6 tests both.
 - **Deleted items (P2).** A deleted item is `removed`, with no current fingerprint, and the next gate confirms the removal explicitly. B9 tests that the confirmation clears the freeze blocker (FR-056). The shapes are D7 below (FR-059).
 - **AP-3's round trip (P2).** B2 owns FR-019: the read/write round trip of the new design-decision fields and the migrate reference regression.
+
+## Review round 2 fixes (2026-12-03)
+
+A second review at `6039af73` returned four P1 and two P2 findings, all fixed within the rulings:
+
+- **Commitment subsets (P1).** The approval scope stays whole; each commitment takes the subset spec 001 FR-068 names, so an interface edit doesn't invalidate the brief. Freeze and issue keep their sealed-file bindings (FR-049, FR-060; B8).
+- **Agent-owned steps (P1).** Whether an approval is needed follows spec 001's effective step ownership: mode `auto` or `asks_user: false` (FR-009; B2).
+- **One lock per path (P1).** The renderer is lock-free. Spec 001's boundary publishes gate decisions, and spec 005's `RecordTransaction` publishes a decision with its profile. B2 tests that the 005 path takes one lock (FR-005). This stays within D1.
+- **Removal before a freeze (P1).** The freeze decision may confirm the removals the step listed, in the same transaction, and the freeze check then runs on what remains (FR-036, FR-061; B9).
+- **B1 acceptance (P2).** B1 checks FR-058 and FR-059.
+- **SC-003 (P2).** The edgeless release decision is exempt from the transition count.
 
 ## Constitution Check (after design)
 
