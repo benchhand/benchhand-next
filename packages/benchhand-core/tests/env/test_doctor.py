@@ -18,6 +18,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorStatus
 from benchhand_core.env import (
     PROVIDER_NAMES_CHECK_ID,
+    CheckSource,
     DoctorService,
     ProviderNameError,
     check_from_finding,
@@ -63,7 +64,7 @@ class Source:
         return self.result if self.result is not None else [make(self.id, P)]
 
 
-def report_of(*sources: Source, **kwargs: Any):
+def report_of(*sources: CheckSource, **kwargs: Any):
     return DoctorService(sources, benchhand_version="1.2.3", **kwargs).run()
 
 
@@ -131,7 +132,7 @@ def test_os_error_reports_errno_name_only() -> None:
     assert reason == "The check could not run (EACCES)."
 
 
-@pytest.mark.parametrize("bad_errno", [[1], {}, "EACCES", 99999])
+@pytest.mark.parametrize("bad_errno", [[1], {}, "EACCES", float(errno.EACCES), 99999])
 def test_os_error_with_odd_errno_uses_fixed_reason_and_later_sources_run(bad_errno: Any) -> None:
     error = OSError(bad_errno, "boom")
     after = Source("after")
@@ -151,6 +152,53 @@ def test_source_cannot_emit_a_later_sources_id_when_later_is_malformed() -> None
     report = report_of(Source("first", [make("later", P)]), Source("later", [object()]))
     assert [c.id for c in report.checks] == ["first", "later"]
     assert all(c.status is U for c in report.checks)
+
+
+class _FlakyId:
+    """A source whose ``id`` read depends on whether ``run`` has happened: ``before`` first, ``after`` once it
+    has (``None`` makes the read raise). ``run`` returns ``result`` or raises ``error``."""
+
+    title, owner, required = "A source", "test", True
+
+    def __init__(
+        self, before: str | None, after: str | None, *, result: Any = None, error: Exception | None = None
+    ):
+        self._ids = (before, after)
+        self._result, self._error, self._ran = result, error, False
+
+    @property
+    def id(self) -> str:
+        value = self._ids[self._ran]
+        if value is None:
+            raise RuntimeError("no id")
+        return value
+
+    def run(self) -> Sequence[DoctorCheck]:
+        self._ran = True
+        if self._error:
+            raise self._error
+        return self._result
+
+
+def test_id_that_breaks_after_run_does_not_abort_the_report() -> None:
+    report = report_of(
+        Source("first"), _FlakyId("fragile", None, result=[make("fragile", P)]), Source("last")
+    )
+    assert [(c.id, c.status) for c in report.checks] == [("first", P), ("fragile", P), ("last", P)]
+
+
+def test_source_that_changes_its_id_then_raises_leaves_no_duplicate() -> None:
+    report = report_of(_FlakyId("mover", "later", error=RuntimeError("x")), Source("later"))
+    ids = [c.id for c in report.checks]
+    assert ids == ["mover", "later"] and len(set(ids)) == len(ids)
+
+
+def test_unreadable_id_is_refused_with_one_finding_and_others_run() -> None:
+    before, after = Source("before"), Source("after")
+    report = report_of(before, _FlakyId(None, None, result=[]), after)
+    assert [c.status for c in report.checks] == [P, U, P]
+    assert before.calls and after.calls
+    assert report.checks[1].id == "doctor_source_1" and report.status is DoctorStatus.unknown
 
 
 def test_optional_source_failure_does_not_change_status() -> None:
