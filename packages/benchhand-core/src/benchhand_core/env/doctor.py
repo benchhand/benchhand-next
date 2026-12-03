@@ -60,9 +60,9 @@ class DoctorService:
         self._version = benchhand_version
         self._provider_names = tuple(provider_names)
         self._clock = clock
-        ids = [
-            _unknown(source, "probe").id for source in self._sources
-        ]  # Refuses a source with a bad identity.
+        # Every source's identity is read once, here, and never again: ``run`` and a later read can't change it.
+        self._identities = _snapshot_identities(self._sources)
+        ids = [identity["id"] for identity in self._identities if identity is not None]
         if len(set(ids)) != len(ids):
             raise ValueError("two check sources have one id")
         if not benchhand_version:
@@ -99,29 +99,65 @@ class DoctorService:
     def _collect(self) -> list[DoctorCheck]:
         checks: list[DoctorCheck] = []
         seen: set[str] = set()
-        for source in self._sources:
-            # Every other source's fallback id is reserved up front, so a source can't pre-empt it.
-            reserved = {other.id for other in self._sources if other is not source}
-            produced = _run_source(source, seen | reserved)
+        every_id = {identity["id"] for identity in self._identities if identity is not None}
+        for index, (source, identity) in enumerate(zip(self._sources, self._identities, strict=True)):
+            if identity is None:
+                produced = [_refused(index, every_id | seen)]
+            else:
+                # Every other source's fallback id is reserved up front, so a source can't pre-empt it.
+                produced = _run_source(source, identity, seen | (every_id - {identity["id"]}))
             seen.update(check.id for check in produced)
             checks.extend(produced)
         return checks
 
 
-def _run_source(source: CheckSource, taken: set[str]) -> list[DoctorCheck]:
+_Identity = dict[str, Any]
+
+
+def _snapshot_identities(sources: Sequence[CheckSource]) -> list[_Identity | None]:
+    """Each source's id, title, owner and required flag, or ``None`` for a source whose identity can't be read
+    or doesn't build a valid check."""
+    identities: list[_Identity | None] = []
+    for source in sources:
+        try:
+            identity = {
+                "id": source.id,
+                "title": source.title,
+                "owner": source.owner,
+                "required": source.required,
+            }
+            _fallback(identity, "probe")
+        except Exception:  # noqa: BLE001 - FR-030: a source whose identity breaks is refused, not trusted.
+            identities.append(None)
+        else:
+            identities.append(identity)
+    return identities
+
+
+def _refused(index: int, taken: set[str]) -> DoctorCheck:
+    check_id = f"doctor_source_{index}"
+    while check_id in taken:
+        check_id += "_x"
+    return _fallback(
+        {"id": check_id, "title": "Check source", "owner": "doctor", "required": True},
+        "The source's identity could not be read, so it was not run.",
+    )
+
+
+def _run_source(source: CheckSource, identity: _Identity, taken: set[str]) -> list[DoctorCheck]:
     try:
         raw = list(source.run())
     except Exception as error:  # noqa: BLE001 - FR-030: any failure in a source is that source's unknown check.
-        return [_unknown(source, _reason_of(error))]
+        return [_fallback(identity, _reason_of(error))]
     if not raw:
-        return [_unknown(source, "The source returned no checks.")]
+        return [_fallback(identity, "The source returned no checks.")]
     checks = [_checked(item) for item in raw]
     if any(check is None for check in checks):
-        return [_unknown(source, "The source returned a check that breaks the doctor contract.")]
+        return [_fallback(identity, "The source returned a check that breaks the doctor contract.")]
     valid = [check for check in checks if check is not None]
     ids = [check.id for check in valid]
     if len(set(ids)) != len(ids) or taken.intersection(ids):
-        return [_unknown(source, "The source returned a check id that is already in the report.")]
+        return [_fallback(identity, "The source returned a check id that is already in the report.")]
     return valid
 
 
@@ -145,13 +181,5 @@ def _reason_of(error: Exception) -> str:
     return f"The check could not run ({detail})."
 
 
-def _unknown(source: CheckSource, reason: str) -> DoctorCheck:
-    return DoctorCheck(
-        id=source.id,
-        title=source.title,
-        owner=source.owner,
-        required=source.required,
-        status=CheckStatus.unknown,
-        reason=reason,
-        fix=_FIX,
-    )
+def _fallback(identity: _Identity, reason: str) -> DoctorCheck:
+    return DoctorCheck(**identity, status=CheckStatus.unknown, reason=reason, fix=_FIX)
