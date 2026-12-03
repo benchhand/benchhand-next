@@ -342,6 +342,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
   - `bhn-arv0`, spec 010 (epic `bhn-cy83`): FR-024's reaping covers a provider's descendants in their own process group or session, such as FreeCAD jobs (FR-047, FR-051). It blocks F5. Spec 010's protocol also gains the runtime report (FR-033);
   - `bhn-jo67`, spec 011 (epic `bhn-pbxi`): `ProvenanceProvider` gains an optional `runtime`, as a minor version (FR-050), and the determinism rule covers it (FR-053). It blocks F5, and F5 carries a stub until it lands.
   - `bhn-dfpt`, spec 010: the `FreeCADPython` seam carries the selection status, and the host downgrades provider verdicts to UNKNOWN when it is `unlisted` or missing (FR-052). It blocks F2 and F5.
+  - `bhn-vmsq`, spec 010: `benchhand-contracts` installs and imports under Python 3.11, so the job can load its bindings under FreeCAD 1.1.4's Python. It blocks F4 and F5.
 
   The runtime report has one shape, in `contracts/common/`, which both contracts reference.
 
