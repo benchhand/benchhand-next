@@ -331,12 +331,15 @@ equal, and run the migrate reference test.
 - **FR-005**: One decision writer MUST write every decision as `hw/decisions/DR-###-<slug>.md` in the record version
   3 shape, with front matter `id` matching the file name, `title`, `date` and `kind`. It MUST reuse the record store's
   decision checks and rendering (the file name, front matter and id checks behind `render_new_decision`), and MUST NOT
-  call `save_decision` or take any lock itself. The renderer is lock-free, and each caller publishes through its own
-  single transaction, with no nested lock: spec 001's write boundary, under `.benchhand/flow/.lock`, for the flow
-  engine's gate decisions, its own VOIDs and provisional decisions and spec 001's policy service (plan D1, research
-  R1); and spec 005's `RecordTransaction`, for the profile recorder's decision with its profile (spec 005 T022 and
-  T037). A test MUST show that the spec 005 path takes exactly one lock. Source: REQ-1, `docs/design-plan.md` D3 and
-  line 38, spec 001 FR-018, FR-030 and FR-061, spec 005 FR-081, review rounds 1 and 2.
+  call `save_decision` or take any lock itself. The renderer is lock-free. `decisions/` has one lock, spec 001's
+  `.benchhand/flow/.lock` (spec 001 FR-061), and each caller publishes through its own single transaction under
+  it, with no nested lock: spec 001's write boundary, for the flow engine's gate decisions, its own VOIDs and
+  provisional decisions and spec 001's policy service (plan D1, research R1); and spec 005's `RecordTransaction`,
+  for the profile recorder's decision with its profile, which takes that same lock whenever it writes `decisions/`
+  (spec 005 task `bhn-6rao`). A contention test MUST run the profile-recorder path and a spec 001 boundary
+  gate-decision write together and show no duplicate and no skipped decision id. Source: REQ-1,
+  `docs/design-plan.md` D3 and line 38, spec 001 FR-018, FR-030 and FR-061, spec 005 FR-081, review rounds 1 to 3,
+  lead ruling 2026-12-03 (option A).
 - **FR-006**: A new decision MUST take the number after the highest number of any decision file name, starting at
   DR-001, and the writer's documentation and result MUST state that rule. An explicit number that is taken MUST be
   refused, and a number above 999 MUST be refused. Source: REQ-1, REQ-22, IR-240,
@@ -346,14 +349,16 @@ equal, and run the migrate reference test.
 - **FR-008**: Every write MUST regenerate `hw/decisions/index.md` from the decisions in number order, overwriting a
   hand edit. The index MUST NOT be read as a decision. Source: oracle `test_decision_records.py:411-440`, `:216`.
 - **FR-009**: A human gate's decision MUST carry the request's approval: channel `chat` or `app`, `by` and `quote`,
-  unless spec 001's effective step ownership makes the step agent-owned: the gate's mode is `auto`, or the active
-  profile gives the step `asks_user: false` (spec 001 FR-011 and FR-074). The engine then records `channel: auto`,
-  takes no approval, and cites the profile or the mode. The writer MUST read that ownership from spec 001's loaded
-  flow, never from the request. A test MUST show that a default hybrid step with `asks_user: false`, such as the
-  `detail` gate's, is written with `channel: auto` and no approval, and that a commitment step without an approval is
-  refused. A human gate
+  unless the flow engine's resolved approval requirement for the step says none is needed. That requirement is
+  spec 001's: the profile's `asks_user`, the gate's mode, and any project-policy override, such as a policy that sets
+  an agent-owned step back to `ask` (spec 001 FR-011, FR-032 and FR-074). When none is needed, the engine records
+  `channel: auto`, takes no approval, and cites the profile or the mode. The writer MUST consume that resolved
+  requirement from spec 001's engine, never compute it from the profile alone and never take it from the request.
+  A test MUST show that a default hybrid step with `asks_user: false`, such as the `detail` gate's, is written with
+  `channel: auto` and no approval, and that a commitment step without an approval is refused. A test MUST show that
+  a project policy setting the `detail` step to `ask` refuses a request without an approval. A human gate
   without an approval MUST be refused, and the refusal MUST name the missing approval in `next_actions`. Source:
-  REQ-2, REQ-3, `docs/contract/flow.md:66`, spec 001 FR-011 and FR-074, review round 2.
+  REQ-2, REQ-3, `docs/contract/flow.md:66`, spec 001 FR-011, FR-032 and FR-074, review rounds 2 and 3.
 - **FR-010**: A `void` the user names MUST carry an approval and MUST cite the provisional decision it withdraws, which
   the engine finds by gate and version. The written `void` decision MUST keep that approval (FR-047). A `void` with no
   such provisional MUST be refused. The engine's own VOIDs, after a failing full check or a MAJOR light-review
