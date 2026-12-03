@@ -37,8 +37,8 @@ const flowMigrateTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of flow.migrate, which benchhand flow migrate runs (spec 001, FR-075). Without apply the call returns the preview and changes nothing. An apply carries back the preview_sha256 of the preview the user saw; the body previews again and refuses a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refuses an apply whose preview doesn't show every section */
-@summary("benchhand flow migrate arguments, provisional")
+/** Provisional: the arguments of the flow.migrate tool (spec 001, FR-075). Without apply the call returns the preview and changes nothing. An apply carries back the preview_sha256 of the preview the user saw; the body previews again and refuses a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refuses an apply whose preview doesn't show every section */
+@summary("benchhand flow.migrate arguments, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
@@ -198,13 +198,7 @@ model KeptGate {
         },
       },
       commitments: #{ available: true, value: #[] },
-      states: #{
-        available: true,
-        value: #{
-          version: "v1",
-          states: #[],
-        },
-      },
+      states: #{ available: true, value: #{ version: "v1", states: #[] } },
       kept: #[#{ decision: "DR-001", gate: "intent_review" }],
       failed_versions: #{ available: true, value: #[] },
       expected_checks: #{ available: true, value: #["fea.stale_cases"] },

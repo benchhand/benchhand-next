@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The surface of the opt-in migration to the hybrid profile (spec 001, FR-075): the one call that the
-`flow.migrate` tool body and `benchhand flow migrate` run over `migration.preview` and `migration.migrate`, with its
-result in the shape of the contract flow/migration (ADR-0017).
+"""The surface of the opt-in migration to the hybrid profile (spec 001, FR-075): the call that the `flow.migrate`
+tool body runs over `migration.preview` and `migration.migrate`, with its result in the shape of the contract
+flow/migration (ADR-0017).
 
 A call previews by default and writes nothing. Its result carries `preview_sha256`, the digest that binds the whole
 preview, the project the engine judged included, so a preview of one copy never authorizes another. An apply passes

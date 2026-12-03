@@ -9,15 +9,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from benchhand.flags import (
-    FLAGS_FILE,
-    FLOW_MIGRATION,
-    RECORD_MIGRATION,
-    BooleanFlag,
-    FlagDecisions,
-    decide,
-    file_provider,
-)
+from benchhand.flags import FLAGS_FILE, RECORD_MIGRATION, FlagDecisions, decide, file_provider
 
 if TYPE_CHECKING:
     from benchhand_core.record.migrate import Migration
@@ -25,8 +17,6 @@ if TYPE_CHECKING:
 app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical CAD.")
 record = typer.Typer(no_args_is_help=True, help="Work on a project's hw/ record.")
 app.add_typer(record, name="record")
-flow = typer.Typer(no_args_is_help=True, help="Work on a project's flow profile.")
-app.add_typer(flow, name="flow")
 
 
 @app.callback()
@@ -86,44 +76,15 @@ def record_migrate(
     _print_migration(result, diffs=not apply, undoing=False)
 
 
-@flow.callback()
-def flow_group(ctx: typer.Context) -> None:
-    """Work on a project's flow profile."""
-    if not isinstance(ctx.obj, FlagDecisions):
-        ctx.obj = decide(file_provider())
-
-
-@flow.command("migrate")
-def flow_migrate(
-    ctx: typer.Context,
-    hw: Annotated[Path, typer.Argument(help="The project's hw/ directory.")],
-    apply: Annotated[
-        str | None,
-        typer.Option(
-            "--apply", help="Make the move the preview of DIGEST showed; else preview it.", metavar="DIGEST"
-        ),
-    ] = None,
-) -> None:
-    """Experimental, not offered in this release: move a project to the hybrid flow profile. Off unless the
-    flow-migration feature flag is on.
-
-    A preview unless --apply, which takes the digest the preview printed and changes nothing unless the record
-    still gives that preview."""
-    decisions = ctx.find_object(FlagDecisions)
-    if decisions is None or not decisions.flow_migration:
-        _refuse_disabled(FLOW_MIGRATION, "flow migrate")
-    from benchhand.cli.flow_migrate import run
-
-    run(hw, apply)
-
-
-def _refuse_disabled(flag: BooleanFlag = RECORD_MIGRATION, command: str = "record migrate") -> None:
-    """Print the feature.disabled finding for `command`, behind `flag`, and exit 1, as for any refusal."""
+def _refuse_disabled() -> None:
+    """Print the feature.disabled finding for record migrate and exit 1, as for any refusal."""
     typer.echo(
-        f"error feature.disabled {flag.key}: benchhand {command} is not offered in this "
+        f"error feature.disabled {RECORD_MIGRATION.key}: benchhand record migrate is not offered in this "
         "release; nothing was changed"
     )
-    typer.echo(f'  fix: to try it anyway, set flags.{flag.key}.defaultVariant to "on" in {FLAGS_FILE}')
+    typer.echo(
+        f'  fix: to try it anyway, set flags.{RECORD_MIGRATION.key}.defaultVariant to "on" in {FLAGS_FILE}'
+    )
     raise typer.Exit(1)
 
 

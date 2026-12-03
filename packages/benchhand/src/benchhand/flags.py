@@ -29,8 +29,7 @@ class BooleanFlag:
     """Served when flags.yaml is missing, unreadable or lacks the flag, or its variant isn't a boolean."""
     kind: Literal["release"]
     owner: str
-    remove_by: date | None
-    """The date the flag is due to go; None while it has none yet."""
+    remove_by: date
 
 
 RECORD_MIGRATION = BooleanFlag(
@@ -40,11 +39,12 @@ RECORD_MIGRATION = BooleanFlag(
 2026-11-27): prototype record v2 exists only inside the benchhand repositories. The evidence reader's
 in-memory upgrade of sealed v2 snapshots uses the migrate rules directly and is not behind this flag."""
 
+# remove_by is provisional (lead, 2026-12-03).
 FLOW_MIGRATION = BooleanFlag(
-    key="flow-migration", default=False, kind="release", owner="sjors", remove_by=None
+    key="flow-migration", default=False, kind="release", owner="sjors", remove_by=date(2027, 6, 30)
 )
-"""`benchhand flow migrate` and the `flow.migrate` tool, the opt-in move to the hybrid flow profile (spec 001,
-FR-075). Off until the hybrid profile loads outside the tests and the preview's facts are supplied."""
+"""The `flow.migrate` tool, the opt-in move to the hybrid flow profile (spec 001, FR-075). Off until the hybrid
+profile loads outside the tests and the preview's facts are supplied."""
 
 FLAGS = (RECORD_MIGRATION, FLOW_MIGRATION)
 

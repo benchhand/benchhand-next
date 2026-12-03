@@ -63,7 +63,8 @@ version was built from and the sealed files of a freeze or issue that a commitme
 and the preview shows that section as not available, never as empty.
 
 The surface: `migration_surface.run_migration` runs `preview` and `migrate` for the `flow.migrate` tool body
-(`benchhand_core.tools.flow_migrate`) and `benchhand flow migrate`, with the result in the contract flow/migration.
+(`benchhand_core.tools.flow_migrate`), with the result in the contract flow/migration. STUB(bhn-mol-g7o.8): the
+CLI command that runs the tool.
 """
 
 from __future__ import annotations
