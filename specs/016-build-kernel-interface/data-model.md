@@ -162,7 +162,7 @@ A part in one build goes through this order:
 
 The build as a whole goes through this order (research R16). Each step runs inside the parent job, whether the call waits or not:
 
-0. `admitted`: the `model.build` body starts the parent job with its admission ticket (FR-061).
+0. `admitted`: the `model.build` body chooses wait or `pending` from its estimate (FR-016), then starts the parent job with its out-of-band admission context (FR-061).
 1. `parts`: the `parts` requests run, one per provider with a part to build, in parallel.
 2. `assemble`: when every part has passed or was reused, the `assemble` request runs, unless its own key matches a stored assembly (research R17).
 3. `staging`: the server writes the staged build, with `build.json` last.
@@ -175,10 +175,10 @@ A build fails when any part fails, any child fails, or a child is refused a job 
 
 | Model | Fields | Rule |
 | --- | --- | --- |
-| `PartsJobInput` | `parent_job_id`, `ticket`, `provider`, `params` | `params` is the `stage: parts` input of `KernelBuildParams`, by reference. `provider` is `kernel-cadquery` or `kernel-build123d`. |
-| `AssembleJobInput` | `parent_job_id`, `ticket`, `provider`, `params` | `params` is the `stage: assemble` input, by reference. |
+| `PartsJobInput` | `parent_job_id`, `provider`, `params` | `params` is the `stage: parts` input of `KernelBuildParams`, by reference. `provider` is `kernel-cadquery` or `kernel-build123d`. |
+| `AssembleJobInput` | `parent_job_id`, `provider`, `params` | `params` is the `stage: assemble` input, by reference. |
 | `BuildJobResult` | `provider`, `output`, `artifacts` | `output` is the provider's `KernelBuildResult` output, by reference. `artifacts` lists each host verified copy as `{path, sha256}` (spec 010 FR-015). |
 | descriptor `kernel.build_parts` | spec 011's descriptor fields | Input `PartsJobInput`, payload `BuildJobResult`, execution `job`, stage-gate class `none`, flag `kernel-tools`. |
 | descriptor `kernel.build_assemble` | spec 011's descriptor fields | Input `AssembleJobInput`, payload `BuildJobResult`, the rest as above. |
 
-`ticket` is a single-use admission value that the server mints in memory for one start. It is at most 64 characters and is not a secret (FR-061; spec 004 FR-053).
+Each child runs through spec 011's chain with its descriptor, so `jobs.result` on a child's id returns a chain-finalised envelope whose payload is `BuildJobResult` (FR-060). Admission is not a field of any input: the job service gets it as an in-memory admission context beside the start (FR-061).

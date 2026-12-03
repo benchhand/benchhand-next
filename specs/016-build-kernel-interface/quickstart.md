@@ -67,8 +67,9 @@ Expected:
 - cancelling that build cancels both children and leaves no file in staging, and so does a failing child (SC-010);
 - an assembly that mixes parts from both kernels with reused parts writes product and scene files byte-identical to a cold build (SC-010);
 - a provider whose code has no wheel hash in its environment key reuses nothing and reports `kernel.reuse_unkeyed`, for its parts and for an assembly it writes;
-- a build that ends inside the sync window returns the parent job's finalised result, with the parent's `job_id`, and its staging folder is named by that id;
-- `jobs.start` refuses `model/build`, `kernel/build-parts` and `kernel/build-assemble` without a ticket, and no surface lists `kernel.build_parts` or `kernel.build_assemble`;
+- a build whose estimate is under 30 s waits and returns the parent job's finalised result, with the parent's `job_id`, and its staging folder is named by that id. The choice is made before the parent starts;
+- `jobs.result` on a child's id returns a chain-finalised envelope, and the journal holds no admission value;
+- `jobs.start` refuses `model/build`, `kernel/build-parts` and `kernel/build-assemble` without an admission context, and no surface lists `kernel.build_parts` or `kernel.build_assemble`;
 - with `jobs.max_running_jobs` at 2, a two-kernel build fails at once with `jobs.too_many_running` and stages nothing;
 - a restart during a build leaves the parent and its children `interrupted`, the next start removes the staging folder, and each next action is the original `model.build` call.
 

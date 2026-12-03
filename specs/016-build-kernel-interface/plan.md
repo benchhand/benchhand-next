@@ -145,7 +145,7 @@ packages/benchhand-core/src/benchhand_core/kernel/
 ├── tools.py                          # the model.* and sdk.describe handlers
 ├── build.py                          # model.build: budget, completeness, part keys, dispatch
 ├── coordinator.py                    # the parent build: one child job per provider, then the assembly, then staging (FR-057)
-├── jobs.py                           # the three job kinds, admission tickets and ChildResultFinaliser (FR-060, FR-061)
+├── jobs.py                           # the three job kinds and the out-of-band admission context (FR-060, FR-061)
 ├── keys.py                           # the part key, on fingerprints.digest
 ├── trees.py                          # the product and scene tree message, from spec 006's resolver
 ├── staging.py                        # the writer half of the staged build, on spec 003's storage
@@ -197,7 +197,7 @@ Each block becomes one feature bead at the tasks step, with its tasks under it. 
 
 K4b waits on these other specs:
 
-- spec 010's host and `ProviderRequestWork`, its `Deadlines`, and the preflight environment-key accessor (`bhn-cy83`, behind its stub);
+- spec 010's host and `ProviderRequestWork`, the preflight environment-key accessor and the dispatch seam for the remaining deadline (both `bhn-cy83`, behind its stub);
 - spec 004's `JobWork` (B8);
 - spec 003's staged builds (B6);
 - spec 006's resolver (B2, `bhn-trjk`);
@@ -244,7 +244,7 @@ What each block holds:
   - the part key on spec 010's environment key behind `STUB(bhn-cy83)`, the one eligibility rule for both caches, and reuse (research R4);
   - the tree message and the assembly key (research R17);
   - the build coordinator: every build as a parent job, a call that waits on it, one child job per provider, then the assembly job, the aggregated progress, cancel-all and the all-or-nothing staging write (research R16);
-  - the three job kinds, the admission tickets, server ownership, the recovery action, the fail-fast slot rule and `ChildResultFinaliser` (FR-060 to FR-062; research R16, R18);
+  - the three job kinds, the out-of-band admission context, the wait-or-pending choice before launch, each child through the chain with its private descriptor, server ownership, the recovery action and the fail-fast slot rule (FR-016, FR-060 to FR-062; research R16, R18);
   - the slot minimum in `docs/contract/kernel.md` (FR-062);
   - the `PARAMS` comparison and the limits.
 - **K5** (FR-030 to FR-033): STL, the 3MF writer, the mesh checks and `model.export`.
@@ -300,8 +300,11 @@ New cases from plan review round 1 (lead ruling, 2026-12-03):
   - `test_staging_is_written_only_after_the_last_child_finishes`;
   - `test_a_child_refused_for_the_job_limit_fails_the_parent_at_once`: with `jobs.max_running_jobs` at 2, a two-kernel build fails with `jobs.too_many_running`, cancels the child that started, never waits, and stages nothing. With 3 it succeeds;
   - `test_a_build_that_ends_inside_the_sync_window_returns_the_parent_jobs_finalised_result`: the payload carries the parent's `job_id`, the bytes equal `jobs.result`'s, and the staging folder is named by that id;
-  - `test_a_child_result_that_fails_its_contract_fails_the_parent`, through `ChildResultFinaliser`;
-  - `test_jobs_start_refuses_every_build_kind_without_a_ticket`: `model/build`, `kernel/build-parts` and `kernel/build-assemble` are refused with `kernel.build_job_not_admitted`, and no journal row is written. A used ticket is refused the same way;
+  - `test_a_child_result_that_fails_its_contract_fails_the_parent`, with `chain.job.output_invalid` on the child;
+  - `test_jobs_result_on_a_child_id_returns_a_chain_finalised_envelope`: the envelope validates against `kernel.build_parts`'s output schema, carries its stamp, and its payload is `BuildJobResult`;
+  - `test_the_journal_holds_no_admission_value`: after a two-kernel build, no journaled argument of the parent or a child holds the admission context, and the parent's arguments equal the `model.build` call's;
+  - `test_the_wait_or_pending_choice_is_made_before_the_parent_starts`: an estimate over 30 s returns `pending` with no wait, and one under it waits and returns the finalised bytes unchanged;
+  - `test_jobs_start_refuses_every_build_kind_without_admission`: `model/build`, `kernel/build-parts` and `kernel/build-assemble` are refused with `kernel.build_job_not_admitted`, and no journal row is written. A used admission context is refused the same way;
   - `test_the_internal_descriptors_are_listed_on_no_surface`: `view(surface)` for `mcp`, `debug` and `cli` holds neither;
   - `test_a_restart_mid_build_answers_interrupted_removes_staging_and_names_the_model_build_rerun`: the parent and both children answer `interrupted`, the next service start removes the folder, and each next action is the original `model.build` call;
   - `test_a_second_server_leaves_a_running_build_and_its_folder_alone`.
@@ -366,9 +369,9 @@ Each bead is enrolled under its block's feature at the tasks step with `bd updat
 | X14 | spec 010 | A provider-backed job is one request on one connection (010 FR-047). This spec builds within that constraint and leaves spec 010 unchanged. | The build coordinator runs one child job per provider, and one for the assembly, under one parent build job (FR-057; research R16). Spec 010 stays unchanged (lead ruling, plan review round 1, 2026-12-03). |
 | X15 | spec 010 | The environment key before a provider starts (010 FR-030), and the code digest of 010 FR-029 as provenance only | Both reuse keys use the environment key, and the `initialize` digest stays provenance (FR-059; research R4). Spec 010 owns the key's rule. |
 | X16 | spec 010 (`bhn-cy83`) | A preflight accessor on spec 010's host that gives a provider's verified environment key from its manifest and lock, once the interpreter, platform and locked wheels are selected, before the environment is built or the provider starts | The lead filed the cross-epic request on `bhn-cy83` (plan review round 2, Q4). K4b uses `STUB(bhn-cy83)`, which gives no key, so nothing is reused. K4b's swap task, and through it the closing end-to-end test and SC-003, wait on it. No second copy of the key rule is kept (spec A-14). |
-| X17 | spec 004 | A `JobWork` that isn't a POSIX process (004 FR-056, FR-058), kinds registered with argument contracts and provider ids (004 FR-054), child jobs started through the same service, its cancel path, process-identity ownership and `interrupted` recovery (004 FR-032 to FR-035, FR-052), and its running-jobs limit (004 FR-055) | The parent build is such a `JobWork`, and every build is one. Spec 004 needs no parent field, because the coordinator holds its children's ids. Admission tickets keep `jobs.start` from starting the build kinds. A refused child slot fails the build at once (FR-061, FR-062; research R16). |
-| X18 | spec 010 | The effective deadline of a request, from the host's `Deadlines` (010 FR-019; 010 data model) | The diff budget in force is capped by it, less the headroom (FR-040; research R13). This spec keeps no copy of the deadline rule. |
-| X19 | spec 011 | The finaliser of FR-062 for the parent's `model.build` result only, and descriptors declared in TypeSpec (011 FR-003) | Each child's result is finalised by `ChildResultFinaliser` against its generated contract. The internal descriptors aren't bound in the `ToolRegistry`, so no surface lists them (FR-060; research R18). Spec 011 is unchanged. |
+| X17 | spec 004 | A `JobWork` that isn't a POSIX process (004 FR-056, FR-058), kinds registered with argument contracts and provider ids (004 FR-054), child jobs started through the same service, its cancel path, process-identity ownership and `interrupted` recovery (004 FR-032 to FR-035, FR-052), and its running-jobs limit (004 FR-055) | The parent build is such a `JobWork`, and every build is one. Spec 004 needs no parent field, because the coordinator holds its children's ids. An out-of-band admission context, never in the journaled arguments, keeps `jobs.start` from starting the build kinds. A refused child slot fails the build at once (FR-061, FR-062; research R16). |
+| X18 | spec 010 (`bhn-cy83`) | A host dispatch seam that gives the time left on a request's deadline at dispatch. `Deadlines` holds configured durations only (010 FR-019; 010 data model) | The lead added the seam to the cross-epic request on `bhn-cy83` (addendum, 2026-12-03). K7's diff caps its budget with it, less the headroom (FR-040; research R13). Until it lands, `STUB(bhn-cy83)` gives no remaining budget, and the lowered-deadline tests wait on K4b's `bhn-cy83` swap. This spec keeps no copy of the timer rules. |
+| X19 | spec 011 | The chain and its finaliser of FR-062 for each child's private descriptor and for the parent's `model.build` result, and descriptors declared in TypeSpec (011 FR-003, FR-023) | Each child runs through the chain with its private descriptor, so `jobs.result` on a child's id returns a chain-finalised envelope (004 FR-049). Only the parent emits the public `model.build` result. No surface lists the private descriptors (FR-060; research R18). Specs 004 and 011 are unchanged. |
 
 ## Constitution Check (after design)
 
