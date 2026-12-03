@@ -26,6 +26,7 @@ from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 from pydantic import BaseModel
 
 from benchhand_core.middleware.containment import (
+    ContainedFile,
     InputOutsideRoots,
     NamedRoot,
     check_contained,
@@ -46,6 +47,16 @@ JsonObject = dict[str, Any]
 INPUT_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceInput"
 """The stamp's input entry in the contract, whose ``sha256`` rule an input's digest must meet."""
 _DIGEST_REFUSED = "A reported input's sha256 is not 64 lowercase hex digits."
+_DIGEST_MISMATCH = "A reported input's bytes don't match the sha256 expected of them."
+
+
+class InputDigestMismatch(Exception):
+    """The bytes of an input opened by ``ToolReport.read_input_matching`` don't hash to the sha256 the caller
+    expected, so nothing was registered. Core gives it no finding code: the caller maps it to its own refusal. Its
+    message is fixed and names neither the path nor either digest (FR-066)."""
+
+    def __init__(self) -> None:
+        super().__init__(_DIGEST_MISMATCH)
 
 
 class CacheOutcome(StrEnum):
@@ -210,14 +221,35 @@ class ToolReport:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
         closes. The digest is of the bytes the body reads through that handle; the path is never opened again.
         A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``."""
-        try:
-            contained = open_contained(path, self.context)
-        except InputOutsideRoots as refused:
-            self.refusals.append(refused.finding.model_copy(deep=True))
-            raise
+        contained = self._open_contained(path)
         handle = InputHandle(contained.handle)
         self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
+
+    def read_input_matching(self, path: str | PathLike[str], expected_sha256: str) -> bytes:
+        """Open a reported input as ``open_input`` does, read all of it, and return its bytes, registering the
+        input only when they hash to ``expected_sha256``. The stamp then names the bytes the caller checked.
+
+        On a mismatch nothing is registered and ``InputDigestMismatch`` is raised, which is neither a refusal
+        nor any other failure here. The checks of ``open_input`` still apply (FR-065): a refused input is kept in
+        ``refusals`` and raises ``InputOutsideRoots``. An ``expected_sha256`` that breaks the contract's pattern
+        raises ``ValueError`` with a fixed message before the file is opened, as in ``pre_read_input``."""
+        expected = _given_digest(str(path), None, expected_sha256)
+        contained = self._open_contained(path)
+        with contained.handle as handle:
+            data = handle.read()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != expected:
+            raise InputDigestMismatch
+        self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
+        return data
+
+    def _open_contained(self, path: str | PathLike[str]) -> ContainedFile:
+        try:
+            return open_contained(path, self.context)
+        except InputOutsideRoots as refused:
+            self.refusals.append(refused.finding.model_copy(deep=True))
+            raise
 
     def pre_read_input(
         self, root: NamedRoot | None, path: str, *, data: bytes | None = None, sha256: str | None = None

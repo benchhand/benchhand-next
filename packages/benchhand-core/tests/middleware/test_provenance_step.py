@@ -30,6 +30,7 @@ from benchhand_core.middleware import (
     Chain,
     ChainSlots,
     Envelope,
+    InputDigestMismatch,
     InputOutsideRoots,
     JsonObject,
     NamedRoot,
@@ -519,6 +520,85 @@ def test_an_input_read_before_the_call_that_is_missing_raises_file_not_found(pro
         report.pre_read_input(None, "gone.toml", data=b"x\n")
 
     assert report.inputs == []
+
+
+# --- an input registered only when its digest matches (FR-049, FR-065, FR-066) --------------------------------
+
+
+def test_an_input_whose_bytes_match_the_expected_digest_is_stamped_with_it(project: Project) -> None:
+    loaded = b"[project]\nname = 'bracket'\n"
+    project.write("benchhand.toml", loaded)
+    read: list[bytes] = []
+
+    def body(call: CallState) -> Envelope:
+        read.append(call.report.read_input_matching("benchhand.toml", sha256(loaded)))
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert read == [loaded]
+    assert stamp_of(result)["inputs"] == [{"path": "benchhand.toml", "sha256": sha256(loaded)}]
+    assert codes_of(result) == []
+
+
+def test_an_input_whose_bytes_do_not_match_the_expected_digest_registers_nothing(project: Project) -> None:
+    project.write("fine.yaml", b"fine\n")
+    # The file changed since it was checked.
+    project.write("benchhand.toml", b"[project]\nname = 'replaced'\n")
+    expected = sha256(b"[project]\nname = 'bracket'\n")
+    raised: list[BaseException] = []
+
+    def body(call: CallState) -> Envelope:
+        with call.report.open_input("fine.yaml") as handle:
+            handle.read()
+        before = call.report.inputs
+        with pytest.raises(InputDigestMismatch) as mismatch:
+            call.report.read_input_matching("benchhand.toml", expected)
+        assert call.report.inputs == before
+        raised.append(mismatch.value)
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert stamp_of(result)["inputs"] == [{"path": "fine.yaml", "sha256": sha256(b"fine\n")}]
+    assert codes_of(result) == []
+    [mismatch] = raised
+    assert not isinstance(mismatch, (InputOutsideRoots, ValueError, OSError))
+    assert "benchhand.toml" not in str(mismatch)
+    assert expected not in str(mismatch)
+
+
+@pytest.mark.parametrize(
+    "digest",
+    ["A" * 64, "a" * 63, "a" * 65, "g" * 64, "a" * 64 + "\n", ""],
+    ids=["upper", "short", "long", "not-hex", "newline", "empty"],
+)
+def test_an_input_expected_with_a_bad_digest_is_refused(project: Project, digest: str) -> None:
+    project.write("benchhand.toml", b"x\n")
+    report = ToolReport(context(project))
+
+    with pytest.raises(ValueError, match="sha256") as raised:
+        report.read_input_matching("benchhand.toml", digest)
+
+    assert report.inputs == []
+    assert report.refusals == []
+    assert not digest or digest not in str(raised.value)
+
+
+def test_an_expected_input_outside_the_roots_is_refused(project: Project, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(b"outside\n")
+
+    def body(call: CallState) -> Envelope:
+        with pytest.raises(InputOutsideRoots):
+            call.report.read_input_matching(outside, sha256(b"outside\n"))
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert codes_of(result) == [findings.PROVENANCE_INPUT_OUTSIDE_ROOTS]
+    assert stamp_of(result)["inputs"] == []
+    assert str(tmp_path) not in result.model_dump_json()
 
 
 # --- the digest is of the bytes the body read (FR-065, research R10) -------------------------------------------
