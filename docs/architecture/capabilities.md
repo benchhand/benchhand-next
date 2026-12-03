@@ -641,10 +641,10 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand doctor` | [env-doctor](#env-doctor) | planned | P3 | `env.doctor` | read | admin | plan: `docs/design-plan.md:249` |
 | `benchhand doctor --clean` | [container-launcher](#container-launcher) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:249` |
-| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | read | admin | plan: `specs/009-cli-setup-doctor/spec.md:739` |
-| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | read | admin | plan: `specs/009-cli-setup-doctor/spec.md:739` |
-| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | write | admin | plan: `specs/009-cli-setup-doctor/spec.md:739` |
-| `benchhand provider trust` | [provider-host](#provider-host) | planned | P4 | – | write | admin | plan: `specs/009-cli-setup-doctor/spec.md:598` |
+| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | read | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
+| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | read | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
+| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | write | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
+| `benchhand provider trust` | [provider-host](#provider-host) | planned | P4 | – | write | admin | plan: `specs/009-cli-setup-doctor/spec.md:600` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:251` |
