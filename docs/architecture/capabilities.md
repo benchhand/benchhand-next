@@ -1932,7 +1932,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### freecad-runtime
 
-**FreeCAD provider and supported versions.** Find FreeCAD (FREECADCMD, PATH, the macOS bundle, an AppImage, the managed directory), install a supported version with consent from freecad-versions.toml, refuse a version that isn't on the list with a fix, and run freecadcmd jobs. A compatibility suite qualifies each new FreeCAD release in CI.
+**FreeCAD provider and supported versions.** Find FreeCAD (FREECADCMD, which never falls back, then the managed directory, PATH, the macOS bundle and an AppImage, taking the first supported one), install a supported version with consent from freecad-versions.toml into the user data folder, refuse a version that isn't on the list with a fix, and run each hook call as its own freecadcmd job. A compatibility suite qualifies each new FreeCAD release in CI.
 
 - Layer and container: providers, `containers.md:freecadProvider`
 - Phase and status: P4, planned, baseline
@@ -2444,7 +2444,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [provider-environments](#provider-environments)
 - ADRs: ADR-0005, ADR-0013
 - Evidence: `contracts/provider/manifest.tsp`
-- Note: The contract is built (manifest schema 1.1.0), so contracts owns it. Installing the addons, checking each commit after checkout and checking the lock's bytes are runtime work, deferred to the environment builder (spec 010) and the FreeCAD runtime (spec 28, providers/freecad).
+- Note: The contract is built (manifest schema 1.1.0), so contracts owns it. Installing the addons, checking each commit after checkout and installing the hashed lock are runtime work of the FreeCAD runtime (spec 015, providers/freecad), in the freecad environment build under spec 010's builder policy (owner, clarify 2026-12-03).
 - Source: plan: `docs/design-plan.md:690`
 
 ### purchased-part-fidelity
