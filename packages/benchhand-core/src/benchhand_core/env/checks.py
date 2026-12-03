@@ -167,8 +167,8 @@ UV_PROBE = Probe(program="uv", args=("--version",))
 """The only probe of Phase 3 (research R7): it writes nothing and uses no network."""
 
 _UV_VERSION = re.compile(rb"\Auv ([0-9]+\.[0-9]+\.[0-9]+(?:[-+.][0-9A-Za-z.]+)?)(?:\s|\Z)")
-_UV_MISSING_FIX = "Install uv by the steps at https://docs.astral.sh/uv/, then run benchhand setup."
-_UV_BROKEN_FIX = "Reinstall uv by the steps at https://docs.astral.sh/uv/, then run benchhand doctor again."
+_UV_MISSING_FIX = "Install uv, then run benchhand setup."
+_UV_BROKEN_FIX = "Reinstall uv, then run benchhand doctor again."
 _UV_LIMIT_FIX = "Check that uv --version ends on its own, then run benchhand doctor again."
 _UV_REASONS = {
     ProbeOutcome.timeout: "uv --version didn't end within the probe's time limit.",
