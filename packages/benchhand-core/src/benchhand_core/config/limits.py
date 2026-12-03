@@ -4,8 +4,9 @@
 
 """The registry of named limits (spec 009, FR-071 to FR-074; ADR-0024; research R16).
 
-Every tunable limit is a ``LimitEntry`` that its owner registers from its own module with one ``register()``
-call. The owner's generated settings model gives the entry's default and its minimum (ADR-0017); the entry adds
+Every tunable limit is a ``LimitEntry`` that its owner declares in its own module, in a ``LIMITS`` tuple. The
+registry loads the owners that ``benchhand_core.config.limit_owners`` lists before its first read. The owner's
+generated settings model gives the entry's default and its minimum (ADR-0017); the entry adds
 its ceiling, its unit and whether a project's file may raise it. ``resolve_limits()`` walks the default, the
 user's file, the project's file and the ``--limit`` values, in that order, and gives each limit's value and the
 source that set it, with a finding for each value it refused or ignored. A finding never copies a refused
@@ -13,16 +14,19 @@ value."""
 
 from __future__ import annotations
 
+import importlib
 import re
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.limits_schema import LimitSource, LimitUnit
 
+from benchhand_core.config.limit_owners import LIMIT_OWNERS
 from benchhand_core.config.lines import KeyPath
 from benchhand_core.config.load import ConfigLayer
 from benchhand_core.record.finding import Severity
@@ -49,7 +53,11 @@ _NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 
 
 class DuplicateLimitError(ValueError):
-    """A second entry with a name the registry already holds."""
+    """A name that two declared entries share."""
+
+
+class LimitRegistryError(RuntimeError):
+    """A registry read made on the thread that is importing the owners, before they are all collected."""
 
 
 @dataclass(frozen=True)
@@ -135,40 +143,71 @@ class ResolvedLimits:
 
 
 class LimitRegistry:
-    """The registered limits by name. A second entry with one name is refused, so an owner's module that
-    registers it fails at import. One lock guards every read and write, so a whole ``register()`` call is
-    atomic across threads."""
+    """The limits its owners declare, by name. Each owner module exports ``LIMITS``, a tuple of ``LimitEntry``,
+    and registers nothing when it is imported.
 
-    def __init__(self) -> None:
-        self._entries: dict[str, LimitEntry] = {}
+    The first read imports the ``owners`` with no lock held, collects every ``LIMITS`` and checks them, then
+    publishes them all at once under the lock. A failed import, a missing or malformed ``LIMITS`` or a name
+    declared twice makes the read raise and publishes nothing, so the next read starts again from a clean state.
+    A reader therefore sees every owner's entries or an exception, never part of them. An owner that reads the
+    registry during its own import, on the collecting thread, gets ``LimitRegistryError`` and nothing is published.
+
+    Tests build a registry over owners of their own; the module's ``REGISTRY`` is built over ``LIMIT_OWNERS``."""
+
+    def __init__(self, owners: Sequence[str] = ()) -> None:
+        self._owners = tuple(owners)
+        self._entries: Mapping[str, LimitEntry] | None = None
         self._lock = threading.Lock()
-
-    def register(self, *entries: LimitEntry) -> None:
-        """Add ``entries``, or none of them if any name is already held or repeats among them."""
-        names = [entry.name for entry in entries]
-        with self._lock:
-            taken = sorted({name for name in names if name in self._entries or names.count(name) > 1})
-            if taken:
-                raise DuplicateLimitError(f"limit already registered: {', '.join(taken)}")
-            self._entries.update((entry.name, entry) for entry in entries)
+        self._local = threading.local()
 
     def entries(self) -> tuple[LimitEntry, ...]:
-        """Every entry, sorted by name: one snapshot taken under the lock."""
-        with self._lock:
-            return tuple(self._entries[name] for name in sorted(self._entries))
+        """Every entry, sorted by name, once the owners' entries are published."""
+        published = self._published()
+        return tuple(published[name] for name in sorted(published))
 
     def key_paths(self) -> frozenset[KeyPath]:
         """Each entry's place in ``benchhand.toml``, for the loader's minimum rule (``load_config``)."""
         return frozenset(entry.key_path for entry in self.entries())
 
+    def _published(self) -> Mapping[str, LimitEntry]:
+        published = self._entries
+        if published is not None:
+            return published
+        if getattr(self._local, "collecting", False):
+            raise LimitRegistryError("the limit registry was read while its owners were being imported")
+        self._local.collecting = True
+        try:
+            collected = _collect(self._owners)
+        finally:
+            self._local.collecting = False
+        with self._lock:
+            if self._entries is None:
+                self._entries = collected
+            return self._entries
 
-REGISTRY = LimitRegistry()
-"""The one registry every owner registers in."""
+
+def _collect(owners: Sequence[str]) -> Mapping[str, LimitEntry]:
+    """Every owner's ``LIMITS`` by name, importing each owner. Raises, with nothing kept, on a failed import, a
+    missing or malformed ``LIMITS``, or a name declared twice."""
+    declared: list[LimitEntry] = []
+    for owner in owners:
+        limits = getattr(importlib.import_module(owner), "LIMITS", None)
+        if (
+            not isinstance(limits, tuple)
+            or not limits
+            or not all(isinstance(entry, LimitEntry) for entry in limits)
+        ):
+            raise TypeError(f"limit owner {owner} doesn't export LIMITS, a non-empty tuple of LimitEntry")
+        declared.extend(limits)
+    names = [entry.name for entry in declared]
+    taken = sorted({name for name in names if names.count(name) > 1})
+    if taken:
+        raise DuplicateLimitError(f"limit declared twice: {', '.join(taken)}")
+    return MappingProxyType({entry.name: entry for entry in declared})
 
 
-def register(*entries: LimitEntry) -> None:
-    """Register an owner's limits in ``REGISTRY``: the one call an owner makes, from its own module."""
-    REGISTRY.register(*entries)
+REGISTRY = LimitRegistry(LIMIT_OWNERS)
+"""The one registry of every tunable limit, built over the owners ``LIMIT_OWNERS`` lists."""
 
 
 def resolve_limits(

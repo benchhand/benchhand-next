@@ -26,10 +26,10 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
 1. **Libraries.** Reading stays as spec 009's research R6 has it: `tomllib` reads each layer, and pydantic validates it with the models generated from `contracts/config/` (ADR-0017). `tomlkit` is the only writer of a `benchhand.toml`, so a written file keeps the user's comments and layout. `platformdirs.user_config_path("benchhand")` places the user's file. Both become direct dependencies of `benchhand`.
    - pydantic-settings isn't used. The loader needs, for each value, the layer that set it, and the file and line of a refused value. The library's merge loses both, so the loader would rebuild them around it. It also adds `python-dotenv` and a CLI source that overlaps Typer.
    - dynaconf isn't used. Its values are untyped beside the generated models, its history is a tech preview, and its writer drops comments.
-2. **One registry of named limits.** Spec 009's settings loader owns it, in `benchhand_core.config.limits`. Every spec registers its limits there, and no spec hard-codes a limit's value in its own module. Each entry has these fields:
+2. **One registry of named limits.** Spec 009's settings loader owns it, in `benchhand_core.config.limits`. Every spec's limits live there: an owner declares its entries in its own module (a `LIMITS` tuple), and the registry loads the owners listed in `benchhand_core.config.limit_owners`. No spec hard-codes a limit's value in its own module. Each entry has these fields:
    - **name**: `<table>.<field>`, the limit's place in `benchhand.toml`, such as `jobs.result_max_bytes`;
-   - **owner**: the spec that registers it;
-   - **default** and **minimum**: from the owner's settings model, generated from its TypeSpec table (ADR-0017). An owner without a table adds one to the config contract as a minor version when it registers its first limit (009 FR-062);
+   - **owner**: the spec that declares it;
+   - **default** and **minimum**: from the owner's settings model, generated from its TypeSpec table (ADR-0017). An owner without a table adds one to the config contract as a minor version when it declares its first limit (009 FR-062);
    - **ceiling**: a hard maximum, written in code beside the entry;
    - **project may raise**: false unless the entry says otherwise. A project's file may always lower a limit, and may raise it only when this is true;
    - **unit**: bytes, entries, levels, seconds, milliseconds or days, carried by the field name's suffix.
