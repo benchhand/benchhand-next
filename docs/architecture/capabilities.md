@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 5 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 108 (39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
+MCP tools: 109 (40 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 18. Doc corrections: 1.
 
 ## Capabilities by phase
 
@@ -50,7 +50,7 @@ MCP tools: 108 (39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [flow-engine](#flow-engine) | Flow engine | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core`, `flow` | 2 | 0 |
+| [flow-engine](#flow-engine) | Flow engine | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core`, `flow` | 3 | 0 |
 | [cel-rule-pipeline](#cel-rule-pipeline) | CEL rule pipeline | core | `containers.md:celTypes` | planned | baseline | `packages/benchhand-core`, `tools/celcheck`, `tools/gen` | 0 | 1 |
 | [rule-lists](#rule-lists) | Rule lists | core | `layers.md:flowDir` | planned | baseline | `flow` | 0 | 0 |
 | [gate-policy](#gate-policy) | Gate policy | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 2 |
@@ -83,7 +83,7 @@ MCP tools: 108 (39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
 | [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 0 | 3 |
-| [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 1 |
+| [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 4 |
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 1 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 0 | 1 |
@@ -99,7 +99,7 @@ MCP tools: 108 (39 planned, 63 proposed, 6 dropped). CLI commands: 30 (2 built, 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
 | [provider-runtime](#provider-runtime) | Provider runtime and conformance kit | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
-| [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
+| [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 1 |
 | [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
 | [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 0 | 1 |
 | [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 0 | 1 |
@@ -529,6 +529,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.gate_packet` | [gate-packet](#gate-packet) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `the chat baseline of the human gate` | – |
 | `flow.guide` | [guide-service](#guide-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:309` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `impact.py` | `impact.py` |
+| `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | planned | contract: `contracts/flow/migration.tsp:24` | – |
 | `flow.record_decision` | [decision-records](#decision-records) | write | `flow/flow.schema.json#/$defs/GateDecisionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
 | `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `contracts/envelope/envelope.tsp:123` | – |
 | `flow.transition` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |
@@ -641,6 +642,10 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand doctor` | [env-doctor](#env-doctor) | planned | P3 | `env.doctor` | read | admin | plan: `docs/design-plan.md:249` |
 | `benchhand doctor --clean` | [container-launcher](#container-launcher) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:249` |
+| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | read | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
+| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | read | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
+| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | write | admin | plan: `specs/009-cli-setup-doctor/spec.md:741` |
+| `benchhand provider trust` | [provider-host](#provider-host) | planned | P4 | – | write | admin | plan: `specs/009-cli-setup-doctor/spec.md:600` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:251` |
@@ -1381,7 +1386,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`, `flow`
 - Contracts: `flow/flow.schema.json`, `record/product.schema.json`, `common/cel.schema.json`
-- MCP tools: `flow.advance`, `flow.transition`
+- MCP tools: `flow.advance`, `flow.transition`, `flow.migrate`
 - CLI: –
 - Depends on: [record-store](#record-store), [cel-rule-pipeline](#cel-rule-pipeline)
 - ADRs: ADR-0003, ADR-0014, ADR-0019, ADR-0020
@@ -1756,7 +1761,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand`
 - Contracts: –
 - MCP tools: –
-- CLI: `benchhand version`
+- CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`
 - Depends on: [record-migrate](#record-migrate)
 - ADRs: ADR-0001
 - Evidence: `packages/benchhand/src/benchhand/cli/app.py:17`
@@ -1893,7 +1898,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand-core`
 - Contracts: `provider/protocol.schema.json`
 - MCP tools: –
-- CLI: –
+- CLI: `benchhand provider trust`
 - Depends on: [provider-runtime](#provider-runtime), [job-service](#job-service)
 - ADRs: ADR-0004, ADR-0006, ADR-0013
 - Note: The owner decided on 2026-11-28 that a long provider call becomes a job of the job service whose work is one request on a connection the host keeps open, not a command that starts its own provider (specs/010-provider-runtime/spec.md:44). The request runs through spec 004's JobWork seam, the lead's decision 004-Q2 (specs/004-jobs/plan.md:222).
@@ -1931,7 +1936,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### freecad-runtime
 
-**FreeCAD provider and supported versions.** Find FreeCAD (FREECADCMD, PATH, the macOS bundle, an AppImage, the managed directory), install a supported version with consent from freecad-versions.toml, refuse a version that isn't on the list with a fix, and run freecadcmd jobs. A compatibility suite qualifies each new FreeCAD release in CI.
+**FreeCAD provider and supported versions.** Find FreeCAD (FREECADCMD, which never falls back, then the managed directory, PATH, the macOS bundle and an AppImage, taking the first supported one), install a supported version with consent from freecad-versions.toml into the user data folder, refuse a version that isn't on the list with a fix, and run each hook call as its own freecadcmd job. A compatibility suite qualifies each new FreeCAD release in CI.
 
 - Layer and container: providers, `containers.md:freecadProvider`
 - Phase and status: P4, planned, baseline
@@ -2443,7 +2448,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [provider-environments](#provider-environments)
 - ADRs: ADR-0005, ADR-0013
 - Evidence: `contracts/provider/manifest.tsp`
-- Note: The contract is built (manifest schema 1.1.0), so contracts owns it. Installing the addons, checking each commit after checkout and checking the lock's bytes are runtime work, deferred to the environment builder (spec 010) and the FreeCAD runtime (spec 28, providers/freecad).
+- Note: The contract is built (manifest schema 1.1.0), so contracts owns it. Installing the addons, checking each commit after checkout and installing the hashed lock are runtime work of the FreeCAD runtime (spec 015, providers/freecad), in the freecad environment build under spec 010's builder policy (owner, clarify 2026-12-03).
 - Source: plan: `docs/design-plan.md:690`
 
 ### purchased-part-fidelity

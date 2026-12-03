@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
+  "title": "benchhand limit list, provisional",
+  "description": "Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "limits"
+  ],
+  "properties": {
+    "limits": {
+      "description": "One entry per limit, sorted by name",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LimitReport"
+      }
+    }
+  },
+  "examples": [
+    {
+      "limits": [
+        {
+          "name": "doctor.probe_timeout_s",
+          "owner": "009",
+          "value": 3,
+          "default": 5,
+          "minimum": 1,
+          "ceiling": 80,
+          "unit": "seconds",
+          "source": "project",
+          "file": "~/projects/lamp/benchhand.toml",
+          "project_may_raise": false
+        },
+        {
+          "name": "rules.max_walk_depth",
+          "owner": "009",
+          "value": 64,
+          "default": 32,
+          "minimum": 1,
+          "ceiling": 256,
+          "unit": "levels",
+          "source": "cli",
+          "project_may_raise": false
+        },
+        {
+          "name": "setup.download_timeout_s",
+          "owner": "009",
+          "value": 3600,
+          "default": 1800,
+          "minimum": 1,
+          "ceiling": 28800,
+          "unit": "seconds",
+          "source": "user",
+          "file": "~/.config/benchhand/benchhand.toml",
+          "project_may_raise": false
+        },
+        {
+          "name": "setup.extract_max_entries",
+          "owner": "009",
+          "value": 200000,
+          "default": 200000,
+          "minimum": 1,
+          "ceiling": 3200000,
+          "unit": "entries",
+          "source": "default",
+          "project_may_raise": false
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "LimitListInput": {
+      "description": "The arguments of config.list, which benchhand config list runs. --project DIR names the project whose file joins the merge. Outside a project the merge has no project layer",
+      "type": "object",
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "LimitGetInput": {
+      "description": "The arguments of config.get, which benchhand config get runs",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "description": "A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+        }
+      },
+      "examples": [
+        {
+          "name": "doctor.probe_timeout_s"
+        }
+      ]
+    },
+    "LimitSetInput": {
+      "description": "The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, and for project against FR-074's rule, not this contract",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value",
+        "target"
+      ],
+      "properties": {
+        "name": {
+          "description": "A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+        },
+        "value": {
+          "description": "The value to write",
+          "type": "integer"
+        },
+        "target": {
+          "description": "The file to write: the user's benchhand.toml, or with --project DIR that project's",
+          "enum": [
+            "user",
+            "project"
+          ]
+        }
+      },
+      "examples": [
+        {
+          "name": "setup.download_timeout_s",
+          "value": 3600,
+          "target": "user"
+        },
+        {
+          "name": "doctor.probe_timeout_s",
+          "value": 3,
+          "target": "project"
+        }
+      ]
+    },
+    "LimitReport": {
+      "description": "One registered limit and its value in force (FR-071 to FR-075). minimum is at most default, and default at most ceiling, which the registry enforces. file names the file that set the value. A user or project source needs it, and a default or cli source takes none",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "owner",
+        "value",
+        "default",
+        "minimum",
+        "ceiling",
+        "unit",
+        "source",
+        "project_may_raise"
+      ],
+      "properties": {
+        "name": {
+          "description": "A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+        },
+        "owner": {
+          "description": "The spec that registered the limit, such as 009",
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "description": "The value in force",
+          "type": "integer"
+        },
+        "default": {
+          "description": "The entry's default, from its owner's settings model",
+          "type": "integer"
+        },
+        "minimum": {
+          "description": "The entry's minimum, from its owner's settings model",
+          "type": "integer"
+        },
+        "ceiling": {
+          "description": "The entry's hard ceiling",
+          "type": "integer"
+        },
+        "unit": {
+          "description": "What the limit counts",
+          "$ref": "#/$defs/LimitUnit"
+        },
+        "source": {
+          "description": "The layer that set the value: the default, the user's file, the project's file or --limit",
+          "$ref": "#/$defs/LimitSource"
+        },
+        "file": {
+          "description": "The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source",
+          "type": "string",
+          "minLength": 1
+        },
+        "project_may_raise": {
+          "description": "Whether a project's file may raise the limit. It may always lower it (FR-074)",
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "user",
+                  "project"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "file"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "default",
+                  "cli"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "file"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "LimitUnit": {
+      "description": "What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary",
+      "type": "string",
+      "enum": [
+        "bytes",
+        "entries",
+        "levels",
+        "seconds",
+        "milliseconds",
+        "days"
+      ]
+    },
+    "LimitSource": {
+      "description": "The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary",
+      "type": "string",
+      "enum": [
+        "default",
+        "user",
+        "project",
+        "cli"
+      ]
+    }
+  }
+}
