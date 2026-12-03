@@ -54,6 +54,7 @@ _CHANGED = "changed into a link while it was opened"
 _ROOT_MOVED = "lies under a root folder that changed while it was opened"
 _WINDOWS_STYLE = "is a Windows-style path"
 _UNREADABLE_NAME = "is empty or holds a NUL character"
+_NOT_CONTAINED = "is not the contained relative path of its root"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
 _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
@@ -118,6 +119,33 @@ def open_contained(reported: str | os.PathLike[str], context: CallContext) -> Co
         _close_quietly(fd)
         raise
     return ContainedFile(handle=_adopt(fd), root=located.root.name, path="/".join(located.parts))
+
+
+def check_contained(root: NamedRoot | None, path: str, context: CallContext) -> None:
+    """Apply every check of ``open_contained`` to ``path`` under ``root`` (None for the project) without reading a
+    byte of it, or raise ``InputOutsideRoots``. The file is opened and closed unread. ``path`` must be exactly the
+    contained relative path the open names under ``root``: an absolute or non-normal path, or one that resolves
+    into another root, is refused. A file missing inside the root raises the ``FileNotFoundError`` of the
+    open."""
+    named = root is not None
+    given = _under_named(root, path, context) if named else path
+    contained = open_contained(given, context)
+    contained.handle.close()
+    if (contained.root, contained.path) != (root, path):
+        raise _refusal("" if named else path, _NOT_CONTAINED)
+
+
+def _under_named(root: NamedRoot, path: str, context: CallContext) -> str:
+    folders = {
+        NamedRoot.user_config: context.user_config_root,
+        NamedRoot.package: context.package_root,
+        NamedRoot.provider: context.provider_root,
+    }
+    folder = folders[root]
+    if folder is None:
+        raise _refusal("", _OUTSIDE, action=_OUTSIDE_ACTION)
+    # Absolute, as ``_locate`` resolves a named root, so a relative folder is never taken from the project.
+    return os.path.join(os.path.realpath(folder), path)
 
 
 def _adopt(fd: int) -> BufferedReader:

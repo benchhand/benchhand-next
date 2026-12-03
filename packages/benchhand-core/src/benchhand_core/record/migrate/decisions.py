@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
+import pydantic
+from benchhand_contracts.models.record.decision_schema import MigratedGate
 from yaml.nodes import Node, ScalarNode, SequenceNode
 
 from benchhand_core.record.finding import Finding, error, info
@@ -77,25 +79,73 @@ def _decision_id(path: str) -> str | None:
 
 
 def gate(path: str, text: str) -> Rewrite:
-    """A MADR gate decision (gate: {from, to}) stays kind: design with its mapped status, without the gate
-    key: a migrated record has no approval channel, approver or quote to make it a kind: gate decision."""
+    """A MADR gate decision (gate: {from, to}) stays kind: design with its mapped status, and its gate key becomes
+    migrated_gate: a migrated record has no approval channel, approver or quote to make it a kind: gate decision.
+    The trace is provenance only and grants no consent. A gate key the record version 3 trace can't hold, which the
+    prototype's reader refuses too, refuses the file: it is never dropped as if absent. A prototype decision that
+    already holds a migrated_gate key refuses the file too, with or without a gate key: only this rule writes the
+    trace, so one in the input would pass for the migrator's provenance. A record version 3 decision (with kind) is
+    left alone, so the rule stays idempotent on the migration's output. No finding quotes a key's value."""
     record = madr(text)
-    if record is None or "gate" not in record.data:
+    if record is None:
         return Rewrite(text)
-    value = record.data["gate"]
-    shown = f"{value.get('from')} to {value.get('to')}" if isinstance(value, dict) else repr(value)
+    if MIGRATED_GATE in record.data:
+        return Rewrite(text, (_reserved_trace(path),))
+    if "gate" not in record.data:
+        return Rewrite(text)
+    try:
+        MigratedGate.model_validate(record.data["gate"])
+    except pydantic.ValidationError:
+        return Rewrite(text, (_unreadable_gate(path),))
+    accepted = record.data.get("status") == "accepted" and not record.superseded
     note = info(
         "migrate.gate_decision",
         path,
-        f"this decision recorded the gate from {shown}. It stays a design decision with its status, and "
-        "its gate key is removed: a migrated record has no approval channel, approver or quote, which a "
-        "kind: gate decision carries.",
+        "this decision recorded a prototype gate. It stays a design decision with its status, and its gate key "
+        "becomes migrated_gate, a trace that grants no consent: a migrated record has no approval channel, "
+        "approver or quote, which a kind: gate decision carries.",
         pointer="/gate",
         subject=_decision_id(path),
-        action="No change is needed. Gates the flow approves from now on are recorded as kind: gate.",
+        action=_ACCEPTED_GATE if accepted else _OTHER_GATE,
     )
-    record.document.remove_entries(record.target, ("gate",))
+    record.document.rename_key(record.target, "gate", MIGRATED_GATE)
     return Rewrite(record.edited(), (note,))
+
+
+MIGRATED_GATE = "migrated_gate"
+_ACCEPTED_GATE = (
+    "No change is needed. When the hybrid flow profile puts a commitment gate on this decision's edge, a move to "
+    "it takes an unconfirmed commitment from it, which the owner confirms; on any other edge it gives none. Gates "
+    "the flow approves from now on are recorded as kind: gate."
+)
+_OTHER_GATE = (
+    "No change is needed. The decision isn't accepted, so a move to the hybrid flow profile takes no commitment "
+    "from it. Gates the flow approves from now on are recorded as kind: gate."
+)
+
+
+def _reserved_trace(path: str) -> Finding:
+    return error(
+        "migrate.migrated_gate_reserved",
+        path,
+        "a prototype decision holds a migrated_gate key, which only the migration writes, from the gate key",
+        pointer="/migrated_gate",
+        subject=_decision_id(path),
+        action="Remove the migrated_gate key. If the decision recorded a gate, keep it as gate: {from: <stage>, "
+        "to: <stage>}, then migrate again.",
+    )
+
+
+def _unreadable_gate(path: str) -> Finding:
+    return error(
+        "migrate.gate_unreadable",
+        path,
+        "the gate key isn't a mapping of from and to, each a flow stage, so the migration can't keep it",
+        pointer="/gate",
+        subject=_decision_id(path),
+        action="Set gate to {from: <stage>, to: <stage>}, the flow edge the decision approved, or remove the "
+        "key, then migrate again.",
+    )
 
 
 def deprecated(path: str, text: str) -> Rewrite:

@@ -1,0 +1,173 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``build_chain``: the chain package binds the wiring's body factories to a run's inputs and loads the registry,
+so an edge never holds a body (spec 011, FR-060; lead ruling (A) on PR 124)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+
+import pytest
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.config.load import ConfigRead
+from benchhand_core.flow.migration_surface import PROFILE_UNAVAILABLE
+from benchhand_core.middleware import (
+    BodyFactory,
+    CallContext,
+    CallState,
+    Envelope,
+    RegistryRefused,
+    RunInputs,
+    Surface,
+    ToolBody,
+    build_chain,
+)
+from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.tools import wiring
+
+from .conftest import tool_descriptor, write_registry
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """A run's inputs as a body factory sees them, with no configuration file."""
+
+    project_root: Path | None = None
+    config_files: tuple[ConfigRead, ...] = ()
+
+    def config(self) -> BenchhandConfig:
+        return BenchhandConfig()
+
+    def report_config(self, call: CallState) -> Envelope | None:
+        return None
+
+
+def _body(call: CallState) -> Envelope:
+    return Envelope(
+        status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+    )
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch, bodies: dict[str, BodyFactory]) -> None:
+    monkeypatch.setattr(wiring, "BODIES", MappingProxyType(bodies))
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    return write_registry(tmp_path / "tools", tool_descriptor("policy.get"))
+
+
+def test_each_factory_of_the_wiring_is_bound_to_the_run_s_inputs(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[RunInputs] = []
+
+    def factory(inputs: RunInputs) -> ToolBody:
+        given.append(inputs)
+        return _body
+
+    _wire(monkeypatch, {"policy.get": factory})
+    inputs = Inputs()
+    registry, _chain = build_chain(inputs, defined_flags=(), enabled_flags=(), folder=folder)
+    assert given == [inputs] and given[0] is inputs
+    assert list(registry.view(Surface.cli)) == ["policy.get"]
+
+
+def test_an_empty_wiring_gives_a_registry_with_no_bodies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wire(monkeypatch, {})
+    empty = write_registry(tmp_path / "empty")
+    registry, _chain = build_chain(Inputs(), defined_flags=(), enabled_flags=(), folder=empty)
+    assert registry.view(Surface.cli) == {}
+
+
+def test_a_factory_for_a_tool_with_no_descriptor_raises_what_the_registry_raises(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wire(monkeypatch, {"policy.get": lambda _inputs: _body, "ghost.tool": lambda _inputs: _body})
+    with pytest.raises(RegistryRefused) as refused:
+        build_chain(Inputs(), defined_flags=(), enabled_flags=(), folder=folder)
+    assert [finding.subject for finding in refused.value.findings] == ["ghost.tool"]
+
+
+SHIPPED_TOOLS = [
+    entry["descriptor"]["name"]
+    for entry in json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
+]
+SHIPPED_FLAGS = defined_flags(
+    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+)
+"""The flag keys the CLI defines, which the shipped registry's flag-gated tools name."""
+
+
+def test_every_shipped_descriptor_has_a_body_in_the_wiring() -> None:
+    assert SHIPPED_TOOLS
+    assert set(SHIPPED_TOOLS) <= set(wiring.BODIES)
+
+
+def test_the_shipped_registry_loads_with_the_real_wiring() -> None:
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+    assert set(registry.view(Surface.cli)) <= set(SHIPPED_TOOLS)
+
+
+def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_flag(tmp_path: Path) -> None:
+    off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+    assert "flow.migrate" not in off.view(Surface.cli)
+    on, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags={"flow-migration"})
+    assert "flow.migrate" in on.view(Surface.cli)
+    context = CallContext(
+        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
+    )
+    result = chain.call("flow.migrate", b"{}", context)
+    # The real body, not a stub: with no hybrid profile to load yet (bhn-fl87) it fails closed.
+    assert result.status == EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == [PROFILE_UNAVAILABLE]
+
+
+# Each case goes when its real body lands (the bead named is the one that builds it).
+@pytest.mark.parametrize(
+    ("tool", "bead"),
+    [
+        ("config.get", "bhn-4fhw"),
+        ("config.list", "bhn-4fhw"),
+        ("config.set", "bhn-4fhw"),
+        ("env.doctor", "bhn-95yf"),
+        ("env.setup", "bhn-wqqi"),
+        ("provider.trust", "bhn-kfd6"),
+        ("rules.compile", "bhn-iby0"),
+    ],
+)
+def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
+    tool: str, bead: str, tmp_path: Path
+) -> None:
+    assert wiring.BODIES[tool].__qualname__.split(".")[0] == "_not_built", (
+        f"{tool} ({bead}) is no longer a stub"
+    )
+    _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+    context = CallContext(
+        project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
+    )
+    result = chain.call(tool, json.dumps(STUB_ARGUMENTS.get(tool, {})).encode(), context)
+    assert result.status == EnvelopeStatus.error
+    assert [(f.code, f.message) for f in result.findings] == [("tool.not_built", f"{tool} isn't built yet")]
+    # FR-006: an error whose first finding is infra.* exits 2; a stub must stay at exit 1.
+    assert not result.findings[0].code.startswith("infra.")
+    assert result.next_actions == []
+
+
+STUB_ARGUMENTS = {
+    "config.get": {"name": "jobs.result_max_bytes"},
+    "config.set": {"name": "jobs.result_max_bytes", "value": 1, "target": "user"},
+    "provider.trust": {"location": "providers/manifest.yaml"},
+    "rules.compile": {"root": "design/rules"},
+}
+"""The arguments a tool needs beyond an empty object, to pass its input schema."""

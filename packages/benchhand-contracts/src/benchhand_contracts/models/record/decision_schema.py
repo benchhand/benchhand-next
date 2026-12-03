@@ -102,6 +102,72 @@ class Status1(Enum):
     superseded = "superseded"
 
 
+class MigratedGate(ContractModel):
+    """
+    A prototype gate, by the flow edge it approved: the stage it moved from and the stage it moved to
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_: Annotated[common_schema.Stage, Field(alias="from")]
+    to: common_schema.Stage
+
+
+class GateDecision(ContractModel):
+    """
+    A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+    kind: Literal["gate"]
+    title: Annotated[
+        str,
+        Field(
+            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+        ),
+    ]
+    """
+    One line of text
+    """
+    date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
+    status: Status
+    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A flow gate id; flow.yaml names the gates
+    """
+    stage: common_schema.Stage
+    """
+    The flow stage the gate belongs to
+    """
+    version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
+    """
+    The built version the gate decided on
+    """
+    evidence: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]] | None, Field(min_length=1)
+    ] = None
+    """
+    The result files the gate decided on
+    """
+    supersedes: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(min_length=1)
+    ] = None
+    approval: Approval | None = None
+    commits: CommitmentScope | None = None
+    """
+    The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment
+    """
+
+
 class DesignDecision(ContractModel):
     """
     A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
@@ -176,73 +242,9 @@ class DesignDecision(ContractModel):
     """
     The migrated decisions the owner confirms by this decision, which lifts their block on freeze and issue
     """
-
-
-class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2(DesignDecision):
+    migrated_gate: MigratedGate | None = None
     """
-    The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
-    """
-
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
-    """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
-    """
-    kind: Literal["design"]
-
-
-class GateDecision(ContractModel):
-    """
-    A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
-    """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
-    """
-    kind: Literal["gate"]
-    title: Annotated[
-        str,
-        Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
-        ),
-    ]
-    """
-    One line of text
-    """
-    date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
-    status: Status
-    gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
-    """
-    A flow gate id; flow.yaml names the gates
-    """
-    stage: common_schema.Stage
-    """
-    The flow stage the gate belongs to
-    """
-    version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
-    """
-    The built version the gate decided on
-    """
-    evidence: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]] | None, Field(min_length=1)
-    ] = None
-    """
-    The result files the gate decided on
-    """
-    supersedes: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(min_length=1)
-    ] = None
-    approval: Approval | None = None
-    commits: CommitmentScope | None = None
-    """
-    The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment
+    The prototype gate this decision recorded, kept by record migrate when it turns a prototype gate decision into a design decision (docs/contract/record-migration.md). Provenance only: it grants no consent, and the commitment a migration to the hybrid profile takes from it is unconfirmed (spec 001, FR-075). Only record migrate writes it; the engine only reads it, and its write boundary refuses it on any other write
     """
 
 
@@ -259,6 +261,21 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1(GateDecision):
     A decision record id; hw/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["gate"]
+
+
+class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2(DesignDecision):
+    """
+    The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
+    """
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    """
+    kind: Literal["design"]
 
 
 class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
@@ -336,6 +353,15 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
                     "status": "accepted",
                     "decision_makers": ["A. Owner"],
                     "confirms": ["DR-002"],
+                },
+                {
+                    "id": "DR-024",
+                    "kind": "design",
+                    "title": "Layout freeze on v4",
+                    "date": "2026-11-24",
+                    "status": "accepted",
+                    "decision_makers": ["the user"],
+                    "migrated_gate": {"from": "layout", "to": "parts"},
                 },
                 {
                     "id": "DR-003",
