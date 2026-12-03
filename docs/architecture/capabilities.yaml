@@ -184,26 +184,6 @@ open_questions:
       - source: docs/contract/provider-protocol.md:77
         says: the cad-app hooks are cad-app/drawing, cad-app/assembly
           and cad-app/fem.
-  - id: new-project
-    blocking: true
-    owner: project-owner
-    decision_needed: 'The command or tool that creates a new project''s
-      hw/ from the template.'
-    origin: catalogue
-    question: What creates a new project's hw/? The reference map
-      homes the prototype's project template in the CLI package (Phase
-      3), and neither the CLI list nor any tool names a command that
-      creates a project.
-    pointers:
-      - docs/architecture/reference-map.yaml:919
-      - docs/design-plan.md:246
-    positions:
-      - source: docs/architecture/reference-map.yaml:919
-        says: skills/cad-record/assets/project-template/ goes to
-          packages/benchhand/src/benchhand/cli/, Phase 3.
-      - source: docs/design-plan.md:246
-        says: the CLI subcommands are mcp, serve, install, doctor,
-          setup, policy, rules compile and debug call.
   - id: read-only-cli
     blocking: false
     origin: catalogue
@@ -1327,8 +1307,6 @@ capabilities:
       - 11
       - 17
       - 18
-    no_tool_reason: The server hosts the tools; it has none of its
-      own.
   - id: cli-app
     title: The benchhand CLI
     purpose: A thin Typer launcher and admin tool. On main it has
@@ -1376,8 +1354,10 @@ capabilities:
     depends_on:
       - mcp-server
       - record-store
-    open_questions:
-      - new-project
+    note: Owner, 2026-12-03 (spec 014 clarify Q1), the GROUND stage
+      spec (list item 1, bhn-ayew) owns the tool that creates a new
+      project's record. Until it exists, project.open names flow.guide
+      as its next action.
     adrs:
       - 1
       - 9
@@ -1468,8 +1448,7 @@ capabilities:
           ref: docs/design-plan.md:574
       baseline:
         - record.read
-      baseline_missing: no tool returns the published schemas or the
-        accepted values.
+        - contracts.describe
     depends_on:
       - record-store
       - mcp-server
@@ -3438,6 +3417,20 @@ tools:
       kind: plan
       ref: docs/design-plan.md:301
     note: Sets the session's project; writes nothing in it.
+  - name: contracts.describe
+    capability: mcp-server
+    access: read
+    input: not yet defined
+    output: not yet defined
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: plan
+      ref: specs/014-mcp-server/spec.md:306
+    note: The baseline of the schemas and accepted-values resources
+      (owner, 2026-12-03, spec 014 clarify Q5).
   - name: project.questions
     capability: project-profile
     access: read
@@ -3496,7 +3489,8 @@ tools:
       - docs/adr/0018-baseline-and-no-forms.md:28
       - docs/design-plan.md:574
     note: The tool behind the record resources, which Claude Desktop
-      and Pi -p don't pass to the agent.
+      and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014
+      clarify Q5), typed record operations spec (bhn-32ac).
   - name: record.validate
     capability: record-validate
     access: read

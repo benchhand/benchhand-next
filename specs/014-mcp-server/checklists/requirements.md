@@ -36,5 +36,5 @@ SPDX-License-Identifier: MPL-2.0
 ## Notes
 
 - The MCP Python SDK v2 is named because the design plan and ADR-0010 fix it (D12, §11). It is a binding input, not a choice this spec makes.
-- Five points are held for clarify instead of `[NEEDS CLARIFICATION]` markers. The spec names each in Assumptions, and FR-023, FR-028, FR-033 and FR-041 point to them. They are Q1 to Q5 in the clarify questions.
+- Five points were held for clarify instead of `[NEEDS CLARIFICATION]` markers. The owner answered them on 2026-12-03, and the spec's Clarifications section records them.
 - Protocol terms (structured content, `initialize`, loopback) are the subject of this spec, which is a platform surface. They are kept.

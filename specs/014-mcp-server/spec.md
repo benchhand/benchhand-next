@@ -31,6 +31,16 @@ Built on `main` (`origin/main` at `824286ce`):
 
 The prototype had no MCP server. Agents ran skill scripts from prose, so its tests are oracles only for the command-line and output-budget behaviour that the tools replace (`reference/skills/cad-model/tests/test_cli_surface.py`, `test_output_budget.py`).
 
+## Clarifications
+
+### Session 2026-12-03
+
+- Q: Which spec owns the tool that creates a new project's record? → A: The GROUND spec (list item 1, `bhn-ayew`). Until that tool is registered, `project.open` names `flow.guide` as the next action of its refusal. (FR-028, FR-053)
+- Q: Can `project.open` rebind a session that already has a project? → A: No. One project per session, and `project.open` refuses a different folder. (FR-028)
+- Q: Is `--http` in Phase 3, and what is a shared server's session? → A: Yes, on loopback only, with the bearer token and the `Host` and `Origin` checks. The session stays the server process, so every HTTP client shares it. Remote listeners, with a configurable listen address, TLS and bearer tokens, are out of scope and deferred to bead `bhn-3ca0.2`. (FR-041, FR-050)
+- Q: What text content goes beside the structured envelope, and how does it count against spec 008's result bound? → A: The text block carries the same envelope as compact JSON. Spec 008's bound applies to the envelope, so the message on the wire is about twice the bound. (FR-023)
+- Q: Which tool is the baseline for the schemas and accepted-values resources? → A: This spec declares `contracts.describe` and serves both resources over it. `record.read` belongs to the typed record operations spec (epic `bhn-32ac`), which owns every `record-ops` tool, and the record resources wait for it. (FR-033, FR-048, FR-049)
+
 ## Boundaries
 
 - **This spec owns**:
@@ -38,6 +48,7 @@ The prototype had no MCP server. Agents ran skill scripts from prose, so its tes
   - the registration of tools from their descriptors, and the one call path from a protocol request to spec 011's chain;
   - how the envelope and the instructions reach the host;
   - the session and its project, and the `project.open` tool;
+  - the `contracts.describe` tool;
   - the Phase 3 resources and prompts, as delivery over their baseline tools;
   - the request and concurrency budgets, and the telemetry boundary of 011's telemetry slot;
   - the binding of the four `jobs.*` tools (bead `bhn-3ca0.1`);
@@ -96,6 +107,7 @@ The server works on one project per session. That is the folder the harness star
 2. **Given** no option and a working directory with no project, **When** a client sends one root that holds a project, **Then** the session's project is that root.
 3. **Given** no project from any source, **When** the agent calls `flow.guide`, **Then** the answer names `project.open` as the next action, and a `project.open` call with a project folder binds the session to it.
 4. **Given** a host that reports a read-only sandbox, **When** the agent calls `project.open`, **Then** the payload says that the project is read-only.
+5. **Given** a bound project, **When** the agent calls `project.open` with another folder, **Then** the call is refused with a reason, and the session's project doesn't change.
 
 ---
 
@@ -127,6 +139,7 @@ A host that shows resources or prompts offers the stage guide and the record tha
 
 1. **Given** a project at stage `ground`, **When** the client reads `guide://stage/ground`, **Then** the content equals what `flow.guide` returns for that stage.
 2. **Given** a baseline tool that isn't registered, **When** the client lists resources, **Then** the resources over it aren't listed.
+3. **Given** a published schema, **When** the client reads its schema resource, **Then** the content equals what `contracts.describe` returns for its `$id`.
 
 ---
 
@@ -147,16 +160,17 @@ When the harness session ends, by closing stdin or by a signal, the server ends 
 
 ### User Story 7 - One shared server on loopback (Priority: P3)
 
-A user runs `benchhand mcp --http` for one server shared by sessions, or for a remote container. Clients connect to a loopback URL with a token.
+A user runs `benchhand mcp --http` for one server that several clients share. Clients connect to a loopback URL with a token, and share the server's one session: its project, its jobs and its retrieve handles.
 
-**Why this priority**: stdio covers all seven hosts tested at release (ADR-0009, ADR-0010). HTTP is the option for a shared server.
+**Why this priority**: stdio covers all seven hosts tested at release (ADR-0009, ADR-0010). HTTP is the option for a shared server, and it gives a second connection to one session, which stdio can't.
 
-**Independent Test**: Start with `--http`, connect two clients with the token, run a call from each, and check that a request without the token, with a foreign `Host` or with a foreign `Origin` is refused.
+**Independent Test**: Start with `--http`, connect two clients with the token, start a job from one and cancel it from the other. Check that a request without the token, with a foreign `Host` or with a foreign `Origin` is refused.
 
 **Acceptance Scenarios**:
 
 1. **Given** `--http`, **When** the server starts, **Then** it listens on a loopback address only, and prints the URL and where the token is on stderr.
 2. **Given** a request with no token or a wrong one, **When** it arrives, **Then** it is refused before any MCP handling.
+3. **Given** a job started by one client, **When** a second client calls `jobs.status` and then `jobs.cancel` with its id, **Then** both calls act on that job.
 
 ---
 
@@ -168,7 +182,8 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 - The client cancels a synchronous call: the body isn't interrupted, the call completes and keeps its audit entry, and its response is dropped. A job is cancelled only through `jobs.cancel`.
 - More calls than the in-flight budget: the rest wait in arrival order, and a cancelled waiting call never runs.
 - Two roots each hold a project, and none is the working directory: no project is bound, and `project.open` is the next action.
-- A `project.open` folder that holds no record: refused, with the next action that creates a record (see Assumptions, pending clarify Q1).
+- A `project.open` folder that holds no record: refused, with `flow.guide` as the next action until the GROUND spec's create tool is registered (FR-028).
+- A `project.open` folder other than the bound project: refused, and the session keeps its project (FR-028).
 - A host that shortens the instructions to 512 characters: the shortened text still holds spec 008's whole message.
 - A write to stdout by any library in the server process: it must not reach the protocol stream.
 - The SDK raises inside a handler: the client gets a protocol error with no argument values, and the server keeps serving.
@@ -225,7 +240,7 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 
 - **FR-021**: Every tool result MUST carry the chain's envelope as its structured content, valid against the tool's output schema. (Source: design plan §6a; ADR-0017.)
 - **FR-022**: A result MUST be marked as a tool error exactly when the envelope's status is `error`. `refused`, `pending` and `ok` are not tool errors. (Source: 008, envelope statuses; constitution V.)
-- **FR-023**: Every tool result MUST also carry text content that a host showing text only can act on, because the baseline host has plain tool calls and text results only. The form of that text and how it counts against spec 008's result bound are pending clarify Q4. (Source: 008 FR-033, FR-037; ADR-0018; `docs/client-support.md`.)
+- **FR-023**: Every tool result MUST also carry one text block that holds the same envelope as compact JSON, because the baseline host has plain tool calls and text results only. Spec 008's result bound applies to the envelope, so the message on the wire is at most about twice that bound. (Source: owner, 2026-12-03, clarify Q4; 008 FR-033, FR-037; ADR-0018; `docs/client-support.md`.)
 - **FR-024**: The server MUST NOT change, cut or re-serialise the envelope's content. Spec 008's cut and spec 011's fallback decide its size. (Source: 008 FR-037; 011 FR-063.)
 
 **The session and its project**
@@ -238,7 +253,11 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 
   A `--project` folder that holds no record MUST be a start error. (Source: design plan §8, steps 1 and host notes; capability `project-session`.)
 - **FR-027**: `project.open` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. With no argument it MUST report the bound project; with an absolute folder it MUST bind the session to that folder when none is bound and the folder holds a record. Its payload MUST name the project root, the source that set it, and whether the project is read-only. Its input and payload contracts MUST have one TypeSpec source. (Source: catalogue `project.open`; capability `project-session`; ADR-0017; 011 FR-057.)
-- **FR-028**: A `project.open` call that names a folder with no record, or a different folder once a project is bound, MUST be refused with a reason and a next action, never a raised error. Rebinding behaviour is pending clarify Q2. (Source: 011 FR-064 refusal form; 008 next actions.)
+- **FR-028**: `project.open` MUST be refused with a reason and a next action, never a raised error, in two cases:
+  - the folder holds no record. The next action MUST be the GROUND spec's create tool once it is in the `mcp` view, and `flow.guide` until then;
+  - a project is bound and the folder is a different one. The session keeps its project, and the reason says to start the server in the other project.
+
+  (Source: owner, 2026-12-03, clarify Q1 and Q2; 011 FR-064 refusal form; 008 next actions.)
 - **FR-029**: The server MUST read Codex's `codex/sandbox-state` capability when present, and report a read-only project in `project.open`. It MUST NOT refuse a write tool for it, because gates and steering aren't security controls. (Source: design plan §8; design plan D3; ADR-0003.)
 
 **Resources and prompts**
@@ -246,7 +265,7 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 - **FR-030**: Each resource and prompt MUST be an enhancement over a baseline tool that returns the same content. The server MUST list a resource or prompt only when its baseline tool is in the `mcp` view. (Source: ADR-0018; catalogue "MCP resources, prompts and Apps".)
 - **FR-031**: A resource read or a prompt get MUST run as a call of its baseline tool through the chain, with surface `mcp`, so it gets the same validation, audit and provenance. (Source: 011 FR-022; constitution I.)
 - **FR-032**: Phase 3 MUST serve `guide://stage/<stage>` resources and a `stage` prompt, shown as `/benchhand:stage`, over `flow.guide`, publishing spec 008's one guide source. (Source: design plan §9; 008 FR-028; catalogue `guide-service`.)
-- **FR-033**: Phase 3 MUST serve the record as resources once its baseline read tool is registered. The baseline tool for the published schemas and accepted values is pending clarify Q5. (Source: design plan Phase 3; catalogue `record-store`, `record-ops`.)
+- **FR-033**: The server MUST serve the record as resources once `record.read` is in the `mcp` view. The typed record operations spec (epic `bhn-32ac`) owns `record.read`, and until it lands no record resource is listed. (Source: owner, 2026-12-03, clarify Q5; design plan Phase 3; catalogue `record-store`, `record-ops`.)
 - **FR-034**: No guidance or workflow step MAY depend on a resource or prompt reaching the model. (Source: 008 FR-033; ADR-0018.)
 
 **The jobs tools**
@@ -263,7 +282,7 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 
 **Loopback HTTP**
 
-- **FR-041**: With `--http`, the server MUST serve MCP's streamable HTTP transport on a loopback address only, never on another interface. (Source: ADR-0010; design plan §3.) Phase scope pending clarify Q3.
+- **FR-041**: With `--http`, the server MUST serve MCP's streamable HTTP transport on a loopback address only, never on another interface. Phase 3 MUST offer no option that sets the listen address. (Source: owner, 2026-12-03, clarify Q3; ADR-0010; design plan §3.)
 - **FR-042**: With `--http`, every request MUST carry a bearer token, made at start from a secure random source. The server MUST refuse these requests before any MCP handling:
   - a request without the token, or with a wrong one;
   - a request whose `Host` isn't the loopback address and port;
@@ -282,14 +301,24 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 - **FR-046**: The acceptance MUST run once per supported protocol revision of FR-007, and MUST use mock client profiles for the capability cases. (Source: ADR-0008, consequences; ADR-0009.)
 - **FR-047**: A test MUST seed a secret in three places: an argument value, the absolute folder above the project, and, with `--http`, a request header other than the token. The secret MUST appear nowhere on stdout outside the result, on stderr, or in any server log. (Source: 011 FR-066; constitution X; CWE-532.)
 
+**Added at clarify, 2026-12-03**
+
+- **FR-048**: `contracts.describe` MUST be a tool this spec declares as a descriptor per 011: access `read`, stage-gate class `none`, execution mode `sync`, phase 3, no flag. Given a published schema's `$id`, it MUST return that schema. Given an enumerated field of a published schema, it MUST return the field's accepted values. It MUST read only the schemas bundled with the installed package, and MUST refuse an `$id` or field that isn't published, with a reason and a next action. Its input and payload contracts MUST have one TypeSpec source. (Source: owner, 2026-12-03, clarify Q5; ADR-0017; ADR-0018; 011 FR-057.)
+- **FR-049**: The server MUST serve the published schemas and the accepted values as resources over `contracts.describe`, by FR-030 and FR-031. (Source: owner, 2026-12-03, clarify Q5; design plan Phase 3; catalogue `record-ops`.)
+- **FR-050**: With `--http`, every client of one server process MUST share its one session: its project, its jobs and its retrieve handles. A job started by one client MUST answer `jobs.status`, `jobs.result` and `jobs.cancel` from another. (Source: owner, 2026-12-03, clarify Q3; ADR-0004; 004 FR-030, FR-031; bead `bhn-3ca0.1`.)
+- **FR-051**: The acceptance MUST include the second-connection cases of User Story 7 over `--http`. (Source: bead `bhn-3ca0.1`; 004 FR-030.)
+- **FR-052**: The server MUST NOT read a project's record files itself to serve a resource. Every record resource MUST go through `record.read` (FR-031). (Source: owner, 2026-12-03, clarify Q5; 011 FR-022.)
+- **FR-053**: This spec MUST NOT declare a tool that creates a project's record. (Source: owner, 2026-12-03, clarify Q1.)
+
 ### Key Entities
 
-- **Server session**: one server process's lifetime. It holds the session id, the bound project, the client's recorded capabilities and the read-only state.
+- **Server session**: one server process's lifetime, shared by every client of that process. It holds the session id, the bound project, the client's recorded capabilities and the read-only state.
 - **Client profile**: the capabilities and identity a client advertised, with any known-host override, which the interaction layer reads.
 - **Project binding**: the project root of the session and the source that set it: the option, a root, the working directory or `project.open`.
 - **Tool listing**: the entry a client lists for one tool, derived from its descriptor and bundled schemas.
 - **Request budget**: the request bound, the in-flight and waiting call budgets, and the shutdown grace, each a registered limit.
 - **Baseline tool**: the tool whose result a resource or prompt republishes.
+- **Published contract description**: a published schema, or the accepted values of one of its enumerated fields, as `contracts.describe` returns them.
 
 ## Success Criteria *(mandatory)*
 
@@ -314,12 +343,7 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 - `project.open` is `read`: binding a session changes no file.
 - Progress notifications, task handles and image content are the interaction layer's and Phase 5's. Phase 3 answers long work with job handles only.
 - The default budgets of FR-038 and FR-039 are first estimates. Hosts send one call at a time in run 1, so 8 in flight is headroom.
-- Pending clarify, with recommended answers in the questions file and not yet applied:
-  - Q1: the tool that creates a new record;
-  - Q2: rebinding with `project.open`;
-  - Q3: `--http` in Phase 3, and the session it shares;
-  - Q4: the text content and the result bound;
-  - Q5: the baseline tool for the schemas and the accepted values.
+- A message of about twice spec 008's bound, about 40 KB by default, stays under the hosts' output limits, such as Claude Code's 25k-token default (FR-023; design plan §11).
 
 ## Dependencies
 
@@ -329,6 +353,8 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 - **Spec 004** (`bhn-xh0h`): the job operations (beads `bhn-rgjg`, `bhn-mol-zg6.4`) and the job descriptors (bead `bhn-1i5p`).
 - **Spec 001** (`bhn-k8ci`), **spec 003** (`bhn-zmoz`), **spec 005** (`bhn-h1c3`) and **spec 007** (`bhn-otl0`): the tools they bind, which this server lists once they are in the registry.
 - **Spec 010** (`bhn-mol-psm3`): ending the providers at shutdown.
+- **The GROUND spec** (list item 1, `bhn-ayew`): the tool that creates a project's record, which `project.open` names as its next action once it is registered (FR-028).
+- **The typed record operations spec** (epic `bhn-32ac`): `record.read`, the baseline of the record resources (FR-033).
 
 ## Out of scope
 
@@ -338,3 +364,6 @@ A user runs `benchhand mcp --http` for one server shared by sessions, or for a r
 - `mcp --container` and its launcher (list item 42).
 - Setup over MCP: `env.setup` is `admin` and runs only from `benchhand setup` (009 clarify).
 - Changing gate modes over MCP: `policy.set` is `admin` (001 FR-052).
+- Remote HTTP listeners: a configurable listen address with TLS and bearer tokens, deferred to bead `bhn-3ca0.2` (post-Phase 3, owner 2026-12-03).
+- The tool that creates a project's record, which the GROUND spec owns (list item 1).
+- `record.read` and the other `record-ops` tools, which the typed record operations spec owns (epic `bhn-32ac`).
