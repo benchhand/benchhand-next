@@ -188,8 +188,6 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     }.items():
         (tmp_path / folder).mkdir(parents=True)
         monkeypatch.setenv(name, str(tmp_path / folder))
-    # Rich wraps help and error panels at the terminal width; pin it so the sweep doesn't depend on the caller's.
-    monkeypatch.setenv("COLUMNS", "200")
     project = tmp_path / "project"
     shutil.copytree(LAMP_ARM_HW, project / "hw")
     monkeypatch.chdir(project)

@@ -37,6 +37,16 @@ def private_user_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: py
     return home
 
 
+@pytest.fixture(autouse=True)
+def plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make Typer's error and help panels plain text at a fixed width. CI sets ``GITHUB_ACTIONS``, which makes
+    Typer force a terminal, so Rich would add ANSI styling that splits the text a test looks for. ``TERM=dumb``
+    turns the styling off and ``NO_COLOR`` backs it up; ``NO_COLOR`` alone leaves bold. ``COLUMNS`` pins the wrap."""
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("COLUMNS", "200")
+
+
 @pytest.fixture
 def user_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The scratch user configuration directory, which ``main()`` also uses."""
