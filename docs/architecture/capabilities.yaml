@@ -54,7 +54,7 @@ open_questions:
       - source: docs/adr/0001-mcp-only-interface.md:11
         says: ADR-0001 lists mcp, serve, install, doctor, setup, policy
           and debug call, without rules compile (ADR-0020 adds it).
-      - source: packages/benchhand/src/benchhand/cli/app.py:17
+      - source: packages/benchhand/src/benchhand/cli/app.py:18
         says: main has version and record migrate, and neither list
           names them.
   - id: cancel-tool
@@ -78,13 +78,15 @@ open_questions:
     pointers:
       - docs/architecture/containers.md:178
   - id: artifact-placement
-    blocking: true
-    owner: project-owner
-    decision_needed: 'The component that moves a provider''s verified
-      artifacts into hw/.'
+    blocking: false
     origin: existing
     question: Which component moves a provider's verified artifacts
       into hw/; the record store writes YAML, CSV and decisions only.
+      Resolved by spec 016 (owner, 2026-12-03, clarify Q4) - model.build,
+      in the server, writes the host's verified copies into spec 003's
+      staging folder with build.json last, and spec 003's version.seal
+      moves them into .benchhand/sealed/ and the object store. No provider
+      writes into the record (specs/016-build-kernel-interface/spec.md).
     pointers:
       - docs/architecture/data-flow.md:345
   - id: release-refusals
@@ -458,7 +460,7 @@ capabilities:
       uses the same rules and is not behind the flag.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:674
-      - packages/benchhand/src/benchhand/cli/app.py:43
+      - packages/benchhand/src/benchhand/cli/app.py:42
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
@@ -1240,7 +1242,7 @@ capabilities:
       it was stamped.
     layer: core
     container: containers.md:domain
-    phase: null
+    phase: 2
     status: planned
     scope: deferred
     source:
@@ -1252,8 +1254,10 @@ capabilities:
       - skills/cad-recheck/scripts/stamp.py
     depends_on:
       - evidence-assessment
-    open_questions:
-      - no-phase
+    note: Open question no-phase resolved for this capability by spec
+      013 (owner, 2026-12-03, clarify Q2). Phase 2 delivers the recheck
+      services and Phase 3 binds their tools; installing a git hook is
+      out of scope.
     adrs:
       - 3
   - id: scratch-workspaces
@@ -1336,7 +1340,7 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:17
+      - packages/benchhand/src/benchhand/cli/app.py:18
     note: Only version and record migrate are on main; the plan's
       subcommands arrive in Phases 3 to 6.
     owner:
@@ -1747,11 +1751,12 @@ capabilities:
       - provider-environments
       - version-snapshots
       - existing-equipment
-    open_questions:
-      - artifact-placement
     note: The owner decided on 2026-11-28 that building and checking run at any
       stage, so model.build is not checked against flow.stage
       (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+      Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4)
+      that model.build writes its verified outputs into spec 003's staging
+      folder and spec 003's seal moves them, which resolves artifact-placement.
     adrs:
       - 7
       - 13
@@ -1782,8 +1787,8 @@ capabilities:
   - id: model-inspect
     title: Inspect geometry
     purpose: Measure, section, mass properties and interference on
-      a built version, and the prototype's static check of a version,
-      through the kernel inspect hook.
+      a built version, and a static inspection of a version, through
+      the kernel inspect hook.
     layer: providers
     container: containers.md:kernels
     phase: 4
@@ -1804,6 +1809,10 @@ capabilities:
       - skills/cad-model/scripts/cadmodel/occ.py
     depends_on:
       - model-build
+    note: Spec 016 specs it. The owner decided on 2026-12-03 (clarify
+      Q1) that a kernel provider measures and never judges, so model.check
+      and every verdict over the record move to list item 31, checks
+      (check-orchestration).
     adrs:
       - 7
   - id: model-diff
@@ -1825,13 +1834,16 @@ capabilities:
       - providers/kernel-cadquery
       - providers/kernel-build123d
     contracts_planned:
-      - a version-diff result contract (study)
+      - a version-diff result contract (spec 016)
     prototype:
       - skills/cad-model/scripts/cad_model.py
       - skills/cad-model/scripts/cadmodel/diff.py
     depends_on:
       - model-inspect
       - version-snapshots
+    note: Spec 016 specs model.diff and publishes the version-diff result
+      contract, as an operation on the kernel inspect hook (owner, 2026-12-03,
+      clarify Q3). List item 30's edit loop reuses the contract.
     adrs:
       - 7
   - id: part-sdk
@@ -1888,6 +1900,10 @@ capabilities:
       - packages/benchhand-sdk
     depends_on:
       - part-sdk
+    note: The owner decided on 2026-12-03 (spec 016 clarify Q2) that list
+      item 33, part sourcing, specs the fragment generators, with sheet
+      flanges in list item 34, sheet metal. Spec 016 keeps the SDK's hole
+      helper and the bd_warehouse pin.
     adrs:
       - 7
   - id: process-checks
@@ -1954,6 +1970,10 @@ capabilities:
       - rule-lists
       - job-service
       - process-checks
+    note: The owner decided on 2026-12-03 (spec 016 clarify Q1) that
+      model.check and every verdict over the record belong here, in list
+      item 31, checks. Spec 016's kernel providers give the measurements
+      and the build-time read-back.
     adrs:
       - 14
       - 18
@@ -3688,15 +3708,13 @@ tools:
     output: not yet defined
     envelope: sync
     gate: none
-    phase: null
+    phase: 3
     status: proposed
     source:
       kind: catalogue
       ref: stamp.py
     replaces:
       - stamp.py
-    open_questions:
-      - no-phase
   - name: recheck.verify
     capability: design-recheck
     access: read
@@ -3704,7 +3722,7 @@ tools:
     output: not yet defined
     envelope: sync
     gate: none
-    phase: null
+    phase: 3
     status: proposed
     source:
       kind: catalogue
@@ -3712,8 +3730,6 @@ tools:
     replaces:
       - stamp.py --verify
       - stamp.py --verify --committed
-    open_questions:
-      - no-phase
   - name: recheck.diff
     capability: design-recheck
     access: read
@@ -3914,7 +3930,7 @@ tools:
       kind: plan
       ref: docs/design-plan.md:364
   - name: model.check
-    capability: model-inspect
+    capability: check-orchestration
     access: write
     input: not yet defined
     output: not yet defined
@@ -4825,26 +4841,26 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:28
+      - packages/benchhand/src/benchhand/cli/app.py:29
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:28
+      ref: packages/benchhand/src/benchhand/cli/app.py:29
     open_questions:
       - cli-command-list
   - name: record migrate
     capability: record-migrate
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:43
+      - packages/benchhand/src/benchhand/cli/app.py:42
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:42
+      ref: packages/benchhand/src/benchhand/cli/app.py:41
     note: Behind the record-migration feature flag, off by default; with
       it off the command refuses with feature.disabled.
     open_questions:

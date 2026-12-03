@@ -13,7 +13,7 @@ namespace Records.Decision;
 /** The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted */
 @summary("benchhand decision record front matter (hw/decisions/DR-###-<slug>.md)")
 @id("https://benchhand.github.io/benchhand/contracts/record/decision.schema.json")
-@extension("x-version", "1.1.0")
+@extension("x-version", "1.2.0")
 @extension(
   "oneOf",
   #[#{ $ref: "#/$defs/gate_decision" }, #{ $ref: "#/$defs/design_decision" }]
@@ -156,6 +156,15 @@ model design_decision {
 
   /** The migrated decisions the owner confirms by this decision, which lifts their block on freeze and issue */
   confirms?: decisions;
+
+  /** The prototype gate this decision recorded, kept by record migrate when it turns a prototype gate decision into a design decision (docs/contract/record-migration.md). Provenance only: it grants no consent, and the commitment a migration to the hybrid profile takes from it is unconfirmed (spec 001, FR-075). Only record migrate writes it; the engine only reads it, and its write boundary refuses it on any other write */
+  migrated_gate?: migrated_gate;
+}
+
+/** A prototype gate, by the flow edge it approved: the stage it moved from and the stage it moved to */
+model migrated_gate {
+  from: Common.stage;
+  to: Common.stage;
 }
 
 @@example(
@@ -243,6 +252,18 @@ model design_decision {
     status: "accepted",
     decision_makers: #["A. Owner"],
     confirms: #["DR-002"],
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-024",
+    kind: "design",
+    title: "Layout freeze on v4",
+    date: "2026-11-24",
+    status: "accepted",
+    decision_makers: #["the user"],
+    migrated_gate: #{ from: Common.stage.layout, to: Common.stage.parts },
   }
 );
 @@example(

@@ -13,3 +13,4 @@ export declare const validatecommitment_kind: ValidateFunction;
 export declare const validatecommitment_scope: ValidateFunction;
 export declare const validateacceptance_scope: ValidateFunction;
 export declare const validatedesign_decision: ValidateFunction;
+export declare const validatemigrated_gate: ValidateFunction;

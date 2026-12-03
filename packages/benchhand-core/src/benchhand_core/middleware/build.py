@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Build a run's registry and chain inside the gate, so an edge never holds a tool body (spec 011, FR-060; spec
+009, FR-013; proposal on PR 124, lead ruling (A)).
+
+The edge gives ``build_chain`` the run's inputs and its flag decisions. ``build_chain`` binds each body factory of
+``benchhand_core.tools.wiring.BODIES`` to those inputs and loads the registry over the bodies. The edge gets the
+registry, which hands a body only to the chain, and the chain."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection
+from typing import TYPE_CHECKING, Protocol
+
+from benchhand_core.middleware.chain import Chain, ToolBody
+from benchhand_core.middleware.registry import REGISTRY_FOLDER, ToolRegistry
+
+if TYPE_CHECKING:
+    from importlib.resources.abc import Traversable
+    from pathlib import Path
+
+    from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+
+    from benchhand_core.config.load import ConfigRead
+    from benchhand_core.middleware.step import CallState, Envelope
+
+
+class RunInputs(Protocol):
+    """What a body factory may bind into a tool body: the run's decisions and configuration, never the host."""
+
+    @property
+    def project_root(self) -> Path | None:
+        """The resolved project folder, or None outside a project."""
+        ...
+
+    @property
+    def config_files(self) -> tuple[ConfigRead, ...]:
+        """Each configuration file the loader read, user file first, with the digest of the bytes it parsed."""
+        ...
+
+    def config(self) -> BenchhandConfig:
+        """A copy of the merged configuration."""
+        ...
+
+    def report_config(self, call: CallState) -> Envelope | None:
+        """Report each configuration file to ``call``'s provenance; the refusal to return, if one changed."""
+        ...
+
+
+BodyFactory = Callable[[RunInputs], ToolBody]
+"""Binds a tool body to one run's inputs."""
+
+
+def build_chain(
+    inputs: RunInputs,
+    *,
+    defined_flags: Collection[str],
+    enabled_flags: Collection[str],
+    folder: Traversable = REGISTRY_FOLDER,
+) -> tuple[ToolRegistry, Chain]:
+    """The registry in ``folder`` with every factory of the wiring bound to ``inputs``, and its chain. Raises what
+    ``ToolRegistry.load`` raises, such as ``RegistryRefused``."""
+    # Imported here, not at the top: the wiring imports tool bodies, which import this package.
+    from benchhand_core.tools import wiring  # noqa: PLC0415
+
+    bodies = {name: factory(inputs) for name, factory in wiring.BODIES.items()}
+    registry = ToolRegistry.load(
+        bodies, defined_flags=defined_flags, enabled_flags=enabled_flags, folder=folder
+    )
+    return registry, registry.chain()

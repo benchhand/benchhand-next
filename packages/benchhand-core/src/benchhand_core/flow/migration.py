@@ -16,9 +16,10 @@ The migration backfills no consent:
   those gates. Under the shipped hybrid profile, `layout_freeze` gives the approach, `design_freeze` the
   freeze and `release` the issue. The brief's gate is new in the hybrid profile, so no legacy decision gives
   a brief, and the INTENT route never becomes one. Every other gate decision stays as it is, and the preview
-  lists it. STUB(bhn-snsr): the record migration turns a prototype gate decision into a design decision
-  without its gate, so a prototype-migrated record gives no migrated commitment, which fails closed: the owner
-  makes each commitment again. A structured prototype-gate field on the design decision will name the gate.
+  lists it. A prototype gate decision that record migrate made a design decision carries its gate as the
+  migrated_gate trace, of the edge it approved: an accepted one migrates as the approval on the gate the target
+  profile puts on that edge, on the version the facts say it decided on, since the trace names none. The trace
+  is provenance only: it never gives a brief, and its commitment is unconfirmed like any other.
 - A migrated commitment names its legacy approval as its `decision` and its `migrated_from`, so it is
   unconfirmed, and it blocks freeze and issue until the owner confirms it (FR-069). The migration writes no
   decision that commits, confirms or accepts.
@@ -110,7 +111,7 @@ from benchhand_core.flow.records import error_findings, read_evaluation_record
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError, RecordReadError, RecordTooLargeError
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import error, warning
 from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Product, Record, as_json
 from benchhand_core.record.rules import commitments as commitment_rules
@@ -140,6 +141,7 @@ OTHER_PROFILE = "flow.migration.other_profile"
 UNSETTLED = "flow.migration.unsettled"
 OTHER_PROJECT = "flow.migration.other_project"
 MOVED = "flow.migration.moved"
+TRACE_UNGATED = "flow.migration.trace_ungated"  # provisional (bhn-dktw)
 INVALID_RESULT = "flow.migration.invalid_result"
 
 _SLUG = "flow-profile-hybrid"
@@ -168,6 +170,10 @@ _INVALID_RESULT = (
     "the latest freeze commitment, so the migration changes nothing"
 )
 _DUPLICATE = "another decision file holds this decision id"
+_TRACE_UNGATED = (
+    "this decision's prototype gate is on a flow edge the hybrid profile puts no gate on, so it gives no commitment "
+    "and stays as it is"
+)
 
 
 class Unavailable(Enum):
@@ -203,6 +209,21 @@ class KeptGate:
     gate: str
 
 
+@dataclass(frozen=True)
+class _LegacyGate:
+    """A legacy gate decision as the migration judges it: a kind: gate decision, or a design decision with record
+    migrate's migrated_gate trace (`traced`), whose gate is the one the target profile puts on the trace's edge
+    and whose version the trace doesn't name. `approved` is an approved gate or an accepted traced decision, and
+    `withdraws` what a void supersedes."""
+
+    id: str
+    gate: str
+    approved: bool
+    version: str | None
+    withdraws: tuple[str, ...]
+    traced: bool = False
+
+
 class MigrationFacts(Protocol):
     """What the preview reads beyond the record. Each answer is None when it can't be supplied.
 
@@ -227,6 +248,11 @@ class MigrationFacts(Protocol):
 
     def newly_expected_checks(self) -> Sequence[str] | None:
         """The check ids the hybrid profile's pinned check list expects that the legacy profile didn't (FR-072)."""
+        ...
+
+    def migrated_gate_version(self, decision: str) -> str | None:
+        """The built version the prototype gate approval `decision` decided on: a design decision that carries
+        record migrate's migrated_gate trace, which names only its edge (FR-075)."""
         ...
 
 
@@ -297,15 +323,47 @@ def _number(decision: Decision) -> int:
     return int(decision.id.removeprefix("DR-"))
 
 
-def _gate_decisions(decisions: Mapping[str, Decision], ignored: frozenset[str]) -> list[GateDecision]:
-    """The effective gate decisions, in id order (FR-061: every reader ignores the rest).
-
-    STUB(bhn-snsr): a prototype gate decision that the record migration made a design decision isn't one."""
-    return [d.front for d in _effective(decisions, ignored) if isinstance(d.front, GateDecision)]
+def _gate_decisions(
+    decisions: Mapping[str, Decision], ignored: frozenset[str], flow: Flow
+) -> list[_LegacyGate]:
+    """The effective gate decisions, in id order (FR-061: every reader ignores the rest): each kind: gate
+    decision, and each design decision that carries record migrate's migrated_gate trace of a prototype gate on
+    an edge the target profile gates. A trace on an edge with no gate there names no gate, so it stays a design
+    decision as it is, and gives nothing."""
+    edges = {(edge.from_, edge.to): edge.gate for edge in flow.edges}
+    found = []
+    for decision in _effective(decisions, ignored):
+        front = decision.front
+        if isinstance(front, GateDecision):
+            approved = front.status is Status.approved
+            withdraws = tuple(front.supersedes or ()) if front.status is Status.void else ()
+            found.append(_LegacyGate(front.id, front.gate, approved, front.version, withdraws))
+        elif front.migrated_gate is not None:
+            gate = edges.get((front.migrated_gate.from_, front.migrated_gate.to))
+            if gate is not None:
+                accepted = front.status is Status1.accepted
+                found.append(_LegacyGate(front.id, gate, accepted, None, (), traced=True))
+    return found
 
 
 def _effective(decisions: Mapping[str, Decision], ignored: frozenset[str]) -> list[Decision]:
     return sorted((d for d in decisions.values() if d.id not in ignored), key=_number)
+
+
+def _ungated_traces(
+    decisions: Mapping[str, Decision], ignored: frozenset[str], flow: Flow
+) -> tuple[Finding, ...]:
+    """A warning for each effective design decision whose migrated_gate trace names an edge the target profile
+    gates with no gate: it names no gate decision there, so it gives nothing and stays as it is. The finding names
+    the decision and quotes nothing of its trace."""
+    gated = {(edge.from_, edge.to) for edge in flow.edges if edge.gate is not None}
+    return tuple(
+        warning(TRACE_UNGATED, documents.decision_path(f"{d.id}-{d.slug}.md"), _TRACE_UNGATED, subject=d.id)
+        for d in _effective(decisions, ignored)
+        if isinstance(d.front, DesignDecision)
+        and d.front.migrated_gate is not None
+        and (d.front.migrated_gate.from_, d.front.migrated_gate.to) not in gated
+    )
 
 
 def _owner_confirms(front: DesignDecision, owner: str | None) -> bool:
@@ -329,22 +387,21 @@ def _unscoped_acceptances(
     )
 
 
-def _migrates(front: GateDecision, kinds: dict[str, CommitmentKind], withdrawn: set[str]) -> bool:
-    return (
-        front.gate in kinds
-        and front.status is Status.approved
-        and front.version is not None
-        and front.id not in withdrawn
-    )
+def _migrates(front: _LegacyGate, kinds: dict[str, CommitmentKind], withdrawn: set[str]) -> bool:
+    if front.gate not in kinds or not front.approved or front.id in withdrawn:
+        return False
+    if front.traced:  # the trace names its edge, never its version; a prototype gate never gives a brief
+        return kinds[front.gate] is not CommitmentKind.brief
+    return front.version is not None
 
 
 def _sort_gates(
-    fronts: Sequence[GateDecision], kinds: dict[str, CommitmentKind], held: set[str]
-) -> tuple[list[GateDecision], list[KeptGate]]:
+    fronts: Sequence[_LegacyGate], kinds: dict[str, CommitmentKind], held: set[str]
+) -> tuple[list[_LegacyGate], list[KeptGate]]:
     """The approvals that migrate, and the gate decisions kept as they are. A void withdraws what it
     supersedes, so a withdrawn approval stays as it is. An approval a commitment already names is neither."""
-    withdrawn = {key for f in fronts if f.status is Status.void for key in f.supersedes or ()}
-    migrating: list[GateDecision] = []
+    withdrawn = {key for f in fronts for key in f.withdraws}
+    migrating: list[_LegacyGate] = []
     kept: list[KeptGate] = []
     for front in fronts:
         if front.id in held:
@@ -373,20 +430,22 @@ def _basis(kind: CommitmentKind, version: str, facts: MigrationFacts) -> tuple[B
 
 
 def _migrated(
-    approvals: Sequence[GateDecision], kinds: dict[str, CommitmentKind], facts: MigrationFacts
+    approvals: Sequence[_LegacyGate], kinds: dict[str, CommitmentKind], facts: MigrationFacts
 ) -> tuple[Commitment, ...] | Unavailable:
-    """The commitment each approval gives, naming it as its decision and its provenance (FR-069)."""
+    """The commitment each approval gives, naming it as its decision and its provenance (FR-069). A traced
+    approval's version comes from the facts, since its trace names only its edge."""
     commitments = []
     for front in approvals:
-        kind, version = kinds[front.gate], str(front.version)
-        basis = _basis(kind, version, facts)
+        version = facts.migrated_gate_version(front.id) if front.traced else front.version
+        basis = None if version is None else _basis(kinds[front.gate], str(version), facts)
         if basis is None:
             return NOT_AVAILABLE
         commitments.append(
             Commitment(
-                kind=kind, version=version, decision=front.id, basis=list(basis), migrated_from=front.id
+                kind=kinds[front.gate], version=str(version), decision=front.id, basis=list(basis),
+                migrated_from=front.id,
             )
-        )
+        )  # fmt: skip
     return tuple(commitments)
 
 
@@ -464,7 +523,7 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     kinds = _gate_kinds(flow)
     existing = tuple(product.flow.commitments or ())
     held = {key for c in existing for key in (c.decision, c.migrated_from) if key is not None}
-    approvals, kept = _sort_gates(_gate_decisions(decisions, ignored), kinds, held)
+    approvals, kept = _sort_gates(_gate_decisions(decisions, ignored, flow), kinds, held)
     commitments = _migrated(approvals, kinds, facts)
     states = (
         NOT_AVAILABLE if isinstance(commitments, Unavailable) else _states((*existing, *commitments), facts)
@@ -478,6 +537,7 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
         failed_versions=_listed(facts.failed_versions()),
         expected_checks=_listed(facts.newly_expected_checks()),
         unscoped_acceptances=_unscoped_acceptances(decisions, ignored, product.owner),
+        findings=_ungated_traces(decisions, ignored, flow),
         project=read.project,
     )
     missing = tuple(
@@ -487,9 +547,12 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     )
     invalid = () if isinstance(commitments, Unavailable) else _result_refusals(product, commitments)
     if invalid:
-        return dataclasses.replace(shown, status=PreviewStatus.refused, findings=(*missing, *invalid))
+        findings = (*shown.findings, *missing, *invalid)
+        return dataclasses.replace(shown, status=PreviewStatus.refused, findings=findings)
     if missing:
-        return dataclasses.replace(shown, status=PreviewStatus.incomplete, findings=missing)
+        return dataclasses.replace(
+            shown, status=PreviewStatus.incomplete, findings=(*shown.findings, *missing)
+        )
     return shown
 
 
