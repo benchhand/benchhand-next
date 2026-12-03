@@ -11,7 +11,15 @@ so the edge never holds a body (spec 011, FR-060). A command calls a tool throug
 ``CallContext`` has surface ``cli``, the project root or none, and the folders of the named roots
 ``user-config``, ``package`` and ``provider`` (spec 011, FR-065), and the user state directory from
 ``BENCHHAND_STATE_DIR``, read once (spec 011, FR-045). The edge evaluates every flag and reads the
-host; benchhand-core takes the values."""
+host; benchhand-core takes the values.
+
+A call that uses the configuration reports each file the loader read with the loader's digest
+(``EdgeInputs.report_config``; FR-058). The loader takes each file's identity on the descriptor it reads through,
+and a file whose contained descriptor still gives it isn't read again; any other file is read again and must hold
+the same bytes, or the call is refused with ``cli.config_changed``. The limit: a rewrite that keeps the inode and
+the size within one tick of the filesystem's timestamps goes unseen, and the stamp then names the bytes the run
+used, not the file's new ones. The lead accepted it under the single-user threat model (bhn-mol-fvtx.6, ruling of
+2026-12-03); an editor's save, which renames a new file over the old or changes its size or times, is caught."""
 
 from __future__ import annotations
 
@@ -37,6 +45,8 @@ from benchhand_core.middleware import (
     CallState,
     Chain,
     Envelope,
+    InputDigestMismatch,
+    InputIdentityChanged,
     InputModelMissing,
     InputOutsideRoots,
     RegistryRefused,
@@ -143,30 +153,47 @@ class EdgeInputs:
 
     def report_config(self, call: CallState) -> Envelope | None:
         """Report each configuration file read to the call's provenance, so its stamp names the file under the
-        project or the ``user-config`` root (FR-058). A body that uses the configuration calls this and returns
-        the refusal it gives, if any. The stamp's digest is of the bytes read through the chain's handle, so each
-        file is read whole. When a file can't be verified as the bytes the loader parsed, the call is refused
-        with ``cli.config_changed``: its bytes differ, it is gone, it can't be read, or the containment walk
-        refuses it, whose finding stays in ``call.report.refusals``. The loader refused a file outside its folder
-        before reading it, so a refused walk means the file changed after the parse.
+        project or a named root with the digest of the bytes the loader parsed (FR-058). A body that uses the
+        configuration calls this and returns the refusal it gives, if any.
 
-        The limit, until spec 011 can report an input already read: the stamp of a refused call names the bytes
-        it actually read, the replacement's, and no body ran on them."""
+        A file whose identity the loader took on the descriptor it read through is reported as read before the
+        call, with the loader's digest, from one contained open: when that descriptor still gives the identity,
+        the file is registered under the root and path the same open names, and isn't read again. Any other file
+        is read whole once
+        more, and reported only when its bytes are still those the loader parsed. When they aren't, it is gone,
+        it can't be read or the containment walk refuses it, the call is refused with ``cli.config_changed``,
+        whose stamp names only the files reported before it; a refused walk's finding stays in
+        ``call.report.refusals``. The loader refused a file outside its folder before reading it, so a refused
+        walk means the file changed after the parse. The identity's limit is the one ``benchhand_core.files``
+        states: a rewrite that keeps the inode and the size within one timestamp tick goes unseen."""
         for read in self.config_files:
-            if not _read_matches(call, read):
+            if not _reported(call, read):
                 return _config_changed(call)
         return None
 
 
-def _read_matches(call: CallState, read: ConfigRead) -> bool:
-    """Whether ``read``'s file, opened and read whole through the chain's handle, still holds the bytes the
-    loader parsed. The handle is registered as it opens, so the stamp names what was read, even on a mismatch."""
+def _reported(call: CallState, read: ConfigRead) -> bool:
+    """Whether ``read``'s file was reported with the loader's digest: as read before the call when its identity
+    still holds, else through ``read_input_matching``, which registers it only when its bytes still match."""
     try:
-        with call.report.open_input(read.file) as handle:
-            handle.read()
-            return handle.hexdigest() == read.sha256
-    except (InputOutsideRoots, OSError):
+        if not _pre_read(call, read):
+            call.report.read_input_matching(read.file, read.sha256)
+    except (InputDigestMismatch, InputOutsideRoots, OSError):
         return False
+    return True
+
+
+def _pre_read(call: CallState, read: ConfigRead) -> bool:
+    """Report ``read``'s file as read before the call, from one contained open whose descriptor still gives the
+    identity the loader took; False, with nothing registered, when the loader took none or it changed, so the
+    bytes need reading. A refused or missing file raises, which refuses the call; a refusal's finding is kept."""
+    if read.identity is None:
+        return False
+    try:
+        call.report.pre_read_unchanged(read.file, read.sha256, read.identity)
+    except InputIdentityChanged:
+        return False
+    return True
 
 
 def _config_changed(call: CallState) -> Envelope:
