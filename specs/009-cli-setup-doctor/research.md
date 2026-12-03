@@ -384,6 +384,9 @@ imports change when `cli.py` becomes a package.
 
   A project's file may lower each one (FR-074). A check that declares a smaller probe limit keeps it, under
   FR-066.
+
+  Each of the nine has a minimum of 1, held by the config contract (config/benchhand 0.3.0). The registry
+  holds the ceilings. A lower value only refuses sooner.
 - **Rationale**: FR-071 to FR-077. The resolution keeps each layer's findings apart, so `doctor` can name the
   file and the line of a refused value.
 - **Alternatives**: pydantic-settings' sources, rejected in ADR-0024; a `[limits]` table of its own, which
