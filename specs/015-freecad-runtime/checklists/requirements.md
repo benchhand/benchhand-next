@@ -19,7 +19,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -38,4 +38,4 @@ SPDX-License-Identifier: MPL-2.0
 ## Notes
 
 - This is a platform spec. Its stakeholders are the maintainers, provider authors and the users who run `doctor`, `setup` and the probe. File names such as `freecad-versions.toml`, the protocol's error codes and the registry entry names come from accepted ADRs and contracts, so they are vocabulary, not design.
-- The spec has no inline markers. FR-005, FR-014, FR-022, FR-027 and FR-039 each name an open clarify question, so the first item under Requirement Completeness stays open until the owner answers.
+- The owner answered the five clarify questions on 2026-12-03, and the spec records them under Clarifications. FR-041 to FR-045 were added for the answers.

@@ -36,7 +36,15 @@ It predates specs 009 and 010. It installs on macOS under the user cache folder,
 
 ## Clarifications
 
-None yet. The clarify questions are pending with the owner.
+### Session 2026-12-03
+
+The owner chose the recommended answer to each of the five questions.
+
+- Q: Who installs a FreeCAD provider's addons and locked packages, when, and where? → A: This spec does, as part of the `freecad` environment build, not in `setup`. They go into a disposable folder for each environment key, outside every FreeCAD install and the user's own FreeCAD folders. The lock check and the hash-pinned install follow spec 010's builder policy. Spec 009 drops its `freecad.addons` setup step, and spec 010's FR-032 hands this install to this spec (FR-020 to FR-024, FR-041, A-11).
+- Q: Which FreeCAD does the lookup select when several are present? → A: A set `FREECADCMD` always wins and never falls back. Otherwise the lookup searches the managed folder, PATH, the macOS bundle and the AppImage location, in that order, and selects the first supported or deprecated candidate. When none qualifies, it reports the first one it found (FR-005, FR-006, FR-042).
+- Q: Does each FreeCAD hook call run in a fresh FreeCAD process? → A: Yes. Each hook call starts its own headless FreeCAD job under the provider's process group, using the result-file rules of FR-028 to FR-030. The provider process isn't resident (FR-027, FR-043).
+- Q: What does the compatibility suite cover, and who owns its golden cases? → A: This spec owns the suite's harness and its base cases: a headless start, the version read, the imports Part, TechDraw and Assembly, and the TechDraw templates. Each hook's spec adds its golden case as the hook lands. FEM isn't in the FreeCAD suite, because FEA runs in `solver-calculix` (CAD-libraries D-18) (FR-039, FR-045).
+- Q: Where does the managed FreeCAD go on macOS? → A: In the platform's user data folder for benchhand, under `freecad/<version>`. That is D5's path on Linux, honouring `XDG_DATA_HOME`, and the Application Support folder on macOS. One override variable replaces the folder for a shared or read-only home (FR-014, FR-044).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -161,7 +169,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 ### Edge Cases
 
-- Two FreeCADs are installed, an unsupported one on PATH and a supported managed one. Which is selected is clarify question 2.
+- Two FreeCADs are installed, an unsupported one on PATH and a supported managed one. The managed one is selected (FR-005).
 - A FreeCAD runs but prints no version, or a version that isn't three numbers. It is treated as unlisted.
 - Reading a version hangs. The read is stopped at its deadline, and that candidate counts as unreadable.
 - A managed install folder fails the ownership check, or a directory above it is writable by others without the sticky bit. The lookup skips it and names the folder in a finding.
@@ -184,8 +192,8 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 **Lookup and version gating**
 
-- **FR-005**: The lookup MUST search, in an order that clarify question 2 settles: `FREECADCMD`, PATH (`freecadcmd`, `FreeCADCmd`), the macOS app bundle, a user AppImage location, and the managed folder. It MUST report which place found the selected FreeCAD. (Source: design plan §8; catalogue `freecad-runtime`; prototype `test_preflight.py:449`.)
-- **FR-006**: A `FREECADCMD` that names a missing or non-executable file MUST be refused by name, and the lookup MUST NOT fall back to another place. (Source: prototype `test_preflight.py:508`.)
+- **FR-005**: Unless `FREECADCMD` is set (FR-006), the lookup MUST search, in this order: the managed folder, PATH (`freecadcmd`, `FreeCADCmd`), the macOS app bundle, and a user AppImage location. It MUST select the first candidate whose version is supported or deprecated. It MUST report which place found the selected FreeCAD. (Source: design plan §8; catalogue `freecad-runtime`; prototype `test_preflight.py:449`; owner, clarify 2026-12-03, Q2.)
+- **FR-006**: A set `FREECADCMD` MUST take precedence over every other place. When it names a missing or non-executable file, or an unsupported FreeCAD, the lookup MUST refuse it by name and MUST NOT fall back to another place. (Source: prototype `test_preflight.py:508`; owner, clarify 2026-12-03, Q2.)
 - **FR-007**: The lookup MUST read each candidate's version by running it headless with a version argument, under a deadline (FR-040). It MUST NOT start a provider or use the network. (Source: spec 009 FR-028, ledger 009-M11, bead `bhn-mfw8`.)
 - **FR-008**: The lookup MUST return one of these outcomes:
   - a supported or deprecated FreeCAD, with its executable, place, version and status;
@@ -201,7 +209,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 **The managed download**
 
 - **FR-013**: This spec MUST provide the download step that spec 009's `setup` plans and runs. The step MUST take consent as an argument and MUST fetch nothing without it. (Source: spec 009 FR-033; ledger 009-M11; bead `bhn-unr7`.)
-- **FR-014**: The step MUST offer only the `supported` versions that have a download for this platform, and MUST install each version into its own folder under the managed root. Where the managed root lives is clarify question 5. (Source: ADR-0005; design plan D5; spec 009 FR-034.)
+- **FR-014**: The step MUST offer only the `supported` versions that have a download for this platform, and MUST install each version into its own folder, `freecad/<version>`, under the managed root. The managed root MUST be the platform's user data folder for benchhand: `~/.local/share/benchhand` on Linux, or `$XDG_DATA_HOME/benchhand` when that is set, and the Application Support folder on macOS (FR-044). (Source: ADR-0005; design plan D5; spec 009 FR-034; owner, clarify 2026-12-03, Q5.)
 - **FR-015**: The step MUST check the archive's sha256 against the list before anything is unpacked. A mismatch MUST leave no usable FreeCAD from that download. (Source: ADR-0005; spec 009 FR-034.)
 - **FR-016**: The step MUST stage privately, extract only inside its staging folder, and refuse a path that escapes it and a link that leaves it. It MUST publish only verified contents in one atomic step, into a destination that it resolves again at publication, and refuse a destination that has become a link. A failed or interrupted step MUST clean up its staging and leave an existing working install as it was. (Source: spec 009 FR-068; CWE-22, CWE-59.)
 - **FR-017**: The step MUST hold spec 009's registry bounds `setup.download_timeout_s`, `setup.download_max_bytes`, `setup.extract_max_bytes` and `setup.extract_max_entries`, read from the limit registry. Passing one MUST fail only this step, with a finding, and clean up. (Source: spec 009 FR-068; ADR-0024; CWE-400.)
@@ -210,17 +218,17 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 **Addons and their lock**
 
-- **FR-020**: For a `freecad` provider whose manifest lists addons, the runtime MUST fetch each addon from its https url and check out its pinned commit. After checkout it MUST verify that the checked-out commit equals the pinned one, and MUST refuse the environment otherwise. (Source: spec 005 FR-031 and its M19 handoff to this spec, security review S4; CAD-libraries D-45, D-8; spec 010 FR-032.)
+- **FR-020**: For a `freecad` provider whose manifest lists addons, this spec's part of the `freecad` environment build MUST fetch each addon from its https url and check out its pinned commit. After checkout it MUST verify that the checked-out commit equals the pinned one, and MUST refuse the environment otherwise. (Source: spec 005 FR-031 and its M19 handoff to this spec, security review S4; CAD-libraries D-45, D-8; spec 010 FR-032; owner, clarify 2026-12-03, Q1.)
 - **FR-021**: The addon fetch MUST run no repository hooks, MUST NOT follow submodules, and MUST be bounded in time and bytes (FR-040). (Source: CWE-829, CWE-400; Constitution X.)
-- **FR-022**: The packages in a provider's `lock` MUST be installed only when the lock's bytes match its sha256, and only as hash-pinned packages, under spec 010's builder policy. Which spec installs them, and where, is clarify question 1. (Source: spec 005 FR-032 and its Phase 4 note; spec 010 FR-076.)
-- **FR-023**: The addons and the locked packages MUST be visible only to the FreeCAD process of the provider that declared them. They MUST be installed outside every FreeCAD install, and outside the user's own FreeCAD settings and addon folder. (Source: ADR-0013, "each provider runs in its own environment"; FR-018.)
-- **FR-024**: The environment key of a `freecad` provider MUST cover the FreeCAD version and platform, each addon's url and commit, the lock's sha256 and each pinned file's sha256. Providers with equal keys MAY share an environment. A changed key MUST rebuild. (Source: spec 010 FR-030, FR-039.)
+- **FR-022**: This spec's part of the `freecad` environment build MUST install the packages in a provider's `lock`. It MUST install them only when the lock's bytes match its sha256, and only as hash-pinned packages, under spec 010's builder policy. (Source: spec 005 FR-032 and its Phase 4 note; spec 010 FR-076; owner, clarify 2026-12-03, Q1.)
+- **FR-023**: The addons and the locked packages MUST be visible only to the FreeCAD process of the provider that declared them. They MUST be installed into a disposable folder for the environment key (FR-024), outside every FreeCAD install, and outside the user's own FreeCAD settings and addon folder. (Source: ADR-0013, "each provider runs in its own environment"; FR-018; spec 010 FR-034; owner, clarify 2026-12-03, Q1.)
+- **FR-024**: The environment key of a `freecad` provider MUST cover the FreeCAD version and platform, each addon's url and commit, the lock's sha256 and each pinned file's sha256. Providers with equal keys MAY share an environment. A changed key MUST rebuild. (Source: spec 010 FR-030, FR-039; owner, clarify 2026-12-03, Q1.)
 - **FR-025**: A failed addon or lock install MUST give `provider-environment-failed` for that provider, its hooks MUST report UNKNOWN, and the other providers MUST keep working. (Source: spec 010 FR-035; RULE-05 as spec 010 cites it.)
 
 **The FreeCAD provider and the job runner**
 
 - **FR-026**: benchhand MUST ship a built-in `cad-app` provider whose environment kind is `freecad`. It runs under the FreeCAD Python that the lookup returns and speaks spec 010's provider protocol. (Source: design plan §6, §8; ADR-0006; ADR-0013.)
-- **FR-027**: The provider MUST offer a job runner to its hooks: a hook's FreeCAD work runs headless, with a job spec and a result path, under the hook's deadline. Whether each hook call gets its own FreeCAD process is clarify question 3. (Source: design plan §8, "the freecadcmd job runner, redesigned from freecad_runtime.py".)
+- **FR-027**: The provider MUST offer a job runner to its hooks. Each hook call MUST run its FreeCAD work as its own headless FreeCAD job, a fresh process in the provider's process group, with a job spec and a result path, under the hook's deadline. (Source: design plan §8, "the freecadcmd job runner, redesigned from freecad_runtime.py"; owner, clarify 2026-12-03, Q3.)
 - **FR-028**: A job MUST write its result atomically, so that no partial file ever appears at the result path. (Source: prototype `test_freecad_assembly.py:108`.)
 - **FR-029**: The runner MUST accept only a complete result that carries this run's id, and MUST read the result again after the job exits, so that a job ending between two reads isn't lost. A stale, partial or invalid result MUST fail the hook with a finding. (Source: prototype `test_freecad_assembly.py:31`, `:99`, `:103`.)
 - **FR-030**: The runner MUST return as soon as a valid result exists, and MUST end the job's whole process group, including a child that lingers. (Source: prototype `test_freecad_assembly.py:44`; spec 010 FR-024.)
@@ -238,7 +246,13 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 **Qualifying a new version**
 
-- **FR-039**: CI MUST run a compatibility suite against each `supported` entry on each platform it lists. The suite covers a headless start, the version read, the module imports that benchhand's hooks need, the TechDraw templates, and golden cases for the hooks that exist. The scope and the owner of the golden cases are clarify question 4. A version that fails MUST NOT be marked `supported`. A CI check MUST refuse a `supported` entry that hasn't passed. (Source: ADR-0005; design plan §8; Constitution IX.)
+- **FR-039**: CI MUST run a compatibility suite against each `supported` entry on each platform it lists. This spec owns the suite's harness and its base cases:
+
+  - a headless start and the version read;
+  - the imports Part, TechDraw and Assembly;
+  - the TechDraw templates.
+
+  The suite holds no FEM case (FR-045). A version that fails MUST NOT be marked `supported`. A CI check MUST refuse a `supported` entry that hasn't passed. (Source: ADR-0005; design plan §8; Constitution IX; owner, clarify 2026-12-03, Q4.)
 
 **Limits**
 
@@ -253,15 +267,23 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
   The `freecad` table joins the config contract as a minor version (spec 009 FR-062). Hook deadlines stay spec 010's. (Source: ADR-0024 decisions 2, 5 and 7.)
 
+**Added at clarify (2026-12-03)**
+
+- **FR-041**: Installing a FreeCAD provider's addons and locked packages MUST be part of that provider's `freecad` environment build, run when the environment is warmed or first needed, as spec 010 builds any environment. It MUST NOT be a step of spec 009's `setup` plan, and it needs no consent of its own. A failure follows FR-025. (Source: owner, clarify 2026-12-03, Q1; spec 010 FR-036, FR-071.)
+- **FR-042**: When no candidate is supported or deprecated, the lookup MUST report the first candidate it found, in the FR-005 order, with its version and status, so that the doctor fix names that version. (Source: owner, clarify 2026-12-03, Q2; spec 009 FR-028 case 3.)
+- **FR-043**: The FreeCAD provider MUST NOT be declared resident. A crash of one hook's FreeCAD job MUST fail only that hook, and MUST NOT count as a crash of the provider process under spec 010's restart rule. (Source: owner, clarify 2026-12-03, Q3; spec 010 FR-026 to FR-028, A-6.)
+- **FR-044**: One environment variable MUST be able to replace the managed root, for a shared or read-only home. The ownership checks of FR-012 MUST apply to the folder it names. (Source: owner, clarify 2026-12-03, Q5; prior branch `docs/freecad-install.md`.)
+- **FR-045**: The spec of each hook that runs in FreeCAD MUST add its golden case to the compatibility suite when that hook lands: drawings, assembly solve and motion, and sheet-metal unfold. After that, FR-039's refusal MUST cover a failed golden case as well. The FreeCAD suite holds no FEM case, because FEA runs in `solver-calculix`. (Source: owner, clarify 2026-12-03, Q4; CAD-libraries D-18.)
+
 ### Key Entities
 
 - **Supported-version list**: the shipped `freecad-versions.toml`; entries of version, status, release page and per-platform downloads.
 - **FreeCAD candidate**: an executable found at one place in the lookup, with its version when read.
 - **Lookup result**: the selected FreeCAD with its place, version and status, or a refusal or absence with its reason and fix. The locator, the doctor check and the probe all read it.
-- **Managed install**: one version unpacked under the managed root, checked before launch.
+- **Managed install**: one version unpacked under `freecad/<version>` in the platform's user data folder for benchhand, checked before launch.
 - **Download step**: the consent-gated step spec 009's setup runs, with its staging, bounds and outcome.
-- **FreeCAD environment**: the addons at their commits and the locked packages for one key, outside every FreeCAD install.
-- **FreeCAD job**: one piece of headless FreeCAD work with its run id, job spec, result path and deadline.
+- **FreeCAD environment**: the addons at their commits and the locked packages for one key, built with the provider's environment into a disposable folder outside every FreeCAD install.
+- **FreeCAD job**: one hook call's headless FreeCAD process, with its run id, job spec, result path and deadline.
 - **Probe report**: the verdict, facts and findings of `benchhand freecad probe`.
 
 ## Success Criteria *(mandatory)*
@@ -288,3 +310,6 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **A-8**: The hooks that run in FreeCAD come from their own specs: drawings, assembly solve and motion, and sheet-metal unfold (item 34, `bhn-usmm`, which waits on this spec). FEA runs gmsh and CalculiX directly in `solver-calculix` (CAD-libraries D-18).
 - **A-9**: Renovate and the `just pins-refresh` recipe that keep pinned downloads current are repo tooling (bead `bhn-5sk5`). A FreeCAD bump that Renovate opens still passes the compatibility suite before it becomes `supported`.
 - **A-10**: GPL addons such as FCGear run only inside the FreeCAD provider's process, never in the host (CAD-libraries D-17; spec 010 FR-041).
+- **A-11**: The Q1 answer changes two neighbouring specs. The lead files those edits after sign-off, and this spec depends on them:
+  - spec 009 (epic `bhn-3muc`) drops its `freecad.addons` setup step and the example step in the setup contract;
+  - spec 010 (epic `bhn-cy83`) changes FR-032 and bead `bhn-5lyd`, so that this spec installs the addons and locked packages in the `freecad` environment build, through spec 010's builder policy.
