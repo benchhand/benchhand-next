@@ -110,9 +110,10 @@ _INCOMPLETE = frozenset({SOURCE_FAILED, ROOT_UNREADABLE})
 
 def installed_sources() -> tuple[StepSource, ...]:
     """The step sources this install has, in plan order, for the ``env.setup`` body."""
-    # STUB(bhn-8cz7): the managed-files, main-line and Linux system-library sources join here.
+    from benchhand_core.env.steps import StorageSource, SystemLibrariesSource  # noqa: PLC0415 - steps imports this module.
+
     # STUB(bhn-unr7): spec 28's managed FreeCAD download source joins here, planning FREECAD_DOWNLOAD_STEP.
-    return ()
+    return (StorageSource(), SystemLibrariesSource())
 
 
 @dataclass(frozen=True)
