@@ -24,7 +24,9 @@ from flow.conftest import lamp_arm as lamp_arm  # a migrated lamp-arm project ro
 from flow.test_migration import LEGACY_GATES, TODAY, facts_of, files_under
 from flow.test_migration_surface import hybrid as hybrid  # the shipped hybrid profile, as a fixture
 
-FLAGS_FILE = Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = (
+    Path(__file__).resolve().parents[4] / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+)
 FLAG = "flow-migration"
 
 
@@ -42,7 +44,11 @@ def _registry(target: MigrationTarget | None, *, enabled: frozenset[str] = froze
 
 def _call(registry: ToolRegistry, arguments: dict, root: Path | None) -> Envelope:
     context = CallContext(
-        project_root=root, session_id="session", call_id="call", benchhand_version="0.0.0", surface=Surface.mcp
+        project_root=root,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.mcp,
     )
     return registry.chain(ChainSlots()).call(TOOL, json.dumps(arguments).encode(), context)
 

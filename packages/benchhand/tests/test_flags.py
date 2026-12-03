@@ -43,7 +43,9 @@ def test_the_shipped_flags_file_defines_each_flag_with_its_default_variant() -> 
 
 
 def test_the_shipped_flags_file_decides_every_flag_off() -> None:
-    assert flags.decide(flags.file_provider()) == flags.FlagDecisions(record_migration=False, flow_migration=False)
+    assert flags.decide(flags.file_provider()) == flags.FlagDecisions(
+        record_migration=False, flow_migration=False
+    )
 
 
 def test_a_flags_file_with_every_flag_on_decides_each_on(tmp_path: Path) -> None:

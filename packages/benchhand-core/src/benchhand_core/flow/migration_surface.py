@@ -70,7 +70,9 @@ __all__ = [
 MigrationArguments = BenchhandFlowMigrateArgumentsProvisional
 """The arguments of `flow.migrate`, the contract's input model."""
 
-RESULT_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult"
+RESULT_SCHEMA_ID = (
+    "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult"
+)
 PROFILE_UNAVAILABLE = "flow.migration.profile_unavailable"
 
 _PRODUCT = documents.PRODUCT.path
@@ -147,7 +149,10 @@ def _section(value: object) -> dict[str, Any]:
         return {"available": True, "value": judged}
     if not isinstance(value, tuple):
         raise TypeError("a preview section is a model, a judgment, a tuple or not available")
-    return {"available": True, "value": [_wire(item) if isinstance(item, BaseModel) else item for item in value]}
+    return {
+        "available": True,
+        "value": [_wire(item) if isinstance(item, BaseModel) else item for item in value],
+    }
 
 
 def _preview_wire(judged: MigrationPreview) -> dict[str, Any]:
@@ -172,7 +177,9 @@ def _result(judged: MigrationPreview, *, applied: bool) -> CheckedMigrationResul
     return CheckedMigrationResult.model_validate({"applied": applied, "preview": _preview_wire(judged)})
 
 
-def _apply(root: Path, target: MigrationTarget, judged: MigrationPreview, today: datetime.date) -> MigrationCall:
+def _apply(
+    root: Path, target: MigrationTarget, judged: MigrationPreview, today: datetime.date
+) -> MigrationCall:
     """Hand `judged`, the preview the user's digest named, to the engine's migration."""
     boundary = WriteBoundary(root, RecordStoreDecisionWriter())
     try:
@@ -181,8 +188,12 @@ def _apply(root: Path, target: MigrationTarget, judged: MigrationPreview, today:
         return MigrationCall(_result(judged, applied=False), (failure.finding(),), refused=True)
     except RecordTooLargeError as failure:
         return MigrationCall(_result(judged, applied=False), tuple(failure.findings()), refused=True)
-    refused = not outcome.written and (outcome.findings or outcome.preview.status is not PreviewStatus.migrated)
-    return MigrationCall(_result(outcome.preview, applied=outcome.written), outcome.findings, refused=bool(refused))
+    refused = not outcome.written and (
+        outcome.findings or outcome.preview.status is not PreviewStatus.migrated
+    )
+    return MigrationCall(
+        _result(outcome.preview, applied=outcome.written), outcome.findings, refused=bool(refused)
+    )
 
 
 def run_migration(

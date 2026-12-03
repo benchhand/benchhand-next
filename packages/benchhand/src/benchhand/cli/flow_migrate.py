@@ -78,13 +78,17 @@ def _sections(call: MigrationCall) -> list[str]:
         source = commitment.migrated_from or commitment.decision
         lines.append(f"  {commitment.kind.value} on {commitment.version} from {source}")
     judged = shown.states.value
-    lines.append(f"commitment states: {NOT_AVAILABLE if judged is None else f'on {judged.version or "no version"}'}")
+    lines.append(
+        f"commitment states: {NOT_AVAILABLE if judged is None else f'on {judged.version or "no version"}'}"
+    )
     for state in judged.states if judged is not None else ():
         word = _state_word(state.current, state.stale, state.unconfirmed)
         lines.append(f"  {state.kind.value} {state.decision}: {word}")
     kept = [f"{gate.decision} ({gate.gate})" for gate in shown.kept]
     lines.append(_listed("gate decisions kept", True, kept))
-    lines.append(_listed("failed versions", shown.failed_versions.available, shown.failed_versions.value or []))
+    lines.append(
+        _listed("failed versions", shown.failed_versions.available, shown.failed_versions.value or [])
+    )
     checks = [str(check) for check in shown.expected_checks.value or ()]
     lines.append(_listed("newly expected checks", shown.expected_checks.available, checks))
     lines.append(_listed("unscoped acceptances", True, list(shown.unscoped_acceptances)))
@@ -111,7 +115,10 @@ def run(hw: Path, digest: str | None) -> None:
     bad arguments, and 1 when the preview or the apply is refused."""
     arguments = _arguments(digest)
     if hw.absolute().name != "hw" or arguments is None:
-        typer.echo(f"{hw}: expected the project's hw/ directory (--apply takes the digest the preview printed)", err=True)
+        typer.echo(
+            f"{hw}: expected the project's hw/ directory (--apply takes the digest the preview printed)",
+            err=True,
+        )
         raise typer.Exit(2)
     target = hybrid_target()
     if target is None:

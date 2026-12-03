@@ -165,7 +165,9 @@ def test_flow_migrate_shows_a_section_it_cant_supply_as_not_available_and_refuse
     assert shown.exit_code == 0, shown.output
     assert "phase: not available\n" in shown.output and "failed versions: not available\n" in shown.output
     assert "to apply: " not in shown.output and shown.output.endswith("incomplete: nothing was changed\n")
-    [digest] = [line.removeprefix("digest: ") for line in shown.output.splitlines() if line.startswith("digest: ")]
+    [digest] = [
+        line.removeprefix("digest: ") for line in shown.output.splitlines() if line.startswith("digest: ")
+    ]
     refused = _invoke(["flow", "migrate", "--apply", digest, hw])
     assert refused.exit_code == 1
     assert "error flow.migration.not_available hw/product.yaml" in refused.output

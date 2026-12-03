@@ -87,7 +87,9 @@ def test_a_preview_is_the_contracts_result_and_writes_nothing(legacy: Path, hybr
     assert shown["kept"][0] == {"decision": "DR-011", "gate": "intent"}
 
 
-def test_a_section_the_facts_cant_supply_has_no_value_and_the_apply_refuses(legacy: Path, hybrid: Flow) -> None:
+def test_a_section_the_facts_cant_supply_has_no_value_and_the_apply_refuses(
+    legacy: Path, hybrid: Flow
+) -> None:
     target = MigrationTarget(hybrid, NO_FACTS)
     shown = run_migration(legacy, PREVIEW, target, today=TODAY).result.preview
     wire = shown.model_dump(mode="json", exclude_none=True)
@@ -128,13 +130,22 @@ def test_an_apply_of_another_digest_refuses_with_the_new_preview_and_writes_noth
     assert files_under(legacy) == before
 
 
-def test_the_digest_binds_the_record_and_the_project_folder(legacy: Path, hybrid: Flow, tmp_path: Path) -> None:
-    digest = run_migration(legacy, PREVIEW, _target(legacy, hybrid), today=TODAY).result.preview.preview_sha256
-    assert run_migration(legacy, PREVIEW, _target(legacy, hybrid), today=TODAY).result.preview.preview_sha256 == digest
+def test_the_digest_binds_the_record_and_the_project_folder(
+    legacy: Path, hybrid: Flow, tmp_path: Path
+) -> None:
+    digest = run_migration(
+        legacy, PREVIEW, _target(legacy, hybrid), today=TODAY
+    ).result.preview.preview_sha256
+    assert (
+        run_migration(legacy, PREVIEW, _target(legacy, hybrid), today=TODAY).result.preview.preview_sha256
+        == digest
+    )
     copy = tmp_path / "copy"
     shutil.copytree(legacy, copy)
     shown_copy = run_migration(copy, PREVIEW, _target(copy, hybrid), today=TODAY).result.preview
-    assert shown_copy.status.value == "ready" and shown_copy.preview_sha256 != digest  # same record, other folder
+    assert (
+        shown_copy.status.value == "ready" and shown_copy.preview_sha256 != digest
+    )  # same record, other folder
     parts = LEGACY_GATES[3]  # a gate decision that gives no commitment, kept as it is
     save_decision(legacy, dataclasses.replace(parts, front=parts.front.model_copy(update={"id": "DR-018"})))
     changed = run_migration(legacy, PREVIEW, _target(legacy, hybrid), today=TODAY).result.preview

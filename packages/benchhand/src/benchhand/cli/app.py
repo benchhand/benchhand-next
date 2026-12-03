@@ -99,7 +99,9 @@ def flow_migrate(
     hw: Annotated[Path, typer.Argument(help="The project's hw/ directory.")],
     apply: Annotated[
         str | None,
-        typer.Option("--apply", help="Make the move the preview of DIGEST showed; else preview it.", metavar="DIGEST"),
+        typer.Option(
+            "--apply", help="Make the move the preview of DIGEST showed; else preview it.", metavar="DIGEST"
+        ),
     ] = None,
 ) -> None:
     """Experimental, not offered in this release: move a project to the hybrid flow profile. Off unless the

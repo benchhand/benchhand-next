@@ -40,7 +40,9 @@ RECORD_MIGRATION = BooleanFlag(
 2026-11-27): prototype record v2 exists only inside the benchhand repositories. The evidence reader's
 in-memory upgrade of sealed v2 snapshots uses the migrate rules directly and is not behind this flag."""
 
-FLOW_MIGRATION = BooleanFlag(key="flow-migration", default=False, kind="release", owner="sjors", remove_by=None)
+FLOW_MIGRATION = BooleanFlag(
+    key="flow-migration", default=False, kind="release", owner="sjors", remove_by=None
+)
 """`benchhand flow migrate` and the `flow.migrate` tool, the opt-in move to the hybrid flow profile (spec 001,
 FR-075). Off until the hybrid profile loads outside the tests and the preview's facts are supplied."""
 
