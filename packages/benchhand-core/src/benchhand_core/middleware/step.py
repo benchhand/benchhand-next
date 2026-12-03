@@ -21,10 +21,16 @@ from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from benchhand_contracts import Envelope
+from benchhand_contracts import Envelope, violations
+from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 from pydantic import BaseModel
 
-from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot, open_contained
+from benchhand_core.middleware.containment import (
+    InputOutsideRoots,
+    NamedRoot,
+    check_contained,
+    open_contained,
+)
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.record.finding import Finding
 
@@ -36,6 +42,10 @@ NO_PROVIDER_RAN = "no provider ran"
 
 JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
+
+INPUT_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceInput"
+"""The stamp's input entry in the contract, whose ``sha256`` rule an input's digest must meet."""
+_DIGEST_REFUSED = "A reported input's sha256 is not 64 lowercase hex digits."
 
 
 class CacheOutcome(StrEnum):
@@ -209,6 +219,25 @@ class ToolReport:
         self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
 
+    def pre_read_input(
+        self, root: NamedRoot | None, path: str, *, data: bytes | None = None, sha256: str | None = None
+    ) -> None:
+        """Report an input the edge read before the call, under ``root`` (None for the project) at the contained
+        relative path ``path``, with either the bytes it read (``data``) or their ``sha256``. The stamp then
+        carries that digest, so it names the bytes the loader read and validated, and the file isn't read again.
+
+        The checks of ``open_input`` still apply (FR-065): the file is opened and closed unread, and ``path`` must
+        be the contained relative path of ``root``. A refused input is kept in ``refusals`` and raises
+        ``InputOutsideRoots``. A ``sha256`` that breaks the contract's pattern raises ``ValueError`` with a fixed
+        message and registers nothing; giving both or neither of ``data`` and ``sha256`` raises ``TypeError``."""
+        digest = _given_digest(str(path), data, sha256)
+        try:
+            check_contained(root, str(path), self.context)
+        except InputOutsideRoots as refused:
+            self.refusals.append(refused.finding.model_copy(deep=True))
+            raise
+        self._opened.append(ReportedInput(root=root, path=str(path), sha256=digest))
+
     def freeze(self) -> None:
         """Fix each opened input's digest at the bytes read through its handle so far."""
         self._opened = list(self.inputs)
@@ -221,6 +250,19 @@ class ToolReport:
         )
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
         return copied
+
+
+def _given_digest(path: str, data: bytes | None, sha256: str | None) -> str:
+    """The digest of an input read before the call: of ``data``, or ``sha256`` once it meets the contract."""
+    if (data is None) == (sha256 is None):
+        raise TypeError("Report an input read before the call with either its bytes or its sha256.")
+    if data is not None:
+        return hashlib.sha256(bytes(data)).hexdigest()
+    digest = str(sha256)
+    pointers = (violation.pointer for violation in violations(INPUT_DEF, {"path": path, "sha256": digest}))
+    if any(pointer.startswith("/sha256") for pointer in pointers):
+        raise ValueError(_DIGEST_REFUSED)
+    return digest
 
 
 @dataclass(kw_only=True)
