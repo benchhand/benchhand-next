@@ -12,6 +12,8 @@ instead: it has defaults (``hook_timeout_s``), a table (``timeouts``) and an arr
 from __future__ import annotations
 
 import errno
+import hashlib
+import os
 import tomllib
 from pathlib import Path
 
@@ -24,10 +26,12 @@ from benchhand_contracts.models.provider.settings_schema import (
 )
 from benchhand_core.config import (
     SETTINGS_INVALID_VALUE,
+    SETTINGS_OUTSIDE_ROOTS,
     SETTINGS_PARSE_ERROR,
     SETTINGS_UNKNOWN_KEY,
     SETTINGS_UNREADABLE,
     ConfigPaths,
+    ConfigRead,
     LoadedConfig,
     load_config,
 )
@@ -258,10 +262,10 @@ def test_an_unreadable_file_finding_names_the_errno_never_the_os_message(
     paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
     os_text = f"Permission denied: {tmp_path}/secret"
 
-    def refuse(self: Path) -> bytes:
+    def refuse(self: Path, *_given: object, **_named: object) -> bytes:
         raise PermissionError(errno.EACCES, os_text)
 
-    monkeypatch.setattr(Path, "read_bytes", refuse)
+    monkeypatch.setattr(Path, "open", refuse)
     finding = _only(_load(ConfigPaths(user_file=None, project_file=paths.project_file)).findings)
 
     assert (finding.code, finding.message) == (SETTINGS_UNREADABLE, "benchhand.toml: can't be read (EACCES)")
@@ -405,3 +409,145 @@ def test_items_removed_in_separate_passes_keep_their_original_indices(tmp_path: 
         ("/manifests/1", 1, 19),
     ]
     assert loaded.config.manifests == ["ok.toml"]
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+UNUSABLE_PROJECT_FILES = {
+    "not TOML": b"[nope\n",
+    "not UTF-8": b"hook_timeout_s = 600\n\xff\n",
+    "too large to check": b"hook_timeout_s = 600\nmanifests = 0x" + b"f" * 5000 + b"\n",
+}
+
+
+@pytest.mark.parametrize("project", UNUSABLE_PROJECT_FILES.values(), ids=UNUSABLE_PROJECT_FILES.keys())
+def test_each_file_read_keeps_the_digest_of_its_bytes_whether_or_not_it_could_be_used(
+    tmp_path: Path, project: bytes
+) -> None:
+    """FR-058: a file the loader read but could not use is still a file it read, so the edge can report it."""
+    user = b"hook_timeout_s = 600\n"
+    paths = _paths(tmp_path, user=user.decode())
+    assert paths.project_file is not None and paths.user_file is not None
+    paths.project_file.parent.mkdir(parents=True)
+    paths.project_file.write_bytes(project)
+
+    loaded = _load(paths)
+
+    assert [(layer.file, layer.sha256) for layer in loaded.layers] == [(paths.user_file, _sha256(user))]
+    assert loaded.reads == (
+        ConfigRead(paths.user_file, in_project=False, sha256=_sha256(user)),
+        ConfigRead(paths.project_file, in_project=True, sha256=_sha256(project)),
+    )
+
+
+def test_each_file_read_keeps_the_identity_its_descriptor_gave(tmp_path: Path) -> None:
+    """The identity comes from the descriptor the loader read through, so it is of the file whose bytes were
+    read, whatever the path names later (FR-058; bhn-mol-fvtx.6, review r1)."""
+    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
+    assert paths.project_file is not None
+    found = os.stat(paths.project_file)
+
+    [read] = _load(paths).reads
+
+    assert read.identity == (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+
+
+def test_a_file_written_while_the_loader_reads_it_keeps_no_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer between the read and the ``fstat`` after it leaves the bytes tied to no identity, so the edge
+    reads them again before it reports them."""
+    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
+    project_file = paths.project_file
+    assert project_file is not None
+    real_fstat = os.fstat
+    calls: list[int] = []
+
+    def fstat_after_a_write(fd: int) -> os.stat_result:
+        calls.append(fd)
+        if len(calls) == 2:
+            with project_file.open("ab") as writer:
+                writer.write(b"# appended\n")
+        return real_fstat(fd)
+
+    monkeypatch.setattr(os, "fstat", fstat_after_a_write)
+    [read] = _load(paths).reads
+
+    assert len(calls) == 2
+    assert read.sha256 == _sha256(b"hook_timeout_s = 600\n")
+    assert read.identity is None
+
+
+def test_a_missing_file_is_not_read(tmp_path: Path) -> None:
+    project = b"hook_timeout_s = 600\n"
+    paths = _paths(tmp_path, project=project.decode())
+    assert paths.project_file is not None
+
+    loaded = _load(paths)
+
+    assert loaded.reads == (ConfigRead(paths.project_file, in_project=True, sha256=_sha256(project)),)
+    assert [layer.sha256 for layer in loaded.layers] == [_sha256(project)]
+
+
+OUTSIDE_LINKS = {
+    "user file, to a file": ("user", True),
+    "user file, dangling": ("user", False),
+    "project file, to a file": ("project", True),
+    "project file, dangling": ("project", False),
+}
+OUTSIDE_WORDING = {
+    "user": ("~/.config/benchhand/benchhand.toml", "~/.config/benchhand"),
+    "project": ("benchhand.toml", "the project folder"),
+}
+
+
+@pytest.mark.parametrize("link", OUTSIDE_LINKS.values(), ids=OUTSIDE_LINKS.keys())
+def test_a_config_link_out_of_its_folder_is_refused_before_it_is_read(
+    tmp_path: Path, link: tuple[str, bool]
+) -> None:
+    """Review round 2, P1-2, fail closed: the loader refuses the file as it refuses an unreadable one, with one
+    finding and no read or layer, so its settings take their defaults with that finding, never silently. A
+    dangling link is refused too, never taken for a missing file."""
+    which, target_exists = link
+    paths = _paths(tmp_path, user="long_hook_timeout_s = 7200\n" if which == "project" else None)
+    file = paths.user_file if which == "user" else paths.project_file
+    assert file is not None
+    target = tmp_path / "dotfiles" / "benchhand.toml"
+    target.parent.mkdir()
+    if target_exists:
+        target.write_text("hook_timeout_s = 600\n", encoding="utf-8")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.symlink_to(target)
+
+    loaded = _load(paths)
+
+    display, root = OUTSIDE_WORDING[which]
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.message) == (
+        SETTINGS_OUTSIDE_ROOTS,
+        f"{display}: leads outside {root}, so it isn't read",
+    )
+    assert finding.action == f"replace the link with the file, or move it inside {root}"
+    assert "dotfiles" not in finding.model_dump_json()
+    assert loaded.config.hook_timeout_s == 300
+    assert [read.in_project for read in loaded.reads] == ([False] if which == "project" else [])
+    assert [layer.in_project for layer in loaded.layers] == ([False] if which == "project" else [])
+
+
+def test_a_config_link_inside_its_folder_is_read(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    assert paths.user_file is not None
+    shared = paths.user_file.parent / "shared" / "settings.toml"
+    shared.parent.mkdir(parents=True)
+    shared.write_text("hook_timeout_s = 600\n", encoding="utf-8")
+    paths.user_file.symlink_to(shared)
+
+    loaded = _load(paths)
+
+    assert loaded.findings == ()
+    assert loaded.config.hook_timeout_s == 600
+    assert loaded.reads == (
+        ConfigRead(paths.user_file, in_project=False, sha256=_sha256(b"hook_timeout_s = 600\n")),
+    )

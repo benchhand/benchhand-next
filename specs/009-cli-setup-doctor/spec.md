@@ -356,6 +356,7 @@ install one whose name matches a core command.
   - `ok` without a verdict, or with verdict `pass`: 0;
   - `pending`: 0;
   - `ok` with verdict `fail` or `unknown`: 1;
+  - `ok` with verdict `not_assessed`: 1, because nothing was checked and so it never passes;
   - `refused`: 1;
   - `error`: 1, unless its first finding's code starts with `infra.`, which gives 2.
 

@@ -5,6 +5,7 @@
 """The middleware of the tool contract (spec 011): descriptor checks, and the chain every tool call passes."""
 
 from benchhand_core.middleware.audit import AuditStep
+from benchhand_core.middleware.build import BodyFactory, RunInputs, build_chain
 from benchhand_core.middleware.cache import Cache
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot
@@ -24,7 +25,9 @@ from benchhand_core.middleware.step import (
     CallFacts,
     CallState,
     Envelope,
+    InputDigestMismatch,
     InputHandle,
+    InputIdentityChanged,
     JsonObject,
     RefusedArgument,
     ReportedInput,
@@ -40,6 +43,7 @@ __all__ = [
     "TELEMETRY_FIELDS",
     "ArgumentsRefused",
     "AuditStep",
+    "BodyFactory",
     "BoundTool",
     "Cache",
     "CallContext",
@@ -49,7 +53,9 @@ __all__ = [
     "ChainSlots",
     "ContractValidation",
     "Envelope",
+    "InputDigestMismatch",
     "InputHandle",
+    "InputIdentityChanged",
     "InputModelMissing",
     "InputOutsideRoots",
     "JsonObject",
@@ -61,6 +67,7 @@ __all__ = [
     "RegisteredProvider",
     "RegistryRefused",
     "ReportedInput",
+    "RunInputs",
     "StageAllowed",
     "StageCheck",
     "StageCheckUnavailable",
@@ -76,5 +83,6 @@ __all__ = [
     "ToolReport",
     "ToolSchemas",
     "ValidationStep",
+    "build_chain",
     "parse_arguments",
 ]
