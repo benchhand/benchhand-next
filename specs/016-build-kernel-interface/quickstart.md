@@ -1,0 +1,93 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Quickstart: Build kernel interface
+
+How a reviewer checks that the spec is met once its blocks have landed. The shapes are in [data-model.md](data-model.md) and the order is in [plan.md](plan.md). Every fixture is synthetic or the public lamp-arm example.
+
+## Prerequisites
+
+- A checkout with `uv sync --all-packages` done.
+- For the kernel suites, the two kernel environments, built by `just kernel-env cadquery` and `just kernel-env build123d` from each provider's lock.
+- For the end-to-end run, the flag `kernel-tools` turned on: `benchhand --flag kernel-tools=on mcp`.
+
+## 1. The contracts (K1)
+
+```sh
+just contracts --check
+uv run pytest -q tests/test_kernel_contracts.py
+```
+
+Expected: no drift, and every example of the nine changed or new contracts validates. `kernel/inspect` accepts each of its seven operations and refuses an unknown one.
+
+## 2. The part SDK (K2)
+
+```sh
+just kernel-test cadquery -- packages/benchhand-sdk/tests
+just kernel-test build123d -- packages/benchhand-sdk/tests
+```
+
+Expected:
+
+- a guarded cut whose tool misses the host is refused, and so is a guarded fuse that leaves two solids. The same calls unguarded pass (SC-007);
+- a refused functional fillet raises, and a cosmetic one reports its smaller radius;
+- a small valid intersection of a large solid is kept;
+- the thread helper exists in the build123d run only.
+
+## 3. The provider package (K3)
+
+```sh
+uv run pytest -q providers/kernel/tests/unit
+just provider-conformance kernel-cadquery
+just provider-conformance kernel-build123d
+```
+
+Expected: both providers pass spec 010's kit (SC-001). A model with no header, or two headers, is refused before any kernel runs. A model that writes outside its run folder fails with `kernel.write_refused`.
+
+## 4. A build (K4)
+
+```sh
+just kernel-test build123d -- providers/kernel/tests/kernel/test_build.py
+uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k build
+```
+
+Expected:
+
+- a two-part synthetic record, one part per kernel, gives a staged build with each part's STEP, GLB and `PartBuildRecord`, and `build.json` last;
+- a deliberate fillet failure fails that part alone, and its first finding names the part number, the model file and the line;
+- two builds of the same inputs, and builds with 1 and 4 workers, give byte-identical STEP files and manifests (SC-002);
+- a one-part change rebuilds exactly that part (SC-003);
+- stderr holds no OCCT banner byte and no ANSI escape (SC-006);
+- the product and scene trees of the synthetic assembly, with one context part, one tool and one kit item, match spec 006's expected trees (SC-004).
+
+## 5. Export, inspect and diff (K5 to K7)
+
+```sh
+uv run pytest -q providers/kernel/tests/unit/test_threemf.py providers/kernel/tests/unit/test_mesh.py
+just kernel-test build123d -- providers/kernel/tests/kernel/test_inspect.py providers/kernel/tests/kernel/test_diff.py
+```
+
+Expected:
+
+- every 3MF validates against the 3MF Consortium schemas, and two writes of one mesh are byte-identical (SC-005);
+- `model.inspect` on a synthetic STEP file gives its faces, bounds and a distance, the record is unchanged, and a malformed query gives one finding;
+- a diff of two versions that differ in one part returns status ok, no verdict and that one part. A diff past a 1 s budget reports no unreached part as unchanged (SC-008).
+
+## 6. The standalone script (K8)
+
+```sh
+just kernel-test standalone
+```
+
+Expected: a synthetic build123d part rebuilds in a fresh environment that holds only build123d and the `benchhand-sdk` version its header pins. Until list item 42 publishes the SDK, that version is a locally built wheel (spec A-11). An out-of-range parameter is refused (SC-009).
+
+## 7. End to end
+
+```sh
+uv run pytest -q tests/e2e/test_lamp_arm_build.py
+```
+
+Expected: lamp-arm builds, exports, inspects and diffs through MCP, and the staged build seals with spec 003's `version.seal`.
