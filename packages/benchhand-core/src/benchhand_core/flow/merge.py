@@ -32,7 +32,7 @@ These types cross no process boundary, so ADR-0017 doesn't apply to them.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from benchhand_contracts import Finding
@@ -260,11 +260,13 @@ def merge_rule_lists(
 @dataclass(frozen=True)
 class GateRequirement:
     """One requirement of a gate step. `provider` is the policy provider that contributed it, None for flow.yaml's
-    own. `pointer` is its JSON pointer in flow.yaml or in the provider's contribution file."""
+    own. `pointer` is its JSON pointer in flow.yaml or in the provider's contribution file. `program` is the checked
+    program the loader gave it (FR-004), which its evaluation runs: a requirement is never evaluated from its text."""
 
     provider: str | None
     pointer: str
     expression: str
+    program: object = field(compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -287,27 +289,28 @@ def _flow_requirements(loaded: LoadedFlow, gate: str, step: str) -> list[GateReq
         expressions = getattr(declared.requires, step, None)
         if expressions is None:
             raise KeyError(step)
-        return [
-            GateRequirement(None, json_pointer("gates", index, "requires", step, position), expression.root)
-            for position, expression in enumerate(expressions)
-        ]
+        requirements = []
+        for position, expression in enumerate(expressions):
+            at = json_pointer("gates", index, "requires", step, position)
+            requirements.append(GateRequirement(None, at, expression.root, loaded.program(at)))
+        return requirements
     raise KeyError(gate)
 
 
 def gate_requirements(loaded: LoadedFlow, gate: str, step: str) -> tuple[GateRequirement, ...]:
     """The requirements of `step` of `gate`, in the order they are checked: flow.yaml's own, then each
-    contribution's, in ascending provider name (FR-036). A gate the flow doesn't declare, or a step it lacks, is a
-    KeyError: the loader refused any contribution for one (FR-006)."""
+    contribution's, in ascending provider name (FR-036), each with its checked program. A gate the flow doesn't
+    declare, or a step it lacks, is a KeyError: the loader refused any contribution for one (FR-006). So is a
+    requirement with no checked program, before any requirement is evaluated (fail closed)."""
     requirements = _flow_requirements(loaded, gate, step)
     for contribution in loaded.contributions:
         contributed = (contribution.contribution.gates or {}).get(gate)
         expressions = None if contributed is None else getattr(contributed, step)
-        requirements.extend(
-            GateRequirement(
-                contribution.provider, json_pointer("gates", gate, step, position), expression.root
+        for position, expression in enumerate(expressions or ()):
+            at = json_pointer("gates", gate, step, position)
+            requirements.append(
+                GateRequirement(contribution.provider, at, expression.root, contribution.program(at))
             )
-            for position, expression in enumerate(expressions or ())
-        )
     return tuple(requirements)
 
 

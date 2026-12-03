@@ -13,6 +13,8 @@ choice before the last one. Each list is evaluated by `_evaluate`, a first-match
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from typing import Any, NamedTuple
 
 import pytest
@@ -20,7 +22,9 @@ import yaml
 from benchhand_contracts import Finding
 from benchhand_core.cel import Evaluation
 from benchhand_core.cel.findings import EVAL_UNKNOWN, eval_finding
-from benchhand_core.flow.definition import Contribution, Flow, LoadedFlow, PolicyContribution, RuleListKind
+from benchhand_core.flow.cel import ScopeSlot
+from benchhand_core.flow.definition import ContributionSource, LoadedFlow, RuleListKind
+from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.merge import (
     DISPATCH_NO_HANDLER,
     DISPATCH_UNKNOWN,
@@ -39,7 +43,7 @@ from benchhand_core.flow.merge import (
 from benchhand_core.record.finding import Severity
 from cel_expr_python import cel
 
-from .conftest import PROTOTYPE_FLOW
+from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
 
 
 def _value(value: object) -> bool | str | tuple[str, ...]:
@@ -523,19 +527,31 @@ def test_a_failed_rigor_list_is_unknown_and_keeps_every_other_lists_messages() -
 
 
 # A gate's requirements: flow.yaml's own, then each contribution's in ascending provider name (FR-036). The flow
-# is the prototype's, whose release gate has one human step with three requirements.
+# is the prototype's, whose release gate has one human step with three requirements. Each loads through the loader
+# on the syntax-only stand-in, so every requirement carries the checked program the loader gave it (FR-004).
 RELEASE = 3
 FLOW_RELEASE = ("prev_human_gate.approved", "record.frozen.present", "answer.approved")
 
 
-def _contribution(provider: str, gates: dict[str, Any]) -> Contribution:
-    model = PolicyContribution.model_validate({"gates": gates})
-    return Contribution(provider, "1.0.0", "contribution.yaml", model, {})
+def _contribution(provider: str, gates: dict[str, Any]) -> ContributionSource:
+    return ContributionSource(
+        provider, "1.0.0", "contribution.yaml", yaml.safe_dump({"gates": gates}).encode(), {}
+    )
 
 
-def _loaded(*contributions: Contribution) -> LoadedFlow:
-    flow = Flow.model_validate(yaml.safe_load((PROTOTYPE_FLOW / "flow.yaml").read_text()))
-    return LoadedFlow(flow, (), {}, contributions)
+def _loaded(*contributions: ContributionSource, cel_host: SyntaxOnlyCel | None = None) -> LoadedFlow:
+    load = load_flow(
+        flow_source(PROTOTYPE_FLOW),
+        cel=SyntaxOnlyCel() if cel_host is None else cel_host,
+        rule_lists=verified_bundles(PROTOTYPE_FLOW),
+        contributions=contributions,
+    )
+    assert load.flow is not None, load.issues
+    return load.flow
+
+
+def _shown(requirements: Iterable[GateRequirement]) -> list[tuple[str | None, str, str]]:
+    return [(r.provider, r.pointer, r.expression) for r in requirements]
 
 
 WELDING = _contribution("welding", {"release": {"human": ["record.weld_map.present"]}})
@@ -544,15 +560,15 @@ ALPHA = _contribution("alpha", {"release": {"human": ["record.alpha.present", "r
 
 def test_a_gates_requirements_are_the_flows_then_each_providers_in_ascending_name() -> None:
     requirements = gate_requirements(_loaded(WELDING, ALPHA), "release", "human")
-    assert requirements == (
+    assert _shown(requirements) == [
         *(
-            GateRequirement(None, f"/gates/{RELEASE}/requires/human/{index}", text)
+            (None, f"/gates/{RELEASE}/requires/human/{index}", text)
             for index, text in enumerate(FLOW_RELEASE)
         ),
-        GateRequirement("alpha", "/gates/release/human/0", "record.alpha.present"),
-        GateRequirement("alpha", "/gates/release/human/1", "record.beta.present"),
-        GateRequirement("welding", "/gates/release/human/0", "record.weld_map.present"),
-    )
+        ("alpha", "/gates/release/human/0", "record.alpha.present"),
+        ("alpha", "/gates/release/human/1", "record.beta.present"),
+        ("welding", "/gates/release/human/0", "record.weld_map.present"),
+    ]
 
 
 def test_a_contribution_for_another_gate_adds_no_requirement() -> None:
@@ -581,7 +597,7 @@ def test_a_contributed_requirement_holds_as_well_as_the_flows() -> None:
     assert check_gate_step(loaded, "release", "human", _answers({})).held
     unmet = check_gate_step(loaded, "release", "human", _answers({"record.weld_map.present": False}))
     assert not unmet.held
-    assert unmet.unmet == (GateRequirement("welding", "/gates/release/human/0", "record.weld_map.present"),)
+    assert _shown(unmet.unmet) == [("welding", "/gates/release/human/0", "record.weld_map.present")]
 
 
 def test_unmet_requirements_are_reported_in_check_order() -> None:
@@ -622,3 +638,52 @@ def test_a_gate_steps_finding_is_a_copy_of_the_input_finding() -> None:
     assert check.unknown[0] == given
     given.message = "changed after the check"
     assert [finding.message for finding in check.unknown] == ["the original message"] * 4
+
+
+# FR-004: a requirement is evaluated from the checked program the loader gave it, never from its text.
+
+_HOLDING = {
+    "prev_human_gate": {"approved": True},
+    "record": {"frozen": {"present": True}, "weld_map": {"present": True}},
+    "answer": {"approved": True},
+}
+
+
+def test_a_contributed_requirement_is_evaluated_from_its_checked_program() -> None:
+    host = SyntaxOnlyCel()
+    loaded = _loaded(WELDING, cel_host=host)
+    assert (ScopeSlot.gate_requirement, "record.weld_map.present") in host.checked
+
+    def on(activation: dict[str, Any]) -> Any:
+        return lambda requirement: Evaluation(_value(host.eval(requirement.program, activation)), None)
+
+    assert check_gate_step(loaded, "release", "human", on(_HOLDING)).held
+    unwelded = {**_HOLDING, "record": {"frozen": {"present": True}, "weld_map": {"present": False}}}
+    check = check_gate_step(loaded, "release", "human", on(unwelded))
+    assert _shown(check.unmet) == [("welding", "/gates/release/human/0", "record.weld_map.present")]
+
+
+@pytest.mark.parametrize(
+    "unchecked",
+    [
+        pytest.param(
+            lambda flow: replace(
+                flow, contributions=tuple(replace(c, expressions=()) for c in flow.contributions)
+            ),
+            id="contributed",
+        ),
+        pytest.param(lambda flow: replace(flow, expressions=()), id="flow"),
+    ],
+)
+def test_a_requirement_with_no_checked_program_never_reaches_evaluation(
+    unchecked: Callable[[LoadedFlow], LoadedFlow],
+) -> None:
+    evaluated: list[GateRequirement] = []
+
+    def evaluate(requirement: GateRequirement) -> Evaluation:
+        evaluated.append(requirement)
+        return Evaluation(True, None)
+
+    with pytest.raises(KeyError):
+        check_gate_step(unchecked(_loaded(WELDING)), "release", "human", evaluate)
+    assert evaluated == []
