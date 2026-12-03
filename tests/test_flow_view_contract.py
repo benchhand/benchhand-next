@@ -29,6 +29,7 @@ from benchhand_contracts.models.flow.view_schema import (
     TrialsView,
 )
 from benchhand_core.flow.limits import FlowLimits
+from benchhand_core.record.migrate.sealed import upgrade_packet
 
 VIEW_ID = "https://benchhand.github.io/benchhand/contracts/flow/view.schema.json"
 FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -336,6 +337,14 @@ def test_the_packets_are_bounded_by_the_ceiling_of_their_limit() -> None:
     packet = _examples("record/manufacturing-check-result")[0]
     assert violations(VIEW_ID, _view("packets", {"packets": [packet] * ceiling})) == []
     assert violations(VIEW_ID, _view("packets", {"packets": [packet] * (ceiling + 1)})) != []
+
+
+def test_the_packets_are_the_readers_validated_packets_upgraded_in_memory() -> None:
+    # The evidence reader upgrades a prototype packet in memory before it checks it (record/evidence/reader.py), so
+    # the view holds the upgraded copy. The raw prototype packet isn't a packet of the view.
+    prototype = {**_examples("record/manufacturing-check-result")[0], "record_version": 2}
+    assert violations(VIEW_ID, _view("packets", {"packets": [prototype]})) != []
+    assert violations(VIEW_ID, _view("packets", {"packets": [upgrade_packet(prototype)]})) == []
 
 
 @needs_node
