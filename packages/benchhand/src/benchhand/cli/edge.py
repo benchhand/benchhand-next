@@ -36,8 +36,10 @@ from benchhand_core.middleware import (
     CallState,
     Chain,
     Envelope,
+    InputDigestMismatch,
     InputModelMissing,
     InputOutsideRoots,
+    NamedRoot,
     RegistryRefused,
     Surface,
     ToolRegistry,
@@ -130,6 +132,9 @@ class EdgeInputs:
     config_files: tuple[ConfigRead, ...]
     project_root: Path | None
     _config: BenchhandConfig
+    _identities: dict[Path, FileIdentity] = field(default_factory=dict)
+    """What a stat of each configuration file gave just after the loader read it, by its path; a file the stat
+    couldn't reach has none."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -137,30 +142,60 @@ class EdgeInputs:
 
     def report_config(self, call: CallState) -> Envelope | None:
         """Report each configuration file read to the call's provenance, so its stamp names the file under the
-        project or the ``user-config`` root (FR-058). A body that uses the configuration calls this and returns
-        the refusal it gives, if any. The stamp's digest is of the bytes read through the chain's handle, so each
-        file is read whole. When a file can't be verified as the bytes the loader parsed, the call is refused
-        with ``cli.config_changed``: its bytes differ, it is gone, it can't be read, or the containment walk
-        refuses it, whose finding stays in ``call.report.refusals``. The loader refused a file outside its folder
-        before reading it, so a refused walk means the file changed after the parse.
+        project or the ``user-config`` root with the digest of the bytes the loader parsed (FR-058). A body that
+        uses the configuration calls this and returns the refusal it gives, if any.
 
-        The limit, until spec 011 can report an input already read: the stamp of a refused call names the bytes
-        it actually read, the replacement's, and no body ran on them."""
+        A file whose stat is still the one taken after the parse is reported as read before the call, with the
+        loader's digest, and isn't read again. Any other file is read whole once more, and reported only when its
+        bytes are still those the loader parsed. When they aren't, it is gone, it can't be read or the containment
+        walk refuses it, the call is refused with ``cli.config_changed``, whose stamp names only the files
+        reported before it; a refused walk's finding stays in ``call.report.refusals``. The loader refused a file
+        outside its folder before reading it, so a refused walk means the file changed after the parse. A change
+        made between the parse and its stat goes unseen, and the stamp still names the bytes the run used."""
         for read in self.config_files:
-            if not _read_matches(call, read):
+            if not _reported(call, read, self._identities.get(read.file)):
                 return _config_changed(call)
         return None
 
 
-def _read_matches(call: CallState, read: ConfigRead) -> bool:
-    """Whether ``read``'s file, opened and read whole through the chain's handle, still holds the bytes the
-    loader parsed. The handle is registered as it opens, so the stamp names what was read, even on a mismatch."""
+FileIdentity = tuple[int, int, int, int, int]
+"""A file's device, inode, size, and modification and change times in nanoseconds, from a stat that reads no
+byte of it."""
+
+
+def file_identity(file: Path) -> FileIdentity | None:
+    """What a stat of ``file``, not following a link, says of it; None when the stat fails."""
     try:
-        with call.report.open_input(read.file) as handle:
-            handle.read()
-            return handle.hexdigest() == read.sha256
-    except (InputOutsideRoots, OSError):
+        found = os.stat(file, follow_symlinks=False)
+    except OSError:
+        return None
+    return (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+
+
+def _reported(call: CallState, read: ConfigRead, parsed: FileIdentity | None) -> bool:
+    """Whether ``read``'s file was reported with the loader's digest: as read before the call when its stat is
+    still ``parsed``, else through ``read_input_matching``, which registers it only when its bytes still match."""
+    place = _place(call.context, read)
+    try:
+        if place is not None and parsed is not None and file_identity(read.file) == parsed:
+            call.report.pre_read_input(*place, sha256=read.sha256)
+        else:
+            call.report.read_input_matching(read.file, read.sha256)
+    except (InputDigestMismatch, InputOutsideRoots, OSError):
         return False
+    return True
+
+
+def _place(context: CallContext, read: ConfigRead) -> tuple[NamedRoot | None, str] | None:
+    """``read``'s root (None for the project) and its path relative to that root's folder, or None when the
+    call has no such folder or the file isn't under it."""
+    root: NamedRoot | None = None
+    folder = context.project_root
+    if not read.in_project:
+        root, folder = NamedRoot.user_config, context.user_config_root
+    if folder is None or not read.file.is_relative_to(folder):
+        return None
+    return root, read.file.relative_to(folder).as_posix()
 
 
 def _config_changed(call: CallState) -> Envelope:
@@ -321,6 +356,9 @@ def build_edge(given: Path | None, host: Host) -> Edge:
         config_files=loaded.reads,
         project_root=project,
         _config=loaded.config,
+        _identities={
+            read.file: found for read in loaded.reads if (found := file_identity(read.file)) is not None
+        },
     )
     registry, chain = _chain(inputs, host.registry_folder)
     return Edge(

@@ -486,22 +486,6 @@ def test_a_config_file_that_changes_after_the_edge_parsed_it_refuses_the_call(
     assert str(tmp_path) not in shown and "replaced-while-running" not in shown
 
 
-def test_a_refused_call_s_stamp_names_the_replacement_it_read_and_no_body_ran(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
-) -> None:
-    """The limit ``report_config`` states (review round 2, lead ruling): the refusal's stamp carries the digest of
-    the bytes the check read, the replacement's, and no body ran on them."""
-    (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
-    monkeypatch.chdir(tmp_path)
-    seen: Seen = []
-    edge = _config_edge(make_edge, tmp_path, [], seen)
-    _replace(user_config_dir / "benchhand.toml")
-    envelope = edge.call(CONFIG_TOOL, b"{}")
-    assert envelope.status is EnvelopeStatus.refused
-    assert seen == [], "the body did not go on"
-    assert _inputs(envelope) == [_stamped("user-config", REPLACED)]
-
-
 def test_a_config_file_turned_into_a_link_out_of_the_roots_after_the_parse_refuses_the_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:
