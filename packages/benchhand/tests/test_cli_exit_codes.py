@@ -22,8 +22,14 @@ from benchhand.cli.exit_codes import exit_code
 from benchhand.flags import RECORD_MIGRATION
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
+from benchhand_core.config.limits import (
+    SETTINGS_LIMIT_NOT_APPLIED,
+    SETTINGS_LIMIT_OUT_OF_RANGE,
+    SETTINGS_LIMIT_PROJECT_RAISE,
+)
 from benchhand_core.middleware.registry import REGISTRY_FILE
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
+from platformdirs import user_config_path
 from typer.testing import CliRunner
 
 LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
@@ -265,3 +271,75 @@ def test_the_sweep_covers_every_registered_command() -> None:
     assert ["version"] in leaves
     assert ["record", "migrate"] in leaves
     assert {tuple(path) for path, *_ in SWEEP} == {tuple(leaf) for leaf in leaves}
+
+
+def _write_config(isolated_host: Path, *, user: str | None = None, project: str | None = None) -> None:
+    """Write the user's ``benchhand.toml`` where the edge looks for it on this host, and the project's."""
+    if user is not None:
+        folder = user_config_path(edge_module.APP_NAME)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / edge_module.CONFIG_FILE).write_text(user, encoding="utf-8")
+    if project is not None:
+        (isolated_host / edge_module.CONFIG_FILE).write_text(project, encoding="utf-8")
+
+
+def test_a_project_raise_of_a_limit_is_warned_and_ignored(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-074: a project may not raise flow.escalate_after_attempts; the raise is a warning on stderr, the
+    value in force stays the default, and the command runs."""
+    _write_config(isolated_host, project="[flow]\nescalate_after_attempts = 5\n")
+
+    code, out, err = _run_main_split(["version"], capsys)
+
+    assert code == OK, err
+    assert out.startswith("0."), out
+    assert f"warning {SETTINGS_LIMIT_PROJECT_RAISE}:" in err
+    assert SETTINGS_LIMIT_NOT_APPLIED not in err
+    assert "5" not in err.replace(SETTINGS_LIMIT_PROJECT_RAISE, "")
+
+
+def test_an_out_of_range_user_value_is_warned_and_the_command_runs(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-073: a value above its ceiling is refused with a finding on stderr; the layer below, the default,
+    gives the limit and the command runs."""
+    _write_config(isolated_host, user="[flow]\nmax_issues = 987654\n")
+
+    code, out, err = _run_main_split(["version"], capsys)
+
+    assert code == OK, err
+    assert out.startswith("0."), out
+    assert f"error {SETTINGS_LIMIT_OUT_OF_RANGE}:" in err
+    assert "987654" not in err
+    assert SETTINGS_LIMIT_NOT_APPLIED not in err
+
+
+@pytest.mark.parametrize(
+    ("layer", "text", "name"),
+    [
+        pytest.param(
+            "project", "[flow]\nmax_issues = 37\n", "flow.max_issues", id="project lowers a moved limit"
+        ),
+        pytest.param(
+            "user", "[doctor]\nprobe_timeout_s = 3\n", "doctor.probe_timeout_s", id="user lowers a 009 limit"
+        ),
+    ],
+)
+def test_a_limit_changed_from_its_default_refuses_the_command(
+    layer: str, text: str, name: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Until each consumer reads its resolved value (bhn-ut5o), a limit in force at a value other than its
+    default refuses the command before any call, as an edge failure (FR-064): exit 2, stderr only, naming the
+    limit and never the value or a path."""
+    _write_config(isolated_host, **{layer: text})
+
+    code, out, err = _run_main_split(["version"], capsys)
+
+    assert code == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {SETTINGS_LIMIT_NOT_APPLIED}: the limit {name} can't be changed from its default yet" in err
+    assert text.rstrip().rsplit(" ", 1)[1] not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err

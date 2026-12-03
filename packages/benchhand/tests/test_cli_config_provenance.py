@@ -270,8 +270,8 @@ def test_a_file_replaced_after_the_loader_read_it_but_before_the_edge_was_built_
     monkeypatch.chdir(tmp_path)
     load = edge_module.load_config
 
-    def load_then_replace(paths: ConfigPaths) -> LoadedConfig[BenchhandConfig]:
-        loaded = load(paths)
+    def load_then_replace(paths: ConfigPaths, **options: Any) -> LoadedConfig[BenchhandConfig]:
+        loaded = load(paths, **options)
         staged = user_config_dir / "staged.toml"
         staged.write_bytes(REPLACED)
         staged.replace(file)

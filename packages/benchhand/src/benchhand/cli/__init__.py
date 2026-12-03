@@ -10,7 +10,14 @@ from collections.abc import Sequence
 import typer
 
 from benchhand.cli.app import app as cli_app
-from benchhand.cli.edge import EdgeFailed, Host, build_edge, print_config_findings, read_invocation
+from benchhand.cli.edge import (
+    EdgeFailed,
+    Host,
+    build_edge,
+    print_config_findings,
+    read_invocation,
+    require_default_limits,
+)
 
 
 def main(args: Sequence[str] | None = None) -> None:
@@ -24,13 +31,14 @@ def main(args: Sequence[str] | None = None) -> None:
         return
     try:
         edge = build_edge(invocation.project, Host.current())
+        print_config_findings(edge, argv)
+        require_default_limits(edge)
     except EdgeFailed as failed:
         # An edge failure before dispatch: the finding on stderr and exit 2 (FR-064).
         typer.echo(f"error {failed}", err=True)
         for finding in failed.findings:
             typer.echo(f"  {finding.code}: {finding.message}", err=True)
         raise SystemExit(2) from None
-    print_config_findings(edge, argv)
     cli_app(args=argv, obj=edge, prog_name="benchhand")
 
 

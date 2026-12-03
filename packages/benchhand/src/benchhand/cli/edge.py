@@ -39,6 +39,14 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from benchhand_core.config.limits import (
+    REGISTRY,
+    SETTINGS_LIMIT_NOT_APPLIED,
+    SETTINGS_LIMIT_OUT_OF_RANGE,
+    SETTINGS_LIMIT_PROJECT_RAISE,
+    ResolvedLimits,
+    resolve_limits,
+)
 from benchhand_core.config.load import ConfigPaths, ConfigRead, LoadedConfig, load_config
 from benchhand_core.middleware import (
     CallContext,
@@ -220,6 +228,9 @@ class Edge:
 
     flags: FlagDecisions
     loaded: LoadedConfig[BenchhandConfig]
+    limits: ResolvedLimits
+    """Each registered limit's value in force from the user's and the project's file, and a finding for each value
+    refused or ignored (FR-072 to FR-074). No ``--limit`` layer yet (bhn-ut5o)."""
     project_given: Path | None
     """The ``--project`` value of the command line, or None."""
     project_root: Path | None
@@ -353,7 +364,8 @@ def build_edge(given: Path | None, host: Host) -> Edge:
         project_file=None if project is None else project / CONFIG_FILE,
         home=None if host.home is None else _resolved(host.home),
     )
-    loaded = load_config(paths)
+    loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
+    limits = resolve_limits(loaded.layers)
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -364,6 +376,7 @@ def build_edge(given: Path | None, host: Host) -> Edge:
     return Edge(
         flags=decisions,
         loaded=loaded,
+        limits=limits,
         project_given=given,
         project_root=project,
         user_config_root=user_config_root,
@@ -434,24 +447,74 @@ def command_word(argv: Sequence[str]) -> str | None:
 
 
 def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
-    """Print each configuration finding on stderr, unless the command reports it itself (FR-063). The line is
-    fixed text with the finding's code and which file it is in: never a host path, a value or an error string
+    """Print each configuration finding on stderr, unless the command reports it itself (FR-063), then each limit
+    value the registry refused or ignored (FR-073, FR-074); the command goes on with the value in force. The line
+    is fixed text with the finding's code and which file it is in: never a host path, a value or an error string
     from the system (FR-065)."""
-    if command_word(argv) in CONFIG_REPORTERS or not edge.loaded.findings:
+    if command_word(argv) in CONFIG_REPORTERS:
         return
-    settings = [finding for finding in edge.loaded.findings if finding.action is None]
-    for finding in edge.loaded.findings:
+    _print_load_findings(edge.loaded.findings)
+    _print_limit_findings(edge.limits.findings)
+
+
+def _print_load_findings(findings: Sequence[Finding]) -> None:
+    settings = [finding for finding in findings if finding.action is None]
+    for finding in findings:
         if finding.action is not None:
             _print_with_fix(finding)
     for finding in settings:
-        whose = "project's" if finding.path is not None else "user's"
         typer.echo(
-            f"{finding.severity.value} {finding.code}: the {whose} {CONFIG_FILE} has a setting benchhand can't "
-            "use, so that setting takes its default",
+            f"{finding.severity.value} {finding.code}: the {_whose(finding)} {CONFIG_FILE} has a setting benchhand "
+            "can't use, so that setting takes its default",
             err=True,
         )
     if settings:
         typer.echo(f"  fix: run `{APP_NAME} doctor` to see each file, line and key", err=True)
+
+
+def _print_limit_findings(findings: Sequence[Finding]) -> None:
+    for finding in findings:
+        what = _LIMIT_FINDING_TEXT.get(finding.code, "sets a limit benchhand can't use")
+        typer.echo(
+            f"{finding.severity.value} {finding.code}: the {_whose(finding)} {CONFIG_FILE} {what}", err=True
+        )
+
+
+_LIMIT_FINDING_TEXT = {
+    SETTINGS_LIMIT_OUT_OF_RANGE: "sets a limit outside its range, so the layer below gives that limit",
+    SETTINGS_LIMIT_PROJECT_RAISE: "raises a limit a project may not raise, so the value below it stays",
+}
+"""Fixed text for each limit finding of a file (FR-065)."""
+
+
+def _whose(finding: Finding) -> str:
+    return "project's" if finding.path is not None else "user's"
+
+
+LIMIT_NOT_APPLIED_MESSAGE = "a limit is set to a value benchhand can't apply yet"
+"""Fixed text of the refusal of a run whose limits aren't all at their defaults."""
+
+
+def require_default_limits(edge: Edge) -> None:
+    """Raise ``EdgeFailed`` when a limit's value in force isn't its entry's default, with one
+    ``settings.limit_not_applied`` finding per such limit, naming only the limit."""
+    # STUB(bhn-ut5o): each consumer reads its entry's default, not its resolved value, so a run that sets a limit
+    # is refused rather than run with a value it would silently ignore. This check goes when the consumers read it.
+    defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
+    changed = sorted(name for name, value in edge.limits.values.items() if value.value != defaults[name])
+    if changed:
+        raise EdgeFailed([_not_applied(name) for name in changed], LIMIT_NOT_APPLIED_MESSAGE)
+
+
+def _not_applied(name: str) -> Finding:
+    return Finding.model_validate(
+        {
+            "code": SETTINGS_LIMIT_NOT_APPLIED,
+            "severity": "error",
+            "subject": CONFIG_FILE,
+            "message": f"the limit {name} can't be changed from its default yet",
+        }
+    )
 
 
 def _print_with_fix(finding: Finding) -> None:

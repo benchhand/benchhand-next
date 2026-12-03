@@ -42,6 +42,7 @@ any descriptor set is written.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from collections.abc import Sequence
@@ -69,7 +70,21 @@ BUF_TIMEOUT_SECONDS = 120
 """How long one ``buf build`` may run. A generator setting, like D2's render timeout, and not a CEL limit."""
 MAX_ARTIFACT_BYTES = ENTRIES["cel.max_artifact_bytes"].default
 """The largest descriptor set the host and the cel-go tool read (FR-048), so the largest one written: the default
-of the registry's entry ``cel.max_artifact_bytes``."""
+of the registry's entry ``cel.max_artifact_bytes``, from the models a previous run generated. Only a direct
+caller's default; a generation run passes ``artifact_limit`` of the schemas it just emitted."""
+CEL_SETTINGS_SCHEMA = "cel/settings.schema.json"
+"""The published cel settings schema, below the schemas folder, whose ``CelLimits`` gives the bound."""
+
+
+def artifact_limit(schemas_dir: Path) -> int:
+    """The default of ``cel.max_artifact_bytes`` in the cel settings schema below ``schemas_dir``: the bound a
+    generation run writes within, read from the schema the same run emitted, so a lowered default holds at once."""
+    schema = json.loads((schemas_dir / CEL_SETTINGS_SCHEMA).read_text(encoding="utf-8"))
+    value = schema["$defs"]["CelLimits"]["properties"]["max_artifact_bytes"].get("default")
+    if type(value) is not int or value < 1:
+        raise ValueError("cel.max_artifact_bytes has no positive integer default in the cel settings schema")
+    return value
+
 
 PROTO_DIR = "proto"
 DESCRIPTOR_SET_SUFFIX = ".binpb"
