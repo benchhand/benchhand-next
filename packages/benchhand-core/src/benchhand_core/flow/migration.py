@@ -198,11 +198,10 @@ class JudgedCommitments:
 
 @dataclass(frozen=True)
 class KeptGate:
-    """A gate decision the migration leaves as it is: its id and its gate, None for a migrated_gate trace whose
-    edge the target profile gates with no gate."""
+    """A gate decision the migration leaves as it is: its id and its gate."""
 
     decision: str
-    gate: str | None
+    gate: str
 
 
 @dataclass(frozen=True)
@@ -213,7 +212,7 @@ class _LegacyGate:
     `withdraws` what a void supersedes."""
 
     id: str
-    gate: str | None
+    gate: str
     approved: bool
     version: str | None
     withdraws: tuple[str, ...]
@@ -323,7 +322,9 @@ def _gate_decisions(
     decisions: Mapping[str, Decision], ignored: frozenset[str], flow: Flow
 ) -> list[_LegacyGate]:
     """The effective gate decisions, in id order (FR-061: every reader ignores the rest): each kind: gate
-    decision, and each design decision that carries record migrate's migrated_gate trace of a prototype gate."""
+    decision, and each design decision that carries record migrate's migrated_gate trace of a prototype gate on
+    an edge the target profile gates. A trace on an edge with no gate there names no gate, so it stays a design
+    decision as it is, and gives nothing."""
     edges = {(edge.from_, edge.to): edge.gate for edge in flow.edges}
     found = []
     for decision in _effective(decisions, ignored):
@@ -333,9 +334,10 @@ def _gate_decisions(
             withdraws = tuple(front.supersedes or ()) if front.status is Status.void else ()
             found.append(_LegacyGate(front.id, front.gate, approved, front.version, withdraws))
         elif front.migrated_gate is not None:
-            trace = front.migrated_gate
-            gate = edges.get((trace.from_, trace.to))
-            found.append(_LegacyGate(front.id, gate, front.status is Status1.accepted, None, (), traced=True))
+            gate = edges.get((front.migrated_gate.from_, front.migrated_gate.to))
+            if gate is not None:
+                accepted = front.status is Status1.accepted
+                found.append(_LegacyGate(front.id, gate, accepted, None, (), traced=True))
     return found
 
 
@@ -413,8 +415,6 @@ def _migrated(
     approval's version comes from the facts, since its trace names only its edge."""
     commitments = []
     for front in approvals:
-        if front.gate is None:  # _migrates takes only an approval on a commitment gate; fail closed anyway
-            return NOT_AVAILABLE
         version = facts.migrated_gate_version(front.id) if front.traced else front.version
         basis = None if version is None else _basis(kinds[front.gate], str(version), facts)
         if basis is None:

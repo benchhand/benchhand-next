@@ -848,4 +848,6 @@ def test_an_accepted_trace_that_names_no_commitment_stays_as_it_is(
     save_decision(lamp_arm, Decision(slug="a-prototype-gate", front=front, body="A prototype gate.\n"))
     shown = preview(lamp_arm, hybrid, facts_of(lamp_arm, gate_versions={"DR-011": "v1"}))
     assert shown.status is PreviewStatus.ready
-    assert (shown.commitments, shown.kept) == ((), (KeptGate("DR-011", gate),))
+    # A trace on an edge with no gate names no gate decision, so the preview keeps no gate for it.
+    kept = () if gate is None else (KeptGate("DR-011", gate),)
+    assert (shown.commitments, shown.kept) == ((), kept)
