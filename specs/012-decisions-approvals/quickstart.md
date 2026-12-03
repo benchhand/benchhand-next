@@ -48,7 +48,7 @@ an evidence file, reload, and the approval no longer authorises the advance.
 
 The unconfirmed-items service lists the changed item before the next gate and nothing after it. A freeze is refused
 naming the item, then goes through. On a migrated synthetic record, the gate card lists only the former gate approval
-(plan D5). The approval writes `confirms`, and the freeze goes through.
+(the gate-key trace, FR-053). The approval writes `confirms`, and the freeze goes through.
 
 ## 7. End to end (B11; REQ-16; SC-001 to SC-010)
 

@@ -22,7 +22,8 @@ reopens only the changed items, and the next human gate confirms them. The plan 
    old request for it (001 tasks T012 and T015, stub bead `bhn-6en6`). It lands first and alone.
 2. **The decision writer (B2, B3).** Numbering, the index, the request rules and the interval citation, then the
    update call: retitle, status change, rename and link rewrite. It renders through spec 001's `DecisionWriter`
-   seam and writes inside spec 001's write boundary. How the update fits that boundary is owner decision D1.
+   seam and writes inside spec 001's write boundary, which spec 001 extends for the index, the update and the retitle
+   (D1, task `bhn-mol-g7o.7`). B2 and B3 block on that task.
 3. **Undeclared transitions and the provisional step (B4, B5).** These run on spec 001's loader (FE-1) and
    interpreter (FE-4).
 4. **Approval scopes and item states (B6, B7).** The per-item fingerprint, `ApprovedItemState`, `reapproval_scope`
@@ -36,8 +37,8 @@ reopens only the changed items, and the next human gate confirms them. The plan 
 It is all Phase 2 library work. `flow.transition` is spec 001's Phase 3 tool (B11 there), and the design-decision
 tool is the typed record operations spec's (epic `bhn-32ac`, bead `bhn-qnui`).
 
-Five choices are the owner's before the tasks step; see [Decisions for the owner](#decisions-for-the-owner). The plan
-step stays open until the owner answers them.
+The lead ruled on the plan's five decisions on 2026-12-03, each as recommended; see
+[Rulings on the plan's decisions](#rulings-on-the-plans-decisions). No owner decision is pending.
 
 ## Technical Context
 
@@ -99,8 +100,8 @@ boundary.
 | X. Public by default | Pass | Synthetic fixtures only. New files carry SPDX headers. |
 | Constraints | Pass | uv workspace, ruff limits, pyright, `just check` before merge. |
 
-No principle fails. Two items need the owner, not a justification: D1 (the write boundary) and D5 (finding migrated
-gate approvals).
+No principle fails. The two items that needed the owner, D1 (the write boundary) and D5 (finding migrated gate
+approvals), are ruled; see the rulings below.
 
 ## Project Structure
 
@@ -136,16 +137,17 @@ Every delta is TypeSpec, regenerated with `just contracts`, and recorded by `jus
 
 | File | Change | FR | Bump | Owner |
 | --- | --- | --- | --- | --- |
-| `contracts/flow/flow.tsp` | the transition request `{to?, version?, decision?, approval?}` replaces the old fields of `GateDecisionRequest`; its name is D2 | FR-001, FR-002, FR-004 | breaking in shape; provisional `0.x`, so the next minor, `0.4.0` (estimate) | this spec (AP-9) |
+| `contracts/flow/flow.tsp` | publish `TransitionRequest` `{to?, version?, decision?, approval?}` and remove `GateDecisionRequest` (D2) | FR-001, FR-002, FR-004 | breaking: the breaking check reports the removal, and `versioning.md` announces it under the pre-release rule; provisional `0.x`, so the next minor | this spec (AP-9) |
 | `contracts/envelope/envelope.tsp` | the example names `flow.transition` | FR-003 | none (an example) | this spec |
 | `contracts/record/decision.tsp` `gate_decision` | optional `transition {from, to}` | FR-015 | minor | this spec (AP-2) |
 | same | optional `scope`, a `$ref` to `flow/flow`'s `ApprovalScope`, for a human-gate approval | FR-024 | minor | this spec (AP-5) |
 | same | optional `evidence_sha256` | FR-032 | minor | this spec (AP-6) |
 | same | optional `confirms`, the shape of `design_decision.confirms` | FR-046 | minor | this spec (AP-8) |
 | same | an `approval` allowed on `void`; the user-named VOID fills it | FR-047 | minor (a widening; the check may report `unproven-change`, as for 1.1.0, `docs/contract/versioning.md:344`) | this spec |
-| same | the citations spec 001 asks for (D3) | spec 001 FR-016, FR-032 | minor | this spec, if D3 is (a) |
+| same | optional `relaxation` and `accepts_intervals` decision ids; the packet stays in `evidence` (D3) | FR-051 | minor | this spec |
 | same, `design_decision` | optional chosen options and carry-forward disposition; names picked in B1 | FR-018 | minor | this spec (AP-3) |
-| same | a policy-change decision (D4) | spec 001 FR-030 | minor | this spec, if D4 is (a) or (b) |
+| same | optional `policy` scope, the policy's sha256 before and after (D4) | FR-052 | minor | this spec |
+| same | optional prototype gate-key trace `{from, to}`, written only by `record migrate` (D5) | FR-053 | minor | this spec; `docs/contract/record-migration.md` documents it |
 | same | optional `approval.manifest_sha256` beside the scope | spec 005 FR-027 | minor | spec 005 (not this spec) |
 | `contracts/flow/flow.tsp` `ApprovalScope`, `ApprovedItemState`, `reapproval_scope` | read only; they leave `x-status: provisional` only when the owner decides, after B7 merges | FR-028 to FR-030 | none here | this spec reads them |
 
@@ -153,10 +155,13 @@ Every delta is TypeSpec, regenerated with `just contracts`, and recorded by `jus
 `confirms` on design decisions), spec 005 (`manifest_sha256`, planned as 1.0.0 to 1.1.0, so it now takes a later
 minor) and this spec. The rules:
 
-- This spec lands all of its `record/decision` fields in **one minor bump** in B1. That gives spec 001's swap tasks
-  one version to wait on, and one place to rebase.
-- Whichever change merges second takes the next minor and rebases its generated files. The contract check enforces
-  this, so no version is promised ahead of the merge.
+- This spec lands all of its `record/decision` fields in **one minor bump** in B1, one bump per file for the delta.
+  That gives spec 001's swap tasks one version to wait on, and one place to rebase. `flow/flow` takes its own bump.
+- Whichever of specs 001, 005 and 012 merges second takes the next minor and rebases its generated files. Until the
+  parallel PR lands, the second carries a `STUB(<bead>)` marker on its version line and its swap bead, so the bump is
+  fixed at merge and never promised ahead of it.
+- **No contract PR opens until B1 is ready, and the lead is asked first.** The lead then sequences it against the
+  open 001 and 005 contract PRs.
 - Spec 005's `manifest_sha256` sits under `approval`, and this spec's scope is a sibling field, so the two changes
   touch different `$defs` entries and don't conflict in substance.
 
@@ -164,16 +169,16 @@ minor) and this spec. The rules:
 
 | Block | Phase | Needs | Lands | FRs | Beads |
 | --- | --- | --- | --- | --- | --- |
-| **B1. Contract feature** | 2 | D2, D3, D4 answered | the request, one `record/decision` minor bump, the envelope example, the contract tests | FR-001 to FR-004, FR-015, FR-018, FR-024 (field only), FR-032 (field only), FR-046, FR-047 | `bhn-e8i` (AP-9), with the field parts of `bhn-ej4`, `bhn-ntv`, `bhn-0mn`, `bhn-cy7`, `bhn-4ic` |
-| **B2. Writer: new decisions** | 2 | B1; D1; spec 001's boundary (on `main`) | numbering, the index, request rules, approval, VOID with approval, interval citation, read-back; implements `DecisionWriter`, which ends stub `bhn-6en6` | FR-005 to FR-012, FR-044, FR-047 (writer part) | `bhn-pu2` (AP-1) |
-| **B3. Writer: update** | 2 | B2; D1 | retitle with rename and link rewrite, status change, supersede, rewrite keeping its number | FR-013, FR-014 | `bhn-uoi`, then `bhn-pl62` |
+| **B1. Contract feature** | 2 | none (D2 to D5 ruled); the lead is asked before its PR opens | the request, one `record/decision` minor bump, the envelope example, the contract tests | FR-001 to FR-004, FR-015, FR-018, FR-024 (field only), FR-032 (field only), FR-046, FR-047, FR-051 to FR-053 (fields) | `bhn-e8i` (AP-9), with the field parts of `bhn-ej4`, `bhn-ntv`, `bhn-0mn`, `bhn-cy7`, `bhn-4ic` |
+| **B2. Writer: new decisions** | 2 | B1; spec 001's task `bhn-mol-g7o.7` (D1) | numbering, the index, request rules, approval, VOID with approval, interval citation, read-back; implements `DecisionWriter`, which ends stub `bhn-6en6` | FR-005 to FR-012, FR-044, FR-047 (writer part) | `bhn-pu2` (AP-1) |
+| **B3. Writer: update** | 2 | B2; spec 001's task `bhn-mol-g7o.7` (D1) | retitle with rename and link rewrite, status change, supersede, rewrite keeping its number | FR-013, FR-014 | `bhn-uoi`, then `bhn-pl62` |
 | **B4. Undeclared transitions** | 2 | B2; spec 001 FE-1 | the writer's refusal and validate's finding | FR-016, FR-017 | `bhn-ej4` (AP-2) |
 | **B5. Provisional step** | 2 | B2; spec 001 FE-4 | the fast-check gate, the idempotent decision | FR-020 to FR-023 | `bhn-xuc` (AP-4) |
 | **B6. Approval scope** | 2 | B2; spec 007's new subjects for three kinds | the item set, the per-item sha256 | FR-024, FR-025, FR-027 (boundary only), FR-048 (consumer) | `bhn-0mn` (AP-5) |
 | **B7. Item states** | 2 | B6; spec 001 FE-1, FE-4; spec 002 for `reapproval_scope` | `ApprovedItemState`, additions, the evidence-digest binding | FR-028 to FR-033 | `bhn-cy7` (AP-6) |
 | **B8. Unconfirmed-items service** | 2 | B7 | the one list of changed items and unconfirmed migrated decisions | FR-037, FR-049 | part of `bhn-3jc` (AP-7) |
 | **B9. Confirmation at the next gate** | 2 | B8; spec 001 FE-4, FE-12 | the gate listing with diffs, re-approval citing the original, the freeze refusal | FR-034 to FR-036, FR-038 | rest of `bhn-3jc` (AP-7) |
-| **B10. Migrated gate approvals** | 2 | B9; D5 | finding them after reload, the gate card, `confirms`, the freeze refusal | FR-039 to FR-042 | `bhn-4ic` (AP-8) |
+| **B10. Migrated gate approvals** | 2 | B9; the trace field of B1 and its migrate rule (D5) | finding them after reload, the gate card, `confirms`, the freeze refusal | FR-039 to FR-042 | `bhn-4ic` (AP-8) |
 | **B11. Flow test and record copy** | 2 | B2 to B10 | REQ-16 end to end; the record-copy run in the phase document | FR-038, FR-045, SC-001 to SC-010 | none (a task under the implement step) |
 
 FR-026 is `evidence-assessment`'s. FR-048's subjects are spec 007's. FR-050 is `bhn-qnui`'s.
@@ -244,7 +249,7 @@ The parsing cases of `test_decision_records.py:227` to `:371` stay with the reco
 
 | With | This spec gives | This spec takes | Mismatch |
 | --- | --- | --- | --- |
-| spec 001 | B1's request and fields; B2's `DecisionWriter`; B8's service; the freeze checks of FR-036 and FR-042 | the loader (FE-1), interpreter (FE-4), freeze (FE-12), write boundary, gate modes | D1 to D4 |
+| spec 001 | B1's request and fields; B2's `DecisionWriter`; B8's service; the freeze checks of FR-036 and FR-042 | the loader (FE-1), interpreter (FE-4), freeze (FE-12), write boundary, gate modes | settled by D1 to D4; the boundary change is spec 001's task `bhn-mol-g7o.7` |
 | spec 002 | `reapproval_scope`'s slot, which spec 002's FR-002 already lists | the compiled expression and its scope | none |
 | spec 003 | none | version snapshots, for the diff of FR-034 (A-5) | none |
 | spec 005 | the scope that `manifest_sha256` sits beside; the writer its profile recorder swaps to | none | `record/decision` versioning, settled by the sequencing rule above |
@@ -253,104 +258,74 @@ The parsing cases of `test_decision_records.py:227` to `:371` stay with the reco
 | spec 011 | the request contract that `flow.transition`'s descriptor names | the descriptor and chain | none |
 | list item "Typed record operations" (`bhn-32ac`) | the writer and its update, which `record.write_decision` (`bhn-qnui`) wraps | none | none |
 
-## Decisions for the owner
+## Rulings on the plan's decisions
 
-These choices are hard to reverse, and no source makes them. Each has a recommendation. The plan step stays open until
-the owner answers. B1 waits on D2 to D4, B2 and B3 on D1, and B10 on D5.
+The lead accepted all five recommendations on 2026-12-03. The original options are kept in the PR history; this
+section records what was ruled and what it changes. No owner decision is pending.
 
-### D1. The write boundary and the writer's other files
+### D1. The write boundary owns the decision index, the update and the retitle
 
-Spec 001's write boundary on `main` (`flow/boundary.py`) gives each decision its id: the parent commit's number plus
-one, or, before the first commit, one more than the highest id a decision file holds. It refuses an id a file holds.
-A commit's other files ("effects") must be `product`, `policy` or `trials` (`_check_effects`). The `DecisionWriter`
-seam renders one new file (`render(decision) -> (path, text)`). This spec needs more than that:
+Ruling: **extend spec 001's write boundary**; no second writer. Spec 001's boundary (`flow/boundary.py`) also owns:
 
-- the index, regenerated on every write (FR-008);
-- an update of an existing decision file (FR-013, FR-014);
-- a retitle, which renames a file and rewrites links in other record documents (FR-013).
+- the decision index `hw/decisions/index.md`, regenerated in the same commit as each decision write (FR-008);
+- an update of an existing decision under its own id (FR-013, FR-014);
+- a retitle's rename and its link rewrites in record documents the call read (FR-013).
 
-Options:
+All of them stay inside FR-061's lock span under `.benchhand/flow/.lock`, with the same hash check, publish and
+recovery. The `DecisionWriter` seam gains an update method, and numbering stays the boundary's.
 
-- **(a)** Extend spec 001's boundary. A commit can also carry the decisions folder's index, an update of an existing
-  decision (under its own id), a rename, and link rewrites in record documents the call read. Each stays under the
-  same flock, hash check and recovery. The seam grows a second method for an update. Numbering stays the
-  boundary's. Spec 001 changes its boundary, as a cross-spec request.
-- **(b)** This spec owns a second transaction for updates, under the same flock, with its own recovery. New
-  decisions still go through spec 001's boundary.
-- **(c)** Drop the stored index and derive it on read. Updates use (a) or (b) for the rest.
+- Spec 001 changes its boundary in task **`bhn-mol-g7o.7`**, under its implement step: a `docs(spec):` change to its
+  FR-061 and research R17, then the boundary change. Its PR goes back once to spec 001's durability reviewer as a
+  write-boundary change.
+- **B2 and B3 block on `bhn-mol-g7o.7`.** The edge is filed at this spec's tasks step, not now.
+- Spec 012 supplies the rendering, the index text and the link-rewrite rule (research R7). Spec 001 owns the commit.
 
-Recommended: **(a)**. One transaction and one recovery path keep a crash from leaving a renamed file with stale
-links. Option (b) would duplicate the hardest code in spec 001. The boundary's numbering already matches FR-006 when
-the boundary is the only writer. FR-006's "after the highest file name" covers a hand-added file, which the boundary's
-"before the first commit" rule reads once; spec 001 should confirm that a hand-added file after the first commit
-can't take a number the parent rule would reuse.
+### D2. `TransitionRequest` replaces `GateDecisionRequest`
 
-### D2. The request's name: `TransitionRequest` or `GateDecisionRequest`
+Ruling: **publish `TransitionRequest` and remove `GateDecisionRequest`** (FR-001). The removal is breaking:
 
-Spec 001's plan and tasks call the request `TransitionRequest` (001 plan, contract table; T015 and T021). This spec,
-`docs/specs/approvals.md` REQ-20 and `docs/contract/flow.md:62` say `GateDecisionRequest` "becomes" the request. The
-request also moves plain edges, so it isn't only a gate decision.
+- B1 runs the breaking check, `PYTHONPATH=tools/gen uv run python -m contracts_gen breaking --base origin/main`,
+  which reports the removed `$defs` entry.
+- `docs/contract/versioning.md` announces it under the pre-release rule. `flow/flow` is provisional, so it takes the
+  next minor of `0.x`, not `1.0.0`.
 
-- **(a)** Publish `TransitionRequest` and remove `GateDecisionRequest`. The contract is provisional, so the removal
-  takes the next minor version. `docs/contract/flow.md` and spec 012's FR-001 wording follow.
-- **(b)** Keep the name `GateDecisionRequest` with the new fields.
-- **(c)** Publish `TransitionRequest` and keep `GateDecisionRequest` as a bare `$ref` alias until Phase 3.
+Users of `GateDecisionRequest` on `main` (`git grep`, 2026-12-03). No module in `benchhand-core` reads it; spec
+001's lane migrates these in B1's consumer task:
 
-Recommended: **(a)**. The name matches the tool and its plain-edge steps, and spec 001's tasks already use it.
-Nothing outside tests reads the old name, and the contract is provisional.
+| Kind | Path |
+| --- | --- |
+| Source | `contracts/flow/flow.tsp` |
+| Generated | `packages/benchhand-contracts/src/benchhand_contracts/schemas/flow/flow.schema.json`, `models/flow/flow_schema.py`, `examples/flow/flow.examples.json`; `ui/shared/contracts/flow/flow.ts`, `flow.validate.js`, `flow.validate.d.ts`; `docs/contract/generated/flow/flow.md` and the domain-model pages under `docs/contract/generated/domain-model/flow/` |
+| Tests | `tests/test_flow_contract.py:25`, `:71`, `:409` |
+| Fixture comments | `tests/fixtures/flow/hybrid/flow.yaml:109`, `tests/fixtures/flow/prototype-412b5d9/flow.yaml:100`, `tests/fixtures/flow/prototype-412b5d9/hybrid-flow.yaml:113` |
+| Docs | `docs/contract/flow.md`, `docs/contract/flow-hybrid-delta.md`, `docs/contract/versioning.md`, `docs/phases/phase-0-1.md`, `docs/specs/approvals.md`, `docs/architecture/capabilities.yaml` (the dropped tools' `input`) |
 
-### D3. The citations spec 001 asks a gate decision for
+### D3. Two typed citations on a gate decision
 
-Spec 001 needs a gate decision to cite the relaxation decision and the full-check packet under a key-gates policy
-(001 FR-032), and the decision that accepts unproved intervals (001 FR-016; this spec FR-011). `gate_decision` has
-no field for either decision, and `evidence` lists result files only.
+Ruling: `gate_decision` gains two optional decision ids, **`relaxation`** and **`accepts_intervals`**, filled by
+the engine (FR-051). The full-check packet stays in `evidence`. Validate checks each citation: it must name a
+decision, the decision must approve, and `accepts_intervals` must be on the same version.
 
-- **(a)** Two typed, optional, engine-filled fields: `relaxation` (a decision id) and `accepts_intervals` (a decision
-  id). The full-check packet goes into the existing `evidence` list. Validate checks that each cited decision exists,
-  approves, and is on the same version where that applies.
-- **(b)** One generic optional `cites: decisions` list, with the packet in `evidence`.
-- **(c)** Spec 001 defines the fields in its own contract task.
+### D4. A policy change is a design decision with a policy scope
 
-Recommended: **(a)**. A typed field lets validate check what each citation means. A generic list can't tell a
-relaxation from an interval acceptance. Option (c) splits `gate_decision` between two owners. The FRs this needs are
-appended to the spec after the answer.
+Ruling: a policy change is a `design_decision` with a new optional **`policy`** scope, the policy file's sha256
+before and after (FR-052). It follows `commits` and `accepts`: only a decision with this scope authorises a policy
+change, and only the change it names. Spec 001's policy service (FR-030) writes it through this spec's writer.
 
-### D4. A decision for a policy change
+### D5. Migrate keeps the prototype gate key as a trace
 
-Spec 001 FR-030 has every policy change write a decision through this spec's writer. `record/decision` has no
-policy-change decision. Spec 001's hybrid migration on `main` already writes a `design_decision` for its own act
-(`flow/migration.py:612`).
+Ruling: `design_decision` gains an optional trace of the prototype gate key, `{from, to}` (FR-053).
 
-- **(a)** A new discriminator, `kind: policy`, holding the policy's digest before and after and the approval.
-- **(b)** A `design_decision` with a new optional `policy` scope (the policy file's digest before and after), in the
-  pattern of `commits` and `accepts` in 1.1.0.
-- **(c)** A plain `design_decision` with no scope; the policy file names the decision.
-
-Recommended: **(b)**. It follows the scope pattern the contract already uses. It adds no third `kind` that validate,
-migrate and the flow anchors all key on. Unlike (c), it lets validate tie the decision to the change it approved.
-
-### D5. Finding migrated gate approvals after a reload
-
-Migrate removes a prototype decision's `gate: {from, to}` key and keeps it `kind: design`, with only an info finding,
-which isn't stored (`record/migrate/decisions.py:79`). After a reload, nothing in the record marks the decision as a
-former gate approval. AP-8's acceptance requires the gate card to list "only the former". Spec 001's hybrid
-migration (`flow/migration.py`) reads `kind: gate` decisions, so it doesn't help here.
-
-- **(a)** Migrate keeps the trace: it writes the removed key as a new optional `design_decision` field, for example
-  `migrated_gate {from, to}`. That is a minor bump and a small change to the deprecated migrate. B10 reads the field.
-- **(b)** A read-time rule from what migration leaves, such as the decision's MADR fields or its body. This needs no
-  contract change, but it is a heuristic.
-- **(c)** Every accepted design decision in a migrated record needs confirmation at the next gate. This over-asks,
-  and it fails AP-8's "only the former" test, which the owner would then amend.
-
-Recommended: **(a)**. It is the only option that finds exactly the former approvals, and it keeps the record the
-truth. Migrate is deprecated, but it still runs. Records migrated before the change get the conservative rule of
-(c) only if the owner wants one; no real project is known to need it.
+- `docs/contract/record-migration.md` documents it beside the existing gate rule.
+- Only `record migrate` writes it. That is an exception to spec 001's FR-018 and FR-061, the engine as the normal
+  writer through the write boundary; the ruling called it the "FR-060 exception". The same page states it.
+- The engine only reads it, in B10, to list exactly the former gate approvals. The writer refuses the field on any
+  other write.
 
 ## Constitution Check (after design)
 
-Unchanged from the check before design. D1 keeps one write transaction (VI). D3 and D5 keep meaning in typed contract
-fields (II, V). No block adds a stored derived state.
+Unchanged from the check before design. D1 keeps one write transaction under one lock (VI). D3, D4 and D5 keep meaning
+in typed contract fields (II, V). No block adds a stored derived state.
 
 ## Extension hooks
 

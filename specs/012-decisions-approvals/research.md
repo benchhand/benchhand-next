@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # Research: Decisions and approvals
 
-Each item states what this plan decides, why, and the options it sets aside. Items that need the owner point to the plan's
+Each item states the plan's decision, why, and the options it sets aside. Items that need the owner point to the plan's
 "Decisions for the owner".
 
 ## R1. Where the writer sits
@@ -21,7 +21,8 @@ publisher would race it.
 **Set aside**: a writer that saves through `store.save_decision` directly. It bypasses the boundary, which spec 001's
 FR-018 and FR-061 forbid.
 
-**Open**: the index, updates, renames and link rewrites don't fit the boundary's effect list. See plan D1.
+**Ruled (D1)**: spec 001 extends its boundary to own the index, the update, the rename and the link rewrites,
+inside FR-061's lock span (task `bhn-mol-g7o.7`). This spec renders the files; the boundary commits them.
 
 ## R2. Numbering
 
@@ -35,10 +36,13 @@ The writer's documentation and its result state the rule (IR-240).
 
 ## R3. The per-item fingerprint
 
-**Decision**: An item's fingerprint is the SHA-256 of the canonical JSON of its per-domain fingerprints from
-`subject_fingerprints` (`record/evidence/fingerprints.py:513`), as `{domain: sha256}` with sorted keys. It uses the
-same canonical form as the evidence service's digest (`record/evidence/digest.py`), not RFC 8785, to match spec 007's
-assumption.
+**Decision**: An item's fingerprint is `digest()` of its per-domain fingerprints `{domain: sha256}` from
+`subject_fingerprints` (`record/evidence/fingerprints.py:513`). `digest()` is the shared helper in
+`benchhand_core.record.evidence.fingerprints` (`fingerprints.py:134`), already on `main`; this spec calls it and
+keeps no copy. It is the evidence service's canonical form, not RFC 8785, as spec 007 assumes.
+
+**Note for spec 007**: `canonical_sha` in `record/evidence/digest.py:34` is a near-duplicate of `digest()`. Merging
+the two is spec 007's, not this spec's.
 
 **Why**: It takes the evidence fingerprints unchanged (REQ-9), and a change in any one domain changes the item.
 Concept, envelope and joint become subjects in spec 007 (FR-048) and are fingerprinted the same way.
@@ -80,9 +84,12 @@ rewrite. Text in code spans and fenced blocks is left alone.
 
 ## R8. Contract bump sequencing
 
-**Decision**: One `record/decision` minor bump carries every field of this spec (plan, Contract deltas). The change
-that merges second takes the next minor and rebases. `flow/flow` is provisional, so its change takes the next minor
-of `0.x` (`docs/contract/versioning.md`, Provisional contracts).
+**Decision**: One bump per file per delta. One `record/decision` minor bump carries every field of this spec (plan,
+Contract deltas). Whichever of specs 001, 005 and 012 merges second takes the next minor and rebases, with a `STUB`
+marker until the parallel PR lands. `flow/flow` removes `GateDecisionRequest` (D2), a breaking change that the
+breaking check reports (`PYTHONPATH=tools/gen uv run python -m contracts_gen breaking --base origin/main`) and
+`docs/contract/versioning.md` announces under the pre-release rule; it is provisional, so it takes the next minor of
+`0.x`. No contract PR opens until B1 is ready, and the lead is asked first.
 
 **Why**: Specs 001 and 005 also change `record/decision`. One bump gives spec 001's swap tasks one version to wait
 on.

@@ -11,7 +11,7 @@ contracts.
 
 ## Wire entities, which have contracts
 
-### Transition request (`flow/flow`, B1; name is plan D2)
+### `TransitionRequest` (`flow/flow`, B1; replaces `GateDecisionRequest`, plan D2)
 
 | Field | Meaning | Rule |
 | --- | --- | --- |
@@ -36,14 +36,19 @@ Added by this spec, each optional and always filled by the writer:
 | `evidence_sha256` | the evidence assessment's canonical digest at the decision | FR-032 |
 | `confirms` | the migrated decisions this approval confirms | FR-046 |
 | `approval` on `void` | now allowed; filled on a user-named VOID | FR-047 |
-| citations | per plan D3 | spec 001 FR-016, FR-032 |
+| `relaxation` | the decision that set a gate's mode other than `ask` (plan D3) | FR-051 |
+| `accepts_intervals` | the decision on the same version that accepts the unproved intervals (plan D3) | FR-051 |
 
 Spec 005 adds `approval.manifest_sha256` beside `scope` (its FR-027).
 
 ### Design decision (`record/decision`, `design_decision`, B1)
 
-Added: the chosen options and the carry-forward disposition (FR-018), and the policy scope if plan D4 is (b). The
-migrated-gate trace is added if plan D5 is (a).
+Added, each optional:
+
+- the chosen options and the carry-forward disposition (FR-018);
+- `policy`, the policy file's sha256 before and after, for a policy change (FR-052, plan D4);
+- the prototype gate-key trace `{from, to}`, which only `record migrate` writes and the engine only reads (FR-053,
+  plan D5).
 
 ### Approval scope and item state (`flow/flow`, read)
 
@@ -53,7 +58,8 @@ owner decides after B7.
 
 ## In-process entities, which are not wire shapes
 
-- **Decision writer**: implements spec 001's `DecisionWriter`; renders a new decision. Its update call is plan D1.
+- **Decision writer**: implements spec 001's `DecisionWriter`; renders a new decision, an update, the index and the
+  link rewrites. Spec 001's boundary commits them (plan D1, task `bhn-mol-g7o.7`).
 - **Decision index**: `hw/decisions/index.md`, rendered from the decisions in number order.
 - **Addition**: an item at the next gate that no approval scope lists.
 - **Unconfirmed items**: the derived list of B8: every `changed_since_approval` item and every migrated gate approval

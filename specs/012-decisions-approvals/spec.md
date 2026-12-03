@@ -9,7 +9,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **Created**: 2026-12-02
 
-**Status**: Clarified 2026-12-03 (Q1 to Q5); awaiting owner sign-off
+**Status**: Clarified and signed off 2026-12-03; planned, with plan rulings D1 to D5 (lead, 2026-12-03)
 
 **Input**: The owner's spec list, item 16, "Decisions and approvals" (phase-2). It takes up `docs/specs/approvals.md`
 (blocks AP-1 to AP-9, requirements REQ-1 to REQ-22) for the capabilities `decision-records` and `scoped-reapproval`,
@@ -302,11 +302,13 @@ equal, and run the migrate reference test.
 
 **The transition request (AP-9)**
 
-- **FR-001**: The flow contract's `GateDecisionRequest` MUST become the request of `flow.transition`,
-  `{to?, version?, decision?, approval?}`: `to` names the stage, `version` the built version, `decision` a `void`, and
-  `approval` the human channel, who decided and their words. The generated files and the reference pages MUST follow,
-  and the contract check MUST record the bump that `docs/contract/versioning.md` gives a provisional contract.
-  Source: REQ-20, owner 2026-11-27 (`docs/contract/flow.md:62`), ADR-0017.
+- **FR-001**: The flow contract MUST publish `TransitionRequest`, `{to?, version?, decision?, approval?}`, as the
+  request of `flow.transition`, and MUST remove `GateDecisionRequest`. `to` names the stage, `version` the built
+  version, `decision` a `void`, and `approval` the human channel, who decided and their words. The generated files
+  and the reference pages MUST follow.
+  The removal is breaking, so the breaking-change check reports it and `docs/contract/versioning.md` announces it
+  under the pre-release rule, at the next minor of the provisional `0.x`.
+  Source: REQ-20, owner 2026-11-27 (`docs/contract/flow.md:62`), ADR-0017, lead ruling D2 2026-12-03.
 - **FR-002**: The request MUST refuse channel `form`, and a `by` or `quote` that is empty or only `White_Space`. The
   record contract still accepts `form` for existing records. Source: REQ-2, ADR-0018.
 - **FR-003**: The envelope contract's example that names `flow.record_provisional` MUST name `flow.transition`, and
@@ -433,10 +435,10 @@ equal, and run the migrate reference test.
 
 **Migrated decisions without a scope (AP-8)**
 
-- **FR-039**: After a reload, the engine MUST find the migrated record's former gate approvals, which migrate left as
-  `kind: design` decisions with only an info finding, from the record alone, and MUST treat each as covering no items.
+- **FR-039**: After a reload, the engine MUST find the migrated record's former gate approvals from the gate-key
+  trace of FR-053, from the record alone, and MUST treat each as covering no items.
   It MUST NOT treat one as covering the whole stage. Source: REQ-17, ADR-0019 amendment 2026-11-27,
-  `docs/contract/record-migration.md:137`, owner 003-Q4 (migrate deprecated).
+  `docs/contract/record-migration.md:137`, owner 003-Q4 (migrate deprecated), lead ruling D5.
 - **FR-040**: The next human gate's gate card MUST list those decisions, and only those. Source: REQ-17, owner
   2026-11-28 (`docs/contract/flow.md:88`).
 - **FR-041**: The user's approval at that gate through `flow.transition` MUST confirm them, and the decision it writes
@@ -482,6 +484,23 @@ equal, and run the migrate reference test.
   operations spec, epic `bhn-32ac`, which owns it as bead `bhn-qnui` (owner, 2026-12-03).
   The catalogue MUST list it as `record.write_decision` under `record-ops`, planned for Phase 3, with that owner. It
   will wrap FR-005's writer and FR-013's update. Source: IR-214, owner 2026-12-03 (Q5, and the record-ops ruling).
+
+**Plan rulings 2026-12-03 (lead, D1 to D5)**
+
+- **FR-051**: `gate_decision` MUST gain two optional decision ids that the engine fills: `relaxation`, the decision
+  that set a gate's mode other than `ask` under a key-gates policy, and `accepts_intervals`, the decision that
+  accepts the unproved between-sample intervals of FR-011. The full-check packet MUST stay in `evidence`. Validate
+  MUST report a citation that names no decision, a decision that doesn't approve, or, for `accepts_intervals`, one
+  on another version. It is a minor bump. Source: spec 001 FR-016 and FR-032, REQ-4, lead ruling D3.
+- **FR-052**: A policy change MUST be recorded as a `design_decision` with a new optional `policy` scope: the
+  policy file's sha256 before and after the change. It follows the pattern of `commits` and `accepts`: only a
+  decision with this scope authorises a policy change, and only the one it names. It is a minor bump. Source:
+  spec 001 FR-030, lead ruling D4.
+- **FR-053**: `design_decision` MUST gain an optional trace of the prototype gate key, `{from, to}`, which keeps a
+  migrated gate approval findable after a reload (FR-039). Only `record migrate` writes it, an exception to spec 001
+  FR-018 and FR-061 (the engine as the normal writer, through the write boundary) that
+  `docs/contract/record-migration.md` documents. The engine only reads it, and the writer refuses it on
+  any other write. It is a minor bump. Source: REQ-17, ADR-0019 amendment 2026-11-27, lead ruling D5.
 
 ### Key Entities
 
@@ -558,8 +577,8 @@ equal, and run the migrate reference test.
 - A-5: The diff of FR-034 compares the item's values in the sealed version the approval names with its values now.
 - A-6: Link rewriting covers the record's Markdown links and decision citations in record documents and the index;
   text outside them is left alone.
-- A-7: Former gate approvals are found from the migrated record alone (migrate is deprecated and is not changed); how
-  is this spec's plan's design.
+- A-7: Former gate approvals are found from the migrated record alone, through the gate-key trace that `record
+  migrate` writes (FR-053). Migrate is deprecated; this is its one change here.
 - A-8: Phases: the writer, contracts and item states are Phase 2; `flow.transition` is Phase 3 (spec 001); the
   release refusal is Phase 4.
 - A-9: The design-decision tool `record.write_decision` (FR-050) is Phase 3 and belongs to the typed record
@@ -573,7 +592,7 @@ equal, and run the migrate reference test.
 | Bead | Covers | Single task? |
 |---|---|---|
 | `bhn-e8i` AP-9 | FR-001 to FR-004 | Yes (S). The contract feature; lands first. |
-| `bhn-pu2` AP-1 | FR-005 to FR-012, FR-047 | No (M): split numbering and index, request rules and approval, interval citation. |
+| `bhn-pu2` AP-1 | FR-005 to FR-012, FR-047, FR-051, FR-052 | No (M): split numbering and index, request rules and approval, interval citation. |
 | `bhn-uoi` update_decision | FR-013 | Yes, under AP-1's feature. |
 | `bhn-pl62` rewrite keeps number | FR-006, FR-014 | Yes, under AP-1's feature, after `bhn-uoi`. |
 | `bhn-ej4` AP-2 | FR-015 to FR-017 | Yes (S). |
@@ -582,7 +601,7 @@ equal, and run the migrate reference test.
 | `bhn-0mn` AP-5 | FR-024, FR-025, FR-027 | No (M): split the contract change from the per-item fingerprint; the latter waits on spec 007 (FR-048). |
 | `bhn-cy7` AP-6 | FR-028 to FR-033 | No (M): split item states and `reapproval_scope` from the evidence-digest binding. |
 | `bhn-3jc` AP-7 | FR-034 to FR-038, FR-049 | No (M): split the gate listing and re-approval from the freeze refusal and service. |
-| `bhn-4ic` AP-8 | FR-039 to FR-042, FR-046 | No (M): split finding the former approvals from confirmation and the freeze refusal. |
+| `bhn-4ic` AP-8 | FR-039 to FR-042, FR-046, FR-053 | No (M): split finding the former approvals from confirmation and the freeze refusal. |
 
 No other open bead without a `spec_id` belongs here. FR-026 has no bead; it is `evidence-assessment`'s. FR-048 is
 spec 007's work. FR-050 is bead `bhn-qnui` under the typed record operations epic `bhn-32ac`, not this spec's. FR-043
