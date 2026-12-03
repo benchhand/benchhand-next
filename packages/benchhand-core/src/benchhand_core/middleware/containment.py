@@ -121,18 +121,29 @@ def open_contained(reported: str | os.PathLike[str], context: CallContext) -> Co
     return ContainedFile(handle=_adopt(fd), root=located.root.name, path="/".join(located.parts))
 
 
-def check_contained(root: NamedRoot | None, path: str, context: CallContext) -> None:
+def check_contained(root: NamedRoot | None, path: str, context: CallContext) -> os.stat_result:
     """Apply every check of ``open_contained`` to ``path`` under ``root`` (None for the project) without reading a
-    byte of it, or raise ``InputOutsideRoots``. The file is opened and closed unread. ``path`` must be exactly the
-    contained relative path the open names under ``root``: an absolute or non-normal path, or one that resolves
-    into another root, is refused. A file missing inside the root raises the ``FileNotFoundError`` of the
-    open."""
+    byte of it, or raise ``InputOutsideRoots``. The file is opened and closed unread, and the ``fstat`` of the
+    descriptor the walk opened is returned. ``path`` must be exactly the contained relative path the open names
+    under ``root``: an absolute or non-normal path, or one that resolves into another root, is refused. A file
+    missing inside the root raises the ``FileNotFoundError`` of the open."""
     named = root is not None
     given = _under_named(root, path, context) if named else path
     contained = open_contained(given, context)
-    contained.handle.close()
+    with contained.handle as handle:
+        status = os.fstat(handle.fileno())
     if (contained.root, contained.path) != (root, path):
         raise _refusal("" if named else path, _NOT_CONTAINED)
+    return status
+
+
+def contained_place(reported: str | os.PathLike[str], context: CallContext) -> tuple[NamedRoot | None, str]:
+    """The root (None for the project) and the contained relative path ``open_contained`` names for ``reported``,
+    the pair ``check_contained`` takes. A link is resolved, and where roots nest the first that holds the file
+    names it. The file is opened and closed unread; a refusal raises ``InputOutsideRoots``."""
+    contained = open_contained(reported, context)
+    contained.handle.close()
+    return contained.root, contained.path
 
 
 def _under_named(root: NamedRoot, path: str, context: CallContext) -> str:

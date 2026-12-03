@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,7 @@ from benchhand_contracts import Envelope as CheckedEnvelope
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import Access, StageGateClass
+from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -31,6 +33,7 @@ from benchhand_core.middleware import (
     ChainSlots,
     Envelope,
     InputDigestMismatch,
+    InputIdentityChanged,
     InputOutsideRoots,
     JsonObject,
     NamedRoot,
@@ -39,6 +42,7 @@ from benchhand_core.middleware import (
     ReportedInput,
     Surface,
     ToolReport,
+    contained_place,
     findings,
 )
 from benchhand_core.middleware import step as step_module
@@ -542,6 +546,65 @@ def test_an_input_read_before_the_call_that_is_missing_raises_file_not_found(pro
         report.pre_read_input(None, "gone.toml", data=b"x\n")
 
     assert report.inputs == []
+
+
+def identity_of(path: Path) -> FileIdentity:
+    """The identity a descriptor of ``path`` gives, as the configuration loader takes it."""
+    with path.open("rb") as handle:
+        return file_identity(os.fstat(handle.fileno()))
+
+
+def test_an_input_read_before_the_call_whose_identity_still_holds_is_stamped_with_the_digest_given(
+    project: Project,
+) -> None:
+    loaded = b"[project]\nname = 'bracket'\n"
+    identity = identity_of(project.write("benchhand.toml", loaded))
+    report = ToolReport(context(project))
+
+    report.pre_read_input(None, "benchhand.toml", sha256=sha256(loaded), identity=identity)
+
+    assert report.inputs == [ReportedInput(root=None, path="benchhand.toml", sha256=sha256(loaded))]
+    assert report.refusals == []
+
+
+def test_an_input_read_before_the_call_that_was_replaced_since_registers_nothing(project: Project) -> None:
+    """A file renamed over the one read has another identity, so its bytes can't be vouched for unread."""
+    loaded = b"[project]\nname = 'bracket'\n"
+    path = project.write("benchhand.toml", loaded)
+    identity = identity_of(path)
+    project.write("staged.toml", b"[project]\nname = 'replaced'\n").replace(path)
+    report = ToolReport(context(project))
+
+    with pytest.raises(InputIdentityChanged) as raised:
+        report.pre_read_input(None, "benchhand.toml", sha256=sha256(loaded), identity=identity)
+
+    assert report.inputs == []
+    assert report.refusals == []
+    assert not isinstance(raised.value, (InputOutsideRoots, InputDigestMismatch, OSError))
+    assert "benchhand.toml" not in str(raised.value)
+
+
+def test_the_contained_place_of_a_link_inside_its_root_is_its_target(project: Project) -> None:
+    project.write("settings.toml", b"theme = 'dark'\n", under=project.config)
+    (project.config / "benchhand.toml").symlink_to("settings.toml")
+
+    place = contained_place(project.config / "benchhand.toml", context(project))
+
+    assert place == (NamedRoot.user_config, "settings.toml")
+
+
+def test_the_contained_place_of_a_file_where_roots_nest_is_under_the_project(project: Project) -> None:
+    nested = project.write("config/benchhand.toml", b"theme = 'dark'\n")
+    within = CallContext(
+        project_root=project.root,
+        session_id="session",
+        call_id="call-1",
+        benchhand_version=VERSION,
+        surface=Surface.cli,
+        user_config_root=nested.parent,
+    )
+
+    assert contained_place(nested, within) == (None, "config/benchhand.toml")
 
 
 # --- an input registered only when its digest matches (FR-049, FR-065, FR-066) --------------------------------
