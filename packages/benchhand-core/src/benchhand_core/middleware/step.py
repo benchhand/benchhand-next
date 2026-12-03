@@ -63,8 +63,8 @@ class InputDigestMismatch(Exception):
 
 class InputIdentityChanged(Exception):
     """The file ``ToolReport.pre_read_input`` opened isn't the identity the caller's own read saw, so nothing was
-    registered: the caller can't vouch for its bytes without reading them again. It is neither a refusal nor a
-    finding. Its message is fixed and names no path (FR-066)."""
+    registered: the caller reads the bytes again to vouch for them. Core gives it no finding code. Its message is
+    fixed and names no path (FR-066)."""
 
     def __init__(self) -> None:
         super().__init__(_IDENTITY_CHANGED)
