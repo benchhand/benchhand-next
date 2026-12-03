@@ -50,6 +50,7 @@ OUTBOUND_AND_COMMIT = [
     "policy.outbound",
     "validation.outbound",
     "audit.commit",
+    "cache.commit",
     "telemetry.commit",
 ]
 
@@ -151,7 +152,7 @@ def registry(tmp_path: Path) -> ToolRegistry:
 
 def chain(registry: ToolRegistry, recorder: Recorder) -> Chain:
     """A chain over the whole registry, as an edge builds it, with recording steps and bodies."""
-    tools = registry.tools()
+    tools = registry._tools_for_chain()  # noqa: SLF001
 
     def recording(tool: BoundTool) -> BoundTool:
         def run(call: CallState) -> Envelope:
@@ -315,8 +316,7 @@ class Spy:
 
 
 def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegistry, tmp_path: Path) -> None:
-    # STUB(bhn-mjd7): the audit position holds the shipped default step until the audit step lands; its bead
-    # reruns this check through the real audit entry. The provenance position holds the real step.
+    # Every position holds the real step but telemetry, whose commit fails so the chain log gets a line.
     name = f"secret.{SEED.replace('-', '_')}"
     seen: list[str] = []
     real = _steps_for(ChainSlots(), {})
@@ -325,7 +325,7 @@ def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegi
         telemetry=Spy(real.telemetry, seen, fails_on_commit=True),
     )
 
-    result = Chain._with_steps(registry.tools(), spied).call(
+    result = Chain._with_steps(registry._tools_for_chain(), spied).call(  # noqa: SLF001
         name, encoded({}), context(Surface.mcp, tmp_path)
     )
 
@@ -341,6 +341,10 @@ def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegi
     [line] = (tmp_path / ".benchhand" / "logs" / "chain.log").read_text().splitlines()
     assert "tool" not in json.loads(line)
     assert name not in line
+    [audit_file] = (tmp_path / ".benchhand" / "logs" / "audit").iterdir()
+    [entry] = audit_file.read_text().splitlines()
+    assert name not in entry
+    assert (json.loads(entry)["tool_sha256"], json.loads(entry).get("tool")) == (digest, None)
 
 
 def test_an_unknown_name_is_digested_in_the_audit_and_the_stamp_and_never_copied(

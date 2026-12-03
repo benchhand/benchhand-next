@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 from io import BufferedIOBase, BufferedReader
@@ -37,6 +38,13 @@ JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
 
 
+class CacheOutcome(StrEnum):
+    """How the cache slot answered a call that reached it."""
+
+    hit = "hit"
+    miss = "miss"
+
+
 class Surface(StrEnum):
     """Where a call came from. Edge code sets it, never a client value (FR-064)."""
 
@@ -58,6 +66,21 @@ class CallContext:
     user_config_root: Path | None = None
     package_root: Path | None = None
     provider_root: Path | None = None
+    state_dir: Path | None = None
+    """The user state directory the edge read from ``BENCHHAND_STATE_DIR``, or None for the platform's user state
+    folder (spec 011, FR-045; spec 003, FR-042). The core reads no environment variable of its own.
+    STUB(bhn-mol-fvtx.4): the edge resolves BENCHHAND_STATE_DIR into this field; until then it stays None."""
+
+
+@dataclass(frozen=True)
+class CallFacts:
+    """What the chain knows of a call that no step decides: when it began (``time.monotonic``, read before
+    dispatch), whether dispatch refused it (FR-064), and the job whose final result this pass finalises, which
+    only the finaliser sets (FR-043, FR-062). The audit entry reads them."""
+
+    started: float = field(default_factory=time.monotonic)
+    dispatch_refused: bool = False
+    finalised_job_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +230,8 @@ class CallState:
     audit entry and the stamp carry in its place (FR-043, FR-049). The raw name never enters the call's state, so no
     step can copy it (FR-066)."""
     context: CallContext
+    facts: CallFacts = field(default_factory=CallFacts)
+    """The chain's facts of the call, which no step changes."""
     report: ToolReport = field(init=False)
     """What the body reports, over the call's context."""
     arguments: JsonObject | None = None
@@ -218,6 +243,10 @@ class CallState:
     """A refused validation's codes and pointers, with no values."""
     envelope: Envelope | None = None
     """The result: a refusal, a cache answer or the body's envelope, once there is one."""
+    cache_outcome: CacheOutcome | None = None
+    """What the cache slot did with the call: None when it didn't look (an empty slot, a refused call, or a failed
+    lookup), ``miss`` when the cache had no answer, ``hit`` when it answered, in which case the envelope carries
+    the miss's stamp with ``cached`` true and the provenance step leaves that stamp alone (FR-050, FR-053)."""
     added: list[Finding] = field(default_factory=list)
     """The findings steps added that the chain hasn't yet placed in the envelope."""
     added_owners: list[str | None] = field(default_factory=list)
@@ -268,7 +297,8 @@ class Step(Protocol):
         ...
 
     def commit(self, call: CallState) -> None:
-        """After the whole outbound pass, on the audit and telemetry steps only: record the final result."""
+        """After the whole outbound pass, on the audit, cache and telemetry steps only, in that order: record the
+        final result, and on the cache step store an ``ok`` miss."""
         ...
 
 

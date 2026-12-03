@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple, get_args
 
 import yaml
@@ -31,7 +31,7 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.validation import redacted_pointer
 from pydantic import BaseModel
 
-from benchhand_core.flow.cel import CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
+from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
 from benchhand_core.flow.definition import (
     CheckedExpression,
     Contribution,
@@ -46,8 +46,8 @@ from benchhand_core.flow.definition import (
 )
 from benchhand_core.flow.expected import FULL_SWEEP, PINNED_CHECK_IDS, pinned_evidence, same_value
 from benchhand_core.flow.expressions import FoundExpression, standalone_expressions
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, capped, file_bound
-from benchhand_core.flow.literals import literal_offsets, mask_message
+from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, bounded_excerpt, capped, file_bound
+from benchhand_core.flow.literals import scan
 from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import pointer as json_pointer
@@ -57,7 +57,12 @@ FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
 RULES_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/rules.schema.json"
 RULE_LIST_FILE = f"{RULES_SCHEMA}#/$defs/RuleListFile"
+_PROJECT_PATH = (
+    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+)
 CONTRIBUTION_SCHEMA = "https://benchhand.github.io/benchhand/contracts/policy/contribution.schema.json"
+# STUB(bhn-rfso.2): the named root of a provider's files, written as the first segment of a finding's `path`.
+PROVIDER_ROOT = "provider"
 
 NOT_YAML = "flow.load.not_yaml"
 DUPLICATE_KEY = "flow.load.duplicate_key"
@@ -66,6 +71,7 @@ DUPLICATE_GATE = "flow.load.duplicate_gate"
 UNDECLARED_GATE = "flow.load.undeclared_gate"
 REAPPROVAL_SCOPE = "flow.load.reapproval_scope_unsupported"
 UNKNOWN_SLOT = "flow.load.unknown_slot"
+RESERVED_ROOT = "flow.load.reserved_root"
 EXPRESSION = "flow.load.expression_invalid"
 NOT_BOOLEAN = "flow.load.expression_not_bool"
 CEL_UNAVAILABLE = "flow.load.cel_unavailable"
@@ -165,6 +171,10 @@ _GATE_STEPS = _gate_steps()
 # The strict loader states the line of the key it refuses as "line N: …" (record/formats.py).
 _STRICT_LINE = re.compile(r"line (\d+):")
 
+# In place of the checker's text about an expression that holds a literal, or that the scan can't read surely: a
+# checker can quote a fragment of a literal unquoted, so no masking of its text is safe (FR-064).
+CHECKER_WITHHELD = "the checker's text isn't shown, since the expression holds a literal"
+
 
 def _caret(location: Location | None) -> str:
     return "" if location is None else " " * (location.column - 1) + "^"
@@ -195,20 +205,23 @@ class _Document:
         location = self.locator.at(at)
         return LoadIssue(code, self.file, at, location.line, location.column, None, _caret(location), message)
 
-    def expression_issue(self, code: str, found: FoundExpression, offset: int, message: str) -> LoadIssue:
-        """An issue at `offset` in a standalone expression, with the expression's masked source line as its
-        excerpt, and the message's quotes of its literals elided (FR-064)."""
+    def expression_issue(
+        self, code: str, found: FoundExpression, offset: int, message: str, checker: str | None = None
+    ) -> LoadIssue:
+        """An issue at `offset` in a standalone expression, with the expression's source line as its excerpt, each
+        literal's content elided (FR-064). The excerpt is left out when the literal scan is unsure of a literal's
+        bounds. `checker` is the checker's text about the expression: the message adds its first line only when
+        the expression surely holds no literal, and a fixed clause in its place otherwise (fail closed)."""
         location = self.locator.at_offset(found.pointer, offset)
-        excerpt = self.locator.excerpt(found.pointer, location.line, literal_offsets(found.text))
+        scanned = scan(found.text)
+        excerpt = (
+            self.locator.excerpt(found.pointer, location.line, scanned.masked) if scanned.certain else None
+        )
+        if checker is not None:
+            shown = checker.split("\n", 1)[0] if scanned.plain else CHECKER_WITHHELD
+            message = f"{message}: {shown}"
         return LoadIssue(
-            code,
-            self.file,
-            found.pointer,
-            location.line,
-            location.column,
-            excerpt,
-            _caret(location),
-            mask_message(message, found.text),
+            code, self.file, found.pointer, location.line, location.column, excerpt, _caret(location), message
         )
 
 
@@ -711,13 +724,16 @@ class _Expressions:
                 EXPRESSION,
                 found,
                 _offset(found.text, issue.line, issue.column),
-                f"this {slot.value} expression doesn't check: {issue.message}",
+                f"this {slot.value} expression doesn't check",
+                issue.message,
             )
             for issue in result.issues
         ]
         if not issues and result.output_type not in (None, "bool"):
-            message = f"this {slot.value} expression gives {result.output_type}, not bool"
-            issues.append(document.expression_issue(NOT_BOOLEAN, found, 0, message))
+            message = f"this {slot.value} expression doesn't give bool"
+            issues.append(
+                document.expression_issue(NOT_BOOLEAN, found, 0, message, f"it gives {result.output_type}")
+            )
         if not issues and result.program is not None:
             self.checked.append(CheckedExpression(found.pointer, slot, result.program))
         return issues
@@ -733,6 +749,16 @@ def _rule_file(document: _Document, kind: RuleListKind) -> str | None:
     if not isinstance(file, str) or not document.clear(at) or violations(RULE_LIST_FILE, file):
         return None
     return file
+
+
+def _reserved_root(document: _Document, kind: RuleListKind) -> LoadIssue:
+    """The issue for a rule list of the flow in a top-level `provider` folder: a finding about it would read as a
+    policy provider's file (`_provider_file`), so the list is refused and not admitted."""
+    message = (
+        f"the {kind.value} rule list's file is in a top-level folder named {PROVIDER_ROOT}, the name findings keep "
+        "for a policy provider's files, so it can't be told apart from one: move the file"
+    )
+    return document.issue(RESERVED_ROOT, json_pointer("rules", kind.value, "file"), message)
 
 
 def _bound(verified: VerifiedRuleList | None, kind: RuleListKind, file: str) -> bool:
@@ -757,6 +783,9 @@ def _rule_lists(
     for kind in RuleListKind:
         file = _rule_file(document, kind)
         if file is None:
+            continue
+        if file.split("/", 1)[0] == PROVIDER_ROOT:
+            issues.append(_reserved_root(document, kind))
             continue
         rule_list = verified.get(kind)
         if rule_list is not None and _bound(rule_list, kind, file):
@@ -802,8 +831,26 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
 
 def _provider_file(provider: str, relative: str) -> str:
     """A provider's file as findings name it: the named root `provider`, the provider's name and the file's path
-    relative to the provider's root. It never holds a host path."""
-    return f"provider/{provider}/{relative}"
+    relative to the provider's root (FR-064).
+
+    Limit: `Finding` has no field for a named root, so a provider's file is `provider/<name>/<rel>` in `path`
+    until it has one. A project file can't take that name: the loader refuses a flow's rule list in a top-level
+    `provider` folder (`flow.load.reserved_root`), and every record file is under `hw/`.
+
+    It never holds a host path. A name the host gives that isn't a plain relative path, such as an absolute path,
+    one with a `..` segment or one that starts with `~`, has no provenance the loader can verify: the finding
+    leaves the file out and names the provider's root, or the named root alone."""
+    # STUB(bhn-rfso.2): spec 008 adds a named root to Finding; until then the root is the first segment of `path`.
+    if "/" in provider or not _relative_name(provider):
+        return PROVIDER_ROOT
+    root = f"{PROVIDER_ROOT}/{provider}"
+    return f"{root}/{relative}" if _relative_name(relative) else root
+
+
+def _relative_name(path: str) -> bool:
+    """Whether `path` is a project path that names no host location: not absolute, with no `..` segment, drive
+    letter or backslash, and not home-relative (`~`, `~user`)."""
+    return not path.startswith("~") and not violations(_PROJECT_PATH, path)
 
 
 def _no_match_value(cel: FlowCel, kind: RuleListKind, output: str) -> bool:
@@ -930,6 +977,72 @@ def _contributed_requirements(
     return issues
 
 
+# The fixed text of a contributed requirement that doesn't check. The finding carries none of the checker's text,
+# and its excerpt elides each literal's content, as the flow's own expressions' do (FR-064).
+_CONTRIBUTED_INVALID = "this contributed gate_requirement expression doesn't check"
+_CONTRIBUTED_NOT_BOOLEAN = "this contributed gate_requirement expression doesn't give bool"
+_CONTRIBUTED_NO_PROGRAM = (
+    "the checker gave no checked program for this contributed gate_requirement expression"
+)
+
+
+def _requirement_expressions(contribution: Contribution) -> Iterable[tuple[tuple[str | int, ...], str]]:
+    """Each gate requirement a contribution gives, with its path in the contribution file, in file order of gate,
+    then step, then position."""
+    for gate_id, requirements in (contribution.contribution.gates or {}).items():
+        for step in PolicyGateRequirements.model_fields:
+            for position, expression in enumerate(getattr(requirements, step) or ()):
+                yield ("gates", gate_id, step, position), expression.root
+
+
+def _requirement_check(
+    source: _Document, parts: tuple[str | int, ...], text: str, result: CelCheck
+) -> list[LoadIssue]:
+    """The issues of one contributed requirement's check, each a fixed text at its place in the file: an issue the
+    checker found, an output that isn't bool, or no program with no issue, which is refused too (fail closed).
+
+    Each is located and excerpted as a flow expression's is: its source line with each literal's content elided,
+    or none when the literal scan is unsure, and its caret (FR-004, FR-064). It carries no checker text, and the
+    pointer's gate id is redacted."""
+    found = FoundExpression(json_pointer(*parts), text)
+    redacted = redacted_pointer(CONTRIBUTION_SCHEMA, parts)
+
+    def issue(code: str, offset: int, message: str) -> LoadIssue:
+        return replace(source.expression_issue(code, found, offset, message), pointer=redacted)
+
+    if result.issues:
+        return [
+            issue(EXPRESSION, _offset(text, given.line, given.column), _CONTRIBUTED_INVALID)
+            for given in result.issues
+        ]
+    if result.output_type not in (None, "bool"):
+        return [issue(NOT_BOOLEAN, 0, _CONTRIBUTED_NOT_BOOLEAN)]
+    if result.program is None:
+        return [issue(EXPRESSION, 0, _CONTRIBUTED_NO_PROGRAM)]
+    return []
+
+
+def _checked_requirements(
+    cel: FlowCel, contribution: Contribution, source: _Document
+) -> tuple[tuple[CheckedExpression, ...], list[LoadIssue]]:
+    """Each gate requirement a contribution gives, checked once against the gate-requirement scope into its checked
+    program, as the flow's own are (FR-004). A requirement that doesn't check refuses the load."""
+    checked = []
+    issues: list[LoadIssue] = []
+    for parts, text in _requirement_expressions(contribution):
+        try:
+            result = cel.check(ScopeSlot.gate_requirement, text)
+        except CelUnavailableError:
+            return (), [*issues, _issue(CEL_UNAVAILABLE, FLOW_FILE, None, _CEL_UNAVAILABLE_MESSAGE)]
+        found = _requirement_check(source, parts, text, result)
+        issues.extend(found)
+        if not found:
+            checked.append(
+                CheckedExpression(json_pointer(*parts), ScopeSlot.gate_requirement, result.program)
+            )
+    return tuple(checked), issues
+
+
 def _read_contribution(
     item: ContributionSource, limits: FlowLimits
 ) -> tuple[Contribution | None, _Document | None, list[LoadIssue]]:
@@ -968,7 +1081,9 @@ def _contribution_issues(
         issues.extend(found)
         if contribution is None or source is None:
             continue
-        contributions.append(contribution)
+        checked, expression_issues = _checked_requirements(cel, contribution, source)
+        contributions.append(replace(contribution, expressions=checked))
+        issues.extend(expression_issues)
         issues.extend(_contributed_lists(cel, contribution, limits))
         if gates_clear:
             issues.extend(_contributed_requirements(contribution, source, flow))
@@ -997,7 +1112,7 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
 
 def _in_file_order(issues: Iterable[LoadIssue], limits: FlowLimits) -> tuple[LoadIssue, ...]:
     ordered = sorted(
-        issues,
+        (bounded_excerpt(issue, limits) for issue in issues),
         key=lambda issue: (issue.file != FLOW_FILE, issue.file, issue.line or 0, issue.column or 0),
     )
     return capped(tuple(ordered), FLOW_FILE, limits)
@@ -1018,7 +1133,9 @@ def load_flow(
 
     `contributions` are the policy providers' contribution files as spec 002's host loaded them (FR-006; research R15):
     each file's raw bytes meet the bounds before the loader parses them. The engine calls no provider. A contributed list that doesn't end in its kind's no-match value, and a
-    requirement for a gate the flow doesn't declare or a step its gate lacks, are refused. `LoadedFlow` holds them
+    requirement for a gate the flow doesn't declare or a step its gate lacks, are refused. Each contributed gate
+    requirement is checked once into its checked program, as flow.yaml's are (FR-004), and one that doesn't check is
+    refused with a fixed finding that quotes none of it (FR-064). `LoadedFlow` holds them
     in ascending provider name.
 
     Without `cel`, the default `CelHostUnavailable` refuses the load with `flow.load.cel_unavailable`."""

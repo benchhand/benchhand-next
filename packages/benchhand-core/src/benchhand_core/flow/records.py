@@ -64,7 +64,8 @@ def safe_path(path: str) -> str:
     return path or documents.HW
 
 
-def _findings(record_error: RecordError) -> list[Finding]:
+def error_findings(record_error: RecordError) -> list[Finding]:
+    """The findings of `record_error`, each naming its file by a safe project path, with a fixed message."""
     path = safe_path(record_error.path)
     if isinstance(record_error, RecordSchemaError):
         return [
@@ -87,7 +88,7 @@ def read_evaluation_record(root: Path) -> EvaluationRecord:
     unsupported record version included, and each error gives its findings."""
     try:
         read = read_record(root)
-        findings = tuple(finding for found in read.errors for finding in _findings(found))
+        findings = tuple(finding for found in read.errors for finding in error_findings(found))
         record = None if findings else read.record()
     except (ValueError, RecursionError):
         # A value no validator can judge, or a finding the contract refuses: neither names a file safely.

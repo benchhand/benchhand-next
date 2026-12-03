@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts import schema_at, violations
+from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
@@ -77,7 +78,7 @@ def write_registry(folder: Path, *descriptors: BenchhandToolDescriptorProvisiona
     """A generated-registry folder: ``registry.json`` with one entry per descriptor, and each entry's bundled
     input and output schemas beside it. The entries name the ``NoArguments`` and ``NoPayload`` contracts; the
     bundled input schema has one property, ``value``, for the key field check, and every envelope passes the
-    output schema."""
+    output schema. Each bundle's ``$id`` and header match its entry, so the integrity checks at load pass."""
     folder.mkdir(parents=True, exist_ok=True)
     entries = []
     for descriptor in descriptors:
@@ -91,8 +92,18 @@ def write_registry(folder: Path, *descriptors: BenchhandToolDescriptorProvisiona
                 "output_schema": f"{name}.output.schema.json",
             }
         )
-        input_schema = {"$id": f"{CONTRACTS}tools/{name}.input.schema.json", "properties": {"value": {}}}
+        input_schema = {
+            "$id": f"{CONTRACTS}tools/{name}.input.schema.json",
+            "x-version": "0.1.0",
+            "x-contract": {"id": NO_ARGUMENTS_ID, "version": "0.1.0"},
+            "properties": {"value": {}},
+        }
+        output_schema = open_output_schema(name) | {
+            "x-version": "0.1.0",
+            "x-contract": {"id": ENVELOPE_SCHEMA_ID, "version": schema_at(ENVELOPE_SCHEMA_ID)["x-version"]},
+            "x-payload": {"id": NO_PAYLOAD_ID, "version": "0.1.0"},
+        }
         (folder / f"{name}.input.schema.json").write_text(json.dumps(input_schema))
-        (folder / f"{name}.output.schema.json").write_text(json.dumps(open_output_schema(name)))
+        (folder / f"{name}.output.schema.json").write_text(json.dumps(output_schema))
     (folder / "registry.json").write_text(json.dumps({"tools": entries}))
     return folder
