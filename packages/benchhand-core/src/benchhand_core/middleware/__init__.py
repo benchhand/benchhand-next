@@ -5,6 +5,7 @@
 """The middleware of the tool contract (spec 011): descriptor checks, and the chain every tool call passes."""
 
 from benchhand_core.middleware.audit import AuditStep
+from benchhand_core.middleware.build import BodyFactory, RunInputs, build_chain
 from benchhand_core.middleware.cache import Cache
 from benchhand_core.middleware.chain import BoundTool, Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot
@@ -24,6 +25,7 @@ from benchhand_core.middleware.step import (
     CallFacts,
     CallState,
     Envelope,
+    InputDigestMismatch,
     InputHandle,
     JsonObject,
     RefusedArgument,
@@ -33,12 +35,14 @@ from benchhand_core.middleware.step import (
     ToolReport,
     ValidationStep,
 )
-from benchhand_core.middleware.telemetry import Telemetry
+from benchhand_core.middleware.telemetry import TELEMETRY_FIELDS, Telemetry, TelemetryRecord
 from benchhand_core.middleware.validation import ContractValidation, InputModelMissing, ToolContractsMissing
 
 __all__ = [
+    "TELEMETRY_FIELDS",
     "ArgumentsRefused",
     "AuditStep",
+    "BodyFactory",
     "BoundTool",
     "Cache",
     "CallContext",
@@ -48,6 +52,7 @@ __all__ = [
     "ChainSlots",
     "ContractValidation",
     "Envelope",
+    "InputDigestMismatch",
     "InputHandle",
     "InputModelMissing",
     "InputOutsideRoots",
@@ -60,6 +65,7 @@ __all__ = [
     "RegisteredProvider",
     "RegistryRefused",
     "ReportedInput",
+    "RunInputs",
     "StageAllowed",
     "StageCheck",
     "StageCheckUnavailable",
@@ -68,11 +74,13 @@ __all__ = [
     "Step",
     "Surface",
     "Telemetry",
+    "TelemetryRecord",
     "ToolBody",
     "ToolContractsMissing",
     "ToolRegistry",
     "ToolReport",
     "ToolSchemas",
     "ValidationStep",
+    "build_chain",
     "parse_arguments",
 ]

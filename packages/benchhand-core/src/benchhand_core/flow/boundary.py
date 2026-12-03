@@ -22,7 +22,9 @@ so between benchhand writers the hash check and the replace are one critical sec
 4. **Publish.** It checks that the parent is still the last settled commit, that the id is free and that no
    decision file holds it, and that each read file still holds exactly the bytes it read, against a writer
    that doesn't take the flock. It then publishes the commit by the no-replace rename. Any of these refuses
-   with `flow.write.conflict` and changes nothing.
+   with `flow.write.conflict` and changes nothing. `WriteSession.commit` refuses a design decision that carries
+   a `migrated_gate` trace with `flow.write.migrated_gate`, before it renders it, and writes nothing: only record
+   migrate writes that trace (spec 012, FR-053; docs/contract/record-migration.md).
 5. **Complete.** It writes the decision, then each effect, each by the swap of `flow.swap`, then marks the
    commit done and moves the set-aside files to `settled/<DR-NNN>/`. A conflict in a swap stops the call
    there with every file where it is, and marks the commit superseded. An effect already installed stays at
@@ -55,6 +57,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.record.decision_schema import DesignDecision
 
 from benchhand_core.flow.commits import (
     Commit,
@@ -89,6 +92,7 @@ from benchhand_core.record.model import Decision
 from benchhand_core.record.store import DECISION_FILE, FLOW_EFFECT_DOCUMENTS, flow_lock
 
 CONFLICT = "flow.write.conflict"
+MIGRATED_GATE = "flow.write.migrated_gate"
 
 _CHANGED = "this file changed after the call read it"
 _STALE_PARENT = "another flow write settled after the call read the record"
@@ -98,6 +102,7 @@ _SWAP = "this file changed while the flow wrote it; the files beside it are kept
 _RECOVERED = "this file changed before the flow finished an earlier write, which is superseded"
 _DAMAGED = "this flow commit doesn't match its manifest, so it is superseded"
 _MARKER = "this flow commit's marker name holds something else, so the commit isn't settled"
+_MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
 # a file the boundary may not read: a link, a file that isn't regular, or one past its work bound
 _REFUSED = (FlowFileError, RecordTooLargeError)
 _UNREADABLE = (CommitDamagedError, FlowFileError, RecordTooLargeError)
@@ -262,7 +267,8 @@ class WriteSession:
     def commit(self, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
         """Write `decision`, with the id the boundary derives from what the call read, and each effect's new
         text, by `effects`' project path in write order. Each effect is a flow effect document the call read.
-        A recovery that found a conflict refuses the commit with it, and nothing is written."""
+        A recovery that found a conflict refuses the commit with it, and so does a design decision with a
+        migrated_gate trace, which only record migrate writes; then nothing is written."""
         if not self._open:
             raise RuntimeError("a write session commits once, while its flock is held")
         self._open = False
@@ -270,6 +276,9 @@ class WriteSession:
         recovery = self.state.recovery
         if recovery is not None and recovery.findings:
             return WriteOutcome(None, recovery.findings, recovery)
+        if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
+            refusal = error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE)
+            return WriteOutcome(None, (refusal,), recovery)
         try:
             return self._boundary._write(self.state, decision, effects)
         except _REFUSED as failure:  # before the publish: nothing is written

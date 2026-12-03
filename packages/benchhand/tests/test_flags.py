@@ -8,6 +8,7 @@ default with an error code."""
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -42,14 +43,41 @@ def test_the_shipped_flags_file_defines_each_flag_with_its_default_variant() -> 
         assert definition["variants"][definition["defaultVariant"]] is flag.default, flag.key
 
 
-def test_the_shipped_flags_file_decides_record_migration_off() -> None:
-    assert flags.decide(flags.file_provider()) == flags.FlagDecisions(record_migration=False)
+def test_the_shipped_flags_file_decides_every_flag_off() -> None:
+    decisions = flags.decide(flags.file_provider())
+    assert decisions == flags.FlagDecisions(enabled=frozenset())
+    assert decisions.record_migration is False
+
+
+def _turned_on(key: str) -> str:
+    return f'  {key}:\n    state: ENABLED\n    variants: {{"on": true, "off": false}}\n    defaultVariant: "on"\n'
+
+
+def test_a_flag_added_to_flags_is_decided_with_no_new_field(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    added = flags.BooleanFlag(
+        key="added-flag", default=False, kind="release", owner="sjors", remove_by=date(2030, 1, 1)
+    )
+    monkeypatch.setattr(flags, "FLAGS", (*flags.FLAGS, added))
+    decisions = flags.decide(flags.file_provider(_flags_file(tmp_path, "flags:\n" + _turned_on(added.key))))
+    assert decisions.enabled == {added.key}
+    assert decisions.record_migration is False
+
+
+def test_a_key_flags_yaml_turns_on_but_flags_lacks_is_never_enabled(tmp_path: Path) -> None:
+    """Fails closed: only a flag in ``FLAGS`` is decided, so a tool gated on an unknown key stays out of every
+    view, and the registry refuses a descriptor that names one (tool.flag_unknown)."""
+    body = "flags:\n" + _turned_on("ghost-flag") + _turned_on(KEY)
+    decisions = flags.decide(flags.file_provider(_flags_file(tmp_path, body)))
+    assert decisions.enabled == {KEY}
 
 
 def test_a_flags_file_with_record_migration_on_decides_it_on(tmp_path: Path) -> None:
     body = flags.FLAGS_FILE.read_text().replace('defaultVariant: "off"', 'defaultVariant: "on"')
     decisions = flags.decide(flags.file_provider(_flags_file(tmp_path, body)))
     assert decisions.record_migration is True
+    assert decisions.enabled == {flag.key for flag in flags.FLAGS}
 
 
 def test_an_enabled_flag_serves_its_default_variant_on_or_off(tmp_path: Path) -> None:

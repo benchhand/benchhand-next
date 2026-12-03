@@ -6,7 +6,7 @@ Provisional: one benchhand.toml, the user's or the project's, and their merge. E
 
 ## Diagrams
 
-1 types in 1 diagrams.
+4 types in 1 diagrams.
 
 ### 1. `benchhand`
 
@@ -17,6 +17,9 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | benchhand | association via `providers` | settings (provider/settings) | 0..1 |
+| benchhand | composition via `doctor` | DoctorSettings | 0..1 |
+| benchhand | composition via `setup` | SetupSettings | 0..1 |
+| benchhand | composition via `rules` | RulesSettings | 0..1 |
 
 Types of other contracts, drawn as stubs: [`provider/settings`](../provider/settings.md).
 
@@ -27,3 +30,36 @@ Types of other contracts, drawn as stubs: [`provider/settings`](../provider/sett
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `providers` | `settings` | no | The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) |
+| `doctor` | `DoctorSettings` | no | The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066) |
+| `setup` | `SetupSettings` | no | The setup table, the bounds of the managed download and its extraction (spec 009, FR-068) |
+| `rules` | `RulesSettings` | no | The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069) |
+
+### `DoctorSettings`
+
+The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `probe_timeout_s` | `integer` | no | How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066) |
+| `probe_max_output_bytes` | `integer` | no | The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066) |
+
+### `SetupSettings`
+
+The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `download_timeout_s` | `integer` | no | How long the managed download may take, in seconds (FR-068) |
+| `download_max_bytes` | `integer` | no | The most bytes the managed download may fetch (FR-068) |
+| `extract_max_bytes` | `integer` | no | The most bytes the extraction of a download may write (FR-068) |
+| `extract_max_entries` | `integer` | no | The most archive entries the extraction of a download may write (FR-068) |
+
+### `RulesSettings`
+
+The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `max_walk_entries` | `integer` | no | The most directory entries the walk of rules compile may visit under its root (FR-069) |
+| `max_walk_depth` | `integer` | no | How many levels below its root the walk of rules compile may descend (FR-069) |
+| `max_lists` | `integer` | no | The most rule lists one run of rules compile may compile (FR-069) |

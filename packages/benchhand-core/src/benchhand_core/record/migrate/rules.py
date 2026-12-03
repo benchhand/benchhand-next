@@ -108,8 +108,8 @@ RULES: tuple[Rule, ...] = (
     Rule(
         id="decision-gate",
         documents=DECISIONS,
-        changes="a MADR gate: {from, to} key is removed; the decision stays kind: design with its status, "
-        "and the result notes it",
+        changes="a MADR gate: {from, to} key becomes the migrated_gate trace; the decision stays kind: design "
+        "with its status, and the result notes it. A gate key the trace can't hold refuses the file",
         source="6575b883 (#318, a stage advance approved only on its gate decision)",
         fixture=_fixture("decision-gate"),
         transform=decisions.gate,

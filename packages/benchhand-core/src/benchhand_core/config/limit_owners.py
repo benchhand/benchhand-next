@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The modules that declare limits (ADR-0024, decision 2). Each owner declares its entries in its own module, as
+a ``LIMITS`` tuple of ``LimitEntry``, and registers nothing when imported. ``REGISTRY`` imports each module listed
+here on its first read and publishes every ``LIMITS`` at once. ``tests/test_limit_owners.py`` checks the list
+against every module that defines a module-level tuple of ``LimitEntry``, and that each listed module exports
+``LIMITS``."""
+
+from __future__ import annotations
+
+LIMIT_OWNERS: tuple[str, ...] = ("benchhand_core.env.limits",)
+"""The owner modules, by import name: spec 009's own limits (FR-077)."""

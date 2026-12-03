@@ -7,8 +7,8 @@
 On the way out the step builds the stamp from its own allowlist and puts it in the envelope's ``provenance`` part,
 on every envelope, refusals and errors included. The stamp names the tool, or for an unknown tool name only the
 sha256 of that name (FR-049); the benchhand version; the tool's input and payload contracts as the registry names
-them; the arguments digest when validation passed; each input the body read through ``CallState.report.open_input``,
-sorted by root and path; each provider the body reported, sorted by name; and ``cached``. It holds no time and no
+them; the arguments digest when validation passed; each input the body read through ``CallState.report.open_input``
+or the edge read before the call and reported through ``CallState.report.pre_read_input``, sorted by root and path; each provider the body reported, sorted by name; and ``cached``. It holds no time and no
 call id, so equal calls give equal stamps (FR-050).
 
 A provider is stamped with the name, version and code digest its host registered, never with what the provider
@@ -26,19 +26,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from benchhand_contracts import ProvenanceStamp, violations
+from benchhand_contracts import ProvenanceStamp, ProviderManifest, violations
 from benchhand_contracts.models.tool.provenance_schema import ProvenanceProvider
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
-from benchhand_core.middleware.step import CacheOutcome, CallState, Envelope, JsonObject
+from benchhand_core.middleware.step import INPUT_DEF, CacheOutcome, CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Finding, Severity
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.registry import ToolSchemas
 
-INPUT_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceInput"
 PROVIDER_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceProvider"
 PROVIDER_OPTIONAL = frozenset(
     info.alias or name for name, info in ProvenanceProvider.model_fields.items() if not info.is_required()
@@ -57,6 +56,13 @@ class RegisteredProvider:
     name: str
     version: str
     code_sha256: str | None = None
+
+    @classmethod
+    def from_manifest(cls, manifest: ProviderManifest, code_sha256: str | None = None) -> RegisteredProvider:
+        """The provider as the host registered ``manifest``: its name and version and nothing else of the
+        manifest, with the code digest the provider's runtime reported, if any (FR-066). No other manifest field,
+        such as its summary, command or environment, reaches the stamp."""
+        return cls(name=str(manifest.name), version=str(manifest.version), code_sha256=code_sha256)
 
 
 class ProviderHost(Protocol):

@@ -38,6 +38,11 @@ Rules:
 - A later spec adds its table as a minor version, such as spec 42's `container`.
 - Each finding names the file, the line, the key and the expected type, and never copies the value (FR-063,
   FR-065, research R6).
+- `load_config` checks each path, links followed, before the read. A file that leads outside the folder that
+  holds it is never read. The finding is `settings.outside_roots` (provisional wording). Its fix says to
+  replace the link with the file, or to move the file inside that folder. The refused file contributes no
+  settings, and the values of the other valid layer still apply, so its keys take their defaults only where no
+  other layer sets them (FR-058, FR-061, FR-063, FR-065).
 - A field that is a registered limit takes its default and its minimum from its owner's model. The registry
   adds its ceiling and whether a project may raise it. A layer's value outside the range is refused per layer,
   and a project's raise of an entry without `project_may_raise` is ignored (FR-071 to FR-074, research R16).
@@ -210,6 +215,16 @@ failed step gives `error` with its finding first. `apply` without `consent` give
 `setup.plan_changed` and the new plan as its payload, and no step runs (FR-067). A dry run, a decline and a
 refusal make no setup change; the chain still writes its audit entry for each call (FR-070).
 
+**Provisional setup findings** (from PR 134, bead bhn-yvp5; wording under owner review on bhn-xb05). The
+planner adds these codes beyond the two above, until the owner settles them:
+
+| Code | When | Message |
+| --- | --- | --- |
+| `setup.source_failed` | A step source raised while making its plan, or gave a step the contract refuses. The planner refuses the planning call and any apply, and keeps none of that source's steps. | A setup step source couldn't plan its steps (errno or exception name), so the plan isn't complete. |
+| `setup.step_failed` | A step's source raised while it ran, or gave an outcome the planner doesn't know. Only that step fails. | The step (step id) failed (errno or exception name). |
+| `setup.root_unreadable` | The planner can't read the project root's file-system identity, which the digest binds. It refuses the planning call and any apply before it calls a source. | Setup can't read the project folder's identity (errno name), so it made no plan. |
+| `setup.freecad_declined` | The user declined the FreeCAD download. This warning's action names both ways to add FreeCAD later. | The FreeCAD download was declined, so drawings, assemblies and FEA stay unavailable until a supported FreeCAD is present. |
+
 ### Warm-up (Phase 4)
 
 Source: `contracts/env/warm.tsp`, namespace `Env.Warm`. `WarmInput` is `Tool.Descriptor.NoArguments` and carries
@@ -251,12 +266,20 @@ Each input model carries its descriptor as a `const` typed by `Tool.Descriptor.T
 `@extension("x-tool", …)` and `@extension("x-tool-payload", …)` (spec 011, R2). The values are in
 [plan.md, Spec 011 conformance](plan.md#spec-011-conformance).
 
+### Stub bodies (provisional)
+
+Until each tool's bead builds its body, `benchhand_core/tools/wiring.py` binds a stub, so the registry loads
+(011 FR-070). The stub ends the call in status `error` with one `tool.not_built` finding, "<tool> isn't built
+yet", provisional wording. A refusal can't carry it: the envelope requires a next action on `refused`, and no
+tool call fits. The stub reads and writes nothing. Each owner replaces its stub: `env.doctor` (bhn-95yf),
+`env.setup` (bhn-wqqi), `rules.compile` (bhn-iby0).
+
 ## Runtime entities, which have no contract
 
 | Entity | What it holds | Rule |
 | --- | --- | --- |
-| `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; FR-013, FR-072 |
-| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | registered once by its owner; a second entry with one name is refused at import; FR-071 |
+| `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; a command that works on a project, run outside one, is refused with finding `cli.project_required`, exit 1, and a fix that names `--project`. When a configuration file's bytes differ from those the edge parsed, the call gets finding `cli.config_changed` (provisional wording); FR-011, FR-013, FR-058, FR-072 |
+| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | declared once by its owner, in its `LIMITS` tuple; a name declared twice is refused at the registry's first read, and nothing is published; FR-071 |
 | `LimitValue` | a limit's value for one command and its source | from `resolve_limits()`, with a finding per refused or ignored value; FR-072 to FR-074 |
 | Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
 | `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |

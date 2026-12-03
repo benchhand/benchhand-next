@@ -281,6 +281,8 @@ A part record that breaks its schema, such as `mass_target: "12"`, raises `Recor
 
 The sha256 of the handle's bytes goes into `call.report.inputs`. The planned provenance step reads it into the stamp. A path outside every root, a part that became a link, or a file that isn't regular raises `InputOutsideRoots` and keeps the finding `chain.provenance.input_outside_roots` in `call.report.refusals`. No step places that finding yet, and an uncaught `InputOutsideRoots` becomes the error finding `chain.tool.failed`. The body mustn't open the same path another way.
 
+A caller that already holds the digest a file must have, such as one recorded at sealing, reads it with `call.report.read_input_matching(path, expected_sha256)`. It runs the same containment checks, reads the whole file and returns its bytes, and registers the input only when they hash to `expected_sha256`. On a mismatch it registers nothing and raises `InputDigestMismatch`, so the stamp never names a replacement file's digest. Core gives that exception no finding code: the caller maps it to its own refusal. An `expected_sha256` that isn't 64 lowercase hex digits raises `ValueError` before the file is opened.
+
 `BoundTool(descriptor, body)` binds the body to the descriptor, and `Chain` runs it:
 
 ```python

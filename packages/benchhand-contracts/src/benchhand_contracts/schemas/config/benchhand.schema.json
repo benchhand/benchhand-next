@@ -4,13 +4,25 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "providers": {
       "description": "The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)",
       "$ref": "../provider/settings.schema.json"
+    },
+    "doctor": {
+      "description": "The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066)",
+      "$ref": "#/$defs/DoctorSettings"
+    },
+    "setup": {
+      "description": "The setup table, the bounds of the managed download and its extraction (spec 009, FR-068)",
+      "$ref": "#/$defs/SetupSettings"
+    },
+    "rules": {
+      "description": "The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069)",
+      "$ref": "#/$defs/RulesSettings"
     }
   },
   "examples": [
@@ -27,7 +39,94 @@
         "timeouts": {
           "solver/solve": 1800
         }
+      },
+      "doctor": {
+        "probe_timeout_s": 10
+      },
+      "setup": {
+        "download_timeout_s": 3600,
+        "extract_max_entries": 100000
+      },
+      "rules": {
+        "max_walk_depth": 16
       }
     }
-  ]
+  ],
+  "$defs": {
+    "DoctorSettings": {
+      "description": "The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "probe_timeout_s": {
+          "description": "How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 5
+        },
+        "probe_max_output_bytes": {
+          "description": "The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 65536
+        }
+      }
+    },
+    "SetupSettings": {
+      "description": "The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "download_timeout_s": {
+          "description": "How long the managed download may take, in seconds (FR-068)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800
+        },
+        "download_max_bytes": {
+          "description": "The most bytes the managed download may fetch (FR-068)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 2147483648
+        },
+        "extract_max_bytes": {
+          "description": "The most bytes the extraction of a download may write (FR-068)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 8589934592
+        },
+        "extract_max_entries": {
+          "description": "The most archive entries the extraction of a download may write (FR-068)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 200000
+        }
+      }
+    },
+    "RulesSettings": {
+      "description": "The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_walk_entries": {
+          "description": "The most directory entries the walk of rules compile may visit under its root (FR-069)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 10000
+        },
+        "max_walk_depth": {
+          "description": "How many levels below its root the walk of rules compile may descend (FR-069)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 32
+        },
+        "max_lists": {
+          "description": "The most rule lists one run of rules compile may compile (FR-069)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 256
+        }
+      }
+    }
+  }
 }
