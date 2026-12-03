@@ -1,0 +1,135 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Data model: FreeCAD runtime
+
+**Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md)
+
+The published shapes are TypeSpec under `contracts/` (ADR-0017). This page lists their fields and the rules beyond them. Models marked *in-process* are Python types in `benchhand_core.freecad` or `providers/freecad`, with no wire form.
+
+## Supported-version list (`contracts/env/freecad-versions.tsp`, new, 0.1.0)
+
+`FreecadVersions`: `versions`, at least one.
+
+`FreecadVersion`:
+
+| Field | Rule |
+| --- | --- |
+| `version` | three numbers, `^[0-9]+\.[0-9]+\.[0-9]+$`; unique in the list |
+| `status` | `supported`, `deprecated` or `removed` (FR-003) |
+| `release_url` | https, the release page the downloads and checksums come from |
+| `platforms` | at least one `FreecadPlatform`, each platform name at most once (FR-001) |
+
+`FreecadPlatform`: `name` (`macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-aarch64`), `kind` (`dmg`, `appimage`), `url` (https), `sha256` (64 lowercase hex).
+
+Rules beyond the schema, checked by `versions.py` at load:
+
+- the list ships as package data, and a list that fails its contract stops the lookup with a finding, not a crash;
+- the newest `supported` version for the platform is the one offered (FR-014).
+
+## Install record (`contracts/env/freecad-install.tsp`, new, 0.1.0)
+
+`FreecadInstall`, kept as `install.json` in each managed install, written last:
+
+| Field | Rule |
+| --- | --- |
+| `version`, `platform`, `kind`, `url`, `sha256` | as in the list entry it came from |
+| `freecadcmd` | relative to the install folder, `/` separators, no drive and no `..` segment |
+| `installed_at` | spec 004's `Timestamp` |
+
+A folder without a valid record is not an install. A record whose executable resolves outside its install is not listed (FR-012).
+
+## Probe report (`contracts/env/freecad-probe.tsp`, new, 0.1.0)
+
+`FreecadProbeReport`:
+
+| Field | Rule |
+| --- | --- |
+| `verdict` | `supported`, `deprecated`, `unsupported` or `unknown` under owner decision D3 (a); with D3 (b), also `absent` |
+| `executable`, `found_via` | the lookup's selection; `found_via` is `environment`, `managed`, `path`, `macos-app` or `appimage` |
+| `version`, `version_status` | the version read and what the list holds for it, or `unlisted` |
+| `modules` | one boolean per module of FR-039's base cases; a module the job didn't report is false |
+| `facts`, `fix` | `env/doctor`'s `DoctorFact` and fix text, so doctor and the probe say the same thing |
+
+`supported` and `deprecated` need a clean exit and every module imported (FR-037).
+
+## Lookup (*in-process*)
+
+- **Host**: the platform name, the home folder, the environment, and the managed root of R4. Tests build one by hand, and spec 009's `test_freecad_check_uses_spec28_lookup` uses that.
+- **Candidate**: an executable, the place that found it, and its version when read.
+- **LookupResult**: one of three outcomes (FR-008):
+  - `Selected`: the executable, the place, the version and its status, `supported` or `deprecated`;
+  - `Refused`: the candidate, its version and status, and a fix naming the supported versions and the managed download;
+  - `Absent`: no candidate, and the fix `benchhand setup`.
+
+  Each carries the findings for skipped managed installs (FR-012).
+
+Order and selection (FR-005, FR-006, FR-042):
+
+1. When `FREECADCMD` is set, it is the only candidate. An unusable or unsupported one is `Refused`.
+2. Otherwise the places are tried in order: managed (newest version first), PATH (`freecadcmd`, then `FreeCADCmd`), the macOS bundle, the AppImage location. The first supported or deprecated candidate is `Selected`.
+3. With no such candidate, the first one found is `Refused`. With none, the result is `Absent`.
+
+With `--allow-unsupported`, an unlisted or unreadable candidate is `Selected` with status `unlisted`, and every result it gives is UNKNOWN (FR-009). A `removed` one stays `Refused`.
+
+## Download step (*in-process*)
+
+`DownloadStep` takes the platform's offer, the consent, the registry's bounds and a transport. Tests pass a local transport. Its outcome is `installed` with the record, or `failed` with a finding. The step is in one of these states:
+
+```text
+offered → staging → verified → extracted → published
+   └─────────┴─────────┴──────────┴──→ failed (staging cleaned, any earlier install untouched)
+```
+
+Each arrow past `offered` checks its bounds. `published` is one atomic rename into a destination resolved again just before it (FR-016).
+
+## FreeCAD environment (*in-process*)
+
+`FreecadEnvironment`, one for each environment key (FR-024):
+
+| Part | Content |
+| --- | --- |
+| key | FreeCAD version and platform, each addon's url and commit, the lock's sha256, each pinned file's sha256 |
+| `site/` | the lock's packages for FreeCAD's Python (R6) |
+| `Mod/<addon>/` | each addon at its verified commit, without its `.git` folder (R7) |
+| `user/` | the private FreeCAD user folder |
+| marker | spec 010's ready marker with the complete key (spec 010 FR-039) |
+
+A failed build leaves no marker, and gives `provider-environment-failed` (FR-025).
+
+## FreeCAD job (*in-process*, `providers/freecad`)
+
+`JobSpec`: the run id, the hook, its params, the result path inside `outDir` and the deadline. `JobResult`: the run id, a status and the hook's result body. A result whose run id differs, or that isn't complete JSON, is refused (FR-029).
+
+```text
+written → running → result seen → reaped
+             └──→ deadline or cancel → killed → hook fails with spec 010's outcome
+```
+
+## Limits (`contracts/config/benchhand.tsp`, `freecad` table, minor)
+
+| Entry | Default | Ceiling | Project may raise |
+| --- | --- | --- | --- |
+| `freecad.version_read_timeout_s` | 15 | 240 | no |
+| `freecad.probe_timeout_s` | 120 | 1,920 | no |
+| `freecad.addon_fetch_timeout_s` | 600 | 9,600 | no |
+| `freecad.addon_fetch_max_bytes` | 536,870,912 | 8,589,934,592 | no |
+
+The defaults are estimates, measured when the runtime lands (ADR-0024 Consequences; bead `bhn-3muc.1`).
+
+## Finding codes
+
+All under `freecad.`, with severity and a fix:
+
+- `freecad.absent` and `freecad.unsupported_version`;
+- `freecad.unusable_override` (FR-006);
+- `freecad.cache_unsafe` and `freecad.cache_untrusted` (FR-012, from the prior branch);
+- `freecad.download_digest_mismatch`, `freecad.download_limit` and `freecad.extract_refused` (FR-015 to FR-017);
+- `freecad.addon_commit_mismatch` and `freecad.addon_fetch_failed` (FR-020, FR-021);
+- `freecad.job_result_invalid` (FR-029);
+- `freecad.module_missing` (FR-037).
+
+Host diagnostics such as timeouts stay spec 010's `provider.*` codes.
