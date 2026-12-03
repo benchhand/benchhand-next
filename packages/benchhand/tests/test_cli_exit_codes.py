@@ -9,17 +9,20 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import typer.main
 from benchhand.cli import cli_app as app
+from benchhand.cli import edge as edge_module
 from benchhand.cli import main
-from benchhand.cli.edge import Edge
+from benchhand.cli.edge import REGISTRY_UNREADABLE, Edge, Host
 from benchhand.cli.exit_codes import exit_code
 from benchhand.flags import RECORD_MIGRATION
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
+from benchhand_core.middleware.registry import REGISTRY_FILE
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from typer.testing import CliRunner
 
@@ -148,19 +151,34 @@ def _leaf_commands() -> list[list[str]]:
     return paths
 
 
-MALFORMED = [
-    [],
-    ["--no-such-option"],
-    ["\x00", "not/a/path"],
-    ["--undo"],
-    ["--apply", "--resume", "--undo", "x", "y"],
+USAGE = 2
+REFUSED = 1
+OK = 0
+SWEEP = [
+    # (command, extra arguments, exit code, text the output must hold). A usage error holds Click's message;
+    # the migrate rows with a message from app.py reach record_migrate's own argument checks, past the flag.
+    (["version"], [], OK, "0."),
+    (["version"], ["--no-such-option"], USAGE, "No such option"),
+    (["version"], ["\x00", "not/a/path"], USAGE, "unexpected extra argument"),
+    (["version"], ["--undo"], USAGE, "No such option"),
+    (["version"], ["--apply", "--resume", "--undo", "x", "y"], USAGE, "No such option"),
+    (["record", "migrate"], [], USAGE, "expected the project's hw/ directory"),
+    (["record", "migrate"], ["--no-such-option"], USAGE, "No such option"),
+    (["record", "migrate"], ["\x00", "not/a/path"], USAGE, "embedded null character"),
+    (["record", "migrate"], ["--undo"], USAGE, "requires an argument"),
+    (["record", "migrate"], ["--apply", "--resume", "--undo", "x", "y"], USAGE, "takes no HW"),
+    (["record", "migrate"], ["--resume", "hw"], USAGE, "hw: expected the project's hw/ directory"),
+    (["record", "migrate"], ["--undo", "x", "hw"], USAGE, "takes no HW, --apply or --resume"),
+    (["record", "migrate"], ["not-hw"], USAGE, "expected the project's hw/ directory"),
 ]
 
 
 @pytest.fixture
 def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A host that is all under ``tmp_path``: HOME, the XDG directories and the working directory, which holds a
-    synthetic project. Nothing of the real user's configuration or state is read or written."""
+    synthetic project. Nothing of the real user's configuration or state is read or written. The record-migration
+    flag is on, through the flag provider the edge reads its flags from (the shipped flags.yaml has it off), so
+    ``record migrate`` reaches its argument checks."""
     for name, folder in {
         "HOME": "home",
         "XDG_CONFIG_HOME": "xdg/config",
@@ -173,32 +191,70 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     project = tmp_path / "project"
     shutil.copytree(LAMP_ARM_HW, project / "hw")
     monkeypatch.chdir(project)
+    provider = InMemoryProvider({RECORD_MIGRATION.key: InMemoryFlag("on", {"on": True, "off": False})})
+    monkeypatch.setattr(edge_module, "file_provider", lambda: provider)
     return project
 
 
-@pytest.mark.parametrize("path", _leaf_commands(), ids=" ".join)
-@pytest.mark.parametrize("extra", MALFORMED, ids=lambda extra: " ".join(extra) or "no-args")
-def test_sweep_no_traceback_and_exit_2_only_for_usage(
-    path: list[str], extra: list[str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Every registered command, given malformed input, ends cleanly through ``main()``: parsing the invocation,
-    building the edge and running the command raise nothing, print no traceback, and exit 2 only through Click's
-    usage error (a usage line or Typer's Error box) or the edge's own infrastructure refusal (FR-064)."""
-    assert isolated_host.is_dir()
+def _run_main(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    """The exit code and the combined output of ``main(args)``."""
     code = 0
     try:
-        main([*path, *extra])
+        main(args)
     except SystemExit as leave:
         code = leave.code if isinstance(leave.code, int) else 1
     captured = capsys.readouterr()
-    output = captured.out + captured.err
+    return code, captured.out + captured.err
+
+
+@pytest.mark.parametrize("row", SWEEP, ids=[" ".join([*path, *extra]) for path, extra, _, _ in SWEEP])
+def test_sweep_each_row_ends_with_its_outcome(
+    row: tuple[list[str], list[str], int, str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every registered command, given malformed input, ends cleanly through ``main()`` with the outcome the row
+    names: parsing the invocation, building the edge and running the command raise nothing, print no traceback,
+    and exit 2 only as Click's usage error. A row that ends otherwise, such as an edge that couldn't be built
+    (``error `` and exit 2) or a disabled command (exit 1), fails here."""
+    path, extra, expected, text = row
+    assert isolated_host.is_dir()
+    code, output = _run_main([*path, *extra], capsys)
     assert "Traceback" not in output
-    assert code in {0, 1, 2}, output
-    if code == 2:
-        assert "Usage:" in output or "─ Error ─" in output or output.startswith("error "), output
+    assert code == expected, output
+    assert text in output, output
+    if expected == USAGE:
+        assert "Usage:" in output or "─ Error ─" in output, output
+        assert not output.startswith("error "), output
 
 
-def test_the_sweep_sees_the_registered_commands() -> None:
-    """The sweep can fail by vacuity: it must cover the commands registered today."""
-    assert ["version"] in _leaf_commands()
-    assert ["record", "migrate"] in _leaf_commands()
+@pytest.mark.parametrize(
+    "registry",
+    [pytest.param(None, id="missing"), pytest.param("{not json", id="malformed")],
+)
+def test_an_unreadable_registry_is_an_infrastructure_refusal(
+    registry: str | None,
+    isolated_host: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-064: a registry the edge can't read stops ``main()`` before any command: ``error `` on stderr, exit 2,
+    no traceback, and no host path."""
+    folder = tmp_path / "registry"
+    if registry is not None:
+        folder.mkdir()
+        (folder / REGISTRY_FILE).write_text(registry)
+    real = Host.current
+    monkeypatch.setattr(Host, "current", lambda: replace(real(), registry_folder=folder))
+    code, output = _run_main(["version"], capsys)
+    assert code == 2
+    assert output.startswith(f"error {REGISTRY_UNREADABLE}"), output
+    assert "Traceback" not in output
+    assert str(tmp_path) not in output
+
+
+def test_the_sweep_covers_every_registered_command() -> None:
+    """The sweep can fail by vacuity: every registered leaf command has a row, and the two known ones exist."""
+    leaves = _leaf_commands()
+    assert ["version"] in leaves
+    assert ["record", "migrate"] in leaves
+    assert {tuple(path) for path, *_ in SWEEP} == {tuple(leaf) for leaf in leaves}
