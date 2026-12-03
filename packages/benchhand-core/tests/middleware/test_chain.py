@@ -50,7 +50,7 @@ INBOUND = ["validation.check", "policy.inbound", "audit.inbound", "provenance.in
 INBOUND += ["telemetry.inbound"]
 OUTBOUND_BEFORE_CUT = ["telemetry.outbound", "cache.outbound", "provenance.outbound"]
 OUTBOUND_AFTER_CUT = ["audit.outbound", "policy.outbound", "validation.outbound"]
-COMMIT = ["audit.commit", "telemetry.commit"]
+COMMIT = ["audit.commit", "cache.commit", "telemetry.commit"]
 
 
 def descriptor() -> BenchhandToolDescriptorProvisional:

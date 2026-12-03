@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import platformdirs
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
@@ -469,9 +470,10 @@ def test_a_failed_chain_log_write_is_dropped_and_the_call_still_returns(tmp_path
     assert result == baseline("body", tmp_path)
 
 
-def test_a_call_with_no_project_writes_no_chain_log_yet(
+def test_a_call_with_no_project_writes_its_chain_log_line_under_the_user_state_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The autouse fixture points HOME and XDG_STATE_HOME at a folder of this test's own.
     monkeypatch.chdir(tmp_path)
     scenario = Scenario(failing="telemetry", fails_on="outbound")
 
@@ -479,6 +481,8 @@ def test_a_call_with_no_project_writes_no_chain_log_yet(
 
     assert result == Scenario().call(None)
     assert list(tmp_path.iterdir()) == []
+    [line] = (platformdirs.user_state_path("benchhand") / "logs" / "chain.log").read_text().splitlines()
+    assert json.loads(line)["code"] == codes.TELEMETRY_FAILED
 
 
 # A step that changes the call in place and then raises leaves no change behind (PR #10 review).
