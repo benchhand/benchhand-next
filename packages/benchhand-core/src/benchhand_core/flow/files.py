@@ -38,13 +38,12 @@ from pathlib import Path
 
 from benchhand_contracts import Finding
 
+from benchhand_core.flow.findings import NOT_REGULAR, OUTSIDE_ROOT
 from benchhand_core.flow.records import safe_path
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error
 from benchhand_core.record.store import FolderWalk, bounded_read, byte_limit, walk_to
 
-OUTSIDE_ROOT = "flow.file.outside_root"
-NOT_REGULAR = "flow.file.not_regular"
 PATH_REFUSED = "record.path_refused"  # the record store walk's refusal of a link or a moved folder
 
 _MESSAGES = {

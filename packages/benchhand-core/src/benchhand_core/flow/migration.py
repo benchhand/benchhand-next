@@ -106,6 +106,16 @@ from benchhand_core.flow.boundary import (
 from benchhand_core.flow.commits import decision_files
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.files import FlowFileError, ProjectAnchor, project_anchor, read_confined
+from benchhand_core.flow.findings import (
+    INVALID_RESULT,
+    MOVED,
+    OTHER_PROFILE,
+    OTHER_PROJECT,
+    PREVIEW_CHANGED,
+    SECTION_NOT_AVAILABLE,
+    TRACE_UNGATED,
+    UNSETTLED,
+)
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.records import error_findings, read_evaluation_record
 from benchhand_core.middleware.digest import canonical_sha256
@@ -135,14 +145,6 @@ __all__ = [
 HYBRID = FlowDefinition(id="hybrid", revision=1)
 
 PRODUCT = documents.PRODUCT.path
-SECTION_NOT_AVAILABLE = "flow.migration.not_available"
-PREVIEW_CHANGED = "flow.migration.preview_changed"
-OTHER_PROFILE = "flow.migration.other_profile"
-UNSETTLED = "flow.migration.unsettled"
-OTHER_PROJECT = "flow.migration.other_project"
-MOVED = "flow.migration.moved"
-TRACE_UNGATED = "flow.migration.trace_ungated"  # provisional (bhn-dktw)
-INVALID_RESULT = "flow.migration.invalid_result"
 
 _SLUG = "flow-profile-hybrid"
 _TITLE = "The flow profile moves to hybrid, revision 1"
@@ -350,6 +352,10 @@ def _effective(decisions: Mapping[str, Decision], ignored: frozenset[str]) -> li
     return sorted((d for d in decisions.values() if d.id not in ignored), key=_number)
 
 
+def _decision_file(decision: Decision) -> str:
+    return documents.decision_path(f"{decision.id}-{decision.slug}.md")
+
+
 def _ungated_traces(
     decisions: Mapping[str, Decision], ignored: frozenset[str], flow: Flow
 ) -> tuple[Finding, ...]:
@@ -358,7 +364,7 @@ def _ungated_traces(
     the decision and quotes nothing of its trace."""
     gated = {(edge.from_, edge.to) for edge in flow.edges if edge.gate is not None}
     return tuple(
-        warning(TRACE_UNGATED, documents.decision_path(f"{d.id}-{d.slug}.md"), _TRACE_UNGATED, subject=d.id)
+        warning(TRACE_UNGATED, _decision_file(d), _TRACE_UNGATED, subject=d.id)
         for d in _effective(decisions, ignored)
         if isinstance(d.front, DesignDecision)
         and d.front.migrated_gate is not None
@@ -541,8 +547,8 @@ def _plan(read: _Read, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
         project=read.project,
     )
     missing = tuple(
-        error(SECTION_NOT_AVAILABLE, PRODUCT, message)
-        for name, message in _MESSAGES.items()
+        error(SECTION_NOT_AVAILABLE, PRODUCT, _MESSAGES[name])
+        for name in _MESSAGES
         if getattr(shown, name) is NOT_AVAILABLE
     )
     invalid = () if isinstance(commitments, Unavailable) else _result_refusals(product, commitments)

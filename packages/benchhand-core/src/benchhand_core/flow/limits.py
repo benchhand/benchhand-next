@@ -27,11 +27,12 @@ import yaml
 from benchhand_core.config.limits import DEFAULT_CEILING_FACTOR, DEPTH_CEILING
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadIssue
-
-LIMIT_EXCEEDED = "flow.load.limit_exceeded"
-TOO_MANY_ISSUES = "flow.load.too_many_issues"
-ALIAS_NOT_ALLOWED = "flow.load.alias_not_allowed"
-EVAL_LIMIT_EXCEEDED = "flow.eval.limit_exceeded"
+from benchhand_core.flow.findings import (
+    ALIAS_NOT_ALLOWED,
+    EVAL_LIMIT_EXCEEDED,
+    LIMIT_EXCEEDED,
+    TOO_MANY_ISSUES,
+)
 
 
 @dataclass(frozen=True)
@@ -90,12 +91,12 @@ def _whole_file(code: str, file: str, message: str) -> LoadIssue:
 
 def _alias_issue(file: str, alias: yaml.AliasEvent) -> LoadIssue:
     line, column = alias.start_mark.line + 1, alias.start_mark.column + 1
-    message = f"{file} uses an alias to a collection here; an alias may name only a scalar, so the file isn't parsed"
+    message = "this file uses an alias to a collection here; an alias may name only a scalar, so the file isn't parsed"
     return LoadIssue(ALIAS_NOT_ALLOWED, file, "", line, column, None, " " * (column - 1) + "^", message)
 
 
 def _depth_issue(file: str, max_depth: int) -> LoadIssue:
-    message = f"{file} nests deeper than flow.max_depth, {max_depth} levels, so it isn't parsed"
+    message = f"this file nests deeper than flow.max_depth, {max_depth} levels, so it isn't parsed"
     return _whole_file(LIMIT_EXCEEDED, file, message)
 
 
@@ -130,7 +131,7 @@ def file_bound(file: str, raw: bytes, limits: FlowLimits) -> LoadIssue | None:
     `flow.load.limit_exceeded`, and an alias to a collection gives `flow.load.alias_not_allowed`. Nothing is
     parsed into nodes, and text that isn't UTF-8 is left to the parse that follows."""
     if len(raw) > limits.max_file_bytes:
-        message = f"{file} is over flow.max_file_bytes, {limits.max_file_bytes} bytes, so it isn't parsed"
+        message = f"this file is over flow.max_file_bytes, {limits.max_file_bytes} bytes, so it isn't parsed"
         return _whole_file(LIMIT_EXCEEDED, file, message)
     try:
         text = raw.decode("utf-8")
