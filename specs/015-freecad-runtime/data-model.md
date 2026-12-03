@@ -23,7 +23,7 @@ The published shapes are TypeSpec under `contracts/` (ADR-0017). This page lists
 | `release_url` | https, the release page the downloads and checksums come from |
 | `platforms` | at least one `FreecadPlatform`, each platform name at most once (FR-001) |
 
-`FreecadPlatform`: `name` (`macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-aarch64`), `kind` (`dmg`, `appimage`), `url` (https), `sha256` (64 lowercase hex).
+`FreecadPlatform`: `name` (`macos-arm64`, `linux-x86_64`, `linux-aarch64`; FR-004), `kind` (`dmg`, `appimage`), `url` (https), `sha256` (64 lowercase hex).
 
 Rules beyond the schema, checked by `versions.py` at load:
 
@@ -48,7 +48,7 @@ A folder without a valid record is not an install. A record whose executable res
 
 | Field | Rule |
 | --- | --- |
-| `verdict` | `supported`, `deprecated`, `unsupported` or `unknown` under owner decision D3 (a); with D3 (b), also `absent` |
+| `verdict` | `supported`, `deprecated`, `unsupported` (a failed import or a non-zero exit) or `unknown`. An absent or refused FreeCAD gets no report: the lookup's refusal is the answer (ruling D3, FR-037) |
 | `executable`, `found_via` | the lookup's selection; `found_via` is `environment`, `managed`, `path`, `macos-app` or `appimage` |
 | `version`, `version_status` | the version read and what the list holds for it, or `unlisted` |
 | `modules` | one boolean per module of FR-039's base cases; a module the job didn't report is false |
@@ -92,13 +92,26 @@ Each arrow past `offered` checks its bounds. `published` is one atomic rename in
 
 | Part | Content |
 | --- | --- |
-| key | FreeCAD version and platform, each addon's url and commit, the lock's sha256, each pinned file's sha256 |
+| key | FreeCAD version, platform and Python ABI, each addon's url and commit, the lock's sha256, each pinned file's sha256 |
 | `site/` | the lock's packages for FreeCAD's Python (R6) |
-| `Mod/<addon>/` | each addon at its verified commit, without its `.git` folder (R7) |
+| `Mod/<addon>/` | each addon, extracted from its commit archive after the lock's SHA-256 matched (R7) |
 | `user/` | the private FreeCAD user folder |
 | marker | spec 010's ready marker with the complete key (spec 010 FR-039) |
 
 A failed build leaves no marker, and gives `provider-environment-failed` (FR-025).
+
+## Provider lock (`providers/freecad/requirements.lock`, ruling D1)
+
+A requirements file with a hash for every entry, referenced by the manifest's `lock` with its SHA-256 (spec 005 FR-032):
+
+- the provider's own packages and the addons' packages, as wheels for FreeCAD's bundled ABI, `cp311` for 1.1.4, on each of the three platforms;
+- one entry for each addon's commit archive, its URL and its SHA-256. F4 reads these itself and doesn't pass them to the installer.
+
+A wheel for another ABI fails the build with `freecad.lock_abi_mismatch` (FR-046).
+
+## Runtime report (`contracts/provider/protocol.tsp`, spec 010, minor; ruling D2)
+
+An optional object in the `initialize` result: the runtime's name (`freecad`) and version, and each addon's url and commit. The host keeps it per process, as it keeps `codeDigest`, and gives it to spec 011's stamp through `ProviderUse`. Until spec 010's minor lands, F5 carries it as a provider-side stub that the host ignores.
 
 ## FreeCAD job (*in-process*, `providers/freecad`)
 
@@ -128,7 +141,8 @@ All under `freecad.`, with severity and a fix:
 - `freecad.unusable_override` (FR-006);
 - `freecad.cache_unsafe` and `freecad.cache_untrusted` (FR-012, from the prior branch);
 - `freecad.download_digest_mismatch`, `freecad.download_limit` and `freecad.extract_refused` (FR-015 to FR-017);
-- `freecad.addon_commit_mismatch` and `freecad.addon_fetch_failed` (FR-020, FR-021);
+- `freecad.addon_digest_mismatch`, `freecad.addon_fetch_failed` and `freecad.addon_extract_refused` (FR-020, FR-021);
+- `freecad.lock_abi_mismatch`, naming the lock's ABI and FreeCAD's (FR-046);
 - `freecad.job_result_invalid` (FR-029);
 - `freecad.module_missing` (FR-037).
 

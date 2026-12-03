@@ -13,7 +13,6 @@ These runs prove each block once it lands. The test files are named in the plan'
 ## Prerequisites
 
 - `uv sync --all-packages` in a checkout of the branch.
-- `git` on PATH.
 - No FreeCAD is needed, except for the last run.
 
 ## 1. The list and the contracts (F1)
@@ -59,10 +58,12 @@ Expected: the eleven producer tests of `bhn-unr7` pass against a local transport
 uv run pytest -q packages/benchhand-core/tests/freecad/test_freecad_environment.py
 ```
 
-Expected, with two local fixture addon repositories and a lock:
+Expected, with two addon commit archives on a local fixture server and a lock:
 
 - the environment holds both addons at their commits and the locked packages;
-- a fixture repository whose fetched commit differs from the pin fails the build with `freecad.addon_commit_mismatch`, and the provider's hooks give UNKNOWN;
+- an archive served with other bytes fails the build with `freecad.addon_digest_mismatch`, and the provider's hooks give UNKNOWN;
+- an archive with a link or a `..` member is refused with `freecad.addon_extract_refused`, and nothing is written outside staging;
+- a lock whose wheels are for another ABI is refused with `freecad.lock_abi_mismatch`;
 - a lock with one byte changed is refused before any install;
 - a fixture FreeCAD install and user folder are byte for byte unchanged after every build (SC-005).
 
@@ -81,7 +82,7 @@ Expected: the five ported runner cases pass, with zero processes of a job's grou
 benchhand freecad probe
 ```
 
-Run it with a stand-in FreeCAD that imports every module, then one that fails an import. Expected: verdict `supported` with exit 0, then `unsupported` naming the module with a non-zero exit. A copy of a project's record, sealed output and flow state are byte for byte unchanged.
+Run it with a stand-in FreeCAD that imports every module, then one that fails an import. Expected: verdict `supported` with exit 0, then `unsupported` naming the module with a non-zero exit. With no FreeCAD, the command exits 2 and prints the lookup's refusal, with the fix `benchhand setup`. A copy of a project's record, sealed output and flow state are byte for byte unchanged.
 
 ## 7. The compatibility suite (F7, User Story 6), with a real FreeCAD
 

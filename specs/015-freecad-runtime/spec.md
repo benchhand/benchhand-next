@@ -126,16 +126,16 @@ A user without FreeCAD runs `benchhand setup` and agrees to the download. Spec 0
 
 ### User Story 4 - A FreeCAD provider runs with its addons and their Python dependencies pinned (Priority: P2)
 
-A provider's manifest lists addons at full commit ids and a hashed lock of their pure-Python dependencies, as SheetMetal needs networkx. Before the provider runs, the runtime installs each addon at its commit, checks that the checkout is that commit, installs the locked packages, and makes them visible only to that provider's FreeCAD.
+A provider's manifest lists addons at full commit ids and a hashed lock of their pure-Python dependencies, as SheetMetal needs networkx. Before the provider runs, the runtime installs each addon at its commit, checks the commit archive's SHA-256 against the lock, installs the locked packages, and makes them visible only to that provider's FreeCAD.
 
 **Why this priority**: Sheet-metal unfold (list item 34) and the part-source generators need addons (CAD-libraries D-44, D-45). Spec 005 handed this spec the commit check (plan M19).
 
-**Independent Test**: Build a FreeCAD environment for a synthetic provider with two addons from local fixture repositories and a lock. Then move one repository's commit so that the checkout differs from the pin, and change one byte of the lock.
+**Independent Test**: Build a FreeCAD environment for a synthetic provider with two addons served as commit archives by a local fixture server, and a lock. Then serve one archive with other bytes, and change one byte of the lock.
 
 **Acceptance Scenarios**:
 
 1. **Given** addons at their pinned commits and a matching lock, **When** the environment is built, **Then** the provider's FreeCAD imports the addons and the locked packages.
-2. **Given** a checkout whose commit isn't the pinned one, **When** the environment is built, **Then** it fails with `provider-environment-failed`, and the provider's hooks report UNKNOWN.
+2. **Given** an addon archive whose SHA-256 differs from the lock's, **When** the environment is built, **Then** it fails with `provider-environment-failed`, and the provider's hooks report UNKNOWN.
 3. **Given** any build, **When** it ends, **Then** neither the FreeCAD install nor the user's own FreeCAD settings and addon folder has changed.
 
 ---
@@ -180,7 +180,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - An AppImage's mount point is gone once the process ends. Paths a job reports inside the mount are read during the run, not afterwards (prototype `test_preflight.py:592`).
 - The managed folder holds a version that the list has since marked `removed`. The lookup refuses it as it refuses any removed version.
 - The platform has no download in the list, such as an architecture with no FreeCAD build. The download step isn't offered, and the doctor fix names a manual install of a supported version.
-- An addon repository is unreachable when the environment is built. The build fails for that provider only, and other providers keep working.
+- An addon's archive endpoint is unreachable when the environment is built. The build fails for that provider only, and other providers keep working.
 - A FreeCAD job writes outside its output folder. Spec 010's host refuses the unlisted file (010 FR-014).
 
 ## Requirements *(mandatory)*
@@ -222,8 +222,8 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 **Addons and their lock**
 
-- **FR-020**: For a `freecad` provider whose manifest lists addons, this spec's part of the `freecad` environment build MUST fetch each addon from its https url and check out its pinned commit. After checkout it MUST verify that the checked-out commit equals the pinned one, and MUST refuse the environment otherwise. (Source: spec 005 FR-031 and its M19 handoff to this spec, security review S4; CAD-libraries D-45, D-8; spec 010 FR-032; owner, clarify 2026-12-03, Q1.)
-- **FR-021**: The addon fetch MUST run no repository hooks, MUST NOT follow submodules, and MUST be bounded in time and bytes (FR-040). (Source: CWE-829, CWE-400; Constitution X.)
+- **FR-020**: For a `freecad` provider whose manifest lists addons, this spec's part of the `freecad` environment build MUST fetch each addon as the HTTPS archive of its pinned commit. The archive comes from the host's archive endpoint, such as GitHub's codeload tarball for the commit id. Before extracting anything, the build MUST check the archive's SHA-256 against the one the provider's lock records for that url and commit. A mismatch or a missing entry MUST refuse the environment. (Source: spec 005 FR-031 and its M19 handoff, security review S4; CAD-libraries D-45, D-8; owner, clarify 2026-12-03, Q1; lead ruling, 2026-12-03.)
+- **FR-021**: The addon fetch MUST use no git. It MUST extract the archive with the standard library, only inside its staging folder. It MUST refuse a link, a path that escapes the folder, and any entry that isn't a regular file or a folder, as bead `bhn-kumu` rules for storage. It MUST be bounded in time and bytes (FR-040). An addon whose host has no archive endpoint for a commit can't be pinned, and is a stated limit. (Source: CWE-22, CWE-59, CWE-400; lead ruling, 2026-12-03.)
 - **FR-022**: This spec's part of the `freecad` environment build MUST install the packages in a provider's `lock`. It MUST install them only when the lock's bytes match its sha256, and only as hash-pinned packages, under spec 010's builder policy. (Source: spec 005 FR-032 and its Phase 4 note; spec 010 FR-076; owner, clarify 2026-12-03, Q1.)
 - **FR-023**: The addons and the locked packages MUST be visible only to the FreeCAD process of the provider that declared them. They MUST be installed into a disposable folder for the environment key (FR-024), outside every FreeCAD install, and outside the user's own FreeCAD settings and addon folder. (Source: ADR-0013, "each provider runs in its own environment"; FR-018; spec 010 FR-034; owner, clarify 2026-12-03, Q1.)
 - **FR-024**: The environment key of a `freecad` provider MUST cover the FreeCAD version and platform, each addon's url and commit, the lock's sha256 and each pinned file's sha256. Providers with equal keys MAY share an environment. A changed key MUST rebuild. (Source: spec 010 FR-030, FR-039; owner, clarify 2026-12-03, Q1.)
@@ -238,7 +238,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **FR-030**: The runner MUST return as soon as a valid result exists, and MUST end the job's whole process group, including a child that lingers. (Source: prototype `test_freecad_assembly.py:44`; spec 010 FR-024.)
 - **FR-031**: A job past its deadline, or cancelled, MUST be stopped with its process group, and the hook MUST answer with spec 010's timeout or cancel outcome. (Source: spec 010 FR-018 to FR-022; Constitution V.)
 - **FR-032**: The hook bodies of `cad-app` (`drawing`, `assembly`, `fem`, `unfold`) and their params and results MUST NOT be defined here. This spec gives them the runner and the environment. (Source: spec 010 FR-063; capability `sheet-metal-unfold`; design plan §6.)
-- **FR-033**: The provider MUST report in each result the FreeCAD version and each addon commit it ran with, so spec 011's provenance stamp carries them. (Source: spec 011 FR-049 as spec 010 FR-029 cites it; CAD-libraries D-20, a generated STEP is frozen with its provenance.)
+- **FR-033**: The provider MUST report FreeCAD's version and each addon's url and commit once per process, as the runtime report of its `initialize` result. The host keeps it per process, as it keeps the code digest, so spec 011's provenance stamp carries it. (Source: spec 011 FR-049 as spec 010 FR-029 cites it; CAD-libraries D-20; lead ruling D2, 2026-12-03.)
 - **FR-034**: The host and the core MUST NOT import FreeCAD or the provider's code. Only the provider process imports FreeCAD. (Source: Constitution III; spec 010 FR-040.)
 - **FR-035**: Text from FreeCAD, its jobs and the addon fetch MUST reach a sink only through spec 010's disclosure filter. (Source: spec 010 FR-073; Constitution X.)
 
@@ -285,6 +285,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **FR-043**: The FreeCAD provider MUST NOT be declared resident. A crash of one hook's FreeCAD job MUST fail only that hook, and MUST NOT count as a crash of the provider process under spec 010's restart rule. (Source: owner, clarify 2026-12-03, Q3; spec 010 FR-026 to FR-028, A-6.)
 - **FR-044**: One environment variable MUST be able to replace the managed root, for a shared or read-only home. The ownership checks of FR-012 MUST apply to the folder it names. (Source: owner, clarify 2026-12-03, Q5; prior branch `docs/freecad-install.md`.)
 - **FR-045**: The spec of each hook that runs in FreeCAD MUST add its golden case to the compatibility suite when that hook lands: drawings, assembly solve and motion, and sheet-metal unfold. After that, FR-039's refusal MUST cover a failed golden case as well. The FreeCAD suite holds no FEM case, because FEA runs in `solver-calculix`. (Source: owner, clarify 2026-12-03, Q4; CAD-libraries D-18.)
+- **FR-046**: The lock of a built-in FreeCAD provider MUST hold the addons' packages and the provider's own, each pinned by hash. Its wheels MUST match the Python ABI of the FreeCAD it runs under: `cp311` for FreeCAD 1.1.4. When FreeCAD's bundled Python has another ABI, the environment build MUST refuse with one finding that names both ABIs. (Source: spec 005 FR-032; lead ruling D1, 2026-12-03.)
 
 ### Key Entities
 
@@ -305,7 +306,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 - **SC-002**: On a machine without FreeCAD, the lookup answers within 2 s, starts zero provider processes and opens zero network connections.
 - **SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs.
 - **SC-004**: A digest mismatch, a path escape, an outside link, a swapped destination and an oversize transfer each leave zero usable FreeCAD from that download and zero bytes written outside the managed folder. An interrupted publication leaves the earlier install usable in 100% of runs.
-- **SC-005**: An addon checkout at any commit other than the pinned one is refused in 100% of builds. After every build, the FreeCAD install and the user's FreeCAD folders are byte for byte unchanged.
+- **SC-005**: An addon archive whose bytes differ from the lock's SHA-256 is refused in 100% of builds. After every build, the FreeCAD install and the user's FreeCAD folders are byte for byte unchanged.
 - **SC-006**: Spec 009's swap beads `bhn-mfw8` and `bhn-unr7` and spec 010's `bhn-k9ib` pass against this spec's real lookup and download step.
 - **SC-007**: Every `supported` entry in a release has a passing compatibility-suite run on each listed platform.
 

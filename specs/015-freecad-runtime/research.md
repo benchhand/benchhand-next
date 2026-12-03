@@ -29,7 +29,7 @@ The spec has no open clarification. Each entry records a design decision, the re
   - `docs/freecad-install.md`'s accepted limits, as user docs (F3).
 - **Changed**:
   - the managed root moves from the macOS cache folder to the user data folder (R4);
-  - Windows and the `7z` and `zip` archive kinds go (R5);
+  - Windows, the Intel Mac and the `7z` and `zip` archive kinds go (R5);
   - the probe's own `DoctorFinding` model gives way to `env/doctor`'s fields;
   - the download bounds read spec 009's registry;
   - the module list is FR-039's base cases: Part, TechDraw and Assembly, where the prior list had `Import` in place of `Assembly`.
@@ -49,15 +49,15 @@ The spec has no open clarification. Each entry records a design decision, the re
 
 ## R5. Platforms and archive kinds
 
-- **Decision**: the version-list contract names four platforms, `macos-arm64`, `macos-x86_64`, `linux-x86_64` and `linux-aarch64`, and two archive kinds, `dmg` and `appimage`. An entry lists only the platforms that FreeCAD's release has a download for.
-- **Rationale**: benchhand runs natively only on macOS and Linux (spec 010 A-2, spec FR-004). The prior branch's Windows support and its `7z` and `zip` extractors have no user. Adding a platform later is a minor version.
-- **Alternatives**: keep them for the container's build. The container image installs FreeCAD in its own build (spec A-6), not through the managed download.
+- **Decision**: the version-list contract names three platforms, `macos-arm64`, `linux-x86_64` and `linux-aarch64`, and two archive kinds, `dmg` and `appimage`. An entry lists only the platforms that FreeCAD's release has a download for.
+- **Rationale**: the owner's answer of 2026-12-03 (Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`): macOS on Apple silicon and Linux, no Intel Mac, and Windows as a future spec (spec FR-004). The prior branch's Windows paths, its `7z` and `zip` extractors and its `macos-x86_64` entry go. Windows is the epic `bhn-7z0z`. Adding a platform later is a minor version.
+- **Alternatives**: keep the extractors for the container's build. The container image installs FreeCAD in its own build (spec A-6), not through the managed download.
 
 ## R6. How the provider's packages and the addons reach FreeCAD's Python
 
 - **Decision**: F4 builds each environment in spec 010's folder for its key:
   - `site/`: the lock's packages, installed with `uv pip install --require-hashes --no-deps --target site/ --python-version <FreeCAD's> --python-platform <host's>` from the lock file, after its sha256 matches (FR-022). spec 010's builder policy decides the index and the network;
-  - `Mod/<addon>/`: each addon checkout (R7);
+  - `Mod/<addon>/`: each addon, from its commit archive (R7);
   - `user/`: an empty FreeCAD user folder.
 
   The job runs `freecadcmd` with `PYTHONPATH=site/` and with `FREECAD_USER_HOME`, `FREECAD_USER_DATA` and `FREECAD_USER_TEMP` pointing into `user/`, whose `Mod` is a link to `Mod/`. So FreeCAD reads neither the user's settings nor their addons, and writes to neither (FR-023).
@@ -65,16 +65,21 @@ The spec has no open clarification. Each entry records a design decision, the re
 - **Alternatives**:
   - a venv on FreeCAD's Python with system site packages. That breaks on AppImages, as above;
   - installing into FreeCAD's own `Mod` or site folders. FR-018 and FR-023 forbid it.
-- **Open**: owner decision D1 settles which packages the lock may hold.
+- **Lock (ruling D1)**: the lock holds the addons' packages and the provider's own, with compiled wheels such as `pydantic-core` built for FreeCAD's bundled ABI, `cp311` for 1.1.4, on each of the three platforms. It also records each addon archive's SHA-256. Before any install, F4 reads FreeCAD's ABI tag from `freecadcmd` and compares it with the lock's. A mismatch refuses the build with `freecad.lock_abi_mismatch`, naming both (FR-046).
 
 ## R7. Fetching an addon at its commit
 
-- **Decision**: for each addon, `git init`, then `git fetch --depth 1 --no-tags --no-recurse-submodules <url> <commit>`, then `git checkout --detach FETCH_HEAD`, then `git rev-parse HEAD`. The last result must equal the pinned commit (FR-020). Git runs with `core.hooksPath` set to an empty folder, `protocol.allow=never` with only `https` allowed, no credential helper, and the allowlisted environment. Each fetch is bounded by `freecad.addon_fetch_timeout_s`, and the checkout's size by `freecad.addon_fetch_max_bytes` (FR-021). The `.git` folder is removed after the check.
-- **Rationale**: GitHub and most hosts serve a fetch of a single commit. A checkout by commit id needs no tag or branch to exist. The rev-parse check catches a host that answers with another object, which spec 005's handoff asks for (plan M19).
+- **Decision**: no git (lead ruling, 2026-12-03). For each addon, F4 builds the commit archive's URL from the addon's url and commit: for a GitHub repository, `https://codeload.github.com/<owner>/<repo>/tar.gz/<commit>`. It downloads the archive into private staging, streaming through SHA-256, under `freecad.addon_fetch_timeout_s` and `freecad.addon_fetch_max_bytes`. The digest must equal the one the provider's lock records for that url and commit, or the build stops before any extraction (FR-020). `tarfile` then extracts it into staging under bead `bhn-kumu`'s rules (FR-021):
+  - each member is created relative to the staging folder, one part at a time, with no link followed;
+  - a symbolic or hard link, a device, a FIFO, an absolute path, a `..` part and a NUL are refused;
+  - the entry count and the extracted bytes are bounded as F3's extractor bounds them.
+
+  The single top folder of the archive becomes `Mod/<addon>/`, published by one rename.
+- **Rationale**: a commit archive is one HTTPS download with a digest, like every other pinned file (spec 010 FR-071), so the host needs no `git` and runs no repository code. The commit id in the URL selects the tree, and the lock's SHA-256 pins its exact bytes, which stands in for spec 005's commit check after checkout (plan M19). GitHub doesn't guarantee that a commit's archive keeps the same bytes: its January 2023 compression change altered archive checksums and was rolled back after it broke pinned hashes (assumption, from memory; recheck at F4). So F7 refetches the pinned archives nightly, and a drift shows as a failed digest before a user meets it.
 - **Alternatives**:
-  - a source archive by commit. Its URL form differs per host, and its content can't be checked against the commit id;
-  - `git clone`. It fetches every branch, and it follows the default branch first.
-- **Need**: `git` on the host. Doctor reports it through the provider's manifest needs, and its absence fails F4's build with a fix.
+  - git fetch by commit with hooks off. It needs `git` on every host, and it runs more code on untrusted input;
+  - pinning the archives as `files` in the manifest. The lock already carries every hash of the environment (ruling D1).
+- **Limit**: an addon whose host serves no archive for a commit can't be pinned, so it can't be used. Each built-in addon is on GitHub.
 
 ## R8. The job runner
 
@@ -84,16 +89,16 @@ The spec has no open clarification. Each entry records a design decision, the re
 
 ## R9. The probe
 
-- **Decision**: the probe is the provider's `cli/run` hook `probe`. It runs `job_main.py` in probe mode, which prints one marker line with the version and the result of each module import. It returns an `Env.FreecadProbe` report. Where the host refuses to start the provider, the lookup's reason is the answer (owner decision D3).
+- **Decision**: the probe is the provider's `cli/run` hook `probe`. It runs `job_main.py` in probe mode, which prints one marker line with the version and the result of each module import. It returns an `Env.FreecadProbe` report. Where the host refuses to start the provider, the lookup's refusal is the answer (ruling D3, FR-037).
 - **Rationale**: FR-036 and FR-037. The marker line is from the prior branch's `in_freecad.py`.
-- **Alternatives**: see owner decision D3.
+- **Alternatives**: an in-process CLI entry point in the core, which could report every verdict. The lead kept FR-036's provider route.
 
 ## R10. The compatibility suite in CI
 
-- **Decision**: `tests/freecad_compat/` runs in its own workflow, `freecad-compat.yml`. It runs on a pull request that changes `freecad-versions.toml` or `providers/freecad`, and nightly on `main`, on `ubuntu-24.04`, `ubuntu-24.04-arm` and `macos-14` runners. It installs each `supported` and candidate entry through the real download step, and caches the archives by sha256. The base cases are a headless start, the version read, the imports Part, TechDraw and Assembly, the TechDraw templates, and the private user folder of R6. A hook spec adds its golden case under the same harness (FR-045). A check in the PR job refuses a list in which an entry became `supported` without a passing run for its sha256 (FR-039).
+- **Decision**: `tests/freecad_compat/` runs in its own workflow, `freecad-compat.yml`. It runs on a pull request that changes `freecad-versions.toml` or `providers/freecad`, and nightly on `main`, on `ubuntu-24.04`, `ubuntu-24.04-arm` and `macos-14` runners, one for each platform. It installs each `supported` and candidate entry through the real download step, and caches the archives by sha256. The base cases are a headless start, the version read, the imports Part, TechDraw and Assembly, the TechDraw templates, and the private user folder of R6. A hook spec adds its golden case under the same harness (FR-045). A check in the PR job refuses a list in which an entry became `supported` without a passing run for its sha256 (FR-039).
 - **Rationale**: `docs/testing.md` keeps FreeCAD out of the PR job. The nightly run catches a runner image change. Checking by the archive's sha256 ties the pass to the exact file.
 - **Alternatives**: run the suite in the end-to-end job. It would run on every labelled PR and nightly, but it couldn't gate the list change on its own.
-- **Limit**: `macos-x86_64` has no GitHub-hosted runner that is still current. That platform's entries are qualified on `macos-13` while it is available, and are otherwise listed only after a manual run.
+- **Windows**: no Windows runner in this spec. It belongs to the epic `bhn-7z0z`.
 
 ## R11. The prototype oracles ported as tests
 
