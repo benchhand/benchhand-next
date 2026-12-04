@@ -611,6 +611,35 @@ def test_the_flow_root_holds_only_its_commits_and_its_lock(
     assert sorted(os.listdir(project / ".benchhand" / "flow")) == [".lock", "commits"]
 
 
+@pytest.mark.parametrize("parent", [None, "commits"])
+def test_a_private_child_the_roots_access_refuses_is_refused_before_it_is_made(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path, parent: str | None
+) -> None:
+    """`Folder.make_private_child` checks the root's access before its `mkdir`: the flow root makes only
+    `commits/<DR-NNN>/`, so a child of another name in it, or in `commits/`, is refused and nothing is made."""
+    with _root(anchor, RootName.flow) as flow:
+        assert flow.make_folders("commits") is None
+        with _folder(flow, parent) as held:
+            shown = "/".join((".benchhand", "flow", *((parent,) if parent else ()), "child"))
+            _refused(held.make_private_child("child"), tmp_path, shown)
+    assert os.listdir(project / ".benchhand" / "flow") == ["commits"]
+    assert os.listdir(project / ".benchhand" / "flow" / "commits") == []
+
+
+def test_a_private_child_is_made_0700_and_held(anchor: ProjectAnchor, project: Path) -> None:
+    with _root(anchor, RootName.staging) as staging, _folder(staging) as held:
+        child = held.make_private_child("child")
+        assert isinstance(child, Folder), child
+        with child:
+            found = os.fstat(child.fd)
+            assert child.parts == ("child",)
+    assert stat.S_IMODE(found.st_mode) == 0o700
+    assert (found.st_dev, found.st_ino) == (
+        os.stat(project / ".benchhand" / "staging" / "child").st_dev,
+        os.stat(project / ".benchhand" / "staging" / "child").st_ino,
+    )
+
+
 def test_the_flow_lock_is_never_removed_replaced_or_renamed_onto(
     anchor: ProjectAnchor, project: Path, tmp_path: Path
 ) -> None:

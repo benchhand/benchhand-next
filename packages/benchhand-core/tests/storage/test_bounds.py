@@ -288,7 +288,7 @@ _MARKER = "synthetic-marker-5e1f"
 # A manifest the model can't parse, each holding the marker: none of its bytes may reach the finding.
 _UNREADABLE = {
     "an-unterminated-string": ('{"files": {"' + _MARKER).encode(),
-    "invalid-utf-8": ('{"files": {}, "note": "' + _MARKER).encode() + b'\xff\xfe"}',
+    "invalid-utf-8": ('{"' + _MARKER).encode() + b'\xff\xfe": {}}',
     "a-contract-break": ('{"files": "' + _MARKER + '"}').encode(),
     "trailing-garbage": ('{"files": {}} ' + _MARKER).encode(),
     "not-an-object": ('["' + _MARKER + '"]').encode(),
