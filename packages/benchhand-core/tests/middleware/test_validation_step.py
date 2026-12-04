@@ -590,7 +590,9 @@ def _with_output_path(path: str) -> JsonObject:
         pytest.param(_with_output_path(f"build/{SEED}/../../.git"), True, id="dot-dot-in-output-path"),
         pytest.param({**SEALED_PARTS, "path": "hw/versions/v4"}, True, id="prototype-path-with-build-digest"),
         pytest.param(
-            {k: v for k, v in SEALED_PARTS.items() if k != "build_digest"}, True, id="sealed-path-without-digest"
+            {k: v for k, v in SEALED_PARTS.items() if k != "build_digest"},
+            True,
+            id="sealed-path-without-digest",
         ),
     ],
 )
