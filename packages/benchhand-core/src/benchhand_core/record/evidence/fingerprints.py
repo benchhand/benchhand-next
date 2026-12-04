@@ -23,7 +23,12 @@ from benchhand_contracts.models.record.common_schema import Obligation
 
 from benchhand_core.record.evidence.guidelines import digests_for
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, refuse_too_large
+from benchhand_core.record.rules.assembly import (
+    AssemblyTooLargeError,
+    Inventory,
+    Occurrence,
+    refuse_too_large,
+)
 
 DOMAINS = (
     "use_case",
@@ -108,7 +113,7 @@ FAMILY_DOMAINS: tuple[tuple[str, frozenset[str]], ...] = (
     ("policy.", _EVERYTHING),
 )
 # Obligations the record itself decides, recomputed on every read and never stale (impact.py:135).
-RECORD_FAMILIES = ("intent.", "assembly.joint")
+RECORD_FAMILIES = ("intent.", "assembly.joint", "existing.")
 # A part that records no model_frame is modelled in assembly zero (assembly_data.py:33).
 DEFAULT_FRAME = "assembly_zero"
 
@@ -208,6 +213,16 @@ def record_artifacts(record: RecordView) -> dict[str, Any]:
     )
 
 
+def _existing_values(values: dict[str, Any], part: JsonMap) -> None:
+    """An existing part's `existing.dimensions` joins its geometry values, without its cited sources, and those
+    sources join `source` (FR-006). A part without `existing` is left as it was, so its digests don't move."""
+    dimensions = mapping(part.get("existing")).get("dimensions")
+    if dimensions is None:
+        return
+    values["geometry"]["existing"] = _without(dimensions, "sources")
+    values["source"]["existing.dimensions"] = items(mapping(dimensions).get("sources"))
+
+
 class _Values:
     """The values each domain of a subject depends on (impact.py:263 `_Record`)."""
 
@@ -251,6 +266,7 @@ class _Values:
         )
         values["source"] = {path: self.artifacts.get(path, sha) for path, sha in sorted(sources.items())}
         values["source"].update(self._guideline_sources(pn))
+        _existing_values(values, part)
         mounting = self.mounting_inputs(pn)
         if mounting is not None:
             values["occurrences"] = mounting
@@ -432,12 +448,22 @@ class _Values:
                 ids.add(req_id)
         return [self.record.requirements[i] for i in sorted(ids) if i in self.record.requirements]
 
+    def part_of(self, ref: Any) -> Any:
+        """The PN an interface end names: an `@id` resolved through the inventory, else `ref` itself (#333 impact.py
+        `part_of`, 2ef059f8). An end that resolves to nothing stays as it is and so is no member."""
+        if not (isinstance(ref, str) and ref.startswith("@")) or self.inventory is None:
+            return ref
+        found = self.inventory.resolve(ref)
+        return found.pn if isinstance(found, Occurrence) else ref
+
     def members(self, key: str) -> list[str]:
         """impact.py:413."""
         parts = self.record.parts
         if key in self.record.interfaces:
             interface = self.record.interfaces[key]
-            ends = (interface.get("from"), interface.get("to"), *items(interface.get("pair")))
+            ends = map(
+                self.part_of, (interface.get("from"), interface.get("to"), *items(interface.get("pair")))
+            )
             return sorted({p for p in ends if isinstance(p, str) and p in parts})
         if key.startswith("op:"):
             op = next((o for o in self.operations if o.get("id") == key[3:]), {})

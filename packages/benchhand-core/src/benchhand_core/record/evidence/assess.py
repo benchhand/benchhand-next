@@ -41,6 +41,7 @@ from benchhand_core.record.evidence.ledger import (
 from benchhand_core.record.evidence.obligations import required_checks, subject_of, uncovered_route
 from benchhand_core.record.evidence.packets import Candidate, OutcomeReading, packet_problems, read_outcomes
 from benchhand_core.record.evidence.paths import PATH_CODES, dependents, disposition_problems
+from benchhand_core.record.evidence.record_decided import record_decided
 from benchhand_core.record.evidence.results import LEVELS, NOT_REQUIRED, best, facets, worst
 from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
@@ -103,9 +104,12 @@ def _record_sources(state: _State) -> None:
     """intent.* and assembly.joint are decided by the record itself (evidence.py:739-750)."""
     joints = joint_results(state.record, _part_of(state.placed))
     use_case = assess_use_case(state.record)
+    decided = record_decided(state.record)
     for obligation in state.expected:
         found = state.candidates[obligation.id]
-        if obligation.family == "intent.use_case":
+        if obligation.id in decided:
+            found.append((decided[obligation.id].result, "record", decided[obligation.id].reason))
+        elif obligation.family == "intent.use_case":
             ready = ("pass", "record", "the use case is confirmed and supports a final choice")
             blocked = ("unknown", "record", "; ".join(use_case.blocking))
             found.append(ready if use_case.final_ready else blocked)
