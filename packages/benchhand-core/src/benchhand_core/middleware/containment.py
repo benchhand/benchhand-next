@@ -19,7 +19,9 @@ project-relative path, and never names the resolved path. A file missing inside 
 
 A caller that pins its own folder, such as the guide, uses ``open_beneath`` and ``open_folder_beneath``
 instead: they take a folder descriptor the caller holds and open a relative path beneath it, every part with
-``O_NOFOLLOW``, so no part may be a link at all, with the same ``O_NONBLOCK`` and ``fstat`` steps."""
+``O_NOFOLLOW``, so no part may be a link at all, with the same ``O_NONBLOCK`` and ``fstat`` steps. The descriptor
+must be a non-negative one that ``fstat`` shows is a folder: ``AT_FDCWD`` or a file's descriptor is refused
+before anything is opened, so the walk never starts from the working folder."""
 
 from __future__ import annotations
 
@@ -61,6 +63,7 @@ _UNREADABLE_NAME = "is empty or holds a NUL character"
 _NOT_CONTAINED = "is not the contained relative path of its root"
 _NOT_BENEATH = "is not a relative path of plain parts beneath its folder"
 _LINKED = "is a link or lies under one"
+_NO_FOLDER = "is not opened beneath a folder descriptor"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
 _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
@@ -125,18 +128,35 @@ def open_beneath(folder_fd: int, relative: str) -> BufferedReader:
     """Open the regular file ``relative`` read-only beneath the folder ``folder_fd`` holds open, or raise
     ``InputOutsideRoots``. Each part is opened relative to the one before, from ``folder_fd``, with
     ``O_NOFOLLOW``, so a part that is a link fails the open; an absolute path or a part that is empty, ``.`` or
-    ``..`` is refused before anything is opened. As in ``open_contained``, ``O_NONBLOCK`` keeps a FIFO or a device
-    from blocking the open, and ``fstat`` must show a regular file before it is cleared. ``folder_fd`` stays the
-    caller's to close. A missing part raises the ``FileNotFoundError`` of the open."""
-    fd = _open_beneath(folder_fd, _plain_parts(relative), relative, _FILE_FLAGS, _LINKED)
+    ``..`` is refused before anything is opened, as is a ``folder_fd`` that is negative, such as ``AT_FDCWD``, or
+    that ``fstat`` does not show to be a folder. As in ``open_contained``, ``O_NONBLOCK`` keeps a FIFO from
+    blocking the open, and ``fstat`` must show a regular file before it is cleared, so any other file is refused.
+    ``folder_fd`` stays the caller's to close. A missing part raises the ``FileNotFoundError`` of the open."""
+    parts = _beneath_folder(folder_fd, relative)
+    fd = _open_beneath(folder_fd, parts, relative, _FILE_FLAGS, _LINKED)
     return _as_regular(fd, relative)
 
 
 def open_folder_beneath(folder_fd: int, relative: str) -> int:
     """A descriptor of the folder ``relative`` beneath the folder ``folder_fd`` holds open, every part opened as
-    in ``open_beneath``, so none is a link, or ``InputOutsideRoots``. The caller owns the descriptor returned and
-    keeps ``folder_fd``."""
-    return _open_beneath(folder_fd, _plain_parts(relative), relative, _FOLDER_FLAGS, _LINKED)
+    in ``open_beneath``, so none is a link, and ``folder_fd`` checked as there, or ``InputOutsideRoots``. The
+    caller owns the descriptor returned and keeps ``folder_fd``."""
+    return _open_beneath(folder_fd, _beneath_folder(folder_fd, relative), relative, _FOLDER_FLAGS, _LINKED)
+
+
+def _beneath_folder(folder_fd: int, relative: str) -> tuple[str, ...]:
+    """The plain parts of ``relative``, once ``folder_fd`` is known to hold a folder open, or a refusal that
+    opened nothing. A negative descriptor, ``AT_FDCWD`` among them, would start the walk from the working
+    folder."""
+    parts = _plain_parts(relative)
+    try:
+        is_folder = folder_fd >= 0 and stat.S_ISDIR(os.fstat(folder_fd).st_mode)
+    except OSError as failure:
+        name = errno.errorcode.get(failure.errno or 0, "OSError")
+        raise _refusal(relative, f"{_NO_FOLDER} ({name})") from None
+    if not is_folder:
+        raise _refusal(relative, _NO_FOLDER)
+    return parts
 
 
 def _plain_parts(relative: str) -> tuple[str, ...]:

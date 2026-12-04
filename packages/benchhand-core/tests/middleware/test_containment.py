@@ -526,6 +526,52 @@ def test_open_folder_beneath_opens_a_plain_folder_and_refuses_a_linked_one(
             containment.open_folder_beneath(pinned_project, given)
 
 
+AT_FDCWD = getattr(os, "AT_FDCWD", -100 if sys.platform == "linux" else None)
+"""The descriptor that makes a ``dir_fd`` open resolve against the working folder. Python's ``os`` doesn't
+export it on every version, so Linux's value stands in where it is missing; elsewhere the case is skipped."""
+
+NOT_A_FOLDER: dict[str, Callable[[Tree], int]] = {
+    "AT_FDCWD": lambda tree: AT_FDCWD if AT_FDCWD is not None else -100,
+    "a negative descriptor": lambda tree: -1,
+    "a regular file's descriptor": lambda tree: os.open(tree.project / "hw" / "part.yaml", os.O_RDONLY),
+}
+"""A ``folder_fd`` that holds no folder open, built from the tree. ``AT_FDCWD`` resolves against the working
+folder."""
+
+
+@pytest.mark.parametrize("opener", ["file", "folder"])
+@pytest.mark.parametrize("case", NOT_A_FOLDER.keys())
+def test_a_descriptor_that_holds_no_folder_is_refused_before_anything_is_opened(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, case: str, opener: str
+) -> None:
+    if case == "AT_FDCWD" and AT_FDCWD is None:
+        pytest.skip("the platform has no AT_FDCWD")
+    # The working folder holds the very path asked for, so a walk from it would succeed.
+    monkeypatch.chdir(tree.project)
+    folder_fd = NOT_A_FOLDER[case](tree)
+    opens: list[str] = []
+    real_open = os.open
+
+    def spy(path: Any, *arguments: Any, **keywords: Any) -> int:
+        opens.append(os.fspath(path))
+        return real_open(path, *arguments, **keywords)
+
+    monkeypatch.setattr(os, "open", spy)
+    try:
+        with pytest.raises(InputOutsideRoots) as refused:
+            if opener == "file":
+                containment.open_beneath(folder_fd, "hw/part.yaml")
+            else:
+                containment.open_folder_beneath(folder_fd, "hw")
+    finally:
+        if folder_fd >= 0:
+            os.close(folder_fd)
+    finding = refused.value.finding
+    assert finding.code == findings.PROVENANCE_INPUT_OUTSIDE_ROOTS
+    assert str(tree.project) not in finding.model_dump_json()
+    assert opens == []
+
+
 FIFO_BENEATH = """
 import os
 import sys
