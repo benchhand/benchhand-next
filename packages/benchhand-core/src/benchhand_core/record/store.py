@@ -84,7 +84,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.fences import file_fence
+from benchhand_core.storage.fences import file_fence, shared_file_fence
 from benchhand_core.storage.layout import ProjectLayout
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
@@ -1019,6 +1019,20 @@ def flow_lock(root: Path | int) -> Iterator[None]:
 
 def _flow_locked(root: Path, path: str) -> contextlib.AbstractContextManager[None]:
     return flow_lock(root) if _is_flow_effect_target(path) else contextlib.nullcontext()
+
+
+@contextlib.contextmanager
+def flow_read_lock(root: Path | int) -> Iterator[bool]:
+    """Hold the flock on `.benchhand/flow/.lock` shared, waiting for it, and give True; give False, holding
+    nothing, when the fence or a folder of its path is absent. A reader's lock: it creates nothing, changes no
+    mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`."""
+    with contextlib.ExitStack() as stack:
+        try:
+            walk = stack.enter_context(walk_to(root, FLOW_LOCK_PATH, create=False))
+        except FileNotFoundError:  # a folder of the fence's path is absent: no writer has run
+            yield False
+            return
+        yield stack.enter_context(shared_file_fence(walk.folder, walk.name))
 
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------
