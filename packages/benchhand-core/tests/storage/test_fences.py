@@ -343,6 +343,136 @@ def test_an_existing_flow_lock_that_is_not_a_regular_file_is_refused_and_kept(
         assert (tmp_path / ".benchhand" / "target").read_bytes() == b"kept"
 
 
+_AS_ROOT = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root opens a mode-000 entry, so only another user is denied it"
+)
+
+
+def _folder(mode: int) -> Callable[[Path], None]:
+    def make(lock: Path) -> None:
+        lock.mkdir()
+        lock.chmod(mode)
+
+    return make
+
+
+# What a file fence's name may hold besides a regular file; each is refused before anything opens it.
+_ENTRIES: dict[str, Callable[[Path], None]] = {
+    "link": _a_link,
+    "folder": _folder(0o700),
+    "folder mode 000": _folder(0o000),
+    "fifo": os.mkfifo,
+}
+
+
+@_AS_ROOT
+@pytest.mark.parametrize("entry", sorted(_ENTRIES))
+def test_a_flow_lock_entry_that_is_not_a_regular_file_is_refused_before_it_is_opened(
+    tmp_path: Path, entry: str
+) -> None:
+    """FR-063, FR-070: `make_flow_lock` and `hold` classify the entry at `.lock` with the walk's anchored no-follow
+    lookup before they open it. A link, a folder at any mode or a FIFO gives the fence's fixed
+    `storage.path_refused`, never a raw `PermissionError`, and stays as it was. Skipped as root, whom mode 000
+    doesn't stop."""
+    layout = ProjectLayout(tmp_path)
+    layout.flow.mkdir(parents=True)
+    lock = layout.flow_lock
+    _ENTRIES[entry](lock)
+    before = os.lstat(lock)
+    with ProjectAnchor.open(layout) as anchor:
+        made = make_flow_lock(anchor)
+        held = hold(anchor, FenceName.flow_lock, exclusive=True, wait=False)
+
+    for refused in (made, held):
+        assert isinstance(refused, PathRefusal), refused
+        assert refused.finding.code == PATH_REFUSED
+        assert "EACCES" not in refused.finding.message
+    after = os.lstat(lock)
+    assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
+
+
+@_AS_ROOT
+@pytest.mark.parametrize("entry", sorted(_ENTRIES))
+@pytest.mark.parametrize("call", ["file_fence", "shared_file_fence"])
+def test_spec_001_file_fences_refuse_an_entry_that_is_not_a_regular_file_before_opening_it(
+    tmp_path: Path, entry: str, call: str
+) -> None:
+    """FR-070: spec 001's file fences classify `.lock` before they open it, so a link, a folder at any mode or a
+    FIFO gives `FenceNotRegularError`, an `OSError` as their callers expect, and a reader never waits on a FIFO.
+    Skipped as root."""
+    flow = tmp_path / "flow"
+    flow.mkdir()
+    _ENTRIES[entry](flow / ".lock")
+    before = os.lstat(flow / ".lock")
+    folder = os.open(flow, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        with pytest.raises(fences.FenceNotRegularError):
+            with _FLOW_FENCES[call](folder):
+                pass
+    finally:
+        os.close(folder)
+
+    after = os.lstat(flow / ".lock")
+    assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
+
+
+@_AS_ROOT
+def test_a_flow_lock_file_this_user_cannot_open_is_refused_with_a_fixed_finding(tmp_path: Path) -> None:
+    """FR-063, FR-069: a regular `.lock` of mode 000 is kept as it is, and `make_flow_lock` and `hold` give
+    `storage.path_refused` naming `EACCES` and no path, never a raw `PermissionError`. Skipped as root."""
+    layout = ProjectLayout(tmp_path)
+    layout.flow.mkdir(parents=True)
+    lock = layout.flow_lock
+    lock.write_bytes(b"")
+    lock.chmod(0o000)
+    before = os.lstat(lock)
+    with ProjectAnchor.open(layout) as anchor:
+        opened = _open_fds()
+        made = make_flow_lock(anchor)
+        held = hold(anchor, FenceName.flow_lock, exclusive=True)
+        fds_after = _open_fds()
+
+    for refused in (made, held):
+        assert isinstance(refused, PathRefusal), refused
+        assert refused.finding.code == PATH_REFUSED
+        assert "flow_lock" in refused.finding.message and "EACCES" in refused.finding.message
+        assert str(tmp_path) not in refused.finding.model_dump_json()
+    assert fds_after == opened
+    after = os.lstat(lock)
+    assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
+
+
+@_AS_ROOT
+@pytest.mark.parametrize(
+    ("fence", "denied"),
+    [
+        (FenceName.objects_fence, ".benchhand/objects"),
+        (FenceName.staged_build_fence, ".benchhand/staging"),
+        (FenceName.staged_build_fence, f".benchhand/staging/{JOB}"),
+        (FenceName.sealed_versions_fence, ".benchhand/sealed/versions"),
+        (FenceName.flow_lock, ".benchhand/flow"),
+    ],
+)
+def test_a_fence_folder_this_user_cannot_open_is_refused_with_a_fixed_finding(
+    project: Path, fence: FenceName, denied: str
+) -> None:
+    """FR-063, FR-069: a fence's folder, or a folder on its path, of mode 000 gives `storage.path_refused` naming
+    `EACCES`, never a raw `PermissionError`, and leaves no handle open. Skipped as root."""
+    (project / denied).chmod(0o000)
+    try:
+        with ProjectAnchor.open(ProjectLayout(project)) as anchor:
+            before = _open_fds()
+            refused = hold(anchor, fence, job_id=_job(fence), exclusive=True)
+            fds_after = _open_fds()
+    finally:
+        (project / denied).chmod(0o700)
+
+    assert isinstance(refused, PathRefusal), refused
+    assert refused.finding.code == PATH_REFUSED
+    assert fence.value in refused.finding.message and "EACCES" in refused.finding.message
+    assert fds_after == before
+
+
 # --- shared, exclusive, and a holder's death --------------------------------------------------------------
 
 
@@ -529,6 +659,8 @@ def test_a_wake_past_the_deadline_refuses_though_the_holder_released_meanwhile(
             clock.now = 20.0
 
         monkeypatch.setattr(fences, "_pause", oversleep)
+        tries: list[int] = []
+        monkeypatch.setattr(fences.fcntl, "flock", _counting(tries))
         before = _open_fds()
         refused = hold(anchor, fence, exclusive=True)
         fds_after = _open_fds()
@@ -537,8 +669,132 @@ def test_a_wake_past_the_deadline_refuses_though_the_holder_released_meanwhile(
     assert refused.finding.code == FENCE_BUSY
     assert fence.value in refused.finding.message
     assert len(pauses) == 1
+    assert len(tries) == 1  # the try before the pause, and none after the wake
     assert fds_after == before
     assert not _held(_named(project, fence))
+
+
+def _counting(tries: list[int]) -> Callable[[int, int], None]:
+    """The real `flock`, recording each non-blocking try's operation in `tries`."""
+    real = fcntl.flock
+
+    def flock(fd: int, operation: int) -> None:
+        if operation & fcntl.LOCK_NB:
+            tries.append(operation)
+        real(fd, operation)
+
+    return flock
+
+
+def _late_grant(clock: _Clock, on_try: int) -> Callable[[int, int], None]:
+    """The real `flock`, with the caller descheduled during its `on_try`-th non-blocking try: that try takes the
+    lock, and when it returns the injected clock reads 20 s of a 10 s bound."""
+    real = fcntl.flock
+    tries = 0
+
+    def flock(fd: int, operation: int) -> None:
+        nonlocal tries
+        if operation & fcntl.LOCK_NB:
+            tries += 1
+        real(fd, operation)
+        if operation & fcntl.LOCK_NB and tries == on_try:
+            clock.now = 20.0
+
+    return flock
+
+
+def _releasing_pause(
+    clock: _Clock, child: subprocess.Popen[str], pauses: list[float]
+) -> Callable[[float], None]:
+    """The injected pause, which releases `child`'s hold on its first call, so the next try takes the fence."""
+
+    def pause(seconds: float) -> None:
+        if not pauses:
+            _release(child)
+        pauses.append(seconds)
+        clock.now += seconds
+
+    return pause
+
+
+@contextlib.contextmanager
+def _granted_late(
+    project: Path, clock: _Clock, monkeypatch: pytest.MonkeyPatch, fence: FenceName, on_try: int
+) -> Iterator[list[float]]:
+    """A fence granted past its deadline on try `on_try`: the first try finds it free, or, for a retry, a holder
+    keeps it through the first try and releases it during the first pause. Yields the pauses taken."""
+    pauses: list[float] = []
+    with contextlib.ExitStack() as stack:
+        if on_try > 1:
+            child = stack.enter_context(_holder(project, fence, exclusive=True))
+            monkeypatch.setattr(fences, "_pause", _releasing_pause(clock, child, pauses))
+        monkeypatch.setattr(fences.fcntl, "flock", _late_grant(clock, on_try))
+        yield pauses
+
+
+_TRIES = pytest.mark.parametrize("on_try", [1, 2], ids=["first try", "retry"])
+_GrantLate = Callable[[FenceName, int], contextlib.AbstractContextManager[list[float]]]
+
+
+@pytest.fixture
+def grant_late(project: Path, clock: _Clock, monkeypatch: pytest.MonkeyPatch) -> _GrantLate:
+    """`_granted_late` on the project and the injected clock."""
+    return lambda fence, on_try: _granted_late(project, clock, monkeypatch, fence, on_try)
+
+
+@_TRIES
+@pytest.mark.parametrize(
+    "fence", [FenceName.objects_fence, FenceName.staged_build_fence, FenceName.flow_lock]
+)
+def test_a_fence_granted_past_its_deadline_is_released_and_refused(
+    anchor: ProjectAnchor, project: Path, grant_late: _GrantLate, fence: FenceName, on_try: int
+) -> None:
+    """FR-069: the deadline governs the moment the fence is granted. A request descheduled during a try that takes
+    the lock, and resumed past its bound, releases the lock and refuses with `storage.fence_busy`: no `Held`, so
+    the step doesn't run, and a second request takes the fence at once."""
+    with grant_late(fence, on_try) as pauses:
+        before = _open_fds()
+        refused = hold(anchor, fence, job_id=_job(fence), exclusive=True)
+        fds_after = _open_fds()
+
+    assert isinstance(refused, FenceRefusal), refused
+    assert refused.finding.code == FENCE_BUSY
+    assert fence.value in refused.finding.message
+    assert len(pauses) == on_try - 1
+    assert fds_after == before
+    assert not _held(_named(project, fence))
+    _taken(hold(anchor, fence, job_id=_job(fence), exclusive=True, wait=False)).release()
+
+
+@_TRIES
+@pytest.mark.parametrize(
+    ("call", "holds"),
+    [
+        ("file_fence", FenceName.flow_lock),
+        ("shared_file_fence", FenceName.flow_lock),
+        ("fd_fence", FenceName.flow),
+        ("pass_fence", FenceName.flow),
+    ],
+)
+def test_a_spec_001_flow_fence_granted_past_its_deadline_runs_nothing_and_keeps_nothing(
+    project: Path, grant_late: _GrantLate, call: str, holds: FenceName, on_try: int
+) -> None:
+    """FR-069, FR-070: spec 001's flow fences check the grant too. `FenceError` carries `storage.fence_busy`, the
+    critical section never runs, and the caller's own handle of the flow folder, still open, holds no lock."""
+    ran: list[bool] = []
+    folder = os.open(project / ".benchhand/flow", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        with grant_late(holds, on_try):
+            with pytest.raises(FenceError) as raised:
+                with _FLOW_FENCES[call](folder):
+                    ran.append(True)
+        still_held = _held(project / ".benchhand/flow"), _held(project / ".benchhand/flow/.lock")
+    finally:
+        os.close(folder)
+
+    assert raised.value.refusal.finding.code == FENCE_BUSY
+    assert ran == []
+    assert still_held == (False, False)
 
 
 @contextlib.contextmanager
