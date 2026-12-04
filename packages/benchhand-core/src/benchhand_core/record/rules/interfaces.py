@@ -142,20 +142,18 @@ def existing_check(
     interfaces: Interfaces, parts: Mapping[str, Part], refused: Collection[str], placed: Inventory | None
 ) -> list[Finding]:
     """Each `existing` part has an interface whose `from` or `to` is a product part, which (as in #333) is any
-    part that is not existing. An end that resolves to nothing, or names a part whose record was refused,
-    leaves the part unjudged: interface.reference reports the first, and no guess stands in for either."""
-    ends: dict[str, set[str | None]] = {
-        pn: set() for pn, part in parts.items() if part.make_buy is MakeBuy.existing
-    }
+    part that is not existing. Only an end that resolves to a known part counts: an `@` end that resolves to
+    nothing (interface.reference reports it) establishes no connection and leaves no part unjudged. An end
+    naming a part whose record was refused leaves unjudged only the existing parts on that same interface."""
+    ends: dict[str, set[str]] = {pn: set() for pn, part in parts.items() if part.make_buy is MakeBuy.existing}
     for interface in interfaces.interfaces:
-        named = {_end_pn(interface.from_, placed), _end_pn(interface.to, placed)}
-        # an end that resolves to nothing might be any existing part, so it leaves every one of them unjudged
-        for pn in ends if None in named else ends.keys() & named:
+        named = {end for end in (_end_pn(interface.from_, placed), _end_pn(interface.to, placed)) if end}
+        for pn in ends.keys() & named:
             ends[pn] |= named
     return [
         error(EXISTING_MISSING, documents.part(pn).path, EXISTING_MESSAGE, subject=pn)
         for pn, named in sorted(ends.items())
-        if not any(end is None or end in refused or _is_product(end, parts) for end in named)
+        if not any(end in refused or _is_product(end, parts) for end in named)
     ]
 
 

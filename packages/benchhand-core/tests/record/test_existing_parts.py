@@ -14,10 +14,13 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts import Finding
+from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.model import Interfaces, Part
 from benchhand_core.record.rules import interfaces as rule
 from benchhand_core.record.rules.assembly import Inventory, Occurrence
+from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.validate import validate
 
 CODE = "existing.interface_missing"
@@ -135,20 +138,69 @@ def test_interface_missing_an_occurrence_end_of_existing_equipment_alone_does_no
     assert codes(lamp_arm) == [CODE, CODE]
 
 
-def test_interface_missing_an_end_naming_no_occurrence_leaves_the_part_unjudged(lamp_arm: Path) -> None:
-    """No guess: `@ghost` resolves to nothing, so interface.reference reports it and existing.interface_missing
-    does not."""
+def test_interface_missing_an_end_naming_no_occurrence_does_not_leave_the_part_unjudged(
+    lamp_arm: Path,
+) -> None:
+    """Ported from #333's one-interface case, with its expectation changed (FR-009): `@ghost` resolves to
+    nothing, so it establishes no product connection. interface.reference reports it, and MOUNT, joined to
+    nothing else, is still missing its interface."""
     findings = validate(with_mount(lamp_arm, ("@ghost", MOUNT)))
     assert {item.code for item in findings if item.code in {CODE, "interface.reference"}} == {
-        "interface.reference"
+        CODE,
+        "interface.reference",
     }
 
 
-def test_interface_missing_the_product_part_is_any_part_that_is_not_existing(lamp_arm: Path) -> None:
-    """#333's meaning kept: a made part ends the search, whatever role its occurrence resolves to."""
+def test_interface_missing_an_unresolved_end_elsewhere_judges_every_existing_part_by_its_own_interfaces(
+    lamp_arm: Path,
+) -> None:
+    """One unresolved `@` end on a third interface suppresses nothing: A (MOUNT) is joined to a product part
+    and passes, B (TRIPOD) has no interface and is missing one, and interface.reference is still reported."""
+    add_part(lamp_arm, TRIPOD)
+    edit(lamp_arm, "assembly.yaml", lambda document: document["subassemblies"][0]["parts"].append(TRIPOD))
+    findings = validate(with_mount(lamp_arm, (PRODUCT, MOUNT), (PRODUCT, "@ghost")))
+    assert [item.subject for item in findings if item.code == CODE] == [TRIPOD]
+    assert any(item.code == "interface.reference" for item in findings)
+
+
+def interfaces_due_before_assembly() -> Stage:
+    """A stage where the shipped flow has produced interfaces.yaml but not assembly.yaml."""
+    outputs = shipped_stage_outputs()
+    stages = list(Stage)
+    due = stages.index(outputs[Path(documents.INTERFACES.path).name])
+    assembly = stages.index(outputs[Path(documents.ASSEMBLY.path).name])
+    assert due < assembly
+    return stages[due]
+
+
+def test_interface_missing_an_at_end_with_no_inventory_blocks_the_record_before_the_assembly_is_due(
+    lamp_arm: Path,
+) -> None:
+    """Spec 006 is silent on an `@` end when assembly.yaml is not yet due, so there is no inventory to resolve
+    it. The fail-closed reading: it establishes no product connection, so the existing part's only interface
+    does not satisfy FR-009 and existing.interface_missing, an error, blocks the record. No new code."""
+    with_mount(lamp_arm, (PRODUCT, "@mount"), occurrence=True)
+    (lamp_arm / documents.ASSEMBLY.path).unlink()
+    stage = interfaces_due_before_assembly()
     edit(
-        lamp_arm, "assembly.yaml", lambda document: document["occurrences"].append({"id": "p", "PN": PRODUCT})
+        lamp_arm, Path(documents.PRODUCT.path).name, lambda product: product["flow"].update(stage=stage.value)
     )
+    findings = validate(lamp_arm, stage_outputs=shipped_stage_outputs())
+    assert [(item.severity, item.subject) for item in findings if item.code == CODE] == [
+        (Severity.error, MOUNT)
+    ]
+
+
+def test_interface_missing_the_product_part_is_any_part_that_is_not_existing(lamp_arm: Path) -> None:
+    """#333's meaning kept: a made part ends the search, whatever role its occurrence resolves to. The
+    occurrence is placed so that `@p` resolves (FR-009: an end that resolves to nothing establishes none)."""
+
+    def place(document: dict[str, Any]) -> None:
+        document["occurrences"].append({"id": "p", "PN": PRODUCT})
+        group = next(item for item in document["subassemblies"] if item["id"] == "base_sub")
+        group.setdefault("occurrences", []).append("@p")
+
+    edit(lamp_arm, "assembly.yaml", place)
     assert codes(with_mount(lamp_arm, ("@p", MOUNT))) == []
 
 
@@ -171,9 +223,12 @@ def interfaces_of(*ends: tuple[str, str]) -> Interfaces:
     )
 
 
-def test_interface_missing_an_inventory_past_the_size_budget_resolves_no_at_end_and_reports_nothing() -> None:
+def test_interface_missing_an_inventory_past_the_size_budget_resolves_no_at_end_so_it_joins_nothing() -> None:
+    """Changed from #333's port (FR-009 fail-closed): `@mount` resolves to nothing under a too-large inventory,
+    so it establishes no connection. assembly.too_large is itself an error, so the record is blocked anyway."""
     document = interfaces_of((PRODUCT, "@mount"))
-    assert rule.existing_check(document, {PRODUCT: LAMP, MOUNT: EXISTING}, set(), too_large()) == []
+    [missing] = rule.existing_check(document, {PRODUCT: LAMP, MOUNT: EXISTING}, set(), too_large())
+    assert missing.subject == MOUNT
 
 
 def test_interface_missing_an_inventory_past_the_size_budget_still_reads_the_plain_part_number_ends() -> None:
@@ -186,6 +241,9 @@ def test_interface_missing_an_inventory_past_the_size_budget_still_reads_the_pla
 def test_interface_missing_an_end_naming_a_refused_part_record_leaves_the_part_unjudged() -> None:
     document = interfaces_of((PRODUCT, MOUNT))
     assert rule.existing_check(document, {MOUNT: EXISTING}, {PRODUCT}, None) == []
+    other = {MOUNT: EXISTING, TRIPOD: Part.model_validate(part_document(TRIPOD, "existing"))}
+    scoped = rule.existing_check(document, other, {PRODUCT}, None)
+    assert [item.subject for item in scoped] == [TRIPOD]  # the refusal covers only its own interface
     assert [item.subject for item in rule.existing_check(document, {MOUNT: EXISTING}, set(), None)] == [MOUNT]
 
 
