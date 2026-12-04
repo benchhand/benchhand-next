@@ -471,6 +471,56 @@ def test_an_existing_logs_folder_keeps_its_mode(anchor: ProjectAnchor, project: 
     assert stat.S_IMODE((project / ".benchhand" / "logs").stat().st_mode) == 0o750
 
 
+def _make_logs(anchor: ProjectAnchor, through: str) -> None:
+    if through == "machine":
+        with _root(anchor, RootName.machine) as machine, _folder(machine) as held:
+            assert held.make_folder("logs") is None
+    else:
+        _root(anchor, RootName.logs).close()
+
+
+@pytest.mark.parametrize("through", ["machine", "logs"])
+def test_the_logs_folder_is_made_private_and_usable_under_a_umask_of_0700(
+    anchor: ProjectAnchor, project: Path, through: str
+) -> None:
+    """FR-065: with `.benchhand/` already there, a umask that strips the owner's bits still leaves `logs/` exactly
+    0700, set before it is opened, so storage logs can be written in it once the umask is back."""
+    (project / ".benchhand").mkdir()
+    previous = os.umask(0o700)
+    try:
+        _make_logs(anchor, through)
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE((project / ".benchhand" / "logs").stat().st_mode) == 0o700
+    with _root(anchor, RootName.logs, create=False) as logs:
+        fd = logs.create_file("chain.log")
+        assert isinstance(fd, int), fd
+        os.write(fd, b"line\n")
+        os.close(fd)
+    assert (project / ".benchhand" / "logs" / "chain.log").read_bytes() == b"line\n"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+@pytest.mark.parametrize("through", ["machine", "logs"])
+def test_an_existing_logs_folder_that_cant_be_opened_is_refused_and_left_alone(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path, through: str
+) -> None:
+    """A `logs/` an earlier run left 0000 is refused, not raised, and keeps its mode: this call didn't make it."""
+    logs = project / ".benchhand" / "logs"
+    logs.mkdir(parents=True)
+    logs.chmod(0o000)
+    try:
+        if through == "machine":
+            with _root(anchor, RootName.machine) as machine, _folder(machine) as held:
+                refused = _refused(held.make_folder("logs"), tmp_path, ".benchhand/logs")
+        else:
+            refused = _refused(anchor.root(RootName.logs, create=True), tmp_path, ".benchhand/logs")
+        assert "EACCES" in refused.finding.message
+        assert stat.S_IMODE(logs.stat().st_mode) == 0o000
+    finally:
+        logs.chmod(0o700)
+
+
 def test_the_managed_handle_writes_only_the_two_managed_files(
     anchor: ProjectAnchor, project: Path, tmp_path: Path
 ) -> None:

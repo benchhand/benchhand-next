@@ -42,6 +42,10 @@ What this module does not guard against (single-user threat model, FR-063):
   write, create, rename or removal that landed stays where it landed.
 - A regular file is accepted by its type: a hard link to a file elsewhere on the same file system is a regular
   file. Callers that need one link only check `st_nlink`, as `storage.state` does.
+- A folder made exactly 0700 gets its mode by name, between its `mkdir` and its no-follow open, as Linux has
+  no no-follow `chmod` (`os.chmod` isn't in `os.supports_follow_symlinks`). Another process of this user that
+  swaps a link in at that moment has the link's target made 0700; the open then refuses the link, and a folder
+  swapped in is refused by its device and inode.
 - The state database's sidecars, and SQLite's own later opens by path, are `storage.state`'s boundary.
 """
 
@@ -103,6 +107,7 @@ _BAD_PATH = "is not a relative POSIX path with no empty, '.', '..' or absolute p
 _LINKED = "is a symbolic link or not a folder"
 _NOT_REGULAR = "is a symbolic link or not a regular file or folder"
 _MOVED = "was moved or replaced while it was held"
+_UNOPENABLE = "is a private folder this process can't open"
 _NO_ACCESS = "lies outside its root's access"
 _NOT_A_ROOT = "is not an allowed root"
 
@@ -256,23 +261,43 @@ class _Create:
 def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create | None) -> int:
     """The folder `name` in `parent`, created when absent with `create`, opened without following a link. A
     link, a file, a FIFO or anything but a folder at `name` is a breach; an absent one, `FileNotFoundError`."""
-    created = False
     if create is not None:
         create = create.at(parts)
+        if create.exact:
+            return _enter_exact(parent, name, parts, create.mode)
         try:
             os.mkdir(name, create.mode, dir_fd=parent)
-            created = True
         except FileExistsError:
             pass
-    with _Guard(parts):
-        fd = os.open(name, _FOLDER_FLAGS, dir_fd=parent)
-    if created and create is not None and create.exact:
+    return _open_folder(parent, name, parts)
+
+
+def _enter_exact(parent: int, name: str, parts: tuple[str, ...], mode: int) -> int:
+    """The folder `name` in `parent`, made exactly `mode` when absent (FR-065). `mkdir` applies the umask, and a
+    umask of 0700 would leave it 0000, so it gets its mode by name before it is opened; the open then follows no
+    link, and a folder other than the one made, or one whose mode isn't `mode`, is a breach. One that exists
+    keeps its mode, and one this process can't open, as one an earlier run left 0000, is a breach: it isn't this
+    call's to chmod."""
+    try:
+        os.mkdir(name, mode, dir_fd=parent)
+    except FileExistsError:
         try:
-            os.fchmod(fd, create.mode)
-        except BaseException:
-            _close(fd)
-            raise
+            return _open_folder(parent, name, parts)
+        except PermissionError as error:
+            raise _Breach(parts, _UNOPENABLE, errno.errorcode.get(error.errno or 0)) from None
+    made = _identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
+    os.chmod(name, mode, dir_fd=parent)
+    fd = _open_folder(parent, name, parts)
+    found = os.fstat(fd)
+    if _identity(found) != made or stat.S_IMODE(found.st_mode) != mode:
+        _close(fd)
+        raise _Breach(parts, _MOVED)
     return fd
+
+
+def _open_folder(parent: int, name: str, parts: tuple[str, ...]) -> int:
+    with _Guard(parts):
+        return os.open(name, _FOLDER_FLAGS, dir_fd=parent)
 
 
 class _Chain:
