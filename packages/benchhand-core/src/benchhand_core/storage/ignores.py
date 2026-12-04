@@ -22,9 +22,10 @@ The rules, relative to `.benchhand/` (a `.gitignore` there governs only paths be
   `flow/`, `jobs/` and `migrate-backups/` stay ignored under every choice.
 - The generated binaries (FR-032) under `sealed/` follow the storage choice: ignored under `ignored`, tracked
   under `lfs` and `git` (FR-028).
-- `sealed/**` is `linguist-generated -diff -text`, so no checkout conversion changes a hashed byte. Under `lfs`
-  the binaries go through `filter=lfs diff=lfs merge=lfs -text`, and a later line takes the record snapshot back
-  out of LFS (FR-029).
+- `sealed/**` is `linguist-generated -diff` and has every checkout conversion of gitattributes(5) switched off
+  (`-text -eol -working-tree-encoding -ident -filter`), so no parent rule (an encoding, `ident` or LFS filter)
+  changes a hashed byte. Under `lfs` the binaries then go through `filter=lfs diff=lfs merge=lfs -text`, and
+  a later line takes the record snapshot back out of LFS (FR-029).
 
 What this module does not guard against (single-user threat model, FR-063):
 
@@ -33,7 +34,14 @@ What this module does not guard against (single-user threat model, FR-063):
 - A managed file the user makes read-only is still replaced: the replace goes through a rename.
 - The rules are matched by the user's git, not here. A user rule in a parent `.gitignore` is overridden below
   `.benchhand/` by design (R10); nothing here reads a `.gitignore` outside `.benchhand/`.
-- The storage choice is the caller's: this module doesn't read `design/product.yaml`.
+- The storage choice is the caller's: this module doesn't read `design/product.yaml`. `None` is the spec
+  default for a record with no choice (data-model.md, FR-028); callers must propagate read and validation
+  failures and never pass `None` for them.
+
+STUB(bhn-mol-9jv.8): when an ancestor ignore rule excludes `.benchhand/` itself (a parent `.gitignore` with
+`.benchhand/`), git never reads the managed exceptions below it, so every sealed file stays ignored. Detection
+with git itself and the refusal (`ignores.shadowed`) land with that bead; until then nothing may call
+`restore_managed_files` from setup or seal.
 """
 
 from __future__ import annotations
@@ -62,9 +70,14 @@ IGNORES_RESTORED = "ignores.restored"
 GITIGNORE = ".gitignore"
 GITATTRIBUTES = ".gitattributes"
 
-# FR-032 names the generated binary outputs; no contract holds the list, so this is its one place in code.
+# FR-032 names the generated binary outputs; no contract holds the list. It is fixed policy, not a setting.
 BINARY_EXTENSIONS = ("step", "stl", "3mf", "glb", "png", "pdf", "svg", "FCStd")
 _TEXT_EXTENSIONS = ("json", "yaml", "csv", "md")
+
+# Every conversion git applies at checkout, from gitattributes(5): `text` and `eol` (newlines),
+# `working-tree-encoding`, `ident` ($Id$ expansion) and `filter` (clean/smudge, such as LFS). A parent
+# `.gitattributes` may set any of them, so each is unset on `sealed/**`.
+_NO_CONVERSION = "-text -eol -working-tree-encoding -ident -filter"
 
 _SUBJECT = "managed ignore file"
 _MANAGED = "Managed by benchhand: edits are overwritten on the next setup or seal (spec 003, FR-026)."
@@ -79,6 +92,7 @@ class IgnoresResult:
 
     restored: tuple[str, ...]
     findings: tuple[Finding, ...]
+    refusal: PathRefusal | None = None
 
 
 def _tracked(choice: SealedBinaries | None) -> bool:
@@ -107,10 +121,10 @@ def render_gitignore(choice: SealedBinaries | None = None) -> bytes:
 def render_gitattributes(choice: SealedBinaries | None = None) -> bytes:
     """The managed `.gitattributes` for `choice`, relative to `.benchhand/`. Under `lfs` the record snapshot is
     taken back out of LFS by a later line (FR-029)."""
-    lines = [f"# {_MANAGED}", "sealed/** linguist-generated -diff -text"]
+    lines = [f"# {_MANAGED}", f"sealed/** linguist-generated -diff {_NO_CONVERSION}"]
     if choice == SealedBinaries.lfs:
         lines.extend(f"sealed/**/*.{extension} {_LFS}" for extension in BINARY_EXTENSIONS)
-        lines.append("sealed/versions/*/record/** !filter !merge -diff -text")
+        lines.append("sealed/versions/*/record/** -filter !merge -diff -text")
     return ("\n".join(lines) + "\n").encode()
 
 
@@ -160,18 +174,23 @@ def restore_managed_files(
     anchor: ProjectAnchor, choice: SealedBinaries | None = None
 ) -> IgnoresResult | PathRefusal:
     """Both managed files brought to the content rendered for `choice`: each is compared byte for byte and, on a
-    difference or when absent, replaced atomically. An absent file is made too, and reported (FR-030). A path
-    breach is returned as its `storage.path_refused`, and what was already restored stays restored."""
+    difference or when absent, replaced atomically. An absent file is made too, and reported (FR-030). A breach
+    before anything was restored is returned as its `storage.path_refused`; one after a restore comes back in
+    `IgnoresResult.refusal` beside the findings of what was restored, which stays restored."""
     root = anchor.root(RootName.managed, create=True)
     if isinstance(root, PathRefusal):
         return root
     wanted = {GITIGNORE: render_gitignore(choice), GITATTRIBUTES: render_gitattributes(choice)}
     restored: list[str] = []
+    refusal: PathRefusal | None = None
     with root:
         for name, data in wanted.items():
             outcome = _restore_one(root, name, data)
             if isinstance(outcome, PathRefusal):
-                return outcome
+                refusal = outcome
+                break
             if outcome:
                 restored.append(name)
-    return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored))
+    if refusal is not None and not restored:
+        return refusal
+    return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored), refusal)

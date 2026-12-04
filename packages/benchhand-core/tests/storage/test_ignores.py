@@ -66,7 +66,12 @@ _RECORD_FILES = [
     f"{_RECORD}/no_extension",
     f"{_RECORD}/deep/er/part.FCStd",
 ]
-_GENERATED = [f"{_V1}/outputs/part.{extension}" for extension in BINARY_EXTENSIONS]
+# FR-032's binary outputs, listed here from the spec text and not from production, so dropping an extension
+# from `BINARY_EXTENSIONS` fails the equality test below and the per-extension tests keep their paths.
+_FR032_SUFFIXES = ("step", "stl", "3mf", "glb", "png", "pdf", "svg", "FCStd")
+_GENERATED = [f"{_V1}/outputs/part.{extension}" for extension in _FR032_SUFFIXES]
+_CONVERSIONS = ("text", "eol", "working-tree-encoding", "ident", "filter")
+_HOSTILE_PARENT = b"* working-tree-encoding=UTF-16 ident filter=lfs eol=crlf text\n"
 
 
 def _git(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -149,18 +154,23 @@ def test_gitignore_lines_follow_the_choice(choice: SealedBinaries) -> None:
     assert "/*" in lines
     assert "!/.gitignore" in lines and "!/.gitattributes" in lines
     assert lines[-1] == "!/sealed/versions/*/record/**"  # last, so no earlier rule can win over it
-    binary_rules = [f"!/sealed/**/*.{extension}" for extension in BINARY_EXTENSIONS]
+    binary_rules = [f"!/sealed/**/*.{extension}" for extension in _FR032_SUFFIXES]
     assert all((rule in lines) is (choice is not SealedBinaries.ignored) for rule in binary_rules)
     assert not any("rules" in line or "flow" in line or "jobs" in line or "design" in line for line in lines)
+
+
+def test_the_binary_extensions_are_exactly_fr032s() -> None:
+    assert set(BINARY_EXTENSIONS) == set(_FR032_SUFFIXES)
+    assert len(BINARY_EXTENSIONS) == len(_FR032_SUFFIXES)
 
 
 @pytest.mark.parametrize("choice", _CHOICES)
 def test_gitattributes_lines_follow_the_choice(choice: SealedBinaries) -> None:
     lines = render_gitattributes(choice).decode().splitlines()
-    assert "sealed/** linguist-generated -diff -text" in lines
+    assert "sealed/** linguist-generated -diff -text -eol -working-tree-encoding -ident -filter" in lines
     lfs = [line for line in lines if "filter=lfs" in line]
     assert bool(lfs) is (choice is SealedBinaries.lfs)
-    assert len(lfs) == (len(BINARY_EXTENSIONS) if choice is SealedBinaries.lfs else 0)
+    assert len(lfs) == (len(_FR032_SUFFIXES) if choice is SealedBinaries.lfs else 0)
     assert not any("design" in line or "releases" in line for line in lines)
 
 
@@ -237,6 +247,61 @@ def test_lfs_routes_only_generated_binaries_under_lfs(project: Path, choice: Sea
         assert _attr(project, path, "diff") == "unset"
     for path in _GENERATED:
         assert _attr(project, path, "text") == "unset"
+
+
+# --- inherited conversions (round-1 finding 1) ---------------------------------------------------------
+
+
+def _hostile_project(project: Path, choice: SealedBinaries) -> None:
+    (project / ".gitattributes").write_bytes(_HOSTILE_PARENT)
+    _set_up(project, choice)
+
+
+@pytest.mark.parametrize("choice", _CHOICES)
+def test_no_checkout_conversion_is_inherited_below_sealed(project: Path, choice: SealedBinaries) -> None:
+    _hostile_project(project, choice)
+    assert _attr(project, "design/product.yaml", "working-tree-encoding") == "UTF-16"  # the parent rule bites
+    for path in [*_TRACKED_TEXT[2:], *_RECORD_FILES, *_GENERATED]:
+        routed = choice is SealedBinaries.lfs and path in _GENERATED
+        for name in _CONVERSIONS:
+            wanted = "lfs" if routed and name == "filter" else "unset"
+            assert (path, name, _attr(project, path, name)) == (path, name, wanted)
+
+
+@pytest.mark.parametrize("choice", _CHOICES)
+def test_check_attr_all_shows_no_conversion_set(project: Path, choice: SealedBinaries) -> None:
+    _hostile_project(project, choice)
+    for path in [*_TRACKED_TEXT[2:], *_RECORD_FILES, *_GENERATED]:
+        found = _git(project, "check-attr", "-a", "--", path)
+        assert found.returncode == 0, found.stderr
+        values = dict(line.split(": ", 2)[1:] for line in found.stdout.splitlines())
+        assert values.get("working-tree-encoding") == "unset"
+        assert values.get("ident") == "unset"
+
+
+@pytest.mark.parametrize("choice", _CHOICES)
+def test_a_sealed_file_survives_a_checkout_byte_for_byte(project: Path, choice: SealedBinaries) -> None:
+    (project / ".gitattributes").write_bytes(b"*.json working-tree-encoding=UTF-16 ident\n* eol=crlf\n")
+    _restore(project, choice)
+    sealed = project / _V1 / "manifest.json"
+    data = b'{"id": "$Id$", "lines": "a\\nb"}\n\xe2\x82\xac\n'
+    _plant(project, f"{_V1}/manifest.json", data)
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    assert _git(project, "add", "--", f"{_V1}/manifest.json").returncode == 0
+    assert _git(project, *identity, "commit", "-q", "-m", "seal").returncode == 0
+    sealed.unlink()
+    assert _git(project, "checkout", "--", f"{_V1}/manifest.json").returncode == 0
+    assert sealed.read_bytes() == data
+
+
+# --- a parent rule that ignores `.benchhand/` itself (STUB, bhn-mol-9jv.8) --------------------------------
+
+
+@pytest.mark.xfail(strict=True, reason="STUB(bhn-mol-9jv.8)")
+def test_a_parent_rule_ignoring_the_machine_folder_does_not_hide_sealed_files(project: Path) -> None:
+    (project / ".gitignore").write_bytes(b".benchhand/\n")
+    _set_up(project, SealedBinaries.git)
+    assert not _is_ignored(project, f"{_V1}/manifest.json")
 
 
 # --- restore ----------------------------------------------------------------------------------------------
@@ -337,6 +402,16 @@ def test_a_linked_managed_file_is_refused_and_its_target_untouched(
         result = restore_managed_files(anchor, None)
     finally:
         anchor.close()
-    assert isinstance(result, PathRefusal)
-    assert result.finding.code == PATH_REFUSED
+    refusal = result.refusal if isinstance(result, IgnoresResult) else result
+    assert isinstance(refusal, PathRefusal)
+    assert refusal.finding.code == PATH_REFUSED
     assert victim.read_bytes() == b"precious"
+    if name == GITATTRIBUTES:  # the ignore file was repaired first, and that repair is reported with the refusal
+        assert isinstance(result, IgnoresResult)
+        assert result.restored == (GITIGNORE,)
+        assert [(finding.code, finding.path) for finding in result.findings] == [
+            (IGNORES_RESTORED, f"{_MACHINE}/{GITIGNORE}")
+        ]
+        assert (project / _MACHINE / GITIGNORE).read_bytes() == render_gitignore(None)
+    else:
+        assert isinstance(result, PathRefusal)  # nothing was completed, so the refusal alone
