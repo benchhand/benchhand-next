@@ -427,7 +427,10 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
   ADR-0021 §4; prototype #334; the kinds design D3.)
 - **FR-024**: A sub-build id MAY be the `part` of `place` and of the joining kinds only, or validate gives
   `assembly.sub_build_part_kind`. When it is the `part` of a joining step, the joint's part end MUST be the
-  sub-build's base occurrence, or validate gives `assembly.sub_build_joint_end`. (Source: ADR-0021 §2;
+  sub-build's base occurrence, or validate gives `assembly.sub_build_joint_end`. A unit MUST NOT be installed when its
+  base occurrence isn't in place in the sub-build at its install, or validate gives `assembly.sub_build_base_absent`;
+  and a step MUST NOT disassemble an installed unit's base while another occurrence its install moved is still in
+  place, or validate gives `assembly.sub_build_base_removed` (lead ruling 2026-12-04, bhn-gh8m). (Source: ADR-0021 §2;
   the kinds design D1, owner question 2.)
 - **FR-025**: A `hold` step MUST carry `duration`, `fixture` and `orientation`, and MAY carry
   `cure: {time, temperature}`. It MUST NOT carry `into`, `direction`, `path`, `edge_distance` or

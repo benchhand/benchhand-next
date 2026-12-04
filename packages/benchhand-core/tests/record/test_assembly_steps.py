@@ -36,6 +36,8 @@ from benchhand_core.record.rules.assembly_steps import DIRECTION_FRAME, directio
 from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
 
+from .test_record_validate import edit, us4_record
+
 STEP = "seat_bushing"
 DIAGONAL = [1.0, 1.0, 0.0]  # no principal axis, so a 90 degree turn about it maps no axis onto an axis
 
@@ -2077,3 +2079,330 @@ def test_a_schema_rule_naming_a_field_the_model_lacks_fails_closed() -> None:
     }
     with pytest.raises(step_fields.StepSchemaError):
         step_fields.read({"$defs": {"assembly_operation": operation}})
+
+
+# --------------------------------------------------------------------------- declared interference (FR-030)
+
+
+def heat_set(part: str, into: str = HOUSING, ident: str = "heat-set") -> dict[str, Any]:
+    return {
+        "id": ident,
+        "kind": "heat_set",
+        "part": part,
+        "into": into,
+        "interface": "IF-001",
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "flush", "features": ["top_end", "boss_top_face"]},
+    }
+
+
+def interference(
+    steps: list[dict[str, Any]], record: dict[str, Any] | None = None
+) -> list[tuple[str, str, str]]:
+    """The declared pairs of `steps` as (step, part, into), each occurrence by the PN or id it was placed under."""
+    record = record or unit_record()
+    placed, _ = placed_and_facts(record)
+    found = ops.declared_interference({"operations": steps}, placed)
+    return [(pair.step, pair.part, pair.into) for pair in found]
+
+
+def test_declared_interference_gives_a_heat_sets_part_and_receiver() -> None:
+    """FR-030: a `heat_set` declares exactly its (part, into) occurrence pair, in step order."""
+    steps = [heat_set("@mag-b", ident="first"), heat_set("@mag-a", HOUSING, ident="second")]
+    record = unit_record()
+    assert interference(steps, record) == [
+        ("first", "mag-b", HOUSING),
+        ("second", "mag-a", HOUSING),
+    ]
+
+
+def test_declared_interference_gives_none_for_the_other_kinds() -> None:
+    """FR-030: place, bench, hold, fasten and the rest declare none, beside the one heat_set that does."""
+    fasten = {**bond("mag-a"), "id": "fasten-a", "kind": "fasten"}
+    del fasten["sub_build"]
+    steps = [BENCH, CURE, bond("mag-a"), PLACE, fasten, heat_set("@mag-b")]
+    ops.normalize({"operations": steps})
+    assert interference(steps) == [("heat-set", "mag-b", HOUSING)]
+
+
+def test_declared_interference_resolves_a_sub_build_part_to_the_units_base() -> None:
+    """FR-021, FR-030: a sub-build id as the part stands for the unit's base occurrence, the bench step's part."""
+    steps = [BENCH, bond("mag-a"), heat_set("hanger")]
+    assert interference(steps) == [("heat-set", HANGER, HOUSING)]
+
+
+def nested_too_deep(record: dict[str, Any]) -> None:
+    """32 subassemblies nested below `main`: 33 levels, one past the default depth budget."""
+    above = "main"
+    for index in range(32):
+        record["subassemblies"].append(
+            {"id": f"nested{index}", "title": "Nested", "parts": [TAB], "parent": above}
+        )
+        above = f"nested{index}"
+
+
+def shared_occurrence(record: dict[str, Any]) -> None:
+    """One occurrence in two subassemblies: `assembly.occurrence` refuses the inventory."""
+    record["subassemblies"][0]["occurrences"] = ["@mag-a"]
+
+
+@pytest.mark.parametrize(
+    ("refuse", "too_large"),
+    [
+        pytest.param(shared_occurrence, False, id="refused"),
+        pytest.param(nested_too_deep, True, id="over budget"),
+    ],
+)
+def test_declared_interference_gives_none_for_a_refused_or_over_budget_inventory(
+    refuse: Callable[[dict[str, Any]], None], too_large: bool
+) -> None:
+    """Fail closed: an inventory that is refused, or past the size budget, has no resolvable occurrence, so no pair,
+    though the same step gives one against a usable inventory."""
+    steps = [heat_set("@mag-a")]
+    assert interference(steps) == [("heat-set", "mag-a", HOUSING)]
+    record = unit_record()
+    refuse(record)
+    placed, _ = inventory(Assembly.model_validate(record), {})
+    assert (placed.refused, placed.too_large) == (True, too_large)
+    assert ops.declared_interference({"operations": steps}, placed) == ()
+
+
+@pytest.mark.parametrize(
+    ("step", "blocking"),
+    [
+        pytest.param(heat_set("TST-9999"), ops.STEP_REFERENCE, id="a part that names no occurrence"),
+        pytest.param(heat_set("@mag-a", "@nowhere"), ops.STEP_REFERENCE, id="a receiver that names none"),
+        pytest.param(heat_set("ghost"), ops.SUB_BUILD_UNKNOWN, id="a sub-build that doesn't exist"),
+    ],
+)
+def test_declared_interference_leaves_out_an_unresolvable_step_that_validate_blocks(
+    step: dict[str, Any], blocking: str
+) -> None:
+    """A heat_set whose part or receiver isn't exactly one occurrence gives no pair, and validate gives its own error
+    at that step, so the record never passes with the pair missing."""
+    record = {**unit_record(), "operations": [heat_set("@mag-b", ident="good"), step]}
+    placed, facts = placed_and_facts(record)
+    assert [pair.step for pair in ops.declared_interference(record, placed)] == ["good"]
+    blockers = [
+        found for found in ops.validator_findings(record, placed, facts) if found.subject == step["id"]
+    ]
+    assert blocking in [found.code for found in blockers]
+    assert all(found.severity is Severity.error for found in blockers)
+
+
+# --------------------------------------------------------------------------- a unit's base (FR-024, bhn-gh8m)
+
+BASE_ABSENT_TEXT = "the step installs a unit whose base occurrence isn't in place in the sub-build"
+BASE_REMOVED_TEXT = (
+    "the step disassembles the base of an installed unit while other parts of that unit are still on it"
+)
+
+
+def take_off(ident: str, part: str, build: str | None = None) -> dict[str, Any]:
+    """A disassemble of `part` (by PN or `@id`) from the housing, in `build` or the main build."""
+    step = {"id": ident, "kind": "disassemble", "part": part, "into": HOUSING, "direction": [0, 0, 1]}
+    return step if build is None else {**step, "sub_build": build}
+
+
+def validate_findings(record: dict[str, Any], steps: list[dict[str, Any]]) -> list[Finding]:
+    document = {**record, "operations": steps}
+    placed, facts = placed_and_facts(document)
+    return ops.validator_findings(document, placed, facts)
+
+
+def base_disassembled(install: dict[str, Any]) -> list[dict[str, Any]]:
+    """The hanger's own steps disassemble its base, then `install` installs the unit."""
+    return [dict(BENCH), bond("mag-a"), bond("mag-b"), take_off("drop-base", HANGER, "hanger"), install]
+
+
+def test_declared_interference_gives_none_for_a_unit_whose_base_was_disassembled() -> None:
+    """A missing base is never a silent pair: a heat_set of a unit whose own step disassembled its base declares
+    none, and validate gives `assembly.sub_build_base_absent` at the installing step."""
+    steps = base_disassembled(heat_set("hanger"))
+    assert interference(steps) == []
+    [mine] = [
+        item for item in validate_findings(unit_record(), steps) if item.code == ops.SUB_BUILD_BASE_ABSENT
+    ]
+    assert (mine.severity, mine.subject, mine.message) == (Severity.error, "heat-set", BASE_ABSENT_TEXT)
+    assert mine.pointer == "/operations/4"
+    for value in ("hanger", "drop-base", HANGER, HOUSING, "mag-"):
+        assert value not in mine.message
+        assert value not in (mine.action or "")
+
+
+def test_a_place_install_of_a_unit_whose_base_was_disassembled_gives_base_absent() -> None:
+    steps = base_disassembled(dict(PLACE))
+    report = order(steps)
+    assert ops.SUB_BUILD_BASE_ABSENT in codes(report, "install-hanger")
+    assert [item.code for item in validate_findings(unit_record(), steps)].count(
+        ops.SUB_BUILD_BASE_ABSENT
+    ) == 1
+
+
+def test_a_repeat_install_is_installed_twice_not_a_second_base_absent() -> None:
+    steps = [*base_disassembled(dict(PLACE)), {**PLACE, "id": "install-again"}]
+    report = order(steps)
+    assert ops.SUB_BUILD_BASE_ABSENT in codes(report, "install-hanger")
+    assert codes(report, "install-again") == ["assembly.installed_twice"]
+
+
+def test_an_install_with_its_base_in_place_isnt_base_absent() -> None:
+    assert ops.SUB_BUILD_BASE_ABSENT not in codes(order(unit_steps()))
+
+
+def test_an_existing_base_is_refused_once_by_existing_base_not_base_absent() -> None:
+    """An existing occurrence is never moved, so the rule leaves it to `existing.base`: the mount, existing
+    equipment, is the sub-build's bench base and the unit is then installed, and the report has one
+    `existing.base` and no `assembly.sub_build_base_absent`."""
+    steps = [{**BENCH, "part": MOUNT}, bond("mag-a"), bond("mag-b"), dict(PLACE)]
+    report = existing_order(steps, mounted(in_hanger=True))
+    assert ops.EXISTING_BASE in codes(report, "bench-hanger")
+    assert codes(report).count(ops.EXISTING_BASE) == 1
+    assert ops.SUB_BUILD_BASE_ABSENT not in codes(report)
+
+
+def test_a_base_disassembled_under_its_installed_unit_gives_base_removed() -> None:
+    steps = [*unit_steps(), take_off("drop-base", HANGER)]
+    report = order(steps)
+    assert codes(report, "drop-base") == [ops.SUB_BUILD_BASE_REMOVED]
+    assert ops.SUB_BUILD_BASE_REMOVED not in codes(report, "install-hanger")
+    [mine] = [
+        item for item in validate_findings(unit_record(), steps) if item.code == ops.SUB_BUILD_BASE_REMOVED
+    ]
+    assert (mine.severity, mine.subject, mine.message) == (Severity.error, "drop-base", BASE_REMOVED_TEXT)
+    assert mine.pointer == "/operations/4"
+    for value in ("hanger", "drop-base", HANGER, HOUSING, "mag-"):
+        assert value not in mine.message
+        assert value not in (mine.action or "")
+
+
+def test_the_base_after_the_other_moved_members_is_allowed_teardown() -> None:
+    steps = [
+        *unit_steps(),
+        take_off("drop-a", "@mag-a"),
+        take_off("drop-b", "@mag-b"),
+        take_off("drop-base", HANGER),
+    ]
+    assert ops.SUB_BUILD_BASE_REMOVED not in codes(order(steps))
+
+
+@pytest.mark.parametrize("magnets", [4, 32])
+def test_base_removed_looks_each_unit_up_once_without_rescanning_steps(
+    monkeypatch: pytest.MonkeyPatch, magnets: int
+) -> None:
+    """One unit of M magnets, then M disassembles of its base: each is one lookup of the unit by its base, so the
+    rules visit a build's steps O(steps) times, never M x steps."""
+    record, steps = units(1, magnets)
+    base = "TST-2000"
+    steps += [take_off(f"drop-{number}", base) for number in range(magnets)]
+    placed, facts = placed_and_facts(record)
+    visits = counting_step_visits(monkeypatch)
+    report = ops.check_order(ops.normalize({"operations": steps}), placed, facts)
+    assert codes(report).count(ops.SUB_BUILD_BASE_REMOVED) == magnets
+    assert visits[0] <= len(steps)
+
+
+# ------------------------------------------------------- the same rules through the public validate (FR-024)
+
+ARM_BASE = "LMP-0002"
+ARM_INSTALL = "place_arm"
+HEAT_SET_ARM: dict[str, Any] = {
+    "id": ARM_INSTALL,
+    "kind": "heat_set",
+    "part": "arm_sub",
+    "into": "LMP-0001",
+    "interface": "IF-001",
+    "verify_joint": "J-001",
+    "direction": [0, 0, -1],
+    "acceptance": {"kind": "flush", "features": ["top_end", "boss_top_face"]},
+}
+DROP_ARM_BASE: dict[str, Any] = {
+    "id": "drop_arm_base",
+    "kind": "disassemble",
+    "part": ARM_BASE,
+    "into": "LMP-0001",
+    "direction": [0, 0, 1],
+}
+
+
+def install_arm_by(install: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    """Replace the arm unit's `place_arm` with `install`."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        assembly["operations"] = [
+            install if step["id"] == ARM_INSTALL else step for step in assembly["operations"]
+        ]
+
+    return change
+
+
+def drop_arm_base(*, before_install: bool) -> Callable[[dict[str, Any]], None]:
+    """Disassemble the arm unit's base in its own sub-build before the install, or in the main build after it."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        step = {**DROP_ARM_BASE, "sub_build": "arm_sub"} if before_install else dict(DROP_ARM_BASE)
+        steps = assembly["operations"]
+        at = next(index for index, item in enumerate(steps) if item["id"] == ARM_INSTALL)
+        steps.insert(at if before_install else at + 1, step)
+
+    return change
+
+
+def errors_of(root: Path) -> list[Finding]:
+    return [item for item in validate(root) if item.severity is Severity.error]
+
+
+def found_by_validate(root: Path, code: str) -> list[tuple[Severity, str | None, str]]:
+    """Each public-validate finding of `code` as (severity, subject, message)."""
+    return [(item.severity, item.subject, item.message) for item in validate(root) if item.code == code]
+
+
+def arm_interference(root: Path) -> tuple[ops.DeclaredInterference, ...]:
+    """`declared_interference` on the record's own assembly.yaml."""
+    document = yaml.safe_load((root / documents.ASSEMBLY.path).read_text(encoding="utf-8"))
+    placed, _ = inventory(Assembly.model_validate(document), {})
+    return ops.declared_interference(document, placed)
+
+
+def test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_set_install(
+    lamp_arm: Path,
+) -> None:
+    """FR-024, FR-030 through the public validate: the arm unit installed by a heat_set is clean, then the unit's
+    base is disassembled first and validate gives `assembly.sub_build_base_absent` at the install, while
+    `declared_interference` gives that step no pair, and still gives the record's other heat_sets theirs."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", install_arm_by(HEAT_SET_ARM))
+    assert errors_of(lamp_arm) == []
+    before = arm_interference(lamp_arm)
+    assert ARM_INSTALL in {pair.step for pair in before}
+    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
+    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_ABSENT) == [
+        (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
+    ]
+    expected = tuple(pair for pair in before if pair.step != ARM_INSTALL)
+    assert expected
+    assert arm_interference(lamp_arm) == expected
+
+
+def test_validate_gives_base_absent_for_a_place_install(lamp_arm: Path) -> None:
+    """FR-024 through the public validate: the arm unit installed by a place is clean, then its base is
+    disassembled first and validate gives `assembly.sub_build_base_absent` at the place."""
+    us4_record(lamp_arm)
+    assert errors_of(lamp_arm) == []
+    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
+    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_ABSENT) == [
+        (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
+    ]
+
+
+def test_validate_gives_base_removed_for_the_base_of_an_installed_unit_with_members_present(
+    lamp_arm: Path,
+) -> None:
+    """FR-024 through the public validate: the arm unit is installed and clean, then its base is disassembled while
+    the unit's other parts are still on it, and validate gives `assembly.sub_build_base_removed` at that step."""
+    us4_record(lamp_arm)
+    assert errors_of(lamp_arm) == []
+    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=False))
+    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_REMOVED) == [
+        (Severity.error, DROP_ARM_BASE["id"], BASE_REMOVED_TEXT)
+    ]
