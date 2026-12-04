@@ -7,6 +7,7 @@ FR-052; security review S3; critique C7; task review T10)."""
 
 from __future__ import annotations
 
+import builtins
 import hashlib
 import io
 import os
@@ -17,10 +18,12 @@ from typing import Any, NamedTuple
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.guide import fragments
 from benchhand_core.guide.fragments import (
     FRAGMENT_INVALID,
     SHIPPED_FLOW,
     FragmentInvalid,
+    FragmentTarget,
     GuidePackage,
     GuideReader,
     resolve,
@@ -32,6 +35,8 @@ from benchhand_core.middleware.step import ReportedInput
 
 SECRET = "outside-secret.md"
 """The name of the file outside the guide folder. An open of any path ending in it is an open outside."""
+PACKAGE_SECRET = "package-secret.md"
+"""The name of a file in the package but outside its guide folder."""
 SECRET_TEXT = "## Part unit\n\nSECRET CONTENT\n"
 
 PARTS = """\
@@ -110,12 +115,22 @@ def tree(tmp_path: Path) -> Tree:
     outside.mkdir()
     (outside / SECRET).write_text(SECRET_TEXT, encoding="utf-8")
     (outside / "tools.md").write_text(TOOLS, encoding="utf-8")
+    # Package files outside the guide folder: as far out of bounds for a guide read as a file outside the package.
+    (package / "flow" / "data" / PACKAGE_SECRET).write_text(SECRET_TEXT, encoding="utf-8")
+    (package / "flow" / "tools.md").write_text("## flow.guide\n\nSECRET CONTENT\n", encoding="utf-8")
     return Tree(package=package, guides=guides, outside=outside)
+
+
+def in_package_outside_guides(tree: Tree) -> tuple[Path, Path]:
+    """The package's fragment-like and notes-like files that lie outside the guide folder."""
+    return (tree.package / "flow" / "data" / PACKAGE_SECRET, tree.package / "flow" / "tools.md")
 
 
 @pytest.fixture
 def opened(monkeypatch: pytest.MonkeyPatch) -> Opened:
-    """Every open through ``os.open`` or ``io.open`` while the test runs: the path as given, and what it opened."""
+    """Every open through ``os.open``, ``io.open`` or ``builtins.open`` while the test runs: the path as given, and
+    what it opened. ``builtins.open`` is the same function as ``io.open`` but a separate name, so a spy on one
+    misses a call through the other."""
     seen = Opened(paths=[], files=set())
     real_os_open, real_io_open = os.open, io.open
 
@@ -137,6 +152,7 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> Opened:
 
     monkeypatch.setattr(os, "open", os_spy)
     monkeypatch.setattr(io, "open", io_spy)
+    monkeypatch.setattr(builtins, "open", io_spy)
     return seen
 
 
@@ -181,6 +197,13 @@ def test_resolves_file_and_heading(tree: Tree) -> None:
     assert guide.fragment("guides/parts.md#parts") == PARTS
     assert guide.fragment("guides/parts.md") == PARTS
     assert guide.tool_note("flow.guide") == "## flow.guide\n\nCall it first.\n\n"
+
+
+def test_the_first_of_two_headings_with_one_slug_is_the_one_an_anchor_names(tree: Tree) -> None:
+    (tree.guides / "twice.md").write_text(
+        "# Top\n\n## Same\n\nFirst.\n\n## Same!\n\nSecond.\n", encoding="utf-8"
+    )
+    assert reader(tree).fragment("guides/twice.md#same") == "## Same\n\nFirst.\n\n"
 
 
 @pytest.mark.parametrize(
@@ -245,7 +268,9 @@ def decoy_guides(tree: Tree) -> Path:
     return decoy
 
 
-def swap_at_first_folder_open(monkeypatch: pytest.MonkeyPatch, swap: Callable[[], None], *, after: bool) -> None:
+def swap_at_first_folder_open(
+    monkeypatch: pytest.MonkeyPatch, swap: Callable[[], None], *, after: bool
+) -> None:
     """Run ``swap`` once, at the first folder the read opens: just before it, so after any check of the guide
     folder by name and before anything is pinned, or just after it, once the first folder is pinned."""
     real_open = os.open
@@ -267,7 +292,9 @@ SWAPS = [(swapped, after) for swapped in ("guides", "ancestor") for after in (Fa
 """The folder swapped, the guide folder or its parent ``flow/data``, and whether after the first pin."""
 
 
-@pytest.mark.parametrize("swap", SWAPS, ids=[f"{name}-{'after' if late else 'before'}" for name, late in SWAPS])
+@pytest.mark.parametrize(
+    "swap", SWAPS, ids=[f"{name}-{'after' if late else 'before'}" for name, late in SWAPS]
+)
 @pytest.mark.parametrize("read", ["fragment", "tool-note"])
 def test_a_guide_folder_swapped_for_an_outside_link_during_the_read_is_refused(
     tree: Tree, opened: Opened, monkeypatch: pytest.MonkeyPatch, swap: tuple[str, bool], read: str
@@ -285,7 +312,11 @@ def test_a_guide_folder_swapped_for_an_outside_link_during_the_read_is_refused(
     swap_at_first_folder_open(monkeypatch, link_out, after=after)
     reads: list[ReportedInput] = []
     guide = reader(tree, reads.append)
-    call = (lambda: guide.fragment("guides/parts.md")) if read == "fragment" else (lambda: guide.tool_note("flow.guide"))
+    call = (
+        (lambda: guide.fragment("guides/parts.md"))
+        if read == "fragment"
+        else (lambda: guide.tool_note("flow.guide"))
+    )
     refused(call, tree)
     assert opened.reached(decoy / "guides" / "parts.md", decoy / "guides" / "tools.md") == []
     assert reads == []
@@ -316,6 +347,64 @@ def test_tools_notes_symlink_escape_refused(tree: Tree, opened: Opened) -> None:
     guide = reader(tree, reads.append)
     refused(lambda: guide.tool_note("flow.guide"), tree)
     assert opened_outside(opened, tree, "tools.md") == []
+    assert reads == []
+
+
+INSIDE_THE_PACKAGE = {
+    "fragment linked to a package file": ("linked.md", "flow/data/" + PACKAGE_SECRET, "guides/linked.md"),
+    "fragment under a link to a package folder": ("up", "flow/data", "guides/up/" + PACKAGE_SECRET),
+    "tool notes linked to a package file": ("tools.md", "flow/tools.md", "tools"),
+}
+"""A link in the guide folder to a package file or folder outside it: its name, its target in the package, and
+what the reader is asked for (``tools`` for the tool notes)."""
+
+
+@pytest.mark.parametrize("case", INSIDE_THE_PACKAGE.keys())
+def test_a_link_to_the_package_outside_the_guide_folder_is_refused(
+    tree: Tree, opened: Opened, case: str
+) -> None:
+    # A guide read is held to the guide folder, not the package root that holds it.
+    name, target, asked = INSIDE_THE_PACKAGE[case]
+    link = tree.guides / name
+    link.unlink(missing_ok=True)
+    link.symlink_to(tree.package / target, target_is_directory=(tree.package / target).is_dir())
+    opened.forget()
+    reads: list[ReportedInput] = []
+    guide = reader(tree, reads.append)
+    refused(
+        (lambda: guide.tool_note("flow.guide")) if asked == "tools" else (lambda: guide.fragment(asked)), tree
+    )
+    assert opened.reached(*in_package_outside_guides(tree)) == []
+    assert reads == []
+
+
+def unchecked(fragment: str) -> FragmentTarget:
+    """``resolve`` with the contract's pattern taken away: the fragment is the file, as given."""
+    return FragmentTarget(file=fragment, anchor=None)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        pytest.param("../" + PACKAGE_SECRET, id="dot-dot-into-the-package"),
+        pytest.param("../../tools.md", id="dot-dot-to-package-notes"),
+        pytest.param("../../../../outside/" + SECRET, id="dot-dot-out-of-the-package"),
+        pytest.param("./parts.md", id="dot-part"),
+        pytest.param("outside-absolute", id="absolute-outside"),
+        pytest.param("guides-absolute", id="absolute-inside-the-guide-folder"),
+    ],
+)
+def test_containment_alone_refuses_a_path_the_contract_pattern_would_have_caught(
+    tree: Tree, opened: Opened, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    absolute = {"outside-absolute": tree.outside / SECRET, "guides-absolute": tree.guides / "parts.md"}
+    path = str(absolute[given]) if given in absolute else given
+    monkeypatch.setattr(fragments, "resolve", unchecked)
+    reads: list[ReportedInput] = []
+    guide = reader(tree, reads.append)
+    refused(lambda: guide.fragment(path), tree)
+    assert opened_outside(opened, tree) == []
+    assert opened.reached(*in_package_outside_guides(tree), tree.guides / "parts.md") == []
     assert reads == []
 
 
@@ -367,6 +456,7 @@ def test_a_section_does_not_end_at_a_heading_like_line_inside_a_fence() -> None:
     text = "# Top\n\n## First\n\n" + body + "## After\n\nTail.\n"
     assert section(text, "first") == "## First\n\n" + body
     assert section(text, "after") == "## After\n\nTail.\n"
+
 
 def test_missing_file_refused(tree: Tree) -> None:
     failure = refused(lambda: reader(tree).fragment("guides/gone.md#part-unit"), tree)

@@ -151,7 +151,7 @@ def resolve(fragment: str) -> FragmentTarget:
 def slug(heading: str) -> str:
     """The anchor of a heading, as Markdown renderers write it: the text stripped and lower-cased, every character
     other than a word character, whitespace, ``-`` or ``_`` dropped, and each whitespace character made a
-    hyphen."""
+    hyphen. Two headings can share a slug; an anchor then names the first of them (see ``section``)."""
     return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", heading.strip().lower()))
 
 
@@ -159,7 +159,8 @@ def section(text: str, anchor: str) -> str | None:
     """The section of ``text`` under the first heading whose slug is ``anchor``: from that heading's line up to
     the next heading of the same or a higher level, or the end. A line inside a fenced block is never a heading:
     a fence is a backtick or tilde fence as CommonMark has it, and only a run of its own character, as long or
-    longer, closes it. None when no heading has that slug."""
+    longer, closes it. Where two headings share the slug, the first is the section. None when no heading has that
+    slug."""
     lines = text.splitlines(keepends=True)
     start, level = -1, 0
     for index, depth, title in _headings(lines):
