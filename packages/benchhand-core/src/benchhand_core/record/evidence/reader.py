@@ -39,6 +39,8 @@ from benchhand_core.record.evidence.digest import (
     LEDGER_FILES,
     MANIFEST,
     SOURCES_DIR,
+    acceptance_digest,
+    acceptance_inventory,
     cited_bundles,
     cited_paths,
 )
@@ -399,6 +401,48 @@ def ledger_queries(record: RecordView) -> set[PathQuery]:
     return found
 
 
+def _sealed_manifest(root: Path, version: str) -> str:
+    """The sha256 of built `version`'s manifest.json. BuiltVersionError when it lies behind a link, is not
+    built or fails its seal."""
+    folder = root / documents.HW / "versions" / version
+    link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None
+    if link is not None:
+        message = f"{link} is a symbolic link; a seal read through it proves nothing"
+        raise BuiltVersionError(f"hw/versions/{version}", message)
+    if not (folder / MANIFEST).is_file():
+        raise BuiltVersionError(f"hw/versions/{version}/{MANIFEST}", f"{version} is not a built version")
+    problems = seal_problems(folder)
+    if problems:
+        raise BuiltVersionError(
+            f"hw/versions/{version}/{MANIFEST}", f"{version}: {_stale(problems)}; build a new version"
+        )
+    return _sha256(folder / MANIFEST)
+
+
+def _acceptance_files(root: Path, record: RecordView, bound: Sequence[str]) -> dict[str, FileState]:
+    """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
+    that exist and every file below the sources directory."""
+    wanted = cited_paths(record, bound) | set(LEDGER_FILES) | set(_sources(root))
+    files = {path: file_state(root, path) for path in sorted(wanted)}
+    return {
+        path: state
+        for path, state in files.items()
+        if path not in LEDGER_FILES or state.problem != MISSING  # a linked ledger file stays, to be refused
+    }
+
+
+def version_digest(root: Path, record: Record, version: str) -> str | None:
+    """The acceptance digest (evidence_sha256) of built `version` for `record`, the current record of the project
+    at `root`: the inventory and digest `assess` forms, read with no git (FR-013). The ledger path refusals that
+    git decides stay the assessment's. None when the inventory cannot be formed. BuiltVersionError as
+    read_built_version; AssemblyTooLargeError, before anything is read, past the size budget (FR-055)."""
+    refuse_too_large(as_json(record.assembly))
+    _, _, bound = collect_packets(root, version, _sealed_manifest(root, version))
+    record_view = view(record)
+    found, _ = acceptance_inventory(record_view, bound, _acceptance_files(root, record_view, bound))
+    return None if found is None else acceptance_digest(found)
+
+
 def read_built_version(
     root: Path, record: Record, version: str, *, shipped_guidelines: Path | None
 ) -> BuiltVersion:
@@ -415,29 +459,12 @@ def read_built_version(
     refuse_too_large(as_json(record.assembly))
     hw = root / documents.HW
     folder = hw / "versions" / version
-    link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None
-    if link is not None:
-        message = f"{link} is a symbolic link; a seal read through it proves nothing"
-        raise BuiltVersionError(f"hw/versions/{version}", message)
-    if not (folder / MANIFEST).is_file():
-        raise BuiltVersionError(f"hw/versions/{version}/{MANIFEST}", f"{version} is not a built version")
-    problems = seal_problems(folder)
-    if problems:
-        raise BuiltVersionError(
-            f"hw/versions/{version}/{MANIFEST}", f"{version}: {_stale(problems)}; build a new version"
-        )
+    manifest_sha = _sealed_manifest(root, version)
     manifest, _ = _manifest(folder)
     assert manifest is not None
-    manifest_sha = _sha256(folder / MANIFEST)
     geometry = current_geometry(hw)
     packets, packet_findings, bound = collect_packets(root, version, manifest_sha)
-    wanted = cited_paths(view(record), bound) | set(LEDGER_FILES) | set(_sources(root))
-    files = {path: file_state(root, path) for path in sorted(wanted)}
-    files = {
-        path: state
-        for path, state in files.items()
-        if path not in LEDGER_FILES or state.problem != MISSING  # a linked ledger file stays, to be refused
-    }
+    files = _acceptance_files(root, view(record), bound)
     bundles = {path: bundle_problems(root, path) for path in cited_bundles(view(record))}
     verdicts = judge_all(root, ledger_queries(view(record)))
     layers = [Layer(root / documents.GUIDELINES_DIR, documents.GUIDELINES_DIR)]
