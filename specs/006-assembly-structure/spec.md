@@ -630,6 +630,12 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   The tests MUST run on local fixtures, and no test fetches or runs prototype code. The phase document MUST hold
   a case-to-test inventory, keyed by the pin and these revisions, that names the test for every oracle case or
   its named equivalent. (Source: security S5; ADR-0015.)
+- **FR-059**: A ledger entry that names an obligation the record decides (an existing part's `existing.purchase`,
+  `existing.route`, `existing.process`, `existing.form` or `existing.manufacture`) credits nothing. The assessment
+  states `evidence.record_decided` (warning) on the entry, pointing at its `obligation`, with the entry's id as
+  subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand
+  as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04
+  on the review of PR #191; bead bhn-iabc.)
 
 ### Key Entities
 
