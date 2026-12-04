@@ -11,7 +11,8 @@ Decisions 3 and 4).
 root of `storage.paths` (`RootName.managed`: the two files and nothing else), reading each file with a no-follow
 open and replacing it with that root's atomic replace. A link at `.benchhand`, or at either file, is a
 `storage.path_refused` and nothing is written outside the project (FR-063). Each restore is an
-`ignores.restored` finding (FR-030).
+`ignores.restored` finding (FR-030). Its result names the files it created, where none was before, and
+`remove_created` removes exactly those, for a setup whose check refused.
 
 The rules, relative to `.benchhand/` (a `.gitignore` there governs only paths below it, so the user's top-level
 `.gitignore` stays untouched and nothing in `design/` or `releases/` can be ignored, FR-026, FR-031):
@@ -25,8 +26,9 @@ The rules, relative to `.benchhand/` (a `.gitignore` there governs only paths be
   under `lfs` and `git` (FR-028).
 - `sealed/**` is `linguist-generated -diff` and has every checkout conversion of gitattributes(5) switched off
   (`-text -eol -working-tree-encoding -ident -filter`), so no parent rule (an encoding, `ident` or LFS filter)
-  changes a hashed byte. Under `lfs` the binaries then go through `filter=lfs diff=lfs merge=lfs -text`, and
-  a later line takes the record snapshot back out of LFS (FR-029).
+  changes a hashed byte. The two managed files have the same conversions switched off for themselves, so a
+  parent `* text=auto` can't change them either. Under `lfs` the binaries then go through
+  `filter=lfs diff=lfs merge=lfs -text`, and a later line takes the record snapshot back out of LFS (FR-029).
 
 What this module does not guard against (single-user threat model, FR-063):
 
@@ -40,36 +42,51 @@ What this module does not guard against (single-user threat model, FR-063):
   failures and never pass `None` for them.
 
 The managed rules work only where git reads them, and nothing written below `.benchhand/` can outrank some git
-sources. `check_tracking` asks git itself, through `storage.git`, which rules outside the managed files would
-ignore or convert a record file once the managed files hold their managed content (FR-071; lead ruling
-2026-12-04, bhn-mol-9jv.8). Setup MUST call it before it writes the managed files, and every seal before it
-writes anything; either MUST refuse on any error finding. It never re-implements git's matching: git matches,
-and this module only sorts each match by the rule's source, using git's precedence (gitignore(5),
-gitattributes(5)).
+sources. `check_tracking` asks git itself, through `storage.git`, which ignore and attribute rules apply to the
+record files, in the real working tree with the managed files in place (FR-071; lead ruling 2026-12-04 and its
+round-1 rulings H1 and H2, bhn-mol-9jv.8). Setup MUST restore the managed files first, then call it, then write
+anything else; every seal MUST call it before it writes anything. Either MUST refuse on any error finding, and
+setup then removes the managed files its restore created (`remove_created`). It never re-implements git's
+matching: git matches and decides, and this module only sorts git's answer, using git's precedence
+(gitignore(5), gitattributes(5)).
 
+- The managed files must hold their managed content first. A managed file that is absent or differs is an
+  error finding and nothing is asked of git: the rest of the check reads git's answer on the premise that the
+  managed rules are the ones git applies below `.benchhand/`.
 - `ignores.shadowed`, from `git check-ignore --no-index --verbose --non-matching --stdin -z`. Git doesn't read
   `.benchhand/.gitignore` when a rule outside it excludes `.benchhand/` itself (a parent `.gitignore` with
   `.benchhand/`, or `*`), so every sealed file stays ignored. Git reports such a rule for `.benchhand` and
   `.benchhand/` and for every path below. The managed file outranks every other rule for the paths below it, so a
   parent `*.step` is no finding (R10). Any `.gitignore` below `.benchhand/` other than the managed one outranks
   it, and `git ls-files --cached --others` finds each such file wherever it is, whatever it holds.
-- `ignores.converted`, from `git check-attr --source=<the empty tree> --stdin -z` for `text`, `eol`,
-  `working-tree-encoding`, `ident`, `filter` and `crlf`. The empty tree leaves out every `.gitattributes` file,
-  the managed one included, so what remains comes from `$GIT_DIR/info/attributes`, which outranks the managed
-  file, from `core.attributesFile` or from the system file. Any value but `unspecified` or `unset` is a finding,
-  whichever of those it came from. A `.gitattributes` below `.benchhand/` other than the managed one outranks the
-  managed file too, and is a finding wherever it is.
-- The probes are fixed paths in each tracked zone: the managed files, sealed text of each tracked extension
-  and record snapshot files with each FR-032 and text extension, none and a folder. `records`, the record
-  files a seal is about to write, are probed as well, so an attribute rule for any other name is found.
+- `ignores.converted`, from `git check-attr --stdin -z` for `text`, `eol`, `working-tree-encoding`, `ident`,
+  `filter` and `crlf`, in the real tree: every `.gitattributes`, the managed one included, and every macro git
+  knows, as git applies them at checkin and checkout. What the managed file switches off can only come back from
+  a source that outranks it: `$GIT_DIR/info/attributes`, or a `.gitattributes` below `.benchhand/` (found as for
+  `.gitignore`). Any value but `unspecified` or `unset` is a finding, except the `filter=lfs` the managed file
+  itself gives a generated binary under the `lfs` choice. An `unspecified` or `unset` `text` is a finding too
+  whenever git's effective `core.autocrlf` or `core.eol` is set, read with `git config --get`.
+- What is asked: fixed probes in each tracked zone (sealed text of each tracked extension and record snapshot
+  files with each FR-032 and text extension, none and a folder), the two managed files, and the real files. With
+  `paths=None` (setup) those are every entry below `.benchhand/` that isn't a folder, listed by a walk that opens
+  each folder from the one above it without following a link and refuses past `MACHINE_WALK_LIMIT` entries.
+  With `paths` (a seal) they are the seal's complete planned file list. Only the managed files and `sealed/`
+  are asked about attributes: the managed `/*` ignores the rest of `.benchhand/`, so its attributes never reach
+  a commit.
 - A runner failure (git missing, a timeout, too much output, an unexpected exit or an answer that can't be
-  read) is an error finding of the stage that asked, never an empty result. So is a match from a source this
-  module can't name. Git older than 2.40 has no `check-attr --source`, and is refused that way.
+  read or classified) is an error finding of the stage that asked, never an empty result. So is a match from a
+  source this module can't name, and a walk that can't finish.
 
-What the check doesn't guard against: a parent rule that ignores only what `.benchhand/` holds (`.benchhand/*`)
-is refused until the managed `.gitignore` exists, because git can't tell it apart from one that ignores the
-folder until then (fail closed). A rule in `core.attributesFile` or the system file is refused although the
-managed file outranks it (lead ruling 2026-12-04).
+The check refuses more than git would convert, by the lead's fail-closed rulings: `text` unset by the managed
+file is refused while `core.autocrlf` or `core.eol` is set to any value, and a `crlf` value is refused although
+git reads `crlf` only while `text` is unspecified.
+
+The bounds (ADR-0024). STUB(bhn-mol-9jv.9): spec 009's limit registry has no entry for the walk yet; that task
+swaps the constant for its registry entry, as for `storage.git`'s bounds.
+
+| Bound | Constant | Default | Ceiling |
+|---|---|---|---|
+| entries below `.benchhand/` the setup check lists | `MACHINE_WALK_LIMIT` | 100000 | 1000000 |
 """
 
 from __future__ import annotations
@@ -77,7 +94,7 @@ from __future__ import annotations
 import enum
 import os
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -96,9 +113,11 @@ __all__ = [
     "IGNORES_RESTORED",
     "IGNORES_SHADOWED",
     "BINARY_EXTENSIONS",
+    "MACHINE_WALK_LIMIT",
     "IgnoresRefused",
     "IgnoresResult",
     "check_tracking",
+    "remove_created",
     "render_gitattributes",
     "render_gitignore",
     "restore_managed_files",
@@ -128,21 +147,24 @@ _READ_CHUNK = 65536
 
 @dataclass(frozen=True)
 class IgnoresResult:
-    """Success: the managed files that were restored, by name, and an `ignores.restored` finding for each."""
+    """Success: the managed files that were restored, by name, and an `ignores.restored` finding for each.
+    `created` are those of them that didn't exist before, for `remove_created`."""
 
     restored: tuple[str, ...]
     findings: tuple[Finding, ...]
+    created: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class IgnoresRefused:
     """Failure after a partial restore: a managed file was refused (FR-063) once an earlier one was restored.
     `restored` stays restored. `findings` hold every completed `ignores.restored` and the refusal's
-    `storage.path_refused` error, so the findings alone show the failure."""
+    `storage.path_refused` error, so the findings alone show the failure. `created` as for `IgnoresResult`."""
 
     restored: tuple[str, ...]
     findings: tuple[Finding, ...]
     refusal: PathRefusal
+    created: tuple[str, ...] = ()
 
 
 def _tracked(choice: SealedBinaries | None) -> bool:
@@ -171,7 +193,11 @@ def render_gitignore(choice: SealedBinaries | None = None) -> bytes:
 def render_gitattributes(choice: SealedBinaries | None = None) -> bytes:
     """The managed `.gitattributes` for `choice`, relative to `.benchhand/`. Under `lfs` the record snapshot is
     taken back out of LFS by a later line (FR-029)."""
-    lines = [f"# {_MANAGED}", f"sealed/** linguist-generated -diff {_NO_CONVERSION}"]
+    lines = [
+        f"# {_MANAGED}",
+        *(f"/{name} {_NO_CONVERSION}" for name in (GITIGNORE, GITATTRIBUTES)),  # the managed files themselves
+        f"sealed/** linguist-generated -diff {_NO_CONVERSION}",
+    ]
     if choice == SealedBinaries.lfs:
         lines.extend(f"sealed/**/*.{extension} {_LFS}" for extension in BINARY_EXTENSIONS)
         lines.append("sealed/versions/*/record/** -filter !merge -diff -text")
@@ -209,15 +235,23 @@ def _restored(name: str) -> Finding:
     )
 
 
-def _restore_one(root: SafeRoot, name: str, wanted: bytes) -> bool | PathRefusal:
-    """Whether `name` was rewritten: it is when absent or when its bytes differ from `wanted`."""
+class _Restore(enum.Enum):
+    unchanged = "unchanged"
+    rewritten = "rewritten"
+    created = "created"
+
+
+def _restore_one(root: SafeRoot, name: str, wanted: bytes) -> _Restore | PathRefusal:
+    """Whether `name` was rewritten, or created where it was absent; it is left when its bytes are `wanted`."""
     found = _read(root, name, len(wanted))
     if isinstance(found, PathRefusal):
         return found
     if found == wanted:
-        return False
+        return _Restore.unchanged
     refused = root.replace(name, wanted)
-    return refused if refused is not None else True
+    if refused is not None:
+        return refused
+    return _Restore.created if found is None else _Restore.rewritten
 
 
 def restore_managed_files(
@@ -233,6 +267,7 @@ def restore_managed_files(
         return root
     wanted = {GITIGNORE: render_gitignore(choice), GITATTRIBUTES: render_gitattributes(choice)}
     restored: list[str] = []
+    created: list[str] = []
     refusal: PathRefusal | None = None
     with root:
         for name, data in wanted.items():
@@ -240,24 +275,56 @@ def restore_managed_files(
             if isinstance(outcome, PathRefusal):
                 refusal = outcome
                 break
-            if outcome:
+            if outcome is not _Restore.unchanged:
                 restored.append(name)
+            if outcome is _Restore.created:
+                created.append(name)
     if refusal is None:
-        return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored))
+        return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored), tuple(created))
     if not restored:
         return refusal
     findings = (*(_restored(name) for name in restored), refusal.finding)
-    return IgnoresRefused(tuple(restored), findings, refusal)
+    return IgnoresRefused(tuple(restored), findings, refusal, tuple(created))
+
+
+def remove_created(
+    anchor: ProjectAnchor, restore: IgnoresResult | IgnoresRefused
+) -> tuple[str, ...] | PathRefusal:
+    """Undo what `restore` made: each managed file it created is removed, and one that existed before it stays as
+    restored. Setup calls this when `check_tracking` refuses, so a refused setup leaves no managed file that
+    wasn't there (lead ruling H1). Returns the names removed; a file already gone is no error. A breach is its
+    `storage.path_refused`, and the files not yet removed stay."""
+    if not restore.created:
+        return ()
+    root = anchor.root(RootName.managed)
+    if isinstance(root, PathRefusal):
+        return root
+    removed: list[str] = []
+    with root:
+        for name in restore.created:
+            try:
+                refused = root.remove(name)
+            except FileNotFoundError:
+                continue
+            if refused is not None:
+                return refused
+            removed.append(name)
+    return tuple(removed)
 
 
 # --- what git would do with the record files (FR-071) ------------------------------------------------------
+
+# STUB(bhn-mol-9jv.9): the entries below `.benchhand/` that setup's check lists before it refuses; default
+# 100000, ceiling 1000000. Spec 009's registry has no entry for it yet (ADR-0024), as for `storage.git`'s bounds.
+MACHINE_WALK_LIMIT = 100_000
+_BATCH = 1000  # paths per git call, so that each call's answer stays far below `GIT_OUTPUT_LIMIT`
 
 _MACHINE = ".benchhand"
 _SEALED = f"{_MACHINE}/sealed/"
 _PROBE_VERSION = f"{_SEALED}versions/probe"
 # `.benchhand` asks about the folder when it exists; `.benchhand/` also when it doesn't yet (see the docstring).
 _FOLDER_PROBES = (_MACHINE, f"{_MACHINE}/")
-_MANAGED_PROBES = (f"{_MACHINE}/{GITIGNORE}", f"{_MACHINE}/{GITATTRIBUTES}")
+_MANAGED_PATHS = (f"{_MACHINE}/{GITIGNORE}", f"{_MACHINE}/{GITATTRIBUTES}")
 _SEALED_PROBES = (
     *(f"{_PROBE_VERSION}/probe.{extension}" for extension in _TEXT_EXTENSIONS),
     f"{_PROBE_VERSION}/record/probe",
@@ -268,9 +335,24 @@ _SEALED_PROBES = (
 # which git still reads when `text` is unspecified.
 _CONVERSIONS = ("text", "eol", "working-tree-encoding", "ident", "filter", "crlf")
 _UNCONVERTED = frozenset({"unspecified", "unset"})
+# git-config(1): what changes the line endings of a file whose `text` attribute decides nothing.
+_LINE_ENDINGS = ("core.autocrlf", "core.eol")
+_LFS_SUFFIXES = tuple(f".{extension}" for extension in BINARY_EXTENSIONS)
 _RULE_FILES = (f":(glob){_MACHINE}/**/{GITIGNORE}", f":(glob){_MACHINE}/**/{GITATTRIBUTES}")
+_RENDERINGS = {GITIGNORE: render_gitignore, GITATTRIBUTES: render_gitattributes}
+_FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _TRACKING = "record tracking"
 _SHOWN_PATTERN = 200  # characters of a pattern a message shows; the whole rule is still refused
+_TOO_MANY = "it holds more entries than the check lists"
+_UNOPENED = "a folder in it could not be opened without following a link"
+
+
+class _Unlisted(Exception):
+    """The entries below `.benchhand/` couldn't all be listed; `reason` is fixed text."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class _Source(enum.Enum):
@@ -333,8 +415,33 @@ def _unanswered(code: str, reason: GitFailure) -> Finding:
     return _finding(
         code,
         f"Git couldn't say which rules apply to the record files: {reason.value}. Nothing may be tracked until it can.",
-        "Check that git 2.40 or later runs in this project, then try again.",
+        "Check that git runs in this project, then try again.",
     )
+
+
+def _unlisted(reason: str) -> Finding:
+    return _finding(
+        IGNORES_SHADOWED,
+        f"The files below .benchhand/ couldn't be listed: {reason}. Nothing may be tracked until they can.",
+        "Make sure .benchhand/ and each folder in it is a real folder, not a link, then try again.",
+    )
+
+
+def _not_managed(name: str) -> Finding:
+    return _finding(
+        IGNORES_SHADOWED if name == GITIGNORE else IGNORES_CONVERTED,
+        f"The managed .benchhand/{name} doesn't hold its managed content, so git's rules for the record files "
+        "can't be judged.",
+        "Run setup, which restores the managed files before it checks, then try again.",
+    )
+
+
+_LINE_ENDING_CHANGE = _finding(
+    IGNORES_CONVERTED,
+    "Git's core.autocrlf or core.eol is set, so git may change the line endings of a record file whose `text` "
+    "attribute is unset or unspecified.",
+    "Remove core.autocrlf and core.eol from this repository's git configuration and from yours, then try again.",
+)
 
 
 def _decoded(field: bytes) -> str:
@@ -388,23 +495,32 @@ def _shadows(source: _Source | None, pattern: str, folder: bool) -> bool:
     return folder
 
 
-def _shadowing(root: Path, prefix: str, files: tuple[str, ...]) -> list[Finding]:
-    probes = (*_FOLDER_PROBES, *files)
+def _batches(paths: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
+    for start in range(0, len(paths), _BATCH):
+        yield paths[start : start + _BATCH]
+
+
+def _shadowing(root: Path, prefix: str, paths: tuple[str, ...]) -> list[Finding]:
     args = ["check-ignore", "--no-index", "--verbose", "--non-matching", "--stdin", "-z"]
-    output = run_git(root, args, stdin=_fed(probes), accept=(0, 1))
     findings: list[Finding] = []
-    for index, (source, _line, pattern, _path) in enumerate(_records(output, 4, len(probes))):
-        kind = _source(source, prefix)
-        if _shadows(kind, pattern, index < len(_FOLDER_PROBES)):
-            findings.append(_shadowed(kind or _Source.unknown, pattern))
+    for batch in _batches(paths):
+        output = run_git(root, args, stdin=_fed(batch), accept=(0, 1))
+        for path, (source, _line, pattern, echoed) in zip(
+            batch, _records(output, 4, len(batch)), strict=True
+        ):
+            if echoed != path:
+                raise GitRunError(GitFailure.unreadable)
+            kind = _source(source, prefix)
+            if _shadows(kind, pattern, path in _FOLDER_PROBES):
+                findings.append(_shadowed(kind or _Source.unknown, pattern))
     return findings
 
 
 def _rule_files(root: Path, records: tuple[str, ...]) -> list[Finding]:
     """A finding for each kind of git rule file below `.benchhand/` other than the two managed files, on disk,
-    in the index or among the seal's `records`: each outranks the managed file of its kind wherever it is."""
+    in the index or among `records`: each outranks the managed file of its kind wherever it is."""
     output = run_git(root, ["ls-files", "-z", "--cached", "--others", "--", *_RULE_FILES])
-    found = {_decoded(name) for name in output.split(b"\0") if name}.union(records) - set(_MANAGED_PROBES)
+    found = {_decoded(name) for name in output.split(b"\0") if name}.union(records) - set(_MANAGED_PATHS)
     findings: list[Finding] = []
     if any(name.endswith(f"/{GITIGNORE}") for name in found):
         findings.append(_finding(IGNORES_SHADOWED, _BELOW_IGNORE, _RULE_FILE_ACTION))
@@ -413,18 +529,44 @@ def _rule_files(root: Path, records: tuple[str, ...]) -> list[Finding]:
     return findings
 
 
-def _conversions(root: Path, files: tuple[str, ...]) -> list[Finding]:
-    empty_tree = _decoded(run_git(root, ["hash-object", "-t", "tree", "--stdin"])).strip()
-    if not empty_tree or any(char not in "0123456789abcdef" for char in empty_tree):
+def _configured(root: Path, key: str) -> bool:
+    """Whether git's effective configuration sets `key`, to any value: `git config --get` exits 1 when not."""
+    output = run_git(root, ["config", "-z", "--get", key], accept=(0, 1))
+    if output and (not output.endswith(b"\0") or output.count(b"\0") != 1):
         raise GitRunError(GitFailure.unreadable)
-    args = ["check-attr", f"--source={empty_tree}", "--stdin", "-z", *_CONVERSIONS]
-    output = run_git(root, args, stdin=_fed(files))
+    return bool(output)
+
+
+def _routed_to_lfs(path: str) -> bool:
+    """Whether the managed `lfs` attributes route `path` to LFS: a generated binary under `sealed/` that is no
+    record snapshot file (FR-029). Matched case for case; git matching another case is a finding."""
+    parts = path.split("/")
+    record = len(parts) > 5 and parts[2] == "versions" and parts[4] == "record"
+    return path.startswith(_SEALED) and not record and parts[-1].endswith(_LFS_SUFFIXES)
+
+
+def _judged(path: str, attribute: str, value: str, *, lfs: bool, line_endings: bool) -> Finding | None:
+    """The finding for git's `value` of `attribute` on `path`, None when git keeps the bytes."""
+    if value in _UNCONVERTED:
+        return _LINE_ENDING_CHANGE if attribute == "text" and line_endings else None
+    if attribute == "filter" and value == "lfs" and lfs and _routed_to_lfs(path):
+        return None  # the managed file's own LFS route
+    return _converted(attribute)
+
+
+def _conversions(root: Path, paths: tuple[str, ...], lfs: bool) -> list[Finding]:
+    line_endings = any(_configured(root, key) for key in _LINE_ENDINGS)
+    args = ["check-attr", "--stdin", "-z", *_CONVERSIONS]
+    width = len(_CONVERSIONS)
     findings: list[Finding] = []
-    for _path, attribute, value in _records(output, 3, len(files) * len(_CONVERSIONS)):
-        if attribute not in _CONVERSIONS:
-            raise GitRunError(GitFailure.unreadable)
-        if value not in _UNCONVERTED:
-            findings.append(_converted(attribute))
+    for batch in _batches(paths):
+        output = run_git(root, args, stdin=_fed(batch))
+        for index, (path, attribute, value) in enumerate(_records(output, 3, len(batch) * width)):
+            if (path, attribute) != (batch[index // width], _CONVERSIONS[index % width]):
+                raise GitRunError(GitFailure.unreadable)
+            finding = _judged(path, attribute, value, lfs=lfs, line_endings=line_endings)
+            if finding is not None:
+                findings.append(finding)
     return findings
 
 
@@ -432,9 +574,9 @@ def _fed(paths: tuple[str, ...]) -> bytes:
     return b"".join(path.encode("utf-8", "surrogateescape") + b"\0" for path in paths)
 
 
-def _checked(records: Iterable[str]) -> tuple[str, ...]:
-    """The seal's record files, each a project path below `.benchhand/sealed/`."""
-    chosen = tuple(records)
+def _checked(paths: Sequence[str]) -> tuple[str, ...]:
+    """The seal's planned files, each a project path below `.benchhand/sealed/`."""
+    chosen = tuple(paths)
     for path in chosen:
         parts = path.split("/")
         if not path.startswith(_SEALED) or "\0" in path or any(part in ("", ".", "..") for part in parts):
@@ -442,23 +584,134 @@ def _checked(records: Iterable[str]) -> tuple[str, ...]:
     return chosen
 
 
-def check_tracking(project: ProjectLayout, records: Iterable[str] = ()) -> tuple[Finding, ...]:
+def _open_folder(top: int, parts: tuple[str, ...]) -> int:
+    """The folder at `parts` below `top`, each part opened from the one above it without following a link."""
+    fd = os.dup(top)
+    for part in parts:
+        try:
+            child = os.open(part, _FOLDER_FLAGS, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = child
+    return fd
+
+
+def _entries(top: int, parts: tuple[str, ...]) -> Iterator[tuple[str, bool]]:
+    """Each entry of the folder at `parts` below `top`, and whether it is a folder; a link never is one."""
+    fd = _open_folder(top, parts)
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                yield entry.name, entry.is_dir(follow_symlinks=False)
+    finally:
+        os.close(fd)
+
+
+def _walked(root: Path) -> tuple[str, ...]:
+    """Every entry below `.benchhand/` that isn't a folder, as a project path. No link is followed, and more
+    than `MACHINE_WALK_LIMIT` entries, or a folder that can't be opened that way, is `_Unlisted`."""
+    try:
+        top = os.open(root / _MACHINE, _FOLDER_FLAGS)
+    except FileNotFoundError:
+        return ()
+    except OSError:
+        raise _Unlisted(_UNOPENED) from None
+    files: list[str] = []
+    pending: list[tuple[str, ...]] = [()]
+    count = 0
+    try:
+        while pending:
+            parts = pending.pop()
+            for name, folder in _entries(top, parts):
+                count += 1
+                if count > MACHINE_WALK_LIMIT:
+                    raise _Unlisted(_TOO_MANY)
+                if folder:
+                    pending.append((*parts, name))
+                else:
+                    files.append("/".join((_MACHINE, *parts, name)))
+    except OSError:
+        raise _Unlisted(_UNOPENED) from None
+    finally:
+        os.close(top)
+    return tuple(files)
+
+
+def _read_managed(root: SafeRoot) -> dict[str, bytes | None] | PathRefusal:
+    found: dict[str, bytes | None] = {}
+    for name, render in _RENDERINGS.items():
+        try:
+            data = _read(root, name, max(len(render(choice)) for choice in SealedBinaries))
+        except OSError:
+            data = None
+        if isinstance(data, PathRefusal):
+            return data
+        found[name] = data
+    return found
+
+
+def _managed_contents(project: ProjectLayout) -> dict[str, bytes | None] | PathRefusal:
+    """The bytes of each managed file, None for one that can't be read; a link is refused."""
+    absent: dict[str, bytes | None] = dict.fromkeys(_RENDERINGS)
+    try:
+        anchor = ProjectAnchor.open(project)
+    except OSError:
+        return absent
+    with anchor:
+        try:
+            root = anchor.root(RootName.managed)
+        except OSError:
+            return absent
+        if isinstance(root, PathRefusal):
+            return root
+        with root:
+            return _read_managed(root)
+
+
+def _in_place(project: ProjectLayout) -> tuple[list[Finding], bool]:
+    """A finding for each managed file that doesn't hold managed content, and whether the managed attributes
+    route the generated binaries to LFS."""
+    contents = _managed_contents(project)
+    if isinstance(contents, PathRefusal):
+        return [contents.finding], False
+    findings = [
+        _not_managed(name)
+        for name, render in _RENDERINGS.items()
+        if contents[name] not in {render(choice) for choice in SealedBinaries}
+    ]
+    return findings, contents[GITATTRIBUTES] == render_gitattributes(SealedBinaries.lfs)
+
+
+def check_tracking(project: ProjectLayout, paths: Sequence[str] | None = None) -> tuple[Finding, ...]:
     """The error findings that keep the record files from reaching git byte for byte: `ignores.shadowed` for a
-    rule outside the managed files that would ignore one, `ignores.converted` for an attribute that would
-    convert one (FR-071). Empty means git will track every record file as written, once the managed files hold
-    their managed content. `records` are the project paths of the files a seal is about to write. Setup and
-    the seal call this first and refuse on any finding."""
-    chosen = _checked(records)
-    sealed = (*_SEALED_PROBES, *chosen)
+    rule that would ignore one, `ignores.converted` for an attribute or setting that would convert one
+    (FR-071). Empty means git will track every record file as written.
+
+    Git is asked about the real working tree with the managed files in place, so the caller restores them
+    first: one that doesn't hold managed content is a finding, and git isn't asked. Setup's order is: restore
+    the managed files (`restore_managed_files`, inside `.benchhand/` only and idempotent), call this with
+    `paths=None`, and only then write anything else. On any finding setup refuses, and removes the managed files
+    its restore created with `remove_created`; the ones that existed stay. With `paths=None` every entry below
+    `.benchhand/` is asked about; a seal passes `paths`, its complete planned file list below
+    `.benchhand/sealed/`, before it writes anything, and refuses on any finding. The fixed probes and the managed
+    files are asked about either way."""
+    planned = None if paths is None else _checked(paths)
+    findings, lfs = _in_place(project)
+    if findings:
+        return tuple(findings)
     root = project.root
-    findings: list[Finding] = []
     stage = IGNORES_SHADOWED
     try:
+        real = _walked(root) if planned is None else planned
+        tracked = (*_MANAGED_PATHS, *_SEALED_PROBES)
         prefix = _prefix(root)
-        findings += _shadowing(root, prefix, (*_MANAGED_PROBES, *sealed))
-        findings += _rule_files(root, chosen)
+        findings += _shadowing(root, prefix, tuple(dict.fromkeys((*_FOLDER_PROBES, *tracked, *real))))
+        findings += _rule_files(root, real)
         stage = IGNORES_CONVERTED
-        findings += _conversions(root, sealed)
+        sealed = (path for path in real if path.startswith(_SEALED))
+        findings += _conversions(root, tuple(dict.fromkeys((*tracked, *sealed))), lfs)
+    except _Unlisted as error:
+        findings.append(_unlisted(error.reason))
     except GitRunError as error:
         findings.append(_unanswered(stage, error.reason))
     unique = {(finding.code, finding.message): finding for finding in findings}
