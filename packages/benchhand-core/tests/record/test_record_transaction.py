@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import fcntl
 import json
 import os
@@ -278,7 +279,7 @@ def test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file(
             if len(written) == failing:
                 if landed:
                     real(fds, folders, name, path, text)
-                raise OSError(28, "the disk at /Users/someone is full")
+                raise OSError(errno.ENOSPC, f"the disk at {lamp_arm} is full")
         real(fds, folders, name, path, text)
 
     monkeypatch.setattr(store, "_replace_through", replace)
@@ -287,8 +288,8 @@ def test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file(
         store.save_record(lamp_arm, record)
 
     assert caught.value.message == "cannot be written: the system refused it (ENOSPC)"
-    assert "/Users/someone" not in str(caught.value)
-    order = [PRODUCT, REQUIREMENTS, "design/parts/LMP-0099/part.yaml", documents.decision_path(SOURCE_DECISION)]
+    assert str(lamp_arm) not in str(caught.value)
+    order = [PRODUCT, REQUIREMENTS, documents.part("LMP-0099").path, documents.decision_path(SOURCE_DECISION)]
     assert written[:failing] == order[:failing]  # then the roll-back's own writes
     assert record_files(lamp_arm) == before
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
