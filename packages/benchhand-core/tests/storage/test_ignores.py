@@ -225,7 +225,11 @@ def test_sealed_is_unset_for_text_and_diff_and_generated(project: Path, choice: 
 @pytest.mark.parametrize("choice", _CHOICES)
 def test_lfs_routes_only_generated_binaries_under_lfs(project: Path, choice: SealedBinaries) -> None:
     _set_up(project, choice)
-    routed = {path for path in [*_TRACKED_TEXT[2:], *_RECORD_FILES, *_GENERATED] if _attr(project, path, "filter") == "lfs"}
+    routed = {
+        path
+        for path in [*_TRACKED_TEXT[2:], *_RECORD_FILES, *_GENERATED]
+        if _attr(project, path, "filter") == "lfs"
+    }
     assert routed == (set(_GENERATED) if choice is SealedBinaries.lfs else set())
     for path in _RECORD_FILES:  # never under record/, even for a binary extension
         assert _attr(project, path, "filter") != "lfs"
@@ -267,7 +271,11 @@ def test_a_hand_edited_file_is_restored_and_reported(project: Path, name: str) -
     result = _restore(project, SealedBinaries.lfs)
     assert result.restored == (name,)
     assert [finding.code for finding in result.findings] == [IGNORES_RESTORED]
-    wanted = render_gitignore(SealedBinaries.lfs) if name == GITIGNORE else render_gitattributes(SealedBinaries.lfs)
+    wanted = (
+        render_gitignore(SealedBinaries.lfs)
+        if name == GITIGNORE
+        else render_gitattributes(SealedBinaries.lfs)
+    )
     assert target.read_bytes() == wanted
 
 
@@ -301,6 +309,19 @@ def test_a_linked_machine_folder_is_refused_and_nothing_outside_is_written(
     assert result.finding.code == PATH_REFUSED
     assert str(tmp_path) not in result.finding.message
     assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
+def test_a_hard_linked_managed_file_is_replaced_not_written_through(
+    project: Path, tmp_path: Path, name: str
+) -> None:
+    (project / _MACHINE).mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"precious")
+    os.link(victim, project / _MACHINE / name)
+    assert name in _restore(project, None).restored
+    assert victim.read_bytes() == b"precious"  # a rename, so the other link keeps its bytes
+    assert (project / _MACHINE / name).read_bytes() != b"precious"
 
 
 @pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
