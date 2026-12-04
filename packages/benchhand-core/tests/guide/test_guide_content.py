@@ -568,6 +568,46 @@ def test_rule06_statement(stage_name: str, shipped_guides: dict[str, dict[str, s
 # --- the files themselves (FR-027) -----------------------------------------------------------------------------------
 
 
+# The shipped hybrid profile makes the intent and variant gates agent-owned (asks_user: false, spec 001 FR-032), and both
+# profiles use these guide files. A guide branches on the gate's action, never on the flow or profile name.
+WAIT_FOR_APPROVAL = re.compile(r"explicit approval passes the gate", re.IGNORECASE)
+NON_ASKING_PATH = re.compile(r"if the gate does not ask, [^.]*record[^.]*reason in chat", re.IGNORECASE)
+PROFILE_NAMES = re.compile(r"hybrid|asks_user|flow\.yaml", re.IGNORECASE)
+
+
+def test_a_guide_that_waits_for_approval_gives_the_path_for_a_gate_that_does_not_ask(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    text = one_line(guide_text(shipped_guides, stage))
+    if WAIT_FOR_APPROVAL.search(text):
+        assert NON_ASKING_PATH.search(text), stage
+
+
+@pytest.mark.parametrize(
+    ("stage_name", "anchor"), [("intent", "the-intent-gate"), ("concept", "the-variant-gate")]
+)
+def test_the_gate_section_gives_both_paths(
+    stage_name: str, anchor: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    body = one_line(section(guide_text(shipped_guides, stage_name), anchor) or "")
+    assert re.search(r"if the gate asks you to check with the user", body, re.IGNORECASE), body
+    assert NON_ASKING_PATH.search(body), body
+
+
+def test_the_guides_name_no_flow_or_profile(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    assert PROFILE_NAMES.findall(guide_text(shipped_guides, stage)) == []
+
+
+def test_the_path_check_can_fail() -> None:
+    asks_only = "Only the user's explicit approval passes the gate."
+    assert WAIT_FOR_APPROVAL.search(asks_only)
+    assert not NON_ASKING_PATH.search(asks_only)
+    both = (
+        asks_only + " If the gate does not ask, record the decision yourself, and give your reason in chat."
+    )
+    assert NON_ASKING_PATH.search(both)
+
+
 def test_the_guides_name_no_host_path(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
     text = guide_text(shipped_guides, stage)
     assert not re.search(r"/(?:Users|home)/", text)

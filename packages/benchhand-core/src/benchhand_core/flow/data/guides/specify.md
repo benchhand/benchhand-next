@@ -35,6 +35,8 @@ Ask all nine questions, and show each one with its default. The motion sweep is 
 8. Every gate asks you by default. Should any gate other than brief, layout freeze, design freeze and release go ahead without asking? If so, I'll record a decision and a gate policy entry for it.
 9. Should generated results (STEP, GLB, renders) be committed to git?
 
+The gates your profile marks as agent-owned don't ask; question 8 covers the others.
+
 From this stage on, record validation reports a missing, unasked or unapproved profile as an error. A build refuses to run without a settled profile. The commit check refuses it from the staged files.
 
 The answer to question 8 does not go to the profile. Every gate asks unless the gate policy says otherwise. If the user wants a gate to go ahead without asking, record a decision that holds the user's approval, then add the gate's entry to the gate policy, as `gates: {<gate id>: {mode: auto, decision: DR-###}}`. Brief, layout_freeze, design_freeze and release always ask, and the policy refuses auto for them. If the user wants every gate to ask, record nothing.

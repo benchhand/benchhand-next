@@ -69,7 +69,7 @@ assumptions:
     origin: The user's description of the lamp
     reason: No outdoor or workshop use was mentioned.
     owner: lead
-    validation: Ask the user to confirm the place of use at the intent gate.
+    validation: Ask the user to confirm the place of use.
     status: open
 open_questions:
   - id: Q-001

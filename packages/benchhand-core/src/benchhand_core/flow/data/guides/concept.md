@@ -21,8 +21,8 @@ The lead integrates the variants. One `cad-concept-designer` drafts each variant
 5. Start one viewer for the complete scene directory, and give the user its URL. Each saved edit reloads the open viewer.
 6. Collect the user's feedback. Change the shared scene only after the user approves.
 7. When the user says "commit batch", check the scene again and save one screenshot for each live variant. Hand the batch to the flow for its commit.
-8. At the variant gate, show the unresolved process and material dependencies and ask the user to select a variant.
-9. After the approval decision is recorded, save the approved variant as the scene's `chosen` value, and then export the handoff for layout. The handoff check fails for a scene with no chosen variant. Never export a handoff before the user names the chosen variant and the approval decision is recorded.
+8. At the variant gate, show the unresolved process and material dependencies. If the gate asks you to check with the user, ask the user to select a variant. If the gate does not ask, select the variant yourself and give your reason in chat.
+9. After the decision is recorded, save the chosen variant as the scene's `chosen` value, and then export the handoff for layout. Where the gate asks, the decision is the user's approval. Where it does not, it is your own selection decision. The handoff check fails for a scene with no chosen variant. Never export a handoff before the chosen variant is named and its decision is recorded.
 10. When the gate has passed or the session ends, tell the user that the viewer URL is going away, and stop the viewer.
 
 The preview proves neither CAD validity nor manufacturability. Do not model fits, fasteners, fillets or tolerances here. That is the detail stage.
@@ -40,7 +40,7 @@ State material and process dependencies as proposals, not as capability or as a 
 
 ## The variant gate
 
-The variant gate is a single human gate. Ask the user which live variant passes it, and record the user's named choice. Only the user's explicit approval passes the gate. Silence, a preview or an agent verdict is not approval. If the question is cancelled or unanswered, keep the gate open, leave the stage unchanged and stop.
+The variant gate is a single human gate. If the gate asks you to check with the user, ask the user which live variant passes it, and record the user's named choice. Only the user's explicit approval passes the gate. Silence, a preview or an agent verdict is not approval. If the question is cancelled or unanswered, keep the gate open, leave the stage unchanged and stop. If the gate does not ask, select the live variant yourself, record the selection decision with its id and give your reason in chat.
 
 ```yaml https://benchhand.github.io/benchhand/contracts/record/decision.schema.json
 id: DR-006
