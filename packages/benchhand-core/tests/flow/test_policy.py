@@ -15,6 +15,7 @@ import datetime
 import fcntl
 import os
 import shutil
+import stat
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -944,3 +945,154 @@ def test_a_file_past_the_record_bound_alone_keeps_the_record_refusal(
     [finding] = _refused(service.load())
 
     assert (finding.code, finding.path) == ("record.too_large", POLICY)
+
+
+# --- round 4: a reader writes nothing, needs no write access, and shares the lock -----------------------------
+
+
+def _paths_and_bytes(root: Path) -> dict[str, bytes | None]:
+    """Every path below `root`, folders included, with each file's bytes: the fence counts here."""
+    return {
+        str(path.relative_to(root)): path.read_bytes() if path.is_file() else None
+        for path in sorted(root.rglob("*"))
+    }
+
+
+def test_a_first_read_on_a_project_without_a_flow_folder_creates_nothing(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """FR-052: a read changes nothing, not even the flow's fence."""
+    shutil.rmtree(lamp_arm / ".benchhand" / "flow", ignore_errors=True)
+    _write_policy(lamp_arm, {"policy_version": 1, "rigor": "regulated"})
+    before = _paths_and_bytes(lamp_arm)
+
+    load = _service(lamp_arm, legacy).load()
+
+    assert load.policy is not None, load.findings
+    assert load.policy.rigor is Rigor.regulated
+    assert _paths_and_bytes(lamp_arm) == before
+    assert not (lamp_arm / ".benchhand" / "flow").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a file whatever its mode")
+def test_a_read_works_on_a_read_only_fence_and_flow_folder(lamp_arm: Path, legacy: Flow) -> None:
+    service = _service(lamp_arm, legacy)
+    assert service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY).decision_id is not None
+    folder = lamp_arm / ".benchhand" / "flow"
+    fence = folder / ".lock"
+    assert fence.is_file()
+    fence.chmod(0o444)
+    folder.chmod(0o555)
+    try:
+        before = _paths_and_bytes(lamp_arm)
+        load = service.load()
+        after = _paths_and_bytes(lamp_arm)
+        modes = (stat.S_IMODE(fence.stat().st_mode), stat.S_IMODE(folder.stat().st_mode))
+    finally:
+        folder.chmod(0o755)
+        fence.chmod(0o600)
+
+    assert load.policy is not None, load.findings
+    assert load.policy.rigor is Rigor.regulated
+    assert after == before
+    assert modes == (0o444, 0o555)
+
+
+def test_a_first_commit_while_a_reader_reads_without_the_fence_refuses_the_read(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No fence yet, so the reader takes no lock. A writer's first commit lands between the reader's two reads
+    of the commit state: the read fails closed with flow.write.conflict, and isn't retried."""
+    shutil.rmtree(lamp_arm / ".benchhand" / "flow", ignore_errors=True)
+    _write_policy(lamp_arm, {"policy_version": 1})
+    read_done, written = threading.Event(), threading.Event()
+    real_read = policy_module.read_confined
+    reads: list[str] = []
+
+    def pausing_read(root: object, path: str, **options: Any) -> bytes | None:
+        data = real_read(root, path, **options)  # type: ignore[arg-type]
+        if threading.current_thread().name == "reader" and path == POLICY:
+            reads.append(path)
+            read_done.set()
+            assert written.wait(60)
+        return data
+
+    monkeypatch.setattr(policy_module, "read_confined", pausing_read)
+    service = _service(lamp_arm, legacy)
+    loads: list[PolicyLoad] = []
+    changes: list[object] = []
+
+    def write() -> None:
+        changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY))
+        written.set()
+
+    reader = threading.Thread(target=lambda: loads.append(service.load()), name="reader")
+    reader.start()
+    assert read_done.wait(60)
+    writer = threading.Thread(target=write, name="writer")
+    writer.start()
+    writer.join(60)
+    reader.join(60)
+
+    [load] = loads
+    assert load.policy is None
+    assert [(finding.code, finding.path) for finding in load.findings] == [(CONFLICT, POLICY)]
+    assert reads == [POLICY]  # one read: no retry
+    [change] = changes
+    assert change.decision_id is not None  # type: ignore[attr-defined]
+
+
+def test_two_readers_hold_the_lock_together_while_a_writer_waits_for_both(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both loads hold the shared lock at once, before either releases; an exclusive writer stays blocked until
+    both have released. A writer blocked on the flock says so through a non-blocking probe of the same lock."""
+    service = _service(lamp_arm, legacy)
+    assert service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY).decision_id is not None
+    both_inside = threading.Barrier(3, timeout=60)
+    resume, writer_blocked = threading.Event(), threading.Event()
+    real_read, real_flock = policy_module.read_confined, fences_module.fcntl.flock
+    order: list[str] = []
+
+    def pausing_read(root: object, path: str, **options: Any) -> bytes | None:
+        data = real_read(root, path, **options)  # type: ignore[arg-type]
+        if threading.current_thread().name.startswith("reader") and path == POLICY:
+            both_inside.wait()  # each reader holds the shared lock here
+            assert resume.wait(60)
+        return data
+
+    def flock(fd: int, operation: int) -> None:
+        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
+            try:
+                return real_flock(fd, operation | fcntl.LOCK_NB)
+            except BlockingIOError:
+                writer_blocked.set()
+        return real_flock(fd, operation)
+
+    monkeypatch.setattr(policy_module, "read_confined", pausing_read)
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    loads: list[PolicyLoad] = []
+
+    def read(name: str) -> None:
+        loads.append(service.load())
+        order.append(name)
+
+    def write() -> None:
+        outcome = service.set(DefaultChange(Mode.ask, "Ask."), today=TODAY)
+        order.append("writer" if outcome.decision_id is not None else "writer refused")
+
+    readers = [threading.Thread(target=read, args=(f"reader-{n}",), name=f"reader-{n}") for n in (1, 2)]
+    for reader in readers:
+        reader.start()
+    both_inside.wait()  # both readers are inside the lock before either releases
+    writer = threading.Thread(target=write, name="writer")
+    writer.start()
+    assert writer_blocked.wait(60)
+    assert order == []
+    resume.set()
+    for thread in (*readers, writer):
+        thread.join(60)
+
+    assert sorted(order[:2]) == ["reader-1", "reader-2"]
+    assert order[2] == "writer"
+    assert all(load.policy is not None for load in loads)

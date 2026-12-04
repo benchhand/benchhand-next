@@ -84,7 +84,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.fences import file_fence
+from benchhand_core.storage.fences import file_fence, shared_file_fence
 from benchhand_core.storage.layout import ProjectLayout
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
@@ -1007,19 +1007,32 @@ def _is_flow_effect_target(path: str) -> bool:
 
 
 @contextlib.contextmanager
-def flow_lock(root: Path | int, *, shared: bool = False) -> Iterator[None]:
+def flow_lock(root: Path | int) -> Iterator[None]:
     """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
     path or a handle to it already open. The file is reached without following a link and created when
-    missing; it names no owner and is never removed (spec 003, FR-070). A reader passes `shared` to hold it
-    shared, so no flow write runs while it reads; every writer holds it exclusive."""
+    missing; it names no owner and is never removed (spec 003, FR-070)."""
     with walk_to(root, FLOW_LOCK_PATH) as walk:
         os.fchmod(walk.folder, FLOW_FOLDER_MODE)
-        with file_fence(walk.folder, walk.name, shared=shared):
+        with file_fence(walk.folder, walk.name):
             yield
 
 
 def _flow_locked(root: Path, path: str) -> contextlib.AbstractContextManager[None]:
     return flow_lock(root) if _is_flow_effect_target(path) else contextlib.nullcontext()
+
+
+@contextlib.contextmanager
+def flow_read_lock(root: Path | int) -> Iterator[bool]:
+    """Hold the flock on `.benchhand/flow/.lock` shared, waiting for it, and give True; give False, holding
+    nothing, when the fence or a folder of its path is absent. A reader's lock: it creates nothing, changes no
+    mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`."""
+    with contextlib.ExitStack() as stack:
+        try:
+            walk = stack.enter_context(walk_to(root, FLOW_LOCK_PATH, create=False))
+        except FileNotFoundError:  # a folder of the fence's path is absent: no writer has run
+            yield False
+            return
+        yield stack.enter_context(shared_file_fence(walk.folder, walk.name))
 
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------

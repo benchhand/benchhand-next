@@ -5,9 +5,11 @@
 """The policy service: each gate's effective mode, the rigor, and policy changes (spec 001, FR-025 to FR-031,
 FR-033, FR-063, FR-074; research R3, R11).
 
-`PolicyService.load` holds the flow lock shared, so no flow write runs while it reads. It reads hw/policy.yaml
-through the confined read, under `flow.max_file_bytes` before the record store's own bound, and takes the bytes a
-reader takes through the write boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The bytes pass `file_bound` before they are parsed, and a file
+`PolicyService.load` holds the flow lock shared when its fence exists, so no flow write runs while it reads,
+and writes nothing (see `_policy_snapshot`). It reads hw/policy.yaml through the confined read, under
+`flow.max_file_bytes` before the record store's own bound, and takes the bytes a reader takes through the write
+boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The bytes pass `file_bound`
+before they are parsed, and a file
 over a bound gives its one `flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
 permission or an I/O failure, gives `flow.policy.unreadable` with a fixed message and is never read as absent.
 The record service then checks the bytes against `record/policy` 2.0.0, which refuses a mode or a default other
@@ -42,6 +44,11 @@ the change on the bytes its write session read, which the publish checks again (
 Known limit: FR-026 requires a citation, not a lookup, so the cited relaxation decision's existence is not
 checked. Spec 012's decision reader isn't on main yet.
 
+Known limit: shared readers give no writer priority. On Linux, a waiting exclusive flock doesn't stop new shared
+acquisitions, so a continuous stream of overlapping policy reads could delay `set()` or recovery indefinitely.
+Under the single-user threat model (spec 003 FR-063), reads are short and sequential. Bead bhn-gxp0 blocks
+production wiring on it.
+
 `EffectivePolicy` with its `Source` and `GateMode`, and the change types, are contract shapes that bead `bhn-p7y1`
 defines (`contracts/flow/transition` and `contracts/policy/effective`). Until then they are internal types, each
 marked `STUB(bhn-p7y1)`, and they swap to the generated models when that bead lands (ADR-0017).
@@ -73,6 +80,7 @@ from benchhand_core.flow.boundary import (
     WriteSession,
     effective_from,
 )
+from benchhand_core.flow.commits import commit_states
 from benchhand_core.flow.definition import Flow, RuleListKind
 from benchhand_core.flow.files import (
     FileOverBoundError,
@@ -82,6 +90,7 @@ from benchhand_core.flow.files import (
     read_confined,
 )
 from benchhand_core.flow.findings import (
+    CONFLICT,
     KEY_GATE_AUTO,
     OVERRIDE_UNDECLARED_GATE,
     POLICY_UNDECLARED_GATE,
@@ -97,7 +106,7 @@ from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.formats import render_yaml
 from benchhand_core.record.model import Decision, Policy, as_json
-from benchhand_core.record.store import decoded_text, document_from_text, flow_lock
+from benchhand_core.record.store import FLOW_LOCK_PATH, decoded_text, document_from_text, flow_read_lock
 
 __all__ = [
     "KEY_GATES",
@@ -125,6 +134,7 @@ _UNDECLARED = "the policy names a gate the flow doesn't declare"
 _OVERRIDE_UNDECLARED = "the test-only mode override names a gate the flow doesn't declare"
 _KEY_GATE_AUTO = "a commitment gate always needs the user, so its mode can't be auto"
 _UNCITED = "a mode other than ask needs the decision that records the relaxation"
+_CHANGED_WHILE_READ = "a flow write ran while the policy was read, so it isn't read; read it again"
 
 _SLUG = "policy-change"
 _BODY_QUOTE = "The user's words:\n\n"
@@ -463,6 +473,26 @@ def _policy_bytes(limits: FlowLimits) -> FileReader:
     return read
 
 
+class _ChangedWhileRead(Exception):
+    """A flow write ran while a reader without the fence read the policy: the read is refused."""
+
+
+def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
+    """hw/policy.yaml's bytes as a reader takes them (FR-061), with the commit state as one snapshot. When the
+    flow's fence exists, the reader holds it shared, so no flow write runs while it reads. When it is absent, no
+    writer has run: the reader takes no lock and creates nothing, and reads the commit state, the bytes, then the
+    commit state again. A changed state, or a fence that appeared, raises `_ChangedWhileRead`."""
+    read = _policy_bytes(limits)
+    with flow_read_lock(at.fd) as held:
+        if held:
+            return effective_from(at, POLICY, read(at, POLICY))
+    before = commit_states(at)
+    raw = effective_from(at, POLICY, read(at, POLICY))
+    if commit_states(at) != before or read_confined(at, FLOW_LOCK_PATH) is not None:
+        raise _ChangedWhileRead
+    return raw
+
+
 @dataclass(frozen=True)
 class PolicyService:
     """The one policy service of the project behind `boundary`, for `flow`. `mode_override` is the test-only
@@ -479,17 +509,21 @@ class PolicyService:
     def load(self) -> PolicyLoad:
         """The effective policy, from hw/policy.yaml as a reader takes it (FR-061), or the findings that refuse
         the file or the override, at most `flow.max_issues` of them and then one with the count of the rest. It
-        holds the flow lock shared while it reads the bytes and the commit state, so no flow write runs between
-        them and a relaxation whose commit was superseded is never read."""
+        reads the bytes and the commit state as one snapshot (`_policy_snapshot`), so a relaxation whose commit
+        was superseded is never read, and it writes nothing. A flow write that ran while a reader without the
+        fence read gives `flow.write.conflict`, with no retry."""
         declared = _declared(self.flow)
         refused = _override_refusals(self.mode_override, declared)
         try:
-            with project_anchor(self.boundary.root) as at, flow_lock(at.fd, shared=True):
-                # Under the shared flock no flow write runs, so the bytes and the commit state are one snapshot.
-                raw = effective_from(at, POLICY, _policy_bytes(self.limits)(at, POLICY))
+            with project_anchor(self.boundary.root) as at:
+                raw = _policy_snapshot(at, self.limits)
+        except _ChangedWhileRead:
+            return PolicyLoad(
+                None, _capped((error(CONFLICT, POLICY, _CHANGED_WHILE_READ), *refused), self.limits)
+            )
         except _READ_FAILURES as failure:
             return PolicyLoad(None, _capped((*_read_refusal(failure, self.limits), *refused), self.limits))
-        except RecordError as failure:  # the lock's walk met a link or a file at a folder of its path
+        except RecordError as failure:  # the fence's walk met a link or a file at a folder of its path
             return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits))
         policy, findings = _read(raw, declared, self.limits)
         if findings or refused:

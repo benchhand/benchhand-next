@@ -29,9 +29,8 @@ class FenceNotRegularError(OSError):
 
 
 @contextlib.contextmanager
-def file_fence(folder_fd: int, name: str, *, shared: bool = False) -> Iterator[None]:
-    """Hold an exclusive `flock` on the regular file `name` in the folder `folder_fd`, waiting for it; with
-    `shared`, a shared one, which a reader holds so that no exclusive holder runs while it reads.
+def file_fence(folder_fd: int, name: str) -> Iterator[None]:
+    """Hold an exclusive `flock` on the regular file `name` in the folder `folder_fd`, waiting for it.
 
     The file is created, mode `FENCE_MODE`, when it is missing, and opened without following a link. A link
     or a file that isn't regular gives `FenceNotRegularError`. The file is never removed."""
@@ -40,9 +39,35 @@ def file_fence(folder_fd: int, name: str, *, shared: bool = False) -> Iterator[N
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FenceNotRegularError("the fence is not a regular file")
         os.fchmod(fd, FENCE_MODE)
-        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_EX)
         try:
             yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+_READ_OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+@contextlib.contextmanager
+def shared_file_fence(folder_fd: int, name: str) -> Iterator[bool]:
+    """Hold a shared `flock` on the regular file `name` in the folder `folder_fd`, waiting for it, and give True;
+    give False, holding nothing, when the file is absent. A reader's fence: it opens the file read-only, creates
+    nothing and changes no mode, so it needs no write access. A link or a file that isn't regular gives
+    `FenceNotRegularError`."""
+    try:
+        fd = os.open(name, _READ_OPEN, dir_fd=folder_fd)
+    except FileNotFoundError:
+        yield False
+        return
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise FenceNotRegularError("the fence is not a regular file")
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        try:
+            yield True
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
