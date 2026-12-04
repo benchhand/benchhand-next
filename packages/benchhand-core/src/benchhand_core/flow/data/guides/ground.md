@@ -84,18 +84,18 @@ open_questions:
 
 ## Service class
 
-Use the user's description to record the service class. Ask when the description does not settle a row. The service class describes how mature the intended use is and what failure would cost.
+Use the user's description to record the service class in the use case. Ask when the description does not settle a row. The service class describes how mature the intended use is and what failure would cost. The service-scope table of the record is the one list of classes, so this guide names none. Take the class from that table: the use case's `service_class` accepts only those classes.
 
-| User's description | Service class | What to clarify |
-| --- | --- | --- |
-| Appearance model or concept only | `appearance_concept` | Confirm that no fit, functional or service claim is intended. |
-| Fit or assembly prototype | `fit_assembly` | Ask which interfaces and assembly evidence are needed. |
-| Supervised demonstration with limited loads or use | `functional_demo` | Record the permitted loads, the use limits and the supervision. |
-| Prototype that represents the intended service | `working_prototype` | Confirm representative loads, environment, duty and life. |
-| Production or end-use product | `production` | Record the release purpose, the required standards and the scope of evidence. |
-| Safety-critical, regulated or high-consequence use | `safety_critical` | Identify the governing authority, the standards, the risk criteria and the accountable approver. |
+| User's description | What to clarify |
+| --- | --- |
+| Appearance model or concept only | Confirm that no fit, functional or service claim is intended. |
+| Fit or assembly prototype | Ask which interfaces and assembly evidence are needed. |
+| Supervised demonstration with limited loads or use | Record the permitted loads, the use limits and the supervision. |
+| Prototype that represents the intended service | Confirm representative loads, environment, duty and life. |
+| Production or end-use product | Record the release purpose, the required standards and the scope of evidence. |
+| Safety-critical, regulated or high-consequence use | Identify the governing authority, the standards, the risk criteria and the accountable approver. |
 
-If the user says only "prototype", ask whether it is for fit and assembly, for a supervised functional demonstration, or for representative intended service. Keep the answer open until it is resolved. A prototype is a service class.
+If the user says only "prototype", ask whether it is for fit and assembly, for a supervised functional demonstration, or for representative intended service. Keep the answer open until it is resolved. A prototype needs a service class too.
 
 ## Rules
 

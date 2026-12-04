@@ -483,7 +483,9 @@ def test_the_guides_name_no_host_path(stage: str, shipped_guides: dict[str, dict
     assert not re.search(r"/(?:Users|home)/", text)
 
 
-def test_the_guides_name_no_removed_profile_field(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+def test_the_guides_name_no_removed_profile_field(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
     """Record v3 removed flow.profile.human_approval (record/migrate/product.py); no guide stores an answer there."""
     assert "human_approval" not in guide_text(shipped_guides, stage)
 
