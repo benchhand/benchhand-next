@@ -837,8 +837,9 @@ def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
 ) -> None:
     name = "benchhand_contracts.models.tool.collision_schema"
     module = types.ModuleType(name)
-    module.Root = create_model("Root", __module__=name)  # type: ignore[attr-defined]
-    module.Other = create_model("Other", __module__=name)  # type: ignore[attr-defined]
+    vars(module).update(
+        Root=create_model("Root", __module__=name), Other=create_model("Other", __module__=name)
+    )
     monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(validation, "schema_at", lambda _document: {"$defs": {"sealed_part": {}}})
 
