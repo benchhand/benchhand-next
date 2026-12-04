@@ -55,6 +55,10 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype(tmp_path: Path) -> 
     artifact; files under manufacturing/sources/; and a sealed check packet the assessment refuses (its
     outcome contradicts its result) but the inventory holds. The expected digest is pinned too.
 
+    The one difference from the prototype's expected set besides that rename is the row
+    cad.product_exports@product (prototype #337 2e840b64, spec 006 FR-049, research R17): the fixtures hold it,
+    so expected_sha256 is the digest of the 412b5d9 rows plus that one row, computed rather than recaptured.
+
     The v3 inventory is the prototype's plus EXTRAS: it covers every artifact the record names, where the
     prototype covers only those its `source()` call sites read (manufacturing_intent.py:1345), so v3 and
     prototype evidence_sha256 differ on such a record. Any other difference fails.
