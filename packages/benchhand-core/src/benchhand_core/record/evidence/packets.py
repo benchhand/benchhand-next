@@ -12,6 +12,7 @@ another build (evidence.py:1185-1228).
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -77,8 +78,8 @@ def _expected_mismatches(own: Mapping[Any, JsonMap], expected: Mapping[str, Obli
 def _repeated_expected(data: JsonMap) -> list[str]:
     """An expected id given twice: indexing by id would let one item hide another's subject, level, stage or
     family, so the packet is refused (bhn-e0q)."""
-    idents = [str(mapping(o).get("id")) for o in items(data.get("expected"))]
-    return [f"it expects {ident} twice" for ident in sorted({i for i in idents if idents.count(i) > 1})]
+    counts = Counter(str(mapping(o).get("id")) for o in items(data.get("expected")))
+    return [f"it expects {ident} twice" for ident in sorted(i for i, n in counts.items() if n > 1)]
 
 
 def packet_problems(data: JsonMap, expected: Mapping[str, Obligation]) -> list[str]:
