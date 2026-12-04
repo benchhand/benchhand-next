@@ -55,13 +55,22 @@ QUESTIONS = [
     "Should every stage gate wait for your approval, or only intent, variant, freeze and release?",
     "Should generated results (STEP, GLB, renders) be committed to git?",
 ]
-# IR-171 and RULE-03 (research R16): the fifth question loses its offer to wait for a test print. Nothing else changes.
+# IR-171 and RULE-03 (research R16): the fifth question loses its offer to wait for a test print.
 TEST_PRINT_OFFER = ", or should I wait for a test print?"
 FIFTH = (
     "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and "
     "smallest-feature limits?"
 )
-EXPECTED_QUESTIONS = [*QUESTIONS[:4], FIFTH, *QUESTIONS[5:]]
+# Record v3 (record/migrate/product.py) removed flow.profile.human_approval, so the eighth question no longer sets a
+# profile field: every gate asks by default, and a gate goes ahead without asking only through a gate policy entry that
+# cites a decision. The four commitment gates (brief, layout_freeze, design_freeze, release) can never be auto (spec 001
+# FR-027). Provisional user-visible text, pending the owner's review (bhn-j2xf).
+EIGHTH = (
+    "Every gate asks you by default. Should any gate other than brief, layout freeze, design freeze and release go "
+    "ahead without asking? If so, I'll record a decision and a gate policy entry for it."
+)
+# Two named exceptions to the oracle; the other seven questions match it exactly.
+EXPECTED_QUESTIONS = [*QUESTIONS[:4], FIFTH, *QUESTIONS[5:7], EIGHTH, *QUESTIONS[8:]]
 
 # Calibration and a test print are no way to pass a gate (RULE-03, FR-024).
 SHORTCUT = re.compile(r"test[- ]print|calibrat(?:e|ion)\b", re.IGNORECASE)
@@ -337,6 +346,8 @@ def test_start_questions_match_oracle(shipped_guides: dict[str, dict[str, str]])
     assert QUESTIONS[4].removesuffix(TEST_PRINT_OFFER) + "?" == FIFTH
     found = start_questions(guide_text(shipped_guides, "specify"))
     assert found == list(enumerate(EXPECTED_QUESTIONS, start=1))
+    pairs = zip(EXPECTED_QUESTIONS, QUESTIONS, strict=True)
+    assert [number for number, (new, old) in enumerate(pairs, start=1) if new == old] == [1, 2, 3, 4, 6, 7, 9]
 
 
 def test_the_shortcut_check_flags_the_prototype_question() -> None:

@@ -12,7 +12,7 @@ The lead does this stage itself.
 
 ## Steps
 
-1. Ask the project-start questions below, each shown with its default. Record the answers in the project's flow profile, with the decision that holds the user's approval. Only the user's explicit approval makes that decision accepted. Never fill in an answer for the user.
+1. Ask the project-start questions below, each shown with its default. Record the answers to questions 1 to 7 and 9 in the project's flow profile, with the decision that holds the user's approval. Record the answer to question 8 as a decision and a gate policy entry, never in the profile. Only the user's explicit approval accepts a decision. Never fill in an answer for the user.
 2. Record each requirement with its criteria, its source and the way it will be verified. Keep the capability of the shop apart from the requirements.
 3. Record the part routes and the evidence obligations. For each part, record whether it is made or bought, its function, its material or an unknown, its service scope, its ordered route and the capability it needs.
 4. Record the interfaces, with their fits, tolerance states and assembly access.
@@ -32,10 +32,12 @@ Ask all nine questions, and show each one with its default. The motion sweep is 
 5. Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and smallest-feature limits?
 6. Will you pick the print orientation, or should I propose options? Which faces must stay clean?
 7. Would you like hinges or joints printed already assembled where that fits?
-8. Should every stage gate wait for your approval, or only intent, variant, freeze and release?
+8. Every gate asks you by default. Should any gate other than brief, layout freeze, design freeze and release go ahead without asking? If so, I'll record a decision and a gate policy entry for it.
 9. Should generated results (STEP, GLB, renders) be committed to git?
 
 From this stage on, record validation reports a missing, unasked or unapproved profile as an error. A build refuses to run without a settled profile. The commit check refuses it from the staged files.
+
+The answer to question 8 does not go to the profile. Every gate asks unless the gate policy says otherwise. If the user wants a gate to go ahead without asking, record a decision that holds the user's approval, then add the gate's entry to the gate policy, as `gates: {<gate id>: {mode: auto, decision: DR-###}}`. Brief, layout_freeze, design_freeze and release always ask, and the policy refuses auto for them. If the user wants every gate to ask, record nothing.
 
 The answer to question 9 is the storage setting. Without a profile answer, ask the user before the first build, and record the setting with a decision. If both are set, they must agree. Only a true answer tracks generated results in git, with Git LFS for STEP and GLB. With false, they stay out of git and the record stays valid. While the setting is absent, the question is open: ask it, and commit no generated result.
 
