@@ -16,6 +16,8 @@ PYTHONPATH=tools/release uv run python -m release_gate gate --json --commands-on
 
 A failed item and an item that could not run together exit 1.
 
+The gate checks stable tags as well as candidates, but no workflow publishes a stable release yet. A `vX.Y.Z` tag starts `release-candidate.yml`, whose `validate` job fails and creates no release, published or unpublished. Stable publication is tracked in the bead `bhn-bn3w.1` and ships before 0.3.0 final ([candidates](candidates.md#stable-releases)).
+
 ## Items
 
 | Item | Mode | How it is checked |
@@ -33,7 +35,7 @@ The tracker items run one query, `bd list --all --label release:X.Y.Z --json --l
 
 ### The tag ruleset
 
-The release workflows check that the tag still points at the commit they validated just before they publish a release ([candidates](candidates.md#prerequisites)). That check and the publication are two API calls, and only a ruleset nobody can get around keeps the tag there in between. So publication needs one. `release-candidate.yml` and `release-publish.yml` run this item (`python -m release_gate check-rulesets`) right before they publish, and stop on any exit but 0. The gate reads the rulesets of the repository that `release.toml` names: `gh api repos/OWNER/NAME/rulesets?includes_parents=true&targets=tag`, then each tag ruleset in full (`/rulesets/{id}`), because the list leaves out the conditions and the bypass actors.
+The release workflows check that the tag still points at the commit they validated just before they publish a release ([candidates](candidates.md#prerequisites)). That check and the publication are two API calls, and only a ruleset nobody can get around keeps the tag there in between. So publication needs one. `release-candidate.yml` runs this item (`python -m release_gate check-rulesets`) right before it publishes a candidate, and stops on any exit but 0. It runs in a step of its own, the only one that gets the `RELEASE_RULESETS_TOKEN` secret, and that step fails before the check when the secret isn't set. The gate reads the rulesets of the repository that `release.toml` names: `gh api repos/OWNER/NAME/rulesets?includes_parents=true&targets=tag`, then each tag ruleset in full (`/rulesets/{id}`), because the list leaves out the conditions and the bypass actors.
 
 - It passes when at least one tag ruleset has the known-safe shape:
   - enforcement `active`;
@@ -50,7 +52,7 @@ The release workflows check that the tag still points at the commit they validat
 `--commands-only` runs the first three rows and skips the tracker, the sign-offs and the tag ruleset, which need the bead database, the owner's evidence file and a maintainer's `gh` login. `.github/workflows/release-gate.yml` runs this mode in the job "Release gate (command items)":
 
 - It runs on `ubuntu-latest` with `contents: read`, no secrets, no environment and no cache.
-- `release-candidate.yml` calls it on every candidate and stable tag, and on a dispatch run, with the tag as its `tag` input and the commit its `validate` job checked as `sha`, which the job checks out. `build`, and so every later job, needs it.
+- `release-candidate.yml` calls it on every candidate tag and on a dispatch run, with the tag as its `tag` input and the commit its `validate` job checked as `sha`, which the job checks out. `build`, and so every later job, needs it.
 - A pull request that changes the workflow, `tools/release/**`, `tests/test_release_*.py` or `tests/test_acceptance_*.py` also runs it, with no tag, so a change to the gate is tested before it merges.
 - The `smoke` job of `release-candidate.yml` runs the same mode again with `BENCHHAND_RC_DIST` pointing at the built wheels, so each acceptance test installs the wheels that the release publishes.
 

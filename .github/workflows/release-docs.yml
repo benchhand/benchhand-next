@@ -20,31 +20,18 @@
 # workflow: release-candidate.yml publishes it. A `v*` release whose tag is not vX.Y.Z, or that no
 # passed candidate proves, doesn't get the site.
 #
-# The `github-pages` environment must allow deployments from `v*` tags and from the default branch
-# (Settings, Environments, github-pages, Deployment branches and tags); by default it allows only the
-# default branch. release-publish.yml, dispatched from the default branch, publishes a stable draft
-# and then calls this workflow with the tag and the commit the draft was built from: a release that
-# GITHUB_TOKEN publishes starts no `release` workflow. A called run does what a published release does.
+# The `github-pages` environment must allow deployments from `v*` tags (Settings, Environments,
+# github-pages, Deployment branches and tags); by default it allows only the default branch.
 name: release-docs
 on:
   release:
     types: [published]
   push:
     tags: ["v*"]
-  workflow_call:
-    inputs:
-      tag:
-        description: "The published release's tag"
-        required: true
-        type: string
-      sha:
-        description: "The commit the release was built from; the tag points at it"
-        required: true
-        type: string
 
 # Per event and tag, so a queued release run is never displaced by the tag push's validation run.
 concurrency:
-  group: release-docs-${{ github.event_name }}-${{ github.ref }}-${{ inputs.tag }}
+  group: release-docs-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -57,13 +44,12 @@ env:
 
 jobs:
   build:
-    if: github.event_name == 'push' || startsWith(inputs.tag || github.event.release.tag_name, 'v')
+    if: github.event_name == 'push' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.sha || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -113,17 +99,17 @@ jobs:
           path: site/dist
 
   provenance:
-    if: github.event_name != 'push' && startsWith(inputs.tag || github.event.release.tag_name, 'v')
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/release-provenance.yml
     with:
-      tag: ${{ inputs.tag || github.event.release.tag_name }}
-      sha: ${{ inputs.sha || github.sha }}
+      tag: ${{ github.event.release.tag_name }}
+      sha: ${{ github.sha }}
 
   deploy:
-    if: github.event_name != 'push'
+    if: github.event_name == 'release'
     needs: [build, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -138,9 +124,8 @@ jobs:
       group: pages
       cancel-in-progress: false
     env:
-      TAG: ${{ inputs.tag || github.event.release.tag_name }}
-      # A called run publishes a draft of the tag; the tag check below also turns away a candidate tag.
-      PRERELEASE: ${{ github.event.release.prerelease || false }}
+      TAG: ${{ github.event.release.tag_name }}
+      PRERELEASE: ${{ github.event.release.prerelease }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -172,14 +157,14 @@ jobs:
   # downloads them and checks the sums, so a release that lacks them fails here instead of being patched after
   # publication.
   schemas:
-    if: github.event_name != 'push'
+    if: github.event_name == 'release'
     needs: [build, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     env:
-      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      TAG: ${{ github.event.release.tag_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:

@@ -8,7 +8,7 @@
 #
 # The release gate's command items (docs/release/readiness-gate.md), run before a release workflow builds,
 # attests or publishes anything. release-candidate.yml calls it as the job `release-gate` on every candidate
-# and stable tag, and every job that builds or publishes needs that job. Exit 1 (an item failed) and exit 2
+# tag and dispatch run, and every job that builds or publishes needs that job. Exit 1 (an item failed) and exit 2
 # (an item could not run) both fail the job.
 #
 # Read-only on purpose: `contents: read`, no secrets, no environment, and no cache writes. The tracker and

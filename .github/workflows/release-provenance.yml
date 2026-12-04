@@ -6,10 +6,10 @@
 # which zizmor and Dependabot read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 #
-# The provenance rule of a stable tag (docs/release/candidates.md, "Promote to stable"): `vX.Y.Z` passes only
+# The provenance rule of a stable tag (docs/release/candidates.md, "Stable releases"): `vX.Y.Z` passes only
 # when a candidate `rc/vX.Y.Z-rc.N` has the same tree and release-candidate.yml's push run for that candidate
-# tag, at that commit, finished with success. release-candidate.yml calls it before it builds a stable release,
-# and release-docs.yml before it deploys the site.
+# tag, at that commit, finished with success. release-docs.yml calls it before it deploys the site. Stable
+# publication (bhn-bn3w.1) will call it again before it builds a stable release.
 name: release-provenance
 
 on:

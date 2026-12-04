@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The provenance rule of a stable tag (docs/release/candidates.md, "Promote to stable").
+"""The provenance rule of a stable tag (docs/release/candidates.md, "Stable releases").
 
 A stable ``vX.Y.Z`` is released only when a candidate ``rc/vX.Y.Z-rc.N`` exists whose tree equals the stable
 tag's tree, and the candidate workflow's push run for that candidate tag, at that commit, finished with success.
