@@ -500,6 +500,42 @@ def test_the_logs_folder_is_made_private_and_usable_under_a_umask_of_0700(
     assert (project / ".benchhand" / "logs" / "chain.log").read_bytes() == b"line\n"
 
 
+@pytest.mark.parametrize("swap", ["folder", "link"])
+def test_a_folder_or_link_swapped_in_before_the_logs_folder_opens_is_refused(
+    anchor: ProjectAnchor, outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap: str
+) -> None:
+    """FR-063/FR-065: the folder `logs/` was made as is replaced between its chmod and its open, by another
+    folder of exactly 0700 or by a link out of the project. The open must find the folder it made, so a folder
+    is refused as moved and a link as a link; nothing is written into either."""
+    benchhand = tmp_path / "project" / ".benchhand"
+    benchhand.mkdir()
+    logs = benchhand / "logs"
+    real_chmod = os.chmod
+
+    def chmod_then_swap(path: str, mode: int, **kwargs: object) -> None:
+        real_chmod(path, mode, **kwargs)  # type: ignore[arg-type]
+        if path != "logs":
+            return
+        logs.rename(benchhand / "logs.old")
+        if swap == "folder":
+            logs.mkdir()
+            real_chmod(logs, 0o700)
+        else:
+            logs.symlink_to(outside)
+
+    monkeypatch.setattr(os, "chmod", chmod_then_swap)
+    refused = _refused(anchor.root(RootName.logs, create=True), tmp_path, ".benchhand/logs")
+    monkeypatch.undo()
+    if swap == "folder":
+        assert "was moved or replaced while it was held" in refused.finding.message
+        assert not logs.is_symlink() and list(logs.iterdir()) == []
+    else:
+        assert "is a symbolic link or not a folder" in refused.finding.message
+        assert logs.is_symlink()
+        _unchanged(outside)
+    assert list((benchhand / "logs.old").iterdir()) == []
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
 @pytest.mark.parametrize("through", ["machine", "logs"])
 def test_an_existing_logs_folder_that_cant_be_opened_is_refused_and_left_alone(
