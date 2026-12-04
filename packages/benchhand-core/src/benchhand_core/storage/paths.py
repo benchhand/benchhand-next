@@ -16,20 +16,22 @@ after it, that every held folder is still the one its name points at from the an
 Each root allows only its listed access (FR-063): `design/` is read, and written only at `product.yaml` by the
 setup's handle, and at spec 001's effect targets `product.yaml`, `policy.yaml`, `decisions/` and their
 `<target>.flow-prev-<DR-NNN>` set-asides (FR-070) by the flow write boundary's handle; `.benchhand/sealed/`,
-`staging/` and `objects/` are read and write; `.benchhand/flow/` holds only `commits/<DR-NNN>/` and `.lock`;
-`.benchhand/jobs/` only `<job-id>.fence` files; `.benchhand/logs/` the storage logs; the managed handle only the
-two managed files; the machine handle only creates the folders above; `hw/` is read, and only with
-`legacy_record`. Two roots have their own anchor. The git read opens the `.git` entry from the project anchor
-(`ProjectAnchor.git_entry`), and a `gitdir:` target from its own path (`open_git_target`). The state folder of
-FR-042 is `StateAnchor`, and each project's subfolder is walked from it. The state database itself is opened by
-path by `storage.state`, after this walk: the one by-path exception, allowed only by name.
+`staging/` and `objects/` are read and write; `.benchhand/flow/` holds only `commits/<DR-NNN>/` and `.lock`, which
+is only opened or made exclusively; `.benchhand/jobs/` only `<job-id>.fence` files; `.benchhand/logs/` the storage
+logs, made exactly 0700 (FR-065); the managed handle only the two managed files; the machine handle only creates
+the folders above; `hw/` is read, and only with `legacy_record`. Two roots have their own anchor. The git read
+opens the `.git` entry from the project anchor (`ProjectAnchor.git_entry`), and a `gitdir:` target from its own
+path (`open_git_target`). The state folder of FR-042 is `StateAnchor`, and each project's subfolder is walked
+from it. The state database itself is opened by path by `storage.state`, after this walk: the one by-path
+exception, allowed only by name.
 
 A path is a relative POSIX path with no `..`, `.`, empty or absolute part and no NUL; a manifest key is checked
 by the same rule before use. Only regular files and folders are accepted. A breach gives a `PathRefusal`, whose
 finding is `storage.path_refused`: it is returned, never raised, and nothing falls back to another path. Its
 message is fixed and holds at most an errno's symbolic name; its `path` names the part where the walk was
-refused, relative to the project, and only for a part below the project anchor. An error that is no breach, an
-absent file, a refused permission, a read-only or full disk, is raised as the `OSError` of the call.
+refused, relative to the project, with its control characters escaped (FR-065), and only for a part below the
+project anchor. An error that is no breach, an absent file, a refused permission, a read-only or full disk, is
+raised as the `OSError` of the call.
 
 What this module does not guard against (single-user threat model, FR-063):
 
@@ -50,6 +52,7 @@ import os
 import re
 import secrets
 import stat
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, StrEnum
@@ -125,9 +128,13 @@ class RootName(StrEnum):
 
 class _Op(Enum):
     read = "read"
-    write = "write"  # a create, a replace, or a rename's or a link's new name
+    create = "create"  # an exclusive create (`O_EXCL`) of a name that is absent
+    write = "write"  # a replace, or a rename's or a link's new name, which may take an existing name's place
     remove = "remove"  # a removal, or the name a rename takes away
     make_folder = "make_folder"
+
+
+_WRITES = frozenset({_Op.create, _Op.write})
 
 
 @dataclass(frozen=True)
@@ -157,10 +164,23 @@ def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
         "subject": _SUBJECT,
         "message": f"A storage path {breach.why}, so it wasn't used{suffix}.",
     }
-    shown = "/".join(breach.parts)
+    shown = _escaped("/".join(breach.parts))
     if in_project and shown and not violations(_PROJECT_PATH, shown):
         fields["path"] = shown
     return PathRefusal(Finding.model_validate(fields), breach.parts)
+
+
+def _escaped(text: str) -> str:
+    """`text` with each control, format or line-separator character, such as an escape, a newline or a
+    bidirectional override, each lone surrogate, and each `%`, written as the `%XX` escapes of its UTF-8 bytes (FR-065). A backslash
+    escape would not do: a `ProjectPath` holds no backslash."""
+    return "".join(_escape(char) for char in text)
+
+
+def _escape(char: str) -> str:
+    if char != "%" and unicodedata.category(char) not in ("Cc", "Cf", "Cs", "Zl", "Zp"):
+        return char
+    return "".join(f"%{byte:02X}" for byte in char.encode("utf-8", "surrogatepass"))
 
 
 class _Guard:
@@ -226,6 +246,11 @@ def _name(name: str) -> str:
 class _Create:
     mode: int
     exact: bool  # a folder this walk created gets exactly `mode`, whatever the umask (FR-065)
+    private: frozenset[tuple[str, ...]] = frozenset()  # the parts from the anchor made exactly 0700 (FR-065)
+
+    def at(self, parts: tuple[str, ...]) -> _Create:
+        """How the folder at `parts`, from the anchor, is made."""
+        return _Create(_PRIVATE_FOLDER, exact=True) if parts in self.private else self
 
 
 def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create | None) -> int:
@@ -233,6 +258,7 @@ def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create | Non
     link, a file, a FIFO or anything but a folder at `name` is a breach; an absent one, `FileNotFoundError`."""
     created = False
     if create is not None:
+        create = create.at(parts)
         try:
             os.mkdir(name, create.mode, dir_fd=parent)
             created = True
@@ -266,16 +292,23 @@ class _Chain:
         return self.fds[-1]
 
     def extend(self, names: tuple[str, ...], create: _Create | None) -> _Chain:
-        """A chain that borrows this one's folders and holds `names` below them."""
+        """A chain that borrows this one's folders and holds `names` below them. With `create`, the folders held
+        so far are checked still placed before each part is made, and the whole chain again before it is given,
+        so a held folder moved away is refused and nothing is made where it went (CWE-367)."""
         fds = list(self.fds)
         try:
             for index, name in enumerate(names):
+                if create is not None:
+                    _Chain(tuple(fds), (*self.names, *names[:index]), self.prefix, len(fds)).check()
                 fds.append(_enter(fds[-1], name, (*self.prefix, *self.names, *names[: index + 1]), create))
+            chain = _Chain(tuple(fds), (*self.names, *names), self.prefix, len(self.fds))
+            if create is not None:
+                chain.check()
         except BaseException:
             for fd in fds[len(self.fds) :]:
                 _close(fd)
             raise
-        return _Chain(tuple(fds), (*self.names, *names), self.prefix, len(self.fds))
+        return chain
 
     def check(self) -> None:
         """A breach unless every held folder is still the one its name points at, from the anchor down."""
@@ -318,7 +351,7 @@ def _read_only(op: _Op, parts: tuple[str, ...]) -> bool:
 
 def _design(op: _Op, parts: tuple[str, ...]) -> bool:
     """The storage setup writes only `design/product.yaml` (FR-066), and removes nothing."""
-    return op is _Op.read or (op is _Op.write and parts == ("product.yaml",))
+    return op is _Op.read or (op in _WRITES and parts == ("product.yaml",))
 
 
 def _design_flow(op: _Op, parts: tuple[str, ...]) -> bool:
@@ -332,12 +365,14 @@ def _design_flow(op: _Op, parts: tuple[str, ...]) -> bool:
 
 
 def _flow(op: _Op, parts: tuple[str, ...]) -> bool:
-    """`commits/<DR-NNN>/` and `.lock` only (FR-070).
+    """`commits/<DR-NNN>/` and `.lock` only (FR-070). `.lock` is only opened or made with `O_EXCL`: a lock
+    holder keeps its lock on the file it opened, so a `.lock` removed, replaced or renamed onto would let a later
+    caller take a second lock on the new file.
 
-    STUB(spec 001 FR-061): where a flow commit is assembled before its no-replace publish has no source yet, so
+    STUB(bhn-mzy7): where a flow commit is assembled before its no-replace publish has no source yet, so
     only these names are allowed."""
     if parts == (".lock",):
-        return op is not _Op.make_folder
+        return op in (_Op.read, _Op.create)
     return parts[0] == "commits" and (len(parts) == 1 or _matches(_DECISION, parts[1]))
 
 
@@ -367,7 +402,7 @@ def _state_subfolder(op: _Op, parts: tuple[str, ...]) -> bool:
     return _state(op, parts) or (op is not _Op.make_folder and parts == ("project",))
 
 
-# STUB(FR-065): the storage log files have no list of names yet, so `logs/` allows any name below it.
+# STUB(bhn-r2s0): the storage log files have no list of names yet, so `logs/` allows any name below it.
 _ACCESS: dict[RootName, Callable[[_Op, tuple[str, ...]], bool]] = {
     RootName.design: _design,
     RootName.design_flow: _design_flow,
@@ -417,10 +452,11 @@ def _root_path(layout: ProjectLayout, name: RootName) -> Path | None:
 class SafeRoot:
     """One allowed root, reached from its anchor without following a link, and every folder down to it held."""
 
-    def __init__(self, name: RootName, chain: _Chain, in_project: bool) -> None:
+    def __init__(self, name: RootName, chain: _Chain, in_project: bool, made: _Create) -> None:
         self.name = name
         self._chain = chain
         self._in_project = in_project
+        self._made = made
 
     @property
     def fd(self) -> int:
@@ -458,9 +494,7 @@ class SafeRoot:
             return self._refused(breach)
 
     def _create(self) -> _Create:
-        if self.name is RootName.state_subfolder:
-            return _Create(_PRIVATE_FOLDER, exact=True)
-        return _Create(_FOLDER_MODE, exact=False)
+        return self._made
 
     def _in_parent[T](self, path: str, act: Callable[[Folder, str], T | PathRefusal]) -> T | PathRefusal:
         try:
@@ -595,7 +629,7 @@ class Folder:
         """The new regular file `name`, created with `O_EXCL` and opened for writing; an existing name, a link
         included, gives `FileExistsError`. The caller closes the handle."""
         try:
-            part, shown = self._entry(_Op.write, name)
+            part, shown = self._entry(_Op.create, name)
             self._chain.check()
             with _Guard(shown, _NOT_REGULAR):
                 fd = os.open(part, _CREATE_FLAGS, mode, dir_fd=self.fd)
@@ -650,7 +684,8 @@ class Folder:
     def rename(self, name: str, target: Folder, new_name: str) -> None | PathRefusal:
         """The regular file or folder `name` renamed to `new_name` in `target`, which may lie under another root
         of the same anchor; each root's access is checked. Both folders are checked still placed right before the
-        rename, so a target folder replaced after its walk is refused and nothing is moved."""
+        rename, so a target folder replaced after its walk is refused and nothing is moved. An existing `new_name`
+        that is a link, a FIFO or anything but a regular file or a folder is refused, and both names are kept."""
         return self._move(name, target, new_name, _rename)
 
     def link(self, name: str, target: Folder, new_name: str) -> None | PathRefusal:
@@ -667,6 +702,8 @@ class Folder:
             found = os.stat(part, dir_fd=self.fd, follow_symlinks=False)
             if not stat.S_ISREG(found.st_mode) and (act is _link or not stat.S_ISDIR(found.st_mode)):
                 raise _Breach(shown, _NOT_REGULAR)
+            if act is _rename:
+                _plain_or_absent(target.fd, new_part, new_shown)
             with _Guard(new_shown, _NOT_REGULAR):
                 act(self.fd, part, target.fd, new_part)
             self._chain.check()
@@ -689,6 +726,21 @@ def _link(source_fd: int, name: str, target_fd: int, new_name: str) -> None:
 
 def _regular(fd: int, shown: tuple[str, ...]) -> None:
     if not stat.S_ISREG(os.fstat(fd).st_mode):
+        raise _Breach(shown, _NOT_REGULAR)
+
+
+def _existing(folder: int, name: str) -> os.stat_result | None:
+    """The entry `name` in `folder`, not following a link, or None when it is absent."""
+    try:
+        return os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def _plain_or_absent(folder: int, name: str, shown: tuple[str, ...]) -> None:
+    """A breach unless `name` is absent, a regular file or a folder."""
+    found = _existing(folder, name)
+    if found is not None and not (stat.S_ISREG(found.st_mode) or stat.S_ISDIR(found.st_mode)):
         raise _Breach(shown, _NOT_REGULAR)
 
 
@@ -722,9 +774,8 @@ def _replace_in(chain: _Chain, name: str, shown: tuple[str, ...], data: bytes) -
 
 
 def _target_mode(folder: int, name: str, shown: tuple[str, ...]) -> int | None:
-    try:
-        found = os.stat(name, dir_fd=folder, follow_symlinks=False)
-    except FileNotFoundError:
+    found = _existing(folder, name)
+    if found is None:
         return None
     if not stat.S_ISREG(found.st_mode):
         raise _Breach(shown, _NOT_REGULAR)
@@ -752,16 +803,17 @@ class _Anchor:
         self.close()
 
     def _root(
-        self, name: RootName, parts: tuple[str, ...], create: _Create | None, in_project: bool
+        self, name: RootName, parts: tuple[str, ...], made: _Create, *, create: bool, in_project: bool
     ) -> SafeRoot:
-        """The root at `parts`, walked from a copy of the anchor's handle that the root owns."""
+        """The root at `parts`, walked from a copy of the anchor's handle that the root owns; with `create`, each
+        absent folder on the way is made as `made` says, as is each folder made below the root later."""
         base = _Chain((os.dup(self.fd),), (), (), 0)
         try:
-            chain = base.extend(parts, create)
+            chain = base.extend(parts, made if create else None)
         except BaseException:
             base.close()
             raise
-        return SafeRoot(name, _Chain(chain.fds, chain.names, (), 0), in_project)
+        return SafeRoot(name, _Chain(chain.fds, chain.names, (), 0), in_project, made)
 
 
 class ProjectAnchor(_Anchor):
@@ -784,10 +836,16 @@ class ProjectAnchor(_Anchor):
             if where is None:
                 raise _Breach(("hw",), _NOT_A_ROOT)
             parts = where.relative_to(self.layout.root).parts
-            made = _Create(_FOLDER_MODE, exact=False) if create and name in _CREATABLE else None
-            return self._root(name, parts, made, in_project=True)
+            return self._root(
+                name, parts, self._made(), create=create and name in _CREATABLE, in_project=True
+            )
         except _Breach as breach:
             return _refusal(breach, in_project=True)
+
+    def _made(self) -> _Create:
+        """A project folder takes the umask, except `.benchhand/logs/`, made exactly 0700 (FR-065)."""
+        logs = self.layout.logs.relative_to(self.layout.root).parts
+        return _Create(_FOLDER_MODE, exact=False, private=frozenset({logs}))
 
     def git_entry(self) -> SafeRoot | GitFile | PathRefusal:
         """The `.git` entry, read only (FR-023): a folder as the `git` root, or a regular file, a worktree's
@@ -825,11 +883,13 @@ class GitFile:
 def open_git_target(path: Path) -> SafeRoot | PathRefusal:
     """The folder a `.git` file's `gitdir:` line names, as a read-only `git` root anchored at its own path.
 
-    STUB(FR-023): the parse of the `gitdir:` line and the check that its target is one of the two supported
+    STUB(bhn-knih): the parse of the `gitdir:` line and the check that its target is one of the two supported
     layouts are the git read's; this opens the folder it is given. A folder that can't be opened raises its
     `OSError`."""
     with _Anchor(os.open(path, _ANCHOR_FLAGS)) as anchor:
-        return anchor._root(RootName.git, (), None, in_project=False)
+        return anchor._root(
+            RootName.git, (), _Create(_FOLDER_MODE, exact=False), create=False, in_project=False
+        )
 
 
 class StateAnchor(_Anchor):
@@ -863,8 +923,8 @@ class StateAnchor(_Anchor):
         """This project's subfolder `name` (FR-042), made exactly 0700 when absent with `create`."""
         try:
             part = _name(name)
-            made = _Create(_PRIVATE_FOLDER, exact=True) if create else None
-            return self._root(RootName.state_subfolder, (part,), made, in_project=False)
+            made = _Create(_PRIVATE_FOLDER, exact=True)
+            return self._root(RootName.state_subfolder, (part,), made, create=create, in_project=False)
         except _Breach as breach:
             return _refusal(breach, in_project=False)
 

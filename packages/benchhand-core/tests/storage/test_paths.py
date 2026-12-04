@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage.paths import (
-    PATH_REFUSED,
     Folder,
     GitFile,
     PathRefusal,
@@ -69,7 +68,7 @@ def _folder(root: SafeRoot, path: str | None = None, *, create: bool = False) ->
 def _refused(result: object, tmp_path: Path, path: str | None = None) -> PathRefusal:
     """`result` is a `storage.path_refused` refusal that names `path`, quoting no host path."""
     assert isinstance(result, PathRefusal), result
-    assert result.finding.code == PATH_REFUSED
+    assert result.finding.code == "storage.path_refused"
     assert result.finding.path == path
     assert str(tmp_path) not in result.finding.model_dump_json()
     return result
@@ -165,13 +164,27 @@ def test_a_path_that_is_not_plain_and_relative_is_refused(
         _refused(sealed.create_file(path), tmp_path)
         _refused(sealed.make_folders(path), tmp_path)
         _refused(sealed.folder(path), tmp_path)
-        _refused(_folder(sealed, "a").open(path), tmp_path)
+        with _folder(sealed, "a") as held:
+            _refused(held.open(path), tmp_path)
     _refused(relative_parts(path), tmp_path)
     assert sorted(os.listdir(project / ".benchhand" / "sealed")) == ["a"]
 
 
 def test_a_manifest_key_that_is_plain_gives_its_parts() -> None:
     assert relative_parts("parts/PN-1/rev.yaml") == ("parts", "PN-1", "rev.yaml")
+
+
+def test_a_refused_path_has_its_control_characters_escaped(
+    anchor: ProjectAnchor, project: Path, outside: Path, tmp_path: Path
+) -> None:
+    """FR-065: an escape sequence, a newline or a bidirectional override in a name never reaches the finding's
+    path as itself; `%` is escaped too, so the escaped path names one part only."""
+    name = "a\x1b[31m\nb\u202e%c"
+    (project / ".benchhand" / "sealed").mkdir(parents=True)
+    (project / ".benchhand" / "sealed" / name).symlink_to(outside / "f")
+    with _root(anchor, RootName.sealed) as sealed:
+        _refused(sealed.open_file(name), tmp_path, ".benchhand/sealed/a%1B[31m%0Ab%E2%80%AE%25c")
+    _unchanged(outside)
 
 
 def test_a_fifo_is_refused_without_blocking(anchor: ProjectAnchor, project: Path, tmp_path: Path) -> None:
@@ -241,6 +254,20 @@ def test_a_root_or_its_parent_replaced_by_a_link_after_the_root_opened_is_refuse
     _unchanged(outside)
 
 
+def test_a_held_root_moved_away_before_make_folders_is_refused_and_nothing_made_there(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path
+) -> None:
+    """The root is held; another process moves it out of the project before `make_folders` starts. The held
+    handle still reaches the moved folder, so a create without a placement check would land there."""
+    with _root(anchor, RootName.sealed) as sealed:
+        moved = tmp_path / "moved"
+        (project / ".benchhand" / "sealed").rename(moved)
+        _refused(sealed.make_folders("a/b"), tmp_path, ".benchhand/sealed")
+        _refused(sealed.folder("c", create=True), tmp_path, ".benchhand/sealed")
+    assert os.listdir(moved) == []
+    assert os.listdir(project / ".benchhand") == []
+
+
 def test_a_target_folder_replaced_between_the_walk_and_the_rename_is_refused(
     anchor: ProjectAnchor, project: Path, outside: Path, tmp_path: Path
 ) -> None:
@@ -284,6 +311,27 @@ def test_a_link_is_never_removed_through(
         _refused(staging.rename("away", "moved"), tmp_path, ".benchhand/staging/away")
         assert staging.remove("gone") is None
     assert sorted(os.listdir(project / ".benchhand" / "staging")) == ["away"]
+    _unchanged(outside)
+
+
+@pytest.mark.parametrize("kind", ["link", "fifo"])
+def test_a_rename_onto_a_link_or_a_fifo_is_refused_and_both_names_kept(
+    anchor: ProjectAnchor, project: Path, outside: Path, tmp_path: Path, kind: str
+) -> None:
+    """A rename of a regular file would replace the link or the FIFO at its new name; it is refused instead."""
+    folder = project / ".benchhand" / "staging"
+    with _root(anchor, RootName.staging) as staging:
+        assert staging.replace("r.json", b"result") is None
+        if kind == "link":
+            (folder / "to").symlink_to(outside / "f")
+        else:
+            os.mkfifo(folder / "to")
+        _refused(staging.rename("r.json", "to"), tmp_path, ".benchhand/staging/to")
+    assert (folder / "r.json").read_bytes() == b"result"
+    found = os.stat(folder / "to", follow_symlinks=False)
+    assert stat.S_ISLNK(found.st_mode) if kind == "link" else stat.S_ISFIFO(found.st_mode)
+    if kind == "link":
+        assert os.readlink(folder / "to") == str(outside / "f")
     _unchanged(outside)
 
 
@@ -393,6 +441,36 @@ def test_the_machine_handle_only_creates_the_listed_folders(
     assert sorted(os.listdir(project / ".benchhand")) == listed
 
 
+@pytest.mark.parametrize("umask", [0o022, 0o007], ids=["umask-022", "umask-007"])
+@pytest.mark.parametrize("through", ["machine", "logs"])
+def test_the_logs_folder_is_made_private_whatever_the_umask(project: Path, umask: int, through: str) -> None:
+    """FR-065: `.benchhand/logs/` is made 0700, through the machine handle and through the logs root alike;
+    `.benchhand/` itself and its other folders take the umask."""
+    previous = os.umask(umask)
+    try:
+        with ProjectAnchor.open(ProjectLayout(project)) as anchor:
+            if through == "machine":
+                with _root(anchor, RootName.machine) as machine, _folder(machine) as held:
+                    assert held.make_folder("logs") is None
+                    assert held.make_folder("sealed") is None
+            else:
+                _root(anchor, RootName.logs).close()
+                _root(anchor, RootName.sealed).close()
+    finally:
+        os.umask(previous)
+    machine_folder = project / ".benchhand"
+    assert stat.S_IMODE((machine_folder / "logs").stat().st_mode) == 0o700
+    assert stat.S_IMODE((machine_folder / "sealed").stat().st_mode) == 0o777 & ~umask
+    assert stat.S_IMODE(machine_folder.stat().st_mode) == 0o777 & ~umask
+
+
+def test_an_existing_logs_folder_keeps_its_mode(anchor: ProjectAnchor, project: Path) -> None:
+    (project / ".benchhand" / "logs").mkdir(parents=True)
+    os.chmod(project / ".benchhand" / "logs", 0o750)
+    _root(anchor, RootName.logs).close()
+    assert stat.S_IMODE((project / ".benchhand" / "logs").stat().st_mode) == 0o750
+
+
 def test_the_managed_handle_writes_only_the_two_managed_files(
     anchor: ProjectAnchor, project: Path, tmp_path: Path
 ) -> None:
@@ -417,6 +495,32 @@ def test_the_flow_root_holds_only_its_commits_and_its_lock(
         _refused(flow.replace("notes.txt", b"x"), tmp_path, ".benchhand/flow/notes.txt")
         _refused(flow.make_folders(".lock"), tmp_path, ".benchhand/flow/.lock")
     assert sorted(os.listdir(project / ".benchhand" / "flow")) == [".lock", "commits"]
+
+
+def test_the_flow_lock_is_never_removed_replaced_or_renamed_onto(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path
+) -> None:
+    """A holder keeps its lock on the `.lock` it opened, so a new file at that name would let a later caller
+    take a second lock: only an open and an `O_EXCL` create are allowed there."""
+    lock = project / ".benchhand" / "flow" / ".lock"
+    with _root(anchor, RootName.flow) as flow:
+        fd = flow.create_file(".lock")
+        assert isinstance(fd, int)
+        os.close(fd)
+        held = os.stat(lock)
+        assert flow.make_folders("commits/DR-007") is None
+        assert flow.replace("commits/DR-007/commit.json", b"{}") is None
+        _refused(flow.remove(".lock"), tmp_path, ".benchhand/flow/.lock")
+        _refused(flow.replace(".lock", b"x"), tmp_path, ".benchhand/flow/.lock")
+        _refused(flow.rename("commits/DR-007/commit.json", ".lock"), tmp_path, ".benchhand/flow/.lock")
+        _refused(flow.rename(".lock", "commits/DR-007/lock"), tmp_path, ".benchhand/flow/.lock")
+        with _folder(flow, "commits/DR-007") as commit, _folder(flow) as root:
+            _refused(commit.link("commit.json", root, ".lock"), tmp_path, ".benchhand/flow/.lock")
+        fd = flow.open_file(".lock")
+        assert isinstance(fd, int)
+        os.close(fd)
+    assert os.path.samestat(os.stat(lock), held) and lock.read_bytes() == b""
+    assert os.listdir(project / ".benchhand" / "flow" / "commits" / "DR-007") == ["commit.json"]
 
 
 def test_the_jobs_root_holds_only_job_fences(
