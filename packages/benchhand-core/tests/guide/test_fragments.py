@@ -75,6 +75,28 @@ class Tree(NamedTuple):
     outside: Path
 
 
+class Opened(NamedTuple):
+    """What the code under test opened: each path it handed to an open, as given, and the ``(st_dev, st_ino)``
+    of each file or folder an open returned."""
+
+    paths: list[str]
+    files: set[tuple[int, int]]
+
+    def reached(self, *forbidden: Path) -> list[Path]:
+        """The ``forbidden`` files some open returned a descriptor of, whatever path or link it went through."""
+        return [path for path in forbidden if identity(path) in self.files]
+
+    def forget(self) -> None:
+        """Drop what the test's own setup opened."""
+        self.paths.clear()
+        self.files.clear()
+
+
+def identity(path: Path) -> tuple[int, int]:
+    status = path.lstat()
+    return (status.st_dev, status.st_ino)
+
+
 @pytest.fixture
 def tree(tmp_path: Path) -> Tree:
     package = tmp_path / "package"
@@ -91,18 +113,26 @@ def tree(tmp_path: Path) -> Tree:
 
 
 @pytest.fixture
-def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Every path handed to ``os.open`` or ``io.open`` while the test runs, as given."""
-    seen: list[str] = []
+def opened(monkeypatch: pytest.MonkeyPatch) -> Opened:
+    """Every open through ``os.open`` or ``io.open`` while the test runs: the path as given, and what it opened."""
+    seen = Opened(paths=[], files=set())
     real_os_open, real_io_open = os.open, io.open
 
+    def note(fd: int) -> None:
+        status = os.fstat(fd)
+        seen.files.add((status.st_dev, status.st_ino))
+
     def os_spy(path: Any, *args: Any, **kwargs: Any) -> int:
-        seen.append(os.fspath(path))
-        return real_os_open(path, *args, **kwargs)
+        seen.paths.append(os.fspath(path))
+        fd = real_os_open(path, *args, **kwargs)
+        note(fd)
+        return fd
 
     def io_spy(path: Any, *args: Any, **kwargs: Any) -> Any:
-        seen.append(os.fspath(path) if not isinstance(path, int) else "")
-        return real_io_open(path, *args, **kwargs)
+        seen.paths.append(os.fspath(path) if not isinstance(path, int) else "")
+        handle = real_io_open(path, *args, **kwargs)
+        note(handle.fileno())
+        return handle
 
     monkeypatch.setattr(os, "open", os_spy)
     monkeypatch.setattr(io, "open", io_spy)
@@ -127,8 +157,11 @@ def refused(call: Callable[[], object], tree: Tree) -> FragmentInvalid:
     return failure
 
 
-def opened_outside(opened: list[str], *names: str) -> list[str]:
-    return [path for path in opened if path.endswith((SECRET, *names))]
+def opened_outside(opened: Opened, tree: Tree, *names: str) -> list[str]:
+    """Each outside file an open reached, and each path given to an open that names an outside file."""
+    outside = sorted(path for path in tree.outside.rglob("*") if path.is_file() and not path.is_symlink())
+    named = [path for path in opened.paths if os.path.isabs(path) and path.endswith((SECRET, *names))]
+    return [str(path) for path in opened.reached(*outside)] + named
 
 
 def test_resolves_file_and_heading(tree: Tree) -> None:
@@ -158,16 +191,16 @@ def test_resolves_file_and_heading(tree: Tree) -> None:
         pytest.param("guides/", id="no-file"),
     ],
 )
-def test_fragment_path_escape_refused(tree: Tree, opened: list[str], fragment: str) -> None:
+def test_fragment_path_escape_refused(tree: Tree, opened: Opened, fragment: str) -> None:
     given = str(tree.outside / SECRET) if fragment == "absolute" else fragment
     guide = reader(tree)
     refused(lambda: guide.fragment(given), tree)
     refused(lambda: resolve(given), tree)
-    assert opened_outside(opened) == []
+    assert opened_outside(opened, tree) == []
 
 
 @pytest.mark.parametrize("link", ["file", "folder"])
-def test_fragment_symlink_escape_refused(tree: Tree, opened: list[str], link: str) -> None:
+def test_fragment_symlink_escape_refused(tree: Tree, opened: Opened, link: str) -> None:
     if link == "file":
         (tree.guides / "linked.md").symlink_to(tree.outside / SECRET)
         fragment = "guides/linked.md#part-unit"
@@ -177,34 +210,111 @@ def test_fragment_symlink_escape_refused(tree: Tree, opened: list[str], link: st
     reads: list[ReportedInput] = []
     guide = reader(tree, reads.append)
     refused(lambda: guide.fragment(fragment), tree)
-    assert opened_outside(opened, "linked.md") == []
+    assert opened_outside(opened, tree) == []
     assert reads == []
 
 
-def test_fragment_inside_link_is_read_as_its_target(tree: Tree) -> None:
+def test_a_link_inside_the_guide_folder_is_refused_even_to_a_guide_file(tree: Tree, opened: Opened) -> None:
+    # No part of a guide path may be a link (ruling A of the r1 security review), so a link is never followed,
+    # wherever it points.
     (tree.guides / "alias.md").symlink_to(tree.guides / "parts.md")
     reads: list[ReportedInput] = []
-    assert reader(tree, reads.append).fragment("guides/alias.md#light-review").startswith("## Light review")
-    assert [read.path for read in reads] == ["flow/data/guides/parts.md"]
+    refused(lambda: reader(tree, reads.append).fragment("guides/alias.md#light-review"), tree)
+    assert opened.reached(tree.guides / "parts.md") == []
+    assert reads == []
 
 
-def test_guide_folder_linked_out_of_the_package_refused(tree: Tree, opened: list[str]) -> None:
+def test_guide_folder_linked_out_of_the_package_refused(tree: Tree, opened: Opened) -> None:
     moved = tree.outside / "guides"
     tree.guides.rename(moved)
     tree.guides.symlink_to(moved, target_is_directory=True)
     guide = reader(tree)
     refused(lambda: guide.fragment("guides/parts.md"), tree)
     refused(lambda: guide.tool_note("flow.guide"), tree)
-    assert opened_outside(opened, "parts.md", "tools.md") == []
+    assert opened_outside(opened, tree, "parts.md", "tools.md") == []
 
 
-def test_tools_notes_symlink_escape_refused(tree: Tree, opened: list[str]) -> None:
+def decoy_guides(tree: Tree) -> Path:
+    """An outside folder laid out like the package's ``flow/data``, with a same-named fragment and tool notes that
+    hold the secret."""
+    decoy = tree.outside / "decoy" / "data"
+    (decoy / "guides").mkdir(parents=True)
+    (decoy / "guides" / "parts.md").write_text(SECRET_TEXT, encoding="utf-8")
+    (decoy / "guides" / "tools.md").write_text("## flow.guide\n\nSECRET CONTENT\n", encoding="utf-8")
+    return decoy
+
+
+def swap_at_first_folder_open(monkeypatch: pytest.MonkeyPatch, swap: Callable[[], None], *, after: bool) -> None:
+    """Run ``swap`` once, at the first folder the read opens: just before it, so after any check of the guide
+    folder by name and before anything is pinned, or just after it, once the first folder is pinned."""
+    real_open = os.open
+    pending = [swap]
+
+    def open_then_swap(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        due = pending and flags & os.O_DIRECTORY
+        if due and not after:
+            pending.pop()()
+        fd = real_open(path, flags, *args, **kwargs)
+        if due and after:
+            pending.pop()()
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_swap)
+
+
+SWAPS = [(swapped, after) for swapped in ("guides", "ancestor") for after in (False, True)]
+"""The folder swapped, the guide folder or its parent ``flow/data``, and whether after the first pin."""
+
+
+@pytest.mark.parametrize("swap", SWAPS, ids=[f"{name}-{'after' if late else 'before'}" for name, late in SWAPS])
+@pytest.mark.parametrize("read", ["fragment", "tool-note"])
+def test_a_guide_folder_swapped_for_an_outside_link_during_the_read_is_refused(
+    tree: Tree, opened: Opened, monkeypatch: pytest.MonkeyPatch, swap: tuple[str, bool], read: str
+) -> None:
+    decoy = decoy_guides(tree)
+    opened.forget()
+    swapped, after = swap
+    # The guide folder itself, or its parent ``flow/data`` below the package root, becomes a link to the decoy.
+    real, target = (tree.guides, decoy / "guides") if swapped == "guides" else (tree.guides.parent, decoy)
+
+    def link_out() -> None:
+        real.rename(real.with_name(real.name + "-before"))
+        real.symlink_to(target, target_is_directory=True)
+
+    swap_at_first_folder_open(monkeypatch, link_out, after=after)
+    reads: list[ReportedInput] = []
+    guide = reader(tree, reads.append)
+    call = (lambda: guide.fragment("guides/parts.md")) if read == "fragment" else (lambda: guide.tool_note("flow.guide"))
+    refused(call, tree)
+    assert opened.reached(decoy / "guides" / "parts.md", decoy / "guides" / "tools.md") == []
+    assert reads == []
+
+
+def test_a_guide_path_that_is_not_a_regular_file_is_refused(tree: Tree) -> None:
+    (tree.guides / "folder.md").mkdir()
+    refused(lambda: reader(tree).fragment("guides/folder.md"), tree)
+
+
+def test_no_descriptor_is_left_open_by_a_read_or_a_refusal(tree: Tree) -> None:
+    (tree.guides / "linked").symlink_to(tree.outside, target_is_directory=True)
+    (tree.guides / "folder.md").mkdir()
+    before = set(os.listdir("/dev/fd"))
+    guide = reader(tree)
+    guide.flow()
+    guide.fragment("guides/parts.md#inner")
+    for fragment in ("guides/linked/" + SECRET, "guides/gone.md", "guides/folder.md", "guides/parts.md#none"):
+        with pytest.raises(FragmentInvalid):
+            guide.fragment(fragment)
+    assert set(os.listdir("/dev/fd")) == before
+
+
+def test_tools_notes_symlink_escape_refused(tree: Tree, opened: Opened) -> None:
     (tree.guides / "tools.md").unlink()
     (tree.guides / "tools.md").symlink_to(tree.outside / "tools.md")
     reads: list[ReportedInput] = []
     guide = reader(tree, reads.append)
     refused(lambda: guide.tool_note("flow.guide"), tree)
-    assert opened_outside(opened, "tools.md") == []
+    assert opened_outside(opened, tree, "tools.md") == []
     assert reads == []
 
 

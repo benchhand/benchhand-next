@@ -11,13 +11,14 @@ heading anchor. ``resolve`` splits the two after checking the fragment against t
 looked at. ``GuideReader`` then opens the file, or the tool notes ``tools.md``, and slices the section under the
 heading.
 
-Containment reuses spec 011's ``open_contained``: ``os.path.realpath`` resolves the path, links followed, and it
-must lie under the root; the file is then opened from a descriptor of the root's folder one part at a time with
-``O_NOFOLLOW``, and ``fstat`` must show a regular file, so there is no check-then-open race. Its roots are those
-of a ``CallContext``; this module builds one whose only root is the guide folder (for a fragment or the notes)
-or the package folder (for the flow), and containment reads no other field of it. The one check added here is
-that the guide folder itself resolves to ``<package>/<flow folder>/guides``, so a guide folder linked out of
-the package is refused, and each read path reported is the file's true place in the package.
+Containment builds on spec 011's: each read pins the package folder once, then opens the guide folder beneath
+that descriptor one part at a time, and the file beneath the guide folder's descriptor the same way, every part
+with ``O_NOFOLLOW`` through ``open_beneath`` and ``open_folder_beneath``. No part of the path below the package
+folder may be a link, so no name is checked and then opened again: a guide folder, an ancestor of it or a file
+swapped for a link at any moment fails the open, and nothing outside is opened. ``O_NONBLOCK`` keeps a FIFO or a
+device from blocking the open, and ``fstat`` must show a regular file before a byte is read. A fragment path
+has no ``..``, ``.`` or empty part, which containment refuses even without the contract's pattern. Each read
+path reported is the file's true place in the package.
 
 Each file read goes once to the reader's sink as a ``ReportedInput`` of spec 011 under the named root
 ``package``, its path relative to the package folder. The ``flow.guide`` binding (bead ``bhn-itwi``) hands them
@@ -27,15 +28,10 @@ message is fixed and quotes no path, heading, file content or OS error text, onl
 text stands in. The shipped flow is not a guide file, so a failed read of it carries spec 011's
 ``InputOutsideRoots`` or the ``OSError`` itself, which the guide service maps.
 
-Stated limits, for one person on their own machine (spec 003, FR-063):
+Stated limits, for one person on their own machine (spec 003, FR-063). Each needs control of the package tree:
 
-- ``os.path.realpath`` lstats and reads links along a link's target, which may lie outside the folder. It
-  opens nothing there and reads no byte of any file.
-- The package folder is trusted not to change during a call: the check that the guide folder is the package's
-  own and the open are separate steps, so a swap of the guide folder between them is not caught here. Within
-  the guide folder, a swap is caught by spec 011's open.
+- A hard link in the guide folder to a file elsewhere is read as that file, as no open can tell it apart.
 - A guide file's size is not bounded: it is package data, not user input.
-- Where two headings share a slug, the first is the one an anchor names.
 """
 
 from __future__ import annotations
@@ -45,6 +41,7 @@ import os
 import posixpath
 import re
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,8 +50,13 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 import benchhand_core
 from benchhand_core.flow.loader import FLOW_SCHEMA
-from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot, open_contained
-from benchhand_core.middleware.step import CallContext, InputHandle, ReportedInput, Surface
+from benchhand_core.middleware.containment import (
+    InputOutsideRoots,
+    NamedRoot,
+    open_beneath,
+    open_folder_beneath,
+)
+from benchhand_core.middleware.step import InputHandle, ReportedInput
 from benchhand_core.record.finding import Finding, Severity
 
 __all__ = [
@@ -79,6 +81,7 @@ TOOL_NOTES = "tools.md"
 """The tool notes, one heading per tool name, in the guide folder (FR-032)."""
 
 _GUIDES = "guides"
+_PIN_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
 _FRAGMENT_DEF = f"{FLOW_SCHEMA}#/$defs/FlowGuideFragment"
 _FRAGMENT_SUBJECT = "guide fragment"
 _NOTES_SUBJECT = "tool notes"
@@ -186,10 +189,9 @@ class GuideReader:
         self._read: dict[str, bytes] = {}
 
     def flow(self) -> bytes:
-        """The bytes of the shipped flow, opened inside the package folder. A refusal raises spec 011's
-        ``InputOutsideRoots``, and an OS error its ``OSError``."""
-        root = os.path.realpath(self._package.root)
-        return self._read_under(root, os.path.join(root, self._package.flow), "")
+        """The bytes of the shipped flow, opened beneath the pinned package folder with no part a link. A refusal
+        raises spec 011's ``InputOutsideRoots``, and an OS error its ``OSError``."""
+        return self._read_beneath("", self._package.flow)
 
     def fragment(self, fragment: str) -> str:
         """The text of ``fragment``: the section under its anchor, or the whole file without one."""
@@ -202,11 +204,8 @@ class GuideReader:
         return _section_of(self._guide_text(TOOL_NOTES, _NOTES_SUBJECT), slug(tool), _NOTES_SUBJECT)
 
     def _guide_text(self, file: str, subject: str) -> str:
-        folder = self._guide_folder()
-        if folder is None:
-            raise FragmentInvalid(subject, _OUTSIDE)
         try:
-            data = self._read_under(folder, os.path.join(folder, file), self._package.guides)
+            data = self._read_beneath(self._package.guides, file)
         except InputOutsideRoots:
             raise FragmentInvalid(subject, _OUTSIDE) from None
         except OSError as failure:
@@ -217,19 +216,11 @@ class GuideReader:
         except UnicodeDecodeError:
             raise FragmentInvalid(subject, _NOT_TEXT) from None
 
-    def _guide_folder(self) -> str | None:
-        """The guide folder, links resolved, when it is the package's own ``guides/`` beside the flow."""
-        root = os.path.realpath(self._package.root)
-        own = os.path.join(root, *self._package.guides.split("/"))
-        resolved = os.path.realpath(os.path.join(self._package.root, self._package.guides))
-        return resolved if resolved == own else None
-
-    def _read_under(self, folder: str, path: str, prefix: str) -> bytes:
-        """Open ``path`` inside ``folder`` alone, read it whole, and report it the first time under ``package``
-        at ``prefix`` joined to its path inside ``folder``."""
-        contained = open_contained(path, _only_root(folder))
-        reported = posixpath.join(prefix, contained.path) if prefix else contained.path
-        with InputHandle(contained.handle) as handle:
+    def _read_beneath(self, folder: str, file: str) -> bytes:
+        """Open ``file`` beneath the package's ``folder`` (the package folder itself for ``""``), no part a link,
+        read it whole, and report it the first time under ``package`` at its path in the package."""
+        reported = posixpath.join(folder, file)
+        with self._folder(folder) as held, InputHandle(open_beneath(held, file)) as handle:
             if reported in self._read:
                 return self._read[reported]
             data = handle.read()
@@ -238,22 +229,23 @@ class GuideReader:
         self._sink(ReportedInput(root=NamedRoot.package, path=reported, sha256=digest))
         return data
 
+    @contextmanager
+    def _folder(self, folder: str) -> Iterator[int]:
+        """A descriptor of the package's ``folder``: the package folder pinned once, and ``folder`` opened beneath
+        it part by part with no part a link. Every descriptor is closed when the block ends, by an error too."""
+        with ExitStack() as held:
+            package = os.open(self._package.root, _PIN_FLAGS)
+            held.callback(os.close, package)
+            if not folder:
+                yield package
+                return
+            guides = open_folder_beneath(package, folder)
+            held.callback(os.close, guides)
+            yield guides
+
 
 def _section_of(text: str, anchor: str, subject: str) -> str:
     found = section(text, anchor)
     if found is None:
         raise FragmentInvalid(subject, _NO_HEADING)
     return found
-
-
-def _only_root(folder: str) -> CallContext:
-    """A context whose one allowed root is ``folder``, as ``package``. Containment reads only the roots, so the
-    call fields are placeholders."""
-    return CallContext(
-        project_root=None,
-        session_id="",
-        call_id="",
-        benchhand_version="",
-        surface=Surface.cli,
-        package_root=Path(folder),
-    )
