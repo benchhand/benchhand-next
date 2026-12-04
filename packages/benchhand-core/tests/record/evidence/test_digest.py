@@ -8,12 +8,14 @@ output on these inputs."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import date
 from pathlib import Path
 
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.digest import acceptance_digest, expected_digest
+from benchhand_core.record.evidence.ledger import BUNDLE_ROOTS
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.store import load_record
 
@@ -21,13 +23,24 @@ from ..conftest import LAMP_ARM_HW, migrated
 from .digest_case import write_case
 
 # Files the v3 inventory holds beyond the prototype's, each with its reason.
+LEDGER = "design/manufacturing/evidence.yaml"
 EXTRAS = {
     # part.yaml procurement.specification.artifact: the prototype reads the specification as a fact and
     # never collects its artifact (manufacturing_intent.py:1839), so its bytes fall outside its digest
-    "hw/parts/LMP-0010/sources/lampholder-insert-requirement.md": (
+    "design/parts/LMP-0010/sources/lampholder-insert-requirement.md": (
         "c113b676a25cda537635651373807ca2bc142acc76625e07945a4c08183e008d"
     ),
 }
+
+
+def placed(inventory: dict[str, str]) -> dict[str, str]:
+    """The prototype's inventory with each key where v3 finds the file: an authored file under design/, and
+    sealed history under hw/, where it lies until bhn-9rr9. The bytes, and so the hashes, are the same."""
+    return {
+        key if key.split("/")[1] in BUNDLE_ROOTS else f"design/{key.removeprefix('hw/')}": sha
+        for key, sha in inventory.items()
+    }
+
 
 INVENTORY = {
     "hw/verification.csv": "a" * 64,
@@ -57,7 +70,9 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype(tmp_path: Path) -> 
 
     The v3 inventory is the prototype's plus EXTRAS: it covers every artifact the record names, where the
     prototype covers only those its `source()` call sites read (manufacturing_intent.py:1345), so v3 and
-    prototype evidence_sha256 differ on such a record. Any other difference fails.
+    prototype evidence_sha256 differ on such a record. The keys differ by place only: v3 names an authored
+    file under design/ (`placed`), and its ledger cites its artifact there, so its evidence_sha256 is the
+    digest of the placed inventory with that ledger. Any other difference fails.
 
     lamp_arm_acceptance.412b5d9.json was captured from the prototype at 412b5d9, against a copy of the
     read-only snapshot. In a `mktemp -d` directory D:
@@ -71,14 +86,23 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype(tmp_path: Path) -> 
     golden = json.loads((Path(__file__).parent / "lamp_arm_acceptance.412b5d9.json").read_text())
     root = tmp_path / "case"
     migrated(LAMP_ARM_HW, root)
-    write_case(root / "hw")
+    write_case(root)
     record = load_record(root)
     result = assess(record, read_built_version(root, record, "v1", shipped_guidelines=None), date(2026, 6, 1))
     dumped = result.model_dump(mode="json", exclude_none=True)
     acceptance = dumped["acceptance"]
     assert any(f["code"] == "packet.invalid" for f in dumped["findings"])
-    assert acceptance["inventory"] == {**golden["inventory"], **EXTRAS}
-    assert acceptance["evidence_sha256"] == acceptance_digest({**golden["inventory"], **EXTRAS})
+    # the case's ledger cites its artifact under design/ where the prototype's cites it under hw/: those are
+    # the only bytes in which the two ledgers differ, so the placed inventory takes this ledger's digest
+    ledger = (root / LEDGER).read_bytes()
+    as_prototype = ledger.replace(b"design/docs/readback.txt", b"hw/docs/readback.txt")
+    assert (
+        hashlib.sha256(as_prototype).hexdigest()
+        == golden["inventory"][f"hw/{LEDGER.removeprefix('design/')}"]
+    )
+    expected = {**placed(golden["inventory"]), **EXTRAS, LEDGER: hashlib.sha256(ledger).hexdigest()}
+    assert acceptance["inventory"] == expected
+    assert acceptance["evidence_sha256"] == acceptance_digest(expected)
     assert acceptance_digest(golden["inventory"]) == golden["evidence_sha256"]
     # the expected obligations differ only by v3's heat-set key rename in the basis text (see
     # test_lamp_arm_obligations_match_the_prototype)

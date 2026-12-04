@@ -8,7 +8,7 @@ A port of the prototype's evidence_paths.py (skills/cad-record/scripts/evidence_
 reference_commit 412b5d9) and its use in evidence.py (`_entry` 947-949, the reliant loop 794-806 and
 `acceptance_inventory` 1283-1295). Evidence in the record must be reproducible from the record: a cited file
 lies inside the project root and is tracked by git or lies in a record-managed result location (a sealed
-hw/versions/<V>/ or a version-bound bundle hw/<kind>/<V>/<S>/). Scratch (`.cad-work/`, `hw/.cad/`), temp
+hw/versions/<V>/ or a version-bound bundle hw/<kind>/<V>/<S>/). Scratch (`.cad-work/`, `design/.cad/`, `hw/.cad/`), temp
 directories, the home directory and anything outside the root are refused.
 
 The reader judges each cited path against the filesystem and git (`PathQuery` -> `Verdict`); these rules
@@ -131,14 +131,16 @@ class Location:
 def project_location(root: PurePath, cited: str, full: PurePath) -> Location:
     """The location rule validate and the assessment share (FR-013; evidence_paths.py:137-149): a `~` path is in
     the home directory, a path outside `root` (a temp folder among them) is outside the project, and `.cad-work/`
-    or `hw/.cad/` is scratch. `full` is `cited` as the caller placed it below `root`: the assessment resolves
-    links, validate normalises the text and refuses a link itself. Neither the filesystem nor git is read."""
+    or `.cad/` directly below a record folder (design/ or the prototype's hw/) is scratch. `full` is `cited` as
+    the caller placed it below `root`: the assessment resolves links, validate normalises the text and refuses a
+    link itself. Neither the filesystem nor git is read."""
     if cited.startswith("~"):
         return Location(None, HOME)
     if not full.is_relative_to(root):
         return Location(None, OUTSIDE)
     rel = full.relative_to(root).as_posix()
-    if ".cad-work" in PurePosixPath(rel).parts or rel == "hw/.cad" or rel.startswith("hw/.cad/"):
+    parts = PurePosixPath(rel).parts
+    if ".cad-work" in parts or parts[:2] in ((documents.DESIGN, ".cad"), (SEALED_ROOT, ".cad")):
         return Location(rel, SCRATCH)
     return Location(rel, None)
 
@@ -154,7 +156,7 @@ def is_path_like(token: str) -> bool:
     bare = token
     while bare.startswith("./"):
         bare = bare[2:]
-    if bare.startswith(SCRATCH_PREFIXES) or bare in (".cad-work", "hw/.cad", ".cad"):
+    if bare.startswith(SCRATCH_PREFIXES) or bare in (".cad-work", "design/.cad", "hw/.cad", ".cad"):
         return True
     if token.startswith("/"):
         return re.match(r"^/[^/]+/.+|^/[^/]+\.[A-Za-z]", token) is not None

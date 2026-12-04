@@ -4,9 +4,11 @@
 
 """The evidence reader upgrades a prototype (record_version 2) packet and snapshot of a built version in memory.
 
-Migrate leaves sealed history alone (docs/contract/record-migration.md), so a migrated project keeps its built
-versions at record_version 2. The reader checks the seal on the bytes on disk, then upgrades what it reads with
-migrate's own rules, never writes, and the digests keep covering the bytes on disk.
+A converted project has its authored record under design/ and its prototype history under hw/, where it lies
+(FR-005): a future migrate apply copies the authored files and leaves hw/ untouched
+(docs/contract/record-migration.md), so the project keeps its built versions at record_version 2. The reader
+checks the seal on the bytes on disk, then upgrades what it reads with migrate's own rules, never writes, and
+the digests keep covering the bytes on disk.
 """
 
 from __future__ import annotations
@@ -21,12 +23,13 @@ import pytest
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed
+from benchhand_core.record.evidence.digest import acceptance_digest
 from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version, read_snapshot
 from benchhand_core.record.evidence.view import view
-from benchhand_core.record.migrate import MigrationStatus, migrate
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
+from record_support import convert
 
 from ..conftest import LAMP_ARM_HW
 from .conftest import seal, sha256
@@ -35,10 +38,6 @@ from .digest_case import build_version, write_case
 TODAY = date(2026, 6, 1)
 PACKET = "hw/checks/v1/cad"
 VERSION = "hw/versions/v1"
-
-# evidence_sha256 of the migrated v2 fixture (`migrated_v2`), computed with the reader before it upgraded
-# anything: a digest recorded for a v2 built version stays valid, because it states the bytes on disk.
-V2_EVIDENCE_SHA256 = "140f1ff9c288f14cbaaa1e9b0f5b7f5fd143cc40b6dba81ea06964cc31c0070d"
 
 
 def hashes(directory: Path) -> dict[str, str]:
@@ -57,18 +56,19 @@ def _version_sha(root: Path) -> str:
 @pytest.fixture
 def migrated_v2(tmp_path: Path) -> Path:
     """A prototype lamp-arm project with v1 built at record_version 2 (a v2 snapshot, a v2 packet, both
-    sealed), migrated: its live record is v3, its sealed history is as the prototype wrote it."""
+    sealed), converted: its live record is v3 under design/, its sealed history is under hw/ as the prototype
+    wrote it."""
     source = tmp_path / "source"
     shutil.copytree(LAMP_ARM_HW, source / "hw")
-    write_case(source / "hw", built_as=2)
+    write_case(source, "hw", built_as=2)
     root = tmp_path / "migrated"
     shutil.copytree(source / "hw", root / "hw")
-    result = migrate(root, apply=True)
-    assert result.status == MigrationStatus.applied, result.refusals
-    for sealed in ("versions", "checks"):
-        assert hashes(root / "hw" / sealed) == hashes(source / "hw" / sealed), (
-            "migrate rewrote sealed history"
-        )
+    convert(root / "hw", root)
+    ledger = root / "design" / "manufacturing" / "evidence.yaml"  # its artifact cited where it now lies
+    ledger.write_text(
+        ledger.read_text(encoding="utf-8").replace("hw/docs/", "design/docs/"), encoding="utf-8"
+    )
+    assert hashes(root / "hw") == hashes(source / "hw"), "the conversion changed hw/"
     return root
 
 
@@ -176,10 +176,10 @@ def test_a_v2_snapshot_changed_after_sealing_is_no_build(migrated_v2: Path) -> N
 def rebuilt_in_v3(migrated_v2: Path, tmp_path: Path) -> Path:
     """The twin: the migrated project with v1 built again in v3 forms, from its migrated documents."""
     twin = tmp_path / "twin"
-    shutil.copytree(migrated_v2 / "hw", twin / "hw")
+    shutil.copytree(migrated_v2, twin)
     shutil.rmtree(twin / "hw/versions")
     shutil.rmtree(twin / "hw/checks")
-    build_version(twin / "hw", 3)
+    build_version(twin, "design", 3)
     return twin
 
 
@@ -212,9 +212,15 @@ def test_a_v2_built_version_and_its_v3_twin_agree(migrated_v2: Path, tmp_path: P
 
 
 def test_a_v2_built_versions_evidence_digest_is_the_one_of_its_bytes(migrated_v2: Path) -> None:
-    """Pin: the digest of a v2 built version, computed before the reader upgraded anything, is unchanged,
-    so a digest already recorded for one stays valid."""
-    assert dumped(migrated_v2)["acceptance"]["evidence_sha256"] == V2_EVIDENCE_SHA256
+    """The digest of a v2 built version states the bytes on disk, not the forms the reader upgraded, so a
+    digest already recorded for one stays valid."""
+    acceptance = dumped(migrated_v2)["acceptance"]
+    on_disk = {path: sha256(migrated_v2 / path) for path in acceptance["inventory"]}
+    assert acceptance["inventory"] == on_disk
+    assert (
+        json.loads((migrated_v2 / PACKET / "result.json").read_text(encoding="utf-8"))["record_version"] == 2
+    )
+    assert acceptance["evidence_sha256"] == acceptance_digest(on_disk)
 
 
 @pytest.mark.parametrize("form", [2, 3])

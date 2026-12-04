@@ -278,7 +278,7 @@ export interface Frozen {
   version: string;
   manifest_sha256: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   evidence_sha256?: string;
@@ -313,7 +313,7 @@ export interface FindingFacts {
    */
   status: "open" | "resolved" | "accepted_waiver" | "declined";
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -431,7 +431,7 @@ export interface AnswerFacts {
   /**
    * The decisions the approval cites
    *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   cites: string[];
 }
@@ -440,7 +440,7 @@ export interface AnswerFacts {
  */
 export interface ProvisionalFacts {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
 }
@@ -455,7 +455,7 @@ export interface DecisionRecords {
  */
 export interface DecisionFacts {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
   /**
@@ -611,7 +611,7 @@ export interface ProfileFinding {
  */
 export interface UnconfirmedDecisions {
   /**
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   items: string[];
 }
@@ -634,7 +634,7 @@ export interface CommitmentFacts {
    */
   version: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -677,7 +677,7 @@ export interface GateStates1 {
  */
 export interface UnconfirmedDecisions1 {
   /**
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   items: string[];
 }
@@ -696,7 +696,7 @@ export interface AnswerFacts1 {
   /**
    * The decisions the approval cites
    *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   cites: string[];
 }
@@ -705,7 +705,7 @@ export interface AnswerFacts1 {
  */
 export interface ProvisionalFacts1 {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   id: string;
 }
@@ -960,7 +960,7 @@ export interface VersionFacts2 {
  */
 export interface UnconfirmedDecisions2 {
   /**
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   items: string[];
 }
@@ -1028,7 +1028,7 @@ export interface GateApproval {
  */
 export interface ChecksVersionFacts {
   /**
-   * The version is stamped at a git commit of hw/
+   * The version is stamped at a git commit of design/
    */
   git_commit: boolean;
   /**

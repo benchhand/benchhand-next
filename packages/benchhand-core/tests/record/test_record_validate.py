@@ -47,15 +47,15 @@ FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json
 
 
 def edit(root: Path, path: str, change: Callable[[Any], None]) -> None:
-    """Load hw/<path> as YAML, apply `change` in place, and write it back."""
-    file = root / "hw" / path
+    """Load design/<path> as YAML, apply `change` in place, and write it back."""
+    file = root / "design" / path
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(document)
     file.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
 def edit_csv(root: Path, name: str, change: Callable[[list[str]], None]) -> None:
-    file = root / "hw" / name
+    file = root / "design" / name
     lines = file.read_text(encoding="utf-8").splitlines()
     change(lines)
     file.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -63,7 +63,7 @@ def edit_csv(root: Path, name: str, change: Callable[[list[str]], None]) -> None
 
 def write_decision(root: Path, front: dict[str, Any], slug: str = "test") -> None:
     text = f"---\n{yaml.safe_dump(front, sort_keys=False)}---\n\n# {front['title']}\n"
-    (root / "hw/decisions" / f"{front['id']}-{slug}.md").write_text(text, encoding="utf-8")
+    (root / "design/decisions" / f"{front['id']}-{slug}.md").write_text(text, encoding="utf-8")
 
 
 def found(findings: list[Finding]) -> set[tuple[str, str | None, str | None]]:
@@ -77,11 +77,11 @@ def test_the_lamp_arm_record_validates_with_no_findings(lamp_arm: Path) -> None:
 def test_the_empty_template_validates_at_ground_but_needs_parts_from_layout(template: Path) -> None:
     assert validate(template) == []
     edit(template, "product.yaml", lambda product: product["flow"].update(stage="layout"))
-    assert found(validate(template)) == {("record.no_parts", "hw/parts", None)}
+    assert found(validate(template)) == {("record.no_parts", "design/parts", None)}
 
 
-def test_a_project_without_hw_is_one_missing_finding(tmp_path: Path) -> None:
-    assert found(validate(tmp_path)) == {("record.missing", "hw", None)}
+def test_a_project_without_design_is_one_missing_finding(tmp_path: Path) -> None:
+    assert found(validate(tmp_path)) == {("record.missing", "design", None)}
 
 
 # data-model.md, "Stage outputs": the outputs spec 007 expects the shipped flow.yaml to list.
@@ -94,7 +94,7 @@ DATA_MODEL_STAGE_OUTPUTS = {
     "bom.csv": Stage.layout,
     "parts/": Stage.layout,
 }
-NO_PARTS = ("record.no_parts", "hw/parts", None)
+NO_PARTS = ("record.no_parts", "design/parts", None)
 
 
 def at_stage(root: Path, stage: Stage) -> Path:
@@ -103,31 +103,31 @@ def at_stage(root: Path, stage: Stage) -> Path:
 
 
 def test_a_missing_layout_document_is_a_finding_only_from_the_layout_stage(template: Path) -> None:
-    (template / "hw/assembly.yaml").unlink()
+    (template / "design/assembly.yaml").unlink()
     assert validate(at_stage(template, Stage.intent), stage_outputs=DATA_MODEL_STAGE_OUTPUTS) == []
     findings = validate(at_stage(template, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
-    assert found(findings) == {("record.missing", "hw/assembly.yaml", None), NO_PARTS}
+    assert found(findings) == {("record.missing", "design/assembly.yaml", None), NO_PARTS}
     assert [finding.code for finding in findings].count("record.missing") == 1
 
 
 def test_a_specify_stage_record_without_its_layout_outputs_has_no_finding(template: Path) -> None:
-    (template / "hw/assembly.yaml").unlink()
-    (template / "hw/bom.csv").unlink()
-    shutil.rmtree(template / "hw/parts")
+    (template / "design/assembly.yaml").unlink()
+    (template / "design/bom.csv").unlink()
+    shutil.rmtree(template / "design/parts")
     assert validate(at_stage(template, Stage.specify), stage_outputs=DATA_MODEL_STAGE_OUTPUTS) == []
     assert found(validate(at_stage(template, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)) == {
-        ("record.missing", "hw/assembly.yaml", None),
-        ("record.missing", "hw/bom.csv", None),
-        ("record.missing", "hw/parts", None),
+        ("record.missing", "design/assembly.yaml", None),
+        ("record.missing", "design/bom.csv", None),
+        ("record.missing", "design/parts", None),
     }
 
 
 def test_an_unreadable_document_at_its_producing_stage_is_the_readers_finding_not_a_missing_one(
     template: Path,
 ) -> None:
-    (template / "hw/assembly.yaml").write_text("occurrences: [unclosed\n", encoding="utf-8")
+    (template / "design/assembly.yaml").write_text("occurrences: [unclosed\n", encoding="utf-8")
     findings = validate(at_stage(template, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
-    assert {finding.code for finding in findings if finding.path == "hw/assembly.yaml"} == {
+    assert {finding.code for finding in findings if finding.path == "design/assembly.yaml"} == {
         "record.unreadable"
     }
 
@@ -148,24 +148,24 @@ def test_a_stage_output_map_without_parts_needs_part_records_from_the_layout_sta
     without_parts = {name: stage for name, stage in DATA_MODEL_STAGE_OUTPUTS.items() if name != "parts/"}
     assert validate(at_stage(template, Stage.specify), stage_outputs=without_parts) == []
     assert found(validate(at_stage(template, Stage.layout), stage_outputs=without_parts)) == {NO_PARTS}
-    shutil.rmtree(template / "hw/parts")
+    shutil.rmtree(template / "design/parts")
     assert validate(at_stage(template, Stage.specify), stage_outputs=without_parts) == []
     assert found(validate(at_stage(template, Stage.layout), stage_outputs=without_parts)) == {
-        ("record.missing", "hw/parts", None)
+        ("record.missing", "design/parts", None)
     }
 
 
 def test_the_producing_stage_comes_from_the_stage_output_map_not_from_validate(template: Path) -> None:
-    (template / "hw/assembly.yaml").unlink()
+    (template / "design/assembly.yaml").unlink()
     late = {**DATA_MODEL_STAGE_OUTPUTS, "assembly.yaml": Stage.release, "parts/": Stage.release}
     assert validate(at_stage(template, Stage.layout), stage_outputs=late) == []
     assert found(validate(at_stage(template, Stage.release), stage_outputs=late)) == {
-        ("record.missing", "hw/assembly.yaml", None),
+        ("record.missing", "design/assembly.yaml", None),
         NO_PARTS,
     }
 
 
-STAGE_CHECK_SKIPPED = ("record.check_skipped", "hw/product.yaml", None)
+STAGE_CHECK_SKIPPED = ("record.check_skipped", "design/product.yaml", None)
 
 
 @pytest.mark.parametrize(
@@ -179,21 +179,21 @@ STAGE_CHECK_SKIPPED = ("record.check_skipped", "hw/product.yaml", None)
 def test_with_no_readable_product_the_stage_document_check_is_named_as_skipped(
     template: Path, break_product: Callable[[Path], Any], product_finding: str
 ) -> None:
-    break_product(template / "hw/product.yaml")
-    (template / "hw/assembly.yaml").unlink()
+    break_product(template / "design/product.yaml")
+    (template / "design/assembly.yaml").unlink()
     findings = validate(template, stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
-    assert found(findings) == {(product_finding, "hw/product.yaml", None), STAGE_CHECK_SKIPPED}
+    assert found(findings) == {(product_finding, "design/product.yaml", None), STAGE_CHECK_SKIPPED}
     skipped = next(finding for finding in findings if finding.code == "record.check_skipped")
     assert skipped.severity == Severity.info
     assert "stage-document check" in skipped.message
 
 
 def test_with_no_map_and_no_readable_product_every_missing_document_is_reported(template: Path) -> None:
-    (template / "hw/product.yaml").write_text("flow: [unclosed\n", encoding="utf-8")
-    (template / "hw/assembly.yaml").unlink()
+    (template / "design/product.yaml").write_text("flow: [unclosed\n", encoding="utf-8")
+    (template / "design/assembly.yaml").unlink()
     assert found(validate(template)) == {
-        ("record.unreadable", "hw/product.yaml", None),
-        ("record.missing", "hw/assembly.yaml", None),
+        ("record.unreadable", "design/product.yaml", None),
+        ("record.missing", "design/assembly.yaml", None),
     }
 
 
@@ -227,12 +227,14 @@ def test_with_no_stage_output_map_every_missing_document_is_reported_at_every_st
     # STUB(bhn-ebea): the fallback until spec 001 ships FlowStage.outputs; part records keep main's layout start.
     assert validate(at_stage(template, Stage.ground)) == []
     assert found(validate(at_stage(template, Stage.layout))) == {NO_PARTS}
-    (template / "hw/assembly.yaml").unlink()
-    assert found(validate(at_stage(template, Stage.ground))) == {("record.missing", "hw/assembly.yaml", None)}
-    shutil.rmtree(template / "hw/parts")
+    (template / "design/assembly.yaml").unlink()
+    assert found(validate(at_stage(template, Stage.ground))) == {
+        ("record.missing", "design/assembly.yaml", None)
+    }
+    shutil.rmtree(template / "design/parts")
     assert found(validate(at_stage(template, Stage.intent))) == {
-        ("record.missing", "hw/assembly.yaml", None),
-        ("record.missing", "hw/parts", None),
+        ("record.missing", "design/assembly.yaml", None),
+        ("record.missing", "design/parts", None),
     }
 
 
@@ -251,15 +253,17 @@ def test_an_unsupported_record_version_is_named_with_the_other_findings_and_noth
 
     findings = validate(lamp_arm)
 
-    assert ("record.version_unsupported", "hw/product.yaml", "/record_version") in found(findings)
-    assert ("verification.unknown_requirement", "hw/verification.csv", "/7/requirement") in found(findings)
+    assert ("record.version_unsupported", "design/product.yaml", "/record_version") in found(findings)
+    assert ("verification.unknown_requirement", "design/verification.csv", "/7/requirement") in found(
+        findings
+    )
     version_finding = next(f for f in findings if f.code == "record.version_unsupported")
     assert version_finding.action is not None and "nothing was changed" in version_finding.action
     assert {path: path.read_bytes() for path in lamp_arm.rglob("*") if path.is_file()} == before
 
 
 def test_every_finding_meets_the_finding_contract(prototype_lamp_arm: Path, lamp_arm: Path) -> None:
-    (lamp_arm / "hw/parts/LMP-0011").rename(lamp_arm / "hw/parts/LMP-0099")
+    (lamp_arm / "design/parts/LMP-0011").rename(lamp_arm / "design/parts/LMP-0099")
     edit_csv(lamp_arm, "bom.csv", lambda lines: lines.append(lines[1].replace("LMP-0001", "LMP-0098")))
     edit(lamp_arm, "parts/LMP-0001/part.yaml", lambda part: part["decisions"].append("DR-099"))
     edit(lamp_arm, "assembly.yaml", lambda assembly: assembly["joints"][0].update(parent="LMP-0097"))
@@ -290,16 +294,16 @@ def test_every_finding_meets_the_finding_contract(prototype_lamp_arm: Path, lamp
 def test_a_part_citing_a_decision_without_a_record_is_rejected(lamp_arm: Path) -> None:
     edit(lamp_arm, "parts/LMP-0001/part.yaml", lambda part: part["decisions"].append("DR-099"))
     assert found(validate(lamp_arm)) == {
-        ("decision.reference", "hw/parts/LMP-0001/part.yaml", "/decisions/2")
+        ("decision.reference", "design/parts/LMP-0001/part.yaml", "/decisions/2")
     }
 
 
 def test_citing_a_decision_the_reader_refuses_names_the_file_and_the_citation(lamp_arm: Path) -> None:
-    dr_010 = next((lamp_arm / "hw/decisions").glob("DR-010-*.md"))
+    dr_010 = next((lamp_arm / "design/decisions").glob("DR-010-*.md"))
     dr_010.write_text(dr_010.read_text(encoding="utf-8").replace("status: accepted", "status: APPROVED"))
     assert {(code, path) for code, path, _ in found(validate(lamp_arm))} == {
         ("record.schema", dr_010.relative_to(lamp_arm).as_posix()),
-        ("decision.reference", "hw/product.yaml"),
+        ("decision.reference", "design/product.yaml"),
     }
 
 
@@ -330,14 +334,16 @@ def test_only_a_gate_approved_or_a_design_accepted_freezes_a_version(
     frozen = {"version": "v1", "manifest_sha256": "a" * 64, "decision": "DR-020"}
     edit(lamp_arm, "product.yaml", lambda product: product["flow"].update(frozen=frozen))
 
-    expected = set() if approves else {("decision.not_approving", "hw/product.yaml", "/flow/frozen/decision")}
+    expected = (
+        set() if approves else {("decision.not_approving", "design/product.yaml", "/flow/frozen/decision")}
+    )
     assert found(validate(lamp_arm)) == expected
 
 
 def test_a_superseded_decision_no_longer_approves_the_flow_profile(lamp_arm: Path) -> None:
     edit(lamp_arm, "product.yaml", lambda product: product["flow"]["profile"].update(decision="DR-003"))
     assert found(validate(lamp_arm)) == {
-        ("decision.not_approving", "hw/product.yaml", "/flow/profile/decision")
+        ("decision.not_approving", "design/product.yaml", "/flow/profile/decision")
     }
 
 
@@ -363,13 +369,13 @@ def test_an_approved_gate_records_its_approval_unless_its_policy_mode_is_auto(
     lamp_arm: Path, policy: dict[str, Any] | None, blocks: bool
 ) -> None:
     if policy is not None:
-        (lamp_arm / "hw/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
+        (lamp_arm / "design/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
     # parts, not a commitment gate: record/policy 2.0.0 refuses auto on the four commitments (FR-027).
     gate = {"kind": "gate", "status": "approved", "gate": "parts", "stage": "parts"}
     write_decision(lamp_arm, {"id": "DR-021", "title": "Parts", "date": "2026-11-21", **gate})
 
     expected = (
-        {("decision.approval_missing", "hw/decisions/DR-021-test.md", "/approval")} if blocks else set()
+        {("decision.approval_missing", "design/decisions/DR-021-test.md", "/approval")} if blocks else set()
     )
     assert found(validate(lamp_arm)) == expected
 
@@ -379,14 +385,14 @@ def test_an_automatic_approval_does_not_pass_a_gate_that_asks(
     lamp_arm: Path, policy: dict[str, Any] | None
 ) -> None:
     if policy is not None:
-        (lamp_arm / "hw/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
+        (lamp_arm / "design/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
     gate = {"kind": "gate", "status": "approved", "gate": "layout_freeze", "stage": "layout"}
     approval = {"approval": {"channel": "auto"}}
     write_decision(
         lamp_arm, {"id": "DR-021", "title": "Layout freeze", "date": "2026-11-21", **gate, **approval}
     )
     assert found(validate(lamp_arm)) == {
-        ("decision.approval_channel", "hw/decisions/DR-021-test.md", "/approval/channel")
+        ("decision.approval_channel", "design/decisions/DR-021-test.md", "/approval/channel")
     }
 
 
@@ -396,13 +402,13 @@ def test_a_key_gate_decision_through_channel_auto_is_a_finding_whatever_the_poli
     lamp_arm: Path, gate: str, policy: dict[str, Any] | None
 ) -> None:
     if policy is not None:
-        (lamp_arm / "hw/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
+        (lamp_arm / "design/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
     front = {"kind": "gate", "status": "approved", "gate": gate, "stage": gate}
     approval = {"approval": {"channel": "auto"}}
     write_decision(lamp_arm, {"id": "DR-021", "title": "Key gate", "date": "2026-11-21", **front, **approval})
     findings = [item for item in validate(lamp_arm) if item.code == "decision.key_gate_auto"]
     assert found(validate(lamp_arm)) == {
-        ("decision.key_gate_auto", "hw/decisions/DR-021-test.md", "/approval/channel")
+        ("decision.key_gate_auto", "design/decisions/DR-021-test.md", "/approval/channel")
     }
     (finding,) = findings
     assert gate in finding.message
@@ -414,7 +420,7 @@ def test_a_middle_gate_decision_through_channel_auto_is_fine_under_a_cited_auto_
     lamp_arm: Path,
 ) -> None:
     policy = {"policy_version": 1, "default": "auto", "decision": "DR-010"}
-    (lamp_arm / "hw/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
+    (lamp_arm / "design/policy.yaml").write_text(yaml.safe_dump(policy), encoding="utf-8")
     front = {"kind": "gate", "status": "approved", "gate": "parts", "stage": "parts"}
     approval = {"approval": {"channel": "auto"}}
     write_decision(lamp_arm, {"id": "DR-021", "title": "Parts", "date": "2026-11-21", **front, **approval})
@@ -434,8 +440,8 @@ def test_supersedes_must_name_another_existing_decision(lamp_arm: Path) -> None:
         },
     )
     assert found(validate(lamp_arm)) == {
-        ("decision.reference", "hw/decisions/DR-022-test.md", "/supersedes/0"),
-        ("decision.reference", "hw/decisions/DR-022-test.md", "/supersedes/1"),
+        ("decision.reference", "design/decisions/DR-022-test.md", "/supersedes/0"),
+        ("decision.reference", "design/decisions/DR-022-test.md", "/supersedes/1"),
     }
 
 
@@ -450,8 +456,10 @@ def test_a_part_names_how_a_render_draws_it(lamp_arm: Path, render: str) -> None
 
 def test_a_render_default_other_than_shown_ghost_or_hidden_is_refused(lamp_arm: Path) -> None:
     edit(lamp_arm, "parts/LMP-0003/part.yaml", lambda part: part.update(render="transparent"))
-    part_findings = {item for item in found(validate(lamp_arm)) if item[1] == "hw/parts/LMP-0003/part.yaml"}
-    assert part_findings == {("record.schema", "hw/parts/LMP-0003/part.yaml", "/render")}
+    part_findings = {
+        item for item in found(validate(lamp_arm)) if item[1] == "design/parts/LMP-0003/part.yaml"
+    }
+    assert part_findings == {("record.schema", "design/parts/LMP-0003/part.yaml", "/render")}
 
 
 CREDENTIAL_URL = "https://user:secret@example.com/x"  # gitleaks:allow (test literal: a seeded credential)
@@ -485,8 +493,8 @@ def test_a_record_schema_refusal_names_the_pointer_and_quotes_no_value(
 ) -> None:
     """FR-082: a pattern refusal names the field by its pointer and the rule by its location, and never quotes
     the rejected value, here a URL that carries a credential."""
-    path = f"hw/parts/{part_number}/part.yaml"
-    edit(lamp_arm, path.removeprefix("hw/"), change)
+    path = f"design/parts/{part_number}/part.yaml"
+    edit(lamp_arm, path.removeprefix("design/"), change)
     findings = [finding for finding in validate(lamp_arm) if finding.path == path]
     assert [(finding.code, finding.pointer) for finding in findings] == [("record.schema", pointer)]
     with pytest.raises(RecordError) as raised:
@@ -506,20 +514,20 @@ def test_a_bom_row_must_name_a_part_record_unless_it_is_an_assembly(lamp_arm: Pa
         lines.append("1,LMP-0098,X1,1,Ghost,PETG,fdm,make,,1,pcs,,,,,,")
 
     edit_csv(lamp_arm, "bom.csv", add_rows)
-    assert found(validate(lamp_arm)) == {("bom.unknown_part", "hw/bom.csv", "/12/PN")}
+    assert found(validate(lamp_arm)) == {("bom.unknown_part", "design/bom.csv", "/12/PN")}
 
 
 def test_a_bom_row_states_what_its_part_record_states(lamp_arm: Path) -> None:
     edit(lamp_arm, "parts/LMP-0002/part.yaml", lambda part: part.update(title="Lower arm", mass_target=150))
     assert found(validate(lamp_arm)) == {
-        ("bom.mismatch", "hw/bom.csv", "/1/title"),
-        ("bom.mismatch", "hw/bom.csv", "/1/mass"),
+        ("bom.mismatch", "design/bom.csv", "/1/title"),
+        ("bom.mismatch", "design/bom.csv", "/1/mass"),
     }
 
 
 def test_bom_procurement_columns_follow_the_part_procurement(lamp_arm: Path) -> None:
     edit(lamp_arm, "parts/LMP-0008/part.yaml", lambda part: part["procurement"].update(designation="other"))
-    assert found(validate(lamp_arm)) == {("bom.mismatch", "hw/bom.csv", "/2/designation")}
+    assert found(validate(lamp_arm)) == {("bom.mismatch", "design/bom.csv", "/2/designation")}
 
 
 RING = {
@@ -553,7 +561,7 @@ def designate(root: Path, designation: dict[str, Any], **procurement: Any) -> No
 
 
 def edit_bom_row(root: Path, pn: str, **cells: str) -> None:
-    file = root / "hw/bom.csv"
+    file = root / "design/bom.csv"
     rows = list(csv.DictReader(file.read_text(encoding="utf-8").splitlines()))
     for row in rows:
         if row["PN"] == pn:
@@ -569,7 +577,7 @@ def test_a_designation_only_part_states_its_order_line_in_the_bom(lamp_arm: Path
     edit_bom_row(lamp_arm, "LMP-0011", designation=RING_LINE, manufacturer="")
     assert validate(lamp_arm) == []
     edit_bom_row(lamp_arm, "LMP-0011", designation="")
-    assert found(validate(lamp_arm)) == {("bom.mismatch", "hw/bom.csv", "/8/designation")}
+    assert found(validate(lamp_arm)) == {("bom.mismatch", "design/bom.csv", "/8/designation")}
 
 
 @pytest.mark.parametrize(
@@ -594,13 +602,15 @@ def test_the_designation_text_of_the_part_wins_over_its_order_line(lamp_arm: Pat
 
 def test_a_purchase_without_an_identity_or_a_designation_is_refused(lamp_arm: Path) -> None:
     edit(lamp_arm, "parts/LMP-0011/part.yaml", lambda part: ring_purchase(part).pop("identity"))
-    part_findings = {item for item in found(validate(lamp_arm)) if item[1] == "hw/parts/LMP-0011/part.yaml"}
-    assert part_findings == {("record.schema", "hw/parts/LMP-0011/part.yaml", "/intent/route/0/purchase")}
+    part_findings = {
+        item for item in found(validate(lamp_arm)) if item[1] == "design/parts/LMP-0011/part.yaml"
+    }
+    assert part_findings == {("record.schema", "design/parts/LMP-0011/part.yaml", "/intent/route/0/purchase")}
 
 
 def test_bom_levels_start_at_0_or_1_and_never_skip_a_depth(lamp_arm: Path) -> None:
     edit_csv(lamp_arm, "bom.csv", lambda lines: lines.__setitem__(2, "3" + lines[2][1:]))
-    assert found(validate(lamp_arm)) == {("bom.level", "hw/bom.csv", "/1/level")}
+    assert found(validate(lamp_arm)) == {("bom.level", "design/bom.csv", "/1/level")}
 
 
 def test_the_bom_quantity_matches_the_number_of_occurrences(lamp_arm: Path) -> None:
@@ -620,8 +630,8 @@ COMPLETENESS_CODES = {UNUSED_PART, MISSING_PART}
 
 def add_part_folder(root: Path, pn: str, text: str | None = None) -> None:
     """A part folder `pn`, a copy of LMP-0001 under its own PN, or holding the part.yaml `text`."""
-    folder = root / "hw/parts" / pn
-    shutil.copytree(root / "hw/parts/LMP-0001", folder)
+    folder = root / "design/parts" / pn
+    shutil.copytree(root / "design/parts/LMP-0001", folder)
     part = folder / "part.yaml"
     if text is None:
         text = part.read_text(encoding="utf-8").replace("PN: LMP-0001\n", f"PN: {pn}\n")
@@ -652,7 +662,7 @@ def completeness_skips(findings: list[Finding]) -> list[tuple[str | None, str]]:
 def test_an_unused_part_folder_and_a_placed_part_without_a_bom_row_each_give_one_finding(
     lamp_arm: Path,
 ) -> None:
-    bom = (lamp_arm / "hw/bom.csv").read_text(encoding="utf-8")
+    bom = (lamp_arm / "design/bom.csv").read_text(encoding="utf-8")
     add_part_folder(lamp_arm, "LMP-0012")
     place_with_role(lamp_arm, "LMP-0013", "context")  # context and tooling place no part number needing a row
     place_with_role(lamp_arm, "LMP-0014", "tooling")
@@ -663,26 +673,26 @@ def test_an_unused_part_folder_and_a_placed_part_without_a_bom_row_each_give_one
     assert [(finding.code, finding.path, finding.subject, finding.message) for finding in findings] == [
         (
             UNUSED_PART,
-            "hw/parts/LMP-0012",
+            "design/parts/LMP-0012",
             "LMP-0012",
-            "part folder hw/parts/LMP-0012 is used by no occurrence in hw/assembly.yaml",
+            "part folder design/parts/LMP-0012 is used by no occurrence in design/assembly.yaml",
         ),
         (
             MISSING_PART,
-            "hw/bom.csv",
+            "design/bom.csv",
             "LMP-0001",
-            "LMP-0001 is placed in hw/assembly.yaml but has no row in hw/bom.csv",
+            "LMP-0001 is placed in design/assembly.yaml but has no row in design/bom.csv",
         ),
         (
             MISSING_PART,
-            "hw/bom.csv",
+            "design/bom.csv",
             "LMP-0011",
-            "LMP-0011 is placed in hw/assembly.yaml but has no row in hw/bom.csv",
+            "LMP-0011 is placed in design/assembly.yaml but has no row in design/bom.csv",
         ),
     ]
 
-    shutil.rmtree(lamp_arm / "hw/parts/LMP-0012")
-    (lamp_arm / "hw/bom.csv").write_text(bom, encoding="utf-8")
+    shutil.rmtree(lamp_arm / "design/parts/LMP-0012")
+    (lamp_arm / "design/bom.csv").write_text(bom, encoding="utf-8")
     assert validate(lamp_arm) == []
 
 
@@ -758,7 +768,7 @@ def repeat_an_occurrence_id(root: Path) -> None:
 
 
 def make_assembly_unreadable(root: Path) -> None:
-    (root / "hw/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
+    (root / "design/assembly.yaml").write_text("joints: [\n", encoding="utf-8")
 
 
 ASSEMBLY_UNAVAILABLE = {
@@ -770,10 +780,10 @@ ASSEMBLY_UNAVAILABLE = {
 def test_completeness_with_assembly_yaml_missing_names_both_checks_as_skipped_and_no_part_unused(
     lamp_arm: Path,
 ) -> None:
-    (lamp_arm / "hw/assembly.yaml").unlink()
+    (lamp_arm / "design/assembly.yaml").unlink()
     findings = validate(at_stage(lamp_arm, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
-    assert ("record.missing", "hw/assembly.yaml", None) in found(findings)
-    assert completeness_skips(findings) == [("hw/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
+    assert ("record.missing", "design/assembly.yaml", None) in found(findings)
+    assert completeness_skips(findings) == [("design/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
     assert COMPLETENESS_CODES.isdisjoint(finding.code for finding in findings)
 
 
@@ -785,8 +795,8 @@ def test_completeness_with_assembly_yaml_unreadable_or_refused_keeps_its_finding
     delete_bom_rows(lamp_arm, "LMP-0011")
     spoil(lamp_arm)
     findings = validate(lamp_arm)
-    assert cause in {finding.code for finding in findings if finding.path == "hw/assembly.yaml"}
-    assert completeness_skips(findings) == [("hw/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
+    assert cause in {finding.code for finding in findings if finding.path == "design/assembly.yaml"}
+    assert completeness_skips(findings) == [("design/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
     assert COMPLETENESS_CODES.isdisjoint(finding.code for finding in findings)
 
 
@@ -796,12 +806,14 @@ def test_completeness_with_bom_csv_missing_or_unreadable_skips_only_the_bom_row_
 ) -> None:
     add_part_folder(lamp_arm, "LMP-0012")
     if bom is None:
-        (lamp_arm / "hw/bom.csv").unlink()
+        (lamp_arm / "design/bom.csv").unlink()
     else:
-        (lamp_arm / "hw/bom.csv").write_text(bom, encoding="utf-8")
+        (lamp_arm / "design/bom.csv").write_text(bom, encoding="utf-8")
     findings = validate(lamp_arm)
-    assert any(finding.path == "hw/bom.csv" and finding.severity is Severity.error for finding in findings)
-    assert completeness_skips(findings) == [("hw/bom.csv", BOM_ROW_CHECK)]
+    assert any(
+        finding.path == "design/bom.csv" and finding.severity is Severity.error for finding in findings
+    )
+    assert completeness_skips(findings) == [("design/bom.csv", BOM_ROW_CHECK)]
     assert [
         (finding.code, finding.subject) for finding in findings if finding.code in COMPLETENESS_CODES
     ] == [(UNUSED_PART, "LMP-0012")]
@@ -832,7 +844,7 @@ def test_completeness_leaves_a_part_folder_whose_part_yaml_does_not_read_to_the_
 ) -> None:
     add_part_folder(lamp_arm, "LMP-0012", text="PN: [\n")
     findings = validate(lamp_arm)
-    assert [finding.path for finding in findings] == ["hw/parts/LMP-0012/part.yaml"]
+    assert [finding.path for finding in findings] == ["design/parts/LMP-0012/part.yaml"]
     assert findings[0].severity is Severity.error
 
 
@@ -848,9 +860,9 @@ def test_a_part_number_placed_in_a_parts_list_with_no_part_record_and_no_bom_row
     assert [(finding.code, finding.path, finding.subject, finding.message) for finding in findings] == [
         (
             MISSING_PART,
-            "hw/bom.csv",
+            "design/bom.csv",
             "LMP-0099",
-            "LMP-0099 is placed in hw/assembly.yaml but has no row in hw/bom.csv",
+            "LMP-0099 is placed in design/assembly.yaml but has no row in design/bom.csv",
         )
     ]
 
@@ -870,10 +882,10 @@ def test_an_explicit_occurrence_of_a_part_with_no_record_is_the_assembly_rules_f
 
 
 def test_a_placed_part_whose_part_yaml_does_not_read_is_the_readers_finding_only(lamp_arm: Path) -> None:
-    (lamp_arm / "hw/parts/LMP-0004/part.yaml").write_text("PN: [\n", encoding="utf-8")
+    (lamp_arm / "design/parts/LMP-0004/part.yaml").write_text("PN: [\n", encoding="utf-8")
     delete_bom_rows(lamp_arm, "LMP-0004")
     findings = validate(lamp_arm)
-    assert "hw/parts/LMP-0004/part.yaml" in {finding.path for finding in findings}
+    assert "design/parts/LMP-0004/part.yaml" in {finding.path for finding in findings}
     assert COMPLETENESS_CODES.isdisjoint(finding.code for finding in findings)
 
 
@@ -885,9 +897,9 @@ def test_the_template_placeholder_prt_0001_needs_no_bom_row(template: Path, stag
 
 def test_completeness_names_no_skip_when_no_part_could_be_placed(template: Path) -> None:
     """The template places PRT-0001, a placeholder with no part record yet, so it needs no BOM row."""
-    (template / "hw/bom.csv").unlink()
-    assert found(validate(template)) == {("record.missing", "hw/bom.csv", None)}
-    (template / "hw/assembly.yaml").unlink()
+    (template / "design/bom.csv").unlink()
+    assert found(validate(template)) == {("record.missing", "design/bom.csv", None)}
+    (template / "design/assembly.yaml").unlink()
     assert completeness_skips(validate(template)) == []
 
 
@@ -902,9 +914,9 @@ def test_each_requirement_has_one_verification_row_and_each_row_a_requirement(la
 
     edit_csv(lamp_arm, "verification.csv", rows)
     assert found(validate(lamp_arm)) == {
-        ("verification.duplicate", "hw/verification.csv", "/6/requirement"),
-        ("verification.unknown_requirement", "hw/verification.csv", "/7/requirement"),
-        ("verification.missing", "hw/verification.csv", None),
+        ("verification.duplicate", "design/verification.csv", "/6/requirement"),
+        ("verification.unknown_requirement", "design/verification.csv", "/7/requirement"),
+        ("verification.missing", "design/verification.csv", None),
     }
 
 
@@ -914,13 +926,13 @@ def test_a_requirement_id_given_twice_is_reported_at_the_later_requirement(lamp_
 
     edit(lamp_arm, "requirements.yaml", duplicate)
     assert found(validate(lamp_arm)) >= {
-        ("requirements.duplicate", "hw/requirements.yaml", "/requirements/1/id"),
+        ("requirements.duplicate", "design/requirements.yaml", "/requirements/1/id"),
     }
 
 
 # --- the verification matrix by header name (IR-056; spec 007 FR-001 to FR-003) --------------------------
 
-MATRIX = "hw/verification.csv"
+MATRIX = "design/verification.csv"
 
 
 def matrix_rows(root: Path) -> list[dict[str, str]]:
@@ -1296,7 +1308,7 @@ def test_a_not_applicable_or_waived_row_citing_an_unknown_decision_is_one_findin
     findings = validate(lamp_arm)
     unknown = ("verification.unknown_decision", "error", MATRIX, None, "/2/decision", "DR-099")
     assert [shown(finding) for finding in findings] == [unknown]
-    assert findings[0].message == "DR-099 has no readable record hw/decisions/DR-099-<slug>.md"
+    assert findings[0].message == "DR-099 has no readable record design/decisions/DR-099-<slug>.md"
     validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
 
     from_assessment = assessed(lamp_arm)
@@ -1349,7 +1361,7 @@ def test_rows_citing_an_unreadable_decision_keep_its_reader_error_and_name_one_s
 ) -> None:
     """FR-026, FR-027: the decision record's reader error is the one finding for the cause, so no
     verification.unknown_decision follows, and the id is named as skipped once, not once per row."""
-    (lamp_arm / "hw/decisions/DR-099-test.md").write_text("# no front matter\n", encoding="utf-8")
+    (lamp_arm / "design/decisions/DR-099-test.md").write_text("# no front matter\n", encoding="utf-8")
     header = ["requirement", "method", "criteria", "result", "evidence", "reason", "decision"]
     rows = [{**row, "reason": "", "decision": ""} for row in matrix_rows(lamp_arm)]
     rows[2] |= {"result": "not_applicable", "decision": "DR-099"}
@@ -1358,9 +1370,9 @@ def test_rows_citing_an_unreadable_decision_keep_its_reader_error_and_name_one_s
     findings = validate(lamp_arm)
 
     on_decision = [shown(f) for f in findings if f.subject == "DR-099" or "DR-099" in (f.path or "")]
-    reader_error = next(f for f in findings if f.path == "hw/decisions/DR-099-test.md")
+    reader_error = next(f for f in findings if f.path == "design/decisions/DR-099-test.md")
     assert [(code, path) for code, _, path, *_ in on_decision] == [
-        (reader_error.code, "hw/decisions/DR-099-test.md"),  # the reader's error, kept
+        (reader_error.code, "design/decisions/DR-099-test.md"),  # the reader's error, kept
         ("record.check_skipped", MATRIX),
     ]
     assert on_decision[1] == ("record.check_skipped", "info", MATRIX, None, None, "DR-099")
@@ -1422,14 +1434,14 @@ def test_a_trailing_colon_placeholder_text_and_a_missing_file_each_give_a_findin
 ) -> None:
     """IR-063: a pass row must name a current artifact, so validate reports its evidence cell's fault when the
     row is edited, not at release."""
-    (lamp_arm / "hw/checks").mkdir()
-    (lamp_arm / "hw/checks/sweep.json").write_text("{}\n", encoding="utf-8")
+    (lamp_arm / "design/checks").mkdir()
+    (lamp_arm / "design/checks/sweep.json").write_text("{}\n", encoding="utf-8")
     header = ["requirement", "method", "criteria", "result", "evidence"]
     rows = in_order(matrix_rows(lamp_arm), header)
-    rows[0][3:] = ["pass", "hw/checks/sweep.json:"]  # the file exists; the colon is the fault
+    rows[0][3:] = ["pass", "design/checks/sweep.json:"]  # the file exists; the colon is the fault
     rows[1][3:] = ["pass", "TBD"]
-    rows[2][3:] = ["pass", "hw/checks/absent.json"]
-    rows[3][3:] = ["pass", "hw/checks/sweep.json"]
+    rows[2][3:] = ["pass", "design/checks/absent.json"]
+    rows[3][3:] = ["pass", "design/checks/sweep.json"]
     write_matrix(lamp_arm, header, rows)
     findings = validate(lamp_arm)
 
@@ -1439,9 +1451,9 @@ def test_a_trailing_colon_placeholder_text_and_a_missing_file_each_give_a_findin
         ("verification.evidence_missing", "error", MATRIX, None, "/2/evidence", None),
     ]
     assert [finding.message for finding in findings] == [
-        "row 0 (line 2): evidence hw/checks/sweep.json ends in a colon",
+        "row 0 (line 2): evidence design/checks/sweep.json ends in a colon",
         "row 1 (line 3): evidence TBD is a placeholder, not a path",
-        "row 2 (line 4): evidence hw/checks/absent.json does not exist",
+        "row 2 (line 4): evidence design/checks/absent.json does not exist",
     ]
     for finding in findings:
         validate_contract(FINDING_ID, finding.model_dump(mode="json", exclude_unset=True))
@@ -1449,7 +1461,7 @@ def test_a_trailing_colon_placeholder_text_and_a_missing_file_each_give_a_findin
 
 # --- criteria drift (IR-226; spec 007 FR-004, research R5) ---------------------------------------------
 
-REQUIREMENTS = "hw/requirements.yaml"
+REQUIREMENTS = "design/requirements.yaml"
 
 
 def set_criteria(root: Path, index: int, criteria: str) -> None:
@@ -1612,10 +1624,10 @@ def test_joint_ends_resolve_to_one_placed_occurrence_each(lamp_arm: Path) -> Non
     edit(lamp_arm, "assembly.yaml", joints)
     findings = validate(lamp_arm)
     assert found(findings) >= {
-        ("assembly.joint_reference", "hw/assembly.yaml", "/joints/0/parent"),
-        ("assembly.joint_reference", "hw/assembly.yaml", "/joints/1/child"),
-        ("assembly.joint_reference", "hw/assembly.yaml", "/joints/2/child"),
-        ("assembly.joint_reference", "hw/assembly.yaml", "/joints/3/child"),
+        ("assembly.joint_reference", "design/assembly.yaml", "/joints/0/parent"),
+        ("assembly.joint_reference", "design/assembly.yaml", "/joints/1/child"),
+        ("assembly.joint_reference", "design/assembly.yaml", "/joints/2/child"),
+        ("assembly.joint_reference", "design/assembly.yaml", "/joints/3/child"),
     }
     messages = [finding.message for finding in findings if finding.code == "assembly.joint_reference"]
     assert any("is placed 3 times" in message for message in messages)
@@ -1629,8 +1641,8 @@ def test_joint_limits_are_ordered_and_hold_the_nominal(lamp_arm: Path) -> None:
 
     edit(lamp_arm, "assembly.yaml", limits)
     assert found(validate(lamp_arm)) == {
-        ("assembly.joint_limits", "hw/assembly.yaml", "/joints/0/min"),
-        ("assembly.joint_limits", "hw/assembly.yaml", "/joints/1/nominal"),
+        ("assembly.joint_limits", "design/assembly.yaml", "/joints/0/min"),
+        ("assembly.joint_limits", "design/assembly.yaml", "/joints/1/nominal"),
     }
 
 
@@ -1641,10 +1653,10 @@ def test_every_explicit_occurrence_has_a_part_and_one_subassembly(lamp_arm: Path
 
     edit(lamp_arm, "assembly.yaml", occurrences)
     assert found(validate(lamp_arm)) >= {
-        ("assembly.unknown_part", "hw/assembly.yaml", "/occurrences/3/PN"),
-        ("assembly.occurrence", "hw/assembly.yaml", "/occurrences/3"),
-        ("assembly.occurrence", "hw/assembly.yaml", "/subassemblies/0/occurrences/1"),
-        ("assembly.occurrence", "hw/assembly.yaml", "/subassemblies/1/occurrences"),
+        ("assembly.unknown_part", "design/assembly.yaml", "/occurrences/3/PN"),
+        ("assembly.occurrence", "design/assembly.yaml", "/occurrences/3"),
+        ("assembly.occurrence", "design/assembly.yaml", "/subassemblies/0/occurrences/1"),
+        ("assembly.occurrence", "design/assembly.yaml", "/subassemblies/1/occurrences"),
     }
 
 
@@ -1672,8 +1684,8 @@ def test_a_steps_instructions_give_no_finding_and_a_blank_one_is_refused(
     if refused_at is None:
         assert findings == []
         return
-    assert others == [("record.schema", "hw/assembly.yaml", refused_at)]
-    assert completeness_skips(skips) == [("hw/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
+    assert others == [("record.schema", "design/assembly.yaml", refused_at)]
+    assert completeness_skips(skips) == [("design/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
     assert len(skips) == len(COMPLETENESS_CHECKS)
 
 
@@ -1681,7 +1693,7 @@ def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_recei
     """Spec 006 US8 scenario 3 (FR-028): base_sub turns the base plate LMP-0001 90 degrees about a diagonal, so
     the bushing step's direction, -Z, is an assembly axis and none of the plate's. It warns and never blocks."""
     for pn in ("LMP-0001", "LMP-0008"):
-        part = lamp_arm / "hw/parts" / pn / "part.yaml"
+        part = lamp_arm / "design/parts" / pn / "part.yaml"
         part.write_text(part.read_text(encoding="utf-8") + "model_frame: part_local\n", encoding="utf-8")
     assert validate(lamp_arm) == []
 
@@ -1691,13 +1703,13 @@ def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_recei
     edit(lamp_arm, "assembly.yaml", rotate_base)
     [warning] = validate(lamp_arm)
     assert (warning.code, warning.severity) == ("assembly.direction_frame", Severity.warning)
-    assert (warning.path, warning.pointer) == ("hw/assembly.yaml", "/operations/0/direction")
+    assert (warning.path, warning.pointer) == ("design/assembly.yaml", "/operations/0/direction")
     assert warning.subject == "heat_set_base_bushing"
     assert "LMP-0001's model frame" in warning.message
 
 
 def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(lamp_arm: Path) -> None:
-    ring = lamp_arm / "hw/parts/LMP-0011/part.yaml"
+    ring = lamp_arm / "design/parts/LMP-0011/part.yaml"
     ring.write_text(
         ring.read_text(encoding="utf-8").replace("model_frame: part_local\n", ""), encoding="utf-8"
     )
@@ -1712,9 +1724,9 @@ def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(
 
     edit(lamp_arm, "assembly.yaml", place_insert)
     # A model-frame problem refuses the inventory, so the completeness checks are named as skipped (FR-043).
-    skipped = ("record.check_skipped", "hw/assembly.yaml", None)
+    skipped = ("record.check_skipped", "design/assembly.yaml", None)
     assert found(validate(lamp_arm)) == {
-        ("assembly.model_frame", "hw/parts/LMP-0011/part.yaml", None),
+        ("assembly.model_frame", "design/parts/LMP-0011/part.yaml", None),
         skipped,
     }
     assert "LMP-0011 is placed 3 times but its model_frame is assembly_zero" in validate(lamp_arm)[0].message
@@ -1727,8 +1739,8 @@ def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(
         ),
     )
     assert found(validate(lamp_arm)) == {
-        ("assembly.model_frame", "hw/parts/LMP-0011/part.yaml", None),
-        ("assembly.model_frame", "hw/parts/LMP-0010/part.yaml", None),
+        ("assembly.model_frame", "design/parts/LMP-0011/part.yaml", None),
+        ("assembly.model_frame", "design/parts/LMP-0010/part.yaml", None),
         skipped,
     }
 
@@ -1763,7 +1775,7 @@ def test_a_coupling_names_a_driver_profile_or_mechanism_the_assembly_has(
 
     edit(lamp_arm, "assembly.yaml", couple_head)
     findings = validate(lamp_arm)
-    assert found(findings) == {("assembly.coupling", "hw/assembly.yaml", f"/joints/2/coupling/{key}")}
+    assert found(findings) == {("assembly.coupling", "design/assembly.yaml", f"/joints/2/coupling/{key}")}
     assert message in findings[0].message
 
 
@@ -1814,10 +1826,10 @@ def test_a_clearance_pair_resolves_to_two_occurrences_and_takes_one_requirement(
     edit(lamp_arm, "interfaces.yaml", interfaces)
     findings = validate(lamp_arm)
     assert found(findings) == {
-        ("interface.pair", "hw/interfaces.yaml", "/interfaces/6/pair"),
-        ("interface.reference", "hw/interfaces.yaml", "/interfaces/7/pair/0"),
-        ("interface.reference", "hw/interfaces.yaml", "/interfaces/7/pair/1"),
-        ("interface.pair", "hw/interfaces.yaml", "/interfaces/8/pair"),
+        ("interface.pair", "design/interfaces.yaml", "/interfaces/6/pair"),
+        ("interface.reference", "design/interfaces.yaml", "/interfaces/7/pair/0"),
+        ("interface.reference", "design/interfaces.yaml", "/interfaces/7/pair/1"),
+        ("interface.pair", "design/interfaces.yaml", "/interfaces/8/pair"),
     }
     assert "already has a clearance at interfaces/5" in findings[0].message
     assert "the same occurrence @insert" in findings[-1].message
@@ -1833,10 +1845,10 @@ def test_fit_and_heat_set_ends_and_at_references_resolve(lamp_arm: Path) -> None
 
     edit(lamp_arm, "interfaces.yaml", interfaces)
     assert found(validate(lamp_arm)) == {
-        ("interface.reference", "hw/interfaces.yaml", "/interfaces/0/from"),
-        ("interface.pair", "hw/interfaces.yaml", "/interfaces/0/limits/running_fit"),
-        ("interface.reference", "hw/interfaces.yaml", "/interfaces/0/limits/press_fit/shaft"),
-        ("interface.reference", "hw/interfaces.yaml", "/interfaces/0/limits/heat_set/0/pair/1"),
+        ("interface.reference", "design/interfaces.yaml", "/interfaces/0/from"),
+        ("interface.pair", "design/interfaces.yaml", "/interfaces/0/limits/running_fit"),
+        ("interface.reference", "design/interfaces.yaml", "/interfaces/0/limits/press_fit/shaft"),
+        ("interface.reference", "design/interfaces.yaml", "/interfaces/0/limits/heat_set/0/pair/1"),
     }
 
 
@@ -1850,14 +1862,14 @@ def test_the_general_tolerance_policy_is_a_declared_policy(lamp_arm: Path) -> No
         lambda product: product["drawing"].update(general_tolerance_policy="casting"),
     )
     assert found(validate(lamp_arm)) == {
-        ("drawing.policy", "hw/product.yaml", "/drawing/general_tolerance_policy")
+        ("drawing.policy", "design/product.yaml", "/drawing/general_tolerance_policy")
     }
 
 
 def test_the_general_tolerance_states_its_policy(lamp_arm: Path) -> None:
     edit(lamp_arm, "product.yaml", lambda product: product.update(general_tolerance="ISO 2768-f"))
     assert found(validate(lamp_arm)) == {
-        ("drawing.general_tolerance", "hw/product.yaml", "/general_tolerance")
+        ("drawing.general_tolerance", "design/product.yaml", "/general_tolerance")
     }
 
 
@@ -1865,9 +1877,9 @@ def test_an_unknown_general_tolerance_validates_but_no_detail_drawing_can_state_
     unknown = {"status": "unknown", "reason": "not asked yet", "question": "Q-001"}
     edit(lamp_arm, "product.yaml", lambda product: product.update(general_tolerance=unknown))
     findings = found(validate(lamp_arm))
-    assert ("drawing.general_tolerance", "hw/product.yaml", "/general_tolerance") in findings
-    assert ("drawing.general_tolerance", "hw/parts/LMP-0001/part.yaml", "/drawing") in findings
-    assert not any(path == "hw/parts/LMP-0008/part.yaml" for _, path, _ in findings)  # a vendor sheet
+    assert ("drawing.general_tolerance", "design/product.yaml", "/general_tolerance") in findings
+    assert ("drawing.general_tolerance", "design/parts/LMP-0001/part.yaml", "/drawing") in findings
+    assert not any(path == "design/parts/LMP-0008/part.yaml" for _, path, _ in findings)  # a vendor sheet
 
 
 def test_part_drawing_datums_and_tolerance_policies_are_declared(lamp_arm: Path) -> None:
@@ -1878,9 +1890,13 @@ def test_part_drawing_datums_and_tolerance_policies_are_declared(lamp_arm: Path)
 
     edit(lamp_arm, "parts/LMP-0001/part.yaml", drawing)
     assert found(validate(lamp_arm)) == {
-        ("drawing.datum", "hw/parts/LMP-0001/part.yaml", "/drawing/coordinate_frame/origin/intersection/1"),
-        ("drawing.datum", "hw/parts/LMP-0001/part.yaml", "/drawing/views/1/through"),
-        ("drawing.policy", "hw/parts/LMP-0001/part.yaml", "/drawing/tolerance_policy"),
+        (
+            "drawing.datum",
+            "design/parts/LMP-0001/part.yaml",
+            "/drawing/coordinate_frame/origin/intersection/1",
+        ),
+        ("drawing.datum", "design/parts/LMP-0001/part.yaml", "/drawing/views/1/through"),
+        ("drawing.policy", "design/parts/LMP-0001/part.yaml", "/drawing/tolerance_policy"),
     }
 
 
@@ -1895,11 +1911,11 @@ def test_part_drawing_datums_and_tolerance_policies_are_declared(lamp_arm: Path)
         "__pycache__/model.cpython-312.pyc",
     ],
 )
-def test_os_and_tool_junk_anywhere_in_hw_changes_nothing(lamp_arm: Path, junk: str) -> None:
+def test_os_and_tool_junk_anywhere_in_design_changes_nothing(lamp_arm: Path, junk: str) -> None:
     # A file browser writes these into every folder it opens (test-project issue 10). The reader
     # reads only the documents the layout names, so junk must neither break a read nor add a finding.
     before = validate(lamp_arm)
-    hw = lamp_arm / "hw"
+    hw = lamp_arm / "design"
     folders = [hw, *(path for path in hw.rglob("*") if path.is_dir())]
     for folder in folders:
         target = folder / junk

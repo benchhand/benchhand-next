@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
   "title": "Definitions shared by every benchhand record document",
   "description": "Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references.",
-  "x-version": "1.4.0",
+  "x-version": "1.5.0",
   "examples": [
     {
       "status": "unknown",
@@ -28,7 +28,7 @@
       "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
     },
     "decision": {
-      "description": "A decision record id; hw/decisions/DR-###-<slug>.md holds it",
+      "description": "A decision record id; design/decisions/DR-###-<slug>.md holds it",
       "type": "string",
       "pattern": "^DR-[0-9]{3}$"
     },
@@ -149,7 +149,7 @@
       "$ref": "../common/url.schema.json#/$defs/https_url"
     },
     "artifact_path": {
-      "description": "A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/",
+      "description": "A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/",
       "type": "string",
       "pattern": "^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$",
       "not": {
@@ -1252,7 +1252,7 @@
       ],
       "properties": {
         "path": {
-          "description": "project-relative, under hw/",
+          "description": "project-relative, under design/",
           "$ref": "#/$defs/project_path"
         },
         "sha256": {
@@ -1563,9 +1563,9 @@
       "pattern": "^(X[1-9][0-9]*|[A-HJ-NPRTUVWY])$"
     },
     "project_path": {
-      "description": "A file path relative to the project root, under hw/, with no . or .. segment",
+      "description": "A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)",
       "type": "string",
-      "pattern": "^hw/[^\\\\]+$",
+      "pattern": "^(design|hw)/[^\\\\]+$",
       "not": {
         "pattern": "/\\.{1,2}(/|$)"
       }

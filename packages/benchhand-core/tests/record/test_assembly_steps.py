@@ -64,7 +64,11 @@ def test_direction_frame_warns_on_an_assembly_axis_the_rotated_receiver_lacks() 
     """US8 scenario 3: the receiver is turned 90 degrees, and the step's direction is an assembly axis but
     none of the receiver's."""
     [found] = findings([0, 0, -1], subassembly=turn(DIAGONAL, 90))
-    assert (found.code, found.severity, found.path) == (DIRECTION_FRAME, Severity.warning, "hw/assembly.yaml")
+    assert (found.code, found.severity, found.path) == (
+        DIRECTION_FRAME,
+        Severity.warning,
+        "design/assembly.yaml",
+    )
     assert (found.pointer, found.subject) == ("/operations/0/direction", STEP)
     assert STEP in found.message
     assert "@boss" in found.message
