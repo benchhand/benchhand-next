@@ -77,6 +77,8 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     placed, findings = _placement(read)
     if read.interfaces is not None and placed is not None:
         findings.extend(interfaces.check(read.interfaces, placed))
+    if read.interfaces is not None:
+        findings.extend(interfaces.existing_check(read.interfaces, read.parts, read.refused_parts, placed))
     findings.extend(retention_check(read, placed))
     findings.extend(margins_check(read))
     findings.extend(visibility_check(read, placed))
