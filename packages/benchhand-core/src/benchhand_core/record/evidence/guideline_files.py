@@ -18,6 +18,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from benchhand_contracts import ContractViolation
+from benchhand_contracts.validation import I_JSON_RULE
+
 from benchhand_core.record import contracts
 from benchhand_core.record.evidence.guidelines import (
     SHIPPED_COPY,
@@ -41,6 +44,17 @@ class Layer:
     shipped: bool = False
 
 
+def _contract_problem(violation: ContractViolation) -> str:
+    """A contract violation as a refusal that quotes no value or key of the file, since it reaches a finding:
+    the redacted pointer and the rule that failed, as the record files' findings give them (flow/records.py)."""
+    if violation.schema_path:
+        rule = contracts.shown_location(violation.schema_path)
+    else:  # a boundary rule no schema keyword judges: text or a container outside I-JSON, or a NaN or Infinity
+        rule = I_JSON_RULE if violation.message == I_JSON_RULE else "finite number"
+    lacks = f": it lacks {violation.missing}" if violation.missing else ""
+    return f"{violation.public_pointer or '/'}: this value breaks {rule}{lacks}"
+
+
 def _read(path: Path) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]:
     """The set in one file, or None, the id it declares (when it declares one) and why it is refused
     (guidelines.py:251)."""
@@ -52,7 +66,7 @@ def _read(path: Path) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]
     ident = data.get("id") if isinstance(data, dict) and isinstance(data.get("id"), str) else None
     found = contracts.violations("manufacturing-guideline", data)
     if found:
-        return None, ident, tuple(f"{v.pointer or '/'}: {v.message}" for v in found)
+        return None, ident, tuple(_contract_problem(v) for v in found)
     problems = guideline_problems(data)
     if problems:
         return None, ident, tuple(problems)
