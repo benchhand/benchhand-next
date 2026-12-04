@@ -2186,3 +2186,113 @@ def test_declared_interference_leaves_out_an_unresolvable_step_that_validate_blo
     ]
     assert blocking in [found.code for found in blockers]
     assert all(found.severity is Severity.error for found in blockers)
+
+
+# --------------------------------------------------------------------------- a unit's base (FR-024, bhn-gh8m)
+
+BASE_ABSENT_TEXT = "the step installs a unit whose base occurrence isn't in place in the sub-build"
+BASE_REMOVED_TEXT = (
+    "the step disassembles the base of an installed unit while other parts of that unit are still on it"
+)
+
+
+def take_off(ident: str, part: str, build: str | None = None) -> dict[str, Any]:
+    """A disassemble of `part` (by PN or `@id`) from the housing, in `build` or the main build."""
+    step = {"id": ident, "kind": "disassemble", "part": part, "into": HOUSING, "direction": [0, 0, 1]}
+    return step if build is None else {**step, "sub_build": build}
+
+
+def validate_findings(record: dict[str, Any], steps: list[dict[str, Any]]) -> list[Finding]:
+    document = {**record, "operations": steps}
+    placed, facts = placed_and_facts(document)
+    return ops.validator_findings(document, placed, facts)
+
+
+def base_disassembled(install: dict[str, Any]) -> list[dict[str, Any]]:
+    """The hanger's own steps disassemble its base, then `install` installs the unit."""
+    return [dict(BENCH), bond("mag-a"), bond("mag-b"), take_off("drop-base", HANGER, "hanger"), install]
+
+
+def test_declared_interference_gives_none_for_a_unit_whose_base_was_disassembled() -> None:
+    """A missing base is never a silent pair: a heat_set of a unit whose own step disassembled its base declares
+    none, and validate gives `assembly.sub_build_base_absent` at the installing step."""
+    steps = base_disassembled(heat_set("hanger"))
+    assert interference(steps) == []
+    [mine] = [
+        item for item in validate_findings(unit_record(), steps) if item.code == ops.SUB_BUILD_BASE_ABSENT
+    ]
+    assert (mine.severity, mine.subject, mine.message) == (Severity.error, "heat-set", BASE_ABSENT_TEXT)
+    assert mine.pointer == "/operations/4"
+    for value in ("hanger", "drop-base", HANGER, HOUSING, "mag-"):
+        assert value not in mine.message
+        assert value not in (mine.action or "")
+
+
+def test_a_place_install_of_a_unit_whose_base_was_disassembled_gives_base_absent() -> None:
+    steps = base_disassembled(dict(PLACE))
+    report = order(steps)
+    assert ops.SUB_BUILD_BASE_ABSENT in codes(report, "install-hanger")
+    assert [item.code for item in validate_findings(unit_record(), steps)].count(
+        ops.SUB_BUILD_BASE_ABSENT
+    ) == 1
+
+
+def test_a_repeat_install_is_installed_twice_not_a_second_base_absent() -> None:
+    steps = [*base_disassembled(dict(PLACE)), {**PLACE, "id": "install-again"}]
+    report = order(steps)
+    assert ops.SUB_BUILD_BASE_ABSENT in codes(report, "install-hanger")
+    assert codes(report, "install-again") == ["assembly.installed_twice"]
+
+
+def test_an_install_with_its_base_in_place_isnt_base_absent() -> None:
+    assert ops.SUB_BUILD_BASE_ABSENT not in codes(order(unit_steps()))
+
+
+def test_an_existing_base_is_refused_once_by_existing_base_not_base_absent() -> None:
+    """An existing occurrence is never moved, so the rule leaves it to `existing.base`."""
+    record = {**unit_record(), "subassemblies": unit_record()["subassemblies"]}
+    record["subassemblies"][1]["parts"] = [MOUNT]
+    steps = [{**BENCH, "part": MOUNT}, bond("mag-a"), bond("mag-b"), dict(PLACE)]
+    report = order(steps, record)
+    assert ops.SUB_BUILD_BASE_ABSENT not in codes(report)
+
+
+def test_a_base_disassembled_under_its_installed_unit_gives_base_removed() -> None:
+    steps = [*unit_steps(), take_off("drop-base", HANGER)]
+    report = order(steps)
+    assert codes(report, "drop-base") == [ops.SUB_BUILD_BASE_REMOVED]
+    assert ops.SUB_BUILD_BASE_REMOVED not in codes(report, "install-hanger")
+    [mine] = [
+        item for item in validate_findings(unit_record(), steps) if item.code == ops.SUB_BUILD_BASE_REMOVED
+    ]
+    assert (mine.severity, mine.subject, mine.message) == (Severity.error, "drop-base", BASE_REMOVED_TEXT)
+    assert mine.pointer == "/operations/4"
+    for value in ("hanger", "drop-base", HANGER, HOUSING, "mag-"):
+        assert value not in mine.message
+        assert value not in (mine.action or "")
+
+
+def test_the_base_after_the_other_moved_members_is_allowed_teardown() -> None:
+    steps = [
+        *unit_steps(),
+        take_off("drop-a", "@mag-a"),
+        take_off("drop-b", "@mag-b"),
+        take_off("drop-base", HANGER),
+    ]
+    assert ops.SUB_BUILD_BASE_REMOVED not in codes(order(steps))
+
+
+@pytest.mark.parametrize("magnets", [4, 32])
+def test_base_removed_looks_each_unit_up_once_without_rescanning_steps(
+    monkeypatch: pytest.MonkeyPatch, magnets: int
+) -> None:
+    """One unit of M magnets, then M disassembles of its base: each is one lookup of the unit by its base, so the
+    rules visit a build's steps O(steps) times, never M x steps."""
+    record, steps = units(1, magnets)
+    base = "TST-2000"
+    steps += [take_off(f"drop-{number}", base) for number in range(magnets)]
+    placed, facts = placed_and_facts(record)
+    visits = counting_step_visits(monkeypatch)
+    report = ops.check_order(ops.normalize({"operations": steps}), placed, facts)
+    assert codes(report).count(ops.SUB_BUILD_BASE_REMOVED) == magnets
+    assert visits[0] <= len(steps)

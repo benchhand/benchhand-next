@@ -1310,6 +1310,8 @@ SUB_BUILD_NOT_INSTALLED = "assembly.sub_build_not_installed"
 SUB_BUILD_NESTED = "assembly.sub_build_nested"
 SUB_BUILD_PART_KIND = "assembly.sub_build_part_kind"
 SUB_BUILD_JOINT_END = "assembly.sub_build_joint_end"
+SUB_BUILD_BASE_ABSENT = "assembly.sub_build_base_absent"
+SUB_BUILD_BASE_REMOVED = "assembly.sub_build_base_removed"
 EXISTING_BASE = "existing.base"
 EXISTING_MEMBER = "existing.sub_build_member"
 EXISTING_INSTALLED = "existing.installed"
@@ -1343,6 +1345,9 @@ class _Context:
     first_installs: Mapping[str, int] = field(
         default_factory=dict
     )  # a unit -> the index of its first install
+    # An installed unit's base -> (the unit, the index of its first install, the occurrences that install moved):
+    # one entry per unit, so a disassemble of a base is judged in one lookup.
+    unit_bases: Mapping[str, tuple[str, int, frozenset[str]]] = field(default_factory=dict)
 
     def build(self, step: StepState) -> Build:
         return self.state.builds[step.build]
@@ -1374,6 +1379,19 @@ def _installers(state: AssemblyState) -> tuple[Installers, dict[str, int]]:
     return installers, first_installs
 
 
+def _unit_bases(
+    state: AssemblyState, first_installs: Mapping[str, int]
+) -> dict[str, tuple[str, int, frozenset[str]]]:
+    """Each installed unit's base -> (the unit, its first install's index, what that install moved): one pass over
+    the units, never over the steps."""
+    bases: dict[str, tuple[str, int, frozenset[str]]] = {}
+    for unit, index in first_installs.items():
+        build = state.builds.get(unit)
+        if build is not None and build.base is not None:
+            bases.setdefault(build.base, (unit, index, build.moved))
+    return bases
+
+
 def _context(operations: Operations, state: AssemblyState, facts: BuildFacts | None) -> _Context:
     installers, first_installs = _installers(state)
     first: dict[tuple[str | None, str], int] = {}
@@ -1382,7 +1400,16 @@ def _context(operations: Operations, state: AssemblyState, facts: BuildFacts | N
         for ref in _claimed(op, step.part, step.into, step.closes):
             first.setdefault((step.build, ref), op.index)
     position = {op.id: op.index for op in operations.items}
-    return _Context(state, position, installers, first, _pending(state), facts, first_installs)
+    return _Context(
+        state,
+        position,
+        installers,
+        first,
+        _pending(state),
+        facts,
+        first_installs,
+        _unit_bases(state, first_installs),
+    )
 
 
 def _pending(state: AssemblyState) -> dict[int, int]:
@@ -1618,6 +1645,46 @@ def _unit_joint_end(step: StepState, context: _Context) -> list[Problem]:
     ]
 
 
+def _unit_base_absent(step: StepState, context: _Context) -> list[Problem]:
+    """FR-024: the first install of a unit whose base occurrence isn't among the occurrences it moves, because an
+    earlier step of the sub-build disassembled it or the unit has no base. A repeat install is
+    `assembly.installed_twice`, and an existing base is `existing.base`'s, so neither is judged here."""
+    op = step.operation
+    unit = context.state.builds.get(step.part) if op.installs_unit else None
+    if unit is None or context.first_installs.get(step.part) != op.index:
+        return []
+    if unit.base in context.state.existing or (unit.base is not None and unit.base in unit.moved):
+        return []
+    return [
+        Problem(
+            SUB_BUILD_BASE_ABSENT,
+            "the step installs a unit whose base occurrence isn't in place in the sub-build",
+            "the unit has nothing to be installed by, so its joint and placement don't hold",
+            "install the unit before any step of the sub-build disassembles its base",
+        )
+    ]
+
+
+def _unit_base_removed(step: StepState, context: _Context) -> list[Problem]:
+    """FR-024: a disassemble of the base of a unit an earlier step installed, while another occurrence that install
+    moved is still in place at this step."""
+    if not step.operation.removes:
+        return []
+    found = context.unit_bases.get(step.part)
+    if found is None or found[1] >= step.operation.index:
+        return []
+    if not any(member != step.part and member in step.present for member in found[2]):
+        return []
+    return [
+        Problem(
+            SUB_BUILD_BASE_REMOVED,
+            "the step disassembles the base of an installed unit while other parts of that unit are still on it",
+            "the unit's parts lose the occurrence they're built on",
+            "disassemble the unit's other parts first, or don't disassemble its base",
+        )
+    ]
+
+
 def _part_kind(step: StepState, _context: _Context) -> list[Problem]:
     """FR-024: a sub-build id as the part of a kind that installs no unit."""
     op = step.operation
@@ -1657,6 +1724,8 @@ def _unit_problems(step: StepState, context: _Context) -> list[Problem]:
         *_unit_unfinished(step, context),
         *_unit_nested(step, context),
         *_unit_joint_end(step, context),
+        *_unit_base_absent(step, context),
+        *_unit_base_removed(step, context),
     ]
 
 
@@ -2016,6 +2085,8 @@ VALUE_FREE = frozenset(
         SUB_BUILD_NESTED,
         SUB_BUILD_PART_KIND,
         SUB_BUILD_JOINT_END,
+        SUB_BUILD_BASE_ABSENT,
+        SUB_BUILD_BASE_REMOVED,
         EXISTING_BASE,
         EXISTING_MEMBER,
         EXISTING_INSTALLED,
@@ -2168,6 +2239,8 @@ def _interference_pair(
     part = _unit_base(state, step.part) if op.names_unit else step.part
     if part is None or part not in inventory.occurrences or step.into not in inventory.occurrences:
         return None
+    if op.names_unit and part not in state.builds[step.part].moved:
+        return None
     return DeclaredInterference(op.id, part, step.into)
 
 
@@ -2184,7 +2257,8 @@ def declared_interference(
     blocks that step already: `assembly.step_reference` for a reference that names no single occurrence, and
     `assembly.sub_build_unknown` for a sub-build id that names no sub-build. A unit with no base occurrence in the
     inventory gives no pair either; its bench step's `assembly.bench_misplaced` blocks the one case a record can state.
-
+    A unit whose base isn't among the occurrences its first install moved gives none either (an earlier step of the
+    sub-build disassembled the base): validate blocks it with `assembly.sub_build_base_absent` at the installing step.
     The Phase 4 interference check (spec 31) reads the pairs beside the interface fits (RULE-39)."""
     if inventory.refused:
         return ()
