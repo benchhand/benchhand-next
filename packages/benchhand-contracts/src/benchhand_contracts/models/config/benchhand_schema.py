@@ -155,7 +155,7 @@ class StorageSettings(ContractModel):
     """
     fence_wait_ms: Annotated[int, Field(ge=1)] = 10000
     """
-    How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate)
+    How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). It becomes a limit in the registry when the fences module reads it; until then nothing reads it
     """
 
 

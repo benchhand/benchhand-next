@@ -265,7 +265,7 @@
           "default": 200000
         },
         "fence_wait_ms": {
-          "description": "How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate)",
+          "description": "How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). It becomes a limit in the registry when the fences module reads it; until then nothing reads it",
           "type": "integer",
           "minimum": 1,
           "default": 10000

@@ -213,7 +213,7 @@ export interface StorageSettings {
    */
   max_walk_entries?: number;
   /**
-   * How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate)
+   * How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). It becomes a limit in the registry when the fences module reads it; until then nothing reads it
    */
   fence_wait_ms?: number;
 }
@@ -472,7 +472,7 @@ export interface StorageSettings1 {
    */
   max_walk_entries?: number;
   /**
-   * How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate)
+   * How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). It becomes a limit in the registry when the fences module reads it; until then nothing reads it
    */
   fence_wait_ms?: number;
 }
