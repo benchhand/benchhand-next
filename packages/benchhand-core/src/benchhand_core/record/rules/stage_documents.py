@@ -61,8 +61,8 @@ class FlowUnreadableError(Exception):
         return error(self.code, FLOW_FILE, "the packaged flow does not read")
 
 
-def _packaged_flow_text() -> str:
-    return (files("benchhand_core.flow") / "data" / FLOW_FILE).read_text(encoding="utf-8")
+def _packaged_flow_bytes() -> bytes:
+    return (files("benchhand_core.flow") / "data" / FLOW_FILE).read_bytes()
 
 
 def shipped_stage_outputs() -> StageOutputs:
@@ -75,12 +75,16 @@ def shipped_stage_outputs() -> StageOutputs:
     `flow.load.alias_not_allowed` or `flow.load.limit_exceeded`), or breaks the schema or the model (`flow.load.contract`)."""
     # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 and bhn-6dy land.
     try:
-        source = _packaged_flow_text()
-    except (OSError, UnicodeDecodeError) as failure:
+        raw = _packaged_flow_bytes()
+    except OSError as failure:
         raise FlowUnreadableError(CONTRACT) from failure
-    over = file_bound(FLOW_FILE, source.encode("utf-8"), DEFAULT_LIMITS)
+    over = file_bound(FLOW_FILE, raw, DEFAULT_LIMITS)
     if over is not None:  # the loader's bounds: an alias to a collection (maybe a cycle), or nesting too deep
         raise FlowUnreadableError(over.code)
+    try:
+        source = raw.decode("utf-8")
+    except UnicodeDecodeError as failure:
+        raise FlowUnreadableError(CONTRACT) from failure
     try:
         data = parse_yaml(source)
     except FormatError as failure:

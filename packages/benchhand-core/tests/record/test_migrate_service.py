@@ -77,11 +77,11 @@ def _flow_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str | None
     flow = tmp_path / "packaged-flow.yaml"
     if text is not None:
         flow.write_text(text, encoding="utf-8")
-    monkeypatch.setattr(stage_documents, "_packaged_flow_text", lambda: flow.read_text(encoding="utf-8"))
+    monkeypatch.setattr(stage_documents, "_packaged_flow_bytes", lambda: flow.read_bytes())
 
 
 def _shipped_text_with_null_layout_outputs() -> str:
-    text = stage_documents._packaged_flow_text()
+    text = stage_documents._packaged_flow_bytes().decode("utf-8")
     flow = yaml.safe_load(text)
     flow["stages"]["layout"]["outputs"] = None
     return yaml.safe_dump(flow)
@@ -95,11 +95,12 @@ UNREADABLE_FLOWS = {
     "sequence_root": ("- a\n- b\n", CONTRACT),
     "cyclic_sequence_root": ("&x [*x]\n", ALIAS_NOT_ALLOWED),
     "cyclic_mapping": ("a: &x {b: *x}\n", ALIAS_NOT_ALLOWED),
+    "oversized_version_directive": ("%YAML 1." + "9" * 5000 + "\n---\na: 1\n", NOT_YAML),
 }
 HANG_SECONDS = 20
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def _hang_fails_the_test() -> Iterator[None]:
     """A loop that never ends fails the test instead of hanging the run (SIGALRM, main thread)."""
 
@@ -115,6 +116,7 @@ def _hang_fails_the_test() -> Iterator[None]:
         signal.signal(signal.SIGALRM, previous)
 
 
+@pytest.mark.usefixtures("_hang_fails_the_test")
 @pytest.mark.parametrize(("text", "code"), UNREADABLE_FLOWS.values(), ids=UNREADABLE_FLOWS.keys())
 @pytest.mark.parametrize("apply", [False, True], ids=["dry-run", "apply"])
 def test_a_packaged_flow_that_does_not_read_refuses_with_a_named_finding_and_writes_nothing(
