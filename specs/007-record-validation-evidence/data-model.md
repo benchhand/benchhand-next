@@ -65,6 +65,13 @@ The lower levels are `cad_valid`, `geometrically_manufacturable` and `process_pl
 The loader reports a table that fails its schema, or whose class keys differ from `Common.service_class` without
 `unknown`, as a named finding (FR-026).
 
+| Rule | Finding code | FR |
+| --- | --- | --- |
+| the table doesn't read, breaks its contract or a YAML bound, lacks `requirement.` or `policy.` in `always_in_scope`, or keys other classes; every obligation stays in scope | `evidence.scope_table_refused`, an error | FR-032 |
+
+The finding names the table's package path and has one fixed message that quotes nothing of the table. Its pointer,
+when it has one, names only schema-named properties.
+
 ### Verification row (changed)
 
 Source: `contracts/record/verification-row.tsp`, namespace `Records.VerificationRow`, model `VerificationRow`.
