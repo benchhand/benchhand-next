@@ -8,7 +8,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -25,7 +27,7 @@ from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENC
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
-from .conftest import sha256, write_yaml
+from .conftest import seal, sha256, write_yaml
 from .digest_case import write_case
 
 ANCHOR_CODES = (EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED)
@@ -175,6 +177,61 @@ def test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception(
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
     assert "nested too deep" in finding.message
+
+
+BROKEN_PACKET = json.dumps({"expected": [], "outcomes": []})  # a packet's keys, but not its contract
+UNSEALED = "fails its seal"
+MALFORMED = "does not parse"
+
+
+@pytest.mark.parametrize(
+    ("files", "bound", "shown"),
+    [
+        ({"result.json": "{not json"}, True, MALFORMED),
+        ({"result.json": "{}"}, True, MALFORMED),
+        ({"result.json": BROKEN_PACKET}, True, MALFORMED),
+        ({"result.json": BROKEN_PACKET}, False, UNSEALED),
+        ({"note.txt": "no result\n"}, True, UNSEALED),
+    ],
+    ids=["invalid-json", "no-packet", "breaks-contract", "another-build", "no-result"],
+)
+def test_a_check_bundle_that_collection_refuses_is_an_anchor_finding(
+    lamp_arm: Path, files: dict[str, str], bound: bool, shown: str
+) -> None:
+    """A sealed check bundle added after the freeze that packet collection refuses never enters the inventory,
+    so the digest alone would not show it: the refusal itself is the finding, with no digest (FR-046)."""
+    root = _frozen(lamp_arm)
+    bundle = root / "hw" / "checks" / "v1" / "late"
+    bundle.mkdir()
+    for name, text in files.items():
+        (bundle / name).write_text(text, encoding="utf-8")
+    version_sha = sha256(root / "hw" / "versions" / "v1" / "manifest.json")
+    seal(bundle, version_manifest_sha256=version_sha if bound else "f" * 64)
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert shown in finding.message and "late" not in finding.message
+
+
+def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:
+    root = _frozen(lamp_arm)
+    checks = root / "hw" / "checks" / "v1"
+    shutil.rmtree(checks)
+    checks.write_text("not a folder\n", encoding="utf-8")
+    [finding] = _anchor_findings(root)
+    assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
+def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(lamp_arm: Path) -> None:
+    """The assessment's walk skips a folder that does not read; the anchor's fails closed instead."""
+    root = _frozen(lamp_arm)
+    curves = root / "hw" / "manufacturing" / "sources" / "curves"
+    curves.chmod(0)
+    try:
+        [finding] = _anchor_findings(root)
+    finally:
+        curves.chmod(0o755)
+    assert finding.code == EVIDENCE_ANCHOR and "cannot be formed" in finding.message
 
 
 @pytest.mark.parametrize(

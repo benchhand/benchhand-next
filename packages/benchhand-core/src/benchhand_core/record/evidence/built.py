@@ -88,10 +88,11 @@ class DigestRefusal(StrEnum):
     """Why no acceptance digest of a built version was formed, from a closed set that quotes no file or error."""
 
     UNFORMED = "unformed"  # a file the inventory holds is missing, a link, outside hw/ or does not read
-    UNSEALED = (
-        "unsealed"  # a bundle a ledger entry cites fails its seal, so its payload is not the one relied on
-    )
-    MALFORMED = "malformed"  # a manifest or packet does not parse or is nested too deep to read
+    # a relied-on bundle (one a ledger entry cites, or a check bundle of the version) fails its seal, lies behind
+    # a link, misses its result or manifest, or is bound to another build
+    UNSEALED = "unsealed"
+    # a manifest or check result does not parse, is no packet, breaks its contract or is nested too deep
+    MALFORMED = "malformed"
 
 
 @dataclass(frozen=True)

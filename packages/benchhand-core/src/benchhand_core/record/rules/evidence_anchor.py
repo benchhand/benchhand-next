@@ -11,6 +11,9 @@ inventory and digest `assess` forms), read with no git (FR-013). These give `rec
 
 - a changed digest;
 - a bundle a ledger entry cites that fails its seal, as the assessment refuses its credit;
+- a check bundle of the frozen version that packet collection refuses, for its seal, a link, a missing result or
+  manifest, another build, a result that does not parse, is no packet or breaks its contract;
+- a checks folder that is no directory, or a sources folder that does not read;
 - an inventory that cannot form;
 - a manifest or packet that does not parse or is nested too deep;
 - a frozen version that is not built or fails its seal.
@@ -56,12 +59,14 @@ REFUSALS = {
     ),
     DigestRefusal.UNSEALED: (
         CANNOT_CHECK
-        + "a bundle the evidence ledger cites fails its seal, so its payload is not the one relied on",
+        + "a bundle the frozen version relies on, one the evidence ledger cites or a check bundle, fails its seal, "
+        "lies behind a link or is bound to another build, so its payload is not the one relied on",
         "Restore the bundle's sealed files, or record new evidence through an engineering change.",
     ),
     DigestRefusal.MALFORMED: (
         CANNOT_CHECK
-        + "a manifest or check result of the frozen version does not parse or is nested too deep",
+        + "a manifest or check result of the frozen version does not parse, breaks its contract or is nested too "
+        "deep",
         RESTORE_ACTION,
     ),
 }

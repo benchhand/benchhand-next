@@ -222,6 +222,41 @@ def _packet_invalid(bundle: str, message: str, code: str = "packet.invalid") -> 
     return Finding.model_validate({**data, "message": f"{bundle}: {message}"})
 
 
+def _collect(
+    root: Path, version: str, version_sha: str
+) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[DigestRefusal, ...]]:
+    """collect_packets, with one typed refusal per packet finding: UNSEALED for a bundle behind a link, with no
+    result.json or manifest, failing its seal or bound to another build; MALFORMED for a result.json that does
+    not parse, is no packet, or breaks its contract."""
+    checks = f"hw/checks/{version}"
+    folder = root / checks
+    link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None
+    if link is not None:
+        return (), (_packet_invalid(checks, f"{link} is a symbolic link"),), (), (DigestRefusal.UNSEALED,)
+    packets, findings, bound, refusals = [], [], [], []
+    for directory in sorted(folder.iterdir()) if folder.is_dir() else []:
+        bundle = f"{checks}/{directory.name}"
+        data: Any = None
+        problem = _bound_problem(root, directory, version, version_sha)
+        kind = DigestRefusal.UNSEALED
+        if problem is None:
+            data, problem = _collected(directory)
+            kind = DigestRefusal.MALFORMED
+        if problem is None:
+            bound.append(bundle)
+            data, refusal = _upgraded_packet(bundle, data)
+            if refusal is not None:
+                findings.append(refusal)
+                refusals.append(DigestRefusal.MALFORMED)
+                continue
+        if problem is not None:
+            findings.append(_packet_invalid(bundle, problem))
+            refusals.append(kind)
+            continue
+        packets.append(Packet(bundle, _sha256(directory / MANIFEST), data))
+    return tuple(packets), tuple(findings), tuple(bound), tuple(refusals)
+
+
 def collect_packets(
     root: Path, version: str, version_sha: str
 ) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...]]:
@@ -230,29 +265,8 @@ def collect_packets(
     to another build (evidence.py:1207). The prototype skips a bundle without result.json; here a damaged
     packet cannot disappear that way. Also returns every sealed, bound bundle holding a collected packet,
     which the inventory holds whether or not the packet meets its contract."""
-    checks = f"hw/checks/{version}"
-    folder = root / checks
-    link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None
-    if link is not None:
-        return (), (_packet_invalid(checks, f"{link} is a symbolic link"),), ()
-    packets, findings, bound = [], [], []
-    for directory in sorted(folder.iterdir()) if folder.is_dir() else []:
-        bundle = f"{checks}/{directory.name}"
-        data: Any = None
-        problem = _bound_problem(root, directory, version, version_sha)
-        if problem is None:
-            data, problem = _collected(directory)
-        if problem is None:
-            bound.append(bundle)
-            data, refusal = _upgraded_packet(bundle, data)
-            if refusal is not None:
-                findings.append(refusal)
-                continue
-        if problem is not None:
-            findings.append(_packet_invalid(bundle, problem))
-            continue
-        packets.append(Packet(bundle, _sha256(directory / MANIFEST), data))
-    return tuple(packets), tuple(findings), tuple(bound)
+    packets, findings, bound, _ = _collect(root, version, version_sha)
+    return packets, findings, bound
 
 
 def _snapshot_document(
@@ -380,13 +394,22 @@ def file_state(root: Path, path: str) -> FileState:
     return FileState(sha256=_sha256(current))
 
 
-def _sources(root: Path) -> list[str]:
+def _raise_unless_missing(error: OSError) -> None:
+    """os.walk's onerror for a walk that fails closed: a folder that does not read stops it; a folder that does
+    not exist (the sources directory, or one removed during the walk) holds nothing."""
+    if not isinstance(error, FileNotFoundError):
+        raise error
+
+
+def _sources(root: Path, *, strict: bool = False) -> list[str]:
     """Every file below the sources directory, and each link there, which the inventory refuses; the
-    directory itself when it is a link, even an empty one (evidence.py:1306-1313)."""
+    directory itself when it is a link, even an empty one (evidence.py:1306-1313). `strict` raises OSError for a
+    folder that does not read, which the default walk skips."""
     if linked_on_the_way(root, root / SOURCES_DIR) is not None:
         return [SOURCES_DIR]
     found = []
-    for directory, folders, names in os.walk(root / SOURCES_DIR, followlinks=False):
+    onerror = _raise_unless_missing if strict else None
+    for directory, folders, names in os.walk(root / SOURCES_DIR, onerror=onerror, followlinks=False):
         rel = Path(directory).relative_to(root).as_posix()
         found += [f"{rel}/{name}" for name in folders + names if (Path(directory) / name).is_symlink()]
         found += [f"{rel}/{name}" for name in names]
@@ -421,10 +444,12 @@ def _sealed_manifest(root: Path, version: str) -> str:
     return _sha256(folder / MANIFEST)
 
 
-def _acceptance_files(root: Path, record: RecordView, bound: Sequence[str]) -> dict[str, FileState]:
+def _acceptance_files(
+    root: Path, record: RecordView, bound: Sequence[str], *, strict: bool = False
+) -> dict[str, FileState]:
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
-    that exist and every file below the sources directory."""
-    wanted = cited_paths(record, bound) | set(LEDGER_FILES) | set(_sources(root))
+    that exist and every file below the sources directory (`strict` as _sources)."""
+    wanted = cited_paths(record, bound) | set(LEDGER_FILES) | set(_sources(root, strict=strict))
     files = {path: file_state(root, path) for path in sorted(wanted)}
     return {
         path: state
@@ -439,11 +464,20 @@ def cited_bundle_seals(root: Path, record: RecordView) -> dict[str, tuple[str, .
 
 
 def _version_digest(root: Path, record: RecordView, version: str) -> VersionDigest:
+    """Fails closed wherever the assessment's reading drops or skips an input: a cited bundle that fails its seal, a
+    check bundle collection refuses, a checks folder that is no directory, an unreadable sources folder (OSError)
+    and an inventory path that does not read."""
     manifest_sha = _sealed_manifest(root, version)
     if any(cited_bundle_seals(root, record).values()):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    _, _, bound = collect_packets(root, version, manifest_sha)
-    found, _ = acceptance_inventory(record, bound, _acceptance_files(root, record, bound))
+    checks = root / documents.HW / "checks" / version
+    if checks.exists() and not checks.is_dir():
+        return VersionDigest(refusal=DigestRefusal.UNSEALED)
+    _, _, bound, refusals = _collect(root, version, manifest_sha)
+    if refusals:
+        refused = DigestRefusal.MALFORMED if DigestRefusal.MALFORMED in refusals else DigestRefusal.UNSEALED
+        return VersionDigest(refusal=refused)
+    found, _ = acceptance_inventory(record, bound, _acceptance_files(root, record, bound, strict=True))
     if found is None:
         return VersionDigest(refusal=DigestRefusal.UNFORMED)
     return VersionDigest(digest=acceptance_digest(found))
@@ -452,9 +486,10 @@ def _version_digest(root: Path, record: RecordView, version: str) -> VersionDige
 def version_digest(root: Path, record: Record, version: str) -> VersionDigest:
     """The acceptance digest (evidence_sha256) of built `version` for `record`, the current record of the project
     at `root`: the inventory and digest `assess` forms, read with no git (FR-013). The ledger path refusals that
-    git decides stay the assessment's. No digest is formed when a bundle a ledger entry cites fails its seal, as
-    the assessment refuses its credit, when the inventory cannot be formed, or when a file does not read, does not
-    parse or is nested too deep (FR-026): the refusal says which, and no partial digest is formed.
+    git decides stay the assessment's. No digest is formed when a relied-on bundle (one a ledger entry cites, or a
+    check bundle of the version) fails its seal, when packet collection refuses a check bundle, when the inventory
+    cannot be formed, or when a file does not read, does not parse or is nested too deep (FR-026): the refusal says
+    which, and no partial digest is formed.
     BuiltVersionError as read_built_version; AssemblyTooLargeError, before anything is read, past the size budget
     (FR-055)."""
     refuse_too_large(as_json(record.assembly))
