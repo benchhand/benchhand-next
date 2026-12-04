@@ -103,7 +103,7 @@ FENCE_OPENING = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
 # indent (an indented code block, or a list item's continuation). The parser does not read these, so a guide that
 # opens one fails a named check, and no example hides there.
 CONTAINED_FENCE = re.compile(
-    r"(?:[ \t]*(?:>|[-*+]|\d+[.)])[ \t]*)+(?P<m1>`{3,}|~{3,})|(?: {4,}|\t)[ \t]*(?P<m2>`{3,}|~{3,})"
+    r"[ \t]*(?:(?:>|[-*+]|\d+[.)])[ \t]*)+(?P<m1>`{3,}|~{3,})|(?: {4}|\t)[ \t]*(?P<m2>`{3,}|~{3,})"
 )
 HEADING = re.compile(r"(#{1,6}) +(.+?)")
 
@@ -483,6 +483,11 @@ def test_an_example_inside_a_container_fails_a_named_check(block: str) -> None:
 def test_a_blockquote_that_only_quotes_a_fence_marker_outside_a_block_is_reported_once() -> None:
     text = f"> ```yaml {REQUIREMENTS}\n> a: 1\n> ```\n\n```yaml {REQUIREMENTS}\nrequirements: []\n```\n"
     assert container_fence_lines(text) == [1]
+
+
+def test_a_quote_marker_followed_by_many_tab_space_runs_is_scanned_without_backtracking() -> None:
+    assert container_fence_lines(">" + " \t>" * 200 + "x") == []
+    assert container_fence_lines(">" + " \t" * 5000 + "x") == []
 
 
 def test_a_heading_like_line_inside_a_blockquoted_fence_is_no_heading() -> None:
