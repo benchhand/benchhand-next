@@ -464,6 +464,7 @@ model `property` {
 
     @extension("x-dimension", "temperature")
     temperature: Common.quantity_fact;
+
     conditioning: conditioning;
 
     /** the print or grain orientation of the specimen */

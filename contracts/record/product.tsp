@@ -532,6 +532,7 @@ model use_case {
 
     @extension("x-dimension", "time")
     lead_time: Common.quantity_fact;
+
     maintenance: Common.text_fact;
     repair: Common.text_fact;
   };
