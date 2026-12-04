@@ -111,7 +111,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.envelope_part_unknown` | error | a `tool_access` `envelope_part` that names no part of the record | FR-053 |
 | `assembly.envelope_conflict` | error | a `tool_access` entry with both `envelope` and `envelope_part` | FR-053 |
 | `assembly.too_large` | error | a count past FR-055's budget; given alone, before the inventory is built | FR-055 |
-| `assembly.step_reference` | error | a step's `part`, `into` or `closes` entry names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed) | FR-023 |
+| `assembly.step_reference` | error | a non-bench step's occurrence reference (its `part`, unless that is read as a unit key, its `into` or a `closes` entry) names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed); a bench step's unresolved base is `assembly.bench_misplaced` | FR-023 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
 | `assembly.direction_frame` | warning | research R14 | FR-028 |
 
@@ -119,9 +119,9 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 `assembly.category_ambiguous`, `assembly.place_interface_end`, `assembly.sub_build_nested`,
 `assembly.sub_build_part_kind`, `assembly.sub_build_joint_end`, `assembly.customer_group`,
 `assembly.envelope_part_unknown`, `assembly.envelope_conflict` and `assembly.too_large` are new names for rules the
-spec states without a prototype code. `assembly.step_reference` is new too, by the owner's ruling of 2026-12-04
-(bhn-yauh, fix round 1): a step that validate can't order must still block the record. The implementer keeps a
-prototype code wherever #333 or #334 has one for the same rule.
+spec states without a prototype code. `assembly.step_reference` is new too, by the lead's ruling of 2026-12-04,
+after the owner asked for a fix (bhn-yauh, fix round 1): a step that validate can't order must still block the
+record. The implementer keeps a prototype code wherever #333 or #334 has one for the same rule.
 
 ## Evidence rows (the obligation contract is unchanged)
 
