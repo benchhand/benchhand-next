@@ -4,6 +4,7 @@
 
 """Every published contract is a valid JSON Schema 2020-12, every $ref resolves, and every example validates.
 The provider/manifest section checks the FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082).
+The record/decision section checks approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028).
 
 The published schemas are generated from contracts/*.tsp into the benchhand_contracts package (ADR-0017)."""
 
@@ -21,6 +22,8 @@ from typing import Annotated, Any
 import pytest
 import regress
 from benchhand_contracts.validation import ContractValidator, violations
+from benchhand_core.record.errors import RecordSchemaError
+from benchhand_core.record.store import decision_from_text
 from jsonschema import Draft202012Validator
 from pydantic import Field, TypeAdapter
 from referencing import Registry, Resource
@@ -415,3 +418,87 @@ def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> No
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [True] * len(valid) + [False] * len(MANIFEST_REFUSED)
+
+
+# --- record/decision 1.3.0: approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028) ----------
+
+DECISION = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
+MANIFEST_SHA256 = "3f" * 32
+# The examples record/decision 1.2.1 published, at the stack base of this change (FR-027).
+DECISION_EXAMPLES_BEFORE = ("DR-012", "DR-013", "DR-014", "DR-020", "DR-021", "DR-024", "DR-003", "DR-005")
+
+
+def _decision_examples() -> dict[str, dict[str, Any]]:
+    examples = json.loads((CONTRACTS / "record/decision.schema.json").read_text())["examples"]
+    return {example["id"]: example for example in examples}
+
+
+def _approved_gate(**approval: Any) -> dict[str, Any]:
+    decision = copy.deepcopy(_decision_examples()["DR-013"])
+    decision["approval"].update(approval)
+    return decision
+
+
+def _without_version(decision: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in decision.items() if key != "version"}
+
+
+def _read_front(front: dict[str, Any]) -> Any:
+    text = f"---\n{json.dumps(front)}\n---\n"
+    return decision_from_text(f"{front['id']}-layout-freeze.md", text)
+
+
+@pytest.mark.parametrize("decision_id", DECISION_EXAMPLES_BEFORE)
+def test_a_decision_example_without_the_manifest_hash_still_validates(decision_id: str) -> None:
+    example = _decision_examples()[decision_id]
+    assert "manifest_sha256" not in example.get("approval", {})
+    assert violations(DECISION, example) == []
+
+
+def test_the_decision_examples_hold_a_gate_decision_with_the_manifest_hash() -> None:
+    hashed = [
+        example
+        for example in _decision_examples().values()
+        if "manifest_sha256" in example.get("approval", {})
+    ]
+    assert [(example["kind"], "version" in example) for example in hashed] == [("gate", True)]
+
+
+def test_a_gate_decision_with_the_manifest_hash_and_a_version_validates() -> None:
+    decision = _approved_gate(manifest_sha256=MANIFEST_SHA256)
+    assert violations(DECISION, decision) == []
+    assert _read_front(decision).id == "DR-013"
+
+
+def test_a_gate_decision_with_the_manifest_hash_and_no_version_is_refused_as_record_schema() -> None:
+    decision = _without_version(_approved_gate(manifest_sha256=MANIFEST_SHA256))
+    # The rule is the contrapositive, a gate decision without a version carries no hash, so the refusal points
+    # at the hash that needs the version, not at the root, where the design branch's /kind would win.
+    found = {(violation.pointer, violation.schema_path) for violation in violations(DECISION, decision)}
+    gate = f"{DECISION}#/$defs/gate_decision"
+    assert found == {
+        (
+            "/approval/manifest_sha256",
+            f"{gate}/allOf/2/then/properties/approval/properties/manifest_sha256/not",
+        )
+    }
+    with pytest.raises(RecordSchemaError) as refused:
+        _read_front(decision)
+    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
+        ("record.schema", "/approval/manifest_sha256")
+    ]
+
+
+def test_a_gate_decision_without_the_manifest_hash_needs_no_version() -> None:
+    assert violations(DECISION, _without_version(_approved_gate())) == []
+
+
+@pytest.mark.parametrize("digest", ["3F" * 32, "3f" * 31, "3f" * 33, f"sha256:{'3f' * 32}"])
+def test_a_decision_manifest_hash_that_is_not_a_sha256_is_refused(digest: str) -> None:
+    decision = _approved_gate(manifest_sha256=digest)
+    assert [(found.pointer, found.schema_path) for found in violations(DECISION, decision)] == [
+        (
+            "/approval/manifest_sha256",
+            "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/sha256/pattern",
+        )
+    ]

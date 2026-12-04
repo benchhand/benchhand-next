@@ -50,13 +50,14 @@ A flow gate state. provisional: the fast checks passed and the flow may build on
 
 ### `approval`
 
-Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words
+Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `channel` | `enum app\|form\|chat\|auto` | yes |  |
 | `by` | `text` | no |  |
 | `quote` | `text` | no |  |
+| `manifest_sha256` | `sha256` | no | The sha256 of the sealed version manifest the approver saw |
 
 ### `commitment_scope`
 
