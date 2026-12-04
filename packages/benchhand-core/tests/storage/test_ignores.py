@@ -403,6 +403,15 @@ def test_a_control_character_in_a_pattern_is_escaped(project: Path) -> None:
 
 
 @pytest.mark.usefixtures("own_home")
+def test_a_long_pattern_is_shown_cut_and_still_refused(project: Path) -> None:
+    pattern = "**/" * 100 + ".benchhand"
+    (project / ".git" / "info" / "exclude").write_text(f"{pattern}\n")
+    [(code, message)] = _track(project)
+    assert code == IGNORES_SHADOWED
+    assert f"`{pattern[:200]}`" in message
+
+
+@pytest.mark.usefixtures("own_home")
 @pytest.mark.parametrize(
     ("relative", "code"),
     [

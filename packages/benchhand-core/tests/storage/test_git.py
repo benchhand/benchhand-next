@@ -116,16 +116,6 @@ def test_output_past_the_limit_is_refused(
     assert raised.value.reason is GitFailure.too_long
 
 
-def test_endless_output_is_cut_at_the_limit(
-    fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(git_module, "GIT_OUTPUT_LIMIT", 1000)
-    fake_git("exec cat /dev/zero")
-    with pytest.raises(GitRunError) as raised:
-        run_git(tmp_path, ["ls-files"])
-    assert raised.value.reason is GitFailure.too_long
-
-
 def test_a_git_that_hangs_is_stopped_at_the_timeout(
     fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

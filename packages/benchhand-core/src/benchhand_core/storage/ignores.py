@@ -319,10 +319,11 @@ def _shadowed(source: _Source, pattern: str) -> Finding:
     )
 
 
-def _converted(attribute: str, source: str) -> Finding:
+def _converted(attribute: str) -> Finding:
     return _finding(
         IGNORES_CONVERTED,
-        f"A git attribute in {source}, `{attribute}`, would convert a record file at checkin or checkout.",
+        f"A git attribute in {_ATTRIBUTE_SOURCES}, `{attribute}`, would convert a record file at checkin or "
+        "checkout.",
         "Remove that attribute for .benchhand/sealed/, then try again.",
     )
 
@@ -422,7 +423,7 @@ def _conversions(root: Path, files: tuple[str, ...]) -> list[Finding]:
         if attribute not in _CONVERSIONS:
             raise GitRunError(GitFailure.unreadable)
         if value not in _UNCONVERTED:
-            findings.append(_converted(attribute, _ATTRIBUTE_SOURCES))
+            findings.append(_converted(attribute))
     return findings
 
 
