@@ -2154,3 +2154,131 @@ def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:
     assert len(findings) >= 3
     assert all("LMP-" not in f.message and "extra" not in f.message for f in findings)
     assert all(f.subject is not None for f in findings)
+
+
+# --------------------------------------------------------------------------- US4: a bench-built unit (spec 006)
+
+UNIT_STEPS = (
+    "heat_set_head_bushing",
+    "heat_set_socket_insert",
+    "press_elbow_pin",
+    "ring_elbow",
+    "press_head_pin",
+    "ring_head",
+)
+BENCH_ARM = {"id": "bench_arm", "kind": "bench", "part": "LMP-0002", "sub_build": "arm_sub"}
+
+
+def us4_record(root: Path) -> Path:
+    """US4 scenario 1 on the lamp arm: the arm built on the bench as the arm_sub unit on its lower link, placed onto
+    the base, then the base pin pressed into the placed unit's lower link and ringed, which retains it. The base pin
+    and its ring move to base_sub, as the main build installs them."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        steps = {step["id"]: step for step in assembly["operations"]}
+        unit = [{**steps[ident], "sub_build": "arm_sub"} for ident in UNIT_STEPS]
+        place = {
+            "id": "place_arm",
+            "kind": "place",
+            "part": "arm_sub",
+            "into": "LMP-0001",
+            "direction": [0, 0, -1],
+            "acceptance": {"kind": "engaged", "features": ["base_pin"]},
+            "retained_by": ["press_base_pin"],
+        }
+        main = [steps["heat_set_base_bushing"], place, steps["press_base_pin"], steps["ring_base"]]
+        assembly["operations"] = [dict(BENCH_ARM), *unit, *main]
+        base_sub, arm_sub = assembly["subassemblies"]
+        base_sub["parts"].append("LMP-0005")
+        base_sub["occurrences"] = ["@ring-base"]
+        arm_sub["parts"].remove("LMP-0005")
+        arm_sub["occurrences"].remove("@ring-base")
+
+    edit(root, "assembly.yaml", change)
+    return root
+
+
+def second_bench(assembly: dict[str, Any]) -> None:
+    assembly["operations"].insert(2, {**BENCH_ARM, "id": "bench_arm_again"})
+
+
+def never_placed(assembly: dict[str, Any]) -> None:
+    """No step installs the unit: the place and the main steps into it are gone."""
+    gone = {"place_arm", "press_base_pin", "ring_base"}
+    assembly["operations"] = [step for step in assembly["operations"] if step["id"] not in gone]
+
+
+def existing_on_the_bench(assembly: dict[str, Any]) -> None:
+    assembly["operations"][0]["part"] = "@existing-one"
+
+
+def existing_fastened(assembly: dict[str, Any]) -> None:
+    assembly["operations"].append(
+        {
+            "id": "fasten_desk",
+            "kind": "fasten",
+            "part": "@existing-one",
+            "into": "LMP-0001",
+            "direction": [0, 0, -1],
+            "acceptance": {"kind": "torqued", "features": ["screw_head"]},
+        }
+    )
+
+
+def with_existing(root: Path) -> None:
+    """US1's existing desk, mounted to the base plate by one interface."""
+    place_existing(root, EXISTING_PN)
+    edit(
+        root,
+        "interfaces.yaml",
+        lambda document: document["interfaces"].append(interface("IF-900", "@existing-one", "LMP-0001")),
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "existing", "expected"),
+    [
+        pytest.param(None, False, set(), id="1: bench, unit, place, retaining press: clean"),
+        pytest.param(
+            second_bench,
+            False,
+            {("assembly.bench_misplaced", "/operations/2", "bench_arm_again")},
+            id="2: a second bench",
+        ),
+        pytest.param(
+            never_placed,
+            False,
+            {("assembly.sub_build_not_installed", "/operations/6", "ring_head")},
+            id="3: a unit no step installs",
+        ),
+        pytest.param(
+            existing_on_the_bench,
+            True,
+            {
+                ("existing.installed", "/operations/0", "bench_arm"),
+                ("existing.base", "/operations/0", "bench_arm"),
+                ("assembly.bench_misplaced", "/operations/0", "bench_arm"),
+            },
+            id="5: existing equipment as a bench's part",
+        ),
+        pytest.param(
+            existing_fastened,
+            True,
+            {("existing.installed", "/operations/11", "fasten_desk")},
+            id="5: existing equipment as a joining step's part",
+        ),
+    ],
+)
+def test_us4_validate_on_a_bench_built_unit(
+    lamp_arm: Path, change: Callable[[Any], None] | None, existing: bool, expected: set[Any]
+) -> None:
+    """US4 scenarios 1, 2, 3 and 5 through validate on a copy of the lamp-arm record. Scenario 1's press into the
+    placed unit's lower link finds it in place, because the place moved the unit into the main build. Scenario 5's
+    bench on existing equipment is also `existing.base` (FR-007), and its part isn't a product occurrence
+    (`assembly.bench_misplaced`, FR-021)."""
+    us4_record(lamp_arm)
+    if existing:
+        with_existing(lamp_arm)
+    if change is not None:
+        edit(lamp_arm, "assembly.yaml", change)
+    assert {(item.code, item.pointer, item.subject) for item in validate(lamp_arm)} == expected

@@ -3,14 +3,16 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """record/rules/assembly_steps.py's spec 006 checks: `direction_frame_findings` warns when a step's direction,
-which is in the receiving part's model frame, looks written in the assembly frame (FR-028, research R14); and the
-per-build order state with the bench and sub-build-key rules (FR-021 to FR-023, the key half).
+which is in the receiving part's model frame, looks written in the assembly frame (FR-028, research R14); the
+per-build order state with the bench and sub-build-key rules (FR-021 to FR-023); and unit installation and existing
+equipment in builds (FR-007, FR-008, FR-023, FR-024).
 
-The build cases port prototype #334's SubBuildTests (skills/cad-record/tests/test_assembly_operations.py at merge
-95999a32), rewritten to the plan (research R13): a `bench` step opens each sub-build, and #334's `install` is
-`place`. Only case data is copied: TST part numbers and synthetic step names, under the prototype's MPL-2.0, the
-licence of this repository, with no personal data. No test fetches or runs prototype code. The finding text names
-no record value, so #334's assertions on its text become assertions on the finding's step."""
+The build and installation cases port prototype #334's SubBuildTests (skills/cad-record/tests/
+test_assembly_operations.py at merge 95999a32), rewritten to the plan (research R13): a `bench` step opens each
+sub-build, and #334's `install` is `place`. Only case data is copied: TST part numbers and synthetic step names, under
+the prototype's MPL-2.0, the licence of this repository, with no personal data. No test fetches or runs prototype
+code. The finding text names no record value, so #334's assertions on its text become assertions on the finding's
+step."""
 
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ from benchhand_contracts import violations
 from benchhand_core.record import documents
 from benchhand_core.record.contracts import schema
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.record.model import Assembly, as_json
+from benchhand_core.record.model import Assembly, Part, as_json
 from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules import nesting, step_fields
 from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, inventory
@@ -297,7 +299,7 @@ def codes(report: ops.OrderReport, step: str | None = None) -> list[str]:
 
 def test_magnets_bonded_on_the_bench_then_the_hanger_installed_is_clean() -> None:
     """#334 95999a32 SubBuildTests.test_magnets_bonded_on_the_bench_then_the_hanger_installed_is_clean, its key
-    half. Its cure hold is bhn-b120's, and moving the installed unit into the main build is bhn-jv5p's."""
+    half. Its cure hold is bhn-b120's. The install moves the finished hanger into the main build."""
     placed, facts = placed_and_facts(unit_record())
     operations = ops.normalize({"operations": unit_steps()})
     state = ops.sequence(operations, placed)
@@ -309,6 +311,8 @@ def test_magnets_bonded_on_the_bench_then_the_hanger_installed_is_clean() -> Non
     assert hanger.members == {HANGER, "mag-a", "mag-b"}
     assert hanger.present == {HANGER, "mag-a", "mag-b"}
     assert (hanger.unit_installs, hanger.unit_installed) == (("install-hanger",), True)
+    assert hanger.moved == {HANGER, "mag-a", "mag-b"}
+    assert main.present == {HOUSING, HANGER, "mag-a", "mag-b"}
     report = ops.check_order(operations, placed, facts)
     assert report.findings == ()
     assert {row["outcome"] for row in report.outcomes} == {"pass"}
@@ -353,17 +357,19 @@ def test_a_part_used_in_two_sub_builds_is_an_error() -> None:
 
 
 def test_a_main_build_install_of_a_unit_member_is_shared() -> None:
-    """#334's claims: the main build claims what it installs, so installing a hanger magnet there shares it."""
+    """#334's claims: the main build claims what it installs, so installing a hanger magnet there shares it. The
+    hanger's install has moved the magnet into the main build already, so the insert also installs it twice."""
     insert = {**bond("mag-a"), "id": "insert-mag", "kind": "insert", "into": HOUSING}
     del insert["sub_build"]
     report = order([*unit_steps(), insert])
-    assert codes(report, "insert-mag") == [ops.SUB_BUILD_SHARED]
-    assert "in the main build that another sub-build also uses" in report.findings[0]["measured"]["text"]
+    assert codes(report, "insert-mag") == ["assembly.installed_twice", ops.SUB_BUILD_SHARED]
+    [shared] = [item for item in report.findings if item["code"] == ops.SUB_BUILD_SHARED]
+    assert "in the main build that another sub-build also uses" in shared["measured"]["text"]
 
 
 def test_install_names_a_sub_build_that_exists() -> None:
     """#334 95999a32 SubBuildTests.test_install_names_a_sub_build_that_exists_and_every_sub_build_is_installed,
-    its sub_build_unknown half. Its never-installed and installed-twice halves are bhn-jv5p's."""
+    its sub_build_unknown half. Its never-installed and installed-twice halves are the two tests after this one."""
     report = order([*unit_steps(), {**PLACE, "id": "install-lid", "part": "lid"}])
     assert codes(report) == [ops.SUB_BUILD_UNKNOWN]
     assert report.outcome("assembly.order@op:install-lid")["outcome"] == "fail"
@@ -371,8 +377,8 @@ def test_install_names_a_sub_build_that_exists() -> None:
 
 
 def test_an_occurrence_named_like_a_sub_build_is_not_its_install() -> None:
-    """#334 95999a32 SubBuildTests.test_an_occurrence_named_like_a_sub_build_is_not_its_install, its complete
-    half: `@hanger` is an occurrence, `hanger` the unit. Its missing half, sub_build_not_installed, is bhn-jv5p's."""
+    """#334 95999a32 SubBuildTests.test_an_occurrence_named_like_a_sub_build_is_not_its_install: `@hanger` is an
+    occurrence, `hanger` the unit, so inserting `@hanger` leaves the unit uninstalled until its place."""
     record = unit_record()
     record["occurrences"].append({"id": "hanger", "PN": LID})
     record["subassemblies"][0]["occurrences"] = ["@hanger"]
@@ -385,6 +391,8 @@ def test_an_occurrence_named_like_a_sub_build_is_not_its_install() -> None:
         "acceptance": {"kind": "engaged", "features": ["pin_bore"]},
     }
     bench, bond_a, bond_b, place = unit_steps()
+    missing = order([bench, bond_a, bond_b, pin], record)
+    assert codes(missing) == [ops.SUB_BUILD_NOT_INSTALLED]
     report = order([bench, bond_a, bond_b, pin, place], record)
     assert report.findings == ()
     state = ops.sequence(
@@ -434,8 +442,8 @@ def test_a_mistyped_bench_receiver_leaves_its_step_unknown(benched: bool) -> Non
 def test_bench_operations_are_normalized_strictly(item: dict[str, Any]) -> None:
     """#334 95999a32 SubBuildTests.test_bench_operations_are_normalized_strictly: its "duration on a join" and
     "sub-build id" cases, then record/assembly 1.2.0's per-kind fields. #334's "install of a part" doesn't apply
-    (a place takes a part), "install inside a sub-build" is bhn-jv5p's sub_build_nested, and "cure without a time"
-    is bhn-b120's."""
+    (a place takes a part), "install inside a sub-build" is a validate finding now (FR-023,
+    test_a_unit_installed_into_an_open_sub_build_is_nested), and "cure without a time" is bhn-b120's."""
     with pytest.raises(ops.OperationsError):
         ops.normalize({"operations": [item]})
 
@@ -1005,7 +1013,7 @@ def counting_owner_comparisons(monkeypatch: pytest.MonkeyPatch) -> list[int]:
             return str.__eq__(self, other)
 
     def counted(
-        resolved: list[ops.Resolved], groups: Mapping[str, list[str]], placed: Inventory | None
+        resolved: list[ops.Resolved], groups: Mapping[str, list[str]], placed: Inventory | None, *extra: Any
     ) -> Any:
         keyed = [
             (op if op.sub_build is None else replace(op, sub_build=Key(op.sub_build)), *rest)
@@ -1013,7 +1021,7 @@ def counting_owner_comparisons(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         ]
         active[0] = True
         try:
-            return real(keyed, {Key(key): members for key, members in groups.items()}, placed)
+            return real(keyed, {Key(key): members for key, members in groups.items()}, placed, *extra)
         finally:
             active[0] = False
 
@@ -1051,19 +1059,14 @@ def test_many_builds_claiming_one_occurrence_dont_rescan_its_owners(
     assert comparisons[0] <= builds
 
 
-# --------------------------------------------------------------------------- the bhn-jv5p gap
+# --------------------------------------------------------------------------- unit installation (FR-023, FR-024)
 
 SCREW = "TST-0106"
 
 
-def test_us4_a_fasten_that_retains_a_placed_unit_is_into_absent_until_bhn_jv5p() -> None:
-    """User Story 4 scenario 1: a bench step first in its sub-build, the unit's steps, then a place of the
-    sub-build id that a later fasten retains. The spec wants no finding.
-
-    This pins the interim behaviour until bhn-jv5p lands: a placed unit's members don't reach the main build yet
-    (STUB(bhn-jv5p) in `_advance`), so the retaining fasten into the hanger fails `assembly.into_absent` on this
-    valid record, a blocking error. bhn-jv5p must flip this test to a clean US4 run: no finding, and every
-    outcome passes."""
+def us4_steps() -> list[dict[str, Any]]:
+    """User Story 4 scenario 1: the hanger's bench, its bonds, then a place of the unit that a later fasten into the
+    hanger, a unit member, retains."""
     fasten = {
         "id": "fasten-hanger",
         "kind": "fasten",
@@ -1073,18 +1076,485 @@ def test_us4_a_fasten_that_retains_a_placed_unit_is_into_absent_until_bhn_jv5p()
         "acceptance": {"kind": "torqued", "features": ["screw_head"]},
     }
     bench, bond_a, bond_b, place = unit_steps()
-    steps = [bench, bond_a, bond_b, {**place, "retained_by": ["fasten-hanger"]}, fasten]
+    return [bench, bond_a, bond_b, {**place, "retained_by": ["fasten-hanger"]}, fasten]
+
+
+def test_us4_a_fasten_that_retains_a_placed_unit_runs_clean() -> None:
+    """User Story 4 scenario 1: a bench step first in its sub-build, the unit's steps, then a place of the
+    sub-build id that a later fasten retains, gives no finding. The place moves the hanger and its magnets into the
+    main build, so the fasten into the hanger finds it in place. Before bhn-jv5p the members stayed on the bench
+    and the fasten failed `assembly.into_absent`."""
+    steps = us4_steps()
     for item in steps:
         assert violations(ASSEMBLY_OPERATION, item) == [], item["id"]
     record = {**unit_record(extra=(SCREW,)), "operations": steps}
-    assert codes(order(steps, record)) == ["assembly.into_absent"]
+    report = order(steps, record)
+    assert report.findings == ()
+    assert {row["outcome"] for row in report.outcomes} == {"pass"}
     placed, facts = placed_and_facts(record)
-    [found] = ops.validator_findings(record, placed, facts)
-    assert (found.code, found.severity, found.subject) == (
-        "assembly.into_absent",
-        Severity.error,
-        "fasten-hanger",
+    fasten = ops.sequence(ops.normalize(record), placed).steps[-1]
+    assert {HANGER, "mag-a", "mag-b"} <= fasten.present
+    assert ops.validator_findings(record, placed, facts) == []
+
+
+def test_a_sub_build_that_no_step_installs_is_not_installed() -> None:
+    """#334 95999a32 SubBuildTests.test_install_names_a_sub_build_that_exists_and_every_sub_build_is_installed,
+    its "never installed" case (US4 scenario 3): it fails at the unit's last step, #334's cure-hanger, here
+    bond-mag-b, as the cure hold is bhn-b120's."""
+    bench, bond_a, bond_b, _place = unit_steps()
+    report = order([bench, bond_a, bond_b])
+    assert codes(report) == [ops.SUB_BUILD_NOT_INSTALLED]
+    assert codes(report, "bond-mag-b") == [ops.SUB_BUILD_NOT_INSTALLED]
+    assert report.outcome("assembly.order@op:bond-mag-b")["outcome"] == "fail"
+    assert ops.SUB_BUILD_NOT_INSTALLED not in codes(order(unit_steps()))
+
+
+def test_a_sub_build_of_only_its_bench_is_not_installed_at_its_bench() -> None:
+    report = order([dict(BENCH)])
+    assert ops.SUB_BUILD_NOT_INSTALLED in codes(report, "bench-hanger")
+
+
+def test_a_unit_installed_twice_fails_at_its_second_install() -> None:
+    """#334 95999a32 SubBuildTests.test_install_names_a_sub_build_that_exists_and_every_sub_build_is_installed,
+    its "installed twice" case. The first install keeps passing."""
+    report = order([*unit_steps(), {**PLACE, "id": "again"}])
+    assert codes(report) == ["assembly.installed_twice"]
+    assert codes(report, "again") == ["assembly.installed_twice"]
+    assert report.outcome("assembly.order@op:again")["outcome"] == "fail"
+    assert report.outcome("assembly.order@op:install-hanger")["outcome"] == "pass"
+
+
+@pytest.mark.parametrize("enclosed", ["@mag-a", HANGER])
+def test_a_main_closure_before_the_unit_install_fails_the_install_of_each_enclosed_member(
+    enclosed: str,
+) -> None:
+    """#334 95999a32 SubBuildTests.test_a_main_closure_before_the_unit_install_fails_the_install_of_each_enclosed_
+    member, a bench step added. The close passes: the install puts the member in place later."""
+    lid = {"id": "close-lid", "kind": "close", "part": TAB, "into": HOUSING, "closes": [enclosed]}
+    report = order([lid, *unit_steps()], unit_record(extra=(TAB,)))
+    [found] = report.findings
+    assert (found["code"], found["obligation"]) == (
+        "assembly.closed_before_install",
+        "assembly.order@op:install-hanger",
     )
+    assert f"{enclosed.lstrip('@')}, which close-lid encloses" in found["measured"]["text"]
+    assert report.outcome("assembly.order@op:close-lid")["outcome"] == "pass"
+
+
+def test_an_uninstalled_subassembly_member_floats_in_its_sub_build() -> None:
+    """#334 95999a32 SubBuildTests.test_an_uninstalled_subassembly_member_floats_in_its_sub_build, a bench step
+    added: `assembly.never_installed` per build. #334's text named the sub-build; this one says "its sub-build"."""
+    bench, bond_a, _bond_b, place = unit_steps()
+    report = order([bench, bond_a, place])
+    [found] = report.findings
+    assert (found["code"], found["subject"]) == (
+        "assembly.never_installed",
+        {"PN": MAGNET, "occurrence": "@mag-b"},
+    )
+    assert "its sub-build has one base (the base is TST-0102)" in found["measured"]["text"]
+    assert found["obligation"] == ops.PRODUCT_ORDER
+
+
+@pytest.mark.parametrize(
+    ("after", "code"),
+    [
+        pytest.param(False, ops.SUB_BUILD_NESTED, id="into the open hanger build"),
+        pytest.param(True, ops.SUB_BUILD_UNFINISHED, id="after the hanger's install"),
+    ],
+)
+def test_a_unit_installed_into_an_open_sub_build_is_nested(after: bool, code: str) -> None:
+    """FR-023: the tab unit installed by a step of the hanger build while that build is still open. After the
+    hanger's own install, the step is that install's `assembly.sub_build_unfinished` instead."""
+    record, steps = two_unit_record()
+    *built, place_hanger, _install_tab = steps
+    nested = {**PLACE, "id": "install-tab", "part": "tab", "into": HANGER, "sub_build": "hanger"}
+    ordered = [*built, place_hanger, nested] if after else [*built, nested, place_hanger]
+    report = order(ordered, record)
+    at = "install-hanger" if after else "install-tab"
+    assert code in codes(report, at)
+    assert (ops.SUB_BUILD_NESTED in codes(report)) is not after
+    assert ops.SUB_BUILD_NESTED not in codes(order(steps, record))
+    if not after:
+        state = ops.sequence(ops.normalize({"operations": ordered}), placed_and_facts(record)[0])
+        assert {TAB, "clip"} <= state.builds["hanger"].present
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        pytest.param(look("look-hanger", "hanger"), id="inspect"),
+        pytest.param(
+            {
+                "id": "look-hanger",
+                "kind": "disassemble",
+                "part": "hanger",
+                "into": HOUSING,
+                "direction": [0, 0, 1],
+            },
+            id="disassemble",
+        ),
+    ],
+)
+def test_a_sub_build_id_as_the_part_of_a_non_installing_kind_is_part_kind(step: dict[str, Any]) -> None:
+    """FR-024: a sub-build id may be the part of place and the joining kinds only. The id is read as the unit's,
+    never as a reference that names no occurrence, so the step fails rather than staying unknown."""
+    report = order([*unit_steps(), step])
+    assert codes(report, "look-hanger") == [ops.SUB_BUILD_PART_KIND]
+    assert report.outcome("assembly.order@op:look-hanger")["outcome"] == "fail"
+    assert report.unresolved == ()
+    assert ops.SUB_BUILD_PART_KIND not in codes(order(us4_steps(), unit_record(extra=(SCREW,))))
+
+
+def test_a_bench_on_a_sub_build_id_is_part_kind() -> None:
+    report = order([{**BENCH, "part": "hanger"}, bond("mag-a"), bond("mag-b"), dict(PLACE)])
+    assert ops.SUB_BUILD_PART_KIND in codes(report, "bench-hanger")
+
+
+def joined_unit(child: str, verify: bool = True) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The hanger unit installed by a fasten whose `verify_joint` names a fixed joint of the housing and `child`."""
+    joint = {
+        "id": "J-001",
+        "type": "fixed",
+        "parent": HOUSING,
+        "child": child,
+        "axis": [0, 0, 1],
+        "origin": [0, 0, 0],
+        "min": 0,
+        "max": 0,
+        "nominal": 0,
+    }
+    fasten = {
+        "id": "fasten-unit",
+        "kind": "fasten",
+        "part": "hanger",
+        "into": HOUSING,
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "torqued", "features": ["screw_head"]},
+        **({"verify_joint": "J-001"} if verify else {}),
+    }
+    bench, bond_a, bond_b, _place = unit_steps()
+    return {**unit_record(), "joints": [joint]}, [bench, bond_a, bond_b, fasten]
+
+
+@pytest.mark.parametrize(
+    ("child", "verify", "found"),
+    [
+        pytest.param("@mag-a", True, [ops.SUB_BUILD_JOINT_END], id="a magnet as the part end"),
+        pytest.param(HANGER, True, [], id="the base as the part end"),
+        pytest.param("@mag-a", False, [], id="no joint named"),
+    ],
+)
+def test_a_fasten_that_installs_a_unit_joins_it_at_its_base(
+    child: str, verify: bool, found: list[str]
+) -> None:
+    """FR-024: when a joining step's part is a sub-build id, the joint's part end is the unit's base. The joint the
+    fasten verifies has its part end as its child, the order the record's joints keep (parent receives, child is
+    installed). A fasten that names no joint states no other end."""
+    record, steps = joined_unit(child, verify)
+    assert codes(order(steps, record), "fasten-unit") == found
+
+
+def test_a_joint_end_isnt_judged_without_the_records_joints() -> None:
+    record, steps = joined_unit("@mag-a")
+    assert ops.SUB_BUILD_JOINT_END not in codes(order(steps, record, facts=False))
+
+
+# --------------------------------------------------------------------------- existing equipment (FR-007, FR-008)
+
+MOUNT = "TST-0109"  # #334's existing equipment
+
+
+def existing_part(pn: str) -> Part:
+    """An existing part record: a dimension range with its basis and source (FR-004)."""
+    return Part.model_validate(
+        {
+            "PN": pn,
+            "rev": "A",
+            "title": "Synthetic mount",
+            "material": "Steel",
+            "process": "other",
+            "finish": "As found",
+            "mass_target": None,
+            "make_buy": "existing",
+            "existing": {
+                "dimensions": {
+                    "status": "known",
+                    "value": {"lower": 18, "upper": 40, "units": "mm"},
+                    "basis": "user_declared",
+                    "sources": [{"kind": "user", "reference": "Mount size", "origin": "product owner"}],
+                }
+            },
+        }
+    )
+
+
+def mounted(in_hanger: bool = False) -> dict[str, Any]:
+    """#334 SubBuildTests' record with the existing mount in the main subassembly, or in the hanger's."""
+    record = unit_record(extra=() if in_hanger else (MOUNT,))
+    if in_hanger:
+        record["subassemblies"][1]["parts"].append(MOUNT)
+    return record
+
+
+def existing_order(steps: list[dict[str, Any]], record: dict[str, Any]) -> ops.OrderReport:
+    """check_order with the mount's part record, so the mount resolves as existing equipment."""
+    assembly = Assembly.model_validate(record)
+    parts = {MOUNT: existing_part(MOUNT)}
+    placed, _ = inventory(assembly, parts)
+    return ops.check_order(
+        ops.normalize({"operations": steps}), placed, ops.build_facts(assembly, parts, placed)
+    )
+
+
+def test_existing_equipment_stays_in_the_main_build_and_off_the_bench() -> None:
+    """#334 95999a32 SubBuildTests.test_existing_equipment_stays_in_the_main_build_and_off_the_bench, its order
+    half: the mount the hanger's subassembly lists is no member of the hanger build and no base, and floats
+    nowhere. Spec 006 FR-007 differs from #334 in one point: existing equipment is in place from the start of every
+    build, the sub-build's too. #334's access half, which kept it off the bench, is the access check's."""
+    record = mounted(in_hanger=True)
+    assembly = Assembly.model_validate(record)
+    parts = {MOUNT: existing_part(MOUNT)}
+    placed, _ = inventory(assembly, parts)
+    facts = ops.build_facts(assembly, parts, placed)
+    assert facts.existing == {MOUNT}
+    operations = ops.normalize({"operations": unit_steps()})
+    state = ops.sequence(operations, placed, facts.existing)
+    hanger = state.builds["hanger"]
+    assert MOUNT not in hanger.members
+    assert MOUNT not in hanger.moved
+    assert MOUNT in state.base
+    assert MOUNT in hanger.starting
+    assert (state.ground, hanger.base) == (HOUSING, HANGER)
+    assert ops.check_order(operations, placed, facts).findings == ()
+
+
+def test_existing_equipment_is_never_the_main_builds_inferred_base() -> None:
+    """FR-007: the first occurrence the main build names that no step installs is the mount, but the base is the
+    housing."""
+    steps = [put("place-tab", TAB, into=f"{MOUNT}"), put("place-lid", LID)]
+    record = {
+        **MAIN_ONLY,
+        "subassemblies": [{"id": "main", "title": "Main", "parts": [HOUSING, TAB, LID, MOUNT]}],
+    }
+    report = existing_order(steps, record)
+    assert report.findings == ()
+    assembly = Assembly.model_validate(record)
+    parts = {MOUNT: existing_part(MOUNT)}
+    placed, _ = inventory(assembly, parts)
+    state = ops.sequence(ops.normalize({"operations": steps}), placed, frozenset({MOUNT}))
+    assert (state.ground, state.floating) == (HOUSING, frozenset())
+
+
+def test_existing_equipment_as_a_bench_base_is_existing_base() -> None:
+    """FR-007, FR-008: a bench on the mount names existing equipment as a base and benches it."""
+    steps = [{**BENCH, "part": MOUNT}, bond("mag-a"), bond("mag-b"), dict(PLACE)]
+    found = codes(existing_order(steps, mounted(in_hanger=True)), "bench-hanger")
+    assert {ops.EXISTING_BASE, ops.EXISTING_INSTALLED} <= set(found)
+    assert ops.EXISTING_BASE not in codes(existing_order(unit_steps(), mounted(in_hanger=True)))
+
+
+def test_a_sub_build_step_naming_existing_equipment_is_a_sub_build_member() -> None:
+    """FR-007: a hanger step that bonds a magnet onto the mount would make the mount a member of the unit."""
+    steps = [dict(BENCH), {**bond("mag-a"), "into": MOUNT}, bond("mag-b"), dict(PLACE)]
+    report = existing_order(steps, mounted())
+    assert codes(report, "bond-mag-a") == [ops.EXISTING_MEMBER]
+    assert codes(existing_order(unit_steps(), mounted())) == []
+
+
+FASTEN_MOUNT = {
+    "id": "fasten-mount",
+    "kind": "fasten",
+    "part": MOUNT,
+    "into": HOUSING,
+    "direction": [0, 0, -1],
+    "acceptance": {"kind": "torqued", "features": ["screw_head"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("step", "ident", "found"),
+    [
+        pytest.param(FASTEN_MOUNT, "fasten-mount", [ops.EXISTING_INSTALLED], id="fasten"),
+        pytest.param({**CLOSE_LID, "part": MOUNT}, "close-lid", [ops.EXISTING_INSTALLED], id="close"),
+        pytest.param(look("look-mount", MOUNT), "look-mount", [], id="inspect, no code named (STUB)"),
+    ],
+)
+def test_existing_equipment_as_a_joining_or_close_part_is_existing_installed(
+    step: dict[str, Any], ident: str, found: list[str]
+) -> None:
+    """FR-008, #333's `existing.installed` narrowed (US4 scenario 5): only a place or a disassemble may move it.
+    The step doesn't also install it twice: `existing.installed` says what is wrong."""
+    steps = [put("place-tab", TAB), step]
+    record = {
+        **MAIN_ONLY,
+        "subassemblies": [{"id": "main", "title": "Main", "parts": [HOUSING, TAB, LID, MOUNT]}],
+    }
+    assert codes(existing_order(steps, record), ident) == found
+
+
+@pytest.mark.parametrize(
+    ("removed", "found"),
+    [
+        pytest.param(False, ["assembly.installed_twice"], id="no disassemble"),
+        pytest.param(True, [], id="after a disassemble"),
+    ],
+)
+def test_a_place_of_existing_equipment_needs_an_earlier_disassemble(removed: bool, found: list[str]) -> None:
+    """FR-008: existing equipment is in place from the start, so a place of it comes after a disassemble of it in
+    the same build, or it installs it twice."""
+    remove = {
+        "id": "remove-mount",
+        "kind": "disassemble",
+        "part": MOUNT,
+        "into": HOUSING,
+        "direction": [0, 0, 1],
+    }
+    steps = [*([remove] if removed else []), put("replace-mount", MOUNT)]
+    report = existing_order(steps, mounted())
+    assert codes(report, "replace-mount") == found
+    assert codes(report, "remove-mount") == []
+
+
+def test_without_part_records_no_occurrence_is_existing() -> None:
+    """Existing equipment is a part record's fact: with none given, the mount is a product occurrence like any."""
+    assert codes(order([put("replace-mount", MOUNT)], mounted()), "replace-mount") == []
+
+
+# --------------------------------------------------------------------------- installation findings in validate
+
+
+def distinct_record(steps: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    """The hanger record with the existing mount in the main subassembly."""
+    return {**mounted(), "operations": steps, **extra}
+
+
+@pytest.mark.parametrize(
+    ("steps", "code", "step"),
+    [
+        pytest.param(unit_steps()[:3], ops.SUB_BUILD_NOT_INSTALLED, "bond-mag-b", id="not installed"),
+        pytest.param(
+            [*unit_steps(), {**PLACE, "id": "again"}], "assembly.installed_twice", "again", id="twice"
+        ),
+        pytest.param(
+            [*unit_steps(), look("look-hanger", "hanger")], ops.SUB_BUILD_PART_KIND, "look-hanger", id="kind"
+        ),
+        pytest.param(
+            [{**BENCH, "part": MOUNT}, bond("mag-a"), bond("mag-b"), dict(PLACE)],
+            ops.EXISTING_BASE,
+            "bench-hanger",
+            id="existing base",
+        ),
+        pytest.param(
+            [dict(BENCH), {**bond("mag-a"), "into": MOUNT}, bond("mag-b"), dict(PLACE)],
+            ops.EXISTING_MEMBER,
+            "bond-mag-a",
+            id="existing member",
+        ),
+        pytest.param(
+            [*unit_steps(), FASTEN_MOUNT], ops.EXISTING_INSTALLED, "fasten-mount", id="existing installed"
+        ),
+    ],
+)
+def test_validate_gives_each_installation_rule_at_its_step_quoting_no_record_value(
+    steps: list[dict[str, Any]], code: str, step: str
+) -> None:
+    """Each installation finding is an error at its step's pointer, the step in its subject only: its message and
+    action name no step id, PN, occurrence, sub-build or joint."""
+    record = distinct_record(steps)
+    assembly = Assembly.model_validate(record)
+    parts = {MOUNT: existing_part(MOUNT)}
+    placed, _ = inventory(assembly, parts)
+    found = [
+        item for item in ops.validator_findings(record, placed, ops.build_facts(assembly, parts, placed))
+    ]
+    [mine] = [item for item in found if item.code == code]
+    index = [item["id"] for item in steps].index(step)
+    assert (mine.severity, mine.path, mine.pointer, mine.subject) == (
+        Severity.error,
+        documents.ASSEMBLY.path,
+        f"/operations/{index}",
+        step,
+    )
+    values = (*(item["id"] for item in steps), "hanger", HOUSING, HANGER, MAGNET, MOUNT, TAB, "mag-")
+    for value in values:
+        assert value not in mine.message
+        assert value not in (mine.action or "")
+
+
+def test_validate_gives_nested_and_joint_end_quoting_no_record_value() -> None:
+    record, steps = two_unit_record()
+    *built, place_hanger, _install_tab = steps
+    nested = [*built, {**PLACE, "id": "install-tab", "part": "tab", "into": HANGER, "sub_build": "hanger"}]
+    joined, joined_steps = joined_unit("@mag-a")
+    for data, ordered, code, step in (
+        (record, [*nested, place_hanger], ops.SUB_BUILD_NESTED, "install-tab"),
+        (joined, joined_steps, ops.SUB_BUILD_JOINT_END, "fasten-unit"),
+    ):
+        document = {**data, "operations": ordered}
+        placed, facts = placed_and_facts(document)
+        [mine] = [item for item in ops.validator_findings(document, placed, facts) if item.code == code]
+        assert (mine.severity, mine.subject) == (Severity.error, step)
+        for value in (
+            *(item["id"] for item in ordered),
+            "hanger",
+            "tab",
+            HOUSING,
+            HANGER,
+            TAB,
+            "J-001",
+            "mag-",
+        ):
+            assert value not in mine.message
+            assert value not in (mine.action or "")
+
+
+# --------------------------------------------------------------------------- work (item: unit installs move once)
+
+
+def counting_moves(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count each member a unit install moves in the walk, and each visit to a Build's `moved` members after it."""
+    visits = [0]
+
+    class Moves(dict[str, frozenset[str]]):
+        def __setitem__(self, key: str, value: frozenset[str]) -> None:
+            visits[0] += len(value)
+            super().__setitem__(key, value)
+
+    class Run(ops._Run):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.moved = Moves()
+
+    class Moved(frozenset[str]):
+        def __iter__(self) -> Iterator[str]:
+            for item in super().__iter__():
+                visits[0] += 1
+                yield item
+
+    class Counted(ops.Build):
+        def __getattribute__(self, name: str) -> Any:
+            value = super().__getattribute__(name)
+            return Moved(value) if name == "moved" else value
+
+    monkeypatch.setattr(ops, "_Run", Run)
+    monkeypatch.setattr(ops, "Build", Counted)
+    return visits
+
+
+@pytest.mark.parametrize("magnets", [4, 32])
+def test_repeated_installs_of_one_unit_move_its_members_once(
+    monkeypatch: pytest.MonkeyPatch, magnets: int
+) -> None:
+    """One unit of a bench and M bonds installed M times: only its first install moves its M + 1 members, and the
+    rules read them once for the receiving build's installers and once for its closures, so the work grows as M,
+    never M x M. Each later install is `assembly.installed_twice`."""
+    record, steps = units(1, magnets)
+    steps += [{**steps[-1], "id": f"place-again-{number}"} for number in range(magnets - 1)]
+    placed, facts = placed_and_facts(record)
+    visits = counting_moves(monkeypatch)
+    report = ops.check_order(ops.normalize({"operations": steps}), placed, facts)
+    assert codes(report).count("assembly.installed_twice") == magnets - 1
+    assert visits[0] <= 3 * (magnets + 1)
 
 
 # --------------------------------------------------------------------------- the step field rules (ADR-0017)
