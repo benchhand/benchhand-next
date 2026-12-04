@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.view import JsonMap, RecordView, is_fact, items, mapping
 
 USE_CASE_FACTS = (
@@ -122,7 +123,8 @@ def assess_use_case(record: RecordView) -> UseCaseAssessment:
     fields = _fields(use_case)
     service = fields["service_class"]
     service_value = service.get("value") if service.get("status") == "known" else None
-    if service_value in (None, "unknown"):
+    # a class the service-class table does not key, unknown included, is unknown (FR-033)
+    if service_value not in scope.service_classes():
         blocking.append("the service class is unknown")
     blocking.extend(_untracked(record, fields))
     open_questions = _open_questions(record)

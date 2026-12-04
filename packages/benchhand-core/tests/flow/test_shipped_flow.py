@@ -681,3 +681,19 @@ def test_every_guide_reference_matches_the_fragment_pattern(shipped: Shipped) ->
     for reference in references:
         assert violations(fragment, reference) == [], reference
     assert violations(fragment, "guides/Parts.md") != []
+
+
+def test_the_stage_outputs_of_the_loaded_shipped_flow_are_the_shipped_map_and_no_engine_evaluation_runs() -> (
+    None
+):
+    """FR-014: the one map-building function reads the loaded definition and evaluates nothing."""
+    from benchhand_core.record.rules.stage_documents import shipped_stage_outputs, stage_outputs
+
+    class Refusing(SyntaxOnlyCel):
+        def eval(self, program: object, activation: Mapping[str, object]) -> object:
+            raise AssertionError("the stage-output map evaluated an expression")
+
+    load = load_flow(_source(LEGACY), cel=Refusing(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    assert load.flow is not None, load.issues
+    assert stage_outputs(load.flow.flow) == shipped_stage_outputs()
+    assert shipped_stage_outputs()["parts/"] == "layout"

@@ -22,7 +22,6 @@ from benchhand_contracts import validate as validate_contract
 from benchhand_contracts.models.flow.flow_schema import (
     BenchhandFlowDefinitionFlowYamlProvisional as FlowDefinition,
 )
-from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record.errors import (
@@ -37,6 +36,7 @@ from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.rules import roles
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
+from benchhand_core.record.rules.stage_documents import shipped_stage_outputs, stage_outputs
 from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
 
@@ -75,7 +75,7 @@ def test_the_lamp_arm_record_validates_with_no_findings(lamp_arm: Path) -> None:
 
 
 def test_the_empty_template_validates_at_ground_but_needs_parts_from_layout(template: Path) -> None:
-    assert validate(template) == []
+    assert validate(template, stage_outputs=SHIPPED_OUTPUTS) == []
     edit(template, "product.yaml", lambda product: product["flow"].update(stage="layout"))
     assert found(validate(template)) == {("record.no_parts", "hw/parts", None)}
 
@@ -95,6 +95,18 @@ DATA_MODEL_STAGE_OUTPUTS = {
     "parts/": Stage.layout,
 }
 NO_PARTS = ("record.no_parts", "hw/parts", None)
+SHIPPED_OUTPUTS = shipped_stage_outputs()
+
+
+def test_the_shipped_flow_gives_the_data_model_stage_outputs() -> None:
+    assert SHIPPED_OUTPUTS == DATA_MODEL_STAGE_OUTPUTS
+
+
+@pytest.mark.parametrize("stage", list(Stage))
+def test_the_lamp_arm_record_gives_no_finding_at_any_stage_on_the_shipped_flow(
+    lamp_arm: Path, stage: Stage
+) -> None:
+    assert validate(at_stage(lamp_arm, stage), stage_outputs=SHIPPED_OUTPUTS) == []
 
 
 def at_stage(root: Path, stage: Stage) -> Path:
@@ -104,8 +116,8 @@ def at_stage(root: Path, stage: Stage) -> Path:
 
 def test_a_missing_layout_document_is_a_finding_only_from_the_layout_stage(template: Path) -> None:
     (template / "hw/assembly.yaml").unlink()
-    assert validate(at_stage(template, Stage.intent), stage_outputs=DATA_MODEL_STAGE_OUTPUTS) == []
-    findings = validate(at_stage(template, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
+    assert validate(at_stage(template, Stage.intent), stage_outputs=SHIPPED_OUTPUTS) == []
+    findings = validate(at_stage(template, Stage.layout), stage_outputs=SHIPPED_OUTPUTS)
     assert found(findings) == {("record.missing", "hw/assembly.yaml", None), NO_PARTS}
     assert [finding.code for finding in findings].count("record.missing") == 1
 
@@ -114,8 +126,8 @@ def test_a_specify_stage_record_without_its_layout_outputs_has_no_finding(templa
     (template / "hw/assembly.yaml").unlink()
     (template / "hw/bom.csv").unlink()
     shutil.rmtree(template / "hw/parts")
-    assert validate(at_stage(template, Stage.specify), stage_outputs=DATA_MODEL_STAGE_OUTPUTS) == []
-    assert found(validate(at_stage(template, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)) == {
+    assert validate(at_stage(template, Stage.specify), stage_outputs=SHIPPED_OUTPUTS) == []
+    assert found(validate(at_stage(template, Stage.layout), stage_outputs=SHIPPED_OUTPUTS)) == {
         ("record.missing", "hw/assembly.yaml", None),
         ("record.missing", "hw/bom.csv", None),
         ("record.missing", "hw/parts", None),
@@ -126,7 +138,7 @@ def test_an_unreadable_document_at_its_producing_stage_is_the_readers_finding_no
     template: Path,
 ) -> None:
     (template / "hw/assembly.yaml").write_text("occurrences: [unclosed\n", encoding="utf-8")
-    findings = validate(at_stage(template, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
+    findings = validate(at_stage(template, Stage.layout), stage_outputs=SHIPPED_OUTPUTS)
     assert {finding.code for finding in findings if finding.path == "hw/assembly.yaml"} == {
         "record.unreadable"
     }
@@ -139,25 +151,22 @@ def test_an_unreadable_document_at_its_producing_stage_is_the_readers_finding_no
 def test_the_part_records_rule_takes_its_stage_from_the_parts_output(
     template: Path, stage: Stage, expected: set[tuple[str, str, None]]
 ) -> None:
-    assert found(validate(at_stage(template, stage), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)) == expected
+    assert found(validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)) == expected
 
 
-def test_a_stage_output_map_without_parts_needs_part_records_from_the_layout_stage(template: Path) -> None:
-    # STUB(bhn-ebea): a map that doesn't name parts/ keeps main's layout start (FR-015), for an empty parts/
-    # directory and for an absent one.
-    without_parts = {name: stage for name, stage in DATA_MODEL_STAGE_OUTPUTS.items() if name != "parts/"}
-    assert validate(at_stage(template, Stage.specify), stage_outputs=without_parts) == []
-    assert found(validate(at_stage(template, Stage.layout), stage_outputs=without_parts)) == {NO_PARTS}
+def test_a_stage_output_map_without_parts_reports_part_records_at_every_stage(template: Path) -> None:
+    # A map that doesn't name parts/ is treated as no map for it (FR-015): the shipped flow names it.
+    without_parts = {name: stage for name, stage in SHIPPED_OUTPUTS.items() if name != "parts/"}
+    assert found(validate(at_stage(template, Stage.ground), stage_outputs=without_parts)) == {NO_PARTS}
     shutil.rmtree(template / "hw/parts")
-    assert validate(at_stage(template, Stage.specify), stage_outputs=without_parts) == []
-    assert found(validate(at_stage(template, Stage.layout), stage_outputs=without_parts)) == {
+    assert found(validate(at_stage(template, Stage.specify), stage_outputs=without_parts)) == {
         ("record.missing", "hw/parts", None)
     }
 
 
 def test_the_producing_stage_comes_from_the_stage_output_map_not_from_validate(template: Path) -> None:
     (template / "hw/assembly.yaml").unlink()
-    late = {**DATA_MODEL_STAGE_OUTPUTS, "assembly.yaml": Stage.release, "parts/": Stage.release}
+    late = {**SHIPPED_OUTPUTS, "assembly.yaml": Stage.release, "parts/": Stage.release}
     assert validate(at_stage(template, Stage.layout), stage_outputs=late) == []
     assert found(validate(at_stage(template, Stage.release), stage_outputs=late)) == {
         ("record.missing", "hw/assembly.yaml", None),
@@ -181,7 +190,7 @@ def test_with_no_readable_product_the_stage_document_check_is_named_as_skipped(
 ) -> None:
     break_product(template / "hw/product.yaml")
     (template / "hw/assembly.yaml").unlink()
-    findings = validate(template, stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
+    findings = validate(template, stage_outputs=SHIPPED_OUTPUTS)
     assert found(findings) == {(product_finding, "hw/product.yaml", None), STAGE_CHECK_SKIPPED}
     skipped = next(finding for finding in findings if finding.code == "record.check_skipped")
     assert skipped.severity == Severity.info
@@ -204,31 +213,41 @@ def flow_example() -> dict[str, Any]:
     return next(case for case in cases if case["schema_id"] == FLOW_ID)["valid"][0]
 
 
-def outputs_of(flow: FlowDefinition) -> dict[str, Stage]:
-    return {
-        document: Stage(name)
-        for name, stage in flow.stages
-        for document in (stage.outputs if isinstance(stage, FlowStage) and stage.outputs else [])
-    }
-
-
 def test_a_contract_valid_flow_gives_the_data_model_stage_outputs_and_they_reach_validate(
     template: Path,
 ) -> None:
     example = flow_example()
     validate_contract(FLOW_ID, example)
-    stage_outputs = outputs_of(FlowDefinition.model_validate(example))
-    assert stage_outputs == DATA_MODEL_STAGE_OUTPUTS
-    assert validate(at_stage(template, Stage.specify), stage_outputs=stage_outputs) == []
-    assert found(validate(at_stage(template, Stage.layout), stage_outputs=stage_outputs)) == {NO_PARTS}
+    outputs = stage_outputs(FlowDefinition.model_validate(example))
+    assert outputs == DATA_MODEL_STAGE_OUTPUTS
+    assert validate(at_stage(template, Stage.specify), stage_outputs=outputs) == []
+    assert found(validate(at_stage(template, Stage.layout), stage_outputs=outputs)) == {NO_PARTS}
+
+
+def test_a_flow_that_moves_a_document_to_another_stage_moves_it_in_the_stage_outputs() -> None:
+    example = flow_example()
+    stages = example["stages"]
+    source = next(name for name, stage in stages.items() if stage.get("outputs"))
+    target = next(name for name in stages if name != source)
+    moved = stages[source]["outputs"].pop(0)
+    if not stages[source]["outputs"]:
+        stages[source].pop("outputs")  # the schema wants a stage's outputs non-empty, or absent
+    stages[target]["outputs"] = [*(stages[target].get("outputs") or []), moved]
+    validate_contract(FLOW_ID, example)
+    assert DATA_MODEL_STAGE_OUTPUTS[moved] != target
+    assert stage_outputs(FlowDefinition.model_validate(example)) == {
+        **DATA_MODEL_STAGE_OUTPUTS,
+        moved: target,
+    }
 
 
 def test_with_no_stage_output_map_every_missing_document_is_reported_at_every_stage(template: Path) -> None:
-    # STUB(bhn-ebea): the fallback until spec 001 ships FlowStage.outputs; part records keep main's layout start.
-    assert validate(at_stage(template, Stage.ground)) == []
-    assert found(validate(at_stage(template, Stage.layout))) == {NO_PARTS}
+    assert found(validate(at_stage(template, Stage.ground))) == {NO_PARTS}
     (template / "hw/assembly.yaml").unlink()
-    assert found(validate(at_stage(template, Stage.ground))) == {("record.missing", "hw/assembly.yaml", None)}
+    assert found(validate(at_stage(template, Stage.ground))) == {
+        ("record.missing", "hw/assembly.yaml", None),
+        NO_PARTS,
+    }
     shutil.rmtree(template / "hw/parts")
     assert found(validate(at_stage(template, Stage.intent))) == {
         ("record.missing", "hw/assembly.yaml", None),
@@ -771,7 +790,7 @@ def test_completeness_with_assembly_yaml_missing_names_both_checks_as_skipped_an
     lamp_arm: Path,
 ) -> None:
     (lamp_arm / "hw/assembly.yaml").unlink()
-    findings = validate(at_stage(lamp_arm, Stage.layout), stage_outputs=DATA_MODEL_STAGE_OUTPUTS)
+    findings = validate(at_stage(lamp_arm, Stage.layout), stage_outputs=SHIPPED_OUTPUTS)
     assert ("record.missing", "hw/assembly.yaml", None) in found(findings)
     assert completeness_skips(findings) == [("hw/assembly.yaml", check) for check in COMPLETENESS_CHECKS]
     assert COMPLETENESS_CODES.isdisjoint(finding.code for finding in findings)
@@ -879,14 +898,14 @@ def test_a_placed_part_whose_part_yaml_does_not_read_is_the_readers_finding_only
 
 @pytest.mark.parametrize("stage", [Stage.ground, Stage.layout])
 def test_the_template_placeholder_prt_0001_needs_no_bom_row(template: Path, stage: Stage) -> None:
-    findings = validate(at_stage(template, stage))
+    findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
     assert [finding.code for finding in findings] == ([] if stage is Stage.ground else ["record.no_parts"])
 
 
 def test_completeness_names_no_skip_when_no_part_could_be_placed(template: Path) -> None:
     """The template places PRT-0001, a placeholder with no part record yet, so it needs no BOM row."""
     (template / "hw/bom.csv").unlink()
-    assert found(validate(template)) == {("record.missing", "hw/bom.csv", None)}
+    assert found(validate(template)) == {("record.missing", "hw/bom.csv", None), NO_PARTS}
     (template / "hw/assembly.yaml").unlink()
     assert completeness_skips(validate(template)) == []
 
