@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -974,6 +975,80 @@ def test_repeated_benches_dont_rescan_their_build(monkeypatch: pytest.MonkeyPatc
     report = order(steps)
     assert codes(report).count(ops.BENCH_MISPLACED) == 2 * (benches - 1)
     assert visits[0] <= benches + size
+
+
+@pytest.mark.parametrize("magnets", [4, 32])
+def test_repeated_installs_of_one_unit_dont_rescan_it(monkeypatch: pytest.MonkeyPatch, magnets: int) -> None:
+    """One unit of a bench and M bonds installed M times, 2M + 1 steps: each install's count of the unit's
+    pending steps comes from one ordered pass, so the rules visit the unit's steps O(steps) times, never M x M."""
+    record, steps = units(1, magnets)
+    steps += [{**steps[-1], "id": f"place-again-{number}"} for number in range(magnets - 1)]
+    assert len(steps) == 2 * magnets + 1
+    placed, facts = placed_and_facts(record)
+    visits = counting_step_visits(monkeypatch)
+    report = ops.check_order(ops.normalize({"operations": steps}), placed, facts)
+    assert ops.SUB_BUILD_UNFINISHED not in codes(report)
+    assert visits[0] <= len(steps)
+
+
+def counting_owner_comparisons(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count each comparison of two build keys while the claims map is made: the sub-build keys of the steps and
+    the subassembly groups become keys that count their `==`."""
+    comparisons, active = [0], [False]
+    real = vars(ops)["_claims"]
+
+    class Key(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other: object) -> bool:
+            comparisons[0] += active[0]
+            return str.__eq__(self, other)
+
+    def counted(
+        resolved: list[ops.Resolved], groups: Mapping[str, list[str]], placed: Inventory | None
+    ) -> Any:
+        keyed = [
+            (op if op.sub_build is None else replace(op, sub_build=Key(op.sub_build)), *rest)
+            for op, *rest in resolved
+        ]
+        active[0] = True
+        try:
+            return real(keyed, {Key(key): members for key, members in groups.items()}, placed)
+        finally:
+            active[0] = False
+
+    monkeypatch.setattr(ops, "_claims", counted)
+    return comparisons
+
+
+@pytest.mark.parametrize("builds", [8, 64])
+def test_many_builds_claiming_one_occurrence_dont_rescan_its_owners(
+    monkeypatch: pytest.MonkeyPatch, builds: int
+) -> None:
+    """N sub-builds each bond one magnet: each claimant joins the magnet's owners in constant time, so the owner
+    comparisons grow as N, never N x N, and the owners keep their claim order."""
+    bases = [f"TST-3{number:03d}" for number in range(builds)]
+    record = {
+        "occurrences": [{"id": "shared", "PN": MAGNET}],
+        "subassemblies": [
+            {"id": "main", "title": "Main", "parts": [HOUSING, *bases], "occurrences": ["@shared"]}
+        ],
+        "joints": [],
+    }
+    steps = [
+        {**bond("shared", f"b{number}"), "id": f"bond-b{number}", "into": base}
+        for number, base in enumerate(bases)
+    ]
+    placed, facts = placed_and_facts(record)
+    operations = ops.normalize({"operations": steps})
+    assert ops.sequence(operations, placed).claims["shared"] == tuple(
+        f"b{number}" for number in range(builds)
+    )
+    comparisons = counting_owner_comparisons(monkeypatch)
+    report = ops.check_order(operations, placed, facts)
+    assert codes(report).count(ops.SUB_BUILD_SHARED) == builds - 1
+    assert ops.SUB_BUILD_SHARED not in codes(report, "bond-b0")
+    assert comparisons[0] <= builds
 
 
 # --------------------------------------------------------------------------- the bhn-jv5p gap

@@ -625,12 +625,11 @@ def _claims(
 ) -> dict[str, tuple[str | None, ...]]:
     """Each occurrence -> the builds that claim it, in claim order (#334 `_claims`). With an inventory, a
     reference that names no occurrence claims nothing: its step stays unknown, and validate refuses it."""
-    claims: dict[str, list[str | None]] = {}
+    claims: dict[str, dict[str | None, None]] = {}
 
     def claim(ref: str, key: str | None) -> None:
-        owners = claims.setdefault(ref, [])
-        if key not in owners:
-            owners.append(key)
+        # An insertion-ordered set: a repeat claim keeps its first place.
+        claims.setdefault(ref, {})[key] = None
 
     for key, occurrences in groups.items():
         for ident in occurrences:
@@ -1060,6 +1059,7 @@ class _Context:
     position: Mapping[str, int]
     installers: Installers
     first_claims: Mapping[tuple[str | None, str], int]  # (build, occurrence) -> the index of its first claim
+    pending: Mapping[int, int]  # a unit-installing step's index -> its unit's own steps still to come
     facts: BuildFacts | None
 
     def build(self, step: StepState) -> Build:
@@ -1076,7 +1076,20 @@ def _context(operations: Operations, state: AssemblyState, facts: BuildFacts | N
         for ref in _claimed(op, step.part, step.into, step.closes):
             first.setdefault((step.build, ref), op.index)
     position = {op.id: op.index for op in operations.items}
-    return _Context(state, position, installers, first, facts)
+    return _Context(state, position, installers, first, _pending(state), facts)
+
+
+def _pending(state: AssemblyState) -> dict[int, int]:
+    """Each unit-installing step's index -> how many of its unit's own steps come after it, in one ordered pass:
+    the unit's step count less those already passed."""
+    passed: Counter[str | None] = Counter()
+    pending: dict[int, int] = {}
+    for step in state.steps:
+        passed[step.build] += 1
+        unit = state.builds.get(step.part) if step.operation.installs_unit else None
+        if unit is not None:
+            pending[step.operation.index] = len(unit.steps) - passed[step.part]
+    return pending
 
 
 def _bench_repeated(step: StepState, context: _Context) -> list[Problem]:
@@ -1188,15 +1201,13 @@ def _unit_unknown(step: StepState, context: _Context) -> list[Problem]:
 
 def _unit_unfinished(step: StepState, context: _Context) -> list[Problem]:
     """#334: a step installs a sub-build before the unit's own last step."""
-    op = step.operation
-    unit = context.state.builds.get(step.part) if op.installs_unit else None
-    pending = [other for other in unit.steps if other.index > op.index] if unit is not None else []
+    pending = context.pending.get(step.operation.index, 0)
     if not pending:
         return []
     return [
         Problem(
             SUB_BUILD_UNFINISHED,
-            f"the step installs its sub-build before {len(pending)} of the unit's own steps",
+            f"the step installs its sub-build before {pending} of the unit's own steps",
             "the unit goes into the assembly unfinished: its later bench steps can't be done in place",
             "move the step after the last step of the sub-build it installs",
         )
