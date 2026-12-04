@@ -347,6 +347,6 @@ def migrate(root: Path, *, apply: bool = False, resume: bool = False) -> Migrati
     return _checked(root, found, product).migration
 
 
-def undo(backup: Path) -> Migration:  # noqa: ARG001 - the --undo BACKUP argument, refused whatever it names
+def undo(_backup: Path) -> Migration:  # the --undo BACKUP argument, refused whatever it names
     """Refuse with migrate.deprecated: there is no apply to undo, and nothing is read or written."""
     return _refused(None, _deprecated("--undo"))
