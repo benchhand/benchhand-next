@@ -841,12 +841,12 @@ def unknown_predecessor(steps: list[dict[str, Any]]) -> None:
         (
             swap_ring_base_before_its_pin,
             "assembly.into_absent",
-            ("ring_base", 3, "ring_base puts @ring-base into"),
+            ("ring_base", 3, "the step's receiving part isn't in place"),
         ),
         (
             unknown_predecessor,
             "assembly.predecessor_unknown",
-            ("heat_set_base_bushing", 0, "predecessor nope"),
+            ("heat_set_base_bushing", 0, "a predecessor of the step names no operation"),
         ),
     ],
 )
@@ -919,7 +919,7 @@ def blank_inspection(steps: list[dict[str, Any]]) -> None:
     [
         (zero_direction, "operations/0/direction must not be zero"),
         (seated_with_one_feature, "operations/3/acceptance seated names 2 feature(s)"),
-        (repeated_id, "operations: operation ids repeat: heat_set_base_bushing"),
+        (repeated_id, "operations: an operation id repeats"),
         (zero_tool_approach, "operations/0/tool_access/0/approach must not be zero"),
         (last_leg_across, "operations/0/path: the last leg must arrive along direction"),
         (last_leg_against, "operations/0/path: the last leg must arrive along direction"),

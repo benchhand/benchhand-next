@@ -15,6 +15,7 @@ no record value, so #334's assertions on its text become assertions on the findi
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +23,12 @@ import pytest
 import yaml
 from benchhand_contracts import violations
 from benchhand_core.record import documents
+from benchhand_core.record.contracts import schema
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Assembly, as_json
 from benchhand_core.record.rules import assembly_steps as ops
-from benchhand_core.record.rules import nesting
-from benchhand_core.record.rules.assembly import Inventory, inventory
+from benchhand_core.record.rules import nesting, step_fields
+from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, inventory
 from benchhand_core.record.rules.assembly_steps import DIRECTION_FRAME, direction_frame_findings
 from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
@@ -81,8 +83,9 @@ def test_direction_frame_warns_on_an_assembly_axis_the_rotated_receiver_lacks() 
     [found] = findings([0, 0, -1], subassembly=turn(DIAGONAL, 90))
     assert (found.code, found.severity, found.path) == (DIRECTION_FRAME, Severity.warning, "hw/assembly.yaml")
     assert (found.pointer, found.subject) == ("/operations/0/direction", STEP)
-    assert STEP in found.message
-    assert "@boss" in found.message
+    assert STEP not in found.message
+    assert "@boss" not in found.message
+    assert "boss" not in (found.action or "")
     assert "assembly frame" in found.message
     assert "model frame" in found.message
     # It quotes no raw value: neither the direction nor the rotation.
@@ -403,6 +406,11 @@ def test_a_mistyped_bench_receiver_leaves_its_step_unknown(benched: bool) -> Non
     report = ops.check_order(operations, placed, facts)
     assert report.outcome("assembly.order@op:bond-mag-a")["outcome"] == "unknown"
     assert report.findings == ()
+    # Fail closed: the unknown step still blocks the record in validate, at its own step.
+    assert report.unresolved == ("bond-mag-a",)
+    [found] = ops.validator_findings({"operations": steps}, placed, facts)
+    assert (found.code, found.severity, found.subject) == (ops.STEP_REFERENCE, Severity.error, "bond-mag-a")
+    assert "TST-9999" not in found.message
 
 
 @pytest.mark.parametrize(
@@ -598,12 +606,11 @@ def test_the_main_build_keeps_the_pins_base_with_two_units() -> None:
     assert ops.check_order(ops.normalize({"operations": steps}), placed, facts).findings == ()
 
 
-def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
-    """The lamp-arm steps with its arm built on the bench as the `arm_sub` unit and placed onto the base, padded
-    with inspections of the base to 100 steps."""
+def benched_steps(assembly: dict[str, Any], base: str = "LMP-0002") -> list[dict[str, Any]]:
+    """The lamp-arm steps with its arm built on the bench as the `arm_sub` unit on `base` and placed onto the base."""
     steps: list[dict[str, Any]] = assembly["operations"]
     base_bushing, arm = steps[0], steps[1:]
-    bench = {"id": "bench_arm", "kind": "bench", "part": "LMP-0002", "sub_build": "arm_sub"}
+    bench = {"id": "bench_arm", "kind": "bench", "part": base, "sub_build": "arm_sub"}
     place = {
         "id": "place_arm",
         "kind": "place",
@@ -612,6 +619,12 @@ def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
         "direction": [0, 0, -1],
         "acceptance": {"kind": "engaged", "features": ["base_pin"]},
     }
+    return [bench, *({**step, "sub_build": "arm_sub"} for step in arm), base_bushing, place]
+
+
+def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
+    """The benched lamp-arm steps, padded with inspections of the base to 100 steps."""
+    steps = benched_steps(assembly)
     looks = [
         {
             "id": f"look_{n}",
@@ -619,9 +632,9 @@ def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
             "part": "LMP-0001",
             "acceptance": {"kind": "inspected", "features": ["base"]},
         }
-        for n in range(100 - len(steps) - 2)
+        for n in range(100 - len(steps))
     ]
-    return [bench, *({**step, "sub_build": "arm_sub"} for step in arm), base_bushing, place, *looks]
+    return [*steps, *looks]
 
 
 def test_validate_on_a_hundred_step_record_is_timed(lamp_arm: Path) -> None:
@@ -636,3 +649,399 @@ def test_validate_on_a_hundred_step_record_is_timed(lamp_arm: Path) -> None:
     elapsed = time.perf_counter() - start
     print(f"\nvalidate on the 100-step fixture: {elapsed * 1000:.1f} ms")
     assert not [item for item in found if (item.pointer or "").startswith("/operations")]
+
+
+# --------------------------------------------------------------------------- fail closed
+
+
+def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
+    """Apply `change` to the record's parsed assembly.yaml and write it back."""
+    path = root / documents.ASSEMBLY.path
+    assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(assembly)
+    path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
+
+
+def bench_on(base: str) -> Callable[[dict[str, Any]], None]:
+    def change(assembly: dict[str, Any]) -> None:
+        assembly["operations"] = benched_steps(assembly, base)
+
+    return change
+
+
+def two_homes(assembly: dict[str, Any]) -> None:
+    """`@ring-base` in base_sub as well as arm_sub: `assembly.occurrence` refuses the inventory."""
+    assembly["subassemblies"][0]["occurrences"] = ["@ring-base"]
+
+
+def too_deep(assembly: dict[str, Any]) -> None:
+    """32 subassemblies nested below arm_sub: 33 levels, one past the default depth budget."""
+    above = "arm_sub"
+    for index in range(32):
+        ident = f"nested{index}"
+        assembly["subassemblies"].append(
+            {"id": ident, "title": ident, "parts": ["LMP-0001"], "parent": above}
+        )
+        above = ident
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        pytest.param("@nowhere", id="an occurrence that doesn't exist"),
+        pytest.param("LMP-9999", id="a PN with no occurrence"),
+        pytest.param("LMP-0011", id="a PN placed three times"),
+    ],
+)
+def test_validate_gives_bench_misplaced_for_a_base_that_names_no_single_occurrence(
+    lamp_arm: Path, base: str
+) -> None:
+    """FR-021 on a usable inventory: a bench step's base must resolve to a product occurrence, so one that names
+    no single occurrence is misplaced, never left unknown. The message doesn't echo the reference."""
+    edit_assembly(lamp_arm, bench_on(base))
+    [found] = [item for item in validate(lamp_arm) if item.code == ops.BENCH_MISPLACED]
+    assert (found.severity, found.path, found.pointer, found.subject) == (
+        Severity.error,
+        documents.ASSEMBLY.path,
+        "/operations/0",
+        "bench_arm",
+    )
+    for text in (found.message, found.action or ""):
+        assert base not in text
+        assert "bench_arm" not in text
+
+
+@pytest.mark.parametrize(
+    ("refuse", "blocking"),
+    [
+        pytest.param(two_homes, "assembly.occurrence", id="refused"),
+        pytest.param(too_deep, TOO_LARGE, id="too large"),
+    ],
+)
+def test_validate_leaves_an_unresolved_bench_base_to_the_refused_inventorys_own_error(
+    lamp_arm: Path, refuse: Callable[[dict[str, Any]], None], blocking: str
+) -> None:
+    """A refused inventory, or one past the size budget, makes no build state: the bench step stays unknown, and
+    the inventory's own error blocks the record."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        bench_on("@nowhere")(assembly)
+        refuse(assembly)
+
+    edit_assembly(lamp_arm, change)
+    found = validate(lamp_arm)
+    assert blocking in {item.code for item in found if item.severity is Severity.error}
+    assert not {ops.BENCH_MISPLACED, ops.STEP_REFERENCE} & {item.code for item in found}
+
+
+def into_nothing(assembly: dict[str, Any]) -> None:
+    assembly["operations"][0]["into"] = "TST-9999"
+
+
+def part_nowhere(assembly: dict[str, Any]) -> None:
+    assembly["operations"][1]["part"] = "@nowhere"
+
+
+def ring_by_its_pn(assembly: dict[str, Any]) -> None:
+    assembly["operations"][4]["part"] = "LMP-0011"
+
+
+@pytest.mark.parametrize(
+    ("change", "index", "step", "reference"),
+    [
+        pytest.param(
+            into_nothing, 0, "heat_set_base_bushing", "TST-9999", id="a receiver PN with no occurrence"
+        ),
+        pytest.param(
+            part_nowhere, 1, "heat_set_head_bushing", "@nowhere", id="an occurrence that doesn't exist"
+        ),
+        pytest.param(ring_by_its_pn, 4, "ring_base", "LMP-0011", id="a PN placed three times"),
+    ],
+)
+def test_validate_refuses_a_step_whose_reference_names_no_single_occurrence(
+    lamp_arm: Path, change: Callable[[dict[str, Any]], None], index: int, step: str, reference: str
+) -> None:
+    """Fail closed: the step's order is unknown, as at the pin, and validate blocks the record with
+    `assembly.step_reference` at the step. Before it, validate gave this record no finding at all."""
+    edit_assembly(lamp_arm, change)
+    [found] = validate(lamp_arm)
+    assert (found.code, found.severity, found.pointer, found.subject) == (
+        ops.STEP_REFERENCE,
+        Severity.error,
+        f"/operations/{index}",
+        step,
+    )
+    assert (found.message, found.action) == ops.VALIDATE_TEXT[ops.STEP_REFERENCE]
+    assert reference not in found.message
+
+
+def test_a_refused_inventory_leaves_an_unresolved_step_to_its_own_error(lamp_arm: Path) -> None:
+    """A refused inventory may resolve a reference to a guess: its own error blocks, not `assembly.step_reference`."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        two_homes(assembly)
+        into_nothing(assembly)
+
+    edit_assembly(lamp_arm, change)
+    found = {item.code for item in validate(lamp_arm) if item.severity is Severity.error}
+    assert "assembly.occurrence" in found
+    assert ops.STEP_REFERENCE not in found
+
+
+# --------------------------------------------------------------------------- validate text
+
+MAIN_ONLY: dict[str, Any] = {
+    "subassemblies": [{"id": "main", "title": "Main", "parts": [HOUSING, TAB, LID]}],
+    "joints": [],
+}
+
+
+def put(ident: str, part: str, into: str = HOUSING, **extra: Any) -> dict[str, Any]:
+    """A place step of `part` into `into`."""
+    return {
+        "id": ident,
+        "kind": "place",
+        "part": part,
+        "into": into,
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "engaged", "features": ["seat"]},
+        **extra,
+    }
+
+
+def look(ident: str, part: str) -> dict[str, Any]:
+    return {
+        "id": ident,
+        "kind": "inspect",
+        "part": part,
+        "acceptance": {"kind": "inspected", "features": ["face"]},
+    }
+
+
+CLOSE_LID = {"id": "close-lid", "kind": "close", "part": LID, "into": HOUSING, "closes": [TAB]}
+
+
+@pytest.mark.parametrize(
+    ("steps", "code", "step"),
+    [
+        pytest.param(
+            [put("place-tab", TAB), put("place-tab-again", TAB)],
+            "assembly.installed_twice",
+            "place-tab-again",
+            id="the same occurrence placed twice",
+        ),
+        pytest.param(
+            [put("place-tab", TAB, into=LID), put("place-lid", LID)],
+            "assembly.into_absent",
+            "place-tab",
+            id="into absent",
+        ),
+        pytest.param(
+            [put("place-tab", TAB, predecessors=["nope"])],
+            "assembly.predecessor_unknown",
+            "place-tab",
+            id="predecessor unknown",
+        ),
+        pytest.param(
+            [put("place-tab", TAB, predecessors=["place-lid"]), put("place-lid", LID)],
+            "assembly.order_impossible",
+            "place-tab",
+            id="order impossible",
+        ),
+        pytest.param(
+            [look("look-lid", LID), put("place-lid", LID)],
+            "assembly.part_absent",
+            "look-lid",
+            id="part absent",
+        ),
+        pytest.param(
+            [put("place-tab", TAB), CLOSE_LID, look("look-tab", TAB)],
+            "assembly.closed_before_install",
+            "look-tab",
+            id="closed before install",
+        ),
+        pytest.param(
+            [put("place-tab", TAB, into="@nowhere")], ops.STEP_REFERENCE, "place-tab", id="step reference"
+        ),
+    ],
+)
+def test_validate_gives_each_order_rule_fixed_text_with_the_step_in_its_subject(
+    steps: list[dict[str, Any]], code: str, step: str
+) -> None:
+    """The pin's order rules quote step ids and parts in the OrderReport; validate's message and action are fixed
+    text, and the step is the subject only."""
+    record = {**MAIN_ONLY, "operations": steps}
+    placed, facts = placed_and_facts(record)
+    [found] = [item for item in ops.validator_findings(record, placed, facts) if item.code == code]
+    assert (found.severity, found.subject) == (Severity.error, step)
+    assert (found.message, found.action) == ops.VALIDATE_TEXT[code]
+    for value in (*(item["id"] for item in steps), HOUSING, TAB, LID, "nope", "@nowhere"):
+        assert value not in found.message
+        assert value not in (found.action or "")
+
+
+# --------------------------------------------------------------------------- work (item: one pass per index)
+
+
+def counting_claim_visits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count each visit to an entry of the sequence's claims map."""
+    visits = [0]
+    real = vars(ops)["_claims"]
+
+    class Counted(Mapping[str, Any]):
+        def __init__(self, data: Mapping[str, Any]) -> None:
+            self.data = data
+
+        def __getitem__(self, key: str) -> Any:
+            return self.data[key]
+
+        def __len__(self) -> int:
+            return len(self.data)
+
+        def __iter__(self) -> Iterator[str]:
+            for key in self.data:
+                visits[0] += 1
+                yield key
+
+    monkeypatch.setattr(ops, "_claims", lambda *args: Counted(real(*args)))
+    return visits
+
+
+def counting_step_visits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count each step visited by iterating a Build's `steps`."""
+    visits = [0]
+
+    class Steps(tuple[ops.AssemblyOperation, ...]):
+        def __iter__(self) -> Iterator[ops.AssemblyOperation]:
+            for item in super().__iter__():
+                visits[0] += 1
+                yield item
+
+    class Counted(ops.Build):
+        def __getattribute__(self, name: str) -> Any:
+            value = super().__getattribute__(name)
+            return Steps(value) if name == "steps" else value
+
+    monkeypatch.setattr(ops, "Build", Counted)
+    return visits
+
+
+def units(count: int, magnets: int = 2) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """`count` bench units, each a base and `magnets` magnets bonded into it, each placed into the housing."""
+    record: dict[str, Any] = {
+        "occurrences": [],
+        "subassemblies": [{"id": "main", "title": "Main", "parts": [HOUSING]}],
+        "joints": [],
+    }
+    steps: list[dict[str, Any]] = []
+    for number in range(count):
+        key, base = f"u{number}", f"TST-2{number:03d}"
+        names = [f"m{number}-{index}" for index in range(magnets)]
+        record["occurrences"] += [{"id": name, "PN": MAGNET} for name in names]
+        record["subassemblies"].append(
+            {"id": key, "title": key, "parts": [base], "occurrences": [f"@{name}" for name in names]}
+        )
+        steps.append({"id": f"bench-{key}", "kind": "bench", "part": base, "sub_build": key})
+        steps += [{**bond(name, key), "id": f"bond-{name}", "into": base} for name in names]
+        steps.append({**PLACE, "id": f"place-{key}", "part": key})
+    return record, steps
+
+
+@pytest.mark.parametrize("benches", [2, 4, 8])
+def test_membership_visits_each_claim_once_whatever_the_number_of_builds(
+    monkeypatch: pytest.MonkeyPatch, benches: int
+) -> None:
+    """N bench units over M claims: the members index is one pass over the claims, so the visits grow as N + M,
+    never N x M."""
+    record, steps = units(benches)
+    placed, facts = placed_and_facts(record)
+    claims = len(ops.sequence(ops.normalize({"operations": steps}), placed).claims)
+    assert claims == benches * 3
+    visits = counting_claim_visits(monkeypatch)
+    report = ops.check_order(ops.normalize({"operations": steps}), placed, facts)
+    assert report.findings == ()
+    assert visits[0] <= benches + claims
+
+
+@pytest.mark.parametrize("benches", [2, 4, 8])
+def test_repeated_benches_dont_rescan_their_build(monkeypatch: pytest.MonkeyPatch, benches: int) -> None:
+    """N bench steps in one sub-build of S steps: the bench index is built with the build, so the bench rules
+    visit the build's steps O(N + S) times, never N x S."""
+    again = [{**BENCH, "id": f"bench-again-{number}"} for number in range(benches - 1)]
+    steps = [dict(BENCH), *again, bond("mag-a"), bond("mag-b"), dict(PLACE)]
+    size = len(steps) - 1  # the hanger's own steps
+    visits = counting_step_visits(monkeypatch)
+    report = order(steps)
+    assert codes(report).count(ops.BENCH_MISPLACED) == 2 * (benches - 1)
+    assert visits[0] <= benches + size
+
+
+# --------------------------------------------------------------------------- the bhn-jv5p gap
+
+SCREW = "TST-0106"
+
+
+def test_us4_a_fasten_that_retains_a_placed_unit_is_into_absent_until_bhn_jv5p() -> None:
+    """User Story 4 scenario 1: a bench step first in its sub-build, the unit's steps, then a place of the
+    sub-build id that a later fasten retains. The spec wants no finding.
+
+    This pins the interim behaviour until bhn-jv5p lands: a placed unit's members don't reach the main build yet
+    (STUB(bhn-jv5p) in `_advance`), so the retaining fasten into the hanger fails `assembly.into_absent` on this
+    valid record, a blocking error. bhn-jv5p must flip this test to a clean US4 run: no finding, and every
+    outcome passes."""
+    fasten = {
+        "id": "fasten-hanger",
+        "kind": "fasten",
+        "part": SCREW,
+        "into": HANGER,
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "torqued", "features": ["screw_head"]},
+    }
+    bench, bond_a, bond_b, place = unit_steps()
+    steps = [bench, bond_a, bond_b, {**place, "retained_by": ["fasten-hanger"]}, fasten]
+    for item in steps:
+        assert violations(ASSEMBLY_OPERATION, item) == [], item["id"]
+    record = {**unit_record(extra=(SCREW,)), "operations": steps}
+    assert codes(order(steps, record)) == ["assembly.into_absent"]
+    placed, facts = placed_and_facts(record)
+    [found] = ops.validator_findings(record, placed, facts)
+    assert (found.code, found.severity, found.subject) == (
+        "assembly.into_absent",
+        Severity.error,
+        "fasten-hanger",
+    )
+
+
+# --------------------------------------------------------------------------- the step field rules (ADR-0017)
+
+
+def test_the_step_field_rules_come_from_the_published_schema() -> None:
+    """The normalizer reads the per-kind field rules and the sub-build pattern from record/assembly's schema."""
+    document = schema(documents.ASSEMBLY.contract)
+    assert step_fields.read(document) == step_fields.RULES
+    assert step_fields.RULES.sub_build_pattern == document["$defs"]["subassembly_id"]["pattern"]
+    assert ops.SUB_BUILD_ID.pattern == step_fields.RULES.sub_build_pattern
+    # FR-021: a bench step requires sub_build, and allows fixture, orientation and instructions only.
+    assert step_fields.RULES.only["bench"] == {
+        "id",
+        "kind",
+        "part",
+        "sub_build",
+        "fixture",
+        "orientation",
+        "instructions",
+    }
+    assert step_fields.RULES.required["bench"] == ("sub_build",)
+    assert {"retained_by", "fixture", "orientation", "duration", "cure"} <= set(step_fields.RULES.gated)
+
+
+def test_a_schema_rule_naming_a_field_the_model_lacks_fails_closed() -> None:
+    """A schema the reader can't follow refuses at import, rather than loosening the normalizer."""
+    operation = {
+        "properties": {"sub_build": {"pattern": "^[a-z]+$"}},
+        "allOf": [
+            {"if": {"properties": {"kind": {"const": "bench"}}}, "then": {"required": ["no_such_field"]}}
+        ],
+    }
+    with pytest.raises(step_fields.StepSchemaError):
+        step_fields.read({"$defs": {"assembly_operation": operation}})
