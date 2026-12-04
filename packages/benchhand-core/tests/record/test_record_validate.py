@@ -833,9 +833,9 @@ def test_bom_csv_missing_still_names_the_skip_when_every_occurrence_is_context_o
                 sub.setdefault("occurrences", []).append(f"@{ident}")
 
     edit(lamp_arm, "assembly.yaml", only_unbilled)
-    (lamp_arm / "hw/bom.csv").unlink()
+    (lamp_arm / "design/bom.csv").unlink()
     findings = validate(lamp_arm)
-    assert completeness_skips(findings) == [("hw/bom.csv", BOM_ROW_CHECK)]
+    assert completeness_skips(findings) == [("design/bom.csv", BOM_ROW_CHECK)]
     assert MISSING_PART not in {finding.code for finding in findings}
 
 

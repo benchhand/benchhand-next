@@ -87,7 +87,9 @@ class BuiltVersion:
 class DigestRefusal(StrEnum):
     """Why no acceptance digest of a built version was formed, from a closed set that quotes no file or error."""
 
-    UNFORMED = "unformed"  # a file the inventory holds is missing, a link, outside hw/ or does not read
+    UNFORMED = (
+        "unformed"  # a file the inventory holds is missing, a link, outside the record or does not read
+    )
     # a relied-on bundle (one a ledger entry cites, or a check bundle of the version) fails its seal, lies behind
     # a link, misses its result or manifest, or is bound to another build
     UNSEALED = "unsealed"

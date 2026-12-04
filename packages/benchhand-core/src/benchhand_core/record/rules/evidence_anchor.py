@@ -56,7 +56,7 @@ REFUSALS = {
     DigestRefusal.UNFORMED: (
         CANNOT_CHECK
         + "the acceptance inventory of the frozen version cannot be formed, as a file it holds is "
-        "missing, a link, outside hw/ or does not read",
+        "missing, a link, outside the record or does not read",
         RESTORE_ACTION,
     ),
     DigestRefusal.UNSEALED: (
