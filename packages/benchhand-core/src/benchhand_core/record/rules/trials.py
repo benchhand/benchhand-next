@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Trials in hw/trials.yaml (spec 001, FR-073): each trial's revision and specimen must be bound to seals that
+"""Trials in design/trials.yaml (spec 001, FR-073): each trial's revision and specimen must be bound to seals that
 verify. The revision's manifest_sha256 must be the verified version digest of the trial's version, which binds
 the build the revision names; its id needs only to be a well-formed revision, which the contract checks. The
 specimen's bundle must verify, have the sha256 that made_from names and be bound to that same version. A trial
@@ -176,7 +176,7 @@ def _too_many(count: int) -> Finding:
 
 
 def check(trials: Trials, seals: TrialSeals, decisions: Collection[str]) -> list[Finding]:
-    """The trial findings on a contract-valid hw/trials.yaml, against `seals` and the ids of the record's
+    """The trial findings on a contract-valid design/trials.yaml, against `seals` and the ids of the record's
     readable `decisions`. A file past MAX_TRIALS gives one finding, and none of its trials is checked."""
     if len(trials.trials) > MAX_TRIALS:
         return [_too_many(len(trials.trials))]

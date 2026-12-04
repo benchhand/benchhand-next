@@ -21,7 +21,7 @@ from benchhand_core.record.finding import Finding, error, info
 from benchhand_core.record.store import RecordRead
 
 StageOutputs = Mapping[str, Stage]
-"""Each record document, named relative to hw/ as `FlowStage.outputs` names it (a directory ends in /), to the
+"""Each record document, named relative to design/ as `FlowStage.outputs` names it (a directory ends in /), to the
 stage that produces it."""
 
 # With no stage-output map, or a map that doesn't name parts/, part records are needed from the layout stage on,
@@ -36,7 +36,7 @@ def _reached(stage: Stage, producer: Stage) -> bool:
 
 def _producer(path: str, stage_outputs: StageOutputs) -> Stage | None:
     """The stage that produces `path`. A map that doesn't name parts/ keeps the layout start for parts/."""
-    name = path.removeprefix(f"{documents.HW}/")
+    name = path.removeprefix(f"{documents.DESIGN}/")
     named = stage_outputs.get(name, stage_outputs.get(f"{name}/"))
     if named is None and path == documents.PARTS_DIR:
         return NO_MAP_PARTS_FROM

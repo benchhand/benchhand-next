@@ -20,14 +20,19 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.fingerprints import record_artifacts
 from benchhand_core.record.evidence.view import RecordView, items, mapping
 from benchhand_core.record.rules.assembly import refuse_too_large
 
 INVENTORY_SCHEMA = "cad-acceptance-inventory/1"
-LEDGER_FILES = ("hw/verification.csv", "hw/manufacturing/evidence.yaml", "hw/manufacturing/findings.yaml")
-SOURCES_DIR = "hw/manufacturing/sources"
+LEDGER_FILES = (
+    documents.VERIFICATION.path,
+    f"{documents.MANUFACTURING_DIR}/evidence.yaml",
+    f"{documents.MANUFACTURING_DIR}/findings.yaml",
+)
+SOURCES_DIR = f"{documents.MANUFACTURING_DIR}/sources"
 MANIFEST = "manifest.json"
 
 
@@ -72,7 +77,7 @@ def cited_paths(record: RecordView, bundles: Iterable[str]) -> set[str]:
     for disposition in record.dispositions:
         found.add(f"{mapping(disposition.get('producer')).get('bundle')}/{MANIFEST}")
     found.update(f"{bundle}/{MANIFEST}" for bundle in bundles)
-    found.update(f"hw/{rel}" for rel in record_artifacts(record))
+    found.update(f"{documents.DESIGN}/{rel}" for rel in record_artifacts(record))
     return {path for path in found if isinstance(path, str)}
 
 

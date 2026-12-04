@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The in-memory record: a project's hw/ documents as the models generated from contracts/record/."""
+"""The in-memory record: a project's design/ documents as the models generated from contracts/record/."""
 
 from __future__ import annotations
 

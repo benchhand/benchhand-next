@@ -832,7 +832,7 @@ def provider_file(provider: str, relative: str) -> str:
 
     Limit: `Finding` has no field for a named root, so a provider's file is `provider/<name>/<rel>` in `path`
     until it has one. A project file can't take that name: the loader refuses a flow's rule list in a top-level
-    `provider` folder (`flow.load.reserved_root`), and every record file is under `hw/`.
+    `provider` folder (`flow.load.reserved_root`), and every record file is under `design/`.
 
     It never holds a host path. A name the host gives that isn't a plain relative path, such as an absolute path,
     one with a `..` segment or one that starts with `~`, has no provenance the loader can verify: the finding

@@ -23,9 +23,14 @@ from dataclasses import dataclass
 from pathlib import PurePath, PurePosixPath
 from typing import Any
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence.view import JsonMap, items, mapping
 
-SCRATCH_PREFIXES = (".cad-work/", "hw/.cad/", ".cad/", "/tmp/", "/var/folders/", "~/")
+# STUB(bhn-9rr9): sealed bundles are read where the prototype left them, below hw/ (FR-005); the reader
+# accepts .benchhand/sealed/ once that bead lands. Authored files are below design/ (FR-001).
+SEALED_ROOT = documents.LEGACY
+
+SCRATCH_PREFIXES = (".cad-work/", "design/.cad/", "hw/.cad/", ".cad/", "/tmp/", "/var/folders/", "~/")
 PROMOTE = (
     "promote the file into the record (for example under hw/checks/<V>/<S>/evidence/) and list it in "
     "artifacts, or cite a tracked packet"
@@ -71,7 +76,7 @@ DISPOSITION_STRUCTURED = frozenset(
     }
 )
 PATH_CODES = frozenset({"evidence.scratch_path", "evidence.uncited_artifact"})
-# The version-bound bundle roots below hw/ (the prototype's layout.json bundle.* entries).
+# The version-bound bundle roots below SEALED_ROOT (the prototype's layout.json bundle.* entries).
 BUNDLE_KINDS = frozenset(("checks", "drawings", "renders", "captures", "motion", "analysis"))
 _TOKEN = re.compile(r"[^\s\"'`()\[\]{}<>,;=|]+")
 _EXTENSION = re.compile(r"(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,8}$")
@@ -203,7 +208,7 @@ def _structured(entry: JsonMap) -> list[tuple[str, str, bool]]:
         ("criterion.source.artifact", mapping(entry.get("criterion")).get("source")),
     ):
         artifact = mapping(holder).get("artifact")
-        found.append((where, f"hw/{artifact}" if isinstance(artifact, str) else None, False))
+        found.append((where, f"{documents.DESIGN}/{artifact}" if isinstance(artifact, str) else None, False))
     return [(where, path, listed) for where, path, listed in found if isinstance(path, str)]
 
 
