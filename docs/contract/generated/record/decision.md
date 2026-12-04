@@ -381,10 +381,10 @@ Condition:
   "then": {
     "properties": {
       "approval": {
-        "properties": {
-          "manifest_sha256": {
-            "not": {}
-          }
+        "not": {
+          "required": [
+            "manifest_sha256"
+          ]
         }
       }
     }

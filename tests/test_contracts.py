@@ -473,19 +473,14 @@ def test_a_gate_decision_with_the_manifest_hash_and_a_version_validates() -> Non
 def test_a_gate_decision_with_the_manifest_hash_and_no_version_is_refused_as_record_schema() -> None:
     decision = _without_version(_approved_gate(manifest_sha256=MANIFEST_SHA256))
     # The rule is the contrapositive, a gate decision without a version carries no hash, so the refusal points
-    # at the hash that needs the version, not at the root, where the design branch's /kind would win.
+    # at the approval that holds the hash, not at the root, where the design branch's /kind would win.
     found = {(violation.pointer, violation.schema_path) for violation in violations(DECISION, decision)}
     gate = f"{DECISION}#/$defs/gate_decision"
-    assert found == {
-        (
-            "/approval/manifest_sha256",
-            f"{gate}/allOf/2/then/properties/approval/properties/manifest_sha256/not",
-        )
-    }
+    assert found == {("/approval", f"{gate}/allOf/2/then/properties/approval/not")}
     with pytest.raises(RecordSchemaError) as refused:
         _read_front(decision)
     assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
-        ("record.schema", "/approval/manifest_sha256")
+        ("record.schema", "/approval")
     ]
 
 
@@ -502,3 +497,22 @@ def test_a_decision_manifest_hash_that_is_not_a_sha256_is_refused(digest: str) -
             "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/sha256/pattern",
         )
     ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_decision_validator_agrees_on_the_manifest_hash(tmp_path: Path) -> None:
+    hashed = _approved_gate(manifest_sha256=MANIFEST_SHA256)
+    instances = [
+        _approved_gate(),
+        hashed,
+        _without_version(_approved_gate()),
+        _without_version(hashed),
+        _approved_gate(manifest_sha256="3F" * 32),
+    ]
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/decision.validate.js').as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [True, True, True, False, False]
