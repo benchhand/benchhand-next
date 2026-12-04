@@ -23,8 +23,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from benchhand_contracts.models.record.assembly_schema import Role
+
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info
+from benchhand_core.record.rules import roles
 from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory
 from benchhand_core.record.store import RecordRead
 
@@ -34,6 +37,7 @@ UNUSED_PART = "record.unused_part"
 MISSING_PART = "bom.missing_part"
 UNUSED_CHECK = "unused-part-folder check"
 BOM_ROW_CHECK = "BOM-row check"
+BOM_ROLES = frozenset({Role.product, Role.kit})  # the roles that place a part number (spec 006 FR-048)
 BOM_REFUSED_REASON = (
     f"{BOM} is past a work limit, so it was not read"  # the one skip of each check that needs it
 )
@@ -77,10 +81,14 @@ def _covered(read: RecordRead, placed: Inventory) -> frozenset[str]:
 
 
 def _placed_parts(read: RecordRead, placed: Inventory) -> frozenset[str]:
-    """The placed part numbers that need a BOM row: each one placed, unless another finding already names it."""
-    # STUB(bhn-cc12): every occurrence counts as product until spec 006's role resolver gives each its role;
-    # then only a product or kit occurrence places its part number.
-    placed_pns = frozenset(occurrence.pn for occurrence in placed.occurrences.values())
+    """The placed part numbers that need a BOM row: each one a product or kit occurrence places, unless another
+    finding already names it. A context or tooling occurrence places none (spec 006 FR-002, FR-048); each role is
+    the role resolver's."""
+    assert read.assembly is not None  # an inventory exists only for an assembly.yaml that read
+    resolved = roles.resolve_occurrences(read.assembly, read.parts, placed)
+    placed_pns = frozenset(
+        occurrence.pn for ident, occurrence in placed.occurrences.items() if resolved[ident].role in BOM_ROLES
+    )
     return placed_pns - _covered(read, placed)
 
 
@@ -120,7 +128,9 @@ def _skips(read: RecordRead, placed: Inventory | None) -> list[Finding]:
         return []
     if BOM in read.refused_paths:
         return [_skipped(BOM_ROW_CHECK, BOM, BOM_REFUSED_REASON)]
-    if _placed_parts(read, placed):
+    # The skip follows BOM availability, not the roles: a context or tooling-only assembly still has a check that
+    # didn't run (FR-043), so any placed part number no other finding names counts.
+    if {occurrence.pn for occurrence in placed.occurrences.values()} - _covered(read, placed):
         return [_skipped(BOM_ROW_CHECK, BOM, f"{BOM} doesn't read")]
     return []
 

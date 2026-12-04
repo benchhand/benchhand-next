@@ -9,6 +9,9 @@ reference_commit 412b5d9, lines 713-848), with `_disposition` and `_dispose` (10
 (1047-1066) and the evidence.csv_unsupported rule of `_verification` (1069-1102). Every obligation gets
 exactly one status, from three sources only: the record itself, the version's sealed packets and the
 accepted ledger. Pure over (record, built version, today): no I/O and no clock.
+
+Limit: the assessment still forms a digest after a packet.invalid finding, and its reader skips a sources folder
+that does not read; bead bhn-cv54 fixes both (FR-039).
 """
 
 from __future__ import annotations

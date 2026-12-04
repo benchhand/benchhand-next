@@ -18,7 +18,7 @@ import shutil
 import stat
 import threading
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +53,7 @@ from benchhand_core.flow.policy import (
     EffectivePolicy,
     GateModeChange,
     PolicyChange,
+    PolicyChangeOutcome,
     PolicyLoad,
     PolicyService,
     RigorChange,
@@ -1096,3 +1097,140 @@ def test_two_readers_hold_the_lock_together_while_a_writer_waits_for_both(
     assert sorted(order[:2]) == ["reader-1", "reader-2"]
     assert order[2] == "writer"
     assert all(load.policy is not None for load in loads)
+
+
+# --- bhn-15up: a stream of loads never keeps a writer out --------------------------------------------------
+
+
+READERS = 2
+READS_EACH = 8  # small: without the writer's intent the writer waits for every one of them
+PARK_AT = 2  # the loads done before the relay parks on a reader that holds the lock
+
+
+def _reader(name: str) -> int | None:
+    """The index of the reader thread `name`, or None for any other thread."""
+    return int(name.removeprefix("reader-")) if name.startswith("reader-") else None
+
+
+@dataclass
+class _Relay:
+    """Loads that hand the shared lock on: each reader leaves its read only once another reader has entered
+    since it did, can't enter, or is done, so at every moment one load holds the lock. Once `PARK_AT` loads are
+    done, the relay parks: a reader that enters holds the lock until the writer's non-blocking try of it has
+    failed, so the writer meets the readers whatever the scheduling. Counts are work, not time: `reads` is the
+    number of loads done, sampled when the writer starts to wait and when it gets in. A thread blocked on a
+    flock says so through a non-blocking try of the same lock first, not a timer."""
+
+    real_flock: Callable[[int, int], None]
+    turn: threading.Condition = field(default_factory=threading.Condition)
+    entries: list[int] = field(default_factory=lambda: [0] * READERS)
+    stuck: list[bool] = field(default_factory=lambda: [False] * READERS)
+    done: list[bool] = field(default_factory=lambda: [False] * READERS)
+    reads: int = 0
+    parked: int = 0
+    waited_at: int | None = None
+    locked_at: int | None = None
+
+    def inside(self, me: int) -> None:
+        """Reader `me` holds the lock shared: it stays until the lock is handed on, and while the relay is parked,
+        until the writer has tried the lock and failed."""
+        with self.turn:
+            seen = list(self.entries)
+            self.entries[me] += 1
+            self.turn.notify_all()
+            if self.reads >= PARK_AT and self.waited_at is None:
+                self.parked += 1
+                self.turn.notify_all()
+                assert self.turn.wait_for(lambda: self.waited_at is not None, 60)
+            assert self.turn.wait_for(lambda: self._handed_on(me, seen), 60)
+
+    def _handed_on(self, me: int, seen: list[int]) -> bool:
+        others = (n for n in range(READERS) if n != me)
+        return any(self.entries[n] > seen[n] or self.stuck[n] or self.done[n] for n in others)
+
+    def update(self, change: Callable[[], None]) -> None:
+        with self.turn:
+            change()
+            self.turn.notify_all()
+
+    def flock(self, fd: int, operation: int) -> None:
+        """The flock of the thread running it, which records when it has to wait."""
+        if operation & (fcntl.LOCK_UN | fcntl.LOCK_NB):
+            return self.real_flock(fd, operation)
+        try:
+            return self.real_flock(fd, operation | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        name = threading.current_thread().name
+        me = _reader(name)
+        if me is not None:
+            return self._reader_waits(me, fd, operation)
+        if name == "writer" and not stat.S_ISDIR(os.fstat(fd).st_mode) and self.waited_at is None:
+            self.update(lambda: setattr(self, "waited_at", self.reads))  # the readers hold the lock
+            self.real_flock(fd, operation)
+            return self.update(lambda: setattr(self, "locked_at", self.reads))
+        return self.real_flock(fd, operation)
+
+    def _reader_waits(self, me: int, fd: int, operation: int) -> None:
+        self.update(lambda: self.stuck.__setitem__(me, True))  # this reader can't enter while it waits
+        try:
+            self.real_flock(fd, operation)
+        finally:
+            self.update(lambda: self.stuck.__setitem__(me, False))
+
+
+def test_a_stream_of_overlapping_loads_lets_a_waiting_writer_in_within_one_load_per_reader(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-061: two readers load in a loop and hand the shared lock on, so it is never free between loads. The
+    relay parks on a reader that holds the lock, and the writer starts then, so it has to wait for the lock. It
+    gets it after at most one more load per reader: a load that starts while a writer waits yields to it."""
+    service = _service(lamp_arm, legacy)
+    assert service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY).decision_id is not None
+    relay = _Relay(fences_module.fcntl.flock)
+    real_read = policy_module.read_confined
+
+    def relaying_read(root: object, path: str, **options: Any) -> bytes | None:
+        data = real_read(root, path, **options)  # type: ignore[arg-type]
+        me = _reader(threading.current_thread().name)
+        if me is not None and path == POLICY:
+            relay.inside(me)  # this load holds the lock shared here
+        return data
+
+    monkeypatch.setattr(policy_module, "read_confined", relaying_read)
+    monkeypatch.setattr(fences_module.fcntl, "flock", relay.flock)
+    loads: list[PolicyLoad] = []
+    changes: list[PolicyChangeOutcome] = []
+
+    def read(me: int) -> None:
+        try:
+            for _ in range(READS_EACH):
+                loads.append(service.load())
+                relay.update(lambda: setattr(relay, "reads", relay.reads + 1))
+        finally:
+            relay.update(lambda: relay.done.__setitem__(me, True))
+
+    def write() -> None:
+        changes.append(service.set(DefaultChange(Mode.ask, "Ask."), today=TODAY))
+
+    with contextlib.ExitStack() as stack:
+        for n in range(READERS):
+            reader = threading.Thread(target=read, args=(n,), name=f"reader-{n}")
+            reader.start()
+            stack.callback(reader.join, 60)
+        with relay.turn:  # a reader holds the lock, parked, before the writer starts
+            assert relay.turn.wait_for(lambda: relay.parked >= 1, 60)
+        writer = threading.Thread(target=write, name="writer")
+        writer.start()
+        stack.callback(writer.join, 60)
+
+    assert relay.parked >= 1
+    assert relay.waited_at is not None  # the writer's try of the lock failed: it waited
+    assert relay.waited_at >= PARK_AT
+    assert relay.locked_at is not None
+    assert relay.locked_at - relay.waited_at <= READERS
+    assert relay.waited_at + READERS < READERS * READS_EACH  # loads were still to come when it got in
+    assert len(loads) == READERS * READS_EACH
+    assert all(load.policy is not None for load in loads), [load.findings for load in loads]
+    [change] = changes
+    assert change.decision_id is not None
