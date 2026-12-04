@@ -8,4 +8,5 @@ export declare const validateVersionPartsPayload: ValidateFunction;
 export declare const validatesealed_part: ValidateFunction;
 export declare const validatepart_output: ValidateFunction;
 export declare const validateversion_folder: ValidateFunction;
+export declare const validatereadable_version_folder: ValidateFunction;
 export declare const validateversion_output_path: ValidateFunction;

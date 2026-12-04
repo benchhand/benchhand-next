@@ -16,9 +16,9 @@ direction: right
     label: "VersionPartsPayload  «type»"
     shape: sql_table
     "version": "version" { constraint: "req" }
-    "path": "version_folder" { constraint: "req" }
+    "path": "readable_version_folder" { constraint: "req" }
     "manifest_sha256": "sha256" { constraint: "req" }
-    "build_digest": "sha256" { constraint: "req" }
+    "build_digest": "sha256"
     "parts": "sealed_part[]" { constraint: "req" }
     "assembly_outputs": "part_output[]"
   }

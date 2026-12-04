@@ -61,15 +61,38 @@ model VersionSealPayload {
   recovered?: recovered_seal;
 }
 
-/** One staged check the seal carried, by its staged identity and its sealed path */
+/** One staged check the seal carried, by its staged identity and its sealed path. A version is never a carried check, so the kind is never versions */
+@extension(
+  "if",
+  #{ properties: #{ kind: #{ `const`: "versions" } }, required: #["kind"] }
+)
+@extension(
+  "then",
+  #{ properties: #{ kind: #{ not: #{ `const`: "versions" } } } }
+)
 model carried_entry {
-  ...Records.SealIntent.carried_check;
+  /** The check's bundle kind, never versions */
+  kind: Records.BundleManifest.BundleKind;
+
+  ...OmitProperties<Records.SealIntent.carried_check, "kind">;
 
   /** Where the seal sealed the check: .benchhand/sealed/<kind>/<V>/<S> */
   sealed_path: sealed_check_path;
 }
 
-/** One staged check the seal didn't carry, by its staged identity. changed_inputs is present exactly when the reason is changed_input */
+/** One staged check the seal didn't carry, by its staged identity. A version is never a carried check, so the kind is never versions. changed_inputs is present exactly when the reason is changed_input */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{
+        properties: #{ kind: #{ `const`: "versions" } },
+        required: #["kind"],
+      },
+      then: #{ properties: #{ kind: #{ not: #{ `const`: "versions" } } } },
+    }
+  ]
+)
 @extension(
   "if",
   #{
@@ -80,12 +103,16 @@ model carried_entry {
 @extension("then", #{ required: #["changed_inputs"] })
 @extension("else", #{ not: #{ required: #["changed_inputs"] } })
 model not_carried_entry {
-  ...Records.SealIntent.carried_check;
+  /** The check's bundle kind, never versions */
+  kind: Records.BundleManifest.BundleKind;
+
+  ...OmitProperties<Records.SealIntent.carried_check, "kind">;
   reason: not_carried_reason;
 
-  /** The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot */
+  /** The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot; none holds a NUL */
   @minItems(1)
   @uniqueItems
+  @extension("not", #{ contains: #{ pattern: "\\u0000" } })
   changed_inputs?: Common.Finding.ProjectPath[];
 }
 
@@ -107,7 +134,7 @@ union managed_file {
 model recovered_seal {
   /** The interrupted seal's version label */
   version: Records.Common.version;
-  // STUB(no source names the completed steps): what recovery completed joins once the spec names its identifiers.
+  // STUB(bhn-8r96): what recovery completed joins once the spec names its identifiers.
 }
 
 /** A carried check's sealed folder: .benchhand/sealed/<kind>/<V>/<S>, with <S> one path segment, never . or .. */

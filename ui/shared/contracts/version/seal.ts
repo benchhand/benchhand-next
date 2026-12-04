@@ -2,6 +2,32 @@
 // Source: contracts/version/seal.tsp
 
 /**
+ * One staged check the seal didn't carry, by its staged identity. A version is never a carried check, so the kind is never versions. changed_inputs is present exactly when the reason is changed_input
+ */
+export type NotCarriedEntry = {
+  /**
+   * The check's bundle kind, never versions
+   */
+  kind: "versions" | "checks" | "analysis" | "motion" | "drawings" | "renders" | "captures" | "concept" | "docsets";
+  /**
+   * The check's subject, the <S> folder of its staged and sealed paths, such as LMP-0001
+   */
+  subject: string;
+  /**
+   * The sha256 of the raw bytes of the staged result's manifest.json
+   */
+  staged_manifest_sha256: string;
+  reason: NotCarriedReason;
+  /**
+   * The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot; none holds a NUL
+   *
+   * @minItems 1
+   *
+   * Items: A file path relative to the project root, with / separators, no .. segment and no drive letter
+   */
+  changed_inputs?: [string, ...string[]];
+};
+/**
  * Why a seal didn't carry a staged check (FR-057, FR-062): other_build, it ran against another build; changed_input, an input it recorded differs from the seal's snapshot; manifest_unverified, its staged manifest doesn't verify; writer_unverified, the seal can't confirm benchhand's writer published it
  */
 export type NotCarriedReason = "other_build" | "changed_input" | "manifest_unverified" | "writer_unverified";
@@ -61,11 +87,11 @@ export interface VersionSealPayload {
   recovered?: RecoveredSeal;
 }
 /**
- * One staged check the seal carried, by its staged identity and its sealed path
+ * One staged check the seal carried, by its staged identity and its sealed path. A version is never a carried check, so the kind is never versions
  */
 export interface CarriedEntry {
   /**
-   * The check's bundle kind. A version is never a carried check, so the kind is never versions
+   * The check's bundle kind, never versions
    */
   kind: "versions" | "checks" | "analysis" | "motion" | "drawings" | "renders" | "captures" | "concept" | "docsets";
   /**
@@ -80,32 +106,6 @@ export interface CarriedEntry {
    * Where the seal sealed the check: .benchhand/sealed/<kind>/<V>/<S>
    */
   sealed_path: string;
-}
-/**
- * One staged check the seal didn't carry, by its staged identity. changed_inputs is present exactly when the reason is changed_input
- */
-export interface NotCarriedEntry {
-  /**
-   * The check's bundle kind. A version is never a carried check, so the kind is never versions
-   */
-  kind: "versions" | "checks" | "analysis" | "motion" | "drawings" | "renders" | "captures" | "concept" | "docsets";
-  /**
-   * The check's subject, the <S> folder of its staged and sealed paths, such as LMP-0001
-   */
-  subject: string;
-  /**
-   * The sha256 of the raw bytes of the staged result's manifest.json
-   */
-  staged_manifest_sha256: string;
-  reason: NotCarriedReason;
-  /**
-   * The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot
-   *
-   * @minItems 1
-   *
-   * Items: A file path relative to the project root, with / separators, no .. segment and no drive letter
-   */
-  changed_inputs?: [string, ...string[]];
 }
 /**
  * The interrupted seal this seal completed first; absent when there was none

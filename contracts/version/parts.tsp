@@ -24,19 +24,28 @@ model VersionPartsInput {
   pn?: Records.Common.pn;
 }
 
-/** The parts of a sealed version, each with the outputs built for it, then the outputs that no part lists. That each output is a files key of the version's manifest.json, that a part's outputs are its build.json outputs, and that assembly_outputs is absent exactly when the call gave a pn, are tool rules, not schema rules */
+/** The parts of a sealed version, each with the outputs built for it, then the outputs that no part lists. A prototype version, read where it lies under hw/versions/ with the record-migration flag on (FR-005), has no build digest, and its parts have empty outputs (FR-050). That each output is a files key of the version's manifest.json, that a part's outputs are its build.json outputs, that a prototype version's parts have empty outputs, and that assembly_outputs is absent exactly when the call gave a pn, are tool rules, not schema rules */
+@extension(
+  "if",
+  #{
+    properties: #{ path: #{ pattern: "^\\.benchhand/" } },
+    required: #["path"],
+  }
+)
+@extension("then", #{ required: #["build_digest"] })
+@extension("else", #{ not: #{ required: #["build_digest"] } })
 model VersionPartsPayload {
   /** The sealed version's label */
   version: Records.Common.version;
 
-  /** The sealed version folder, project-relative */
-  path: version_folder;
+  /** The sealed version folder, project-relative: .benchhand/sealed/versions/<V>, or a prototype version's hw/versions/<V> */
+  path: readable_version_folder;
 
   /** The version digest: the sha256 of the raw bytes of the version's manifest.json */
   manifest_sha256: Records.Common.sha256;
 
-  /** The build digest of the staged build the version sealed */
-  build_digest: Records.Common.sha256;
+  /** The build digest of the staged build the version sealed; absent exactly for a prototype version, whose manifest names none */
+  build_digest?: Records.Common.sha256;
 
   /** The version's parts, or the one part the call named; empty when the version has none */
   parts: sealed_part[];
@@ -71,12 +80,16 @@ model part_output {
   present: boolean;
 }
 
-/** A sealed version folder: .benchhand/sealed/versions/<V> */
+/** A sealed version folder: .benchhand/sealed/versions/<V>. The folder a seal writes */
 @pattern("^\\.benchhand/sealed/versions/v[1-9][0-9]*$")
 scalar version_folder extends string;
 
-/** A path within a version folder, under build/, with / separators and no .. anywhere */
-@pattern("^build/[^/\\\\][^\\\\]*$")
+/** A version folder version.parts reads: a sealed one, .benchhand/sealed/versions/<V>, or a prototype one read where it lies, hw/versions/<V> (FR-005) */
+@pattern("^(\\.benchhand/sealed|hw)/versions/v[1-9][0-9]*$")
+scalar readable_version_folder extends string;
+
+/** A path within a version folder, under build/, with / separators, no NUL and no .. anywhere */
+@pattern("^build/[^/\\\\\\u0000][^\\\\\\u0000]*$")
 @extension("not", #{ pattern: "\\.\\." })
 scalar version_output_path extends string;
 
@@ -119,6 +132,15 @@ scalar version_output_path extends string;
     path: ".benchhand/sealed/versions/v1",
     manifest_sha256: "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
     build_digest: "f9e8d7c6b5a40312f9e8d7c6b5a40312f9e8d7c6b5a40312f9e8d7c6b5a40312",
+    parts: #[#{ pn: "LMP-0001", rev: "X1", outputs: #[] }],
+  }
+);
+@@example(
+  VersionPartsPayload,
+  #{
+    version: "v1",
+    path: "hw/versions/v1",
+    manifest_sha256: "1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
     parts: #[#{ pn: "LMP-0001", rev: "X1", outputs: #[] }],
   }
 );

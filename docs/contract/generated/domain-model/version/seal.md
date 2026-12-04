@@ -41,26 +41,26 @@ The version a seal published, with each staged check it carried and each it didn
 
 ### `carried_entry`
 
-One staged check the seal carried, by its staged identity and its sealed path
+One staged check the seal carried, by its staged identity and its sealed path. A version is never a carried check, so the kind is never versions
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | `BundleKind` | yes | The check's bundle kind. A version is never a carried check, so the kind is never versions |
+| `kind` | `BundleKind` | yes | The check's bundle kind, never versions |
 | `subject` | `carried_subject` | yes | The check's subject, the \<S> folder of its staged and sealed paths, such as LMP-0001 |
 | `staged_manifest_sha256` | `sha256` | yes | The sha256 of the raw bytes of the staged result's manifest.json |
 | `sealed_path` | `sealed_check_path` | yes | Where the seal sealed the check: .benchhand/sealed/\<kind>/\<V>/\<S> |
 
 ### `not_carried_entry`
 
-One staged check the seal didn't carry, by its staged identity. changed_inputs is present exactly when the reason is changed_input
+One staged check the seal didn't carry, by its staged identity. A version is never a carried check, so the kind is never versions. changed_inputs is present exactly when the reason is changed_input
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | `BundleKind` | yes | The check's bundle kind. A version is never a carried check, so the kind is never versions |
+| `kind` | `BundleKind` | yes | The check's bundle kind, never versions |
 | `subject` | `carried_subject` | yes | The check's subject, the \<S> folder of its staged and sealed paths, such as LMP-0001 |
 | `staged_manifest_sha256` | `sha256` | yes | The sha256 of the raw bytes of the staged result's manifest.json |
 | `reason` | `not_carried_reason = other_build\|changed_input\|manifest_unverified\|writer_unverified` | yes |  |
-| `changed_inputs` | `ProjectPath[1..*]` | no | The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot |
+| `changed_inputs` | `ProjectPath[1..*]` | no | The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot; none holds a NUL |
 
 ### `recovered_seal`
 

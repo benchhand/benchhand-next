@@ -2,11 +2,15 @@
 // Source: contracts/version/parts.tsp
 
 /**
- * A sealed version folder: .benchhand/sealed/versions/<V>
+ * A sealed version folder: .benchhand/sealed/versions/<V>. The folder a seal writes
  */
 export type VersionFolder = string;
 /**
- * A path within a version folder, under build/, with / separators and no .. anywhere
+ * A version folder version.parts reads: a sealed one, .benchhand/sealed/versions/<V>, or a prototype one read where it lies, hw/versions/<V> (FR-005)
+ */
+export type ReadableVersionFolder = string;
+/**
+ * A path within a version folder, under build/, with / separators, no NUL and no .. anywhere
  */
 export type VersionOutputPath = string;
 
@@ -24,7 +28,7 @@ export interface VersionPartsArgumentsProvisional {
   pn?: string;
 }
 /**
- * The parts of a sealed version, each with the outputs built for it, then the outputs that no part lists. That each output is a files key of the version's manifest.json, that a part's outputs are its build.json outputs, and that assembly_outputs is absent exactly when the call gave a pn, are tool rules, not schema rules
+ * The parts of a sealed version, each with the outputs built for it, then the outputs that no part lists. A prototype version, read where it lies under hw/versions/ with the record-migration flag on (FR-005), has no build digest, and its parts have empty outputs (FR-050). That each output is a files key of the version's manifest.json, that a part's outputs are its build.json outputs, that a prototype version's parts have empty outputs, and that assembly_outputs is absent exactly when the call gave a pn, are tool rules, not schema rules
  */
 export interface VersionPartsPayload {
   /**
@@ -32,7 +36,7 @@ export interface VersionPartsPayload {
    */
   version: string;
   /**
-   * The sealed version folder, project-relative
+   * The sealed version folder, project-relative: .benchhand/sealed/versions/<V>, or a prototype version's hw/versions/<V>
    */
   path: string;
   /**
@@ -40,9 +44,9 @@ export interface VersionPartsPayload {
    */
   manifest_sha256: string;
   /**
-   * The build digest of the staged build the version sealed
+   * The build digest of the staged build the version sealed; absent exactly for a prototype version, whose manifest names none
    */
-  build_digest: string;
+  build_digest?: string;
   /**
    * The version's parts, or the one part the call named; empty when the version has none
    */

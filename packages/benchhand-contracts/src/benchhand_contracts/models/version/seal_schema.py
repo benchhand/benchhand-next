@@ -58,7 +58,7 @@ class RecoveredSeal(ContractModel):
 
 class CarriedEntry(ContractModel):
     """
-    One staged check the seal carried, by its staged identity and its sealed path
+    One staged check the seal carried, by its staged identity and its sealed path. A version is never a carried check, so the kind is never versions
     """
 
     model_config = ConfigDict(
@@ -67,7 +67,7 @@ class CarriedEntry(ContractModel):
     )
     kind: bundle_manifest_schema.BundleKind
     """
-    The check's bundle kind. A version is never a carried check, so the kind is never versions
+    The check's bundle kind, never versions
     """
     subject: Annotated[str, Field(min_length=1, pattern="^[^/\\\\\\u0000]+$")]
     """
@@ -85,7 +85,7 @@ class CarriedEntry(ContractModel):
 
 class NotCarriedEntry(ContractModel):
     """
-    One staged check the seal didn't carry, by its staged identity. changed_inputs is present exactly when the reason is changed_input
+    One staged check the seal didn't carry, by its staged identity. A version is never a carried check, so the kind is never versions. changed_inputs is present exactly when the reason is changed_input
     """
 
     model_config = ConfigDict(
@@ -94,7 +94,7 @@ class NotCarriedEntry(ContractModel):
     )
     kind: bundle_manifest_schema.BundleKind
     """
-    The check's bundle kind. A version is never a carried check, so the kind is never versions
+    The check's bundle kind, never versions
     """
     subject: Annotated[str, Field(min_length=1, pattern="^[^/\\\\\\u0000]+$")]
     """
@@ -110,7 +110,7 @@ class NotCarriedEntry(ContractModel):
         Field(min_length=1),
     ] = None
     """
-    The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot
+    The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot; none holds a NUL
     """
 
 

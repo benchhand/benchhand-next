@@ -121,32 +121,58 @@ Example:
 
 ### `carried_entry`
 
-One staged check the seal carried, by its staged identity and its sealed path
+One staged check the seal carried, by its staged identity and its sealed path. A version is never a carried check, so the kind is never versions
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `kind` | [`BundleKind`](../record/bundle-manifest.md#bundlekind) | yes | The check's bundle kind. A version is never a carried check, so the kind is never versions `not: {"const": "versions"}` |
+| `kind` | [`BundleKind`](../record/bundle-manifest.md#bundlekind) | yes | The check's bundle kind, never versions |
 | `subject` | [`carried_subject`](../record/seal-intent.md#carried_subject) | yes | The check's subject, the \<S> folder of its staged and sealed paths, such as LMP-0001 |
 | `staged_manifest_sha256` | [`sha256`](../record/common.md#sha256) | yes | The sha256 of the raw bytes of the staged result's manifest.json |
 | `sealed_path` | [`sealed_check_path`](#sealed_check_path) | yes | Where the seal sealed the check: .benchhand/sealed/\<kind>/\<V>/\<S> |
 
 No other properties are allowed.
 
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "kind"
+    ],
+    "properties": {
+      "kind": {
+        "const": "versions"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "kind": {
+        "not": {
+          "const": "versions"
+        }
+      }
+    }
+  }
+}
+```
+
 ### `not_carried_entry`
 
-One staged check the seal didn't carry, by its staged identity. changed_inputs is present exactly when the reason is changed_input
+One staged check the seal didn't carry, by its staged identity. A version is never a carried check, so the kind is never versions. changed_inputs is present exactly when the reason is changed_input
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `kind` | [`BundleKind`](../record/bundle-manifest.md#bundlekind) | yes | The check's bundle kind. A version is never a carried check, so the kind is never versions `not: {"const": "versions"}` |
+| `kind` | [`BundleKind`](../record/bundle-manifest.md#bundlekind) | yes | The check's bundle kind, never versions |
 | `subject` | [`carried_subject`](../record/seal-intent.md#carried_subject) | yes | The check's subject, the \<S> folder of its staged and sealed paths, such as LMP-0001 |
 | `staged_manifest_sha256` | [`sha256`](../record/common.md#sha256) | yes | The sha256 of the raw bytes of the staged result's manifest.json |
 | `reason` | [`not_carried_reason`](#not_carried_reason) | yes |  |
-| `changed_inputs` | array of [`ProjectPath`](../common/finding.md#projectpath) | no | The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot `minItems: 1`, `uniqueItems: true` |
+| `changed_inputs` | array of [`ProjectPath`](../common/finding.md#projectpath) | no | The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot; none holds a NUL `minItems: 1`, `uniqueItems: true`, `not: {"contains": {"pattern": "\\u0000"}}` |
 
 No other properties are allowed.
 
@@ -174,6 +200,32 @@ Condition:
       "required": [
         "changed_inputs"
       ]
+    }
+  }
+}
+```
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "kind"
+    ],
+    "properties": {
+      "kind": {
+        "const": "versions"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "kind": {
+        "not": {
+          "const": "versions"
+        }
+      }
     }
   }
 }

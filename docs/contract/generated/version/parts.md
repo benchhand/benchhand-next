@@ -37,20 +37,49 @@ Example:
 
 ### `VersionPartsPayload`
 
-The parts of a sealed version, each with the outputs built for it, then the outputs that no part lists. That each output is a files key of the version's manifest.json, that a part's outputs are its build.json outputs, and that assembly_outputs is absent exactly when the call gave a pn, are tool rules, not schema rules
+The parts of a sealed version, each with the outputs built for it, then the outputs that no part lists. A prototype version, read where it lies under hw/versions/ with the record-migration flag on (FR-005), has no build digest, and its parts have empty outputs (FR-050). That each output is a files key of the version's manifest.json, that a part's outputs are its build.json outputs, that a prototype version's parts have empty outputs, and that assembly_outputs is absent exactly when the call gave a pn, are tool rules, not schema rules
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `version` | [`version`](../record/common.md#version) | yes | The sealed version's label |
-| `path` | [`version_folder`](#version_folder) | yes | The sealed version folder, project-relative |
+| `path` | [`readable_version_folder`](#readable_version_folder) | yes | The sealed version folder, project-relative: .benchhand/sealed/versions/\<V>, or a prototype version's hw/versions/\<V> |
 | `manifest_sha256` | [`sha256`](../record/common.md#sha256) | yes | The version digest: the sha256 of the raw bytes of the version's manifest.json |
-| `build_digest` | [`sha256`](../record/common.md#sha256) | yes | The build digest of the staged build the version sealed |
+| `build_digest` | [`sha256`](../record/common.md#sha256) | no | The build digest of the staged build the version sealed; absent exactly for a prototype version, whose manifest names none |
 | `parts` | array of [`sealed_part`](#sealed_part) | yes | The version's parts, or the one part the call named; empty when the version has none |
 | `assembly_outputs` | array of [`part_output`](#part_output) | no | The outputs that no part lists; absent when the call gave a pn |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "path"
+    ],
+    "properties": {
+      "path": {
+        "pattern": "^\\.benchhand/"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "build_digest"
+    ]
+  },
+  "else": {
+    "not": {
+      "required": [
+        "build_digest"
+      ]
+    }
+  }
+}
+```
 
 Example:
 
@@ -102,6 +131,23 @@ Example:
 }
 ```
 
+Example:
+
+```json
+{
+  "version": "v1",
+  "path": "hw/versions/v1",
+  "manifest_sha256": "1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+  "parts": [
+    {
+      "pn": "LMP-0001",
+      "rev": "X1",
+      "outputs": []
+    }
+  ]
+}
+```
+
 ### `sealed_part`
 
 One part of a sealed version
@@ -133,16 +179,24 @@ No other properties are allowed.
 
 ### `version_folder`
 
-A sealed version folder: .benchhand/sealed/versions/\<V>
+A sealed version folder: .benchhand/sealed/versions/\<V>. The folder a seal writes
 
 Type: string
 
 Constraints: `pattern: "^\\.benchhand/sealed/versions/v[1-9][0-9]*$"`
 
-### `version_output_path`
+### `readable_version_folder`
 
-A path within a version folder, under build/, with / separators and no .. anywhere
+A version folder version.parts reads: a sealed one, .benchhand/sealed/versions/\<V>, or a prototype one read where it lies, hw/versions/\<V> (FR-005)
 
 Type: string
 
-Constraints: `pattern: "^build/[^/\\\\][^\\\\]*$"`, `not: {"pattern": "\\.\\."}`
+Constraints: `pattern: "^(\\.benchhand/sealed|hw)/versions/v[1-9][0-9]*$"`
+
+### `version_output_path`
+
+A path within a version folder, under build/, with / separators, no NUL and no .. anywhere
+
+Type: string
+
+Constraints: `pattern: "^build/[^/\\\\\\u0000][^\\\\\\u0000]*$"`, `not: {"pattern": "\\.\\."}`
