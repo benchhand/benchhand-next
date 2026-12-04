@@ -17,13 +17,14 @@ import pytest
 from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage.paths import (
     Folder,
+    GitChain,
+    GitEntry,
     GitFile,
     PathRefusal,
     ProjectAnchor,
     RootName,
     SafeRoot,
     StateAnchor,
-    open_git_target,
     relative_parts,
 )
 
@@ -665,21 +666,28 @@ def test_the_legacy_record_is_a_read_only_root_only_with_the_flag(
 # The git anchor (FR-023) and the state anchor (FR-042).
 
 
+def _git_entry(anchor: ProjectAnchor) -> GitChain | GitFile | PathRefusal:
+    entry = anchor.find_git()
+    assert isinstance(entry, GitEntry)
+    with entry:
+        return entry.open()
+
+
 def test_a_git_folder_is_a_read_only_root(anchor: ProjectAnchor, project: Path, tmp_path: Path) -> None:
     (project / ".git" / "refs").mkdir(parents=True)
     (project / ".git" / "HEAD").write_bytes(b"ref: refs/heads/main\n")
-    entry = anchor.git_entry()
-    assert isinstance(entry, SafeRoot)
-    with entry:
-        fd = entry.open_file("HEAD")
+    entry = _git_entry(anchor)
+    assert isinstance(entry, GitChain)
+    with entry, entry.root(in_project=True) as root:
+        fd = root.open_file("HEAD")
         assert isinstance(fd, int) and _read(fd) == b"ref: refs/heads/main\n"
-        _refused(entry.replace("HEAD", b"x"), tmp_path, ".git/HEAD")
-        _refused(entry.make_folders("refs/x"), tmp_path, ".git/refs")
+        _refused(root.replace("HEAD", b"x"), tmp_path, ".git/HEAD")
+        _refused(root.make_folders("refs/x"), tmp_path, ".git/refs")
 
 
 def test_a_git_file_is_opened_for_reading(anchor: ProjectAnchor, project: Path) -> None:
     (project / ".git").write_bytes(b"gitdir: /somewhere\n")
-    entry = anchor.git_entry()
+    entry = _git_entry(anchor)
     assert isinstance(entry, GitFile)
     assert _read(entry.fd) == b"gitdir: /somewhere\n"
 
@@ -689,23 +697,50 @@ def test_a_linked_git_entry_is_refused(
     anchor: ProjectAnchor, project: Path, outside: Path, tmp_path: Path, target: str
 ) -> None:
     (project / ".git").symlink_to(outside if target == "folder" else outside / "f")
-    _refused(anchor.git_entry(), tmp_path, ".git")
+    _refused(_git_entry(anchor), tmp_path, ".git")
 
 
-def test_a_gitdir_target_walks_the_same_way(outside: Path, tmp_path: Path) -> None:
-    """The target is opened by its own path; below it no link is followed, and nothing is written."""
+def test_the_nearest_git_entry_above_the_project_is_found(tmp_path: Path) -> None:
+    """A project below a repository's top level finds the repository's `.git`, two levels up."""
+    inner = tmp_path / "repo" / "a" / "b"
+    inner.mkdir(parents=True)
+    (tmp_path / "repo" / ".git").mkdir()
+    with ProjectAnchor.open(ProjectLayout(inner)) as anchor:
+        entry = anchor.find_git()
+        assert isinstance(entry, GitEntry)
+        with entry:
+            assert (entry.holder.ups, entry.in_project) == (2, False)
+            assert entry.holder.identity() == _identity(tmp_path / "repo")
+
+
+def test_a_gitdir_pointer_is_walked_part_by_part(outside: Path, tmp_path: Path) -> None:
+    """Each part is opened from the folder before it with no link followed; below the target nothing is
+    followed or written either."""
     target = tmp_path / "common" / "worktrees" / "one"
     target.mkdir(parents=True)
     (target / "HEAD").write_bytes(b"ref: refs/heads/one\n")
     (target / "commondir").symlink_to(outside / "f")
-    root = open_git_target(target)
-    assert isinstance(root, SafeRoot)
-    with root:
-        fd = root.open_file("HEAD")
-        assert isinstance(fd, int) and _read(fd) == b"ref: refs/heads/one\n"
-        _refused(root.open_file("commondir"), tmp_path)  # outside the project: no path is named
-        _refused(root.replace("HEAD", b"x"), tmp_path)
+    (tmp_path / "alias").symlink_to(tmp_path / "common")
+    with ProjectAnchor.open(ProjectLayout(tmp_path)) as anchor:
+        holder = GitChain([os.dup(anchor.fd)], [], absolute=False, ups=0)
+        with holder:
+            _refused(holder.walk("alias/worktrees/one"), tmp_path)
+            _refused(holder.walk("common/../alias/worktrees/one"), tmp_path)
+            walked = holder.walk(f"{tmp_path}/common//worktrees/./one/../one")
+            assert isinstance(walked, GitChain)
+            with walked, walked.root() as root:
+                assert walked.names[-3:] == ["common", "worktrees", "one"]
+                assert walked.identity() == _identity(target)
+                fd = root.open_file("HEAD")
+                assert isinstance(fd, int) and _read(fd) == b"ref: refs/heads/one\n"
+                _refused(root.open_file("commondir"), tmp_path)  # outside the project: no path is named
+                _refused(root.replace("HEAD", b"x"), tmp_path)
     _unchanged(outside)
+
+
+def _identity(path: Path) -> tuple[int, int]:
+    found = path.stat()
+    return (found.st_dev, found.st_ino)
 
 
 def test_a_state_anchor_makes_its_folders_private_whatever_the_umask(tmp_path: Path) -> None:
