@@ -124,8 +124,10 @@ def _candidate(entry: object) -> Candidate:
     n, summary, acceptance, cut = (entry.get(key) for key in ("n", "summary", "acceptance", "cut"))
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:
         raise ValueError(f"candidate n must be a positive integer, got {n!r}")
-    if not isinstance(summary, str) or not summary or not isinstance(acceptance, str) or not acceptance:
-        raise ValueError(f"candidate {n} needs a `summary` path and an `acceptance` command id")
+    if not isinstance(summary, str) or not isinstance(acceptance, str):
+        raise ValueError(
+            f'candidate {n} needs a `summary` path and an `acceptance` command id, or "" until set'
+        )
     if cut is not None and not isinstance(cut, str):
         raise ValueError(f"candidate {n}: `cut` must be a bead id")
     return Candidate(n, summary, acceptance, cut or "")
@@ -157,12 +159,20 @@ def release_label(config: dict) -> str:
 # --- the tag against the configured candidates -------------------------------------------------------------
 
 
-def _candidate_problems(candidate: Candidate, commands: dict[str, dict]) -> tuple[list[str], bool]:
-    """What is wrong with a candidate's entry, and whether its phase summary is in the tree."""
-    problems = []
-    if candidate.acceptance not in commands:
-        problems.append(f"rc.{candidate.n}: its acceptance command {candidate.acceptance} is not configured")
-    return problems, (REPO_ROOT / candidate.summary).is_file()
+def _candidate_problems(candidate: Candidate, commands: dict[str, dict]) -> tuple[list[str], list[str]]:
+    """What is wrong with a candidate's entry, and what it still lacks before its tag: a phase summary in the
+    tree, and an acceptance command once the lead sets one. An empty `summary` or `acceptance` is not set yet."""
+    name = f"rc.{candidate.n}"
+    problems, pending = [], []
+    if not candidate.acceptance:
+        pending.append(f"{name}: no acceptance command is set yet")
+    elif candidate.acceptance not in commands:
+        problems.append(f"{name}: its acceptance command {candidate.acceptance} is not configured")
+    if not candidate.summary:
+        pending.append(f"{name}: no phase summary is set yet")
+    elif not (REPO_ROOT / candidate.summary).is_file():
+        pending.append(f"{name}: its phase summary {candidate.summary} is not in the tree")
+    return problems, pending
 
 
 def _scope(tag: Tag | None, listed: list[Candidate]) -> tuple[list[Candidate], str]:
@@ -190,8 +200,9 @@ def _covered(config: dict, tag: Tag | None) -> tuple[list[Candidate], str, str |
 
 def check_candidate(config: dict, tag_name: str | None) -> Result:
     """The tag names the configured release, its candidate is configured, and each candidate up to it has its
-    acceptance command configured and its phase summary in the tree. Without a tag (a pull request run) a missing
-    summary is listed, not failed: it is needed before that candidate's tag."""
+    acceptance command configured and its phase summary in the tree. Without a tag (a pull request run) what a
+    candidate still lacks (a summary, an acceptance command not set yet) is listed, not failed: it is needed
+    before that candidate's tag, and a tag that covers the candidate fails until then."""
     title = "The tag's candidate is configured, with its phase summary and acceptance"
     try:
         tag = None if tag_name is None else parse_tag(tag_name)
@@ -204,13 +215,12 @@ def check_candidate(config: dict, tag_name: str | None) -> Result:
     problems: list[str] = []
     missing: list[str] = []
     for candidate in covered:
-        found, present = _candidate_problems(candidate, commands)
+        found, pending = _candidate_problems(candidate, commands)
         problems += found
-        if not present:
-            missing.append(f"rc.{candidate.n}: its phase summary {candidate.summary} is not in the tree")
+        missing += pending
     if problems or (missing and tag is not None):
         return Result("candidate", title, FAIL, f"{reading}: " + "; ".join(problems + missing))
-    summaries = ", ".join(f"rc.{c.n} {c.summary}" for c in covered)
+    summaries = ", ".join(f"rc.{c.n} {c.summary}" for c in covered if c.summary)
     later = f"; needed before the tag: {'; '.join(missing)}" if missing else ""
     return Result("candidate", title, PASS, f"{reading}; {summaries}{later}")
 
@@ -373,7 +383,7 @@ def check_sign_offs(config: dict, tag: Tag, evidence: Path) -> list[Result]:
     results = []
     for candidate in due:
         name = f"rc/v{tag.base}-rc.{candidate.n}"
-        title = f"The owner signed off {name} ({candidate.summary})"
+        title = f"The owner signed off {name} ({candidate.summary or 'no phase summary set'})"
         record = records.get(name)
         problem = unusable or ("no record" if record is None else _sign_off_problem(record))
         if problem or record is None:
@@ -409,14 +419,24 @@ def _gh_json(runner: Runner, url: str) -> object:
 
 
 def check_tag_rulesets(runner: Runner, repo: str) -> Result:
-    """An active tag ruleset restricts update and deletion of `rc/v*` and `v*`, so a release tag can't move
+    """A tag ruleset of the known-safe shape (rulesets.py) protects `rc/v*` and `v*`, so a release tag can't move
     between the release run's check and the publication. Raises when the rulesets can't be read."""
     title = "Release tags can't be moved or deleted (tag ruleset)"
-    problems = rulesets.unprotected(rulesets.tag_rulesets(lambda url: _gh_json(runner, url), repo))
-    if problems:
+    safe, problems = rulesets.safe_ruleset(rulesets.tag_rulesets(lambda url: _gh_json(runner, url), repo))
+    if safe is None:
         return Result("tag-rulesets", title, FAIL, f"{repo}: " + "; ".join(problems))
-    patterns = ", ".join(rulesets.REQUIRED)
-    return Result("tag-rulesets", title, PASS, f"{repo}: {patterns} restrict update and deletion")
+    patterns = " and ".join(rulesets.REQUIRED_INCLUDES)
+    evidence = f"{repo}: {safe} restricts update and deletion of {patterns}, no exclusions, no bypass actors"
+    return Result("tag-rulesets", title, PASS, evidence)
+
+
+def tag_ruleset_results(runner: Runner, repo: str) -> list[Result]:
+    """The ruleset item as the gate reports it: an unreadable ruleset or a missing `gh` is incomplete."""
+    return _guard(
+        "tag-rulesets",
+        "Release tags can't be moved or deleted (tag ruleset)",
+        lambda: [check_tag_rulesets(runner, repo)],
+    )
 
 
 # --- the run -----------------------------------------------------------------------------------------------
@@ -456,11 +476,7 @@ def run_gate(
         results += _guard(
             "sign-offs", "Recorded sign-offs", lambda: check_sign_offs(config, release, evidence)
         )
-        results += _guard(
-            "tag-rulesets",
-            "Release tags can't be moved or deleted (tag ruleset)",
-            lambda: [check_tag_rulesets(runner, release_repo())],
-        )
+        results += tag_ruleset_results(runner, release_repo())
     return results + _command_results(config, runner)
 
 

@@ -33,11 +33,17 @@ The tracker items run one query, `bd list --all --label release:X.Y.Z --json --l
 
 ### The tag ruleset
 
-The release workflow checks that the tag still points at the commit it validated just before it creates and publishes a release ([candidates](candidates.md#prerequisites)). A ruleset that keeps release tags from moving closes the gap after that check. The gate reads the rulesets of the repository that `release.toml` names: `gh api repos/OWNER/NAME/rulesets?includes_parents=true&targets=tag`, then each tag ruleset in full.
+The release workflows check that the tag still points at the commit they validated just before they publish a release ([candidates](candidates.md#prerequisites)). That check and the publication are two API calls, and only a ruleset nobody can get around keeps the tag there in between. So publication needs one. `release-candidate.yml` and `release-publish.yml` run this item (`python -m release_gate check-rulesets`) right before they publish, and stop on any exit but 0. The gate reads the rulesets of the repository that `release.toml` names: `gh api repos/OWNER/NAME/rulesets?includes_parents=true&targets=tag`, then each tag ruleset in full (`/rulesets/{id}`), because the list leaves out the conditions and the bypass actors.
 
-- It passes when, for both `refs/tags/rc/v*` and `refs/tags/v*`, the active tag rulesets that cover the pattern restrict update (`update`) and deletion (`deletion`) between them. A ruleset in `evaluate` or `disabled` mode doesn't count.
-- A ruleset covers a pattern when one of its include patterns matches the pattern's own text, and no exclude pattern matches it or a tag of that form. So `refs/tags/v*`, `refs/tags/**` and `~ALL` cover `refs/tags/v*`, and `refs/tags/v1*` does not. `*` stops at `/` and `**` doesn't, so `refs/tags/*` doesn't cover the candidate tags.
-- It fails (exit 1) when either pattern lacks either restriction. It is incomplete (exit 2) when `gh` is missing or fails, or an answer isn't what the API returns.
+- It passes when at least one tag ruleset has the known-safe shape:
+  - enforcement `active`;
+  - an include list that holds both `refs/tags/rc/v*` and `refs/tags/v*`, or `~ALL`;
+  - an empty exclude list and an empty `bypass_actors`;
+  - rules that include both `update` and `deletion`.
+
+  The repository's ruleset `release-tags` (id 28763779) has this shape.
+- Nothing else passes, however close it comes. These fail (exit 1), and the evidence names what each tag ruleset lacks: an exclusion of any kind, a bypass actor in any mode, a missing rule, or `evaluate` or `disabled` enforcement. So do an include such as `refs/tags/**` that covers the patterns without naming them, and two rulesets that hold one rule each.
+- It is incomplete (exit 2) when `gh` is missing or fails, an answer isn't what the API returns, or a tag ruleset's detail lacks a field the check needs. The API returns `bypass_actors` only to a token that can administer the ruleset, so a read with a weaker token is incomplete, never a pass.
 
 ## Command items in CI
 
@@ -65,7 +71,7 @@ The acceptance tests carry the `wheel` marker as well as their candidate's marke
 1. Write the tests, marked `wheel` and `rcN`, in `tests/test_acceptance_rcN.py`. They install the workspace wheels into a fresh venv, and they use `BENCHHAND_RC_DIST` when it is set, as `tests/test_acceptance_rc1.py` does. They drive the candidate's components from outside the checkout.
 2. Register the marker in `[tool.pytest.ini_options] markers` in `pyproject.toml`.
 3. Add `"acceptance-rcN"` to `TRUSTED_COMMANDS` and a matching `[[command]]` to `release-gate.toml`, with the same argv and `rcN` as the marker.
-4. Add the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and, once the lead creates it, `cut` (the bead id of "Cut X.Y.Z-rc.N").
+4. Set the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and `cut` (the bead id of "Cut X.Y.Z-rc.N"). `release-gate.toml` already lists rc.1 to rc.8 with their cut beads. From rc.2 on, `summary` and `acceptance` are `""`, which means not set yet. Every tag that covers such a candidate fails: its own tag, each later one and the stable tag. None can pass before the lead sets both.
 
 The earlier candidates' items stay. Every candidate runs every acceptance item so far, so rc.4 still proves what rc.1 did.
 
@@ -77,7 +83,7 @@ The earlier candidates' items stay. Every candidate runs every acceptance item s
 | --- | --- | --- |
 | `rc/vX.Y.Z-rc.N` | X.Y.Z is `[release] version`; candidates 1 to N are configured, each with its acceptance command configured and its phase summary in the tree | The rc.N beads, the stubs (listed), the sign-offs of rc.1 to rc.N-1, and the tag ruleset |
 | `vX.Y.Z` | X.Y.Z is `[release] version`; every configured candidate, as above | Every release bead, no open stub, every candidate's sign-off, and the tag ruleset |
-| None | Every configured candidate. A phase summary that isn't in the tree yet is listed, not failed: it is needed before that candidate's tag | Refused with exit 2: full mode needs a tag |
+| None | Every configured candidate. A phase summary that isn't in the tree yet, and a `summary` or `acceptance` that isn't set yet, is listed, not failed: it is needed before that candidate's tag | Refused with exit 2: full mode needs a tag |
 | Anything else | Incomplete | Incomplete |
 
 ## Recorded sign-offs

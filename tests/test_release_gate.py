@@ -160,6 +160,35 @@ def test_a_candidate_whose_acceptance_is_not_configured_fails() -> None:
     assert result.status == FAIL and "acceptance command acceptance-rc1 is not configured" in result.evidence
 
 
+PENDING = {"n": 2, "summary": "", "acceptance": "", "cut": "bhn-cut2"}
+
+
+@pytest.mark.parametrize("tag", ["rc/v0.3.0-rc.2", "rc/v0.3.0-rc.3", "v0.3.0"])
+def test_a_candidate_with_nothing_set_yet_fails_every_tag_that_covers_it(tag: str) -> None:
+    third = PENDING | {"n": 3, "summary": SUMMARY, "acceptance": "acceptance-rc1"}
+    pending = config(candidate=[*config()["candidate"], PENDING, third])
+    result = gate.check_candidate(pending, tag)
+    assert result.status == FAIL
+    assert "rc.2: no acceptance command is set yet" in result.evidence
+    assert "rc.2: no phase summary is set yet" in result.evidence
+
+
+def test_a_candidate_with_nothing_set_yet_leaves_earlier_tags_and_untagged_runs_passing() -> None:
+    pending = config(candidate=[*config()["candidate"], PENDING])
+    assert gate.check_candidate(pending, "rc/v0.3.0-rc.1").status == PASS
+    untagged = gate.check_candidate(pending, None)
+    assert untagged.status == PASS and "needed before the tag: rc.2: no acceptance" in untagged.evidence
+
+
+def test_the_committed_candidates_fail_closed_past_rc1() -> None:
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    cuts = [c.cut for c in gate.candidates(committed)]
+    assert len(cuts) == 8 and all(cut.startswith("bhn-") for cut in cuts)
+    assert gate.check_candidate(committed, "rc/v0.3.0-rc.1").status == PASS
+    for tag in ("rc/v0.3.0-rc.2", "rc/v0.3.0-rc.8", "v0.3.0"):
+        assert gate.check_candidate(committed, tag).status == FAIL, tag
+
+
 def test_candidates_must_be_numbered_from_1() -> None:
     skipped = config(candidate=[{"n": 2, "summary": SUMMARY, "acceptance": "acceptance-rc1"}])
     result = gate.check_candidate(skipped, None)
@@ -308,7 +337,9 @@ PROTECTED = {
     "enforcement": "active",
     "conditions": {"ref_name": {"include": ["refs/tags/rc/v*", "refs/tags/v*"], "exclude": []}},
     "rules": [{"type": "update"}, {"type": "deletion"}, {"type": "creation"}],
+    "bypass_actors": [],
 }
+ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
 
 
 def gh(*rulesets: dict, listed: object = None) -> dict[tuple[str, ...], tuple[int, str]]:
@@ -336,36 +367,48 @@ def ref_names(include: list[str], exclude: list[str] | None = None) -> dict:
     [
         [PROTECTED],
         [ruleset(conditions=ref_names(["~ALL"]))],
-        [ruleset(conditions=ref_names(["refs/tags/**"]))],
-        # Two rulesets that each restrict one of the two.
-        [ruleset(id=1, rules=[{"type": "update"}]), ruleset(id=2, rules=[{"type": "deletion"}])],
+        [ruleset(conditions=ref_names(["refs/tags/v*", "refs/tags/other", "refs/tags/rc/v*"]))],
+        # One known-safe ruleset is enough; a weaker one beside it takes nothing away.
+        [ruleset(id=1, enforcement="evaluate"), ruleset(id=2)],
     ],
 )
-def test_a_ruleset_that_restricts_update_and_deletion_of_both_patterns_passes(rulesets: list[dict]) -> None:
+def test_an_active_ruleset_of_the_known_safe_shape_passes(rulesets: list[dict]) -> None:
     result = gate.check_tag_rulesets(Runner(gh(*rulesets)), REPO)
     assert result.status == PASS, result.evidence
 
 
 @pytest.mark.parametrize(
-    ("rulesets", "missing"),
+    ("rulesets", "reason"),
     [
-        ([], "refs/tags/rc/v*: no active tag ruleset restricts deletion and update"),
+        ([], "no active tag ruleset"),
+        # An exclusion, however narrow, leaves some release tags movable.
         (
-            [ruleset(enforcement="evaluate")],
-            "refs/tags/v*: no active tag ruleset restricts deletion and update",
+            [ruleset(conditions=ref_names(["refs/tags/rc/v*", "refs/tags/v*"], ["refs/tags/v2.*"]))],
+            "excludes",
         ),
-        ([ruleset(target="branch")], "refs/tags/v*: no active tag ruleset restricts deletion and update"),
-        ([ruleset(rules=[{"type": "deletion"}])], "refs/tags/v*: no active tag ruleset restricts update"),
-        ([ruleset(conditions=ref_names(["refs/tags/v*"]))], "refs/tags/rc/v*: no active"),
-        # `*` stops at `/`, so `refs/tags/*` doesn't reach the candidate tags.
-        ([ruleset(conditions=ref_names(["refs/tags/*"]))], "refs/tags/rc/v*: no active"),
-        ([ruleset(conditions=ref_names(["refs/tags/v1*", "refs/tags/rc/v*"]))], "refs/tags/v*: no active"),
-        ([ruleset(conditions=ref_names(["~ALL"], ["refs/tags/rc/**"]))], "refs/tags/rc/v*: no active"),
+        ([ruleset(conditions=ref_names(["~ALL"], ["refs/tags/rc/v9*"]))], "excludes"),
+        # Anyone who can bypass the ruleset can move a tag between the check and the publication.
+        ([ruleset(bypass_actors=[ADMIN])], "bypass"),
+        ([ruleset(bypass_actors=[ADMIN | {"bypass_mode": "pull_request"}])], "bypass"),
+        ([ruleset(rules=[{"type": "update"}])], "deletion"),
+        ([ruleset(rules=[{"type": "deletion"}])], "update"),
+        ([ruleset(enforcement="evaluate")], "evaluate"),
+        ([ruleset(enforcement="disabled")], "disabled"),
+        ([ruleset(target="branch")], "no active tag ruleset"),
+        ([ruleset(conditions=ref_names(["refs/tags/v*"]))], "refs/tags/rc/v*"),
+        # A glob that happens to cover the patterns is not the known-safe shape.
+        ([ruleset(conditions=ref_names(["refs/tags/**"]))], "refs/tags/rc/v*"),
+        # The two rules must come from one ruleset.
+        ([ruleset(id=1, rules=[{"type": "update"}]), ruleset(id=2, rules=[{"type": "deletion"}])], "update"),
     ],
 )
-def test_a_release_tag_pattern_no_ruleset_protects_fails(rulesets: list[dict], missing: str) -> None:
+def test_a_ruleset_short_of_the_known_safe_shape_fails(rulesets: list[dict], reason: str) -> None:
     result = gate.check_tag_rulesets(Runner(gh(*rulesets)), REPO)
-    assert result.status == FAIL and missing in result.evidence
+    assert result.status == FAIL and reason in result.evidence, result.evidence
+
+
+def without(key: str) -> dict:
+    return {k: v for k, v in PROTECTED.items() if k != key}
 
 
 @pytest.mark.parametrize(
@@ -377,8 +420,14 @@ def test_a_release_tag_pattern_no_ruleset_protects_fails(rulesets: list[dict], m
         (gh(listed=[{"id": n, "target": "branch"} for n in range(100)]), "refusing to guess"),
         (gh(listed=[{"id": "1", "target": "tag"}]), "without an integer id"),
         (gh(listed=[{"id": 1, "target": "tag"}]), "not JSON"),
-        (gh(ruleset(conditions={"ref_name": {"include": ["refs/tags/v*", 7]}})), "not a list of strings"),
-        (gh(ruleset(rules="update")), "rules is not a list of objects"),
+        (gh(ruleset(conditions={"ref_name": {"include": ["refs/tags/v*", 7], "exclude": []}})), "not a list"),
+        (gh(ruleset(rules="update")), "rules is not a list"),
+        # The API leaves bypass_actors out for a token that can't administer the ruleset: unknown, not empty.
+        (gh(without("bypass_actors")), "bypass_actors"),
+        (gh(ruleset(rules=["update"])), "rules is not a list of objects"),
+        (gh(ruleset(bypass_actors=None)), "bypass_actors"),
+        (gh(ruleset(conditions={"ref_name": {"include": ["refs/tags/v*"]}})), "exclude"),
+        (gh(without("conditions")), "ref_name"),
     ],
 )
 def test_unreadable_rulesets_are_incomplete_never_a_pass(answers: dict, reason: str) -> None:
@@ -411,6 +460,18 @@ def test_a_missing_gh_is_incomplete() -> None:
     results = run_gate(config(), no_gh, Path("/nonexistent"), tag="rc/v0.3.0-rc.1")
     assert by_id(results)["tag-rulesets"].evidence == "gh is not installed"
     assert exit_code(results) == 2
+
+
+@pytest.mark.parametrize(
+    ("answers", "code"),
+    [(gh(PROTECTED), 0), (gh(ruleset(bypass_actors=[ADMIN])), 1), (gh(without("bypass_actors")), 2)],
+)
+def test_the_workflows_ruleset_check_exits_0_only_for_the_known_safe_shape(
+    answers: dict, code: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # release-candidate.yml and release-publish.yml run this right before they publish.
+    monkeypatch.setattr(gate, "run_process", Runner(answers))
+    assert main(["check-rulesets", "--repo", REPO]) == code
 
 
 def render(results: list[Result]) -> str:

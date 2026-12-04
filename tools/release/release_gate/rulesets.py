@@ -4,76 +4,83 @@
 
 """The tag ruleset a release needs (docs/release/candidates.md, "Prerequisites").
 
-The release workflow checks that a tag still points at the commit it validated just before it publishes, but a
-tag that can be moved or deleted after that could still be republished from another commit. An active tag
-ruleset that restricts update and deletion of `rc/v*` and `v*` closes that. The gate's full mode reads the
-repository's rulesets through the API and fails unless both patterns are covered.
+The release workflows check that a tag still points at the commit they validated just before they publish, but
+that check and the publication are two API calls: a tag that can be moved or deleted between them could be
+published from another commit. Only a ruleset that nobody can get around closes that gap, so the check accepts
+one known-safe shape and nothing else. At least one tag ruleset must
 
-A ruleset covers a pattern when one of its include globs matches the pattern's own text (so `refs/tags/v*`,
-`refs/tags/**` and `~ALL` cover `refs/tags/v*`, and `refs/tags/v1*` does not) and no exclude glob matches
-the pattern or a tag of that form. `*` stops at `/` and `**` does not, as in GitHub's ref-name conditions.
+- have enforcement `active`;
+- include both `refs/tags/rc/v*` and `refs/tags/v*`, or `~ALL`;
+- have an empty exclude list;
+- have an empty `bypass_actors`;
+- carry both the `update` and the `deletion` rule.
+
+Every other ruleset fails, however close it comes. A ruleset whose detail lacks a field the check needs is
+unreadable, never safe: the API leaves `bypass_actors` out for a token that can't administer the ruleset.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Sequence
 
-# The release tag patterns, and a tag of each form for the exclude check.
-REQUIRED: dict[str, str] = {
-    "refs/tags/rc/v*": "refs/tags/rc/v0.0.0-rc.1",
-    "refs/tags/v*": "refs/tags/v0.0.0",
-}
-REQUIRED_RULES = frozenset({"update", "deletion"})
+REQUIRED_INCLUDES = ("refs/tags/rc/v*", "refs/tags/v*")
+REQUIRED_RULES = ("update", "deletion")
 PER_PAGE = 100
 
 Fetch = Callable[[str], object]
 
 
-def _glob(pattern: str) -> re.Pattern[str]:
-    """A ref-name glob as a regex: `**` matches across `/`, `*` and `?` don't; `[...]` is a class."""
-    parts = re.split(r"(\*\*|\*|\?|\[[^\]]*\])", pattern)
-    special = {"**": ".*", "*": "[^/]*", "?": "[^/]"}
-    regex = "".join(
-        special.get(part) or (part if part.startswith("[") and part.endswith("]") else re.escape(part))
-        for part in parts
-    )
-    return re.compile(regex)
-
-
-def _matches(globs: Sequence[str], *names: str) -> bool:
-    return "~ALL" in globs or any(_glob(g).fullmatch(name) for g in globs for name in names)
-
-
-def _strings(value: object, what: str) -> list[str]:
-    if value is None:
-        return []
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise TypeError(f"{what} is not a list of strings")
+def _list(ruleset: dict, key: str, what: str) -> list:
+    value = ruleset.get(key)
+    if key == "bypass_actors" and key not in ruleset:
+        raise TypeError(f"{what}: bypass_actors is missing; the API returns it only to an admin token")
+    if not isinstance(value, list):
+        raise TypeError(f"{what}: {key} is not a list (missing or unreadable)")
     return value
 
 
-def _rule_types(ruleset: dict, pattern: str) -> set[str]:
-    """The rule types an active tag ruleset applies to `pattern`; empty when it doesn't apply."""
-    name = ruleset.get("name", ruleset.get("id"))
-    if ruleset.get("target") != "tag" or ruleset.get("enforcement") != "active":
-        return set()
+def _strings(ref_name: dict, key: str, what: str) -> list[str]:
+    value = _list(ref_name, key, what)
+    if not all(isinstance(item, str) for item in value):
+        raise TypeError(f"{what}: ref_name.{key} is not a list of strings")
+    return value
+
+
+def _label(ruleset: dict) -> str:
+    return f"ruleset {ruleset.get('name', '?')!r} ({ruleset.get('id')})"
+
+
+def shape_problems(ruleset: dict) -> list[str]:
+    """What keeps a tag ruleset from the known-safe shape; empty when it has it. Raises TypeError when a field
+    the check needs is missing or is not what the API returns."""
+    what = _label(ruleset)
     conditions = ruleset.get("conditions")
     ref_name = conditions.get("ref_name") if isinstance(conditions, dict) else None
     if not isinstance(ref_name, dict):
-        return set()
-    include = _strings(ref_name.get("include"), f"ruleset {name}: ref_name.include")
-    exclude = _strings(ref_name.get("exclude"), f"ruleset {name}: ref_name.exclude")
-    if not _matches(include, pattern) or _matches(exclude, pattern, REQUIRED[pattern]):
-        return set()
-    rules = ruleset.get("rules")
-    if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules):
-        raise TypeError(f"ruleset {name}: rules is not a list of objects")
-    return {str(rule.get("type")) for rule in rules}
+        raise TypeError(f"{what}: conditions.ref_name is missing or unreadable")
+    include = _strings(ref_name, "include", what)
+    exclude = _strings(ref_name, "exclude", what)
+    bypass = _list(ruleset, "bypass_actors", what)
+    rules = _list(ruleset, "rules", what)
+    if not all(isinstance(rule, dict) for rule in rules):
+        raise TypeError(f"{what}: rules is not a list of objects")
+    problems = []
+    if ruleset.get("enforcement") != "active":
+        problems.append(f"enforcement is {ruleset.get('enforcement')!r}, not 'active'")
+    if "~ALL" not in include:
+        problems += [f"doesn't include {p}" for p in REQUIRED_INCLUDES if p not in include]
+    if exclude:
+        problems.append(f"excludes {', '.join(exclude)}")
+    if bypass:
+        problems.append(f"has {len(bypass)} bypass actor(s)")
+    types = {rule.get("type") for rule in rules}
+    problems += [f"lacks the {rule} rule" for rule in REQUIRED_RULES if rule not in types]
+    return problems
 
 
 def tag_rulesets(fetch: Fetch, repo: str) -> list[dict]:
-    """Every tag ruleset that applies to `repo`, its parents' included, each read in full.
+    """Every tag ruleset that applies to `repo`, its parents' included, each read in full: the list endpoint
+    leaves out the conditions and the bypass actors.
 
     Raises TypeError or ValueError when an answer is not what the API returns, so an unreadable answer is never
     "no ruleset"; `fetch` raises RuntimeError when the call fails.
@@ -97,14 +104,14 @@ def tag_rulesets(fetch: Fetch, repo: str) -> list[dict]:
     return rulesets
 
 
-def unprotected(rulesets: Sequence[dict]) -> list[str]:
-    """Each release tag pattern that no active tag ruleset restricts update and deletion of, with what lacks."""
-    problems = []
-    for pattern in REQUIRED:
-        applied: set[str] = set()
-        for ruleset in rulesets:
-            applied |= _rule_types(ruleset, pattern)
-        lacking = sorted(REQUIRED_RULES - applied)
-        if lacking:
-            problems.append(f"{pattern}: no active tag ruleset restricts {' and '.join(lacking)}")
-    return problems
+def safe_ruleset(rulesets: Sequence[dict]) -> tuple[str | None, list[str]]:
+    """The first tag ruleset of the known-safe shape, or None with what each tag ruleset lacks.
+
+    Every tag ruleset is read before the answer, so an unreadable one raises TypeError even beside a safe one.
+    """
+    tagged = [ruleset for ruleset in rulesets if ruleset.get("target") == "tag"]
+    found = [(_label(ruleset), shape_problems(ruleset)) for ruleset in tagged]
+    safe = next((label for label, problems in found if not problems), None)
+    if safe or found:
+        return safe, [f"{label}: {'; '.join(problems)}" for label, problems in found if problems]
+    return None, ["no active tag ruleset applies to the repository"]

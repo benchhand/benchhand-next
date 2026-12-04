@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment,
+# which zizmor and Dependabot read; those lines exceed 80 columns.
+# yamllint disable rule:line-length
+#
+# The only way a stable draft is published (docs/release/candidates.md, "Promote to stable"). A maintainer
+# runs it from the default branch with the tag; it
+# - reads the draft release of that tag and the commit release-candidate.yml recorded on it (`--target`);
+# - checks out that commit, and runs its release tools, not the dispatching branch's;
+# - checks the live tag ruleset (release_gate check-rulesets): without one nobody can bypass, the tag could
+#   move between the next check and the publication;
+# - checks the tag still points at the recorded commit, then publishes the draft;
+# - runs release-docs.yml on that commit. A release that GITHUB_TOKEN publishes starts no `release` workflow,
+#   so the site deploy is called from here.
+# Publishing the draft in the web UI skips the checks; candidates.md forbids it.
+name: release-publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag of the draft release to publish (vX.Y.Z, or rc/vX.Y.Z-rc.N for a candidate left a draft)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # publish the draft
+    outputs:
+      sha: ${{ steps.draft.outputs.sha }}
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PYTHONPATH: src/tools/release
+      # The ruleset check needs bypass_actors, which the API returns only to a token that can administer the
+      # ruleset; GITHUB_TOKEN can't, so without this secret the check is incomplete and nothing publishes.
+      RULESETS_TOKEN: ${{ secrets.RELEASE_RULESETS_TOKEN }}
+    steps:
+      - name: The draft and the commit it was built from
+        id: draft
+        run: |
+          set -euo pipefail
+          read -r draft sha < <(gh release view "${TAG}" --json isDraft,targetCommitish --jq '"\(.isDraft) \(.targetCommitish)"')
+          if [[ "${draft}" != true ]]; then
+            echo "::error::${TAG} is not a draft release" >&2
+            exit 1
+          fi
+          if [[ ! "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::${TAG}: the draft records no commit SHA (target ${sha})" >&2
+            exit 1
+          fi
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.draft.outputs.sha }}
+          path: src
+          persist-credentials: false
+      - name: Publish the draft once the ruleset and the tag check out
+        env:
+          SHA: ${{ steps.draft.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python3 -m release_gate tag "${TAG}"
+          GH_TOKEN="${RULESETS_TOKEN:-${GH_TOKEN}}" python3 -m release_gate check-rulesets --repo "${GH_REPO}"
+          python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
+          gh release edit "${TAG}" --draft=false
+          echo "Published ${TAG} from ${SHA}." >> "${GITHUB_STEP_SUMMARY}"
+
+  docs:
+    needs: publish
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/release-docs.yml
+    with:
+      tag: ${{ inputs.tag }}
+      sha: ${{ needs.publish.outputs.sha }}

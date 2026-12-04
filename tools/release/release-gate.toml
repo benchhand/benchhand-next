@@ -18,12 +18,57 @@ allowed_open = []
 
 # One entry per candidate, numbered from 1. A candidate is cut only when its phase summary is in the tree and its
 # acceptance command is configured (docs/release/candidates.md, "What a candidate needs").
-# `cut` is the bead id of "Cut 0.3.0-rc.N", once the lead creates it.
+# `cut` is the bead id of "Cut 0.3.0-rc.N". The candidates of 0.3.0 belong to the epic bhn-bn3w.
+# An empty `summary` or `acceptance` is not set yet: the lead sets both with the candidate's first work. Until
+# then a run without a tag lists what the candidate lacks, and the gate fails every tag that covers it: that
+# candidate's own tag, every later one, and v0.3.0.
 [[candidate]]
 n = 1
 summary = "docs/phases/phase-0-1.md"
 acceptance = "acceptance-rc1"
-cut = ""
+cut = "bhn-ol7o"
+
+[[candidate]]
+n = 2
+summary = ""
+acceptance = ""
+cut = "bhn-gqey"
+
+[[candidate]]
+n = 3
+summary = ""
+acceptance = ""
+cut = "bhn-wguv"
+
+[[candidate]]
+n = 4
+summary = ""
+acceptance = ""
+cut = "bhn-0lyy"
+
+[[candidate]]
+n = 5
+summary = ""
+acceptance = ""
+cut = "bhn-nc2h"
+
+[[candidate]]
+n = 6
+summary = ""
+acceptance = ""
+cut = "bhn-vbr7"
+
+[[candidate]]
+n = 7
+summary = ""
+acceptance = ""
+cut = "bhn-fq6s"
+
+[[candidate]]
+n = 8
+summary = ""
+acceptance = ""
+cut = "bhn-2hx1"
 
 [[command]]
 id = "acceptance-rc1"

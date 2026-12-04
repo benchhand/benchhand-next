@@ -91,6 +91,13 @@ def _check_tag_target(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_rulesets(args: argparse.Namespace) -> int:
+    """Exit 0 when a known-safe tag ruleset protects the release tags, 1 when none does, 2 when unreadable."""
+    results = gate.tag_ruleset_results(gate.run_process, args.repo)
+    print(gate.render_markdown(results))
+    return gate.exit_code(results)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="release_gate", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -129,6 +136,12 @@ def _parser() -> argparse.ArgumentParser:
     target.add_argument("--repo", required=True, help="owner/name")
     target.add_argument("--sha", required=True, help="the commit the release run validated and built")
     target.set_defaults(handler=_check_tag_target)
+
+    protected = commands.add_parser(
+        "check-rulesets", help="a tag ruleset nobody can bypass protects the tags"
+    )
+    protected.add_argument("--repo", required=True, help="owner/name")
+    protected.set_defaults(handler=_check_rulesets)
     return parser
 
 

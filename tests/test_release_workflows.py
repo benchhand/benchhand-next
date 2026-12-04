@@ -117,3 +117,50 @@ def test_the_release_is_created_on_and_published_from_the_validated_commit() -> 
     assert lines[create - 1] == check and lines[publish - 1] == check
     assert re.search(r'--target "\$\{SHA\}"', script(release))
     assert "GITHUB_SHA" not in script(release)
+
+
+# --- publication needs a tag ruleset nobody can bypass ---
+
+
+PUBLISH = workflow("release-publish.yml")["jobs"]
+RULESETS = (
+    'GH_TOKEN="${RULESETS_TOKEN:-${GH_TOKEN}}" python3 -m release_gate check-rulesets --repo "${GH_REPO}"'
+)
+TAG_TARGET = 'python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"'
+
+
+@pytest.mark.parametrize("job", [JOBS["release"], PUBLISH["publish"]], ids=["candidate", "publish"])
+def test_each_publication_is_preceded_by_the_live_ruleset_and_tag_checks(job: dict) -> None:
+    lines = [line.strip() for line in script(job).splitlines()]
+    publish = next(i for i, line in enumerate(lines) if line == 'gh release edit "${TAG}" --draft=false')
+    assert lines[publish - 2 : publish] == [RULESETS, TAG_TARGET]
+    assert job["env"]["RULESETS_TOKEN"] == "${{ secrets.RELEASE_RULESETS_TOKEN }}"
+
+
+def test_only_the_candidate_run_and_release_publish_publish_a_draft() -> None:
+    publishing = {p.name for p in WORKFLOWS.glob("*.yml") if "--draft=false" in p.read_text(encoding="utf-8")}
+    assert publishing == {"release-candidate.yml", "release-publish.yml"}
+    # The candidate run publishes a prerelease only; a stable draft waits for release-publish.yml.
+    release = script(JOBS["release"])
+    assert release.index('if [ "${PRERELEASE}" = true ]; then') < release.index("--draft=false")
+
+
+def test_release_publish_works_on_the_commit_the_draft_records() -> None:
+    publish = PUBLISH["publish"]
+    draft = steps(publish)[0]
+    assert draft["id"] == "draft" and "isDraft,targetCommitish" in draft["run"]
+    assert re.search(r"\^\[0-9a-f\]\{40\}\$", draft["run"])
+    recorded = "${{ steps.draft.outputs.sha }}"
+    assert [c["with"]["ref"] for c in checkouts(publish)] == [recorded]
+    assert steps(publish)[-1]["env"]["SHA"] == recorded
+    # The site deploy runs from here: a release GITHUB_TOKEN publishes starts no `release` workflow.
+    docs = PUBLISH["docs"]
+    assert docs["uses"] == "./.github/workflows/release-docs.yml" and docs["needs"] == "publish"
+    assert docs["with"] == {"tag": "${{ inputs.tag }}", "sha": "${{ needs.publish.outputs.sha }}"}
+
+
+def test_a_called_release_docs_run_builds_and_checks_the_commit_it_is_given() -> None:
+    docs = workflow("release-docs.yml")
+    assert set(docs[True]["workflow_call"]["inputs"]) == {"tag", "sha"}
+    assert [c["with"]["ref"] for c in checkouts(docs["jobs"]["build"])] == ["${{ inputs.sha || github.sha }}"]
+    assert docs["jobs"]["provenance"]["with"]["sha"] == "${{ inputs.sha || github.sha }}"

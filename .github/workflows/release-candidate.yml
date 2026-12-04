@@ -20,7 +20,7 @@
 #
 # A push of `vX.Y.Z` runs the same jobs, with provenance (a passed candidate has the same tree) before build,
 # and ends in a draft release at version X.Y.Z that already carries every asset. A maintainer publishes the
-# draft by hand; that `release` event runs release-docs.yml, which deploys the site and uploads nothing.
+# draft only by running release-publish.yml, which repeats the ruleset and tag checks and then runs release-docs.yml.
 #
 # Nothing publishes to PyPI or GHCR yet (Phase 7). Those jobs will need `release` and run behind the same gate.
 #
@@ -248,6 +248,9 @@ jobs:
       GH_REPO: ${{ github.repository }}
       SHA: ${{ needs.validate.outputs.sha }}
       PYTHONPATH: src/tools/release
+      # The ruleset check needs bypass_actors, which the API returns only to a token that can administer the
+      # ruleset; GITHUB_TOKEN can't, so without this secret the check is incomplete and nothing publishes.
+      RULESETS_TOKEN: ${{ secrets.RELEASE_RULESETS_TOKEN }}
     steps:
       # Only for tools/release (standard library only); the assets come from the build job's artifacts.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -271,9 +274,11 @@ jobs:
       # Every asset goes on the draft, once: with immutable releases on, a published release takes no new asset,
       # and nothing here or in release-docs.yml replaces one. SHA256SUMS lists the wheels and sdists, and
       # SCHEMAS-SHA256SUMS the schema archive, so neither manifest overwrites the other. A candidate is then
-      # published as a prerelease; a stable release stays a draft for a maintainer.
+      # published as a prerelease; a stable release stays a draft, which only release-publish.yml publishes.
       # The tag is asked of the API right before the release is created and again before it is published, and
-      # the run stops unless it still points at the commit validate checked and every job built from.
+      # the run stops unless it still points at the commit validate checked and every job built from. Before it
+      # publishes, the run also checks the live tag ruleset (release_gate check-rulesets): without one nobody can
+      # bypass, the tag could move between that last check and the publication.
       - name: Create the release with its wheels, sdists, schemas and their checksums
         run: |
           set -euo pipefail
@@ -290,9 +295,10 @@ jobs:
           python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
           gh release create "${TAG}" "${flags[@]}" dist/* release-schemas/*
           if [ "${PRERELEASE}" = true ]; then
+            GH_TOKEN="${RULESETS_TOKEN:-${GH_TOKEN}}" python3 -m release_gate check-rulesets --repo "${GH_REPO}"
             python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
             gh release edit "${TAG}" --draft=false
             echo "Published the prerelease ${TAG} from ${SHA}." >> "${GITHUB_STEP_SUMMARY}"
           else
-            echo "Created the draft release ${TAG} from ${SHA}. Publish it by hand; release-docs.yml then deploys the site." >> "${GITHUB_STEP_SUMMARY}"
+            echo "Created the draft release ${TAG} from ${SHA}. Publish it only by running release-publish.yml with this tag." >> "${GITHUB_STEP_SUMMARY}"
           fi
