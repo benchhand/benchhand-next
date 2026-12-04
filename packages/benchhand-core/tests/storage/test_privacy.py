@@ -318,6 +318,8 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
         (f"https://someone:{_TOKEN}/x@git.example.invalid/y", REDACTED),
         (f"someone:{_TOKEN}?x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (f"someone:{_TOKEN}/x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
+        (f"someone:{_TOKEN}'x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
+        (f"someone:{_TOKEN}>x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (
             f"someone:{_TOKEN}@a.example.invalid:https://someone:{_TOKEN}@b.example.invalid/y",
             f"{REDACTED}@a.example.invalid:https://b.example.invalid/y",
@@ -344,6 +346,8 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
         "slash-in-password",
         "scp-query-mark-in-password",
         "scp-slash-in-password",
+        "scp-quote-in-password",
+        "scp-angle-bracket-in-password",
         "scp-then-url-in-one-word",
     ],
 )
@@ -397,7 +401,7 @@ _REBUILT = "https://git.example.invalid"
         "invalid-port",
         "two-urls-on-one-line",
         "url-userinfo-in-a-path",
-        "host-that-does-not-split-back-the-same",
+        "bracketed-host-that-is-no-ip-literal",
         "percent-encoded-host",
         "file-uri-with-userinfo-and-query",
         "file-uri-whose-path-would-split-back-as-a-host",
