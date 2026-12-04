@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
 
-MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 19 planned, 13 proposed). Prototype commands: 73. Open questions: 17. Doc corrections: 1.
+MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 16. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -86,7 +86,7 @@ MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 | [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 3 |
 | [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 4 |
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
-| [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 1 |
+| [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 2 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 0 | 1 |
 | [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 7 | 0 |
 | [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
@@ -150,14 +150,14 @@ MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [harness-install](#harness-install) | Harness install | harness-integration | `layers.md:harnessDir` | planned | baseline | `harness`, `packages/benchhand` | 0 | 2 |
+| [harness-install](#harness-install) | Harness install | harness-integration | `layers.md:harnessDir` | planned | baseline | `harness`, `packages/benchhand` | 0 | 1 |
 | [skills-over-mcp](#skills-over-mcp) | Skills over MCP | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 0 | 0 |
 
 ### P7
 
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
-| [distribution](#distribution) | Packaging and distribution | distribution | `layers.md:containerDir` | planned | baseline | `packages/benchhand`, `container`, `harness` | 0 | 0 |
+| [distribution](#distribution) | Packaging and distribution | distribution | `layers.md:containerDir` | planned | baseline | `packages/benchhand`, `container`, `harness` | 0 | 3 |
 | [golden-parity](#golden-parity) | Golden end-to-end parity | dev-tooling | `layers.md:support` | planned | baseline | `tools/golden` | 0 | 0 |
 
 ### no phase
@@ -166,7 +166,7 @@ MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 34 (2 built, 
 |---|---|---|---|---|---|---|---|---|
 | [scratch-workspaces](#scratch-workspaces) | Scratch workspaces for worker units | core | `containers.md:domain` | planned | deferred | `packages/benchhand-core` | 3 | 0 |
 | [policy-provider](#policy-provider) | Default policy provider | providers | `containers.md:policy` | planned | deferred | `providers/policy-default` | 0 | 0 |
-| [container-launcher](#container-launcher) | Container launcher | distribution | `layers.md:containerDir` | planned | deferred | `packages/benchhand`, `container` | 0 | 2 |
+| [container-launcher](#container-launcher) | Container launcher | distribution | `layers.md:containerDir` | planned | deferred | `packages/benchhand`, `container` | 0 | 0 |
 | [hazards-risk-assessment](#hazards-risk-assessment) | Hazards and risk assessment | contracts | `containers.md:record` | planned | deferred | `contracts`, `packages/benchhand-core` | 0 | 0 |
 
 ## Dependency graph
@@ -637,20 +637,21 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:41` |
 | `benchhand mcp` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --http` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
-| `benchhand mcp --container` | [container-launcher](#container-launcher) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md:10` |
+| `benchhand mcp --container` | [distribution](#distribution) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md:10` |
 | `benchhand serve` | [preview-host](#preview-host) | planned | P5 | – | read | launcher | plan: `docs/design-plan.md:247` |
 | `benchhand install` | [harness-install](#harness-install) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:248` |
-| `benchhand install --container` | [harness-install](#harness-install) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:602` |
+| `benchhand install --container` | [distribution](#distribution) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:602` |
 | `benchhand doctor` | [env-doctor](#env-doctor) | planned | P3 | `env.doctor` | read | admin | plan: `docs/design-plan.md:249` |
-| `benchhand doctor --clean` | [container-launcher](#container-launcher) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
-| `benchhand setup` | [setup](#setup) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:249` |
-| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | read | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
-| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | read | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
-| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | write | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
-| `benchhand provider trust` | [provider-host](#provider-host) | planned | P4 | – | write | admin | plan: `specs/009-cli-setup-doctor/spec.md:601` |
+| `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
+| `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:443` |
+| `benchhand setup` | [setup](#setup) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:249` |
+| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
+| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
+| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:742` |
+| `benchhand provider trust` | [provider-host](#provider-host) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:601` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
-| `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:250` |
-| `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | write | admin | plan: `docs/design-plan.md:251` |
+| `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:250` |
+| `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:251` |
 | `benchhand debug call` | [mcp-server](#mcp-server) | planned | P3 | – | write | dev | plan: `docs/design-plan.md:252` |
 | `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | admin | plan: `docs/design-plan.md:254` |
 | `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
@@ -1079,17 +1080,6 @@ None.
 
 `existing`: a source already lists it as open. `catalogue`: found while building this catalogue, mostly where two sources disagree; each position quotes one source.
 
-### cli-command-list
-
-Which subcommands does the CLI have? The lists differ, and `main` has two commands neither list names. (catalogue)
-
-- Pointers: `docs/design-plan.md:9`, `docs/adr/0001-mcp-only-interface.md:11`, `docs/architecture/layers.md:157`
-- `docs/design-plan.md:9`: D1 lists mcp, serve, install, doctor, setup, policy, rules compile and debug call.
-- `docs/adr/0001-mcp-only-interface.md:11`: ADR-0001 lists mcp, serve, install, doctor, setup, policy and debug call, without rules compile (ADR-0020 adds it).
-- `packages/benchhand/src/benchhand/cli/app.py:18`: main has version and record migrate, and neither list names them.
-- Blocking: yes. Owner: project-owner. Decision needed: The CLI subcommand list, reconciling D1, ADR-0001 and the version and record migrate commands on main, before the cli-app spec.
-- Cited by: [record-migrate](#record-migrate), [mcp-server](#mcp-server), [cli-app](#cli-app), `benchhand version`, `benchhand record migrate`, `benchhand rules compile`
-
 ### cancel-tool
 
 The plan names jobs.start, jobs.status and jobs.result, and no cancel tool, although the job service cancels. (existing)
@@ -1225,6 +1215,7 @@ The owner set sketch mode in Phase 4 on 2026-11-28 and left these details to the
 Settled questions whose old wording is still in a page. The fix belongs in that page.
 
 - `docs/contract/envelope.md:37` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md:353`, `docs/adr/0018-baseline-and-no-forms.md:27`, `docs/adr/0018-baseline-and-no-forms.md:36`, `docs/architecture/data-flow.md:349`.
+- `docs/architecture/data-flow.md:353` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md:324`, `specs/009-cli-setup-doctor/spec.md:333`.
 
 ## Capability details
 
@@ -1334,7 +1325,6 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - ADRs: ADR-0015, ADR-0017
 - Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:674`, `packages/benchhand/src/benchhand/cli/app.py:42`, `packages/benchhand/src/benchhand/flags.py:35`
 - Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
-- Open questions: [cli-command-list](#cli-command-list)
 
 ### evidence-assessment
 
@@ -1742,7 +1732,6 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - ADRs: ADR-0001, ADR-0004, ADR-0010, ADR-0011, ADR-0017, ADR-0018
 - Source: plan: `docs/design-plan.md:572`
 - Contracts not yet published: MCP tool inputs and outputs
-- Open questions: [cli-command-list](#cli-command-list)
 
 ### cli-app
 
@@ -1758,7 +1747,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - ADRs: ADR-0001
 - Evidence: `packages/benchhand/src/benchhand/cli/app.py:18`
 - Note: Only version and record migrate are on main; the plan's subcommands arrive in Phases 3 to 6.
-- Open questions: [cli-command-list](#cli-command-list), [read-only-cli](#read-only-cli)
+- Open questions: [read-only-cli](#read-only-cli)
 
 ### project-session
 
@@ -1785,7 +1774,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand`
 - Contracts: `provider/manifest.schema.json`
 - MCP tools: `env.doctor`
-- CLI: `benchhand doctor`
+- CLI: `benchhand doctor`, `benchhand doctor --warm`
 - Depends on: [provider-environments](#provider-environments)
 - ADRs: ADR-0001, ADR-0002, ADR-0005
 - Source: plan: `docs/design-plan.md:573`
@@ -2337,7 +2326,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `harness`, `packages/benchhand`
 - Contracts: –
 - MCP tools: –
-- CLI: `benchhand install`, `benchhand install --container`
+- CLI: `benchhand install`
 - Depends on: [mcp-server](#mcp-server), [guide-service](#guide-service)
 - ADRs: ADR-0002, ADR-0009, ADR-0011
 - Source: plan: `docs/design-plan.md:600`
@@ -2366,7 +2355,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand`, `container`
 - Contracts: –
 - MCP tools: –
-- CLI: `benchhand mcp --container`, `benchhand doctor --clean`
+- CLI: –
 - Depends on: [mcp-server](#mcp-server), [env-doctor](#env-doctor), [job-service](#job-service)
 - ADRs: ADR-0002
 - Source: plan: `docs/design-plan.md:602`
@@ -2381,7 +2370,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand`, `container`, `harness`
 - Contracts: –
 - MCP tools: –
-- CLI: –
+- CLI: `benchhand mcp --container`, `benchhand install --container`, `benchhand doctor --clean`
 - Depends on: [harness-install](#harness-install), [container-launcher](#container-launcher), [cel-rule-pipeline](#cel-rule-pipeline)
 - ADRs: ADR-0002, ADR-0009, ADR-0015, ADR-0020
 - Source: plan: `docs/design-plan.md:604`
