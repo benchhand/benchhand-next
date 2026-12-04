@@ -15,7 +15,11 @@ and only then is ``O_NONBLOCK`` cleared for the reads.
 A refusal raises ``InputOutsideRoots`` with the finding ``chain.provenance.input_outside_roots``. Its message is
 fixed and quotes no path; the finding names the path as the tool gave it in ``path`` only when that is a safe
 project-relative path, and never names the resolved path. A file missing inside a root raises the
-``FileNotFoundError`` of the open."""
+``FileNotFoundError`` of the open.
+
+A caller that pins its own folder, such as the guide, uses ``open_beneath`` and ``open_folder_beneath``
+instead: they take a folder descriptor the caller holds and open a relative path beneath it, every part with
+``O_NOFOLLOW``, so no part may be a link at all, with the same ``O_NONBLOCK`` and ``fstat`` steps."""
 
 from __future__ import annotations
 
@@ -55,6 +59,8 @@ _ROOT_MOVED = "lies under a root folder that changed while it was opened"
 _WINDOWS_STYLE = "is a Windows-style path"
 _UNREADABLE_NAME = "is empty or holds a NUL character"
 _NOT_CONTAINED = "is not the contained relative path of its root"
+_NOT_BENEATH = "is not a relative path of plain parts beneath its folder"
+_LINKED = "is a link or lies under one"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
 _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
@@ -112,13 +118,46 @@ def open_contained(reported: str | os.PathLike[str], context: CallContext) -> Co
     package, provider."""
     given = os.fspath(reported)
     fd, located = _open_file(given, context)
+    return ContainedFile(handle=_as_regular(fd, given), root=located.root.name, path="/".join(located.parts))
+
+
+def open_beneath(folder_fd: int, relative: str) -> BufferedReader:
+    """Open the regular file ``relative`` read-only beneath the folder ``folder_fd`` holds open, or raise
+    ``InputOutsideRoots``. Each part is opened relative to the one before, from ``folder_fd``, with
+    ``O_NOFOLLOW``, so a part that is a link fails the open; an absolute path or a part that is empty, ``.`` or
+    ``..`` is refused before anything is opened. As in ``open_contained``, ``O_NONBLOCK`` keeps a FIFO or a device
+    from blocking the open, and ``fstat`` must show a regular file before it is cleared. ``folder_fd`` stays the
+    caller's to close. A missing part raises the ``FileNotFoundError`` of the open."""
+    fd = _open_beneath(folder_fd, _plain_parts(relative), relative, _FILE_FLAGS, _LINKED)
+    return _as_regular(fd, relative)
+
+
+def open_folder_beneath(folder_fd: int, relative: str) -> int:
+    """A descriptor of the folder ``relative`` beneath the folder ``folder_fd`` holds open, every part opened as
+    in ``open_beneath``, so none is a link, or ``InputOutsideRoots``. The caller owns the descriptor returned and
+    keeps ``folder_fd``."""
+    return _open_beneath(folder_fd, _plain_parts(relative), relative, _FOLDER_FLAGS, _LINKED)
+
+
+def _plain_parts(relative: str) -> tuple[str, ...]:
+    """The parts of ``relative``, each a plain name, or a refusal that opened nothing."""
+    _refuse_unreadable(relative)
+    parts = tuple(relative.split("/"))
+    if any(part in {"", ".", ".."} for part in parts):
+        raise _refusal(relative, _NOT_BENEATH)
+    return parts
+
+
+def _as_regular(fd: int, given: str) -> BufferedReader:
+    """Step 3: the handle of ``fd`` in blocking mode once ``fstat`` shows a regular file. ``fd`` is closed when
+    anything fails."""
     try:
         _require_regular(fd, given)
         fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)
     except BaseException:
         _close_quietly(fd)
         raise
-    return ContainedFile(handle=_adopt(fd), root=located.root.name, path="/".join(located.parts))
+    return _adopt(fd)
 
 
 def check_contained(root: NamedRoot | None, path: str, context: CallContext) -> None:
@@ -173,7 +212,7 @@ def _open_file(given: str, context: CallContext) -> tuple[int, _Located]:
             for root in pinned:
                 held_roots.callback(os.close, root.fd)
             located = _locate(given, context, pinned)
-            fd = _open_beneath(located, given)
+            fd = _open_beneath(located.root.fd, located.parts, given, _FILE_FLAGS, _CHANGED)
     except BaseException:
         if fd >= 0:
             _close_quietly(fd)
@@ -233,15 +272,19 @@ def _identity(status: os.stat_result) -> tuple[int, int]:
 
 def _candidate(given: str, context: CallContext) -> str:
     """The path to resolve: ``given`` itself when absolute, else ``given`` below the project folder."""
-    if not given or "\0" in given:
-        raise _refusal(given, _UNREADABLE_NAME)
-    if "\\" in given or _WINDOWS_DRIVE.match(given):
-        raise _refusal(given, _WINDOWS_STYLE)
+    _refuse_unreadable(given)
     if os.path.isabs(given):
         return given
     if context.project_root is not None:
         return os.path.join(context.project_root, given)
     raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
+
+
+def _refuse_unreadable(given: str) -> None:
+    if not given or "\0" in given:
+        raise _refusal(given, _UNREADABLE_NAME)
+    if "\\" in given or _WINDOWS_DRIVE.match(given):
+        raise _refusal(given, _WINDOWS_STYLE)
 
 
 def _locate(given: str, context: CallContext, pinned: list[_PinnedRoot]) -> _Located:
@@ -268,29 +311,31 @@ def _still_pinned(folder: str, root: _PinnedRoot) -> bool:
         return False
 
 
-def _open_beneath(located: _Located, given: str) -> int:
-    """Step 2: open each part relative to the folder before it, from the pinned root, following no link."""
+def _open_beneath(root_fd: int, parts: tuple[str, ...], given: str, last_flags: int, link_reason: str) -> int:
+    """Step 2: open each part relative to the folder before it, from ``root_fd``, following no link. A part that
+    is a link is refused for ``link_reason``."""
     try:
-        return _walk(located)
+        return _walk(root_fd, parts, last_flags)
     except OSError as failure:
         if failure.errno in _LINK_ERRNOS:
-            raise _refusal(given, f"{_CHANGED} ({errno.errorcode.get(failure.errno, 'OSError')})") from None
+            raise _refusal(
+                given, f"{link_reason} ({errno.errorcode.get(failure.errno, 'OSError')})"
+            ) from None
         raise
 
 
-def _walk(located: _Located) -> int:
-    """The descriptor of the last part. A folder descriptor the walk opened is closed on every path, and a
-    close that fails never leaves the next descriptor open."""
-    root_fd = located.root.fd
+def _walk(root_fd: int, parts: tuple[str, ...], last_flags: int) -> int:
+    """The descriptor of the last part, opened with ``last_flags``. A folder descriptor the walk opened is closed
+    on every path, and a close that fails never leaves the next descriptor open. ``root_fd`` is never closed."""
     parent = root_fd
     file_fd = -1
     try:
-        for part in located.parts[:-1]:
+        for part in parts[:-1]:
             child = os.open(part, _FOLDER_FLAGS, dir_fd=parent)
             previous, parent = parent, child
             if previous != root_fd:
                 os.close(previous)
-        file_fd = os.open(located.parts[-1], _FILE_FLAGS, dir_fd=parent)
+        file_fd = os.open(parts[-1], last_flags, dir_fd=parent)
         last, parent = parent, root_fd
         if last != root_fd:
             os.close(last)

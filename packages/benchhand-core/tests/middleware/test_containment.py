@@ -441,3 +441,111 @@ def test_a_failed_root_close_after_the_file_is_open_leaves_no_descriptor_open(
     fail_closing(monkeypatch, "root")
     with pytest.raises(OSError, match="close failed"):
         ToolReport(call_context(tree.project, config=tree.config)).open_input("hw/part.yaml")
+
+
+# A folder the caller pinned itself: every part opened beneath its descriptor, no link followed at all.
+
+
+def test_a_named_root_open_through_open_input_still_follows_a_link_inside_its_root(tree: Tree) -> None:
+    # The beneath helpers leave the existing callers' rule alone: a link that stays inside a root is still read
+    # as its target, and one that leaves it is still refused.
+    (tree.config / "in-file").symlink_to(tree.config / "user.toml")
+    report = ToolReport(call_context(None, config=tree.config))
+    assert read_all(report, str(tree.config / "in-file")) == CONFIG_BYTES
+    assert report.inputs == [
+        ReportedInput(NamedRoot.user_config, "user.toml", hashlib.sha256(CONFIG_BYTES).hexdigest())
+    ]
+    assert_refused(ToolReport(call_context(None, config=tree.config)), str(tree.config / "out-file"), tree)
+
+
+@pytest.fixture
+def pinned_project(tree: Tree) -> Iterator[int]:
+    fd = os.open(tree.project, os.O_RDONLY | os.O_DIRECTORY)
+    yield fd
+    os.close(fd)
+
+
+def test_open_beneath_reads_a_file_below_the_pinned_folder(pinned_project: int) -> None:
+    with containment.open_beneath(pinned_project, "hw/part.yaml") as handle:
+        assert fcntl.fcntl(handle.fileno(), fcntl.F_GETFL) & os.O_NONBLOCK == 0
+        assert handle.read() == PROJECT_BYTES
+
+
+BENEATH_REFUSED: dict[str, Callable[[Tree], str]] = {
+    "absolute path outside the folder": outside_file,
+    "absolute path inside the folder": lambda tree: str(tree.project / "hw" / "part.yaml"),
+    "dot-dot escape": lambda tree: "../outside/part.yaml",
+    "dot-dot that comes back inside": lambda tree: "hw/../hw/part.yaml",
+    "dot part": lambda tree: "./hw/part.yaml",
+    "empty part": lambda tree: "hw//part.yaml",
+    "link to an outside file": lambda tree: "hw/out-file",
+    "link to an outside folder": lambda tree: "hw/out-folder/part.yaml",
+    "link that stays inside the folder": lambda tree: "hw/in-file",
+    "folder": lambda tree: "hw",
+    "Windows-style path": lambda tree: "hw\\part.yaml",
+    "empty path": lambda tree: "",
+    "NUL in the path": lambda tree: "hw/part.yaml\0x",
+}
+
+
+@pytest.mark.usefixtures("no_leak")
+@pytest.mark.parametrize("case", BENEATH_REFUSED.keys())
+def test_open_beneath_refuses_any_path_that_is_not_plain_parts_without_links(
+    tree: Tree, pinned_project: int, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    outside = os.stat(tree.outside / "part.yaml")
+    opened: list[tuple[int, int]] = []
+    real_open = os.open
+
+    def spy(path: Any, flags: int, *arguments: Any, **keywords: Any) -> int:
+        fd = real_open(path, flags, *arguments, **keywords)
+        status = os.fstat(fd)
+        opened.append((status.st_dev, status.st_ino))
+        return fd
+
+    monkeypatch.setattr(os, "open", spy)
+    given = BENEATH_REFUSED[case](tree)
+    with pytest.raises(InputOutsideRoots) as refused:
+        containment.open_beneath(pinned_project, given)
+    finding = refused.value.finding
+    assert finding.code == findings.PROVENANCE_INPUT_OUTSIDE_ROOTS
+    assert str(tree.outside.parent) not in finding.model_dump_json()
+    assert (outside.st_dev, outside.st_ino) not in opened
+
+
+def test_open_folder_beneath_opens_a_plain_folder_and_refuses_a_linked_one(
+    tree: Tree, pinned_project: int
+) -> None:
+    fd = containment.open_folder_beneath(pinned_project, "hw")
+    try:
+        assert os.path.samestat(os.fstat(fd), os.stat(tree.project / "hw"))
+    finally:
+        os.close(fd)
+    for given in ("hw/out-folder", "hw/part.yaml", ".."):
+        with pytest.raises(InputOutsideRoots):
+            containment.open_folder_beneath(pinned_project, given)
+
+
+FIFO_BENEATH = """
+import os
+import sys
+from benchhand_core.middleware import InputOutsideRoots, containment
+
+folder = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
+try:
+    containment.open_beneath(folder, "pipe")
+except InputOutsideRoots as refused:
+    print(refused.finding.code)
+"""
+
+
+def test_open_beneath_refuses_a_fifo_with_no_writer_without_blocking(tree: Tree) -> None:
+    os.mkfifo(tree.project / "pipe")
+    done = subprocess.run(
+        [sys.executable, "-c", FIFO_BENEATH, str(tree.project)],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    assert done.stdout.strip() == findings.PROVENANCE_INPUT_OUTSIDE_ROOTS
