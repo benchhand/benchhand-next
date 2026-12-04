@@ -49,6 +49,7 @@ def shipped_stage_outputs() -> StageOutputs:
 
     The shipped file is validated against the generated flow model, not run through `load_flow`, which needs the
     CEL host and the rule lists of spec 002 (`bhn-fl87`, `bhn-6dy`); a test shows the loader gives the same map."""
+    # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 and bhn-6dy land.
     source = (files("benchhand_core.flow") / "data" / "flow.yaml").read_text(encoding="utf-8")
     return stage_outputs(Flow.model_validate(yaml.safe_load(source)))
 
