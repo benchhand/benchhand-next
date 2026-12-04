@@ -4,6 +4,7 @@
 
 """Every published contract is a valid JSON Schema 2020-12, every $ref resolves, and every example validates.
 The provider/manifest section checks the FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082).
+The record/manufacturing-capabilities section checks a calibration's samples and revision rule (spec 005, FR-018).
 
 The published schemas are generated from contracts/*.tsp into the benchhand_contracts package (ADR-0017)."""
 
@@ -21,6 +22,9 @@ from typing import Annotated, Any
 import pytest
 import regress
 from benchhand_contracts.validation import ContractValidator, violations
+from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordSchemaError
+from benchhand_core.record.store import check_document
 from jsonschema import Draft202012Validator
 from pydantic import Field, TypeAdapter
 from referencing import Registry, Resource
@@ -415,3 +419,169 @@ def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> No
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [True] * len(valid) + [False] * len(MANIFEST_REFUSED)
+
+
+# --- record/manufacturing-capabilities: a calibration's samples and revision (spec 005, FR-018, FR-046) ----
+
+CAPABILITIES = documents.manufacturing("capabilities")
+CAPABILITIES_ID = (
+    "https://benchhand.github.io/benchhand/contracts/record/manufacturing-capabilities.schema.json"
+)
+CAPABILITY_EXAMPLES = CONTRACTS.parent / "examples/record/manufacturing-capabilities.examples.json"
+DATASHEET = "https://example.invalid/tst-datasheet.pdf"
+
+
+def _calibration(
+    source: dict[str, Any],
+    *,
+    samples: int | None = None,
+    characteristic: str = "min_wall",
+    limits: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A calibration of the example profile's material, min_wall unless given, with `samples` only when it is
+    given."""
+    result: dict[str, Any] = {"limits": limits or {"lower": 0.8, "upper": 1.0, "units": "mm"}}
+    if samples is not None:
+        result["samples"] = samples
+    return {
+        "id": f"{characteristic}_calibration",
+        "characteristic": characteristic,
+        "scope": {"material": "petg"},
+        "result": result,
+        "source": source,
+        "date": "2026-01-01",
+    }
+
+
+def _supplier(**fields: Any) -> dict[str, Any]:
+    return {"kind": "supplier", "reference": "TST supplier design guide", **fields}
+
+
+def _published(**fields: Any) -> dict[str, Any]:
+    return {"url": DATASHEET, "accessed": "2026-01-01", **fields}
+
+
+def _capabilities(*calibrations: dict[str, Any]) -> dict[str, Any]:
+    """The contract's root example, a Bambu Lab H2D profile, holding `calibrations` in its first profile."""
+    cases = json.loads(CAPABILITY_EXAMPLES.read_text())["cases"]
+    document = copy.deepcopy(next(case for case in cases if case["schema_id"] == CAPABILITIES_ID)["valid"][0])
+    document["profiles"][0]["calibrations"] = list(calibrations)
+    return document
+
+
+def _schema_findings(document: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """The record service's findings on capabilities.yaml holding `document`: each code and pointer."""
+    try:
+        check_document(CAPABILITIES, document)
+    except RecordSchemaError as error:
+        return [(finding.code, finding.pointer) for finding in error.findings()]
+    return []
+
+
+COUPON = {
+    "kind": "calibration",
+    "reference": "TST calibration coupon",
+    "url": DATASHEET,
+    "accessed": "2026-01-01",
+}
+MEASURED = _calibration(COUPON, samples=5)
+
+
+def test_a_supplier_calibration_with_a_url_a_revision_and_a_date_and_no_samples_validates() -> None:
+    """FR-018: a supplier's published figure needs no sample count and no uncertainty."""
+    calibration = _calibration(_supplier(**_published(revision="rev C")))
+    assert "uncertainty" not in calibration["result"]
+    assert _schema_findings(_capabilities(MEASURED, calibration)) == []
+
+
+def test_a_supplier_calibration_with_a_frozen_artifact_and_no_samples_validates() -> None:
+    """FR-018: the published document may be a frozen artifact in place of a url."""
+    source = _supplier(revision="2026-03", artifact="manufacturing/sources/guide.pdf", sha256="a" * 64)
+    assert _schema_findings(_capabilities(_calibration(source))) == []
+
+
+def test_a_supplier_calibration_without_samples_or_revision_is_refused_at_that_calibration() -> None:
+    """A calibration without samples must name the document's revision; the finding points into the second
+    calibration, the one that breaks the rule, at its source."""
+    document = _capabilities(MEASURED, _calibration(_supplier(**_published())))
+    assert _schema_findings(document) == [("record.schema", "/profiles/0/calibrations/1/source")]
+    assert [(found.pointer, found.schema_path) for found in violations(CAPABILITIES_ID, document)] == [
+        (
+            "/profiles/0/calibrations/1/source",
+            f"{CAPABILITIES_ID}#/$defs/calibration/allOf/8/then/properties/source/required",
+        )
+    ]
+
+
+MEASURED_KINDS = {
+    "calibration": _published(),
+    "test": _published(),
+    "datasheet": _published(),
+    "estimate": {"reason": "TST scaled from a similar machine"},
+    "user": {"origin": "TST operator"},
+}
+
+
+@pytest.mark.parametrize("kind", MEASURED_KINDS, ids=MEASURED_KINDS.keys())
+def test_a_non_supplier_calibration_without_samples_is_refused_even_with_a_revision(kind: str) -> None:
+    """Only a supplier calibration may omit its sample count; a revision doesn't stand in for one."""
+    source = {"kind": kind, "reference": "TST source", "revision": "rev C", **MEASURED_KINDS[kind]}
+    document = _capabilities(_calibration(source))
+    assert _schema_findings(document) == [("record.schema", "/profiles/0/calibrations/0/result")]
+
+
+def test_a_supplier_calibration_with_samples_and_no_revision_validates_as_before() -> None:
+    """FR-018 and FR-046: the legacy supplier calibration, with a sample count and no revision, stays valid."""
+    calibration = _calibration(_supplier(**_published()), samples=3)
+    assert _schema_findings(_capabilities(calibration)) == []
+
+
+PRIOR_CALIBRATIONS = {
+    "overhang_coupon": ("overhang_angle", {"lower": 45.0, "upper": 50.0, "units": "deg"}),
+    "bridge_coupon": ("bridge_span", {"lower": 5.0, "upper": 6.0, "units": "mm"}),
+    "wall_coupon": ("min_wall", {"lower": 1.2, "upper": 1.6, "units": "mm"}),
+    "pin_coupon": ("min_feature", {"lower": 2.0, "upper": 2.4, "units": "mm"}),
+    "bed_contact_coupon": ("min_bed_contact_area", {"lower": 20.0, "upper": 25.0, "units": "mm2"}),
+}
+"""The oracle's calibrations (reference/skills/cad-design/tests/mfg_corpus/fixtures/test_capabilities.yaml):
+each id, its characteristic and its limits; every one has 5 samples and a calibration source."""
+
+
+def test_every_calibration_that_validated_before_still_validates() -> None:
+    """FR-046: the oracle's measured calibrations, and the contract's own examples, keep their verdict."""
+    calibrations = [
+        {
+            **_calibration(COUPON, samples=5, characteristic=characteristic, limits=limits),
+            "id": identifier,
+        }
+        for identifier, (characteristic, limits) in PRIOR_CALIBRATIONS.items()
+    ]
+    assert _schema_findings(_capabilities(*calibrations)) == []
+    for case in json.loads(CAPABILITY_EXAMPLES.read_text())["cases"]:
+        for instance in case["valid"]:
+            assert violations(case["schema_id"], instance) == [], case["schema_id"]
+
+
+CALIBRATION_VERDICTS = [
+    (_calibration(_supplier(**_published(revision="rev C"))), True),
+    (_calibration(_supplier(**_published()), samples=3), True),
+    (MEASURED, True),
+    (_calibration(_supplier(**_published())), False),
+    (_calibration({**COUPON, "revision": "rev C"}), False),
+]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_capabilities_validator_agrees_on_each_calibration(tmp_path: Path) -> None:
+    instances = [_capabilities(calibration) for calibration, _ in CALIBRATION_VERDICTS]
+    assert [violations(CAPABILITIES_ID, instance) == [] for instance in instances] == [
+        valid for _, valid in CALIBRATION_VERDICTS
+    ]
+    runner = tmp_path / "run.mjs"
+    module = VALIDATORS / "record/manufacturing-capabilities.validate.js"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps(module.as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [valid for _, valid in CALIBRATION_VERDICTS]

@@ -743,12 +743,15 @@ class Result(ContractModel):
     """
     the measurement uncertainty
     """
-    samples: Annotated[int, Field(ge=1)]
+    samples: Annotated[int | None, Field(ge=1)] = None
+    """
+    the number of measured samples: required unless the source kind is supplier
+    """
 
 
 class Calibration(ContractModel):
     """
-    One demonstrated capability: the characteristic measured, its exact scope and the measured limits with their uncertainty and evidence
+    One demonstrated capability: the characteristic, its exact scope and the limits with their uncertainty and evidence. A measured calibration states its sample count. A supplier calibration may leave out the sample count and the uncertainty and cite the supplier's published figure. A calibration without a sample count names the document's revision (source.revision). A supplier calibration with a sample count may still leave out the revision
     """
 
     model_config = ConfigDict(
