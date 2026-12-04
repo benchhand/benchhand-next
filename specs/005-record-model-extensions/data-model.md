@@ -62,6 +62,7 @@ fixture with a thickness in `N` records both verdicts: one `record.unit_dimensio
 | --- | --- |
 | `to_canonical(q)` | `value \* factor + offset`, or both ends of an interval, in order; the stored quantity is unchanged |
 | conversion is not finite (overflow) | UNKNOWN with `record.unit_overflow`; no exception |
+| a reversed interval (lower > upper) | UNKNOWN with `intent.schema`, naming the field; no exception |
 | two values | `less`, `equal` or `greater`; equal when they differ by at most `1e-12 + 1e-12 \* max(abs(a), abs(b))` in the canonical unit |
 | an interval and a quantity that share no value | `less` or `greater` |
 | touching or overlapping intervals, or a value inside an interval | `overlap`, which no check reads as a pass alone |
