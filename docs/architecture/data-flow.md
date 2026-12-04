@@ -255,7 +255,7 @@ sequenceDiagram
   A->>CLI: benchhand record migrate --apply [--resume] HW, or --undo BACKUP
   CLI->>M: migrate(root, apply=True), or undo(backup)
   M-->>CLI: status refused, migrate.deprecated: no file read, nothing written
-  Note over A,HW: A future apply copies hw/ to design/ and leaves hw/ untouched; nothing is built for it
+  Note over A,HW: A future apply copies hw/ to design/ and leaves hw/ untouched, and nothing is built for it yet
 ```
 
 ## Legend

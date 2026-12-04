@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.decision_schema import (
-    BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd as DecisionFront,
+    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
 )
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, DesignDecision, GateDecision
 
