@@ -36,6 +36,7 @@ Every Phase 2 capability of the catalogue, in catalogue order.
 | [product-identity](../architecture/capabilities.md#product-identity) | Product identity fields | planned | not yet specced |
 | [decision-manifest-hash](../architecture/capabilities.md#decision-manifest-hash) | The manifest hash of an approval | planned | not yet specced |
 | [product-scene-structure](../architecture/capabilities.md#product-scene-structure) | Product and scene exports by occurrence role | proposed | not yet specced |
+| [units-model](../architecture/capabilities.md#units-model) | Units model, quantities and dimensions | partial | not yet specced |
 
 The specs also cover capabilities of other phases: `record-validate` (record-validation), `record-migrate` (record-validation).
 

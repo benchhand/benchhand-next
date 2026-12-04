@@ -9,9 +9,9 @@ from __future__ import annotations
 from typing import TypedDict, Unpack
 
 from benchhand_contracts import Finding
-from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.common.finding_schema import FindingArgument, Severity
 
-__all__ = ["Finding", "Severity", "error", "info", "pointer", "warning"]
+__all__ = ["Finding", "Severity", "argument", "error", "info", "pointer", "warning"]
 
 
 class FindingFields(TypedDict, total=False):
@@ -19,6 +19,7 @@ class FindingFields(TypedDict, total=False):
 
     pointer: str | None
     line: int | None
+    column: int | None
     subject: str | None
     action: str | None
 
@@ -42,6 +43,26 @@ def warning(code: str, path: str, message: str, **optional: Unpack[FindingFields
 def info(code: str, path: str, message: str, **optional: Unpack[FindingFields]) -> Finding:
     """A finding that never blocks."""
     return _finding(Severity.info, code, path, message, optional)
+
+
+def argument(
+    code: str,
+    where: FindingArgument,
+    subject: str,
+    message: str,
+    *,
+    action: str | None = None,
+) -> Finding:
+    """A blocking finding about a tool argument (FR-043): it carries ``argument`` and no ``path``."""
+    fields = {
+        "code": code,
+        "severity": Severity.error,
+        "argument": where,
+        "message": message,
+        "subject": subject,
+    }
+    present = {} if action is None else {"action": action}
+    return Finding.model_validate(fields | present)
 
 
 def pointer(*parts: str | int) -> str:

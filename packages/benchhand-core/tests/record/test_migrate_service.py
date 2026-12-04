@@ -11,14 +11,21 @@ import json
 import os
 import re
 import shutil
+import signal
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
+from benchhand_core.flow.findings import ALIAS_NOT_ALLOWED, CONTRACT, NOT_YAML
 from benchhand_core.record.migrate import MigrationStatus, migrate, recovery, service, undo
 from benchhand_core.record.migrate.inventory import LOCK_NAME, OWNER_NAME, TEMP_SUFFIX
 from benchhand_core.record.model import as_json
+from benchhand_core.record.rules import stage_documents
+from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
@@ -60,9 +67,80 @@ def test_a_reference_record_migrates_and_validates_with_no_findings(source: Path
     assert result.written[-1] == "hw/product.yaml"
     assert result.backup is not None and result.recovery == f"benchhand record migrate --undo {result.backup}"
     assert _codes(result.findings) == ["migrate.backup_written"]
-    assert validate(root) == []
+    assert validate(root, stage_outputs=shipped_stage_outputs()) == []
     load_record(root)
     assert not (root / "hw" / LOCK_NAME).exists()
+
+
+def _flow_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str | None) -> None:
+    """Point the packaged-flow source at a temporary file holding `text`, or at none."""
+    flow = tmp_path / "packaged-flow.yaml"
+    if text is not None:
+        flow.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(stage_documents, "_packaged_flow_bytes", lambda: flow.read_bytes())
+
+
+def _shipped_text_with_null_layout_outputs() -> str:
+    text = stage_documents._packaged_flow_bytes().decode("utf-8")
+    flow = yaml.safe_load(text)
+    flow["stages"]["layout"]["outputs"] = None
+    return yaml.safe_dump(flow)
+
+
+UNREADABLE_FLOWS = {
+    "missing": (None, CONTRACT),
+    "not_yaml": ("stages: [unclosed\n  - : :\n", NOT_YAML),
+    "schema_invalid": ("stages: {}\n", CONTRACT),
+    "explicit_null_outputs": (_shipped_text_with_null_layout_outputs(), CONTRACT),
+    "sequence_root": ("- a\n- b\n", CONTRACT),
+    "cyclic_sequence_root": ("&x [*x]\n", ALIAS_NOT_ALLOWED),
+    "cyclic_mapping": ("a: &x {b: *x}\n", ALIAS_NOT_ALLOWED),
+    "oversized_version_directive": ("%YAML 1." + "9" * 5000 + "\n---\na: 1\n", NOT_YAML),
+}
+HANG_SECONDS = 20
+
+
+@pytest.fixture
+def _hang_fails_the_test() -> Iterator[None]:
+    """A loop that never ends fails the test instead of hanging the run (SIGALRM, main thread)."""
+
+    def expire(_signal: int, _frame: object) -> None:
+        pytest.fail(f"still running after {HANG_SECONDS} s: a hang", pytrace=False)
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.alarm(HANG_SECONDS)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.mark.usefixtures("_hang_fails_the_test")
+@pytest.mark.parametrize(("text", "code"), UNREADABLE_FLOWS.values(), ids=UNREADABLE_FLOWS.keys())
+@pytest.mark.parametrize("apply", [False, True], ids=["dry-run", "apply"])
+def test_a_packaged_flow_that_does_not_read_refuses_with_a_named_finding_and_writes_nothing(
+    text: str | None, code: str, apply: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    before = _tree(root / "hw")
+    _flow_with(monkeypatch, tmp_path, text)
+    result = migrate(root, apply=apply)
+    assert result.status == MigrationStatus.refused
+    assert [(f.code, f.message) for f in result.findings] == [(code, "the packaged flow does not read")]
+    assert str(tmp_path) not in repr(result)  # FR-040: no host path
+    assert _tree(root / "hw") == before
+    assert _backups(root) == []
+
+
+def test_a_packaged_flow_that_does_not_read_refuses_a_current_record_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    assert migrate(root, apply=True).status == MigrationStatus.applied
+    _flow_with(monkeypatch, tmp_path, None)
+    result = migrate(root)
+    assert (result.status, _codes(result.findings)) == (MigrationStatus.refused, [CONTRACT])
 
 
 def test_a_prototype_part_without_a_render_default_or_a_designation_needs_no_migrate_rule(
@@ -74,7 +152,7 @@ def test_a_prototype_part_without_a_render_default_or_a_designation_needs_no_mig
     root = _copy(LAMP_ARM_HW, tmp_path)
     assert not any(change.path.startswith("hw/parts/") for change in migrate(root).changes)
     migrate(root, apply=True)
-    assert validate(root) == []
+    assert validate(root, stage_outputs=shipped_stage_outputs()) == []
     parts = load_record(root).parts.values()
     assert {part.render for part in parts} == {None}
     routes = [as_json(part)["intent"]["route"] for part in parts]
@@ -187,7 +265,7 @@ def test_prototype_pr_319_record_version_1_migrates_as_version_2(tmp_path: Path)
     product = root / "hw" / "product.yaml"
     product.write_text(product.read_text().replace("record_version: 2", "record_version: 1", 1))
     assert migrate(root, apply=True).status == MigrationStatus.applied
-    assert validate(root) == []
+    assert validate(root, stage_outputs=shipped_stage_outputs()) == []
 
 
 @pytest.mark.parametrize("value", ["7", "'2'", "true", None])
@@ -275,7 +353,7 @@ def test_os_and_tool_junk_is_never_read_or_rewritten(tmp_path: Path) -> None:
         for path in junk:
             os.chmod(root / path, 0o644)
     assert {path: (root / path).read_bytes() for path in junk} == junk
-    assert validate(root) == []
+    assert validate(root, stage_outputs=shipped_stage_outputs()) == []
 
 
 def test_a_directory_that_cannot_be_listed_refuses_the_record(tmp_path: Path) -> None:
@@ -557,10 +635,10 @@ def test_a_stop_after_the_last_write_is_resumed_or_undone_from_record_version_3(
     for finish in ("resume", "undo"):
         root = _copy(LAMP_ARM_HW, tmp_path / finish)
 
-        def crash_on_final_validation(where: Path, root: Path = root) -> object:
+        def crash_on_final_validation(where: Path, root: Path = root, **kwargs: Any) -> object:
             if where == root:
                 raise _Crash
-            return real_validate(where)
+            return real_validate(where, **kwargs)
 
         monkeypatch.setattr(service, "validate", crash_on_final_validation)
         with pytest.raises(_Crash):

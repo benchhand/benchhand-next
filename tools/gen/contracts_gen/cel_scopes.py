@@ -538,7 +538,7 @@ def _contract_message(violation: ContractViolation) -> str:
     if violation.missing is not None:
         return f"{where} lacks the required property {violation.missing}"
     if violation.message == I_JSON_RULE:
-        return f"{where} holds a lone surrogate, which I-JSON (RFC 7493) refuses"
+        return f"{where} holds a value that isn't I-JSON (RFC 7493), such as a lone surrogate or a cycle"
     if not violation.schema_path:
         return f"{where} holds NaN or Infinity, which isn't a JSON number"
     keyword = violation.schema_path.rsplit("/", 1)[-1]
