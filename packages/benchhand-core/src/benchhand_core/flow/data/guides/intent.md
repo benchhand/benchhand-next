@@ -55,9 +55,9 @@ Each product variant or size class is its own project. Assembly configurations e
    - cost and lead time for the quantity;
    - maintenance and repair;
    - the confidence in the evidence.
-5. Run the selection assessment on the recorded alternatives. It only reports. Record its input digest as the selection assessment digest, then record the confirmation and the approval decision. Assess again, and confirm again, when the inputs of the digest change.
+5. Run the selection assessment on the recorded alternatives. It only reports. Record its input digest as the selection assessment digest. Assess again when the inputs of the digest change.
 6. Recommend a primary route, and a prototype, an end-use and a fallback route where they are useful. State the limits of the evidence, the conditional alternatives and what would change the recommendation. A prototype route may differ from the end-use route. Say what the prototype can establish and what it cannot.
-7. Present the comparison to the user and ask for approval. Wait at the intent gate.
+7. Present the comparison to the user and ask for approval. Wait at the intent gate. Record the confirmation and the approval decision only after the user explicitly approves. If the inputs of the digest change after that, assess and confirm again.
 
 A candidate joins an architecture, the material of each part, ordered operations, capability, finishing, inspection and maintenance. Judge each physical part and each pair of contacting parts. A product may mix purchased hardware with polymer, metal, sheet or additive routes. Consider credible local and outsourced options. Do not choose the material and the process on their own, apart from the design and the interfaces.
 
