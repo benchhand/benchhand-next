@@ -46,7 +46,7 @@ from benchhand_core.middleware.findings import Placement, place_owned
 from benchhand_core.middleware.self_contained import bundle_resource
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, JsonObject, RefusedArgument
 from benchhand_core.record.contracts import CONTRACTS_URI
-from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.finding import Finding, Severity, argument
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.registry import ToolSchemas
@@ -249,8 +249,7 @@ def _pointer_of(finding: Finding) -> str:
 
 
 def _argument_finding(code: str, subject: str, pointer: str, schema_path: str, message: str) -> Finding:
-    argument = FindingArgument(pointer=pointer, schema_path=schema_path)
-    return Finding(code=code, severity=Severity.error, argument=argument, message=message, subject=subject)
+    return argument(code, FindingArgument(pointer=pointer, schema_path=schema_path), subject, message)
 
 
 def _named(pointer: str) -> str:

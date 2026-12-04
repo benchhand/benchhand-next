@@ -1,0 +1,634 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The stage guides' content (spec 008, B4; FR-021 to FR-027, research R16).
+
+The guides sit beside the shipped flow, in flow/data/guides/, and flow.yaml names each by a path relative to itself.
+Each test reads the stages and roles from a loaded flow, never from flow.yaml by hand, and reads the guides as
+files. This unit covers four stages. The others skip through COVERED, and the later units add their files and
+extend that list.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from collections.abc import Mapping
+from pathlib import Path
+from typing import NamedTuple
+
+import benchhand_core.flow as flow_package
+import pytest
+from benchhand_contracts import UnknownSchemaError, schema_at, violations
+from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.flow.loader import load_flow
+from benchhand_core.record.formats import FormatError, parse_yaml
+from flow.conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
+
+REPOSITORY = Path(__file__).resolve().parents[4]
+SHIPPED = Path(flow_package.__file__).resolve().parent / "data"
+# STUB(bhn-yhdw): until the swap, the stages and roles come from the prototype's fixture flow, which names the same
+# guide path for the four covered stages as the shipped flow does. The guide files are those beside the shipped flow.
+FIXTURE_FLOW = PROTOTYPE_FLOW / "flow.yaml"
+SHIPPED_FLOW = SHIPPED / "flow.yaml"
+
+STAGES = [stage.value for stage in Stage]
+COVERED = ("ground", "intent", "specify", "concept")
+GUIDE_PATHS = tuple(
+    f"packages/benchhand-core/src/benchhand_core/flow/data/guides/{stage}.md" for stage in COVERED
+)
+
+REQUIREMENTS = "https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json"
+
+# The nine project-start questions, ported by hand from reference/skills/cad-flow/tests/test_flow_profile.py:39 to :50.
+QUESTIONS = [
+    "Must any part carry a load where breaking or bending would matter? Should I simulate it?",
+    "Which fits must not jam or rattle with real, imperfect parts: only the critical ones, all of them, or none?",
+    "How much review before release: full, a quick re-check of retainers, mounts and walls, or none?",
+    "Which printer, nozzle and filament? What is the bed size?",
+    "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and "
+    "smallest-feature limits, or should I wait for a test print?",
+    "Will you pick the print orientation, or should I propose options? Which faces must stay clean?",
+    "Would you like hinges or joints printed already assembled where that fits?",
+    "Should every stage gate wait for your approval, or only intent, variant, freeze and release?",
+    "Should generated results (STEP, GLB, renders) be committed to git?",
+]
+# IR-171 and RULE-03 (research R16): the fifth question loses its offer to wait for a test print.
+TEST_PRINT_OFFER = ", or should I wait for a test print?"
+FIFTH = (
+    "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and "
+    "smallest-feature limits?"
+)
+# Record v3 (record/migrate/product.py) removed flow.profile.human_approval, so the eighth question no longer sets a
+# profile field: every gate asks by default, and a gate goes ahead without asking only through a gate policy entry that
+# cites a decision. The four commitment gates (brief, layout_freeze, design_freeze, release) can never be auto (spec 001
+# FR-027). Provisional user-visible text, pending the owner's review (bhn-j2xf).
+EIGHTH = (
+    "Every gate asks you by default. Should any gate other than brief, layout freeze, design freeze and release go "
+    "ahead without asking? If so, I'll record a decision and a gate policy entry for it."
+)
+# Two named exceptions to the oracle; the other seven questions match it exactly.
+EXPECTED_QUESTIONS = [*QUESTIONS[:4], FIFTH, *QUESTIONS[5:7], EIGHTH, *QUESTIONS[8:]]
+
+# Calibration and a test print are no way to pass a gate (RULE-03, FR-024).
+SHORTCUT = re.compile(r"test[- ]print|calibrat(?:e|ion)\b", re.IGNORECASE)
+
+# The two IR-175 questions of the intent guide (FR-025) and the words an answer recorded as a requirement holds.
+SCOPE_QUESTION = (r"one model", r"class of equipment")
+ROUTE_QUESTION = (r"power", r"data", r"route")
+RULE06_STAGES = ("ground", "intent", "concept")
+EACH_VARIANT = r"each product variant or size class is its own project"
+CONFIGURATIONS = r"assembly configurations exist only for operating envelopes"
+
+
+class Heading(NamedTuple):
+    level: int
+    text: str
+    line: int
+
+
+class Fence(NamedTuple):
+    info: str
+    body: str
+    line: int
+    end: int
+
+
+# A fence opens with three or more backticks or tildes, indented by at most three spaces (CommonMark). The info string
+# of a backtick fence holds no backtick. It closes on a line of the same character, at least as long, and nothing else.
+FENCE_OPENING = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
+# A fence opened inside a container is no top-level fence: after a blockquote or list marker, or after four spaces of
+# indent (an indented code block, or a list item's continuation). The parser does not read these, so a guide that
+# opens one fails a named check, and no example hides there.
+CONTAINED_FENCE = re.compile(
+    r"[ \t]*(?:(?:>|[-*+]|\d+[.)])[ \t]*)+(?P<m1>`{3,}|~{3,})|(?: {4}|\t)[ \t]*(?P<m2>`{3,}|~{3,})"
+)
+HEADING = re.compile(r"(#{1,6}) +(.+?)")
+
+
+def slug(heading: str) -> str:
+    """The anchor of a heading, as Markdown renderers write it: lower case, punctuation dropped, spaces hyphens."""
+    return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", heading.strip().lower()))
+
+
+def closes_fence(line: str, marker: str) -> bool:
+    return re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", line) is not None
+
+
+def fences(text: str) -> list[Fence]:
+    """Every fenced block of `text`, backtick or tilde: its info string, its body (without the indent of its opening
+    line), the line it opens on and the line it ends on. A fence that never closes runs to the end of the text."""
+    lines = text.splitlines()
+    found: list[Fence] = []
+    index = 0
+    while index < len(lines):
+        opening = FENCE_OPENING.fullmatch(lines[index])
+        if opening is None:
+            index += 1
+            continue
+        indent, marker, info = len(opening[1]), opening[2], opening[3].strip()
+        close = next((i for i in range(index + 1, len(lines)) if closes_fence(lines[i], marker)), len(lines))
+        body = [re.sub(rf"^ {{0,{indent}}}", "", line) for line in lines[index + 1 : close]]
+        found.append(Fence(info, "\n".join(body), index + 1, min(close + 1, len(lines))))
+        index = close + 1
+    return found
+
+
+def fenced_lines(text: str) -> set[int]:
+    """The numbers of the lines that belong to a fenced block, its fence lines included."""
+    return {number for fence in fences(text) for number in range(fence.line, fence.end + 1)}
+
+
+def container_fence_lines(text: str) -> list[int]:
+    """The lines that open a fence inside a blockquote, a list item or an indented block, which `fences` doesn't read.
+    The closing line of such a fence is not reported again."""
+    inside = fenced_lines(text)
+    opened: str | None = None
+    found: list[int] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        match = None if number in inside else CONTAINED_FENCE.match(line)
+        if match is None:
+            continue
+        char = (match["m1"] or match["m2"])[0]
+        if opened is None:
+            found.append(number)
+            opened = char
+        elif char == opened:
+            opened = None
+    return found
+
+
+def headings(text: str) -> list[Heading]:
+    """The headings of `text`, leaving out any line inside a fenced block."""
+    inside = fenced_lines(text)
+    return [
+        Heading(len(match[1]), match[2], number)
+        for number, line in enumerate(text.splitlines(), start=1)
+        if number not in inside and (match := HEADING.fullmatch(line))
+    ]
+
+
+def section(text: str, anchor: str) -> str | None:
+    """The body under the heading with this anchor, up to the next heading of its level or above."""
+    lines = text.splitlines()
+    marks = headings(text)
+    for index, heading in enumerate(marks):
+        if slug(heading.text) == anchor:
+            end = next((m.line - 1 for m in marks[index + 1 :] if m.level <= heading.level), len(lines))
+            return "\n".join(lines[heading.line : end])
+    return None
+
+
+def prose(text: str) -> str:
+    """`text` without its fenced blocks."""
+    inside = fenced_lines(text)
+    return "\n".join(line for number, line in enumerate(text.splitlines(), start=1) if number not in inside)
+
+
+def one_line(text: str) -> str:
+    return re.sub(r"\s+", " ", prose(text)).strip()
+
+
+def first_paragraph(fragment: str) -> str:
+    """The first paragraph after the fragment's title."""
+    lines = re.sub(r"<!--.*?-->", "", fragment, flags=re.DOTALL).strip().splitlines()
+    if lines and lines[0].startswith("# "):
+        lines = lines[1:]
+    paragraph: list[str] = []
+    for line in lines:
+        if line.strip():
+            paragraph.append(line.strip())
+        elif paragraph:
+            break
+    return " ".join(paragraph)
+
+
+def numbered(text: str) -> list[tuple[int, str]]:
+    return [(int(match[1]), match[2]) for match in re.finditer(r"^(\d+)\. (.+)$", text, flags=re.MULTILINE)]
+
+
+# --- the flow's stages and roles -------------------------------------------------------------------------------------
+
+
+def stage_guides(flow_yaml: Path) -> dict[str, dict[str, str]]:
+    """Each stage's guide references by role, from the flow spec 001's loader gives for `flow_yaml`."""
+    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's, as in tests/flow/test_shipped_flow.py.
+    load = load_flow(flow_yaml.read_bytes(), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    assert load.flow is not None, load.issues
+    stages = load.flow.flow.stages
+    return {
+        name: {"lead": guides.lead, **(guides.model_extra or {})}
+        for name in type(stages).model_fields
+        for guides in [getattr(stages, name).guides]
+    }
+
+
+@pytest.fixture(scope="module")
+def fixture_guides() -> dict[str, dict[str, str]]:
+    return stage_guides(FIXTURE_FLOW)  # STUB(bhn-yhdw)
+
+
+@pytest.fixture(scope="module")
+def shipped_guides() -> dict[str, dict[str, str]]:
+    return stage_guides(SHIPPED_FLOW)
+
+
+@pytest.fixture(params=STAGES)
+def stage(request: pytest.FixtureRequest) -> str:
+    if request.param not in COVERED:
+        pytest.skip(f"the guide of {request.param} lands in a later unit")
+    return request.param
+
+
+def reference_problems(root: Path, stage_name: str, role: str, reference: str) -> list[str]:
+    """What is wrong with one guide reference: no file, an anchor the file has no heading for, or an empty fragment."""
+    path, _, anchor = reference.partition("#")
+    where = f"{stage_name}/{role} -> {reference}"
+    if not (root / path).is_file():
+        return [f"{where}: no file {path}"]
+    text = (root / path).read_text(encoding="utf-8")
+    body = text if not anchor else section(text, anchor)
+    if body is None:
+        return [f"{where}: no heading with the anchor {anchor}"]
+    return [] if body.strip() else [f"{where}: the fragment is empty"]
+
+
+def resolution_problems(
+    root: Path, guides: Mapping[str, Mapping[str, str]], stage_names: list[str]
+) -> list[str]:
+    problems: list[str] = []
+    for name in stage_names:
+        if "lead" not in guides[name]:
+            problems.append(f"{name}: no lead fragment")
+        for role, reference in guides[name].items():
+            problems += reference_problems(root, name, role, reference)
+    return problems
+
+
+def guide_text(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
+    return (SHIPPED / guides[stage_name]["lead"].partition("#")[0]).read_text(encoding="utf-8")
+
+
+def lead_fragment(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
+    path, _, anchor = guides[stage_name]["lead"].partition("#")
+    text = (SHIPPED / path).read_text(encoding="utf-8")
+    return text if not anchor else section(text, anchor) or ""
+
+
+# --- fragment resolution (FR-021) ------------------------------------------------------------------------------------
+
+
+def test_fragments_resolve(stage: str, fixture_guides: dict[str, dict[str, str]]) -> None:
+    assert resolution_problems(SHIPPED, fixture_guides, [stage]) == []
+
+
+def test_fragments_resolve_against_the_shipped_flow(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    assert resolution_problems(SHIPPED, shipped_guides, [stage]) == []
+
+
+def test_the_fixture_and_the_shipped_flow_name_the_same_guides(
+    stage: str, fixture_guides: dict[str, dict[str, str]], shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    assert fixture_guides[stage] == shipped_guides[stage]
+
+
+def test_missing_anchor_fails(tmp_path: Path, shipped_guides: dict[str, dict[str, str]]) -> None:
+    copy = tmp_path / "flow"
+    shutil.copytree(SHIPPED / "guides", copy / "guides")
+    concept = copy / "guides" / "concept.md"
+    text = concept.read_text(encoding="utf-8")
+    assert "## Variant unit" in text
+    concept.write_text(text.replace("## Variant unit", "## Variant worker"), encoding="utf-8")
+    problems = resolution_problems(copy, shipped_guides, ["concept"])
+    assert len(problems) == 1
+    assert "variant-unit" in problems[0]
+
+
+def test_missing_file_fails(tmp_path: Path, shipped_guides: dict[str, dict[str, str]]) -> None:
+    copy = tmp_path / "flow"
+    shutil.copytree(SHIPPED / "guides", copy / "guides")
+    (copy / "guides" / "ground.md").unlink()
+    assert resolution_problems(copy, shipped_guides, ["ground"]) == [
+        "ground/lead -> guides/ground.md: no file guides/ground.md"
+    ]
+
+
+def test_goal_paragraph(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    goal = first_paragraph(lead_fragment(shipped_guides, stage))
+    assert goal.startswith("Goal: "), goal
+    assert len(goal.split()) >= 12, goal
+
+
+# --- embedded examples (FR-023, SC-009) ------------------------------------------------------------------------------
+
+
+def fence_problems(fence: Fence, name: str) -> list[str]:
+    """What is wrong with one fenced block: no contract `$id` after its language, an `$id` no packaged contract has,
+    a body that doesn't parse, or an instance its contract refuses."""
+    where = f"{name}:{fence.line}"
+    language, _, schema_id = fence.info.partition(" ")
+    schema_id = schema_id.strip()
+    if not schema_id:
+        return [f"{where}: the block names no contract $id"]
+    try:
+        schema_at(schema_id)
+    except UnknownSchemaError:
+        return [f"{where}: no packaged contract has the $id {schema_id}"]
+    try:
+        instance = parse_yaml(fence.body) if language == "yaml" else json.loads(fence.body)
+    except (FormatError, ValueError) as error:
+        return [f"{where}: the body doesn't parse: {error}"]
+    return [
+        f"{where}: {violation.pointer or '/'}: {violation.message}"
+        for violation in violations(schema_id, instance)
+    ]
+
+
+def container_fence_problems(text: str, name: str) -> list[str]:
+    return [
+        f"{name}:{line}: a fence opens inside a blockquote, a list item or an indented block; "
+        "write an example as a top-level fence"
+        for line in container_fence_lines(text)
+    ]
+
+
+def example_problems(text: str, name: str) -> list[str]:
+    return container_fence_problems(text, name) + [
+        problem for fence in fences(text) for problem in fence_problems(fence, name)
+    ]
+
+
+def test_examples_validate(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    assert example_problems(guide_text(shipped_guides, stage), stage) == []
+
+
+def test_every_covered_guide_has_an_example(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    assert fences(guide_text(shipped_guides, stage)) != []
+
+
+def test_an_example_with_an_unknown_id_fails() -> None:
+    unknown = REQUIREMENTS.replace("requirements", "nothing")
+    problems = example_problems(f"```yaml {unknown}\nrequirements: []\n```\n", "probe")
+    assert problems == [f"probe:1: no packaged contract has the $id {unknown}"]
+
+
+def test_an_untagged_example_fails() -> None:
+    assert example_problems("```yaml\nrequirements: []\n```\n", "probe") == [
+        "probe:1: the block names no contract $id"
+    ]
+
+
+def test_an_example_the_contract_refuses_fails() -> None:
+    problems = example_problems(f"```yaml {REQUIREMENTS}\nrequirements: []\n```\n", "probe")
+    assert len(problems) == 1
+    assert problems[0].startswith("probe:1: /requirements: ")
+
+
+UNKNOWN_ID = REQUIREMENTS.replace("requirements", "nothing")
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(f"  ```yaml {UNKNOWN_ID}\n  requirements: []\n  ```\n", id="indented"),
+        pytest.param(f"   ~~~yaml {UNKNOWN_ID}\n   requirements: []\n   ~~~\n", id="indented-tilde"),
+        pytest.param(f"~~~yaml {UNKNOWN_ID}\nrequirements: []\n~~~\n", id="tilde"),
+        pytest.param(f"~~~~yaml {UNKNOWN_ID}\nrequirements: []\n~~~\n~~~~\n", id="long-tilde"),
+        pytest.param(f"````yaml {UNKNOWN_ID}\nrequirements: []\n```\n````\n", id="long-backtick"),
+    ],
+)
+def test_an_example_in_any_fence_with_a_bad_id_fails(block: str) -> None:
+    assert example_problems(f"Intro.\n\n{block}", "probe") == [
+        f"probe:3: no packaged contract has the $id {UNKNOWN_ID}"
+    ]
+
+
+def test_an_indented_tilde_example_the_contract_refuses_fails() -> None:
+    problems = example_problems(f"  ~~~yaml {REQUIREMENTS}\n  requirements: []\n  ~~~\n", "probe")
+    assert len(problems) == 1
+    assert problems[0].startswith("probe:1: /requirements: ")
+
+
+def test_fences_follow_the_markdown_fence_rule() -> None:
+    text = (
+        "````yaml a\nx: 1\n```\ny: 2\n````\n"  # the inner three backticks don't close a four-backtick fence
+        "~~~json b\n{}\n```\n~~~\n"  # backticks don't close a tilde fence
+        "    ```yaml c\n    not a fence\n    ```\n"  # four spaces of indent make a code block
+        "```yaml d\nz: 3\n"  # an unclosed fence runs to the end of the text
+    )
+    assert [(f.info, f.body, f.line) for f in fences(text)] == [
+        ("yaml a", "x: 1\n```\ny: 2", 1),
+        ("json b", "{}\n```", 6),
+        ("yaml d", "z: 3", 13),
+    ]
+
+
+def test_a_heading_inside_a_fence_is_no_heading() -> None:
+    text = "# One\n\n~~~text\n## Not a heading\n~~~\n\n  ```text\n  ## Nor this\n  ```\n\n## Two\n"
+    assert [h.text for h in headings(text)] == ["One", "Two"]
+    assert "Not a heading" not in prose(text)
+    assert "Nor this" not in prose(text)
+    assert "Two" in prose(text)
+
+
+VALID_EXAMPLE = (
+    f"```yaml {REQUIREMENTS}\n"
+    "requirements:\n"
+    "  - id: REQ-001\n"
+    "    text: The lamp head pivots at least 45 degrees.\n"
+    "    rationale: Users direct the light.\n"
+    "    source: Project brief\n"
+    "    priority: must\n"
+    "    verification:\n"
+    "      method: T\n"
+    "      criteria: Measure the head travel.\n"
+    "```\n"
+)
+CONTAINER_NAME = "a fence opens inside a blockquote, a list item or an indented block"
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(f"> ```yaml {REQUIREMENTS}\n> requirements: []\n> ```\n", id="blockquote"),
+        pytest.param(f"> ~~~yaml {UNKNOWN_ID}\n> requirements: []\n> ~~~\n", id="blockquote-tilde-bad-id"),
+        pytest.param(f">> ```yaml {REQUIREMENTS}\n>> requirements: []\n>> ```\n", id="nested-blockquote"),
+        pytest.param(f"- ```yaml {REQUIREMENTS}\n  requirements: []\n  ```\n", id="list-item"),
+        pytest.param(f"1. ```yaml {REQUIREMENTS}\n   requirements: []\n   ```\n", id="numbered-item"),
+        pytest.param(
+            f"- Step.\n\n    ```yaml {REQUIREMENTS}\n    requirements: []\n    ```\n", id="list-item-indent"
+        ),
+    ],
+)
+def test_an_example_inside_a_container_fails_a_named_check(block: str) -> None:
+    """A second example in a blockquote or a list item never reaches validation while a regular example is present,
+    so the guide fails the check that names it."""
+    text = f"Intro.\n\n{VALID_EXAMPLE}\n{block}"
+    assert example_problems(VALID_EXAMPLE, "probe") == []
+    problems = example_problems(text, "probe")
+    rows = block.splitlines()
+    line = (
+        text.splitlines().index(rows[0])
+        + 1
+        + next(i for i, row in enumerate(rows) if "```" in row or "~~~" in row)
+    )
+    assert problems != [], "the guide passed"
+    assert problems[0].startswith(f"probe:{line}: {CONTAINER_NAME}"), problems
+
+
+def test_a_blockquote_that_only_quotes_a_fence_marker_outside_a_block_is_reported_once() -> None:
+    text = f"> ```yaml {REQUIREMENTS}\n> a: 1\n> ```\n\n```yaml {REQUIREMENTS}\nrequirements: []\n```\n"
+    assert container_fence_lines(text) == [1]
+
+
+def test_a_quote_marker_followed_by_many_tab_space_runs_is_scanned_without_backtracking() -> None:
+    assert container_fence_lines(">" + " \t>" * 200 + "x") == []
+    assert container_fence_lines(">" + " \t" * 5000 + "x") == []
+
+
+def test_a_heading_like_line_inside_a_blockquoted_fence_is_no_heading() -> None:
+    text = "# One\n\n> ```text\n> ## Not a heading\n> ```\n\n## Two\n"
+    assert [h.text for h in headings(text)] == ["One", "Two"]
+
+
+# --- the start questions (FR-024, IR-171) ----------------------------------------------------------------------------
+
+
+def start_questions(specify: str) -> list[tuple[int, str]]:
+    return numbered(section(specify, "start-questions") or "")
+
+
+def test_start_questions_match_oracle(shipped_guides: dict[str, dict[str, str]]) -> None:
+    assert QUESTIONS[4].endswith(TEST_PRINT_OFFER)
+    assert QUESTIONS[4].removesuffix(TEST_PRINT_OFFER) + "?" == FIFTH
+    found = start_questions(guide_text(shipped_guides, "specify"))
+    assert found == list(enumerate(EXPECTED_QUESTIONS, start=1))
+    pairs = zip(EXPECTED_QUESTIONS, QUESTIONS, strict=True)
+    assert [number for number, (new, old) in enumerate(pairs, start=1) if new == old] == [1, 2, 3, 4, 6, 7, 9]
+
+
+def test_the_shortcut_check_flags_the_prototype_question() -> None:
+    assert SHORTCUT.search(QUESTIONS[4])
+    assert not any(SHORTCUT.search(question) for question in EXPECTED_QUESTIONS)
+    assert SHORTCUT.search("Run a printer calibration first.")
+
+
+def test_no_gate_shortcut(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    text = guide_text(shipped_guides, stage)
+    assert SHORTCUT.findall(text) == []
+    if stage == "specify":
+        assert len(start_questions(text)) == 9
+
+
+# --- the intent questions (FR-025, IR-175) ---------------------------------------------------------------------------
+
+
+def asks(question: str, words: tuple[str, ...]) -> bool:
+    return all(re.search(word, question, re.IGNORECASE) for word in words)
+
+
+def test_intent_questions(shipped_guides: dict[str, dict[str, str]]) -> None:
+    text = guide_text(shipped_guides, "intent")
+    found = numbered(section(text, "intent-questions") or "")
+    assert [number for number, _ in found] == [1, 2]
+    assert asks(found[0][1], SCOPE_QUESTION), found[0][1]
+    assert asks(found[1][1], ROUTE_QUESTION), found[1][1]
+
+
+def requirement_texts(text: str) -> list[str]:
+    """The `text` of every requirement in the guide's requirements examples. An open question or an assumption that
+    holds the same words is no requirement."""
+    texts: list[str] = []
+    for fence in fences(text):
+        if fence.info.partition(" ")[2].strip() == REQUIREMENTS:
+            texts += [requirement["text"] for requirement in parse_yaml(fence.body)["requirements"]]
+    return texts
+
+
+def test_intent_answers_recorded(shipped_guides: dict[str, dict[str, str]]) -> None:
+    text = guide_text(shipped_guides, "intent")
+    recorded = requirement_texts(text)
+    scope = [t for t in recorded if asks(t, SCOPE_QUESTION[:1]) or asks(t, SCOPE_QUESTION[1:])]
+    routes = [t for t in recorded if asks(t, ROUTE_QUESTION)]
+    assert scope != [], recorded
+    assert routes != [], recorded
+    assert set(scope).isdisjoint(routes)
+    assert example_problems(text, "intent") == []
+
+
+# --- one project for each variant (FR-026, RULE-06) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stage_name", RULE06_STAGES)
+def test_rule06_statement(stage_name: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    text = one_line(guide_text(shipped_guides, stage_name))
+    assert re.search(EACH_VARIANT, text, re.IGNORECASE), stage_name
+    assert re.search(CONFIGURATIONS, text, re.IGNORECASE), stage_name
+
+
+# --- the files themselves (FR-027) -----------------------------------------------------------------------------------
+
+
+# The shipped hybrid profile makes the intent and variant gates agent-owned (asks_user: false, spec 001 FR-032), and both
+# profiles use these guide files. A guide branches on the gate's action, never on the flow or profile name.
+WAIT_FOR_APPROVAL = re.compile(r"explicit approval passes the gate", re.IGNORECASE)
+NON_ASKING_PATH = re.compile(r"if the gate does not ask, [^.]*record[^.]*reason in chat", re.IGNORECASE)
+PROFILE_NAMES = re.compile(r"hybrid|asks_user|flow\.yaml", re.IGNORECASE)
+
+
+def test_a_guide_that_waits_for_approval_gives_the_path_for_a_gate_that_does_not_ask(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    text = one_line(guide_text(shipped_guides, stage))
+    if WAIT_FOR_APPROVAL.search(text):
+        assert NON_ASKING_PATH.search(text), stage
+
+
+@pytest.mark.parametrize(
+    ("stage_name", "anchor"), [("intent", "the-intent-gate"), ("concept", "the-variant-gate")]
+)
+def test_the_gate_section_gives_both_paths(
+    stage_name: str, anchor: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    body = one_line(section(guide_text(shipped_guides, stage_name), anchor) or "")
+    assert re.search(r"if the gate asks you to check with the user", body, re.IGNORECASE), body
+    assert NON_ASKING_PATH.search(body), body
+
+
+def test_the_guides_name_no_flow_or_profile(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    assert PROFILE_NAMES.findall(guide_text(shipped_guides, stage)) == []
+
+
+def test_the_path_check_can_fail() -> None:
+    asks_only = "Only the user's explicit approval passes the gate."
+    assert WAIT_FOR_APPROVAL.search(asks_only)
+    assert not NON_ASKING_PATH.search(asks_only)
+    both = (
+        asks_only + " If the gate does not ask, record the decision yourself, and give your reason in chat."
+    )
+    assert NON_ASKING_PATH.search(both)
+
+
+def test_the_guides_name_no_host_path(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    text = guide_text(shipped_guides, stage)
+    assert not re.search(r"/(?:Users|home)/", text)
+
+
+def test_the_guides_name_no_removed_profile_field(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """Record v3 removed flow.profile.human_approval (record/migrate/product.py); no guide stores an answer there."""
+    assert "human_approval" not in guide_text(shipped_guides, stage)
+
+
+# The prose gate of CI lints the guides (FR-027): it runs slopvac on every changed Markdown file (docs/tooling.md).
+
+
+def test_the_guide_paths_are_the_files_the_flow_names(shipped_guides: dict[str, dict[str, str]]) -> None:
+    paths = [shipped_guides[name]["lead"].partition("#")[0] for name in COVERED]
+    assert paths == [f"guides/{name}.md" for name in COVERED]
+    assert all((REPOSITORY / path).is_file() for path in GUIDE_PATHS)

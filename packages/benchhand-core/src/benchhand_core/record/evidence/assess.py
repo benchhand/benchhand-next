@@ -22,12 +22,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.record.common_schema import Obligation
-from benchhand_contracts.models.record.evidence_assessment_schema import (
-    BenchhandEvidenceAssessmentOfOneBuiltVersion as EvidenceAssessment,
-)
 
 from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed, Packet
 from benchhand_core.record.evidence.digest import acceptance_digest, acceptance_inventory, expected_digest
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
@@ -293,6 +292,12 @@ def _forced_unknown(state: _State, obligation: Obligation) -> str | None:
     return None
 
 
+def _scope_table(state: _State) -> None:
+    """A refused service-class table is named, never read as a table (FR-026, FR-032): with no classes, every
+    service class reads as unknown."""
+    state.findings.extend(finding.model_copy(deep=True) for finding in scope.shipped().findings)
+
+
 def _collisions(state: _State) -> None:
     """An obligation id enumerated for more than one check. Only the approved evidence policy names free
     subjects, so only its rows can collide."""
@@ -417,6 +422,7 @@ def assess(record: Record, built: BuiltVersion, today: date) -> EvidenceAssessme
         {o.id: [] for o in expected},
         checks.collisions,
     )
+    _scope_table(state)
     _collisions(state)
     _record_sources(state)
     _packet_sources(state)
