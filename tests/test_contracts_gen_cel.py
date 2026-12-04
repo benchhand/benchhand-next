@@ -803,7 +803,7 @@ def _raw_scope_file(tmp_path: Path, profile_container: str, scope_name: str) -> 
             '""',
             '"\\ud800"',
             "/scopes/0/name",
-            "this value holds a lone surrogate, which I-JSON (RFC 7493) refuses",
+            "this value holds a value that isn't I-JSON (RFC 7493), such as a lone surrogate or a cycle",
         ),
         (
             ".nan",
@@ -830,8 +830,9 @@ def test_scope_file_values_yaml_builds_badly_are_refused_by_the_shared_validator
     [
         ("!!timestamp 2026-02-31", "the scope file can't be parsed as YAML"),
         ("!!binary aGVsbG8=", "the scope file holds a YAML value that JSON data can't hold"),
+        ("&loop [*loop]", "the scope file holds a YAML value that JSON data can't hold"),
     ],
-    ids=["explicit-impossible-date", "binary"],
+    ids=["explicit-impossible-date", "binary", "recursive-alias"],
 )
 def test_scope_file_parser_failure_is_refused_without_its_text(
     tmp_path: Path, contracts: list[Contract], container: str, message: str
