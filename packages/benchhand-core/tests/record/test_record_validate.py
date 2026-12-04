@@ -1714,7 +1714,8 @@ def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_recei
     assert (warning.code, warning.severity) == ("assembly.direction_frame", Severity.warning)
     assert (warning.path, warning.pointer) == ("hw/assembly.yaml", "/operations/0/direction")
     assert warning.subject == "heat_set_base_bushing"
-    assert "LMP-0001's model frame" in warning.message
+    assert "receiving part's model frame" in warning.message
+    assert "LMP-0001" not in warning.message
 
 
 def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(lamp_arm: Path) -> None:
