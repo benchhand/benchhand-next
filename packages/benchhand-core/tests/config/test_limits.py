@@ -545,7 +545,11 @@ def test_a_project_may_lower_a_record_journal_limit_and_never_raise_it(tmp_path:
     default = MOVED_LIMITS[name][0]
     cases = {
         "lower": (default - 1, [], LimitValue(name, default - 1, LimitSource.project, "benchhand.toml")),
-        "raise": (default + 1, [SETTINGS_LIMIT_PROJECT_RAISE], LimitValue(name, default, LimitSource.default)),
+        "raise": (
+            default + 1,
+            [SETTINGS_LIMIT_PROJECT_RAISE],
+            LimitValue(name, default, LimitSource.default),
+        ),
         "under": (0, [SETTINGS_LIMIT_OUT_OF_RANGE], LimitValue(name, default, LimitSource.default)),
     }
     for case, (value, codes, in_force) in cases.items():
@@ -554,5 +558,7 @@ def test_a_project_may_lower_a_record_journal_limit_and_never_raise_it(tmp_path:
         resolved = resolve_limits(loaded.layers, registry=registry)
 
         assert loaded.findings == (), case
-        assert [(f.code, f.pointer) for f in resolved.findings] == [(code, f"/record/{key}") for code in codes], case
+        assert [(f.code, f.pointer) for f in resolved.findings] == [
+            (code, f"/record/{key}") for code in codes
+        ], case
         assert resolved.values[name] == in_force, case
