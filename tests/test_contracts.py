@@ -429,10 +429,15 @@ def _payload_example(contract: str, definition: str, index: int = 0) -> dict[str
     return copy.deepcopy(doc["$defs"][definition]["examples"][index])
 
 
-def _prototype_parts_example() -> dict[str, Any]:
-    doc = json.loads((CONTRACTS / "version" / "parts.schema.json").read_text())
-    (example,) = (e for e in doc["$defs"]["VersionPartsPayload"]["examples"] if e["path"].startswith("hw/"))
-    return copy.deepcopy(example)
+def _prototype_parts_payload() -> dict[str, Any]:
+    """The sealed v1 example as version.parts would read a prototype v1 where it lies: hw/versions/v1, whose
+    manifest names no build digest. Built here, not taken from the published examples, so a narrowed path
+    pattern fails this test even with the prototype example gone."""
+    payload = _payload_example("parts", "VersionPartsPayload", 1)
+    assert payload["path"] == ".benchhand/sealed/versions/v1"
+    payload["path"] = "hw/versions/v1"
+    del payload["build_digest"]
+    return payload
 
 
 def test_a_parts_payload_with_per_part_and_assembly_wide_outputs_validates() -> None:
@@ -477,8 +482,7 @@ def test_the_not_carried_reasons_are_exactly_the_four_the_spec_names() -> None:
 def test_a_prototype_version_read_where_it_lies_gives_its_parts_with_no_outputs() -> None:
     """FR-005 and FR-050: with record-migration on, version.parts reads a prototype version under hw/versions/,
     whose manifest lists no outputs per part and names no build digest."""
-    payload = _prototype_parts_example()
-    assert payload["path"] == "hw/versions/v1"
+    payload = _prototype_parts_payload()
     assert payload["parts"], "the example lists a part"
     assert all(part["outputs"] == [] for part in payload["parts"])
     assert "build_digest" not in payload
@@ -494,7 +498,7 @@ def test_a_sealed_parts_payload_without_its_build_digest_is_refused() -> None:
 
 
 def test_a_prototype_parts_payload_with_a_build_digest_is_refused() -> None:
-    payload = _prototype_parts_example()
+    payload = _prototype_parts_payload()
     payload["build_digest"] = "f" * 64
     assert [(found.pointer, found.schema_path) for found in violations(PARTS_PAYLOAD, payload)] == [
         ("", f"{PARTS}#/$defs/VersionPartsPayload/else/not")
