@@ -329,7 +329,7 @@ def read_snapshot(snapshot: Path, current: Record) -> Record:
 
 
 def current_geometry(design: Path) -> dict[str, str | None]:
-    """PN -> sha256 of each current hw/parts/<PN>/model.py (impact.py:698)."""
+    """PN -> sha256 of each current design/parts/<PN>/model.py (impact.py:698)."""
     return {
         path.parent.name: _sha256(path)
         for path in sorted((design / "parts").glob("*/model.py"))

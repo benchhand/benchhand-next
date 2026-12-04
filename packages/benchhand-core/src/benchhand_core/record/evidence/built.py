@@ -48,7 +48,7 @@ class NotComputed:
 
 @dataclass(frozen=True)
 class FileState:
-    """One file below hw/: its sha256, or why it cannot be read (missing, a link, not normalized)."""
+    """One file of the project, below design/ or a sealed bundle under hw/: its sha256, or why it cannot be read (missing, a link, not normalized)."""
 
     sha256: str | None = None
     problem: str | None = None
@@ -57,7 +57,7 @@ class FileState:
 @dataclass(frozen=True)
 class BuiltVersion:
     """A built version and what was read about it. `current_geometry` maps each PN to the sha256 of its
-    current hw/parts/<PN>/model.py; `files` maps an hw/ path to its state, for every file the acceptance
+    current design/parts/<PN>/model.py; `files` maps a project path to its state, for every file the acceptance
     inventory and the ledger entries cite; `bundle_seals` maps each bundle a ledger entry cites to why it
     fails its seal (empty when every payload file verifies); `path_verdicts` judges every path the ledgers
     cite against the project's filesystem and git; `packet_findings` are the bundles the reader refused."""

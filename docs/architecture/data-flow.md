@@ -24,7 +24,7 @@ sequenceDiagram
   K--)P: $/progress with id, fraction and message
   K-->>P: result with artifacts: path, mediaType, role, bytes, sha256
   P->>P: check each artifact is under outDir and matches its size and sha256, else provider-output-invalid
-  P->>P: move the accepted artifacts into hw/: the host is the only writer of provider output
+  P->>P: move the accepted artifacts into the staging folder: the host is the only writer of provider output
   Note over P: Settled (spec 016): model.build writes them into staging, and the seal moves them.<br/>The typed record store reads and writes YAML, CSV and decisions only.
   P-->>M: findings and artifacts
   M-->>S: envelope: status, findings, artifacts, next_actions
@@ -123,7 +123,7 @@ sequenceDiagram
   H->>S: model.build
   S->>K: kernel/build
   K-->>S: STEP, GLB and the manifest, as artifacts
-  S->>V: snapshot hw/ into built version vN, sealed by its manifest
+  S->>V: snapshot design/ into built version vN, sealed by its manifest
   H->>S: check tools, e.g. interference and process checks
   S->>K: collision/check, process-check/check
   K-->>S: results, as artifacts
@@ -216,7 +216,7 @@ sequenceDiagram
   alt any refusal
     Rel-->>S: findings, and no package
   else every check passes
-    Rel->>R: write the package under hw/releases/REV/: product.step AP242, product.glb, the documentation set
+    Rel->>R: write the package under releases/REV/: product.step AP242, product.glb, the documentation set
     Rel-->>S: envelope with artifacts and next_actions
   end
   S-->>H: result
@@ -226,6 +226,8 @@ sequenceDiagram
 
 The first release offers no migration (owner, 2026-11-27). `benchhand record migrate` is behind the `record-migration` feature flag, which is off. With the flag off, the CLI reports `feature.disabled` and exits 1, and `migrate` never runs. The sequence shows the flag on.
 
+Migrate is deprecated (spec 003, FR-002): no benchhand code path writes under `hw/`, and migrate puts nothing in `design/`. Its dry run stays, and its apply, `--resume` and `--undo` refuse with `migrate.deprecated`.
+
 ```mermaid
 %%{init: {"theme": "neutral"}}%%
 sequenceDiagram
@@ -233,16 +235,12 @@ sequenceDiagram
   actor A as Person or agent at a shell
   participant CLI as benchhand record migrate, on main, record-migration flag on
   participant M as migrate and undo, on main
-  participant T as Temporary copy of the migrated record
-  participant O as hw/.benchhand-migrate.owner
-  participant L as hw/.benchhand-migrate.lock
-  participant B as Backup in .benchhand/migrate-backups/
-  participant HW as hw/ files
+  participant T as Temporary copy of the migrated record, its design/
+  participant HW as hw/ files, read only
 
   A->>CLI: benchhand record migrate HW
   CLI->>M: migrate(root)
   M->>HW: read record_version: refuse a linked hw/ or product.yaml, or record.version_unsupported
-  M->>L: an owner file or a held lock refuses the dry run too, migrate.locked
   alt record_version 3
     M->>HW: validate
     M-->>CLI: status current
@@ -254,88 +252,10 @@ sequenceDiagram
   end
   CLI-->>A: diffs and findings, nothing written
 
-  A->>CLI: benchhand record migrate --apply HW
-  CLI->>M: migrate(root, apply=True)
-  M->>HW: read record_version first, as the dry run does
-  alt record_version 3, without --resume
-    M->>L: an owner file or a held lock refuses, migrate.locked
-    M->>HW: validate
-    M-->>CLI: status current: no ownership taken, no backup, nothing written
-  else record_version 1 or 2
-    M->>L: read the lock before ownership: a held lock refuses a fresh apply,<br/>migrate.locked names --resume and --undo
-    M->>O: create with O_CREAT and O_EXCL, naming pid, host and start time,<br/>else migrate.locked naming the owner
-    M->>L: read it again under ownership, then write it atomically, naming the new backup
-    M->>T: plan again and validate the migrated copy
-    M->>B: preimages and manifest.json with both sha256 values, synced and read back
-    alt the backup can't be written
-      M->>L: remove
-      M-->>CLI: status refused, migrate.backup_failed, nothing in hw/ changed
-    else
-      M->>B: publish COMPLETE atomically, holding the manifest sha256
-      M->>HW: check no file was added or removed since the plan
-      loop each changed file, hw/product.yaml last
-        M->>HW: synced temp file, re-hash, rename, sync its directory
-      end
-      alt a file changed meanwhile, or a write or its rename fails
-        M-->>CLI: status failed, migrate.changed_meanwhile or migrate.write_failed,<br/>the loop stops, and the lock stays
-      else the directory sync right after one rename fails
-        M-->>CLI: status failed, migrate.not_durable for that file,<br/>the loop stops, and the lock stays
-      else every file written
-        M->>HW: sync the directory of every target again
-        alt the sync fails
-          M-->>CLI: status failed, migrate.not_durable, and the lock stays
-        else synced
-          M->>HW: validate the record again
-          alt it doesn't validate
-            M-->>CLI: status failed, migrate.invalid_result naming --undo, and the lock stays
-          else it validates
-            M->>L: remove
-            M-->>CLI: status applied, with the undo command
-          end
-        end
-      end
-    end
-    M->>O: remove, whatever the result
-  end
-  Note over M,O: A killed run leaves its owner file: every later run gets migrate.locked<br/>naming that owner until someone deletes the file by hand
-
-  opt the next run after a stopped apply
-    A->>CLI: benchhand record migrate --apply --resume HW
-    CLI->>M: migrate(root, apply=True, resume=True)
-    M->>L: read the lock before ownership: no lock refuses, migrate.not_interrupted
-    M->>O: take ownership, as apply does, and read the lock again
-    alt the backup is COMPLETE
-      M->>B: sync COMPLETE again and reuse the backup
-      M->>HW: each file must hold its preimage or its migrated bytes, else migrate.changed_meanwhile
-      M->>HW: write the rest, giving the bytes of a clean run, and end as apply does
-    else unfinished, and the record is already record_version 3
-      M->>B: mark it ABANDONED and keep it, migrate.backup_abandoned
-      M->>L: remove, with no new backup
-      M-->>CLI: status current
-    else unfinished
-      M->>B: mark it ABANDONED and keep it, migrate.backup_abandoned
-      M->>B: make a new backup beside it and apply as a fresh run
-    end
-    M->>O: remove
-  end
-
-  A->>CLI: benchhand record migrate --undo BACKUP
-  CLI->>M: undo(backup)
-  M->>B: refuse a backup outside .benchhand/migrate-backups/ or no directory, migrate.backup_unusable
-  M->>L: read the lock before ownership: a lock naming another backup refuses, migrate.locked
-  M->>O: take ownership, as apply does
-  M->>B: refuse without a valid COMPLETE, migrate.backup_incomplete,<br/>or with files that don't match the manifest, migrate.backup_unusable
-  M->>L: read it again, and with no lock, point the lock at this backup
-  M->>HW: put each preimage back where the file holds the migrated bytes, hw/product.yaml first
-  M->>M: leave a file something else changed, migrate.undo_skipped
-  alt a restore write or the directory sync fails
-    M-->>CLI: status failed, the lock stays, and the same --undo finishes it
-  else restored and synced
-    M->>L: remove
-    M-->>CLI: status undone
-  end
-  M->>O: remove, whatever the result
-  Note over A,HW: Every backup stays until someone deletes it by hand under .benchhand/migrate-backups/
+  A->>CLI: benchhand record migrate --apply [--resume] HW, or --undo BACKUP
+  CLI->>M: migrate(root, apply=True), or undo(backup)
+  M-->>CLI: status refused, migrate.deprecated: no file read, nothing written
+  Note over A,HW: A future apply copies hw/ to design/ and leaves hw/ untouched; nothing is built for it
 ```
 
 ## Legend
