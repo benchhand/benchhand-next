@@ -91,7 +91,7 @@ union approval_channel {
       `if`: #{ not: #{ required: #["version"] } },
       then: #{
         properties: #{
-          approval: #{ properties: #{ manifest_sha256: #{ not: #{} } } },
+          approval: #{ not: #{ required: #["manifest_sha256"] } },
         },
       },
     }
