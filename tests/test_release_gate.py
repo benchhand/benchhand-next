@@ -375,6 +375,16 @@ def ref_names(include: list[str], exclude: list[str] | None = None) -> dict:
 def test_an_active_ruleset_of_the_known_safe_shape_passes(rulesets: list[dict]) -> None:
     result = gate.check_tag_rulesets(Runner(gh(*rulesets)), REPO)
     assert result.status == PASS, result.evidence
+    assert "no bypass actors" in result.evidence
+
+
+def test_a_ruleset_the_api_returns_without_bypass_actors_passes_as_not_checked() -> None:
+    # The default Actions token can't read the bypass list, and the admin keeps it empty (owner decision
+    # 2026-12-04). The evidence says so; it never reports the missing list as an empty one.
+    result = gate.check_tag_rulesets(Runner(gh(without("bypass_actors"))), REPO)
+    assert result.status == PASS, result.evidence
+    assert "bypass actors not checked" in result.evidence
+    assert "no bypass actors" not in result.evidence
 
 
 @pytest.mark.parametrize(
@@ -422,9 +432,8 @@ def without(key: str) -> dict:
         (gh(listed=[{"id": 1, "target": "tag"}]), "not JSON"),
         (gh(ruleset(conditions={"ref_name": {"include": ["refs/tags/v*", 7], "exclude": []}})), "not a list"),
         (gh(ruleset(rules="update")), "rules is not a list"),
-        # The API leaves bypass_actors out for a token that can't administer the ruleset: unknown, not empty.
-        (gh(without("bypass_actors")), "bypass_actors"),
         (gh(ruleset(rules=["update"])), "rules is not a list of objects"),
+        # Returned, the bypass list must be a list: null is unreadable, not empty.
         (gh(ruleset(bypass_actors=None)), "bypass_actors"),
         (gh(ruleset(conditions={"ref_name": {"include": ["refs/tags/v*"]}})), "exclude"),
         (gh(without("conditions")), "ref_name"),
@@ -464,7 +473,13 @@ def test_a_missing_gh_is_incomplete() -> None:
 
 @pytest.mark.parametrize(
     ("answers", "code"),
-    [(gh(PROTECTED), 0), (gh(ruleset(bypass_actors=[ADMIN])), 1), (gh(without("bypass_actors")), 2)],
+    [
+        (gh(PROTECTED), 0),
+        (gh(without("bypass_actors")), 0),
+        (gh(ruleset(bypass_actors=[ADMIN])), 1),
+        (gh(without("bypass_actors") | {"rules": [{"type": "update"}]}), 1),
+        (gh(ruleset(bypass_actors=None)), 2),
+    ],
 )
 def test_the_workflows_ruleset_check_exits_0_only_for_the_known_safe_shape(
     answers: dict, code: int, monkeypatch: pytest.MonkeyPatch

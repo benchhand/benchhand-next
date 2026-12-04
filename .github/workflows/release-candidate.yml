@@ -229,7 +229,7 @@ jobs:
       id-token: write # sign the provenance attestation
       attestations: write
       artifact-metadata: write
-    # No token here: each step that calls the API gets its own, and only the ruleset check gets the ruleset token.
+    # No token here: each step that calls the API gets the job's GITHUB_TOKEN in its own env.
     env:
       TAG: ${{ needs.validate.outputs.tag }}
       VERSION: ${{ needs.validate.outputs.version }}
@@ -306,22 +306,22 @@ jobs:
             gh api -X POST "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=${name}" \
               -H "Content-Type: application/octet-stream" --input "${file}" --jq .name
           done
-      # The API returns bypass_actors only to a token that can administer the ruleset; GITHUB_TOKEN can't. Without
-      # the secret the check can't run, and nothing publishes. This step is the only one that gets the secret.
+      # Reading a ruleset needs only the Metadata read permission, which every GITHUB_TOKEN carries, so no permission
+      # above is there for this step. The API leaves bypass_actors out for a token that can't administer the
+      # ruleset, and CI does not verify bypass actors; the repository admin keeps the `release-tags` ruleset's
+      # bypass list empty (owner decision 2026-12-04). A bypass list the API does return must be empty.
       - name: The live tag ruleset lets nobody move the tag
         id: rulesets
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_RULESETS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -z "${GH_TOKEN}" ]; then
-            echo "::error::the Actions secret RELEASE_RULESETS_TOKEN is not set, so the tag ruleset can't be checked and nothing publishes"
-            exit 1
-          fi
           python3 -m release_gate check-rulesets --repo "${GH_REPO}"
       # The tag is asked of the API again, then the release is read by id: it must still be the draft of this tag
-      # on the validated commit, with every asset uploaded. The ruleset keeps the tag in place up to the PATCH,
-      # and the PATCH addresses the id, so the release published is the one this run created.
+      # on the validated commit, and carry exactly the files this job uploaded, each with the sha256 digest GitHub
+      # computed at upload equal to the file's own. An asset without a digest, not yet uploaded, extra or missing
+      # fails. The PATCH addresses the id and sets prerelease again, so a flag flipped meanwhile can't publish a
+      # full release; the release is then read by id once more, and any change fails the job. Nothing is deleted.
       - name: Publish that release, by its id
         id: publish
         env:
@@ -335,15 +335,25 @@ jobs:
             echo "::error::release ${RELEASE_ID} is ${tag:-?} at ${target:-?} (draft ${draft:-?}), not the draft of ${TAG} at ${SHA}"
             exit 1
           fi
-          find dist release-schemas -maxdepth 1 -type f -printf '%f\n' | sort > expected-assets
-          gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets" --jq '.[] | select(.state == "uploaded") | .name' | sort > uploaded-assets
+          find dist release-schemas -maxdepth 1 -type f -exec sha256sum -- {} + | awk '{ name = $2; sub(/.*\//, "", name); print name " sha256:" $1 }' | sort > expected-assets
+          assets() {
+            gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets" \
+              --jq '.[] | "\(.name) \(if .state == "uploaded" then (.digest // "no-digest") else "state-\(.state)" end)"' | sort
+          }
+          assets > uploaded-assets
           if ! diff expected-assets uploaded-assets; then
-            echo "::error::release ${RELEASE_ID} doesn't carry exactly the built assets"
+            echo "::error::release ${RELEASE_ID} doesn't carry exactly the built assets with their sha256 digests"
             exit 1
           fi
-          published="$(gh api -X PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -f tag_name="${TAG}" -F draft=false --jq '"\(.tag_name) \(.draft)"')"
-          if [ "${published}" != "${TAG} false" ]; then
+          published="$(gh api -X PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -f tag_name="${TAG}" -F draft=false -F prerelease=true --jq '"\(.tag_name) \(.draft) \(.prerelease)"')"
+          if [ "${published}" != "${TAG} false true" ]; then
             echo "::error::publishing release ${RELEASE_ID} returned ${published}"
+            exit 1
+          fi
+          read -r tag draft prerelease < <(gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '"\(.tag_name) \(.draft) \(.prerelease)"')
+          assets > published-assets
+          if [ "${tag}" != "${TAG}" ] || [ "${draft}" != false ] || [ "${prerelease}" != true ] || ! diff expected-assets published-assets; then
+            echo "::error::release ${RELEASE_ID} after publication is ${tag:-?} (draft ${draft:-?}, prerelease ${prerelease:-?}), not the prerelease ${TAG} with the built assets; it is left as it is for the owner to inspect"
             exit 1
           fi
           echo "Published the prerelease ${TAG} (release ${RELEASE_ID}) from ${SHA}." >> "${GITHUB_STEP_SUMMARY}"

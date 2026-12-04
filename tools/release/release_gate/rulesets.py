@@ -12,11 +12,14 @@ one known-safe shape and nothing else. At least one tag ruleset must
 - have enforcement `active`;
 - include both `refs/tags/rc/v*` and `refs/tags/v*`, or `~ALL`;
 - have an empty exclude list;
-- have an empty `bypass_actors`;
+- have no `bypass_actors`, when the API returns the list;
 - carry both the `update` and the `deletion` rule.
 
 Every other ruleset fails, however close it comes. A ruleset whose detail lacks a field the check needs is
-unreadable, never safe: the API leaves `bypass_actors` out for a token that can't administer the ruleset.
+unreadable, never safe. The one exception is `bypass_actors`: the API returns it only to a token that can
+administer the ruleset, and the default Actions token can't. CI does not verify bypass actors; the repository
+admin keeps the `release-tags` ruleset's bypass list empty (owner decision 2026-12-04). A missing list is
+reported as not checked, never as empty, and a list the API does return must be empty.
 """
 
 from __future__ import annotations
@@ -32,8 +35,6 @@ Fetch = Callable[[str], object]
 
 def _list(ruleset: dict, key: str, what: str) -> list:
     value = ruleset.get(key)
-    if key == "bypass_actors" and key not in ruleset:
-        raise TypeError(f"{what}: bypass_actors is missing; the API returns it only to an admin token")
     if not isinstance(value, list):
         raise TypeError(f"{what}: {key} is not a list (missing or unreadable)")
     return value
@@ -46,21 +47,32 @@ def _strings(ref_name: dict, key: str, what: str) -> list[str]:
     return value
 
 
-def _label(ruleset: dict) -> str:
+def label(ruleset: dict) -> str:
     return f"ruleset {ruleset.get('name', '?')!r} ({ruleset.get('id')})"
+
+
+def bypass_evidence(ruleset: dict) -> str:
+    """What the check knows of a safe ruleset's bypass actors: none, or not checked when the API left them out."""
+    if "bypass_actors" in ruleset:
+        return "no bypass actors"
+    return (
+        "bypass actors not checked: the API returns them only to a token that can administer the ruleset, and the"
+        " repository admin keeps the list empty (owner decision 2026-12-04)"
+    )
 
 
 def shape_problems(ruleset: dict) -> list[str]:
     """What keeps a tag ruleset from the known-safe shape; empty when it has it. Raises TypeError when a field
     the check needs is missing or is not what the API returns."""
-    what = _label(ruleset)
+    what = label(ruleset)
     conditions = ruleset.get("conditions")
     ref_name = conditions.get("ref_name") if isinstance(conditions, dict) else None
     if not isinstance(ref_name, dict):
         raise TypeError(f"{what}: conditions.ref_name is missing or unreadable")
     include = _strings(ref_name, "include", what)
     exclude = _strings(ref_name, "exclude", what)
-    bypass = _list(ruleset, "bypass_actors", what)
+    # Left out of the answer, the list is unknown and not checked (see bypass_evidence); returned, it must be empty.
+    bypass = _list(ruleset, "bypass_actors", what) if "bypass_actors" in ruleset else []
     rules = _list(ruleset, "rules", what)
     if not all(isinstance(rule, dict) for rule in rules):
         raise TypeError(f"{what}: rules is not a list of objects")
@@ -104,14 +116,14 @@ def tag_rulesets(fetch: Fetch, repo: str) -> list[dict]:
     return rulesets
 
 
-def safe_ruleset(rulesets: Sequence[dict]) -> tuple[str | None, list[str]]:
+def safe_ruleset(rulesets: Sequence[dict]) -> tuple[dict | None, list[str]]:
     """The first tag ruleset of the known-safe shape, or None with what each tag ruleset lacks.
 
     Every tag ruleset is read before the answer, so an unreadable one raises TypeError even beside a safe one.
     """
     tagged = [ruleset for ruleset in rulesets if ruleset.get("target") == "tag"]
-    found = [(_label(ruleset), shape_problems(ruleset)) for ruleset in tagged]
-    safe = next((label for label, problems in found if not problems), None)
-    if safe or found:
-        return safe, [f"{label}: {'; '.join(problems)}" for label, problems in found if problems]
+    found = [(ruleset, shape_problems(ruleset)) for ruleset in tagged]
+    safe = next((ruleset for ruleset, problems in found if not problems), None)
+    if safe is not None or found:
+        return safe, [f"{label(ruleset)}: {'; '.join(problems)}" for ruleset, problems in found if problems]
     return None, ["no active tag ruleset applies to the repository"]

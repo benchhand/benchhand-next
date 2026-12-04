@@ -426,7 +426,10 @@ def check_tag_rulesets(runner: Runner, repo: str) -> Result:
     if safe is None:
         return Result("tag-rulesets", title, FAIL, f"{repo}: " + "; ".join(problems))
     patterns = " and ".join(rulesets.REQUIRED_INCLUDES)
-    evidence = f"{repo}: {safe} restricts update and deletion of {patterns}, no exclusions, no bypass actors"
+    evidence = (
+        f"{repo}: {rulesets.label(safe)} restricts update and deletion of {patterns}, no exclusions, "
+        f"{rulesets.bypass_evidence(safe)}"
+    )
     return Result("tag-rulesets", title, PASS, evidence)
 
 

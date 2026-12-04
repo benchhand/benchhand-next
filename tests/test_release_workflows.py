@@ -10,13 +10,19 @@ Each test reads the workflow YAML, or runs one of its scripts, and checks one ru
 - every job after validate works on the commit validate checked, which the tag must still point at when the
   release is created and published;
 - the release is created, filled and published by its id, never looked up again by its tag;
+- it is published as a prerelease only while its assets are the uploaded bytes, and checked again after;
 - each token reaches only the steps that need it.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import shutil
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -248,17 +254,211 @@ def test_no_job_hands_a_token_to_every_step() -> None:
         assert "secrets." not in env and "github.token" not in env, name
 
 
-def test_the_ruleset_token_reaches_the_ruleset_check_only() -> None:
+def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret() -> None:
+    # Reading a ruleset needs only Metadata read, which every GITHUB_TOKEN carries; CI does not verify bypass
+    # actors (owner decision 2026-12-04), so no secret is left in the workflow.
     text = (WORKFLOWS / "release-candidate.yml").read_text(encoding="utf-8")
-    assert text.count("secrets.RELEASE_RULESETS_TOKEN") == 1
+    assert "secrets." not in text
     rulesets = step(RELEASE, "rulesets")
-    assert rulesets["env"] == {"GH_TOKEN": "${{ secrets.RELEASE_RULESETS_TOKEN }}"}
+    assert rulesets["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert lines(rulesets["run"])[-1] == 'python3 -m release_gate check-rulesets --repo "${GH_REPO}"'
     with_token = [s.get("id") for s in steps(RELEASE) if "GH_TOKEN" in s.get("env", {})]
     assert with_token == ["draft", "assets", "rulesets", "publish"]
 
 
-def test_without_the_ruleset_token_nothing_publishes(tmp_path: Path) -> None:
-    done = run_step(step(RELEASE, "rulesets")["run"], {"GH_TOKEN": "", "GH_REPO": "o/r"}, tmp_path)
+# --- the publication is bound to the uploaded bytes ---
+
+
+RUN_TAG, RUN_SHA, RUN_ID, RUN_REPO = "rc/v0.3.0-rc.1", "a" * 40, "42", "o/r"
+
+# A stand-in for `gh api`: it answers each call from state.json, applies --jq with the real jq, logs every call,
+# and once a PATCH has run answers from the "after" routes, so a test can change the release under the job.
+FAKE_GH = """\
+import json, pathlib, subprocess, sys
+here = pathlib.Path(__file__).parent
+state = json.loads((here / "state.json").read_text())
+args, method, jq, url = sys.argv[2:], "GET", None, None
+while args:
+    arg = args.pop(0)
+    if arg == "-X":
+        method = args.pop(0)
+    elif arg == "--jq":
+        jq = args.pop(0)
+    elif arg in ("-f", "-F", "-H", "--input"):
+        args.pop(0)
+    elif not arg.startswith("-"):
+        url = arg
+with (here / "calls").open("a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+key = f"{method} {url}"
+if method == "PATCH":
+    state["patched"] = True
+    (here / "state.json").write_text(json.dumps(state))
+routes = state["after"] if state["patched"] and key in state["after"] else state["routes"]
+if key not in routes:
+    sys.exit(f"fake gh: no answer for {key}")
+body = json.dumps(routes[key])
+if jq is None:
+    print(body)
+else:
+    sys.exit(subprocess.run(["jq", "-r", jq], input=body, text=True, check=False).returncode)
+"""
+
+
+def sha256(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+# What the release job has in dist/ and release-schemas/ when it publishes.
+JOB_FILES = {
+    "dist/benchhand-0.3.0rc1-py3-none-any.whl": b"wheel",
+    "dist/SHA256SUMS": b"sums",
+    "release-schemas/benchhand-schemas-v0.3.0rc1.tar.gz": b"schemas",
+    "release-schemas/SCHEMAS-SHA256SUMS": b"schema sums",
+}
+BY_RUN_ID = f"repos/{RUN_REPO}/releases/{RUN_ID}"
+
+
+def uploaded() -> list[dict]:
+    """The assets as the API lists them once each of JOB_FILES is uploaded, with the digest GitHub computed."""
+    return [
+        {"id": n, "name": path.rsplit("/", 1)[1], "state": "uploaded", "digest": sha256(data)}
+        for n, (path, data) in enumerate(JOB_FILES.items())
+    ]
+
+
+def release(draft: bool, prerelease: bool = True) -> dict:
+    return {"tag_name": RUN_TAG, "target_commitish": RUN_SHA, "draft": draft, "prerelease": prerelease}
+
+
+def publish_with(
+    tmp_path: Path, assets: list[dict] | None = None, after: dict | None = None
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    """Run the publish step against the fake API, from a directory holding the job's files."""
+    for path, data in JOB_FILES.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_bytes(data)
+    listed = uploaded() if assets is None else assets
+    state = {
+        "patched": False,
+        "routes": {
+            f"GET repos/{RUN_REPO}/git/ref/tags/{RUN_TAG}": {
+                "ref": f"refs/tags/{RUN_TAG}",
+                "object": {"type": "commit", "sha": RUN_SHA},
+            },
+            f"GET {BY_RUN_ID}": release(draft=True),
+            f"GET {BY_RUN_ID}/assets": listed,
+            f"PATCH {BY_RUN_ID}": release(draft=False),
+        },
+        "after": {f"GET {BY_RUN_ID}": release(draft=False), f"GET {BY_RUN_ID}/assets": listed}
+        | (after or {}),
+    }
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    (bin_dir / "gh").write_text(f"#!{sys.executable}\n{FAKE_GH}", encoding="utf-8")
+    (bin_dir / "gh").chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(ROOT / "tools" / "release"),
+        "TAG": RUN_TAG,
+        "SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "RELEASE_ID": RUN_ID,
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    done = subprocess.run(
+        ["bash", "-c", step(RELEASE, "publish")["run"]],
+        cwd=tmp_path,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    calls = [json.loads(line) for line in (bin_dir / "calls").read_text(encoding="utf-8").splitlines()]
+    return done, calls
+
+
+def patches(calls: list[list[str]]) -> list[list[str]]:
+    return [call for call in calls if "PATCH" in call]
+
+
+needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq, which every runner has")
+
+
+def test_the_patch_sets_prerelease_true_beside_draft_false() -> None:
+    publish = step(RELEASE, "publish")["run"]
+    patch = next(line for line in lines(publish) if "-X PATCH" in line)
+    assert '-f tag_name="${TAG}" -F draft=false -F prerelease=true' in patch
+    assert 'if [ "${published}" != "${TAG} false true" ]; then' in lines(publish)
+
+
+@needs_jq
+def test_the_publication_publishes_a_prerelease_when_every_digest_matches(tmp_path: Path) -> None:
+    done, calls = publish_with(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    [patch] = patches(calls)
+    assert {"draft=false", "prerelease=true", f"tag_name={RUN_TAG}"} <= set(patch)
+    # After the PATCH the release and its assets are read by id again.
+    read_after = {
+        next(a for a in call[1:] if a.startswith("repos/")) for call in calls[calls.index(patch) + 1 :]
+    }
+    assert read_after == {BY_RUN_ID, f"{BY_RUN_ID}/assets"}
+
+
+def wrong_digest() -> list[dict]:
+    assets = uploaded()
+    assets[0]["digest"] = sha256(b"other bytes under the same name")
+    return assets
+
+
+def no_digest() -> list[dict]:
+    assets = uploaded()
+    del assets[1]["digest"]
+    return assets
+
+
+def extra() -> list[dict]:
+    return [*uploaded(), {"id": 9, "name": "extra.whl", "state": "uploaded", "digest": sha256(b"x")}]
+
+
+def missing() -> list[dict]:
+    return uploaded()[1:]
+
+
+def not_uploaded() -> list[dict]:
+    assets = uploaded()
+    assets[2]["state"] = "starter"
+    return assets
+
+
+@needs_jq
+@pytest.mark.parametrize("assets", [wrong_digest, no_digest, extra, missing, not_uploaded])
+def test_nothing_publishes_unless_the_assets_are_exactly_the_uploaded_bytes(
+    assets: Callable[[], list[dict]], tmp_path: Path
+) -> None:
+    done, calls = publish_with(tmp_path, assets())
     assert done.returncode == 1
-    assert "RELEASE_RULESETS_TOKEN" in done.stdout
+    assert "doesn't carry exactly the built assets with their sha256 digests" in done.stdout
+    assert patches(calls) == []
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    "after",
+    [
+        {f"GET {BY_RUN_ID}": release(draft=False, prerelease=False)},
+        {f"GET {BY_RUN_ID}": release(draft=True)},
+        {f"GET {BY_RUN_ID}": release(draft=False) | {"tag_name": "rc/v0.3.0-rc.2"}},
+        {f"GET {BY_RUN_ID}/assets": wrong_digest()},
+        {f"GET {BY_RUN_ID}/assets": extra()},
+    ],
+)
+def test_a_release_changed_around_the_publication_fails_the_job_and_deletes_nothing(
+    after: dict, tmp_path: Path
+) -> None:
+    done, calls = publish_with(tmp_path, after=after)
+    assert done.returncode == 1
+    assert "after publication" in done.stdout
+    assert len(patches(calls)) == 1
+    assert not any("DELETE" in call for call in calls)

@@ -35,17 +35,18 @@ The tracker items run one query, `bd list --all --label release:X.Y.Z --json --l
 
 ### The tag ruleset
 
-The release workflows check that the tag still points at the commit they validated just before they publish a release ([candidates](candidates.md#prerequisites)). That check and the publication are two API calls, and only a ruleset nobody can get around keeps the tag there in between. So publication needs one. `release-candidate.yml` runs this item (`python -m release_gate check-rulesets`) right before it publishes a candidate, and stops on any exit but 0. It runs in a step of its own, the only one that gets the `RELEASE_RULESETS_TOKEN` secret, and that step fails before the check when the secret isn't set. The gate reads the rulesets of the repository that `release.toml` names: `gh api repos/OWNER/NAME/rulesets?includes_parents=true&targets=tag`, then each tag ruleset in full (`/rulesets/{id}`), because the list leaves out the conditions and the bypass actors.
+The release workflows check that the tag still points at the commit they validated just before they publish a release ([candidates](candidates.md#prerequisites)). That check and the publication are two API calls, and only a ruleset nobody can get around keeps the tag there in between. So publication needs one. `release-candidate.yml` runs this item (`python -m release_gate check-rulesets`) right before it publishes a candidate, and stops on any exit but 0. It runs in a step of its own with the job's `GITHUB_TOKEN`: reading a ruleset needs only the Metadata read permission, which every `GITHUB_TOKEN` has, and no secret. The gate reads the rulesets of the repository that `release.toml` names: `gh api repos/OWNER/NAME/rulesets?includes_parents=true&targets=tag`, then each tag ruleset in full (`/rulesets/{id}`), because the list leaves out the conditions and the bypass actors.
 
 - It passes when at least one tag ruleset has the known-safe shape:
   - enforcement `active`;
   - an include list that holds both `refs/tags/rc/v*` and `refs/tags/v*`, or `~ALL`;
-  - an empty exclude list and an empty `bypass_actors`;
+  - an empty exclude list, and an empty `bypass_actors` when the API returns it;
   - rules that include both `update` and `deletion`.
 
   The repository's ruleset `release-tags` (id 28763779) has this shape.
-- Nothing else passes, however close it comes. These fail (exit 1), and the evidence names what each tag ruleset lacks: an exclusion of any kind, a bypass actor in any mode, a missing rule, or `evaluate` or `disabled` enforcement. So do an include such as `refs/tags/**` that covers the patterns without naming them, and two rulesets that hold one rule each.
-- It is incomplete (exit 2) when `gh` is missing or fails, an answer isn't what the API returns, or a tag ruleset's detail lacks a field the check needs. The API returns `bypass_actors` only to a token that can administer the ruleset, so a read with a weaker token is incomplete, never a pass.
+- Nothing else passes, however close it comes. These fail (exit 1), and the evidence names what each tag ruleset lacks: an exclusion of any kind, a bypass actor in any mode in a returned `bypass_actors`, a missing rule, or `evaluate` or `disabled` enforcement. So do an include such as `refs/tags/**` that covers the patterns without naming them, and two rulesets that hold one rule each.
+- It is incomplete (exit 2) when `gh` is missing or fails, an answer isn't what the API returns, or a tag ruleset's detail lacks a field the check needs.
+- CI does not verify bypass actors; the repository admin keeps the `release-tags` ruleset's bypass list empty (owner decision 2026-12-04). The API returns `bypass_actors` only to a token that can administer the ruleset, and `GITHUB_TOKEN` can't. A missing `bypass_actors` is therefore no error; the evidence of a pass then says the bypass actors were not checked, never that the list is empty.
 
 ## Command items in CI
 
