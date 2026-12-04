@@ -258,6 +258,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # The PR-range secret scan needs the PR's commits, not just the merge commit.
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
@@ -277,6 +279,11 @@ jobs:
       - run: uv sync --all-packages --locked
       - name: Every hook on every file
         run: just hooks
+      - name: Secrets in this PR's own commits (the full history scan runs nightly, in secrets.yml)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: just secrets-range "$BASE_SHA"
       - name: Action pins match their version comments, and zizmor's online audits
         env:
           GITHUB_TOKEN: ${{ github.token }}

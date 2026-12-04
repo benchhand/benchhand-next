@@ -99,6 +99,10 @@ secrets: (_need "gitleaks")
 secrets-history: (_need "gitleaks")
     gitleaks git --redact --no-banner
 
+# Secrets in the commits after `base` only: the PR range in CI's `hooks` job. Offline.
+secrets-range base: (_need "gitleaks")
+    gitleaks git --log-opts="{{base}}..HEAD" --redact --no-banner
+
 # Known vulnerabilities in the locked dependencies. Queries osv.dev, so it fails on a new advisory against a
 # dependency that did not change: CI runs it on a schedule as well as on lockfile changes. It audits the three
 # product and workspace lockfiles only, not the tools pinned in mise.toml or the reuse install.
