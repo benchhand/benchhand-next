@@ -14,14 +14,16 @@ CWE-117, CWE-532).
   1. A candidate is a run of text that only whitespace, a control character, a quote (`"`, `'`, `` ` ``) or an
      angle bracket (`<`, `>`) ends. No `@`, `?`, `#`, `/`, `=` or `:` ends one, so a candidate fails towards
      the larger one.
-  2. A scheme URL starts at a scheme, any case, whose `:` a `/` or a `\\` follows, and runs to its candidate's
-     end. It is split by `urllib.parse.urlsplit` and rebuilt as `scheme://host[:port]` and its path, with no
-     userinfo, query or fragment. The rebuilt string is written only when the URL holds only RFC 3986
-     unreserved, reserved and pct-encoded characters, every `%` with two hex digits after it; its host is
-     non-empty, `file:` excepted, and is a name or a bracketed literal, with a port of digits only; its port
-     is read without an error; its path doesn't hold both an `@` and a `:`, as another URL's userinfo or an
-     SCP-like one would; and splitting the rebuilt string again gives the same scheme, host and port.
-     Anything else, the whole URL is the placeholder `[credential removed]`. Over-redaction fails closed.
+  2. A scheme URL starts at a scheme, any case, whose `:` a `/` or a `\\` follows, or at one of WHATWG's
+     special schemes (`http`, `https`, `ws`, `wss`, `ftp`, `file`), any case, with or without a slash, as a
+     browser reads `https:host?query`; it runs to its candidate's end. It is split by `urllib.parse.urlsplit`
+     and rebuilt as `scheme://host[:port]` and its path, with no userinfo, query or fragment. The rebuilt
+     string is written only when the URL holds only RFC 3986 unreserved, reserved and pct-encoded characters,
+     every `%` with two hex digits after it; its host is non-empty, `file:` excepted, and is a name or a
+     bracketed literal, with a port of digits only; its port is read without an error; its path doesn't hold
+     both an `@` and a `:`, as another URL's userinfo or an SCP-like one would; and splitting the rebuilt
+     string again gives the same scheme, host and port. Anything else, the whole URL is the placeholder
+     `[credential removed]`. Over-redaction fails closed.
   3. The text of a candidate before its scheme URL, or a whole candidate with none, that holds an `@`, such as
      an SCP-like `[userinfo@]host:path` (git's `user:token@host:path` or `token@host:path`), loses everything
      before its last `@` to the placeholder, back to the last whitespace or control character before it, so a
@@ -33,10 +35,13 @@ CWE-117, CWE-532).
 - `scrubbed`: a log line by the same rules as a finding: redacted, the home folder shown as `~` in either
   spelling, percent-encoded too, wherever a path starts, a `file:` URI's path included, then escaped.
 
-What this module doesn't do: STUB(bhn-mol-9jv.10): non-URL credentials (bare keys, bearer headers, key=value
-secrets) in log lines and findings. It doesn't find a host path other than one under the home folder it is
-given. Storage's findings name only project-relative paths and the state subfolder, and storage reads no
-`.git/config`, so neither reaches a finding; a log line's caller passes no such value either.
+What this module doesn't do:
+
+STUB(bhn-mol-9jv.10): non-URL credentials (bare keys, bearer headers, key=value secrets) in log lines and findings
+
+It doesn't find a host path other than one under the home folder it is given. Storage's findings name only
+project-relative paths and the state subfolder, and storage reads no `.git/config`, so neither reaches a
+finding; a log line's caller passes no such value either.
 """
 
 from __future__ import annotations
@@ -64,8 +69,9 @@ REDACTED = "[credential removed]"
 _CANDIDATE = re.compile(r"[^\s\x00-\x1f\x7f-\x9f\"'`<>]+")
 # The boundaries a userinfo may hold, which the walk back from its `@` crosses.
 _MARKS = frozenset("\"'`<>")
-# A scheme URL's start (rule 2): a scheme, any case, whose `:` a slash or a backslash follows.
-_SCHEME_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:(?=[/\\])")
+# A scheme URL's start (rule 2): a scheme, any case, whose `:` a slash or a backslash follows, or a special scheme
+# a browser reads a host after with no slash.
+_SCHEME_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:(?=[/\\])|(?<![A-Za-z0-9+.\-])(?i:https?|wss?|ftp|file):")
 # RFC 3986's characters: unreserved, reserved, and `%` with two hex digits.
 _RFC_3986 = re.compile(r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})*")
 # A host, a name or a bracketed literal, with an optional port of digits.
