@@ -241,6 +241,75 @@ def test_the_record_decided_message_quotes_no_record_value(lamp_arm: Path) -> No
     assert "EV-901" not in message
 
 
+NAMED = "cad.readback@ZZZ-4711"
+
+
+def unexpected_entry(root: Path, **extra: Any) -> dict[str, Any]:
+    """A schema-valid ledger pass naming an obligation the record does not expect."""
+    return ledger_entry(root, build(root), id="EV-902", obligation=NAMED, **extra)
+
+
+def test_an_entry_naming_an_unexpected_obligation_is_refused_and_unknown(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """006 FR-060: one `evidence.unexpected_obligation` warning on the entry's obligation, and the entry's own
+    result is unknown so it cannot stand as replacement evidence. The disposition path reads `entry_results`
+    (`_dispose`); building a resolved disposition of a producer finding needs a sealed packet and well over 30
+    lines, so the result is asserted directly."""
+    write_ledger(lamp_arm, unexpected_entry(lamp_arm))
+    result, state = assessed_state(lamp_arm, monkeypatch)
+    refusals = [f for f in result["findings"] if f["code"] == "evidence.unexpected_obligation"]
+    assert len(refusals) == 1
+    assert refusals[0]["severity"] == "warning"
+    assert refusals[0]["pointer"] == "/evidence/0/obligation"
+    assert refusals[0]["subject"] == "EV-902"
+    assert state.entry_results["EV-902"] == "unknown"
+    assert not [f for f in result["findings"] if f["code"] == "evidence.record_decided"]
+
+
+def test_an_unexpected_obligation_entry_naming_a_requirement_adds_nothing_untargeted(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_ledger(lamp_arm, unexpected_entry(lamp_arm, requirement="REQ-001"))
+    _, state = assessed_state(lamp_arm, monkeypatch)
+    assert state.untargeted == {}
+    assert state.entry_results["EV-902"] == "unknown"
+
+
+def test_the_unexpected_obligation_message_quotes_no_obligation_or_part(lamp_arm: Path) -> None:
+    write_ledger(lamp_arm, unexpected_entry(lamp_arm))
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None)
+    result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
+    (message,) = [f["message"] for f in result["findings"] if f["code"] == "evidence.unexpected_obligation"]
+    for value in (NAMED, "ZZZ-4711", "EV-902", "LMP-0001"):
+        assert value not in message
+
+
+def test_a_record_decided_entry_gets_only_the_record_decided_code(lamp_arm: Path) -> None:
+    write_ledger(lamp_arm, decided_entry(lamp_arm))
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None)
+    result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
+    codes = [f["code"] for f in result["findings"]]
+    assert codes.count("evidence.record_decided") == 1
+    assert "evidence.unexpected_obligation" not in codes
+
+
+def test_an_entry_without_an_obligation_is_not_refused_as_unexpected(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Targeting by requirement and level is unchanged, even when it matches nothing: the entry keeps its judged
+    result and joins the untargeted fallback."""
+    entry = unexpected_entry(lamp_arm, requirement="REQ-001")
+    del entry["obligation"]
+    write_ledger(lamp_arm, entry)
+    result, state = assessed_state(lamp_arm, monkeypatch)
+    assert not [f for f in result["findings"] if f["code"] == "evidence.unexpected_obligation"]
+    assert state.entry_results["EV-902"] == "pass"
+    assert state.untargeted == {("REQ-001", "cad_valid"): ["pass"]}
+
+
 def test_an_existing_part_keeps_its_interface_and_assembly_obligations(lamp_arm: Path) -> None:
     """Ported from #333's test_existing_equipment_carries_no_obligation_of_its_own (2ef059f8), rewritten: the
     interface the part mounts through is still checked, open until a producer shows it, and the assembly steps
