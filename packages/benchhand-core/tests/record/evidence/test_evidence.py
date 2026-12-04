@@ -307,6 +307,28 @@ def test_a_packet_subject_differing_only_in_requirements_counts(
     assert statuses(run(root))[READBACK]["result"] == "pass"
 
 
+@pytest.mark.parametrize("matching_last", [True, False], ids=["matching last", "matching first"])
+def test_a_packet_repeating_an_expected_id_is_not_credited(
+    built: tuple[Path, str], write_packet: WritePacket, matching_last: bool
+) -> None:
+    """bhn-e0q review round 1: two expected checks with one id, one about the obligation's subject and one
+    about another part, must not let the matching one hide the other, in either order. The packet is refused
+    whole."""
+    root, version_sha = built
+    data = packet(root, {READBACK: "pass"})
+    first = data["expected"][0]
+    pair = [{**first, "subject": {"PN": "LMP-0002"}}, first]
+    data["expected"] = pair if matching_last else pair[::-1]
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert statuses(result)[READBACK]["sources"] == []
+    [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert f"it expects {READBACK} twice" in finding["message"]
+    assert "LMP-0002" not in finding["message"]  # FR-040
+    assert result["complete"] is False
+
+
 def test_a_changed_file_breaks_the_packet_seal(built: tuple[Path, str], write_packet: WritePacket) -> None:
     """test_evidence.py:591 (layout.py:837, evidence.py:1185): bytes that differ from the manifest count as
     nothing."""

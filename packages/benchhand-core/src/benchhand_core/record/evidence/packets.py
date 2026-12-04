@@ -74,6 +74,13 @@ def _expected_mismatches(own: Mapping[Any, JsonMap], expected: Mapping[str, Obli
     return problems
 
 
+def _repeated_expected(data: JsonMap) -> list[str]:
+    """An expected id given twice: indexing by id would let one item hide another's subject, level, stage or
+    family, so the packet is refused (bhn-e0q)."""
+    idents = [str(mapping(o).get("id")) for o in items(data.get("expected"))]
+    return [f"it expects {ident} twice" for ident in sorted({i for i in idents if idents.count(i) > 1})]
+
+
 def packet_problems(data: JsonMap, expected: Mapping[str, Obligation]) -> list[str]:
     """Why a packet cannot be counted: it contradicts itself or the record (evidence.py:876)."""
     outcomes = [mapping(o) for o in items(data.get("outcomes"))]
@@ -82,6 +89,7 @@ def packet_problems(data: JsonMap, expected: Mapping[str, Obligation]) -> list[s
     if len(ids) != len(set(ids)):
         problems.append("it gives an obligation two outcomes")
     own = {mapping(o).get("id"): mapping(o) for o in items(data.get("expected"))}
+    problems.extend(_repeated_expected(data))
     if set(ids) - set(own):
         extra = ", ".join(sorted(map(str, set(ids) - set(own))))
         problems.append(f"outcomes for obligations it did not expect: {extra}")
