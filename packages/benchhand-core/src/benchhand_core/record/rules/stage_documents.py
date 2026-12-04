@@ -22,6 +22,7 @@ from pydantic import ValidationError
 
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import CONTRACT, NOT_YAML
+from benchhand_core.flow.limits import DEFAULT_LIMITS, file_bound
 from benchhand_core.flow.loader import FLOW_FILE, FLOW_SCHEMA
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
@@ -70,17 +71,21 @@ def shipped_stage_outputs() -> StageOutputs:
     The shipped file is parsed and checked against the published flow schema, then built into the generated
     flow model; it isn't run through `load_flow`, which needs the CEL host and the rule lists of spec 002
     (`bhn-fl87`, `bhn-6dy`). A test shows the loader gives the same map. FlowUnreadableError when it is missing,
-    isn't YAML (`flow.load.not_yaml`), or breaks the schema or the model (`flow.load.contract`)."""
+    isn't YAML (`flow.load.not_yaml`), uses an alias to a collection or nests too deep (the loader's
+    `flow.load.alias_not_allowed` or `flow.load.limit_exceeded`), or breaks the schema or the model (`flow.load.contract`)."""
     # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 and bhn-6dy land.
     try:
         source = _packaged_flow_text()
     except (OSError, UnicodeDecodeError) as failure:
         raise FlowUnreadableError(CONTRACT) from failure
+    over = file_bound(FLOW_FILE, source.encode("utf-8"), DEFAULT_LIMITS)
+    if over is not None:  # the loader's bounds: an alias to a collection (maybe a cycle), or nesting too deep
+        raise FlowUnreadableError(over.code)
     try:
         data = parse_yaml(source)
     except FormatError as failure:
         raise FlowUnreadableError(NOT_YAML) from failure
-    if violations(FLOW_SCHEMA, data):
+    if not isinstance(data, dict) or violations(FLOW_SCHEMA, data):
         raise FlowUnreadableError(CONTRACT)
     try:
         return stage_outputs(Flow.model_validate(data))
@@ -135,8 +140,8 @@ def _stage_unknown(read: RecordRead) -> list[Finding]:
 def check(read: RecordRead, stage_outputs: StageOutputs | None) -> list[Finding]:
     """The findings of every error `read` met that holds at the record's stage, then `record.no_parts` (FR-014,
     FR-015). With a map, a record whose product.yaml doesn't read has no known stage: only product.yaml's own
-    findings and `record.check_skipped` are given. With no map, every error is a finding at every stage and part
-    records are needed from layout on."""
+    findings and `record.check_skipped` are given. With no map, every error is a finding at every stage, and
+    `record.no_parts` is reported at every stage the record has."""
     if stage_outputs is not None and read.product is None:
         return _stage_unknown(read)
     stage = read.product.flow.stage if read.product is not None else None

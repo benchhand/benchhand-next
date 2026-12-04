@@ -11,14 +11,16 @@ import json
 import os
 import re
 import shutil
+import signal
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.flow.findings import CONTRACT, NOT_YAML
+from benchhand_core.flow.findings import ALIAS_NOT_ALLOWED, CONTRACT, NOT_YAML
 from benchhand_core.record.migrate import MigrationStatus, migrate, recovery, service, undo
 from benchhand_core.record.migrate.inventory import LOCK_NAME, OWNER_NAME, TEMP_SUFFIX
 from benchhand_core.record.model import as_json
@@ -90,7 +92,27 @@ UNREADABLE_FLOWS = {
     "not_yaml": ("stages: [unclosed\n  - : :\n", NOT_YAML),
     "schema_invalid": ("stages: {}\n", CONTRACT),
     "explicit_null_outputs": (_shipped_text_with_null_layout_outputs(), CONTRACT),
+    "sequence_root": ("- a\n- b\n", CONTRACT),
+    "cyclic_sequence_root": ("&x [*x]\n", ALIAS_NOT_ALLOWED),
+    "cyclic_mapping": ("a: &x {b: *x}\n", ALIAS_NOT_ALLOWED),
 }
+HANG_SECONDS = 20
+
+
+@pytest.fixture(autouse=True)
+def _hang_fails_the_test() -> Iterator[None]:
+    """A loop that never ends fails the test instead of hanging the run (SIGALRM, main thread)."""
+
+    def expire(_signal: int, _frame: object) -> None:
+        pytest.fail(f"still running after {HANG_SECONDS} s: a hang", pytrace=False)
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.alarm(HANG_SECONDS)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 @pytest.mark.parametrize(("text", "code"), UNREADABLE_FLOWS.values(), ids=UNREADABLE_FLOWS.keys())
