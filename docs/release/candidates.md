@@ -2,14 +2,14 @@
 
 A release candidate is a build of the tree that a stable release will ship. benchhand cuts one at each review gate of the [design plan](../design-plan.md#steps-phased). The owner installs the candidate, tries its components on a copy of a real record and signs it off before the next candidate's work merges. A stable release promotes a candidate that passed. The checks a candidate must pass are in [the readiness gate](readiness-gate.md).
 
-Until Phase 7, a candidate builds, tests and attests the five workspace packages, and publishes them only as a GitHub prerelease: wheels, sdists and a `SHA256SUMS` file. Nothing goes to PyPI or GHCR yet. The owner chooses the PyPI and npm names, and no name is registered. Those publishing steps come later, behind the same gate (see [Later steps](#later-steps)).
+Until Phase 7, a candidate builds, tests and attests the five workspace packages, and publishes them only as a GitHub prerelease. It carries the wheels, the sdists and a `SHA256SUMS` file for them, plus the schema archive and a `SCHEMAS-SHA256SUMS` file for it. Nothing goes to PyPI or GHCR yet. The owner chooses the PyPI and npm names, and no name is registered. Those publishing steps come later, behind the same gate (see [Later steps](#later-steps)).
 
 ## Tags and versions
 
 | Tag | Example | Python version | What the workflow publishes |
 |---|---|---|---|
 | `rc/vX.Y.Z-rc.N` | `rc/v0.3.0-rc.1` | `X.Y.ZrcN`, here `0.3.0rc1` | A GitHub prerelease |
-| `vX.Y.Z` | `v0.3.0` | `X.Y.Z` | An unpublished GitHub release. A maintainer publishes it, and then `release-docs.yml` deploys the site and attaches the schemas |
+| `vX.Y.Z` | `v0.3.0` | `X.Y.Z` | An unpublished GitHub release that already carries every asset. A maintainer publishes it, and then `release-docs.yml` deploys the site |
 
 N starts at 1 and has no leading zero. The tag is the only source of the package version. The committed `packages/*/pyproject.toml` files keep `version = "0.0.0"`. The release workflow stamps the tag's version into its own checkout (`python -m release_gate stamp`), so no commit carries a release version. The stamp also pins each dependency on another workspace package to that version, so the `benchhand` wheel of `0.3.0rc1` installs only with the `benchhand-core` wheel of `0.3.0rc1`.
 
@@ -34,6 +34,14 @@ Each candidate is one review gate. The phase summary is the file that the gate n
 
 `release-gate.toml` lists rc.1 only. The lead adds each later candidate's `[[candidate]]` entry, and its acceptance command in the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
 
+## Prerequisites
+
+The repository needs these settings before the first candidate tag. They are repository settings, so the owner makes them.
+
+- **A tag ruleset on the release tags.** Target: tags. Enforcement: Active. Include `refs/tags/rc/v*` and `refs/tags/v*`. Rules: Restrict updates and Restrict deletions, and Restrict creations if only maintainers should cut tags. The release job checks where the tag points just before it creates and publishes the release, and the ruleset keeps the tag there afterwards. So nobody can publish a stable release, which waits unpublished for a maintainer, from a moved tag. `just release-gate` checks it (see [the tag ruleset](readiness-gate.md#the-tag-ruleset)): exit 1 when no active ruleset restricts both on both patterns, exit 2 when it can't read the rulesets.
+- **Pages deployments from `v*` tags.** The `github-pages` environment must allow them ([release-docs.yml](../../.github/workflows/release-docs.yml)). That workflow deploys from a stable tag only.
+- **Immutable releases**, if you want them. Every asset goes onto the unpublished release, and nothing adds or replaces an asset after it is published, so the workflows already work with them on.
+
 ## What a candidate needs
 
 Before anyone pushes `rc/vX.Y.Z-rc.N`, `just release-gate rc/vX.Y.Z-rc.N` must exit 0 on the commit to tag. In order:
@@ -42,6 +50,7 @@ Before anyone pushes `rc/vX.Y.Z-rc.N`, `just release-gate rc/vX.Y.Z-rc.N` must e
 2. The phase summary of the candidate is merged: `docs/phases/phase-N.md`, as the design plan's Steps describe.
 3. The candidate's acceptance tests exist, carry its marker, and pass. pytest exits 5 when a marker selects no test, and the gate counts that exit as a failure.
 4. The owner signed off every earlier candidate. rc.1 needs no sign-off.
+5. The tag ruleset of [Prerequisites](#prerequisites) is active.
 
 ## Cut a candidate
 
@@ -55,12 +64,23 @@ git push origin rc/v0.3.0-rc.1
 
 The tag starts `.github/workflows/release-candidate.yml`:
 
-1. `validate` parses the tag and derives the Python version. For a pushed tag it also requires the commit to be on `main`.
-2. `ci` runs all of `ci.yml` on the tagged commit: every test shard, the wheel tests, the contract checks and the hooks.
+1. `validate` parses the tag and derives the Python version. For a pushed tag it also requires the commit to be on `main`. It records the commit it checked as its `sha` output, and every later job, the called `ci.yml`, `release-gate.yml` and `release-provenance.yml` included, checks out that commit rather than the tag.
+2. `ci` runs all of `ci.yml` on that commit: every test shard, the wheel tests, the contract checks and the hooks.
 3. `release-gate` runs the gate's command items (`release-gate.yml`), with `contents: read` and no secrets. An exit of 1 or 2 fails the job.
-4. `build` needs `ci` and `release-gate`. It stamps the version, builds every wheel and sdist with `uv build --all-packages`, and runs `check-dist`. The check fails unless the directory holds one wheel and one sdist of each workspace package, each at the tag's version, each pinning the other workspace packages to that version.
+4. `build` needs `ci` and `release-gate`. It stamps the version, builds every wheel and sdist with `uv build --all-packages`, and runs `check-dist`. The check fails unless the directory holds one wheel and one sdist of each workspace package, each at the tag's version, each pinning the other workspace packages to that version. It also packs the published schemas into `benchhand-schemas-vX.Y.Z.tar.gz` (here `vX.Y.ZrcN` for a candidate), laid out as the site serves them, with a `SCHEMAS-SHA256SUMS` file. `ci` has checked that they are the generated ones.
 5. `smoke` installs the built wheels with the command from [Install a candidate](#install-a-candidate) and checks that `benchhand version` prints the tag's version. It then runs the gate's command items again with `BENCHHAND_RC_DIST` set, so each candidate's acceptance tests install the wheels about to be published instead of building their own.
-6. `release` attests the build provenance of every file (`actions/attest`), creates an unpublished release with the files and a `SHA256SUMS` file, and publishes it as a prerelease. With immutable releases on, a published release takes no new asset, so the files go onto the unpublished release first.
+6. `release` attests the build provenance of every wheel, sdist and the schema archive (`actions/attest`) and writes `SHA256SUMS` for the wheels and sdists. It asks the API where the tag points (`python -m release_gate check-tag-target`) and stops unless that is still the validated commit. Then it creates an unpublished release with `--target` set to that commit and every asset attached, asks the API again, and publishes it as a prerelease.
+
+### The order of the assets
+
+Every asset goes on once, before publication, and nothing replaces one afterwards:
+
+1. `build` writes `SCHEMAS-SHA256SUMS` beside the schema archive. `release` writes `SHA256SUMS` for the wheels and sdists. The two manifests have different names, so neither overwrites the other.
+2. `release` creates the unpublished release with all of them in one `gh release create`.
+3. A candidate is then published by `gh release edit --draft=false`. A stable release stays unpublished until a maintainer publishes it.
+4. On the `release` event, `release-docs.yml` deploys the site and checks that the release carries the schema archive and that it matches `SCHEMAS-SHA256SUMS`. It has `contents: read` and uploads nothing.
+
+With immutable releases on, a published release takes no new asset, so this order is the only one that works. A second upload with `--clobber` would fail there, and without them it would replace a checksum file that users verify against.
 
 A candidate gets no release notes beyond the install pointer. Its phase summary is the record of what it holds.
 
@@ -119,11 +139,11 @@ Tag the commit of the last candidate, or any commit with the same tree, with `vX
 
 The tag runs `release-candidate.yml` with one more job before `build`: `provenance` (`release-provenance.yml`, backed by `python -m release_gate check-stable`). It requires all of these:
 
-- The stable tag still points at the commit the workflow runs on.
+- The stable tag still points at the commit that `validate` recorded.
 - A tag `rc/vX.Y.Z-rc.N` of the same version exists, and its tree equals the stable tag's tree. A squash merge keeps a tree.
 - A push run of `release-candidate.yml` for that candidate tag, at that commit, finished with success. Runs of other workflows, other events, other refs or other commits don't count.
 
-The run builds the wheels at `X.Y.Z` and leaves the release unpublished. A maintainer publishes it. That `release` event runs `release-docs.yml`, which checks the same provenance rule again before it deploys the site or attaches the schemas. So a release published by hand on a `v*` tag that no candidate proves gets neither.
+The run builds the wheels at `X.Y.Z`, checks the tag against the API, and leaves the release unpublished with every asset attached. A maintainer publishes it. That `release` event runs `release-docs.yml`, which checks the same provenance rule again before it deploys the site, and checks the schema assets without uploading anything. So a release published by hand on a `v*` tag that no candidate proves doesn't get the site.
 
 ## Later steps
 
@@ -135,6 +155,4 @@ These come with Phase 7. Each needs the `release` job, so the gate and the prove
 
 ## Maintainer setup
 
-- Add a tag ruleset for `rc/v*` and `v*` that lets only maintainers create these tags, and blocks updates and deletions. A moved or recreated tag would let a second run claim the candidate.
-- The `github-pages` environment already has to allow deployments from `v*` tags ([release-docs.yml](../../.github/workflows/release-docs.yml)). That workflow deploys from a stable tag only.
-- Turn on immutable releases if you want them. The workflow already adds the files before it publishes.
+The settings are in [Prerequisites](#prerequisites).

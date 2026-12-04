@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -209,6 +210,14 @@ def test_a_bead_without_the_release_label_does_not_count() -> None:
         (["bhn-x"], 0, "record 0 is not an object"),
         ([{"id": "bhn-x", "status": "open"}], 0, "lacks a valid `labels`"),
         ([{"id": "", "status": "open", "labels": []}], 0, "lacks a valid `id`"),
+        # A label that is not a string never equals `release:0.3.0`, so the open bead would drop out unseen.
+        (
+            [{"id": "bhn-x", "status": "open", "labels": [{"name": "release:0.3.0"}]}],
+            0,
+            "not a non-empty string",
+        ),
+        ([{"id": "bhn-x", "status": "open", "labels": ["release:0.3.0", 7]}], 0, "not a non-empty string"),
+        ([{"id": "bhn-x", "status": "open", "labels": ["release:0.3.0", ""]}], 0, "not a non-empty string"),
         ("[]", 1, "bd: boom"),
     ],
 )
@@ -287,6 +296,127 @@ def test_two_sign_offs_of_one_candidate_are_refused(tmp_path: Path) -> None:
     assert result.status == FAIL and "two sign-offs of rc/v0.3.0-rc.1" in result.evidence
 
 
+# --- the tag ruleset ---
+
+
+REPO = gate.release_repo()
+LIST = f"repos/{REPO}/rulesets?includes_parents=true&targets=tag&per_page=100"
+PROTECTED = {
+    "id": 1,
+    "name": "release tags",
+    "target": "tag",
+    "enforcement": "active",
+    "conditions": {"ref_name": {"include": ["refs/tags/rc/v*", "refs/tags/v*"], "exclude": []}},
+    "rules": [{"type": "update"}, {"type": "deletion"}, {"type": "creation"}],
+}
+
+
+def gh(*rulesets: dict, listed: object = None) -> dict[tuple[str, ...], tuple[int, str]]:
+    """The API's answers: the ruleset list, then each ruleset in full."""
+    summaries = [{"id": r["id"], "target": r["target"]} for r in rulesets] if listed is None else listed
+    answers = {("gh", "api", LIST): (0, json.dumps(summaries))}
+    for ruleset in rulesets:
+        answers[("gh", "api", f"repos/{REPO}/rulesets/{ruleset['id']}?includes_parents=true")] = (
+            0,
+            json.dumps(ruleset),
+        )
+    return answers
+
+
+def ruleset(**changes: object) -> dict:
+    return PROTECTED | changes
+
+
+def ref_names(include: list[str], exclude: list[str] | None = None) -> dict:
+    return {"ref_name": {"include": include, "exclude": exclude or []}}
+
+
+@pytest.mark.parametrize(
+    "rulesets",
+    [
+        [PROTECTED],
+        [ruleset(conditions=ref_names(["~ALL"]))],
+        [ruleset(conditions=ref_names(["refs/tags/**"]))],
+        # Two rulesets that each restrict one of the two.
+        [ruleset(id=1, rules=[{"type": "update"}]), ruleset(id=2, rules=[{"type": "deletion"}])],
+    ],
+)
+def test_a_ruleset_that_restricts_update_and_deletion_of_both_patterns_passes(rulesets: list[dict]) -> None:
+    result = gate.check_tag_rulesets(Runner(gh(*rulesets)), REPO)
+    assert result.status == PASS, result.evidence
+
+
+@pytest.mark.parametrize(
+    ("rulesets", "missing"),
+    [
+        ([], "refs/tags/rc/v*: no active tag ruleset restricts deletion and update"),
+        (
+            [ruleset(enforcement="evaluate")],
+            "refs/tags/v*: no active tag ruleset restricts deletion and update",
+        ),
+        ([ruleset(target="branch")], "refs/tags/v*: no active tag ruleset restricts deletion and update"),
+        ([ruleset(rules=[{"type": "deletion"}])], "refs/tags/v*: no active tag ruleset restricts update"),
+        ([ruleset(conditions=ref_names(["refs/tags/v*"]))], "refs/tags/rc/v*: no active"),
+        # `*` stops at `/`, so `refs/tags/*` doesn't reach the candidate tags.
+        ([ruleset(conditions=ref_names(["refs/tags/*"]))], "refs/tags/rc/v*: no active"),
+        ([ruleset(conditions=ref_names(["refs/tags/v1*", "refs/tags/rc/v*"]))], "refs/tags/v*: no active"),
+        ([ruleset(conditions=ref_names(["~ALL"], ["refs/tags/rc/**"]))], "refs/tags/rc/v*: no active"),
+    ],
+)
+def test_a_release_tag_pattern_no_ruleset_protects_fails(rulesets: list[dict], missing: str) -> None:
+    result = gate.check_tag_rulesets(Runner(gh(*rulesets)), REPO)
+    assert result.status == FAIL and missing in result.evidence
+
+
+@pytest.mark.parametrize(
+    ("answers", "reason"),
+    [
+        ({("gh", "api", LIST): (1, "")}, "bd: boom"),
+        ({("gh", "api", LIST): (0, "")}, "not JSON"),
+        ({("gh", "api", LIST): (0, "{}")}, "expected a JSON array"),
+        (gh(listed=[{"id": n, "target": "branch"} for n in range(100)]), "refusing to guess"),
+        (gh(listed=[{"id": "1", "target": "tag"}]), "without an integer id"),
+        (gh(listed=[{"id": 1, "target": "tag"}]), "not JSON"),
+        (gh(ruleset(conditions={"ref_name": {"include": ["refs/tags/v*", 7]}})), "not a list of strings"),
+        (gh(ruleset(rules="update")), "rules is not a list of objects"),
+    ],
+)
+def test_unreadable_rulesets_are_incomplete_never_a_pass(answers: dict, reason: str) -> None:
+    issues = bd([bead("bhn-cut1", "rc.1")])
+    results = run_gate(config(), Runner(issues | answers), Path("/nonexistent"), tag="rc/v0.3.0-rc.1")
+    rulesets = by_id(results)["tag-rulesets"]
+    assert rulesets.status == INCOMPLETE and reason in rulesets.evidence
+    assert exit_code(results) == 2
+
+
+def test_full_mode_needs_the_tag_ruleset() -> None:
+    issues = bd([bead("bhn-cut1", "rc.1")])
+    protected = run_gate(config(), Runner(issues | gh(PROTECTED)), Path("/nonexistent"), tag="rc/v0.3.0-rc.1")
+    assert exit_code(protected) == 0, render(protected)
+    bare = run_gate(config(), Runner(issues | gh()), Path("/nonexistent"), tag="rc/v0.3.0-rc.1")
+    assert by_id(bare)["tag-rulesets"].status == FAIL
+    assert exit_code(bare) == 1
+    # The command items never read the tracker or the API.
+    runner = Runner()
+    run_gate(config(), runner, commands_only=True, tag="rc/v0.3.0-rc.1")
+    assert [argv[0] for argv in runner.ran] == ["uv"]
+
+
+def test_a_missing_gh_is_incomplete() -> None:
+    def no_gh(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "gh":
+            raise FileNotFoundError(2, "No such file", argv[0])
+        return Runner(bd([]))(argv)
+
+    results = run_gate(config(), no_gh, Path("/nonexistent"), tag="rc/v0.3.0-rc.1")
+    assert by_id(results)["tag-rulesets"].evidence == "gh is not installed"
+    assert exit_code(results) == 2
+
+
+def render(results: list[Result]) -> str:
+    return gate.render_markdown(results)
+
+
 # --- the command line ---
 
 
@@ -317,6 +447,54 @@ def test_the_module_runs_as_a_script() -> None:
         env={"PYTHONPATH": str(ROOT / "tools/release"), "PATH": ""},
     )
     assert done.returncode == 0 and "version=0.3.0" in done.stdout
+
+
+# --- the just recipes ---
+
+JUST = shutil.which("just")
+
+
+def just_with_stub_uv(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run a recipe with a stand-in for uv that records each argument it gets on a line, and return that argv."""
+    assert JUST is not None
+    argv_file = tmp_path / "argv"
+    stub = tmp_path / "bin" / "uv"
+    stub.parent.mkdir()
+    stub.write_text(
+        f'#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > "{argv_file}"\n', encoding="utf-8"
+    )
+    stub.chmod(0o755)
+    done = subprocess.run(
+        [JUST, "--justfile", str(ROOT / "justfile"), "--working-directory", str(ROOT), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": f"{stub.parent}:/usr/bin:/bin", "HOME": str(tmp_path)},
+    )
+    argv = argv_file.read_text(encoding="utf-8").splitlines() if argv_file.exists() else []
+    return done, argv
+
+
+@pytest.mark.skipif(JUST is None, reason="needs just")
+@pytest.mark.parametrize("recipe", ["release-gate-ci", "release-gate"])
+def test_a_recipe_hands_the_tag_to_the_validator_and_never_to_the_shell(tmp_path: Path, recipe: str) -> None:
+    """A tag with a quote reaches the gate as one argument, which the validator refuses; the shell runs none of it."""
+    marker = tmp_path / "ran"
+    tag = f"rc/v0.3.0-rc.1'; touch {marker}; echo '"
+    done, argv = just_with_stub_uv(tmp_path, recipe, tag)
+    assert done.returncode == 0, done.stderr
+    assert not marker.exists()
+    assert argv[:5] == ["run", "--locked", "python", "-m", "release_gate"]
+    assert argv[-2:] == ["--tag", tag]
+    with pytest.raises(ValueError, match="neither"):
+        gate.parse_tag(argv[-1])
+
+
+@pytest.mark.skipif(JUST is None, reason="needs just")
+def test_release_gate_ci_without_a_tag_passes_no_tag(tmp_path: Path) -> None:
+    done, argv = just_with_stub_uv(tmp_path, "release-gate-ci")
+    assert done.returncode == 0, done.stderr
+    assert argv[-1] == "--commands-only"
 
 
 def _tag(name: str) -> gate.Tag:

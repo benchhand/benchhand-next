@@ -9,7 +9,7 @@
 # The provenance rule of a stable tag (docs/release/candidates.md, "Promote to stable"): `vX.Y.Z` passes only
 # when a candidate `rc/vX.Y.Z-rc.N` has the same tree and release-candidate.yml's push run for that candidate
 # tag, at that commit, finished with success. release-candidate.yml calls it before it builds a stable release,
-# and release-docs.yml before it deploys the site or attaches the schemas.
+# and release-docs.yml before it deploys the site.
 name: release-provenance
 
 on:
@@ -17,6 +17,10 @@ on:
     inputs:
       tag:
         description: "The stable tag, vX.Y.Z"
+        required: true
+        type: string
+      sha:
+        description: "The commit the caller builds or deploys from; the stable tag must point at it"
         required: true
         type: string
 
@@ -35,11 +39,13 @@ jobs:
       # The whole history and every tag: the rule compares the stable tag's tree with each candidate tag's.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: A passed candidate has the stable tag's tree
         env:
           TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: tools/release
-        run: python3 -m release_gate check-stable "${TAG}" --repo "${GITHUB_REPOSITORY}" --sha "${GITHUB_SHA}"
+        run: python3 -m release_gate check-stable "${TAG}" --repo "${GITHUB_REPOSITORY}" --sha "${SHA}"

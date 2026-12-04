@@ -118,3 +118,90 @@ def test_the_candidate_workflow_runs_on_the_tags_the_rule_looks_up() -> None:
     # PyYAML reads the `on:` key as True.
     tags = workflow[True]["push"]["tags"]
     assert tags == ["rc/v[0-9]*", "v[0-9]*"]
+
+
+# --- the tag at publication ---
+
+TAG_OBJECT = "e" * 40
+
+
+class Api:
+    """`gh api` answers for the git refs and tag objects; an unknown url fails as gh does."""
+
+    def __init__(self, answers: dict[str, object]) -> None:
+        self.answers = answers
+        self.asked: list[str] = []
+
+    def __call__(self, argv: Sequence[str]) -> str:
+        assert argv[:2] == ["gh", "api"]
+        self.asked.append(argv[2])
+        if argv[2] not in self.answers:
+            raise RuntimeError(f"gh api {argv[2]} failed: HTTP 404")
+        answer = self.answers[argv[2]]
+        return answer if isinstance(answer, str) else json.dumps(answer)
+
+
+def ref(tag: str, kind: str, sha: str) -> dict:
+    return {"ref": f"refs/tags/{tag}", "object": {"type": kind, "sha": sha}}
+
+
+REF = f"repos/{REPO}/git/ref/tags/rc/v0.3.0-rc.2"
+
+
+def test_a_lightweight_tag_resolves_to_its_commit() -> None:
+    api = Api({REF: ref("rc/v0.3.0-rc.2", "commit", RC2_SHA)})
+    assert provenance.tag_commit("rc/v0.3.0-rc.2", REPO, api) == RC2_SHA
+    provenance.check_tag_target("rc/v0.3.0-rc.2", REPO, RC2_SHA, api)
+
+
+def test_an_annotated_tag_is_followed_to_its_commit() -> None:
+    api = Api(
+        {
+            REF: ref("rc/v0.3.0-rc.2", "tag", TAG_OBJECT),
+            f"repos/{REPO}/git/tags/{TAG_OBJECT}": {"object": {"type": "commit", "sha": RC2_SHA}},
+        }
+    )
+    assert provenance.tag_commit("rc/v0.3.0-rc.2", REPO, api) == RC2_SHA
+
+
+def test_a_tag_moved_after_validation_is_refused() -> None:
+    api = Api({REF: ref("rc/v0.3.0-rc.2", "commit", RC1_SHA)})
+    with pytest.raises(ValueError, match=f"now points at {RC1_SHA}, not the validated commit {RC2_SHA}"):
+        provenance.check_tag_target("rc/v0.3.0-rc.2", REPO, RC2_SHA, api)
+
+
+@pytest.mark.parametrize(
+    ("answers", "error", "reason"),
+    [
+        ({}, RuntimeError, "HTTP 404"),
+        ({REF: ""}, ValueError, "not JSON"),
+        ({REF: []}, ValueError, "expected a JSON object"),
+        (
+            {REF: ref("rc/v0.3.0-rc.2x", "commit", RC2_SHA)},
+            ValueError,
+            "not the ref refs/tags/rc/v0.3.0-rc.2",
+        ),
+        ({REF: {"ref": "refs/tags/rc/v0.3.0-rc.2"}}, ValueError, "no object sha"),
+        ({REF: ref("rc/v0.3.0-rc.2", "tree", RC2_SHA)}, ValueError, "points at a tree, not a commit"),
+        (
+            {
+                REF: ref("rc/v0.3.0-rc.2", "tag", TAG_OBJECT),
+                f"repos/{REPO}/git/tags/{TAG_OBJECT}": {"object": {"type": "tag", "sha": TAG_OBJECT}},
+            },
+            ValueError,
+            "nested tag objects",
+        ),
+    ],
+)
+def test_an_answer_that_is_not_the_tags_commit_is_refused(
+    answers: dict[str, object], error: type[Exception], reason: str
+) -> None:
+    with pytest.raises(error, match=reason):
+        provenance.check_tag_target("rc/v0.3.0-rc.2", REPO, RC2_SHA, Api(answers))
+
+
+def test_only_a_release_tag_is_looked_up() -> None:
+    api = Api({})
+    with pytest.raises(ValueError, match="neither"):
+        provenance.tag_commit("rc/v0.3.0-rc.2/../../x", REPO, api)
+    assert api.asked == []

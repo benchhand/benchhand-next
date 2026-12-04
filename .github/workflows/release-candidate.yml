@@ -12,11 +12,15 @@
 # commit on main) -> ci (the whole of ci.yml on the tagged commit) and release-gate (the gate's command items)
 # -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the built wheels the
 # way the docs say and run the gate's command items against them) -> release (attest the build provenance,
-# then publish a GitHub prerelease with the wheels, sdists and SHA256SUMS).
+# then publish a GitHub prerelease with the wheels, sdists, SHA256SUMS, the schema archive and SCHEMAS-SHA256SUMS).
+#
+# validate records the commit it checked (`sha`), and every later job checks out that commit, not the tag, so
+# a tag moved during the run can't swap the tree. The release job asks the API where the tag points just before
+# it creates the release and again before it publishes one, and stops unless it is still that commit.
 #
 # A push of `vX.Y.Z` runs the same jobs, with provenance (a passed candidate has the same tree) before build,
-# and ends in a draft release at version X.Y.Z. A maintainer publishes the draft by hand; that `release` event
-# runs release-docs.yml, which deploys the site and attaches the schemas.
+# and ends in a draft release at version X.Y.Z that already carries every asset. A maintainer publishes the
+# draft by hand; that `release` event runs release-docs.yml, which deploys the site and uploads nothing.
 #
 # Nothing publishes to PyPI or GHCR yet (Phase 7). Those jobs will need `release` and run behind the same gate.
 #
@@ -52,11 +56,24 @@ jobs:
       version: ${{ steps.tag.outputs.version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
       publish: ${{ steps.tag.outputs.publish }}
+      sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0 # the main-line check below
           persist-credentials: false
+      # Every later job checks out this commit, and the release job publishes only while the tag points at it.
+      - name: Record the validated commit
+        id: sha
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          if [ "${sha}" != "${GITHUB_SHA}" ]; then
+            echo "::error::checked out ${sha}, not the event's commit ${GITHUB_SHA}"
+            exit 1
+          fi
+          echo "sha=${sha}" | tee -a "${GITHUB_OUTPUT}"
       # tools/release is standard library only, so the runner's python3 runs it without a sync.
       - name: Parse the tag and derive the version
         id: tag
@@ -73,10 +90,12 @@ jobs:
       # A release is cut from main: a tag on a commit that main doesn't hold publishes nothing.
       - name: The tagged commit is on main
         if: github.event_name == 'push'
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
         run: |
           set -euo pipefail
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
-            echo "::error::${GITHUB_SHA} is not on main; tag a commit of main"
+          if ! git merge-base --is-ancestor "${SHA}" origin/main; then
+            echo "::error::${SHA} is not on main; tag a commit of main"
             exit 1
           fi
 
@@ -91,12 +110,15 @@ jobs:
     uses: ./.github/workflows/release-provenance.yml
     with:
       tag: ${{ needs.validate.outputs.tag }}
+      sha: ${{ needs.validate.outputs.sha }}
 
   ci:
     needs: validate
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
+    with:
+      sha: ${{ needs.validate.outputs.sha }}
 
   release-gate:
     needs: validate
@@ -105,6 +127,7 @@ jobs:
     uses: ./.github/workflows/release-gate.yml
     with:
       tag: ${{ needs.validate.outputs.tag }}
+      sha: ${{ needs.validate.outputs.sha }}
 
   build:
     needs: [validate, provenance, ci, release-gate]
@@ -122,6 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
@@ -137,10 +161,32 @@ jobs:
           uv build --all-packages --out-dir dist
           rm -f dist/.gitignore
           python3 -m release_gate check-dist dist "${VERSION}"
+      # The ci job has checked that the committed schemas are the generated ones (contracts-check), so they are
+      # packed from this checkout of the same commit. The archive lays them out as the site serves them, under
+      # contracts/; sorted names, a fixed time and no owner make the bytes the same on every run.
+      - name: Pack the published schemas with a SCHEMAS-SHA256SUMS
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir release-schemas
+          tarball="benchhand-schemas-v${VERSION}.tar.gz"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            --transform 's,^schemas,contracts,' \
+            -C packages/benchhand-contracts/src/benchhand_contracts \
+            -cf - schemas | gzip -n > "release-schemas/${tarball}"
+          (cd release-schemas && sha256sum "${tarball}" > SCHEMAS-SHA256SUMS && sha256sum --check SCHEMAS-SHA256SUMS)
+          tar -tzf "release-schemas/${tarball}" | wc -l
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dist
           path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-schemas
+          path: release-schemas/
           if-no-files-found: error
           retention-days: 30
 
@@ -155,6 +201,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
@@ -199,32 +246,53 @@ jobs:
       PRERELEASE: ${{ needs.validate.outputs.prerelease }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.validate.outputs.sha }}
+      PYTHONPATH: src/tools/release
     steps:
+      # Only for tools/release (standard library only); the assets come from the build job's artifacts.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          path: src
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-schemas
+          path: release-schemas
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: dist/*
-      # The assets go on a draft first: with immutable releases on, a published release takes no new asset.
-      # A candidate is then published as a prerelease; a stable release stays a draft for a maintainer.
-      - name: Create the release with its wheels, sdists and SHA256SUMS
+          subject-path: |
+            dist/*
+            release-schemas/*.tar.gz
+      # Every asset goes on the draft, once: with immutable releases on, a published release takes no new asset,
+      # and nothing here or in release-docs.yml replaces one. SHA256SUMS lists the wheels and sdists, and
+      # SCHEMAS-SHA256SUMS the schema archive, so neither manifest overwrites the other. A candidate is then
+      # published as a prerelease; a stable release stays a draft for a maintainer.
+      # The tag is asked of the API right before the release is created and again before it is published, and
+      # the run stops unless it still points at the commit validate checked and every job built from.
+      - name: Create the release with its wheels, sdists, schemas and their checksums
         run: |
           set -euo pipefail
           (cd dist && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
+          (cd release-schemas && sha256sum --check SCHEMAS-SHA256SUMS)
           {
-            echo "benchhand ${VERSION}, built from ${GITHUB_SHA}."
+            echo "benchhand ${VERSION}, built from ${SHA}."
             echo
             echo "Install and try it: docs/release/candidates.md, \"Install a candidate\". Verify a file with"
             echo "\`gh attestation verify <file> -R ${GH_REPO}\`."
           } > notes.md
-          flags=(--draft --verify-tag --title "${TAG}" --notes-file notes.md)
+          flags=(--draft --verify-tag --target "${SHA}" --title "${TAG}" --notes-file notes.md)
           if [ "${PRERELEASE}" = true ]; then flags+=(--prerelease); fi
-          gh release create "${TAG}" "${flags[@]}" dist/*
+          python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
+          gh release create "${TAG}" "${flags[@]}" dist/* release-schemas/*
           if [ "${PRERELEASE}" = true ]; then
+            python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
             gh release edit "${TAG}" --draft=false
-            echo "Published the prerelease ${TAG}." >> "${GITHUB_STEP_SUMMARY}"
+            echo "Published the prerelease ${TAG} from ${SHA}." >> "${GITHUB_STEP_SUMMARY}"
           else
-            echo "Created the draft release ${TAG}. Publish it by hand; release-docs.yml then deploys the site." >> "${GITHUB_STEP_SUMMARY}"
+            echo "Created the draft release ${TAG} from ${SHA}. Publish it by hand; release-docs.yml then deploys the site." >> "${GITHUB_STEP_SUMMARY}"
           fi

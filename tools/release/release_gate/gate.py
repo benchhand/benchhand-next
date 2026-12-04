@@ -9,7 +9,8 @@ tracker output is empty or malformed. An exit of 2 is never a pass.
 
 Command-only mode (CI) checks that every pinned command is configured as trusted, checks the tag against the
 configured candidates, and runs the commands. Full mode, the default, adds the tracker items, which need `bd`,
-and the owner's recorded sign-offs of the earlier candidates.
+the owner's recorded sign-offs of the earlier candidates, and the tag ruleset that keeps a release tag where
+the release run found it, read with `gh`.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import rulesets
 from .tags import RC, STABLE, Tag, parse_tag
 
 PASS, FAIL, INCOMPLETE = "pass", "fail", "incomplete"
@@ -31,6 +33,7 @@ PASS, FAIL, INCOMPLETE = "pass", "fail", "incomplete"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONFIG = REPO_ROOT / "tools" / "release" / "release-gate.toml"
 EVIDENCE = REPO_ROOT / "tools" / "release" / "release-evidence.toml"
+RELEASE_TOML = REPO_ROOT / "release.toml"
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
@@ -242,6 +245,19 @@ def _command_results(config: dict, runner: Runner) -> list[Result]:
 # --- tracker -----------------------------------------------------------------------------------------------
 
 
+def _check_record(issue: object, index: int, what: str) -> None:
+    """Raise unless a tracker record carries every key the checks read, each of its kind."""
+    if not isinstance(issue, dict):
+        raise TypeError(f"{what}: record {index} is not an object")
+    for key, kind in _ISSUE_KEYS.items():
+        value = issue.get(key)
+        if not isinstance(value, kind) or (kind is str and not value):
+            raise ValueError(f"{what}: record {index} lacks a valid `{key}`")
+    # A label that is not a string never equals the release label, so the bead would drop out of every check.
+    if not all(isinstance(label, str) and label for label in issue["labels"]):
+        raise TypeError(f"{what}: record {index} has a label that is not a non-empty string")
+
+
 def tracker_issues(runner: Runner, label: str) -> list[dict]:
     """The tracker's beads with `label` that are not closed.
 
@@ -260,12 +276,7 @@ def tracker_issues(runner: Runner, label: str) -> list[dict]:
     if not isinstance(issues, list):
         raise TypeError(f"{what}: expected a JSON array")
     for index, issue in enumerate(issues):
-        if not isinstance(issue, dict):
-            raise TypeError(f"{what}: record {index} is not an object")
-        for key, kind in _ISSUE_KEYS.items():
-            value = issue.get(key)
-            if not isinstance(value, kind) or (kind is str and not value):
-                raise ValueError(f"{what}: record {index} lacks a valid `{key}`")
+        _check_record(issue, index, what)
     return [issue for issue in issues if issue["status"] != "closed" and label in issue["labels"]]
 
 
@@ -373,6 +384,41 @@ def check_sign_offs(config: dict, tag: Tag, evidence: Path) -> list[Result]:
     return results
 
 
+# --- the tag ruleset ---------------------------------------------------------------------------------------
+
+
+def release_repo(path: Path = RELEASE_TOML) -> str:
+    """The repository release.toml names (ADR-0015). Raises ValueError when it names none."""
+    try:
+        repo = tomllib.loads(path.read_text(encoding="utf-8")).get("repo")
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        raise ValueError(f"{path.name} unusable: {err}") from err
+    if not isinstance(repo, str) or repo.count("/") != 1:
+        raise ValueError(f'{path.name} needs repo = "owner/name"')
+    return repo
+
+
+def _gh_json(runner: Runner, url: str) -> object:
+    done = runner(["gh", "api", url])
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.strip() or f"gh api {url} failed")
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as err:
+        raise ValueError(f"gh api {url}: output is not JSON ({err.msg})") from err
+
+
+def check_tag_rulesets(runner: Runner, repo: str) -> Result:
+    """An active tag ruleset restricts update and deletion of `rc/v*` and `v*`, so a release tag can't move
+    between the release run's check and the publication. Raises when the rulesets can't be read."""
+    title = "Release tags can't be moved or deleted (tag ruleset)"
+    problems = rulesets.unprotected(rulesets.tag_rulesets(lambda url: _gh_json(runner, url), repo))
+    if problems:
+        return Result("tag-rulesets", title, FAIL, f"{repo}: " + "; ".join(problems))
+    patterns = ", ".join(rulesets.REQUIRED)
+    return Result("tag-rulesets", title, PASS, f"{repo}: {patterns} restrict update and deletion")
+
+
 # --- the run -----------------------------------------------------------------------------------------------
 
 
@@ -398,7 +444,8 @@ def run_gate(
     commands_only: bool = False,
     tag: str | None = None,
 ) -> list[Result]:
-    """Every item, or with `commands_only` the configuration, candidate and command items. Full mode needs a tag."""
+    """Every item, or with `commands_only` the configuration, candidate and command items. Full mode needs a tag,
+    and reads the tag rulesets of the repository release.toml names."""
     results = [check_commands_configured(config), check_candidate(config, tag)]
     if not commands_only:
         try:
@@ -408,6 +455,11 @@ def run_gate(
         results += _guard("tracker", "Tracker items", lambda: _tracker_results(config, runner, release))
         results += _guard(
             "sign-offs", "Recorded sign-offs", lambda: check_sign_offs(config, release, evidence)
+        )
+        results += _guard(
+            "tag-rulesets",
+            "Release tags can't be moved or deleted (tag ruleset)",
+            lambda: [check_tag_rulesets(runner, release_repo())],
         )
     return results + _command_results(config, runner)
 

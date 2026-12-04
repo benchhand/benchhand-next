@@ -81,6 +81,16 @@ def _check_stable(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_tag_target(args: argparse.Namespace) -> int:
+    try:
+        provenance.check_tag_target(args.tag, args.repo, args.sha)
+    except (RuntimeError, ValueError) as err:
+        print(f"release-gate: {err}", file=sys.stderr)
+        return 1
+    print(f"{args.tag} still points at {args.sha}")
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="release_gate", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -113,6 +123,12 @@ def _parser() -> argparse.ArgumentParser:
     stable.add_argument("--repo", required=True, help="owner/name")
     stable.add_argument("--sha", required=True, help="the commit the workflow runs on")
     stable.set_defaults(handler=_check_stable)
+
+    target = commands.add_parser("check-tag-target", help="the tag still points at the validated commit")
+    target.add_argument("tag")
+    target.add_argument("--repo", required=True, help="owner/name")
+    target.add_argument("--sha", required=True, help="the commit the release run validated and built")
+    target.set_defaults(handler=_check_tag_target)
     return parser
 
 

@@ -11,7 +11,8 @@ name: ci
 # break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
 # and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
 # on demand. release-candidate.yml calls it (`workflow_call`) on every release tag, so a candidate's commit passes
-# the whole of CI before anything is built from it.
+# the whole of CI before anything is built from it. That call passes `sha`, the commit its validate job checked,
+# and every job here checks out that commit; any other run leaves it empty, and checkout takes the event's commit.
 on:
   pull_request:
     paths-ignore: ["reference/**"]
@@ -19,6 +20,12 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      sha:
+        description: "The commit to test; empty for the event's commit"
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -46,6 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           persist-credentials: false
       - name: REUSE compliance
         uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0
@@ -70,6 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           fetch-depth: 0 # the breaking-change tests compare with the last v* release tag
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
@@ -123,6 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
@@ -135,6 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
@@ -147,6 +158,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
         with:
@@ -164,6 +176,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           fetch-depth: 0 # the breaking-change check compares with the last v* release tag
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
@@ -187,6 +200,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           persist-credentials: false
       # slopvac compiles the Vale styles; without `vale` on PATH it reports the files as unchecked and fails.
       - uses: ./.github/actions/setup-ci
@@ -213,6 +227,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
         if: needs.tests.result == 'success'
@@ -260,6 +275,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: ${{ inputs.sha }}
           # The PR-range secret scan needs the PR's commits, not just the merge commit; other runs need no history.
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false

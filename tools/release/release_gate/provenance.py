@@ -99,3 +99,56 @@ def check_stable(tag: str, repo: str, event_sha: str, runner: Runner = run_comma
             return candidate
         problems.append(f"{candidate}: no successful {CANDIDATE_WORKFLOW} push run of that tag at {sha}")
     raise ValueError("no passed candidate has the stable tag's tree: " + "; ".join(problems))
+
+
+# --- the tag at publication --------------------------------------------------------------------------------
+
+# An annotated tag may point at another tag object; past this many the answer is refused, not followed.
+MAX_TAG_DEPTH = 5
+
+
+def _api_object(url: str, runner: Runner) -> dict:
+    try:
+        data = json.loads(runner(["gh", "api", url]))
+    except json.JSONDecodeError as err:
+        raise ValueError(f"{url}: output is not JSON ({err.msg})") from err
+    if not isinstance(data, dict):
+        raise ValueError(f"{url}: expected a JSON object")
+    return data
+
+
+def _target(data: dict, url: str) -> tuple[str, str]:
+    """The type and sha of the object a ref or a tag object points at."""
+    target = data.get("object")
+    if not isinstance(target, dict) or not isinstance(target.get("sha"), str) or not target["sha"]:
+        raise ValueError(f"{url}: no object sha")
+    return str(target.get("type")), target["sha"]
+
+
+def tag_commit(tag: str, repo: str, runner: Runner = run_command) -> str:
+    """The commit `tag` points at now, as the API reports it, an annotated tag followed to its commit.
+
+    Asked of the API rather than a checkout, so a tag moved after the checkout is seen. Raises ValueError when
+    the tag is not a release tag or the answer is not that tag's ref, and RuntimeError when `gh` fails.
+    """
+    parse_tag(tag)
+    url = f"repos/{repo}/git/ref/tags/{tag}"
+    data = _api_object(url, runner)
+    if data.get("ref") != f"refs/tags/{tag}":
+        raise ValueError(f"{url}: not the ref refs/tags/{tag}")
+    for _ in range(MAX_TAG_DEPTH):
+        kind, sha = _target(data, url)
+        if kind == "commit":
+            return sha
+        if kind != "tag":
+            raise ValueError(f"{tag} points at a {kind}, not a commit")
+        url = f"repos/{repo}/git/tags/{sha}"
+        data = _api_object(url, runner)
+    raise ValueError(f"{tag}: more than {MAX_TAG_DEPTH} nested tag objects; refusing to guess")
+
+
+def check_tag_target(tag: str, repo: str, sha: str, runner: Runner = run_command) -> None:
+    """Raise ValueError unless `tag` still points at `sha`, the commit the release run validated and built."""
+    now = tag_commit(tag, repo, runner)
+    if now != sha:
+        raise ValueError(f"{tag} now points at {now}, not the validated commit {sha}; nothing is published")

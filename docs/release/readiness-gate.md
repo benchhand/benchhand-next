@@ -12,7 +12,7 @@ PYTHONPATH=tools/release uv run python -m release_gate gate --json --commands-on
 | --- | --- |
 | 0 | Every item passed. |
 | 1 | At least one item failed. |
-| 2 | An item could not run: a program such as `uv` or `bd` is missing, or the tracker output is empty or malformed. This is never a pass. |
+| 2 | An item could not run: a program such as `uv`, `bd` or `gh` is missing, the tracker output is empty or malformed, or the repository's rulesets can't be read. This is never a pass. |
 
 A failed item and an item that could not run together exit 1.
 
@@ -27,15 +27,24 @@ A failed item and an item that could not run together exit 1.
 | All `release:X.Y.Z` beads closed | Full, on `vX.Y.Z` | No bead labelled `release:X.Y.Z` is open, except the ids in `allowed_open`. |
 | No open stub bead in the release | Full | On a stable tag, no open bead carries both `stub` and `release:X.Y.Z`. On a candidate the row lists them and passes. |
 | The owner signed off an earlier candidate | Full | One row per candidate before this one, or per candidate before a stable tag. See [Recorded sign-offs](#recorded-sign-offs). |
+| Release tags can't be moved or deleted (tag ruleset) | Full | See [The tag ruleset](#the-tag-ruleset). |
 
-The tracker items run one query, `bd list --all --label release:X.Y.Z --json --limit 0`. `--all` lists every status, so a bead that the default filter of `bd list` hides still counts. The output must be a JSON array of objects that each carry a non-empty `id`, a `status` and a `labels` list. Anything else makes the item incomplete. The gate then keeps only the records that carry the label and whose status isn't `closed`.
+The tracker items run one query, `bd list --all --label release:X.Y.Z --json --limit 0`. `--all` lists every status, so a bead that the default filter of `bd list` hides still counts. The output must be a JSON array of objects that each carry a non-empty `id`, a `status` and a `labels` list of non-empty strings. Anything else makes the item incomplete: a label that isn't a string would never match `release:X.Y.Z`, and the open bead it belongs to would drop out unseen. The gate then keeps only the records that carry the label and whose status isn't `closed`.
+
+### The tag ruleset
+
+The release workflow checks that the tag still points at the commit it validated just before it creates and publishes a release ([candidates](candidates.md#prerequisites)). A ruleset that keeps release tags from moving closes the gap after that check. The gate reads the rulesets of the repository that `release.toml` names: `gh api repos/OWNER/NAME/rulesets?includes_parents=true&targets=tag`, then each tag ruleset in full.
+
+- It passes when, for both `refs/tags/rc/v*` and `refs/tags/v*`, the active tag rulesets that cover the pattern restrict update (`update`) and deletion (`deletion`) between them. A ruleset in `evaluate` or `disabled` mode doesn't count.
+- A ruleset covers a pattern when one of its include patterns matches the pattern's own text, and no exclude pattern matches it or a tag of that form. So `refs/tags/v*`, `refs/tags/**` and `~ALL` cover `refs/tags/v*`, and `refs/tags/v1*` does not. `*` stops at `/` and `**` doesn't, so `refs/tags/*` doesn't cover the candidate tags.
+- It fails (exit 1) when either pattern lacks either restriction. It is incomplete (exit 2) when `gh` is missing or fails, or an answer isn't what the API returns.
 
 ## Command items in CI
 
-`--commands-only` runs the first three rows and skips the tracker and the sign-offs, which need the bead database and the owner's evidence file. `.github/workflows/release-gate.yml` runs this mode in the job "Release gate (command items)":
+`--commands-only` runs the first three rows and skips the tracker, the sign-offs and the tag ruleset, which need the bead database, the owner's evidence file and a maintainer's `gh` login. `.github/workflows/release-gate.yml` runs this mode in the job "Release gate (command items)":
 
 - It runs on `ubuntu-latest` with `contents: read`, no secrets, no environment and no cache.
-- `release-candidate.yml` calls it on every candidate and stable tag, and on a dispatch run, with the tag as its `tag` input. `build`, and so every later job, needs it.
+- `release-candidate.yml` calls it on every candidate and stable tag, and on a dispatch run, with the tag as its `tag` input and the commit its `validate` job checked as `sha`, which the job checks out. `build`, and so every later job, needs it.
 - A pull request that changes the workflow, `tools/release/**`, `tests/test_release_*.py` or `tests/test_acceptance_*.py` also runs it, with no tag, so a change to the gate is tested before it merges.
 - The `smoke` job of `release-candidate.yml` runs the same mode again with `BENCHHAND_RC_DIST` pointing at the built wheels, so each acceptance test installs the wheels that the release publishes.
 
@@ -66,8 +75,8 @@ The earlier candidates' items stay. Every candidate runs every acceptance item s
 
 | Tag | The candidate item checks | Full mode |
 | --- | --- | --- |
-| `rc/vX.Y.Z-rc.N` | X.Y.Z is `[release] version`; candidates 1 to N are configured, each with its acceptance command configured and its phase summary in the tree | The rc.N beads, the stubs (listed), and the sign-offs of rc.1 to rc.N-1 |
-| `vX.Y.Z` | X.Y.Z is `[release] version`; every configured candidate, as above | Every release bead, no open stub, and every candidate's sign-off |
+| `rc/vX.Y.Z-rc.N` | X.Y.Z is `[release] version`; candidates 1 to N are configured, each with its acceptance command configured and its phase summary in the tree | The rc.N beads, the stubs (listed), the sign-offs of rc.1 to rc.N-1, and the tag ruleset |
+| `vX.Y.Z` | X.Y.Z is `[release] version`; every configured candidate, as above | Every release bead, no open stub, every candidate's sign-off, and the tag ruleset |
 | None | Every configured candidate. A phase summary that isn't in the tree yet is listed, not failed: it is needed before that candidate's tag | Refused with exit 2: full mode needs a tag |
 | Anything else | Incomplete | Incomplete |
 
