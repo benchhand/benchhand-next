@@ -384,6 +384,16 @@
    }
   },
   {
+   "basis": "product.step and product.glb hold exactly the delivered product",
+   "family": "cad.product_exports",
+   "id": "cad.product_exports@product",
+   "level": "cad_valid",
+   "stage": "release",
+   "subject": {
+    "product": true
+   }
+  },
+  {
    "basis": "LMP-0001: B-rep validity, readback, manufacturing state and component identity",
    "family": "cad.readback",
    "id": "cad.readback@LMP-0001",

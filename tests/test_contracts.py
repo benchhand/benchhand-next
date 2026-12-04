@@ -415,3 +415,131 @@ def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> No
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [True] * len(valid) + [False] * len(MANIFEST_REFUSED)
+
+
+PARTS = "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json"
+SEAL = "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json"
+PARTS_PAYLOAD = f"{PARTS}#/$defs/VersionPartsPayload"
+SEAL_PAYLOAD = f"{SEAL}#/$defs/VersionSealPayload"
+NOT_CARRIED_REASONS = {"other_build", "changed_input", "manifest_unverified", "writer_unverified"}
+
+
+def _payload_example(contract: str, definition: str, index: int = 0) -> dict[str, Any]:
+    doc = json.loads((CONTRACTS / "version" / f"{contract}.schema.json").read_text())
+    return copy.deepcopy(doc["$defs"][definition]["examples"][index])
+
+
+def _prototype_parts_payload() -> dict[str, Any]:
+    """The sealed v1 example as version.parts would read a prototype v1 where it lies: hw/versions/v1, whose
+    manifest names no build digest. Built here, not taken from the published examples, so a narrowed path
+    pattern fails this test even with the prototype example gone."""
+    payload = _payload_example("parts", "VersionPartsPayload", 1)
+    assert payload["path"] == ".benchhand/sealed/versions/v1"
+    payload["path"] = "hw/versions/v1"
+    del payload["build_digest"]
+    return payload
+
+
+def test_a_parts_payload_with_per_part_and_assembly_wide_outputs_validates() -> None:
+    payload = _payload_example("parts", "VersionPartsPayload")
+    assert payload["parts"][0]["outputs"], "the example lists an output built for a part"
+    assert payload["assembly_outputs"], "the example lists an assembly-wide output"
+    assert {output["present"] for part in payload["parts"] for output in part["outputs"]} | {
+        output["present"] for output in payload["assembly_outputs"]
+    } == {True, False}
+    assert list(violations(PARTS_PAYLOAD, payload)) == []
+
+
+def test_a_seal_payload_with_every_not_carried_reason_validates() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    assert sorted(entry["reason"] for entry in payload["not_carried"]) == sorted(NOT_CARRIED_REASONS)
+    assert list(violations(SEAL_PAYLOAD, payload)) == []
+
+
+def test_an_unknown_not_carried_reason_is_refused() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    payload["not_carried"][0]["reason"] = "stale_build"
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        ("/not_carried/0/reason", f"{SEAL}#/$defs/not_carried_reason/enum")
+    ]
+
+
+def test_a_changed_input_reason_without_its_changed_inputs_is_refused() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    (entry,) = (entry for entry in payload["not_carried"] if entry["reason"] == "changed_input")
+    del entry["changed_inputs"]
+    index = payload["not_carried"].index(entry)
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        (f"/not_carried/{index}", f"{SEAL}#/$defs/not_carried_entry/then/required")
+    ]
+
+
+def test_the_not_carried_reasons_are_exactly_the_four_the_spec_names() -> None:
+    doc = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
+    assert set(doc["$defs"]["not_carried_reason"]["enum"]) == NOT_CARRIED_REASONS
+
+
+def test_a_prototype_version_read_where_it_lies_gives_its_parts_with_no_outputs() -> None:
+    """FR-005 and FR-050: with record-migration on, version.parts reads a prototype version under hw/versions/,
+    whose manifest lists no outputs per part and names no build digest."""
+    payload = _prototype_parts_payload()
+    assert payload["parts"], "the example lists a part"
+    assert all(part["outputs"] == [] for part in payload["parts"])
+    assert "build_digest" not in payload
+    assert list(violations(PARTS_PAYLOAD, payload)) == []
+
+
+def test_a_sealed_parts_payload_without_its_build_digest_is_refused() -> None:
+    payload = _payload_example("parts", "VersionPartsPayload")
+    del payload["build_digest"]
+    assert [(found.pointer, found.schema_path) for found in violations(PARTS_PAYLOAD, payload)] == [
+        ("", f"{PARTS}#/$defs/VersionPartsPayload/then/required")
+    ]
+
+
+def test_a_prototype_parts_payload_with_a_build_digest_is_refused() -> None:
+    payload = _prototype_parts_payload()
+    payload["build_digest"] = "f" * 64
+    assert [(found.pointer, found.schema_path) for found in violations(PARTS_PAYLOAD, payload)] == [
+        ("", f"{PARTS}#/$defs/VersionPartsPayload/else/not")
+    ]
+
+
+def test_a_seal_never_writes_a_prototype_version_folder() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    payload["path"] = "hw/versions/v4"
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        ("/path", f"{PARTS}#/$defs/version_folder/pattern")
+    ]
+
+
+def test_an_output_path_with_a_nul_is_refused() -> None:
+    payload = _payload_example("parts", "VersionPartsPayload")
+    payload["parts"][0]["outputs"][0]["path"] = "build/parts/LMP-0001\u0000.step"
+    assert [(found.pointer, found.schema_path) for found in violations(PARTS_PAYLOAD, payload)] == [
+        ("/parts/0/outputs/0/path", f"{PARTS}#/$defs/version_output_path/pattern")
+    ]
+
+
+def test_a_changed_input_path_with_a_nul_is_refused() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    (index,) = (i for i, entry in enumerate(payload["not_carried"]) if entry["reason"] == "changed_input")
+    payload["not_carried"][index]["changed_inputs"] = ["design/parts/LMP-0002/part\u0000.yaml"]
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        (
+            f"/not_carried/{index}/changed_inputs",
+            f"{SEAL}#/$defs/not_carried_entry/properties/changed_inputs/not",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "rule"),
+    [("carried", "carried_entry/then"), ("not_carried", "not_carried_entry/allOf/0/then")],
+)
+def test_a_version_is_never_a_staged_check_the_seal_carries_or_leaves(field: str, rule: str) -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    payload[field][0]["kind"] = "versions"
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        (f"/{field}/0/kind", f"{SEAL}#/$defs/{rule}/properties/kind/not")
+    ]

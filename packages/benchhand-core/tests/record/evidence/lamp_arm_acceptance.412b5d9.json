@@ -1,6 +1,6 @@
 {
  "evidence_sha256": "afef8ab9dfdf9639f4db72603daf7ff3b482f635596c14532485004cbf7ac0f6",
- "expected_sha256": "d23c7e21de038aee58bd516e09b5ccf4551dcfc105f402dbf416a688cb580886",
+ "expected_sha256": "148c66ac87981d8b51744622e6c1041ecb910e3f45dc026cbefc65a207279a3e",
  "inventory": {
   "hw/captures/v1/bench/manifest.json": "d7a97be398f9cb5e387fb1464f60c8b20c31e6e10cad43c0f78b2a100ff463b2",
   "hw/checks/v1/cad/manifest.json": "4b5d27bdbf9418535d287b0363b51409ac496924b018446311ece792a0358af4",
