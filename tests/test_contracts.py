@@ -562,7 +562,9 @@ def test_the_seal_key_field_is_spec_004_s_idempotency_key_by_reference_alone() -
     assert "idempotency_key" not in published.get("required", [])
 
 
-@pytest.mark.parametrize(("key", "accepted"), [("seal:2026-03-02:01", True), (".seal", False), ("k" * 129, False)])
+@pytest.mark.parametrize(
+    ("key", "accepted"), [("seal:2026-03-02:01", True), (".seal", False), ("k" * 129, False)]
+)
 def test_a_seal_key_is_checked_by_the_idempotency_key_rules(key: str, accepted: bool) -> None:
     assert (list(violations(SEAL, {"idempotency_key": key})) == []) is accepted
 

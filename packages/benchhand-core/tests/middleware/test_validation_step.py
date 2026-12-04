@@ -698,14 +698,17 @@ def _with_versions_kind(field: str) -> JsonObject:
     ("payload", "rule"),
     [
         pytest.param(_with_versions_kind("carried"), "carried_entry/then", id="versions-carried"),
-        pytest.param(_with_versions_kind("not_carried"), "not_carried_entry/allOf/0/then", id="versions-not-carried"),
+        pytest.param(
+            _with_versions_kind("not_carried"), "not_carried_entry/allOf/0/then", id="versions-not-carried"
+        ),
     ],
 )
 def test_a_version_seal_payload_its_published_schema_refuses_is_withheld(
     tools: Tools, payload: JsonObject, rule: str
 ) -> None:
     output = tools.registered.schemas(SEAL_TOOL).output_schema
-    VersionSealPayload.model_validate(payload)  # the `if`/`then` and `not` rules are in the published schema only
+    # The `if`/`then` and `not` rules are in the published schema only; the generated model passes the payload.
+    VersionSealPayload.model_validate(payload)
     tools.bodies.result[SEAL_TOOL] = ok(payload)
 
     result = tools.call(SEAL_TOOL, encoded({"idempotency_key": "seal:2026-03-02:01"}))

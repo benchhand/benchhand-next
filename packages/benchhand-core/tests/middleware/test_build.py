@@ -223,7 +223,9 @@ def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_un
     registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
     assert registry.schemas("version.seal").input.id
     assert "version.seal" not in registry.view(surface)
-    result = chain.call("version.seal", b'{"idempotency_key": "seal:2026-03-02:01"}', _context(tmp_path, surface))
+    result = chain.call(
+        "version.seal", b'{"idempotency_key": "seal:2026-03-02:01"}', _context(tmp_path, surface)
+    )
     assert result.status == EnvelopeStatus.error
     assert result.payload is None
     assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
