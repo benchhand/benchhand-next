@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage.ignores import (
@@ -21,6 +22,7 @@ from benchhand_core.storage.ignores import (
     GITATTRIBUTES,
     GITIGNORE,
     IGNORES_RESTORED,
+    IgnoresRefused,
     IgnoresResult,
     render_gitattributes,
     render_gitignore,
@@ -402,17 +404,36 @@ def test_a_linked_managed_file_is_refused_and_its_target_untouched(
         result = restore_managed_files(anchor, None)
     finally:
         anchor.close()
-    refusal = result.refusal if isinstance(result, IgnoresResult) else result
+    refusal = result.refusal if isinstance(result, IgnoresRefused) else result
     assert isinstance(refusal, PathRefusal)
     assert refusal.finding.code == PATH_REFUSED
     assert victim.read_bytes() == b"precious"
     if name == GITATTRIBUTES:
-        # The ignore file was repaired first, and that repair is reported with the refusal.
-        assert isinstance(result, IgnoresResult)
+        # The ignore file was repaired first; the result is the refusal variant, never a success.
+        assert isinstance(result, IgnoresRefused)
+        assert not isinstance(result, IgnoresResult)
         assert result.restored == (GITIGNORE,)
         assert [(finding.code, finding.path) for finding in result.findings] == [
-            (IGNORES_RESTORED, f"{_MACHINE}/{GITIGNORE}")
+            (IGNORES_RESTORED, f"{_MACHINE}/{GITIGNORE}"),
+            (PATH_REFUSED, f"{_MACHINE}/{GITATTRIBUTES}"),
         ]
         assert (project / _MACHINE / GITIGNORE).read_bytes() == render_gitignore(None)
     else:
         assert isinstance(result, PathRefusal)  # nothing was completed, so the refusal alone
+
+
+def test_a_caller_reading_only_the_findings_sees_the_error_of_a_partial_restore(
+    project: Path, tmp_path: Path
+) -> None:
+    (project / _MACHINE).mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"precious")
+    (project / _MACHINE / GITATTRIBUTES).symlink_to(victim)
+    anchor = ProjectAnchor.open(ProjectLayout(project))
+    try:
+        result = restore_managed_files(anchor, None)
+    finally:
+        anchor.close()
+    assert isinstance(result, IgnoresRefused)
+    assert Severity.error in {finding.severity for finding in result.findings}
+    assert str(tmp_path) not in "".join(finding.message for finding in result.findings)

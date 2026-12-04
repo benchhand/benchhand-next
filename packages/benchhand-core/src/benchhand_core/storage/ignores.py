@@ -60,6 +60,7 @@ __all__ = [
     "GITIGNORE",
     "IGNORES_RESTORED",
     "BINARY_EXTENSIONS",
+    "IgnoresRefused",
     "IgnoresResult",
     "render_gitattributes",
     "render_gitignore",
@@ -88,11 +89,21 @@ _READ_CHUNK = 65536
 
 @dataclass(frozen=True)
 class IgnoresResult:
-    """The managed files that were restored, by name, and an `ignores.restored` finding for each."""
+    """Success: the managed files that were restored, by name, and an `ignores.restored` finding for each."""
 
     restored: tuple[str, ...]
     findings: tuple[Finding, ...]
-    refusal: PathRefusal | None = None
+
+
+@dataclass(frozen=True)
+class IgnoresRefused:
+    """Failure after a partial restore: a managed file was refused (FR-063) once an earlier one was restored.
+    `restored` stays restored. `findings` hold every completed `ignores.restored` and the refusal's
+    `storage.path_refused` error, so the findings alone show the failure."""
+
+    restored: tuple[str, ...]
+    findings: tuple[Finding, ...]
+    refusal: PathRefusal
 
 
 def _tracked(choice: SealedBinaries | None) -> bool:
@@ -172,11 +183,12 @@ def _restore_one(root: SafeRoot, name: str, wanted: bytes) -> bool | PathRefusal
 
 def restore_managed_files(
     anchor: ProjectAnchor, choice: SealedBinaries | None = None
-) -> IgnoresResult | PathRefusal:
+) -> IgnoresResult | IgnoresRefused | PathRefusal:
     """Both managed files brought to the content rendered for `choice`: each is compared byte for byte and, on a
     difference or when absent, replaced atomically. An absent file is made too, and reported (FR-030). A breach
-    before anything was restored is returned as its `storage.path_refused`; one after a restore comes back in
-    `IgnoresResult.refusal` beside the findings of what was restored, which stays restored."""
+    before anything was restored is returned as its `storage.path_refused`; one after a restore comes back as
+    `IgnoresRefused`, whose findings hold the error and the repair that stays. Callers must handle both refusal
+    variants: only `IgnoresResult` means both files are managed."""
     root = anchor.root(RootName.managed, create=True)
     if isinstance(root, PathRefusal):
         return root
@@ -191,6 +203,9 @@ def restore_managed_files(
                 break
             if outcome:
                 restored.append(name)
-    if refusal is not None and not restored:
+    if refusal is None:
+        return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored))
+    if not restored:
         return refusal
-    return IgnoresResult(tuple(restored), tuple(_restored(name) for name in restored), refusal)
+    findings = (*(_restored(name) for name in restored), refusal.finding)
+    return IgnoresRefused(tuple(restored), findings, refusal)
