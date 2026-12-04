@@ -593,6 +593,33 @@ def test_refresh_guidance_of_a_built_envelope_changes_nothing() -> None:
     assert refresh_guidance(envelope).to_wire() == envelope.to_wire()
 
 
+def late_left_out(envelope: Envelope) -> Envelope:
+    """``envelope`` with an envelope.items_left_out finding a chain step added after build()."""
+    left_out = Finding(code=ITEMS_LEFT_OUT, severity=WARNING, subject="collision sweep", message="not swept")
+    return envelope.model_copy(update={"findings": [*envelope.findings, left_out]})
+
+
+@pytest.mark.parametrize(
+    ("check", "built", "refreshed"),
+    [([PASS], "pass", "not_assessed"), ([FAIL], "fail", "fail"), ([UNKNOWN], "unknown", "unknown")],
+)
+def test_refresh_guidance_holds_the_verdict_for_a_late_left_out_finding(
+    check: list[Verdict], built: str, refreshed: str
+) -> None:
+    """FR-005: a check with an envelope.items_left_out finding added after build() never passes once refreshed,
+    and a verdict already weaker than not_assessed stays as it is."""
+    envelope = build(ResultParts(status=OK, check=check))
+    assert envelope.to_wire()["verdict"] == built
+    assert refresh_guidance(late_left_out(envelope)).to_wire()["verdict"] == refreshed
+
+
+def test_refresh_guidance_gives_no_verdict_to_a_tool_that_isnt_a_check() -> None:
+    envelope = build(ResultParts(status=OK, findings=[finding("w", WARNING)]))
+    refreshed = refresh_guidance(late_left_out(envelope))
+    assert refreshed.verdict is None
+    assert "verdict" not in refreshed.to_wire()
+
+
 def test_build_checks_the_contract_once_for_100_findings(monkeypatch: pytest.MonkeyPatch) -> None:
     """plan.md, Performance Goals: the cost of build() is one schema check of the whole envelope, with no check
     of each finding again, so it grows with the envelope's size and nothing more. A work bound, not a wall

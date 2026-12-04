@@ -127,9 +127,13 @@ def build(parts: ResultParts) -> Envelope:
 
 
 def refresh_guidance(envelope: Envelope) -> Envelope:
-    """``envelope`` with its findings in order again and its guidance re-derived from them (FR-036)."""
+    """``envelope`` with its findings in order again, its guidance re-derived from them, and a check's verdict
+    held at ``not_assessed`` or weaker when a finding added after the build says it left items out (FR-005,
+    FR-036)."""
     fields = {name: getattr(envelope, name) for name in envelope.model_fields_set}
     fields.pop("guidance", None)
+    if fields.get("verdict") is not None:
+        fields["verdict"] = _held(fields["verdict"], fields["findings"])
     return _finished(fields)
 
 
@@ -147,10 +151,15 @@ def _verdict(check: Sequence[Verdict] | None, findings: Sequence[Finding]) -> Ve
     research R6). None for a tool that isn't a check."""
     if check is None:
         return None
-    verdicts = list(check)
+    return _held(weakest(check), findings)
+
+
+def _held(verdict: Verdict, findings: Sequence[BenchhandFinding]) -> Verdict:
+    """``verdict`` held at ``not_assessed`` or weaker when any of ``findings`` says the result left items out
+    (FR-005). A verdict already weaker stays as it is."""
     if any(finding.code == ITEMS_LEFT_OUT for finding in findings):
-        verdicts.append(Verdict.not_assessed)
-    return weakest(verdicts)
+        return weakest([verdict, Verdict.not_assessed])
+    return verdict
 
 
 def _left_out_finding(left_out: LeftOut) -> Finding:
