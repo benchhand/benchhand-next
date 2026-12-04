@@ -151,7 +151,7 @@ def resolve(fragment: str) -> FragmentTarget:
 def slug(heading: str) -> str:
     """The anchor of a heading, as Markdown renderers write it: the text stripped and lower-cased, every character
     other than a word character, whitespace, ``-`` or ``_`` dropped, and each whitespace character made a
-    hyphen. Two headings can share a slug; an anchor then names the first of them (see ``section``)."""
+    hyphen. Two headings can share a slug. An anchor then names the first of them (see ``section``)."""
     return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", heading.strip().lower()))
 
 
@@ -245,7 +245,7 @@ class GuideReader:
     @contextmanager
     def _folder(self, folder: str) -> Iterator[int]:
         """A descriptor of the package's ``folder``: the package folder pinned once, and ``folder`` opened beneath
-        it part by part with no part a link. Every descriptor is closed when the block ends, by an error too."""
+        it part by part with no part a link. The block's end closes every descriptor, after an error too."""
         with ExitStack() as held:
             package = os.open(self._package.root, _PIN_FLAGS)
             held.callback(os.close, package)
