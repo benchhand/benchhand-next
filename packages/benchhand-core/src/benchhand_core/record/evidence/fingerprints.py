@@ -67,6 +67,7 @@ _ENGINEERING = _JUDGED | {
 FAMILY_DOMAINS: tuple[tuple[str, frozenset[str]], ...] = (
     ("cad.", frozenset({"geometry"})),
     ("cad.glb_step_agreement", frozenset({"geometry", "occurrences"})),
+    ("cad.product_exports", frozenset({"geometry", "occurrences"})),
     ("cad.declared_dimensions", frozenset({"occurrences"})),
     ("route.", _JUDGED | _MAKING),
     ("process.", _JUDGED | _MAKING | {"geometry"}),
@@ -141,6 +142,22 @@ def _without(data: Any, *keys: str) -> Any:
     return {k: v for k, v in data.items() if k not in keys} if isinstance(data, Mapping) else data
 
 
+def without_instructions(operations: Any) -> Any:
+    """`operations` with the `instructions` field removed from each operation entry only. Instructions are
+    display text for the build guide and the assembly sheets; no check reads them, so no fingerprint may cover
+    them (FR-027). Other keys, such as a user-named profile, are never touched."""
+    if isinstance(operations, list):
+        return [_without(op, "instructions") for op in operations]
+    return operations
+
+
+def assembly_without_instructions(assembly: Any) -> Any:
+    """`assembly` with its top-level `operations` projected through `without_instructions`."""
+    if isinstance(assembly, Mapping) and "operations" in assembly:
+        return {**assembly, "operations": without_instructions(assembly["operations"])}
+    return assembly
+
+
 def _get(data: Any, *path: str) -> Any:
     for key in path:
         if not isinstance(data, Mapping):
@@ -202,7 +219,10 @@ class _Values:
         refuse_too_large(record.assembly)
         self.record, self.inventory, self.geometry = record, inventory, geometry
         self.use_case = record.use_case or None
-        self.operations = [op for op in items(record.operations) if isinstance(op, Mapping)]
+        self.assembly = assembly_without_instructions(record.assembly)
+        self.operations = [
+            op for op in items(without_instructions(record.operations)) if isinstance(op, Mapping)
+        ]
         self.artifacts = record_artifacts(record)
 
     def intent(self, pn: str) -> JsonMap:
@@ -377,7 +397,7 @@ class _Values:
         if not self.record.made(pn):
             return None
         return {
-            "assembly": self.record.assembly,
+            "assembly": self.assembly,
             "model_frame": (self.record.parts.get(pn) or {}).get("model_frame"),
         }
 
@@ -387,7 +407,7 @@ class _Values:
             return None
         return {
             "interfaces": [self.record.interfaces[i] for i in sorted(self.record.interfaces)],
-            "assembly": self.record.assembly,
+            "assembly": self.assembly,
             "geometry": {pn: self.part_values(pn).get("geometry") for pn in sorted(self.record.parts)},
         }
 
@@ -441,6 +461,16 @@ class _Values:
         heat_sets = self.heat_set_inputs(key) if key in self.record.interfaces else None
         if heat_sets is not None:
             combined["occurrences"] = heat_sets
+        # cad.product_exports places every delivered occurrence where the record does (impact.py:481). Stated
+        # limit: the value covers every occurrence, so moving a context or tooling placement stales the row
+        # too; role-aware narrowing is later work. That fails toward stale.
+        if key == "product":
+            combined["occurrences"] = {
+                "assembly": self.assembly,
+                "sourcing": {
+                    pn: (part or {}).get("make_buy") for pn, part in sorted(self.record.parts.items())
+                },
+            }
         return combined
 
     def _subject_view(self, key: str, combined: Mapping[str, Any]) -> dict[str, Any]:
@@ -473,7 +503,7 @@ class _Values:
             view["interface"] = {
                 "parts": combined["interface"],
                 "assembly_sequence": self.operations,
-                "assembly_inventory": _without(self.record.assembly, "operations"),
+                "assembly_inventory": _without(self.assembly, "operations"),
             }
         return view
 
