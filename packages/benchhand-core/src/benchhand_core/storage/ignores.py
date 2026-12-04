@@ -42,6 +42,11 @@ STUB(bhn-mol-9jv.8): when an ancestor ignore rule excludes `.benchhand/` itself 
 `.benchhand/`), git never reads the managed exceptions below it, so every sealed file stays ignored. Detection
 with git itself and the refusal (`ignores.shadowed`) land with that bead; until then nothing may call
 `restore_managed_files` from setup or seal.
+
+STUB(bhn-mol-9jv.8): `$GIT_DIR/info/attributes` outranks every `.gitattributes` file, the managed one included, so
+a `text eol=lf` there still normalises a sealed record file at `git add`, and a clone then fails its digest. The
+managed attributes can't override it. The same bead adds the fail-closed check: before a seal, `git check-attr`
+refuses any effective checkout conversion on a record snapshot file, whatever its source.
 """
 
 from __future__ import annotations
