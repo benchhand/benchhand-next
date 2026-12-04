@@ -93,6 +93,13 @@ class Fence(NamedTuple):
     info: str
     body: str
     line: int
+    end: int
+
+
+# A fence opens with three or more backticks or tildes, indented by at most three spaces (CommonMark). The info string
+# of a backtick fence holds no backtick. It closes on a line of the same character, at least as long, and nothing else.
+FENCE_OPENING = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
+HEADING = re.compile(r"(#{1,6}) +(.+?)")
 
 
 def slug(heading: str) -> str:
@@ -100,31 +107,42 @@ def slug(heading: str) -> str:
     return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", heading.strip().lower()))
 
 
-def headings(text: str) -> list[Heading]:
-    """The headings of `text`, leaving out any line inside a fenced block."""
-    found, inside = [], False
-    for number, line in enumerate(text.splitlines(), start=1):
-        if line.startswith("```"):
-            inside = not inside
-        elif not inside and (match := re.fullmatch(r"(#{1,6}) +(.+?)", line)):
-            found.append(Heading(len(match[1]), match[2], number))
-    return found
+def closes_fence(line: str, marker: str) -> bool:
+    return re.fullmatch(rf" {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*", line) is not None
 
 
 def fences(text: str) -> list[Fence]:
-    """Every fenced block of `text`: its info string, its body and the line it opens on."""
+    """Every fenced block of `text`, backtick or tilde: its info string, its body (without the indent of its opening
+    line), the line it opens on and the line it ends on. A fence that never closes runs to the end of the text."""
+    lines = text.splitlines()
     found: list[Fence] = []
-    opened: tuple[str, int] | None = None
-    body: list[str] = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        if not line.startswith("```"):
-            body.append(line)
-        elif opened is None:
-            opened, body = (line[3:].strip(), number), []
-        else:
-            found.append(Fence(opened[0], "\n".join(body), opened[1]))
-            opened = None
+    index = 0
+    while index < len(lines):
+        opening = FENCE_OPENING.fullmatch(lines[index])
+        if opening is None:
+            index += 1
+            continue
+        indent, marker, info = len(opening[1]), opening[2], opening[3].strip()
+        close = next((i for i in range(index + 1, len(lines)) if closes_fence(lines[i], marker)), len(lines))
+        body = [re.sub(rf"^ {{0,{indent}}}", "", line) for line in lines[index + 1 : close]]
+        found.append(Fence(info, "\n".join(body), index + 1, min(close + 1, len(lines))))
+        index = close + 1
     return found
+
+
+def fenced_lines(text: str) -> set[int]:
+    """The numbers of the lines that belong to a fenced block, its fence lines included."""
+    return {number for fence in fences(text) for number in range(fence.line, fence.end + 1)}
+
+
+def headings(text: str) -> list[Heading]:
+    """The headings of `text`, leaving out any line inside a fenced block."""
+    inside = fenced_lines(text)
+    return [
+        Heading(len(match[1]), match[2], number)
+        for number, line in enumerate(text.splitlines(), start=1)
+        if number not in inside and (match := HEADING.fullmatch(line))
+    ]
 
 
 def section(text: str, anchor: str) -> str | None:
@@ -140,7 +158,8 @@ def section(text: str, anchor: str) -> str | None:
 
 def prose(text: str) -> str:
     """`text` without its fenced blocks."""
-    return re.sub(r"^```.*?^```$", "", text, flags=re.MULTILINE | re.DOTALL)
+    inside = fenced_lines(text)
+    return "\n".join(line for number, line in enumerate(text.splitlines(), start=1) if number not in inside)
 
 
 def one_line(text: str) -> str:
@@ -334,6 +353,53 @@ def test_an_example_the_contract_refuses_fails() -> None:
     assert problems[0].startswith("probe:1: /requirements: ")
 
 
+UNKNOWN_ID = REQUIREMENTS.replace("requirements", "nothing")
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(f"  ```yaml {UNKNOWN_ID}\n  requirements: []\n  ```\n", id="indented"),
+        pytest.param(f"   ~~~yaml {UNKNOWN_ID}\n   requirements: []\n   ~~~\n", id="indented-tilde"),
+        pytest.param(f"~~~yaml {UNKNOWN_ID}\nrequirements: []\n~~~\n", id="tilde"),
+        pytest.param(f"~~~~yaml {UNKNOWN_ID}\nrequirements: []\n~~~\n~~~~\n", id="long-tilde"),
+        pytest.param(f"````yaml {UNKNOWN_ID}\nrequirements: []\n```\n````\n", id="long-backtick"),
+    ],
+)
+def test_an_example_in_any_fence_with_a_bad_id_fails(block: str) -> None:
+    assert example_problems(f"Intro.\n\n{block}", "probe") == [
+        f"probe:3: no packaged contract has the $id {UNKNOWN_ID}"
+    ]
+
+
+def test_an_indented_tilde_example_the_contract_refuses_fails() -> None:
+    problems = example_problems(f"  ~~~yaml {REQUIREMENTS}\n  requirements: []\n  ~~~\n", "probe")
+    assert len(problems) == 1
+    assert problems[0].startswith("probe:1: /requirements: ")
+
+
+def test_fences_follow_the_markdown_fence_rule() -> None:
+    text = (
+        "````yaml a\nx: 1\n```\ny: 2\n````\n"  # the inner three backticks don't close a four-backtick fence
+        "~~~json b\n{}\n```\n~~~\n"  # backticks don't close a tilde fence
+        "    ```yaml c\n    not a fence\n    ```\n"  # four spaces of indent make a code block
+        "```yaml d\nz: 3\n"  # an unclosed fence runs to the end of the text
+    )
+    assert [(f.info, f.body, f.line) for f in fences(text)] == [
+        ("yaml a", "x: 1\n```\ny: 2", 1),
+        ("json b", "{}\n```", 6),
+        ("yaml d", "z: 3", 13),
+    ]
+
+
+def test_a_heading_inside_a_fence_is_no_heading() -> None:
+    text = "# One\n\n~~~text\n## Not a heading\n~~~\n\n  ```text\n  ## Nor this\n  ```\n\n## Two\n"
+    assert [h.text for h in headings(text)] == ["One", "Two"]
+    assert "Not a heading" not in prose(text)
+    assert "Nor this" not in prose(text)
+    assert "Two" in prose(text)
+
+
 # --- the start questions (FR-024, IR-171) ----------------------------------------------------------------------------
 
 
@@ -415,6 +481,11 @@ def test_rule06_statement(stage_name: str, shipped_guides: dict[str, dict[str, s
 def test_the_guides_name_no_host_path(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
     text = guide_text(shipped_guides, stage)
     assert not re.search(r"/(?:Users|home)/", text)
+
+
+def test_the_guides_name_no_removed_profile_field(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    """Record v3 removed flow.profile.human_approval (record/migrate/product.py); no guide stores an answer there."""
+    assert "human_approval" not in guide_text(shipped_guides, stage)
 
 
 # The prose gate of CI lints the guides (FR-027): it runs slopvac on every changed Markdown file (docs/tooling.md).
