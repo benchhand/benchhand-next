@@ -532,3 +532,27 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
     assert values["audit.lock_wait_ms"] == LimitValue(
         "audit.lock_wait_ms", 2000, LimitSource.user, USER_DISPLAY
     )
+
+
+@pytest.mark.parametrize("name", ["record.max_journal_entries", "record.max_journal_bytes"])
+def test_a_project_may_lower_a_record_journal_limit_and_never_raise_it(tmp_path: Path, name: str) -> None:
+    """Spec 005 FR-081's journal bounds under spec 009 FR-073 and FR-074: a project's value below the default
+    takes effect, one above it is ignored with settings.limit_project_raise, and one below the minimum of 1 is
+    refused with settings.limit_out_of_range. The default holds in the last two."""
+    entry = next(entry for entry in limits_module.REGISTRY.entries() if entry.name == name)
+    registry = _registry(entry)
+    key = name.removeprefix("record.")
+    default = MOVED_LIMITS[name][0]
+    cases = {
+        "lower": (default - 1, [], LimitValue(name, default - 1, LimitSource.project, "benchhand.toml")),
+        "raise": (default + 1, [SETTINGS_LIMIT_PROJECT_RAISE], LimitValue(name, default, LimitSource.default)),
+        "under": (0, [SETTINGS_LIMIT_OUT_OF_RANGE], LimitValue(name, default, LimitSource.default)),
+    }
+    for case, (value, codes, in_force) in cases.items():
+        project = f"[record]\n{key} = {value}\n"
+        loaded = load_config(_paths(tmp_path / case, None, project), limit_paths=registry.key_paths())
+        resolved = resolve_limits(loaded.layers, registry=registry)
+
+        assert loaded.findings == (), case
+        assert [(f.code, f.pointer) for f in resolved.findings] == [(code, f"/record/{key}") for code in codes], case
+        assert resolved.values[name] == in_force, case
