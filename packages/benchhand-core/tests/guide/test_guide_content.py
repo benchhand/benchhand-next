@@ -99,6 +99,12 @@ class Fence(NamedTuple):
 # A fence opens with three or more backticks or tildes, indented by at most three spaces (CommonMark). The info string
 # of a backtick fence holds no backtick. It closes on a line of the same character, at least as long, and nothing else.
 FENCE_OPENING = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
+# A fence opened inside a container is no top-level fence: after a blockquote or list marker, or after four spaces of
+# indent (an indented code block, or a list item's continuation). The parser does not read these, so a guide that
+# opens one fails a named check, and no example hides there.
+CONTAINED_FENCE = re.compile(
+    r"(?:[ \t]*(?:>|[-*+]|\d+[.)])[ \t]*)+(?P<m1>`{3,}|~{3,})|(?: {4,}|\t)[ \t]*(?P<m2>`{3,}|~{3,})"
+)
 HEADING = re.compile(r"(#{1,6}) +(.+?)")
 
 
@@ -133,6 +139,25 @@ def fences(text: str) -> list[Fence]:
 def fenced_lines(text: str) -> set[int]:
     """The numbers of the lines that belong to a fenced block, its fence lines included."""
     return {number for fence in fences(text) for number in range(fence.line, fence.end + 1)}
+
+
+def container_fence_lines(text: str) -> list[int]:
+    """The lines that open a fence inside a blockquote, a list item or an indented block, which `fences` doesn't read.
+    The closing line of such a fence is not reported again."""
+    inside = fenced_lines(text)
+    opened: str | None = None
+    found: list[int] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        match = None if number in inside else CONTAINED_FENCE.match(line)
+        if match is None:
+            continue
+        char = (match["m1"] or match["m2"])[0]
+        if opened is None:
+            found.append(number)
+            opened = char
+        elif char == opened:
+            opened = None
+    return found
 
 
 def headings(text: str) -> list[Heading]:
@@ -323,8 +348,18 @@ def fence_problems(fence: Fence, name: str) -> list[str]:
     ]
 
 
+def container_fence_problems(text: str, name: str) -> list[str]:
+    return [
+        f"{name}:{line}: a fence opens inside a blockquote, a list item or an indented block; "
+        "write an example as a top-level fence"
+        for line in container_fence_lines(text)
+    ]
+
+
 def example_problems(text: str, name: str) -> list[str]:
-    return [problem for fence in fences(text) for problem in fence_problems(fence, name)]
+    return container_fence_problems(text, name) + [
+        problem for fence in fences(text) for problem in fence_problems(fence, name)
+    ]
 
 
 def test_examples_validate(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
@@ -398,6 +433,61 @@ def test_a_heading_inside_a_fence_is_no_heading() -> None:
     assert "Not a heading" not in prose(text)
     assert "Nor this" not in prose(text)
     assert "Two" in prose(text)
+
+
+VALID_EXAMPLE = (
+    f"```yaml {REQUIREMENTS}\n"
+    "requirements:\n"
+    "  - id: REQ-001\n"
+    "    text: The lamp head pivots at least 45 degrees.\n"
+    "    rationale: Users direct the light.\n"
+    "    source: Project brief\n"
+    "    priority: must\n"
+    "    verification:\n"
+    "      method: T\n"
+    "      criteria: Measure the head travel.\n"
+    "```\n"
+)
+CONTAINER_NAME = "a fence opens inside a blockquote, a list item or an indented block"
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(f"> ```yaml {REQUIREMENTS}\n> requirements: []\n> ```\n", id="blockquote"),
+        pytest.param(f"> ~~~yaml {UNKNOWN_ID}\n> requirements: []\n> ~~~\n", id="blockquote-tilde-bad-id"),
+        pytest.param(f">> ```yaml {REQUIREMENTS}\n>> requirements: []\n>> ```\n", id="nested-blockquote"),
+        pytest.param(f"- ```yaml {REQUIREMENTS}\n  requirements: []\n  ```\n", id="list-item"),
+        pytest.param(f"1. ```yaml {REQUIREMENTS}\n   requirements: []\n   ```\n", id="numbered-item"),
+        pytest.param(
+            f"- Step.\n\n    ```yaml {REQUIREMENTS}\n    requirements: []\n    ```\n", id="list-item-indent"
+        ),
+    ],
+)
+def test_an_example_inside_a_container_fails_a_named_check(block: str) -> None:
+    """A second example in a blockquote or a list item never reaches validation while a regular example is present,
+    so the guide fails the check that names it."""
+    text = f"Intro.\n\n{VALID_EXAMPLE}\n{block}"
+    assert example_problems(VALID_EXAMPLE, "probe") == []
+    problems = example_problems(text, "probe")
+    rows = block.splitlines()
+    line = (
+        text.splitlines().index(rows[0])
+        + 1
+        + next(i for i, row in enumerate(rows) if "```" in row or "~~~" in row)
+    )
+    assert problems != [], "the guide passed"
+    assert problems[0].startswith(f"probe:{line}: {CONTAINER_NAME}"), problems
+
+
+def test_a_blockquote_that_only_quotes_a_fence_marker_outside_a_block_is_reported_once() -> None:
+    text = f"> ```yaml {REQUIREMENTS}\n> a: 1\n> ```\n\n```yaml {REQUIREMENTS}\nrequirements: []\n```\n"
+    assert container_fence_lines(text) == [1]
+
+
+def test_a_heading_like_line_inside_a_blockquoted_fence_is_no_heading() -> None:
+    text = "# One\n\n> ```text\n> ## Not a heading\n> ```\n\n## Two\n"
+    assert [h.text for h in headings(text)] == ["One", "Two"]
 
 
 # --- the start questions (FR-024, IR-171) ----------------------------------------------------------------------------
