@@ -231,16 +231,18 @@ def _location(finding: BenchhandFinding) -> str | None:
 
 
 def _home_form(value: str) -> str:
-    """``value`` with the home folder shown as ``~`` wherever it appears as a whole folder, followed by a
-    separator, a quote, whitespace or the end, so no guidance carries the user's home folder."""
+    """``value`` with the home folder shown as ``~`` wherever it appears as a whole folder: followed by a
+    separator, a quote, whitespace, closing prose punctuation, a full stop that ends a sentence, or the end. A
+    sibling that only shares its prefix, such as ``<home>.bak``, is left alone, so no guidance carries the user's
+    home folder."""
     try:
         home = str(Path.home()).rstrip("/" + os.sep)
     except RuntimeError:  # no home folder can be found, so none can be shown either
         return value
     if not home:  # the home folder is the root, which every path starts with
         return value
-    separators = re.escape("/" + os.sep)
-    return re.sub(re.escape(home) + rf"(?=[{separators}\"'\s]|$)", "~", value)
+    boundary = re.escape("/" + os.sep + "\"')]}>,;:!?")
+    return re.sub(re.escape(home) + rf"(?=[{boundary}\s]|\.(?:\s|$)|$)", "~", value)
 
 
 def _quoted(value: str) -> str:

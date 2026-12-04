@@ -495,6 +495,38 @@ def test_a_folder_that_only_shares_the_home_prefix_is_left_alone(fake_home: Path
     assert "~" not in (guidance or "")
 
 
+@pytest.mark.parametrize(
+    ("message", "shown"),
+    [
+        ("cannot read files (see HOME)", "cannot read files (see ~)"),
+        ("HOME, then the project", "~, then the project"),
+        ("the files are in HOME.", "the files are in ~."),
+        ("in HOME. Then", "in ~. Then"),
+        ("[HOME] {HOME} <HOME> HOME; HOME: HOME! HOME?", "[~] {~} <~> ~; ~: ~! ~?"),
+    ],
+    ids=["parentheses", "comma", "full-stop-at-end", "full-stop-then-space", "other-delimiters"],
+)
+def test_a_home_folder_before_prose_punctuation_uses_the_tilde(
+    fake_home: Path, message: str, shown: str
+) -> None:
+    """FR-051: the home folder followed by closing punctuation in prose is shown as ~."""
+    given = Finding(
+        code="test.h", severity=ERROR, subject="TST-h", message=message.replace("HOME", str(fake_home))
+    )
+    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
+    assert quoted(guidance) == ["TST-h", shown]
+    assert str(fake_home) not in (guidance or "")
+
+
+@pytest.mark.parametrize("suffix", ["x", "-old", ".bak", "_2"])
+def test_a_sibling_named_after_the_home_folder_is_left_alone(fake_home: Path, suffix: str) -> None:
+    sibling = f"{fake_home}{suffix}"
+    given = Finding(code="test.h", severity=ERROR, subject="TST-h", message=f"see {sibling} now")
+    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
+    assert quoted(guidance) == ["TST-h", f"see {sibling} now"]
+    assert "~" not in (guidance or "")
+
+
 def test_location_of_the_whole_arguments_names_them() -> None:
     whole = helpers.argument("test.a", FindingArgument(pointer="", schema_path="s#/x"), "TST-a", "m")
     envelope = build(ResultParts(status=FAILED, findings=[whole]))
