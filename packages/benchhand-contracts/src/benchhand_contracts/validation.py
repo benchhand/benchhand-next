@@ -21,7 +21,7 @@ from __future__ import annotations
 import copy
 import json
 import math
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from importlib.resources import files
@@ -95,7 +95,8 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
     object key that holds a lone surrogate, whose rule is ``I_JSON_RULE``: I-JSON (RFC 7493) forbids one, RFC 8785
     can't write one, and no ECMAScript pattern the Rust engine also reads can refuse one. A list or object that
     holds itself, as a recursive YAML alias builds one, is refused with the same rule at the container that
-    repeats its ancestor, since no JSON text can write it.
+    repeats its ancestor, since no JSON text can write it. So is an object with a key that isn't a string, at the
+    object, and any other container, such as a tuple or a set, at that container.
 
     ``registry`` replaces the packaged contracts, for a caller that judges schemas it has just written, such as
     the contracts generator. Nothing is cached for it."""
@@ -284,11 +285,20 @@ def _validator_in(registry: Registry, schema_id: str) -> Any:
     return ContractValidator({"$ref": schema_id}, registry=registry)
 
 
-def _children(value: Any) -> Iterable[tuple[str | int, Any]]:
+def _children(visit: _Visit) -> Iterable[tuple[str | int, Any]]:
+    """The edges out of ``visit``'s value: an object's keys, a list's indices, none for a scalar. Raise
+    :class:`_NotJson` at a mapping with a key that isn't a string, such as YAML's ``null`` or ``1``, and at any
+    other container, such as the tuples YAML's ``!!omap`` and ``!!pairs`` build or a set, since neither is
+    JSON and either could hide an edge back to an ancestor."""
+    value = visit.value
     if isinstance(value, dict):
+        if not all(isinstance(key, str) for key in value):
+            raise _NotJson(visit.path())
         return value.items()
     if isinstance(value, list):
         return enumerate(value)
+    if isinstance(value, Collection) and not isinstance(value, str | bytes | bytearray):
+        raise _NotJson(visit.path())
     return ()
 
 
@@ -298,33 +308,37 @@ class _Visit:
     for the value found: a path per value would cost quadratic time in a deep instance."""
 
     value: Any
-    key: str | int | None = None
+    key: str | int = ""
+    """The key or index the value is under; the root's, which is under none, is never read."""
     parent: _Visit | None = None
 
     def path(self) -> tuple[str | int, ...]:
         parts: list[str | int] = []
-        visit: _Visit | None = self
-        while visit is not None and visit.key is not None:
+        visit = self
+        while visit.parent is not None:
             parts.append(visit.key)
             visit = visit.parent
         return tuple(reversed(parts))
 
 
-class _Cycle(Exception):
-    """A list or object inside itself, as a recursive YAML alias builds one. No JSON text can write it, so it isn't
-    I-JSON either."""
+class _NotJson(Exception):
+    """A container no JSON text can write: a list or object inside itself, as a recursive YAML alias builds
+    one, an object with a key that isn't a string, or a container that is neither a list nor an object. None of
+    them is I-JSON."""
 
     def __init__(self, parts: tuple[str | int, ...]) -> None:
         super().__init__()
         self.parts = parts
-        """The path to the container that repeats one of its ancestors."""
+        """The path to the container: the one that repeats one of its ancestors, or the one that isn't JSON.
+        It never holds the key that isn't a string."""
 
 
 def _first(value: Any, found: Callable[[_Visit], bool]) -> tuple[str | int, ...] | None:
     """The path to the first value, in document order, for whose visit ``found`` is true. The walk keeps its
     own stack, so an instance of any depth can't exhaust Python's. It keeps the identity of each container on
-    the current path and raises :class:`_Cycle` at one that holds itself, so a cyclic instance ends the walk.
-    A container met twice on different paths, such as a YAML alias used twice, is walked twice."""
+    the current path and raises :class:`_NotJson` at one that holds itself, so a cyclic instance ends the walk,
+    and at a container that isn't JSON (``_children``). A container met twice on different paths, such as a
+    YAML alias used twice, is walked twice."""
     open_containers: set[int] = set()
     stack: list[tuple[_Visit, bool]] = [(_Visit(value), False)]
     while stack:
@@ -334,11 +348,11 @@ def _first(value: Any, found: Callable[[_Visit], bool]) -> tuple[str | int, ...]
             continue
         if found(visit):
             return visit.path()
-        children = list(_children(visit.value))
+        children = list(_children(visit))
         if not children:
             continue
         if id(visit.value) in open_containers:
-            raise _Cycle(visit.path())
+            raise _NotJson(visit.path())
         open_containers.add(id(visit.value))
         stack.append((visit, True))
         stack.extend((_Visit(child, key, visit), False) for key, child in reversed(children))
@@ -380,7 +394,7 @@ def _with_public_pointer(
 
 def _boundary_violation(schema_id: str, instance: Any, catalog: _Catalog) -> ContractViolation | None:
     """The one violation of a value no schema keyword judges, which the schema must never see: a NaN or
-    Infinity, a string or key that holds a lone surrogate, or a container that holds itself."""
+    Infinity, a string or key that holds a lone surrogate, or a container that isn't JSON."""
     try:
         parts = _non_finite_number(instance)
         if parts is not None:
@@ -388,8 +402,8 @@ def _boundary_violation(schema_id: str, instance: Any, catalog: _Catalog) -> Con
             violation = ContractViolation(schema_id, _pointer(parts), "", message)
             return _with_public_pointer(violation, parts, catalog)
         parts = _lone_surrogate(instance)
-    except _Cycle as cycle:
-        parts = cycle.parts
+    except _NotJson as refused:
+        parts = refused.parts
     if parts is None:
         return None
     violation = ContractViolation(schema_id, _pointer(parts), "", I_JSON_RULE)
