@@ -631,9 +631,20 @@ def benched_steps(assembly: dict[str, Any], base: str = "LMP-0002") -> list[dict
     return [bench, *({**step, "sub_build": "arm_sub"} for step in arm), base_bushing, place]
 
 
+def arm_places() -> list[dict[str, Any]]:
+    """The arm unit's places of its upper link onto the lower link and of its head onto the upper link: the lamp-arm
+    record has no step that installs them."""
+    return [
+        {**put("place_upper_link", "LMP-0003", into="LMP-0002"), "sub_build": "arm_sub"},
+        {**put("place_head", "LMP-0004", into="LMP-0003"), "sub_build": "arm_sub"},
+    ]
+
+
 def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
-    """The benched lamp-arm steps, padded with inspections of the base to 100 steps."""
-    steps = benched_steps(assembly)
+    """The benched lamp-arm steps, padded with inspections of the base to 100 steps. The unit places its upper link
+    and head first, so no member of it floats beside its base (FR-023)."""
+    bench, *rest = benched_steps(assembly)
+    steps = [bench, *arm_places(), *rest]
     looks = [
         {
             "id": f"look_{n}",
@@ -1241,7 +1252,6 @@ def joined_unit(child: str, verify: bool = True) -> tuple[dict[str, Any], list[d
     [
         pytest.param("@mag-a", True, [ops.SUB_BUILD_JOINT_END], id="a magnet as the part end"),
         pytest.param(HANGER, True, [], id="the base as the part end"),
-        pytest.param("@mag-a", False, [], id="no joint named"),
     ],
 )
 def test_a_fasten_that_installs_a_unit_joins_it_at_its_base(
@@ -1249,9 +1259,51 @@ def test_a_fasten_that_installs_a_unit_joins_it_at_its_base(
 ) -> None:
     """FR-024: when a joining step's part is a sub-build id, the joint's part end is the unit's base. The joint the
     fasten verifies has its part end as its child, the order the record's joints keep (parent receives, child is
-    installed). A fasten that names no joint states no other end."""
+    installed)."""
     record, steps = joined_unit(child, verify)
     assert codes(order(steps, record), "fasten-unit") == found
+
+
+UNSHOWN_END = (
+    "the step names no joint of the record, so its unit's base can't be shown to be the joint's part end"
+)
+
+
+def no_joint(steps: list[dict[str, Any]]) -> None:
+    del steps[-1]["verify_joint"]
+
+
+def unknown_joint(steps: list[dict[str, Any]]) -> None:
+    steps[-1]["verify_joint"] = "J-404"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(no_joint, id="no verify_joint"),
+        pytest.param(unknown_joint, id="a joint the record lacks"),
+    ],
+)
+def test_a_unit_joining_step_that_shows_no_joint_fails_its_joint_end(
+    change: Callable[[list[dict[str, Any]]], None],
+) -> None:
+    """FR-024 fails closed: a fasten that installs a unit and names no joint of the record can't show its part end
+    is the unit's base, so it gives `assembly.sub_build_joint_end` with its own fixed text, in validate too."""
+    record, steps = joined_unit(HANGER)
+    change(steps)
+    report = order(steps, record)
+    assert codes(report, "fasten-unit") == [ops.SUB_BUILD_JOINT_END]
+    [item] = [item for item in report.findings if item["code"] == ops.SUB_BUILD_JOINT_END]
+    assert item["measured"]["text"] == UNSHOWN_END
+    document = {**record, "operations": steps}
+    placed, facts = placed_and_facts(document)
+    [mine] = [
+        item
+        for item in ops.validator_findings(document, placed, facts)
+        if item.code == ops.SUB_BUILD_JOINT_END
+    ]
+    assert (mine.severity, mine.subject, mine.message) == (Severity.error, "fasten-unit", UNSHOWN_END)
+    assert "J-404" not in mine.message
 
 
 def test_a_joint_end_isnt_judged_without_the_records_joints() -> None:
@@ -1376,7 +1428,6 @@ FASTEN_MOUNT = {
     [
         pytest.param(FASTEN_MOUNT, "fasten-mount", [ops.EXISTING_INSTALLED], id="fasten"),
         pytest.param({**CLOSE_LID, "part": MOUNT}, "close-lid", [ops.EXISTING_INSTALLED], id="close"),
-        pytest.param(look("look-mount", MOUNT), "look-mount", [], id="inspect, no code named (STUB)"),
     ],
 )
 def test_existing_equipment_as_a_joining_or_close_part_is_existing_installed(
@@ -1413,6 +1464,57 @@ def test_a_place_of_existing_equipment_needs_an_earlier_disassemble(removed: boo
     report = existing_order(steps, mounted())
     assert codes(report, "replace-mount") == found
     assert codes(report, "remove-mount") == []
+
+
+ADJUST_MOUNT = {
+    "id": "adjust-mount",
+    "kind": "adjust",
+    "part": MOUNT,
+    "acceptance": {"kind": "adjusted", "features": ["face"]},
+}
+REMOVE_MOUNT = {
+    "id": "remove-mount",
+    "kind": "disassemble",
+    "part": MOUNT,
+    "into": HOUSING,
+    "direction": [0, 0, 1],
+}
+
+
+@pytest.mark.parametrize(
+    ("step", "ident"),
+    [
+        pytest.param(ADJUST_MOUNT, "adjust-mount", id="adjust"),
+        pytest.param(look("look-mount", MOUNT), "look-mount", id="inspect"),
+    ],
+)
+def test_existing_equipment_as_the_part_of_an_adjust_or_inspect_is_operated(
+    step: dict[str, Any], ident: str
+) -> None:
+    """FR-008 (lead ruling 2026-12-04, bhn-jv5p): the build can't act on existing equipment, so an adjust or an
+    inspect of it is `existing.equipment_operated`, an error with fixed text, and the step fails. It isn't also
+    `assembly.part_absent` after a disassemble of it: the existing code says what is wrong."""
+    report = existing_order([put("place-tab", TAB), step], mounted())
+    assert codes(report, ident) == [ops.EXISTING_OPERATED]
+    assert report.outcome(f"assembly.order@op:{ident}")["outcome"] == "fail"
+    assert codes(existing_order([dict(REMOVE_MOUNT), step], mounted()), ident) == [ops.EXISTING_OPERATED]
+    record = distinct_record([put("place-tab", TAB), step])
+    assembly = Assembly.model_validate(record)
+    parts = {MOUNT: existing_part(MOUNT)}
+    placed, _ = inventory(assembly, parts)
+    found = ops.validator_findings(record, placed, ops.build_facts(assembly, parts, placed))
+    [mine] = [item for item in found if item.code == ops.EXISTING_OPERATED]
+    assert (mine.severity, mine.pointer, mine.subject) == (Severity.error, "/operations/1", ident)
+    assert mine.message == "the step names existing equipment as its part, which the build can't act on"
+    assert MOUNT not in mine.message
+    assert MOUNT not in (mine.action or "")
+
+
+def test_a_place_after_a_disassemble_and_the_disassemble_of_existing_equipment_arent_operated() -> None:
+    """FR-008: a disassemble of existing equipment, and a place of it after that, are the moves it allows."""
+    report = existing_order([dict(REMOVE_MOUNT), put("replace-mount", MOUNT)], mounted())
+    assert codes(report, "remove-mount") == codes(report, "replace-mount") == []
+    assert codes(existing_order([dict(REMOVE_MOUNT)], mounted()), "remove-mount") == []
 
 
 def test_without_part_records_no_occurrence_is_existing() -> None:
@@ -1555,6 +1657,48 @@ def test_repeated_installs_of_one_unit_move_its_members_once(
     report = ops.check_order(ops.normalize({"operations": steps}), placed, facts)
     assert codes(report).count("assembly.installed_twice") == magnets - 1
     assert visits[0] <= 3 * (magnets + 1)
+
+
+# --------------------------------------------------------------------------- work (item: one existing view)
+
+
+def counting_existing_copies(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count each existing occurrence (a `mount-` id) copied into a set or a frozenset the module makes."""
+    copies = [0]
+
+    def counted(kind: Callable[..., Any]) -> Callable[..., Any]:
+        def make(items: Any = ()) -> Any:
+            made = kind(items)
+            copies[0] += sum(1 for ref in made if isinstance(ref, str) and ref.startswith("mount-"))
+            return made
+
+        return make
+
+    monkeypatch.setattr(ops, "frozenset", counted(frozenset), raising=False)
+    monkeypatch.setattr(ops, "set", counted(set), raising=False)
+    return copies
+
+
+@pytest.mark.parametrize("size", [6, 12])
+def test_existing_equipment_isnt_copied_per_step(monkeypatch: pytest.MonkeyPatch, size: int) -> None:
+    """E existing occurrences and S steps over two builds: every build and step shares one view of the existing
+    occurrences and keeps only its removals, so one validation copies them a fixed number of times, never E x S."""
+    existing = 4
+    mounts = {f"mount-{number}": f"TST-09{number:02d}" for number in range(existing)}
+    record = unit_record()
+    record["occurrences"] += [{"id": ident, "PN": pn} for ident, pn in mounts.items()]
+    record["subassemblies"][0]["occurrences"] = [f"@{ident}" for ident in mounts]
+    steps = [*unit_steps(), *(look(f"look-{number}", HOUSING) for number in range(size - 4))]
+    document = {**record, "operations": steps}
+    assembly = Assembly.model_validate(document)
+    parts = {pn: existing_part(pn) for pn in mounts.values()}
+    placed, problems = inventory(assembly, parts)
+    assert not placed.refused, problems
+    facts = ops.build_facts(assembly, parts, placed)
+    assert set(mounts) <= facts.existing
+    copies = counting_existing_copies(monkeypatch)
+    assert ops.validator_findings(document, placed, facts) == []
+    assert copies[0] <= existing, copies
 
 
 # --------------------------------------------------------------------------- the step field rules (ADR-0017)

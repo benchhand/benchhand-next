@@ -2169,8 +2169,29 @@ UNIT_STEPS = (
 BENCH_ARM = {"id": "bench_arm", "kind": "bench", "part": "LMP-0002", "sub_build": "arm_sub"}
 
 
+def arm_place(ident: str, part: str, into: str) -> dict[str, Any]:
+    return {
+        "id": ident,
+        "kind": "place",
+        "part": part,
+        "into": into,
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "engaged", "features": ["seat"]},
+        "sub_build": "arm_sub",
+    }
+
+
+# The arm unit's places of its upper link and head, which no lamp-arm step installs: without them both float beside
+# the unit's base (FR-023).
+ARM_PLACES = (
+    arm_place("place_upper_link", "LMP-0003", "LMP-0002"),
+    arm_place("place_head", "LMP-0004", "LMP-0003"),
+)
+
+
 def us4_record(root: Path) -> Path:
-    """US4 scenario 1 on the lamp arm: the arm built on the bench as the arm_sub unit on its lower link, placed onto
+    """US4 scenario 1 on the lamp arm: the arm built on the bench as the arm_sub unit on its lower link, its upper
+    link and head placed first, placed onto
     the base, then the base pin pressed into the placed unit's lower link and ringed, which retains it. The base pin
     and its ring move to base_sub, as the main build installs them."""
 
@@ -2187,7 +2208,7 @@ def us4_record(root: Path) -> Path:
             "retained_by": ["press_base_pin"],
         }
         main = [steps["heat_set_base_bushing"], place, steps["press_base_pin"], steps["ring_base"]]
-        assembly["operations"] = [dict(BENCH_ARM), *unit, *main]
+        assembly["operations"] = [dict(BENCH_ARM), *ARM_PLACES, *unit, *main]
         base_sub, arm_sub = assembly["subassemblies"]
         base_sub["parts"].append("LMP-0005")
         base_sub["occurrences"] = ["@ring-base"]
@@ -2248,7 +2269,7 @@ def with_existing(root: Path) -> None:
         pytest.param(
             never_placed,
             False,
-            {("assembly.sub_build_not_installed", "/operations/6", "ring_head")},
+            {("assembly.sub_build_not_installed", "/operations/8", "ring_head")},
             id="3: a unit no step installs",
         ),
         pytest.param(
@@ -2258,13 +2279,15 @@ def with_existing(root: Path) -> None:
                 ("existing.installed", "/operations/0", "bench_arm"),
                 ("existing.base", "/operations/0", "bench_arm"),
                 ("assembly.bench_misplaced", "/operations/0", "bench_arm"),
+                # The lower link, no longer the base, floats in the unit (FR-023).
+                ("assembly.never_installed", "/operations/0/sub_build", "arm_sub"),
             },
             id="5: existing equipment as a bench's part",
         ),
         pytest.param(
             existing_fastened,
             True,
-            {("existing.installed", "/operations/11", "fasten_desk")},
+            {("existing.installed", "/operations/13", "fasten_desk")},
             id="5: existing equipment as a joining step's part",
         ),
     ],
@@ -2282,3 +2305,28 @@ def test_us4_validate_on_a_bench_built_unit(
     if change is not None:
         edit(lamp_arm, "assembly.yaml", change)
     assert {(item.code, item.pointer, item.subject) for item in validate(lamp_arm)} == expected
+
+
+def head_floats(assembly: dict[str, Any]) -> None:
+    """The unit no longer places its head, which stays a member of arm_sub that no step installs."""
+    assembly["operations"] = [step for step in assembly["operations"] if step["id"] != "place_head"]
+
+
+def test_validate_gives_an_installed_units_floating_member_with_the_sub_build_as_subject(
+    lamp_arm: Path,
+) -> None:
+    """FR-023: US4's unit is installed, but its head is neither its base nor installed by any of its steps, so it
+    floats beside the base. Validate gives `assembly.never_installed` with the sub-build as its subject, at the
+    sub-build key of its first step, and fixed text that names no record value."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", head_floats)
+    [found] = [item for item in validate(lamp_arm) if item.code == "assembly.never_installed"]
+    assert (found.severity, found.path, found.pointer, found.subject) == (
+        Severity.error,
+        documents.ASSEMBLY.path,
+        "/operations/0/sub_build",
+        "arm_sub",
+    )
+    for value in ("arm_sub", "LMP-", "place_", "bench_arm"):
+        assert value not in found.message
+        assert value not in (found.action or "")

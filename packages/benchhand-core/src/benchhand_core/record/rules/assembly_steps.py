@@ -27,7 +27,8 @@ or joining step whose `part` is a sub-build id installs that unit: its first ins
 and its closures into the receiving build (FR-023), and a sub-build id as the part of any other kind is
 `assembly.sub_build_part_kind` (FR-024). Existing equipment (`make_buy: existing`, FR-007, FR-008) is in place from the
 start of every build and is no build's base or member; only a `place` after a `disassemble`, or a `disassemble`, may
-move it.
+move it, and no `adjust` or `inspect` acts on it. Every build shares one view of the existing occurrences and keeps
+only the ones it removed, so no build or step copies them (`Present`).
 
 Fail closed (spec 006, data-model.md "Rules that the validator states"). Validate gives findings, not outcome rows, so
 a step left `unknown` must still meet an error that blocks the record. Each path that leaves one: a step whose
@@ -52,7 +53,8 @@ import math
 import re
 import types
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -494,6 +496,41 @@ def _operation(entry: Any, index: int, where: str) -> AssemblyOperation:
 # --------------------------------------------------------------------------- sequence and presence
 
 
+class Present(AbstractSet[str]):
+    """The occurrences in place in one build at one point: its own ones, and every existing one it hasn't removed.
+    `existing` is the one view of the record's existing occurrences that every build and step shares, so a build's
+    state never copies them (FR-007); `own` holds no existing occurrence, and `removed` only existing ones. A set
+    operation on a view gives a view of its result alone, with no existing ones."""
+
+    __slots__ = ("existing", "own", "removed")
+
+    def __init__(
+        self,
+        own: Iterable[str] = (),
+        existing: frozenset[str] = frozenset(),
+        removed: frozenset[str] = frozenset(),
+    ) -> None:
+        self.own = frozenset(own)
+        self.existing = existing
+        self.removed = removed
+
+    def __contains__(self, ref: object) -> bool:
+        return ref in self.own or (ref in self.existing and ref not in self.removed)
+
+    def __iter__(self) -> Iterator[str]:
+        yield from self.own
+        yield from (ref for ref in self.existing if ref not in self.removed)
+
+    def __len__(self) -> int:
+        return len(self.own) + len(self.existing) - len(self.removed)
+
+    def __hash__(self) -> int:
+        return self._hash()
+
+    def __repr__(self) -> str:
+        return f"Present({set(self.own)!r}, existing={len(self.existing)}, removed={set(self.removed)!r})"
+
+
 @dataclass(frozen=True)
 class StepState:
     """One step in sequence with the assembly state just before it: the occurrences present and the
@@ -504,7 +541,7 @@ class StepState:
     part: str
     into: str | None
     closes: tuple[str, ...]
-    present: frozenset[str]
+    present: Present
     closed: Mapping[str, str]
     build: str | None = None  # the key of the step's build: its sub_build, None for the main build
 
@@ -527,11 +564,10 @@ class Build:
     # A sub-build's own occurrences: its subassembly's, and every one its steps name, never an existing one (FR-007).
     # Empty for the main build.
     members: frozenset[str]
-    starting: frozenset[
-        str
-    ]  # in place at its start: every occurrence it owns that none of its steps installs, and every existing one
+    # In place at its start: every occurrence it owns that none of its steps installs, and every existing one.
+    starting: Present
     installed: frozenset[str]  # every occurrence its steps install
-    present: frozenset[str]  # in place after its last step
+    present: Present  # in place after its last step
     closed: Mapping[
         str, str
     ]  # after its last step: each enclosed occurrence -> the close step that encloses it
@@ -549,7 +585,7 @@ class Build:
 class AssemblyState:
     steps: tuple[StepState, ...]
     # present from the start of the main build: every occurrence of it no step installs, and every existing one
-    base: frozenset[str]
+    base: Present
     unresolved: Mapping[str, str] = field(
         default_factory=dict
     )  # step id -> why its references do not resolve
@@ -712,7 +748,7 @@ def _main_base(
     members: frozenset[str],
     inventory: Inventory | None,
     existing: frozenset[str],
-) -> tuple[frozenset[str], str | None, frozenset[str]]:
+) -> tuple[Present, str | None, frozenset[str]]:
     """The main build's starting occurrences, its base and the rest that float: the pin's rule over its own steps
     (assembly_operations.py:400 at 412b5d9, FR-022). With an inventory every occurrence no sub-build owns counts;
     without one, every reference no sub-build claims. An existing occurrence starts in place even when a step places
@@ -724,11 +760,11 @@ def _main_base(
         everyone = {ref for mine in owned.values() for ref in mine.named}
     uninstalled = frozenset(everyone - members - main.installed - existing)
     if inventory is None:
-        return uninstalled | existing, None, frozenset()
+        return Present(uninstalled, existing), None, frozenset()
     # The record names no base. The first uninstalled occurrence the build names is the base, or the first
     # occurrence of the inventory when it names none (an empty known sequence). The rest float.
     ground = next((ref for ref in (*main.named, *inventory.occurrences) if ref in uninstalled), None)
-    return uninstalled | existing, ground, frozenset(uninstalled - {ground})
+    return Present(uninstalled, existing), ground, frozenset(uninstalled - {ground})
 
 
 def _sub_base(mine: _Owned, members: frozenset[str], group: Sequence[str]) -> str | None:
@@ -743,28 +779,49 @@ def _sub_base(mine: _Owned, members: frozenset[str], group: Sequence[str]) -> st
 
 @dataclass
 class _Run:
-    """The walk's state of every build: what is in place and enclosed, each unit's installing steps, and what each
+    """The walk's state of every build: its own occurrences in place and the existing ones it removed, beside the
+    one shared view of the existing ones (`Present`); what is enclosed; each unit's installing steps; and what each
     unit's first install moved into its receiving build."""
 
-    present: dict[str | None, set[str]]
+    own: dict[str | None, set[str]]
+    removed: dict[str | None, set[str]]
     closed: dict[str | None, dict[str, str]]
     existing: frozenset[str]
     units: dict[str, list[str]] = field(default_factory=dict)
     moved: dict[str, frozenset[str]] = field(default_factory=dict)
+
+    def present(self, key: str | None) -> Present:
+        """A snapshot of the build's occurrences in place: its own and its removals are copied, never the existing."""
+        return Present(self.own[key], self.existing, frozenset(self.removed[key]))
+
+    def put(self, key: str | None, ref: str) -> None:
+        """Put `ref` in place in the build: an existing occurrence is no longer removed."""
+        if ref in self.existing:
+            self.removed[key].discard(ref)
+        else:
+            self.own[key].add(ref)
+
+    def take(self, key: str | None, ref: str) -> None:
+        """Take `ref` out of the build: an existing occurrence is recorded as removed."""
+        if ref in self.existing:
+            self.removed[key].add(ref)
+        else:
+            self.own[key].discard(ref)
 
 
 def _install_unit(op: AssemblyOperation, unit: str, run: _Run) -> None:
     """A unit install (FR-023, #334 `_walk`): its first install moves the unit's present members and its closures
     into the step's own build, the receiving one. A repeat install moves nothing (`assembly.installed_twice`), so each
     unit's members move once; an unknown unit has no state (`assembly.sub_build_unknown`). An existing occurrence
-    stays where it is: it is in place in every build from the start, and the receiving build may have removed it."""
+    stays where it is: it is in place in every build from the start, and the receiving build may have removed it, so
+    only the unit's own occurrences move."""
     first = unit not in run.units
     run.units.setdefault(unit, []).append(op.id)
-    if not first or unit not in run.present:
+    if not first or unit not in run.own:
         return
-    moved = frozenset(run.present[unit] - run.existing)
+    moved = frozenset(run.own[unit])
     run.moved[unit] = moved
-    run.present[op.sub_build] |= moved
+    run.own[op.sub_build] |= moved
     for ref, closer in run.closed[unit].items():
         run.closed[op.sub_build].setdefault(ref, closer)
 
@@ -776,12 +833,12 @@ def _advance(resolved: Resolved, run: _Run) -> None:
     if op.installs_unit:
         _install_unit(op, part, run)
         return
-    present, closed = run.present[op.sub_build], run.closed[op.sub_build]
     if op.installs and not op.names_unit:
-        present.add(part)
+        run.put(op.sub_build, part)
     if op.removes:
-        present.discard(part)
+        run.take(op.sub_build, part)
     if op.kind == "close":
+        closed = run.closed[op.sub_build]
         for ref in closes:
             closed.setdefault(ref, op.id)
 
@@ -789,28 +846,28 @@ def _advance(resolved: Resolved, run: _Run) -> None:
 @dataclass(frozen=True)
 class _Walked:
     steps: tuple[StepState, ...]
-    present: Mapping[str | None, set[str]]
-    closed: Mapping[str | None, dict[str, str]]
-    units: Mapping[str, list[str]]
-    moved: Mapping[str, frozenset[str]]
+    run: _Run
 
 
 def _walk(
-    resolved: list[Resolved], starting: Mapping[str | None, frozenset[str]], existing: frozenset[str]
+    resolved: list[Resolved], starting: Mapping[str | None, Present], existing: frozenset[str]
 ) -> _Walked:
-    """Each step with its own build's state just before it, in record order, and each build's final state."""
-    run = _Run({key: set(parts) for key, parts in starting.items()}, {key: {} for key in starting}, existing)
+    """Each step with its own build's state just before it, in record order, and each build's final state. Each
+    build starts from its own occurrences; the existing ones stay the one shared view."""
+    run = _Run(
+        {key: set(parts.own) for key, parts in starting.items()},
+        {key: set(parts.removed) for key, parts in starting.items()},
+        {key: {} for key in starting},
+        existing,
+    )
     steps = []
     for item in resolved:
         op, part, into, closes = item
         key = op.sub_build
-        present, closed = run.present[key], run.closed[key]
-        state = StepState(
-            op, part, into, closes, frozenset(present), types.MappingProxyType(dict(closed)), key
-        )
-        steps.append(state)
+        closed = types.MappingProxyType(dict(run.closed[key]))
+        steps.append(StepState(op, part, into, closes, run.present(key), closed, key))
         _advance(item, run)
-    return _Walked(tuple(steps), run.present, run.closed, run.units, run.moved)
+    return _Walked(tuple(steps), run)
 
 
 @dataclass(frozen=True)
@@ -819,10 +876,11 @@ class _Starts:
 
     members: Mapping[str | None, frozenset[str]]
     bases: Mapping[str | None, str | None]
-    starting: Mapping[str | None, frozenset[str]]
+    starting: Mapping[str | None, Present]
 
 
 def _builds(owned: Mapping[str | None, _Owned], starts: _Starts, walked: _Walked) -> dict[str | None, Build]:
+    run = walked.run
     return {
         key: Build(
             key,
@@ -831,11 +889,11 @@ def _builds(owned: Mapping[str | None, _Owned], starts: _Starts, walked: _Walked
             starts.members[key],
             starts.starting[key],
             frozenset(mine.installed),
-            frozenset(walked.present[key]),
-            types.MappingProxyType(dict(walked.closed[key])),
-            tuple(walked.units.get(key, ())) if key is not None else (),
+            run.present(key),
+            types.MappingProxyType(dict(run.closed[key])),
+            tuple(run.units.get(key, ())) if key is not None else (),
             tuple(op for op, _part, _into, _closes in mine.benches),
-            walked.moved.get(key, frozenset()) if key is not None else frozenset(),
+            run.moved.get(key, frozenset()) if key is not None else frozenset(),
         )
         for key, mine in owned.items()
     }
@@ -860,8 +918,8 @@ def sequence(
     members = _members(claims, keys)
     base, ground, floating = _main_base(owned, frozenset().union(*members.values()), inventory, existing)
     members[None] = frozenset()
-    starting: dict[str | None, frozenset[str]] = {
-        key: frozenset(members[key] - owned[key].installed) | existing for key in keys
+    starting: dict[str | None, Present] = {
+        key: Present(frozenset(members[key] - owned[key].installed), existing) for key in keys
     }
     starting[None] = base
     bases: dict[str | None, str | None] = {
@@ -888,13 +946,15 @@ class BuildFacts:
     `roles.resolve_occurrences` resolves it (FR-021); the existing occurrences, whose part is `make_buy: existing`
     (FR-007, FR-008); and each joint's child occurrence, the part end of the joint a step's `verify_joint` names
     (FR-024). An occurrence whose part record didn't read has no sourcing and isn't existing here: the reader's own
-    error on that part blocks the record. A joint whose child names no single occurrence has no entry: the joints
+    error on that part blocks the record. A joint whose child names no single occurrence has no child entry: the joints
     check's own error blocks it."""
 
     subassemblies: frozenset[str]
     roles: Mapping[str, Role]
     existing: frozenset[str] = frozenset()
     joint_children: Mapping[str, str] = field(default_factory=dict)
+    # The ids of the record's joints: a unit-joining step's `verify_joint` that names none shows no part end (FR-024).
+    joints: frozenset[str] = frozenset()
 
 
 def build_facts(assembly: Assembly, parts: Mapping[str, Part], placed: Inventory) -> BuildFacts:
@@ -909,7 +969,11 @@ def build_facts(assembly: Assembly, parts: Mapping[str, Part], placed: Inventory
         if isinstance(child, Occurrence):
             children.setdefault(joint.id, child.id)
     return BuildFacts(
-        subassemblies, types.MappingProxyType(roles), existing, types.MappingProxyType(children)
+        subassemblies,
+        types.MappingProxyType(roles),
+        existing,
+        types.MappingProxyType(children),
+        frozenset(joint.id for joint in assembly.joints),
     )
 
 
@@ -972,6 +1036,9 @@ class OrderReport:
     outcomes: tuple[JsonDict, ...]
     findings: tuple[JsonDict, ...]
     unresolved: tuple[str, ...] = ()
+    # The sub-builds, in build order, with an occurrence that no step of theirs installs and that isn't their base:
+    # their `assembly.never_installed`, which names no step, so validate gives it with the sub-build as subject.
+    floating_builds: tuple[str, ...] = ()
 
     def outcome(self, obligation: str) -> JsonDict:
         for row in self.outcomes:
@@ -1080,11 +1147,12 @@ def _into_problems(step: StepState, enclosed: list[str], installers: Installers)
 def _presence_problems(step: StepState, enclosed: list[str], context: _Context) -> list[Problem]:
     """The part installed twice or absent. A unit's id is installed twice when an earlier step installed it; a step
     of another kind that names one is `assembly.sub_build_part_kind`, and existing equipment that a joining, close or
-    bench step installs is `existing.installed`, which say what is wrong instead."""
+    bench step installs is `existing.installed`, or an adjust or an inspect acts on `existing.equipment_operated`,
+    which say what is wrong instead."""
     op = step.operation
     if op.installs_unit:
         return _unit_installed_twice(step, context)
-    if op.names_unit or _installs_existing(step, context):
+    if op.names_unit or _names_existing(step, context):
         return []
     if op.installs and step.part in step.present:
         return [
@@ -1140,10 +1208,12 @@ SUB_BUILD_JOINT_END = "assembly.sub_build_joint_end"
 EXISTING_BASE = "existing.base"
 EXISTING_MEMBER = "existing.sub_build_member"
 EXISTING_INSTALLED = "existing.installed"
+EXISTING_OPERATED = "existing.equipment_operated"
 # The kinds whose part may not be existing equipment (FR-008, data-model.md `existing.installed`).
-# STUB(existing equipment as the part of an adjust or an inspect): FR-008 allows only a place or a disassemble, but
-# the spec names a code only for the joining kinds, close and bench, so an adjust or an inspect of it gives none.
 EXISTING_REFUSED = JOINING | {"close", "bench"}
+# The kinds that act on their part in place, which existing equipment isn't the build's to do (FR-008,
+# `existing.equipment_operated`). bhn-b120 adds `hold` here, with this code, when it teaches that kind.
+EXISTING_OPERATED_KINDS = frozenset(("adjust", "inspect"))
 STEP_REFERENCE = "assembly.step_reference"
 UNDECIDED_BENCH = (
     "the record's subassemblies and resolved roles weren't given, so whether the bench step's base is a product "
@@ -1413,14 +1483,24 @@ def _unit_nested(step: StepState, context: _Context) -> list[Problem]:
 def _unit_joint_end(step: StepState, context: _Context) -> list[Problem]:
     """FR-024: a joining step that installs a unit makes its joint at the unit's base, so the joint its
     `verify_joint` names has that base as its part end, the joint's child, as a step's part is the child of the
-    joint it makes (the record's parent and child order). A step with no `verify_joint` states no other end."""
+    joint it makes (the record's parent and child order). A step that names no joint of the record shows no end, so
+    it fails too. Without the record's facts (a caller that isn't the validator) the end isn't judged."""
     op = step.operation
     facts = context.facts
-    if op.kind not in JOINING or not op.installs_unit or op.verify_joint is None or facts is None:
-        return []
     unit = context.state.builds.get(step.part)
+    if op.kind not in JOINING or not op.installs_unit or facts is None or unit is None:
+        return []
+    if op.verify_joint is None or op.verify_joint not in facts.joints:
+        return [
+            Problem(
+                SUB_BUILD_JOINT_END,
+                "the step names no joint of the record, so its unit's base can't be shown to be the joint's part end",
+                "the joint that holds the unit is unknown, so the unit may be joined through a member instead of its base",
+                "set verify_joint to the record's joint whose child is the base occurrence of the unit the step installs",
+            )
+        ]
     child = facts.joint_children.get(op.verify_joint)
-    if unit is None or child is None or child == unit.base:
+    if child is None or child == unit.base:
         return []
     return [
         Problem(
@@ -1477,9 +1557,30 @@ def _unit_problems(step: StepState, context: _Context) -> list[Problem]:
 # --------------------------------------------------------------------------- existing equipment (FR-007, FR-008)
 
 
+def _names_existing(step: StepState, context: _Context) -> bool:
+    """Whether a joining, close, bench, adjust or inspect step's part is existing equipment."""
+    kind = step.operation.kind
+    refused = kind in EXISTING_REFUSED or kind in EXISTING_OPERATED_KINDS
+    return refused and step.part in context.state.existing
+
+
 def _installs_existing(step: StepState, context: _Context) -> bool:
     """Whether a joining, close or bench step's part is existing equipment."""
     return step.operation.kind in EXISTING_REFUSED and step.part in context.state.existing
+
+
+def _existing_operated(step: StepState, context: _Context) -> list[Problem]:
+    """FR-008: an adjust or an inspect whose part is existing equipment, which isn't the build's to act on."""
+    if step.operation.kind not in EXISTING_OPERATED_KINDS or step.part not in context.state.existing:
+        return []
+    return [
+        Problem(
+            EXISTING_OPERATED,
+            "the step names existing equipment as its part, which the build can't act on",
+            "existing equipment isn't the product's, so the build doesn't adjust or inspect it",
+            "name a product part as the step's part",
+        )
+    ]
 
 
 def _existing_installed(step: StepState, context: _Context) -> list[Problem]:
@@ -1533,6 +1634,7 @@ def _existing_problems(step: StepState, context: _Context) -> list[Problem]:
     return [
         *_existing_base(step, context),
         *_existing_installed(step, context),
+        *_existing_operated(step, context),
         *_existing_member(step, context),
     ]
 
@@ -1658,11 +1760,16 @@ def check_order(
         row, mine = _step_row(step, context)
         outcomes.append(row)
         findings.extend(mine)
+    floating: tuple[str, ...] = ()
     if inventory is not None:
         never = _never_installed(state, inventory)
         outcomes.append(_outcome(PRODUCT_ORDER, never))
         findings.extend(never)
-    return OrderReport(tuple(outcomes), tuple(findings), _unresolved_steps(operations, state, inventory))
+        floating = tuple(
+            key for key, build in state.builds.items() if key is not None and _sub_floating(build)
+        )
+    unresolved = _unresolved_steps(operations, state, inventory)
+    return OrderReport(tuple(outcomes), tuple(findings), unresolved, floating)
 
 
 def _unresolved_steps(
@@ -1675,6 +1782,12 @@ def _unresolved_steps(
     return tuple(op.id for op in operations.items if op.id in state.unresolved and op.kind != "bench")
 
 
+def _sub_floating(build: Build) -> frozenset[str]:
+    """The occurrences a sub-build owns that none of its steps installs and that aren't its base. Its starting own
+    occurrences hold no existing one, which never floats (FR-007)."""
+    return build.starting.own - {build.base}
+
+
 def _floating(state: AssemblyState) -> list[tuple[str, str | None, str]]:
     """(occurrence, its build's base, where) for every occurrence a build owns that none of its steps installs and
     that isn't its base (#334 `_never_installed`): the main build's, then each sub-build's. An existing occurrence
@@ -1682,8 +1795,7 @@ def _floating(state: AssemblyState) -> list[tuple[str, str | None, str]]:
     rows = [(ident, state.ground, "the assembly") for ident in sorted(state.floating)]
     for key, build in state.builds.items():
         if key is not None:
-            floating = build.starting - state.existing - {build.base}
-            rows += [(ident, build.base, "its sub-build") for ident in sorted(floating)]
+            rows += [(ident, build.base, "its sub-build") for ident in sorted(_sub_floating(build))]
     return rows
 
 
@@ -1767,9 +1879,16 @@ VALUE_FREE = frozenset(
         EXISTING_BASE,
         EXISTING_MEMBER,
         EXISTING_INSTALLED,
+        EXISTING_OPERATED,
     )
 )
 UNLISTED_TEXT = ("the step breaks an assembly order rule", "correct the step against the declared sequence")
+NEVER_INSTALLED = "assembly.never_installed"
+# A sub-build's floating occurrence in validate: fixed text, the sub-build the finding's subject only.
+SUB_BUILD_FLOATING = (
+    "an occurrence of the sub-build is neither its base nor installed by any of its steps, so it floats beside the base",
+    "add the sub-build step that installs the occurrence, or remove the occurrence from the sub-build's subassembly",
+)
 
 
 def _validate_text(item: Mapping[str, Any]) -> tuple[str, str]:
@@ -1780,12 +1899,34 @@ def _validate_text(item: Mapping[str, Any]) -> tuple[str, str]:
     return VALIDATE_TEXT.get(code, UNLISTED_TEXT)
 
 
+def _floating_findings(operations: Operations, report: OrderReport) -> list[Finding]:
+    """One `assembly.never_installed` per sub-build with a floating occurrence (FR-023): the sub-build is the
+    subject, and the pointer is the `sub_build` key of its first step in record order, where the sub-build starts."""
+    first: dict[str, int] = {}
+    for op in operations.items:
+        if op.sub_build is not None:
+            first.setdefault(op.sub_build, op.index)
+    message, action = SUB_BUILD_FLOATING
+    return [
+        error(
+            NEVER_INSTALLED,
+            ASSEMBLY,
+            message,
+            pointer=pointer("operations", first[key], "sub_build"),
+            subject=key,
+            action=action,
+        )
+        for key in report.floating_builds
+    ]
+
+
 def validator_findings(
     assembly: Mapping[str, Any], inventory: Inventory | None, facts: BuildFacts | None = None
 ) -> list[Finding]:
     """The order findings validate gives: one error per producer finding about a step, and one
     `assembly.step_reference` per step whose references a usable inventory can't resolve, each at assembly.yaml
-    and that step's pointer with fixed text; or one error when the steps cannot be normalized. The product-level
+    and that step's pointer with fixed text; then one `assembly.never_installed` per sub-build with an occurrence
+    that floats, the sub-build its subject; or one error when the steps cannot be normalized. The main build's
     `assembly.never_installed` findings stay in the OrderReport: as at the pin, they reach the user through a
     producer packet and the evidence assessment (NeverInstalledPacketTests). `facts` decides the bench rules."""
     try:
@@ -1800,7 +1941,7 @@ def validator_findings(
     ]
     found += [(step, STEP_REFERENCE, *VALIDATE_TEXT[STEP_REFERENCE]) for step in report.unresolved]
     found.sort(key=lambda row: position.get(row[0], len(position)))
-    return [
+    steps = [
         error(
             code,
             ASSEMBLY,
@@ -1812,6 +1953,7 @@ def validator_findings(
         for step, code, message, action in found
         if step in position
     ]
+    return [*steps, *_floating_findings(operations, report)]
 
 
 # --------------------------------------------------------------------------- direction frame (FR-028)
