@@ -16,7 +16,7 @@ past `record.max_document_bytes` (`record.max_matrix_bytes` for the matrix) give
 the store's `bounded_read` on the file opened here without following a link, rather than `read_text`,
 which follows one; there is no second byte cap.
 
-STUB(bhn-kumu): storage/paths.py's SafeRoot replaces the walk, and spec 011's roots (011, FR-065) replace the
+STUB(bhn-bd0h): storage/paths.py's SafeRoot replaces the walk, and spec 011's roots (011, FR-065) replace the
 root the caller passes.
 
 A root is a folder's path, or a `ProjectAnchor`: the project folder opened once, whose handle every walk of

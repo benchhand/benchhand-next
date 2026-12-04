@@ -176,9 +176,6 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
     },
-    "record/rules/assembly_steps.py:validator_findings": {
-        "item['code']": "the code the assembly-order validator gives each finding of its own; a `verification.*` code"
-    },
     "record/rules/evidence_cells.py:_cell": {
         "_FOUND_CODES[found]": "a lookup in a module table whose values are `verification.*` code literals"
     },

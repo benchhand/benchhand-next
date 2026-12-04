@@ -101,7 +101,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.retained_by_unknown` | error | a `retained_by` id names no step | FR-018 |
 | `assembly.retained_by_not_joining` | error | it names a non-joining step, a step of another build, or an earlier step, or a sub-build step retained after its unit's install | FR-018 |
 | `assembly.place_interface_end` | error | a `place` cites an interface whose ends don't include the placed part | FR-016 |
-| `assembly.bench_misplaced` | error | two `bench` steps for one sub-build, a `bench` that isn't first, a `bench` whose part the build installs, or whose part isn't `product` | FR-021 |
+| `assembly.bench_misplaced` | error | two `bench` steps for one sub-build, a `bench` that isn't first, a `bench` whose part names no single occurrence, a `bench` whose part the build installs, or whose part isn't `product` | FR-021 |
 | `assembly.bench_subassembly_unknown` | error | a `bench`'s `sub_build` names no record subassembly | FR-021 |
 | `assembly.sub_build_unfinished`, `_shared`, `_unknown`, `_not_installed`, `assembly.installed_twice`, `assembly.closed_before_install`, `assembly.never_installed` | as #334 | #334's order rules, per build | FR-023, FR-008 |
 | `assembly.sub_build_nested` | error | a unit installed into another open sub-build | FR-023 |
@@ -111,6 +111,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.envelope_part_unknown` | error | a `tool_access` `envelope_part` that names no part of the record | FR-053 |
 | `assembly.envelope_conflict` | error | a `tool_access` entry with both `envelope` and `envelope_part` | FR-053 |
 | `assembly.too_large` | error | a count past FR-055's budget; given alone, before the inventory is built | FR-055 |
+| `assembly.step_reference` | error | a non-bench step's occurrence reference (its `part`, unless that is read as a unit key, its `into` or a `closes` entry) names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed); a bench step's unresolved base is `assembly.bench_misplaced` | FR-023 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
 | `assembly.direction_frame` | warning | research R14 | FR-028 |
 
@@ -118,8 +119,9 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 `assembly.category_ambiguous`, `assembly.place_interface_end`, `assembly.sub_build_nested`,
 `assembly.sub_build_part_kind`, `assembly.sub_build_joint_end`, `assembly.customer_group`,
 `assembly.envelope_part_unknown`, `assembly.envelope_conflict` and `assembly.too_large` are new names for rules the
-spec states without a prototype code. The implementer keeps a
-prototype code wherever #333 or #334 has one for the same rule.
+spec states without a prototype code. `assembly.step_reference` is new too, by the lead's ruling of 2026-12-04,
+after the owner asked for a fix (bhn-yauh, fix round 1): a step that validate can't order must still block the
+record. The implementer keeps a prototype code wherever #333 or #334 has one for the same rule.
 
 ## Evidence rows (the obligation contract is unchanged)
 

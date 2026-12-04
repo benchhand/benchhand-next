@@ -49,13 +49,20 @@ PART_DRAWING_CHECK = "part drawing check"
 PART_DECISION_CHECK = "part decision-reference check"  # the decisions each part.yaml cites
 
 
+def _build_facts(read: RecordRead, placed: Inventory) -> assembly_steps.BuildFacts | None:
+    """The roles and subassemblies the bench rules read; none from a refused inventory, which gives no build state."""
+    if read.assembly is None or placed.refused:
+        return None
+    return assembly_steps.build_facts(read.assembly, read.parts, placed)
+
+
 def _placement(read: RecordRead) -> tuple[Inventory | None, list[Finding]]:
     if read.assembly is None:
         return None, []
     placed, findings = inventory(read.assembly, read.parts, read.refused_parts)
     if placed.too_large:
         return placed, findings
-    steps = assembly_steps.validator_findings(as_json(read.assembly), placed)
+    steps = assembly_steps.validator_findings(as_json(read.assembly), placed, _build_facts(read, placed))
     nested = nesting.check(read.assembly, placed)
     steps += assembly_steps.direction_frame_findings(as_json(read.assembly), placed, nested)
     return placed, findings + nested + joints(read.assembly, placed) + steps
