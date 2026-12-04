@@ -11,6 +11,7 @@ migrate's own rules, never writes, and the digests keep covering the bytes on di
 
 from __future__ import annotations
 
+import builtins
 import json
 import shutil
 from datetime import date
@@ -18,21 +19,25 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.record.documents import ASSEMBLY
+from benchhand_core.record.errors import RecordError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed
 from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version, read_snapshot
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.migrate import MigrationStatus, migrate
+from benchhand_core.record.migrate.sealed import upgrade_packet, upgrade_snapshot_document
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import inventory
-from benchhand_core.record.store import load_record
+from benchhand_core.record.store import document_from_text, load_record
 
 from ..conftest import LAMP_ARM_HW
 from .conftest import seal, sha256
 from .digest_case import build_version, write_case
 
 TODAY = date(2026, 6, 1)
+REPLAY_HW = Path(__file__).resolve().parents[5] / "tests/fixtures/replay/hw"
 PACKET = "hw/checks/v1/cad"
 VERSION = "hw/versions/v1"
 
@@ -237,3 +242,110 @@ def test_a_consistent_packet_earns_its_obligation_status_in_both_forms(
     [status] = [s for s in result["statuses"] if s["obligation"]["id"] == "cad.readback@LMP-0001"]
     assert status["result"] == "pass"
     assert status["sources"] == [PACKET]
+
+
+# --- Sealed history reads unchanged after the 006 contract bumps (006 FR-033, FR-019) -------------------------
+
+COMPLETE_SNAPSHOTS = ("migrated-v2",)
+REFUSED_SNAPSHOTS = ("replay-v1", "replay-v2")
+PACKETS = sorted(
+    path.relative_to(REPLAY_HW).as_posix() for path in (REPLAY_HW / "checks").glob("*/*/result.json")
+)
+
+
+def _snapshot_record(name: str, request: pytest.FixtureRequest) -> Path:
+    if name == "migrated-v2":
+        return request.getfixturevalue("migrated_v2") / VERSION / "record"
+    return REPLAY_HW / "versions" / name.removeprefix("replay-") / "record"
+
+
+@pytest.mark.parametrize("name", COMPLETE_SNAPSHOTS)
+def test_every_complete_sealed_snapshot_still_reads_and_its_bytes_are_untouched(
+    name: str, request: pytest.FixtureRequest
+) -> None:
+    """Each complete sealed snapshot (the migrated v2 build is the only one under tests/) reads, document by
+    document upgraded, after the record/part, record/assembly and record/common contract bumps (FR-033), and
+    the read leaves every byte of it as it was."""
+    record = _snapshot_record(name, request)
+    current = load_record(request.getfixturevalue("migrated_v2"))
+    before = hashes(record)
+    snapshot = read_snapshot(record, current)
+    assert snapshot.assembly
+    assert snapshot.parts
+    assert hashes(record) == before
+
+
+@pytest.mark.parametrize("name", REFUSED_SNAPSHOTS)
+def test_the_replay_snapshots_upgrade_document_by_document_but_are_refused_whole(
+    name: str, request: pytest.FixtureRequest
+) -> None:
+    """The replay v1 and v2 snapshots are spec 001's synthetic hybrid-replay fixture, never a complete record
+    (no `units`, required since 5119a41f), so FR-033's "still reads" does not apply and refusal is the
+    fail-closed answer. Their documents still upgrade and the bytes stay as they were."""
+    record = _snapshot_record(name, request)
+    documents = sorted(path for path in record.rglob("*.yaml") if path.is_file())
+    assert {path.name for path in documents} >= {"product.yaml", "assembly.yaml"}
+    before = hashes(record)
+    for path in documents:
+        relative = path.relative_to(record).as_posix()
+        upgraded = upgrade_snapshot_document(relative, path.read_text(encoding="utf-8"))
+        assert upgraded
+        if relative == "product.yaml":
+            assert "record_version: 3" in upgraded
+    current = load_record(request.getfixturevalue("migrated_v2"))
+    with pytest.raises(RecordError):
+        read_snapshot(record, current)
+    assert hashes(record) == before
+
+
+@pytest.mark.parametrize("relative", PACKETS)
+def test_every_sealed_packet_still_upgrades_and_its_bytes_are_untouched(relative: str) -> None:
+    path = REPLAY_HW / relative
+    before = sha256(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    upgraded = upgrade_packet(data)
+    assert upgraded["outcomes"] == data["outcomes"]
+    assert sha256(path) == before
+
+
+def test_a_sealed_assembly_with_a_place_step_and_no_retained_by_reads(tmp_path: Path) -> None:
+    """The schema never requires retained_by, so a sealed snapshot's place step without one reads whole."""
+    record = tmp_path / "record"
+    shutil.copytree(REPLAY_HW / "versions/v2/record", record)
+    assembly = record / "assembly.yaml"
+    text = (
+        "occurrences:\n  - id: body\n    PN: SYN-0001\n  - id: base\n    PN: SYN-0002\n"
+        "subassemblies:\n  - id: main\n    title: Main\n    occurrences: ['@body', '@base']\n"
+        "joints: []\n"
+        "operations:\n  - id: op-1\n    kind: place\n    part: '@body'\n"
+        "    into: '@base'\n    direction: [0, 0, -1]\n"
+        "    acceptance: {kind: seated, features: [underside, floor]}\n"
+    )
+    assembly.write_text(text, encoding="utf-8")
+    assert "kind: place" in text
+    assert "retained_by" not in text
+    before = hashes(record)
+    upgraded = upgrade_snapshot_document("assembly.yaml", text)
+    document = document_from_text(ASSEMBLY, upgraded).model_dump(mode="json", exclude_none=True)
+    assert [step["kind"] for step in document["operations"]] == ["place"]
+    assert hashes(record) == before
+
+
+def test_the_upgrade_opens_no_path_however_the_text_names_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The upgrade works on text it is given: text naming ../outside.yaml and an absolute path comes back
+    upgraded while every way of opening a file raises. Out-of-root and symlink refusal is spec 003's path
+    control (bhn-kumu), not this reader's."""
+    product = (REPLAY_HW / "versions/v2/record/product.yaml").read_text(encoding="utf-8")
+    text = f"{product}x_includes:\n  - ../outside.yaml\n  - /etc/passwd\n"
+    assert "../outside.yaml" in text
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"the upgrade opened a path: {args!r}")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", refuse)
+        patched.setattr(Path, "open", refuse)
+        patched.setattr(Path, "read_text", refuse)
+        upgraded = upgrade_snapshot_document("product.yaml", text)
+    assert "record_version: 3" in upgraded
+    assert "../outside.yaml" in upgraded
