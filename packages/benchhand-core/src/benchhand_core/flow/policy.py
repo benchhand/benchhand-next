@@ -6,10 +6,13 @@
 FR-033, FR-063, FR-074; research R3, R11).
 
 `PolicyService.load` holds the flow lock shared when its fence exists, so no flow write runs while it reads,
-and writes nothing (see `_policy_snapshot`). It reads hw/policy.yaml through the confined read, under
-`flow.max_file_bytes` before the record store's own bound, and takes the bytes a reader takes through the write
-boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The bytes pass `file_bound`
-before they are parsed, and a file
+and writes nothing (see `_policy_snapshot`). Once a writer holds its intent on the flow folder and waits for the
+lock, only the loads already past that fence get in ahead of it, so a stream of loads can't keep a writer out
+(`flow_read_lock`). The writer's wait to take that fence has no such bound (`pass_fence`). It reads
+hw/policy.yaml through
+the confined read, under `flow.max_file_bytes` before the record store's own bound, and takes the bytes a reader
+takes through the write boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The
+bytes pass `file_bound` before they are parsed, and a file
 over a bound gives its one `flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
 permission or an I/O failure, gives `flow.policy.unreadable` with a fixed message and is never read as absent.
 The record service then checks the bytes against `record/policy` 2.0.0, which refuses a mode or a default other
@@ -43,11 +46,6 @@ the change on the bytes its write session read, which the publish checks again (
 
 Known limit: FR-026 requires a citation, not a lookup, so the cited relaxation decision's existence is not
 checked. Spec 012's decision reader isn't on main yet.
-
-Known limit: shared readers give no writer priority. On Linux, a waiting exclusive flock doesn't stop new shared
-acquisitions, so a continuous stream of overlapping policy reads could delay `set()` or recovery indefinitely.
-Under the single-user threat model (spec 003 FR-063), reads are short and sequential. The limit is tracked by
-bhn-15up, which blocks production wiring (bhn-gxp0).
 
 `EffectivePolicy` with its `Source` and `GateMode`, and the change types, are contract shapes that bead `bhn-p7y1`
 defines (`contracts/flow/transition` and `contracts/policy/effective`). Until then they are internal types, each
@@ -479,9 +477,10 @@ class _ChangedWhileRead(Exception):
 
 def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
     """hw/policy.yaml's bytes as a reader takes them (FR-061), with the commit state as one snapshot. When the
-    flow's fence exists, the reader holds it shared, so no flow write runs while it reads. When it is absent, no
-    writer has run: the reader takes no lock and creates nothing, and reads the commit state, the bytes, then the
-    commit state again. A changed state, or a fence that appeared, raises `_ChangedWhileRead`."""
+    flow's fence exists, the reader first yields to a writer that waits for it, then holds it shared, so no flow
+    write runs while it reads. When it is absent, no writer has run: the reader takes no lock and creates
+    nothing, and reads the commit state, the bytes, then the commit state again. A changed state, or a fence
+    that appeared, raises `_ChangedWhileRead`."""
     read = _policy_bytes(limits)
     with flow_read_lock(at.fd) as held:
         if held:
