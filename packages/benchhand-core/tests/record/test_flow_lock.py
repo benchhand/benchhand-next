@@ -88,11 +88,13 @@ def test_a_writer_holds_its_intent_while_it_waits_for_the_lock_and_until_it_rele
     real_flock = fences_module.fcntl.flock
 
     def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
+        if threading.current_thread().name == "writer" and operation & fcntl.LOCK_EX:
             try:
                 return real_flock(fd, operation | fcntl.LOCK_NB)
             except BlockingIOError:
                 waiting.set()  # the reader holds the lock: this writer waits for it
+                if operation & fcntl.LOCK_NB:
+                    raise  # a try of the bounded wait, which tries again
         return real_flock(fd, operation)
 
     def write() -> None:
@@ -145,12 +147,14 @@ def test_a_writer_killed_while_it_holds_its_intent_lets_the_waiting_reader_in(
     waited_on: list[bool] = []  # whether each lock the reader waited for was a folder's
 
     def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == "reader" and not operation & (fcntl.LOCK_UN | fcntl.LOCK_NB):
+        if threading.current_thread().name == "reader" and not operation & fcntl.LOCK_UN:
             try:
                 return real_flock(fd, operation | fcntl.LOCK_NB)
             except BlockingIOError:
                 waited_on.append(stat.S_ISDIR(os.fstat(fd).st_mode))
                 blocked.set()  # the writer holds its intent: this reader waits at the fence
+                if operation & fcntl.LOCK_NB:
+                    raise  # a try of the bounded wait, which tries again
         return real_flock(fd, operation)
 
     def read() -> None:
@@ -179,6 +183,6 @@ def test_a_writer_killed_while_it_holds_its_intent_lets_the_waiting_reader_in(
 
     assert held_by_writer == (True, True)
     assert not entered_before_kill
-    assert waited_on == [True]  # it waited at the flow folder's fence, not at the lock
+    assert set(waited_on) == {True}  # it waited at the flow folder's fence, not at the lock
     assert results == [True]
     assert (_held(tmp_path / FLOW), _held(tmp_path / FLOW / ".lock")) == (False, False)

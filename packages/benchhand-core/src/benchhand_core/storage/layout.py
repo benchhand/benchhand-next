@@ -171,6 +171,20 @@ class ProjectLayout:
     def object_pins(self) -> Path:
         return self.objects / "pins"
 
+    # The folder fences of FR-069, each a folder that `storage.fences` locks; the flow's are `flow` and
+    # `flow_lock` (FR-070).
+
+    @property
+    def objects_fence(self) -> Path:
+        return self.objects
+
+    def staged_build_fence(self, job_id: str) -> Path:
+        return self.staged_build(job_id)
+
+    @property
+    def sealed_versions_fence(self) -> Path:
+        return self.sealed(BundleKind.versions)
+
     def object_pin(self, holder: str, sha256: str) -> Path:
         # STUB(research R4:74): the holder is a process identity, which has no contract yet, so only the
         # one-component guard keeps it inside pins/.

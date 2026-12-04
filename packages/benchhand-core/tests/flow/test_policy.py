@@ -833,6 +833,23 @@ def test_on_equal_bounds_the_flow_byte_bound_wins(
 # --- round 3: one snapshot for load, recovery conflicts first, unequal byte bounds ----------------------------
 
 
+def _flagging_flock(real_flock: Callable[[int, int], None], blocked: threading.Event) -> Callable[[int, int], None]:
+    """A flock that sets `blocked` when the writer thread's exclusive request finds the lock held, through a
+    non-blocking probe of the same lock, whether its call blocks or is a try of the bounded wait."""
+
+    def flock(fd: int, operation: int) -> None:
+        if threading.current_thread().name == "writer" and operation & fcntl.LOCK_EX:
+            try:
+                return real_flock(fd, operation | fcntl.LOCK_NB)
+            except BlockingIOError:
+                blocked.set()  # the readers hold the flow lock: this writer waits for it
+                if operation & fcntl.LOCK_NB:
+                    raise  # a try of the bounded wait, which tries again
+        return real_flock(fd, operation)
+
+    return flock
+
+
 def test_load_never_returns_a_relaxation_whose_commit_was_superseded(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -858,16 +875,8 @@ def test_load_never_returns_a_relaxation_whose_commit_was_superseded(
             assert resume.wait(60)
         return data
 
-    def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
-            try:
-                return real_flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
-                writer_settled.set()  # the reader holds the flow lock: this writer waits for it
-        return real_flock(fd, operation)
-
     monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    monkeypatch.setattr(fences_module.fcntl, "flock", _flagging_flock(real_flock, writer_settled))
     service = _service(lamp_arm, legacy)
     loads: list[PolicyLoad] = []
     changes: list[object] = []
@@ -1062,16 +1071,8 @@ def test_two_readers_hold_the_lock_together_while_a_writer_waits_for_both(
             assert resume.wait(60)
         return data
 
-    def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
-            try:
-                return real_flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
-                writer_blocked.set()
-        return real_flock(fd, operation)
-
     monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    monkeypatch.setattr(fences_module.fcntl, "flock", _flagging_flock(real_flock, writer_blocked))
     loads: list[PolicyLoad] = []
 
     def read(name: str) -> None:
@@ -1154,29 +1155,34 @@ class _Relay:
             self.turn.notify_all()
 
     def flock(self, fd: int, operation: int) -> None:
-        """The flock of the thread running it, which records when it has to wait."""
-        if operation & (fcntl.LOCK_UN | fcntl.LOCK_NB):
+        """The flock of the thread running it, which records when it has to wait: from its first failed try,
+        whether a blocking call or a try of the bounded wait, until a try takes the lock."""
+        if operation & fcntl.LOCK_UN:
             return self.real_flock(fd, operation)
-        try:
-            return self.real_flock(fd, operation | fcntl.LOCK_NB)
-        except BlockingIOError:
-            pass
         name = threading.current_thread().name
+        try:
+            self.real_flock(fd, operation | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self._waits(name, fd)
+            if operation & fcntl.LOCK_NB:
+                raise  # a try of the bounded wait, which tries again
+            self.real_flock(fd, operation)
+        return self._entered(name, fd)
+
+    def _waits(self, name: str, fd: int) -> None:
         me = _reader(name)
         if me is not None:
-            return self._reader_waits(me, fd, operation)
-        if name == "writer" and not stat.S_ISDIR(os.fstat(fd).st_mode) and self.waited_at is None:
+            self.update(lambda: self.stuck.__setitem__(me, True))  # this reader can't enter while it waits
+        elif name == "writer" and not stat.S_ISDIR(os.fstat(fd).st_mode) and self.waited_at is None:
             self.update(lambda: setattr(self, "waited_at", self.reads))  # the readers hold the lock
-            self.real_flock(fd, operation)
-            return self.update(lambda: setattr(self, "locked_at", self.reads))
-        return self.real_flock(fd, operation)
 
-    def _reader_waits(self, me: int, fd: int, operation: int) -> None:
-        self.update(lambda: self.stuck.__setitem__(me, True))  # this reader can't enter while it waits
-        try:
-            self.real_flock(fd, operation)
-        finally:
+    def _entered(self, name: str, fd: int) -> None:
+        me = _reader(name)
+        if me is not None and self.stuck[me]:
             self.update(lambda: self.stuck.__setitem__(me, False))
+        elif name == "writer" and not stat.S_ISDIR(os.fstat(fd).st_mode) and self.waited_at is not None:
+            if self.locked_at is None:
+                self.update(lambda: setattr(self, "locked_at", self.reads))
 
 
 def test_a_stream_of_overlapping_loads_lets_a_waiting_writer_in_within_one_load_per_reader(
