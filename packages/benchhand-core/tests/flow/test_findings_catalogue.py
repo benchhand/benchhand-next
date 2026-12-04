@@ -152,6 +152,9 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
     },
     "flow/merge.py:_list_name": {"kind.value": _RULE_LIST_KIND},
     "flow/merge.py:_wrong_type": {"_list_name(kind, origin)": _LIST},
+    "flow/policy.py:_read_refusal": {
+        "_errno_name(failure)": "an errno name of the module table _ERRNO_NAMES, a closed set, or the fixed word unknown"
+    },
     "flow/records.py:<module>": {
         "RECORD_VERSION": "the record format version this release reads, a constant of the record store"
     },

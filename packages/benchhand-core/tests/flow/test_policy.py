@@ -17,13 +17,15 @@ import shutil
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from benchhand_contracts import Finding, schema_at
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 from benchhand_core.flow import boundary as boundary_module
-from benchhand_core.flow.boundary import WriteBoundary, WriteSession
+from benchhand_core.flow import policy as policy_module
+from benchhand_core.flow.boundary import Recovery, WriteBoundary, WriteSession
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.commits import CommitState
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
@@ -572,8 +574,10 @@ def test_a_save_after_the_session_read_never_persists_a_mode_that_no_decision_re
     real_write, real_commit = WriteBoundary.write, WriteSession.commit
 
     @contextlib.contextmanager
-    def saving_after_the_read(self: WriteBoundary, paths: Iterable[str]) -> Iterator[WriteSession]:
-        with real_write(self, paths) as session:
+    def saving_after_the_read(
+        self: WriteBoundary, paths: Iterable[str], **options: Any
+    ) -> Iterator[WriteSession]:
+        with real_write(self, paths, **options) as session:
             (lamp_arm / POLICY).write_text(transient, encoding="utf-8")
             yield session
 
@@ -636,7 +640,7 @@ def test_a_policy_file_that_cannot_be_read_is_refused_never_read_as_absent(
 
     [finding] = _refused(load)
     assert (finding.code, finding.path, finding.pointer) == (POLICY_UNREADABLE, POLICY, None)
-    assert finding.message == "the policy file can't be read, so no policy is taken in its place"
+    assert finding.message == "the policy file can't be read (EACCES), so no policy is taken in its place"
     assert [found.code for found in outcome.findings] == [POLICY_UNREADABLE]
     assert outcome.decision_id is None
 
@@ -677,6 +681,141 @@ def test_a_policy_over_the_record_bound_reports_the_flow_byte_bound(
     """The flow's byte bound applies at the confined read, before the record store's own bound."""
     monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 128, "bytes"))
     _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 40)
+    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
+
+    [finding] = _refused(service.load())
+    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+
+
+# --- round 2: one session's recovery through a refused read, read failures, equal bounds ----------------------
+
+
+def _fail_done_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the boundary's done marker fail, so a commit stays unsettled with its decision and effect written."""
+    real_mark = boundary_module.mark
+
+    def failing_done(root: object, key: str, state: CommitState) -> object:
+        if state is CommitState.done:
+            raise OSError(5, "injected")
+        return real_mark(root, key, state)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(boundary_module, "mark", failing_done)
+
+
+def test_a_refused_read_reports_the_recovery_its_own_session_ran(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another writer leaves a pending commit just before this call's write session. The session recovers it,
+    then its own read of the policy fails, and the refusal reports the recovery that ran (FR-061)."""
+    real_write, real_recover = WriteBoundary.write, WriteBoundary._recover
+    armed: list[bool] = []
+    started: list[bool] = []
+    read_fails: list[bool] = []
+
+    @contextlib.contextmanager
+    def another_writer_first(
+        self: WriteBoundary, paths: Iterable[str], **options: Any
+    ) -> Iterator[WriteSession]:
+        if not started:
+            started.append(True)  # the other writer's own session goes straight through
+            with pytest.MonkeyPatch.context() as inner:
+                _fail_done_mark(inner)
+                with pytest.raises(OSError):
+                    _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+            armed.append(True)
+        with real_write(self, paths, **options) as session:
+            yield session
+
+    def recovering(self: WriteBoundary) -> Recovery | None:
+        recovery = real_recover(self)
+        if armed:
+            read_fails.append(True)  # the session's recovery ran; its own read comes next
+        return recovery
+
+    def failing_after_the_recovery(read: Callable[..., bytes | None]) -> Callable[..., bytes | None]:
+        def confined(root: object, path: str, **options: Any) -> bytes | None:
+            if read_fails and path == POLICY:
+                raise OSError(5, "failed: /a/host/path/hw/policy.yaml")
+            return read(root, path, **options)
+
+        return confined
+
+    monkeypatch.setattr(WriteBoundary, "write", another_writer_first)
+    monkeypatch.setattr(WriteBoundary, "_recover", recovering)
+    monkeypatch.setattr(
+        policy_module, "read_confined", failing_after_the_recovery(policy_module.read_confined)
+    )
+    monkeypatch.setattr(
+        boundary_module, "read_confined", failing_after_the_recovery(boundary_module.read_confined)
+    )
+
+    outcome = _service(lamp_arm, legacy).set(DefaultChange(Mode.ask, "Ask."), today=TODAY)
+
+    [pending] = _decision_files(lamp_arm)
+    [finding] = outcome.findings
+    assert (finding.code, finding.path) == (POLICY_UNREADABLE, POLICY)
+    assert "EIO" in finding.message
+    assert "host" not in finding.message
+    assert outcome.recovery is not None
+    assert pending.startswith(f"{outcome.recovery.decision_id}-")
+    assert (outcome.recovery.state, outcome.recovery.findings) == (CommitState.done, ())
+
+
+def test_an_os_error_on_the_sessions_own_read_is_an_unreadable_refusal(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The policy reads fine until the write session holds the flock; its own read then fails."""
+    _write_policy(lamp_arm, {"policy_version": 1})
+    before = _tree(lamp_arm)
+    in_session: list[bool] = []
+    real_write = WriteBoundary.write
+
+    @contextlib.contextmanager
+    def marking(self: WriteBoundary, paths: Iterable[str], **options: Any) -> Iterator[WriteSession]:
+        in_session.append(True)
+        with real_write(self, paths, **options) as session:
+            yield session
+
+    def failing_in_session(read: Callable[..., bytes | None]) -> Callable[..., bytes | None]:
+        def confined(root: object, path: str, **options: Any) -> bytes | None:
+            if in_session and path == POLICY:
+                raise PermissionError(13, "denied: /a/host/path/hw/policy.yaml")
+            return read(root, path, **options)
+
+        return confined
+
+    monkeypatch.setattr(WriteBoundary, "write", marking)
+    monkeypatch.setattr(policy_module, "read_confined", failing_in_session(policy_module.read_confined))
+    monkeypatch.setattr(boundary_module, "read_confined", failing_in_session(boundary_module.read_confined))
+
+    outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    [finding] = outcome.findings
+    assert (finding.code, finding.path) == (POLICY_UNREADABLE, POLICY)
+    assert "EACCES" in finding.message
+    assert "host" not in finding.message
+    assert outcome.decision_id is None
+    assert _tree(lamp_arm) == before
+
+
+def test_a_failure_of_the_commits_own_write_is_not_masked_as_unreadable(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fail_done_mark(monkeypatch)
+
+    with pytest.raises(OSError):
+        _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+
+def test_on_equal_bounds_the_flow_byte_bound_wins(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-063: with the flow's and the record store's byte bounds equal, an oversized policy reports the flow's."""
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
+    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
     service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
 
     [finding] = _refused(service.load())

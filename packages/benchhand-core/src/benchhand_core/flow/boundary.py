@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -82,7 +82,14 @@ from benchhand_core.flow.commits import (
     sync_published,
 )
 from benchhand_core.flow.decisions import DecisionWriter
-from benchhand_core.flow.files import FlowFileError, Root, project_anchor, read_confined, sha256_hex
+from benchhand_core.flow.files import (
+    FlowFileError,
+    ProjectAnchor,
+    Root,
+    project_anchor,
+    read_confined,
+    sha256_hex,
+)
 from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
 from benchhand_core.flow.records import safe_path
 from benchhand_core.flow.swap import CONFLICTING, has_sidecar, keep_aside, plan, resolve, settle
@@ -149,6 +156,22 @@ class WriteOutcome:
     @property
     def written(self) -> bool:
         return self.decision_id is not None
+
+
+FileReader = Callable[[ProjectAnchor, str], "bytes | None"]
+"""How a write session reads one project file of its call: the anchor and the project path, giving its bytes or
+None when it is absent."""
+
+
+class SnapshotReadError(Exception):
+    """The read of a write session's files, by its caller's `FileReader`, raised `failure` after the session's
+    recovery ran: `recovery` is what that recovery did, for the caller to report apart from its refusal
+    (FR-061). Nothing is written once the read fails."""
+
+    def __init__(self, failure: Exception, recovery: Recovery | None) -> None:
+        super().__init__("the write session's read of its files failed")
+        self.failure = failure
+        self.recovery = recovery
 
 
 def _conflicts(paths: Iterable[str], message: str) -> tuple[Finding, ...]:
@@ -303,15 +326,24 @@ class WriteBoundary:
     writer: DecisionWriter
 
     @contextlib.contextmanager
-    def write(self, paths: Iterable[str]) -> Iterator[WriteSession]:
+    def write(self, paths: Iterable[str], *, read: FileReader | None = None) -> Iterator[WriteSession]:
         """Take the flock, recover, and read the bytes of each project file of `paths`, the parent and the
         highest decision id; hold the flock until the session's commit is done and the block ends. A path
         outside the project, a link, a file that isn't regular or one past its work bound gives
-        `FlowFileError` or `RecordTooLargeError`."""
+        `FlowFileError` or `RecordTooLargeError`.
+
+        A caller that passes `read` reads each file with it instead of `read_confined`, and gets any exception
+        of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061)."""
         with project_anchor(self.root) as at, flow_lock(at.fd):
             bound = dataclasses.replace(self, root=at)
             recovery = bound._recover()
-            files = {path: read_confined(at, path) for path in paths}
+            if read is None:
+                files = {path: read_confined(at, path) for path in paths}
+            else:
+                try:
+                    files = {path: read(at, path) for path in paths}
+                except Exception as failure:
+                    raise SnapshotReadError(failure, recovery) from failure
             parent = last_settled(commit_states(at))
             session = WriteSession(bound, ReadState(files, parent, highest_decision(at), recovery))
             try:

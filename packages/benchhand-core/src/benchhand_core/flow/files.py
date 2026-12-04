@@ -105,8 +105,8 @@ def regular_status(folder_fd: int, name: str, path: str) -> os.stat_result | Non
 def read_in(folder_fd: int, name: str, path: str, max_bytes: int | None = None) -> bytes | None:
     """The bytes of the regular file `name` in the folder `folder_fd`, None when it is absent. It is read
     unbuffered under the record store's byte bound for `path`, so a file past it gives RecordTooLargeError. A
-    `max_bytes` below that bound is the read's bound instead: a file past it gives FileOverBoundError, and no
-    more than one byte past it is read."""
+    `max_bytes` no greater than that bound is the read's bound instead, so on equal bounds the caller's wins: a
+    file past it gives FileOverBoundError, and no more than one byte past it is read."""
     if regular_status(folder_fd, name, path) is None:
         return None
     try:
@@ -121,7 +121,7 @@ def read_in(folder_fd: int, name: str, path: str, max_bytes: int | None = None) 
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FlowFileError(NOT_REGULAR, path)
         record = byte_limit(path)
-        if max_bytes is None or max_bytes >= record.value:
+        if max_bytes is None or max_bytes > record.value:
             return bounded_read(stream, path, record)
         try:
             return bounded_read(stream, path, WorkLimit("caller", max_bytes, "bytes"))
