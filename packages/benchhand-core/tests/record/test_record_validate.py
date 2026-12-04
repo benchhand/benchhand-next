@@ -35,7 +35,7 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.rules import roles
-from benchhand_core.record.rules.assembly import inventory
+from benchhand_core.record.rules.assembly import Inventory, inventory, joints
 from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
 from benchhand_core.record.rules.stage_documents import shipped_stage_outputs, stage_outputs
 from benchhand_core.record.store import load_record, read_record
@@ -1731,6 +1731,47 @@ def test_a_joint_with_an_unresolved_end_gives_no_joint_tree_finding(lamp_arm: Pa
     assert ("assembly.joint_reference", documents.ASSEMBLY.path, "/joints/2/parent") in found(
         validate(lamp_arm)
     )
+
+
+def test_a_refused_inventory_gives_no_joint_tree_finding_but_keeps_the_joint_diagnostics(
+    lamp_arm: Path,
+) -> None:
+    """FR-058 and the round-0 ruling: a refused inventory gives no tree finding, though its joints still resolve."""
+    rewire_joints(lamp_arm, (A, B), (C, B))
+
+    def duplicate_subassembly(assembly: dict[str, Any]) -> None:
+        assembly["subassemblies"].append(dict(assembly["subassemblies"][0]))
+        assembly["joints"][0]["min"] = assembly["joints"][0]["max"] + 1
+
+    edit(lamp_arm, "assembly.yaml", duplicate_subassembly)
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    assert placed.refused
+    findings = validate(lamp_arm)
+    assert [f for f in findings if f.code == "assembly.joint_tree"] == []
+    assert "assembly.subassembly_duplicate" in {f.code for f in findings}
+    assert "assembly.joint_limits" in {f.code for f in findings}
+
+
+def test_the_joint_tree_check_resolves_each_joint_end_once(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Work counter: `joints()` resolves every end once, so a chain of N joints makes 2N `resolve` calls."""
+    rewire_joints(lamp_arm, (A, B), (B, C), (C, D))
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    calls: list[str] = []
+    original = Inventory.resolve
+
+    def counting(self: Inventory, ref: str) -> Any:
+        calls.append(ref)
+        return original(self, ref)
+
+    monkeypatch.setattr(Inventory, "resolve", counting)
+    assert joints(read.assembly, placed) == []
+    assert len(calls) == 2 * len(read.assembly.joints) == 6
 
 
 def test_a_joint_tree_finding_quotes_only_the_joint_id(lamp_arm: Path) -> None:

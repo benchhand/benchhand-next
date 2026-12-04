@@ -446,7 +446,7 @@ def _build_inventory(
     return built, findings
 
 
-def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
+def _ends(joint: Joint, index: int, placed: Inventory) -> tuple[list[Finding], tuple[str, str] | None]:
     findings: list[Finding] = []
     ends: list[Occurrence] = []
     for end in ("parent", "child"):
@@ -460,7 +460,7 @@ def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
     if len(ends) == 2 and ends[0] == ends[1]:
         message = f"{joint.id}: parent and child are both {ends[0].ref}"
         findings.append(_error("assembly.joint_reference", message, "joints", index, "child"))
-    return findings
+    return findings, (ends[0].id, ends[1].id) if len(ends) == 2 else None
 
 
 def _limits(joint: Joint, index: int) -> list[Finding]:
@@ -521,18 +521,6 @@ def _coupling_cycle(assembly: Assembly) -> list[Finding]:
     return []
 
 
-def _tree_edges(assembly: Assembly, placed: Inventory) -> list[tuple[int, str, str]] | None:
-    """Each joint's (index, parent occurrence id, child occurrence id), or None when an end doesn't resolve: that
-    joint has its `assembly.joint_reference` already, and the pin runs its tree check on resolved joints only."""
-    edges: list[tuple[int, str, str]] = []
-    for index, joint in enumerate(assembly.joints):
-        ends = (placed.resolve(joint.parent), placed.resolve(joint.child))
-        if isinstance(ends[0], str) or isinstance(ends[1], str):
-            return None
-        edges.append((index, ends[0].id, ends[1].id))
-    return edges
-
-
 def _cycle_joints(parent_joint: Mapping[str, int], parent_of: Mapping[str, str]) -> list[int]:
     """The first joint, in record order, of each parent/child cycle. Every node has one parent at most, so each
     node's chain of parents is followed once, iteratively, and a chain that meets itself holds a cycle."""
@@ -551,17 +539,17 @@ def _cycle_joints(parent_joint: Mapping[str, int], parent_of: Mapping[str, str])
     return sorted(firsts)
 
 
-def _joint_tree(assembly: Assembly, placed: Inventory) -> list[Finding]:
+def _joint_tree(assembly: Assembly, placed: Inventory, edges: list[tuple[str, str]] | None) -> list[Finding]:
     """`assembly.joint_tree`: a part that is the child of a second joint, or a parent/child cycle (FR-058). A self
-    joint is `assembly.joint_reference` and, as in the pin, any such fault ends the check before the cycles."""
-    edges = _tree_edges(assembly, placed)
-    if edges is None:
+    joint is `assembly.joint_reference` and, as in the pin, any such fault ends the check before the cycles. A
+    refused inventory, or a joint with an unresolved end (`edges` is None), gives no tree finding."""
+    if placed.refused or edges is None:
         return []
     findings: list[Finding] = []
     parent_joint: dict[str, int] = {}
     parent_of: dict[str, str] = {}
     faulted = False
-    for index, parent, child in edges:
+    for index, (parent, child) in enumerate(edges):
         if parent == child:
             faulted = True
         elif child in parent_joint:
@@ -589,8 +577,12 @@ def joints(assembly: Assembly, placed: Inventory) -> list[Finding]:
     coupling names a driver, profile or mechanism the assembly has, in no cycle of drivers. Resolved joints form
     a tree: one parent each, no cycle."""
     findings: list[Finding] = []
+    edges: list[tuple[str, str]] | None = []
     for index, joint in enumerate(assembly.joints):
-        findings.extend(
-            [*_ends(joint, index, placed), *_limits(joint, index), *_coupling(joint, index, assembly)]
-        )
-    return findings + _coupling_cycle(assembly) + _joint_tree(assembly, placed)
+        end_findings, ends = _ends(joint, index, placed)
+        findings.extend([*end_findings, *_limits(joint, index), *_coupling(joint, index, assembly)])
+        if ends is None:
+            edges = None
+        elif edges is not None:
+            edges.append(ends)
+    return findings + _coupling_cycle(assembly) + _joint_tree(assembly, placed, edges)
