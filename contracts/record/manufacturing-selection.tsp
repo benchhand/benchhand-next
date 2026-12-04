@@ -96,6 +96,7 @@ model candidate {
 
   @extension("x-dimension", "time")
   lead_time?: Common.quantity_fact;
+
   maintenance?: Common.text_fact;
   evidence_confidence?: Common.text;
 

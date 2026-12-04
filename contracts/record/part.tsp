@@ -772,6 +772,7 @@ model allowance {
 
   @extension("x-dimension", "length")
   amount: Common.quantity_alias;
+
   purpose:
     | "stock"
     | "finish"
