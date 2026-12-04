@@ -1291,6 +1291,48 @@ def test_moving_a_product_occurrence_stales_the_product_exports(built: tuple[Pat
     assert "occurrences" in found["reasons"][0]
 
 
+def edit_assembly(root: Path, edit: Any) -> None:
+    """Load hw/assembly.yaml, apply `edit` to the parsed data and write it back."""
+    path = root / "hw/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    edit(data)
+    write_yaml(path, data)
+
+
+def test_an_instructions_edit_leaves_the_product_exports_fresh(built: tuple[Path, str]) -> None:
+    """Spec 006 FR-027: a change to a step's `instructions` makes only the build guide and the assembly sheets
+    stale; no check's fingerprint domain changes, so a recorded cad.product_exports verdict stays fresh."""
+    root, version_sha = built
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(root, lambda data: data["operations"][0].update(instructions=["Seat the bushing flush."]))
+    assert current_fingerprints(root, subject) == before
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] != "stale"
+
+
+def test_moving_a_context_or_tooling_occurrence_stales_the_product_exports(built: tuple[Path, str]) -> None:
+    """Intentional, stated limit (spec 006 FR-027, review round 1): the product row's `occurrences` value
+    covers every occurrence, not only product ones, so moving a tooling placement stales it too. That fails
+    toward stale; role-aware narrowing is later work."""
+    root, version_sha = built
+    edit_assembly(root, lambda data: data["occurrences"][2].update(role="tooling"))
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(
+        root, lambda data: data["occurrences"][2]["placement"].update(translation_mm=[361, -8.505, 40])
+    )
+    assert current_fingerprints(root, subject)["occurrences"] != before["occurrences"]
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
+
+
 # Waivers
 
 
