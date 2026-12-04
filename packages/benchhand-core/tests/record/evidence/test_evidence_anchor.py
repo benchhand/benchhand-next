@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""validate's acceptance-anchor rule (spec 007 FR-046), ported from the prototype's validate.py
+`check_acceptance_anchor` (412b5d9, :871-898) and its oracle test, test_release.py:1368
+`test_evidence_accepted_after_the_freeze_needs_a_new_anchor`, on the migrated lamp-arm record."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import yaml
+from benchhand_core.record.evidence.assess import assess
+from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.finding import Finding
+from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED
+from benchhand_core.record.store import load_record
+from benchhand_core.record.validate import validate
+
+from .conftest import sha256, write_yaml
+from .digest_case import write_case
+
+ANCHOR_CODES = (EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED)
+LATE_PLAN = {
+    "id": "EV-099",
+    "requirement": "REQ-001",
+    "subject": {"product": True},
+    "level": "cad_valid",
+    "result": "planned",
+    "method": "TST late plan",
+}
+
+
+def _edit_yaml(path: Path, change: Callable[[Any], object]) -> None:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(data)
+    write_yaml(path, data)
+
+
+def _assessed_anchor(root: Path) -> str:
+    """The evidence_sha256 the evidence assessment forms for v1: the digest a freeze anchors."""
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    acceptance = assess(record, built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
+    assert acceptance["status"] == "formed", acceptance
+    return acceptance["evidence_sha256"]
+
+
+def _freeze(root: Path, anchor: str, version: str = "v1") -> None:
+    hw = root / "hw"
+    frozen = {
+        "version": version,
+        "manifest_sha256": sha256(hw / "versions" / "v1" / "manifest.json"),
+        "decision": "DR-001",
+        "evidence_sha256": anchor,
+    }
+    _edit_yaml(hw / "product.yaml", lambda product: product["flow"].update(frozen=frozen))
+
+
+def _frozen(lamp_arm: Path) -> Path:
+    """The lamp-arm project with a ledger, sources, a sealed v1 and a packet bound to it, frozen at v1 with the
+    assessment's anchor."""
+    write_case(lamp_arm / "hw", built_as=3)
+    _freeze(lamp_arm, _assessed_anchor(lamp_arm))
+    return lamp_arm
+
+
+def _anchor_findings(root: Path) -> list[Finding]:
+    return [finding for finding in validate(root) if finding.code in ANCHOR_CODES]
+
+
+def _append_late_plan(root: Path) -> None:
+    _edit_yaml(
+        root / "hw" / "manufacturing" / "evidence.yaml", lambda data: data["entries"].append(LATE_PLAN)
+    )
+
+
+def test_an_unchanged_freeze_gives_no_anchor_finding(lamp_arm: Path) -> None:
+    assert _anchor_findings(_frozen(lamp_arm)) == []
+
+
+def test_evidence_accepted_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -> None:
+    root = _frozen(lamp_arm)
+    anchor = yaml.safe_load((root / "hw" / "product.yaml").read_text())["flow"]["frozen"]["evidence_sha256"]
+    _append_late_plan(root)
+    load_record(root)  # the ledger still reads: the finding is the changed digest, not an unread document
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value, finding.path, finding.pointer) == (
+        EVIDENCE_ANCHOR,
+        "error",
+        "hw/product.yaml",
+        "/flow/frozen/evidence_sha256",
+    )
+    assert "changed after the freeze" in finding.message
+    current = _assessed_anchor(root)
+    assert anchor not in finding.message and current not in finding.message  # FR-040: no digest is quoted
+    _freeze(root, current)  # re-anchored, as a decision the user approves records it
+    assert _anchor_findings(root) == []
+
+
+def test_a_source_added_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -> None:
+    root = _frozen(lamp_arm)
+    (root / "hw" / "manufacturing" / "sources" / "late.txt").write_text("late\n", encoding="utf-8")
+    assert [f.code for f in _anchor_findings(root)] == [EVIDENCE_ANCHOR]
+
+
+def test_an_inventory_that_cannot_form_is_an_anchor_finding_and_no_exception(lamp_arm: Path) -> None:
+    root = _frozen(lamp_arm)
+    os.remove(root / "hw" / "docs" / "readback.txt")  # an artifact the ledger entry cites
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert "cannot be formed" in finding.message and "readback" not in finding.message
+
+
+def test_a_linked_source_is_an_anchor_finding_that_names_no_path(lamp_arm: Path, tmp_path: Path) -> None:
+    root = _frozen(lamp_arm)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside\n", encoding="utf-8")
+    (root / "hw" / "manufacturing" / "sources" / "linked.txt").symlink_to(outside)
+    [finding] = _anchor_findings(root)
+    assert finding.code == EVIDENCE_ANCHOR
+    assert str(tmp_path) not in finding.message and "linked" not in finding.message
+
+
+def test_a_frozen_version_that_is_not_built_is_an_anchor_finding(lamp_arm: Path) -> None:
+    root = _frozen(lamp_arm)
+    _freeze(root, _assessed_anchor(root), version="v2")
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert "not built" in finding.message
+
+
+def test_a_frozen_version_that_fails_its_seal_is_an_anchor_finding(lamp_arm: Path) -> None:
+    root = _frozen(lamp_arm)
+    with (root / "hw" / "versions" / "v1" / "record" / "product.yaml").open("a", encoding="utf-8") as stream:
+        stream.write("# changed after the seal\n")
+    assert [f.code for f in _anchor_findings(root)] == [EVIDENCE_ANCHOR]
+
+
+def test_a_freeze_whose_record_does_not_read_in_full_is_unassessed_not_stale(lamp_arm: Path) -> None:
+    """bhn-5k7 (prototype benchhand-98ve): a missing required input makes the record incomplete, and an
+    incomplete record's anchor is unassessed. The evidence changed too, yet no stale finding is given."""
+    root = _frozen(lamp_arm)
+    _append_late_plan(root)
+    (root / "hw" / "requirements.yaml").write_text("requirements: [unclosed\n", encoding="utf-8")
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value, finding.pointer) == (
+        EVIDENCE_ANCHOR_UNASSESSED,
+        "info",
+        "/flow/frozen/evidence_sha256",
+    )
+
+
+def test_a_product_without_its_use_case_is_refused_by_its_contract_and_never_stale(lamp_arm: Path) -> None:
+    """bhn-5k7: the prototype read a product.yaml without use_case as complete; record_version 3's contract
+    requires the key, so product.yaml does not read and the anchor rule, whose input did not read, is silent."""
+    root = _frozen(lamp_arm)
+    _append_late_plan(root)
+    _edit_yaml(root / "hw" / "product.yaml", lambda product: product.pop("use_case"))
+    codes = [finding.code for finding in validate(root)]
+    assert "record.schema" in codes
+    assert EVIDENCE_ANCHOR not in codes
+
+
+def test_a_freeze_without_an_anchor_gives_no_anchor_finding(lamp_arm: Path) -> None:
+    """The release refuses a freeze with no evidence_sha256; validate reads it (test_release.py:1363)."""
+    root = _frozen(lamp_arm)
+    _edit_yaml(root / "hw" / "product.yaml", lambda product: product["flow"]["frozen"].pop("evidence_sha256"))
+    _append_late_plan(root)
+    assert _anchor_findings(root) == []
