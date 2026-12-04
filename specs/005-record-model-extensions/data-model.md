@@ -382,6 +382,9 @@ writes it through a temporary file and a rename.
   one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
   `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
+- **Journal bounds** (FR-081, ADR-0024): the registry limits `record.max_journal_entries` (10 000 files) and
+  `record.max_journal_bytes` (64 MiB) bound a transaction's journal. A write past one gives `record.too_large`.
+  Recovery past one gives `record.transaction_unrecoverable`.
 - **Safe text** (FR-082): a finding names a JSON Pointer, a code and safe labels (a PN, an id), and never the
   rejected value, a free-text answer, a URL or a host path. The rule `record/rules/urls.py` gives
   `record.url_credentials` (warning) for a `Common.url` value that carries userinfo, naming its pointer only.
