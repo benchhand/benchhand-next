@@ -2280,7 +2280,7 @@ def with_existing(root: Path) -> None:
                 ("existing.base", "/operations/0", "bench_arm"),
                 ("assembly.bench_misplaced", "/operations/0", "bench_arm"),
                 # The lower link, no longer the base, floats in the unit (FR-023).
-                ("assembly.never_installed", "/operations/0/sub_build", "arm_sub"),
+                ("assembly.never_installed", "/subassemblies/1/parts/0", "arm_sub"),
             },
             id="5: existing equipment as a bench's part",
         ),
@@ -2317,16 +2317,46 @@ def test_validate_gives_an_installed_units_floating_member_with_the_sub_build_as
 ) -> None:
     """FR-023: US4's unit is installed, but its head is neither its base nor installed by any of its steps, so it
     floats beside the base. Validate gives `assembly.never_installed` with the sub-build as its subject, at the
-    sub-build key of its first step, and fixed text that names no record value."""
+    head's entry in the sub-build's `parts` list, and fixed text that names no record value."""
     us4_record(lamp_arm)
     edit(lamp_arm, "assembly.yaml", head_floats)
     [found] = [item for item in validate(lamp_arm) if item.code == "assembly.never_installed"]
     assert (found.severity, found.path, found.pointer, found.subject) == (
         Severity.error,
         documents.ASSEMBLY.path,
-        "/operations/0/sub_build",
+        "/subassemblies/1/parts/2",
         "arm_sub",
     )
     for value in ("arm_sub", "LMP-", "place_", "bench_arm"):
         assert value not in found.message
         assert value not in (found.action or "")
+
+
+def upper_and_head_float_as_occurrences(assembly: dict[str, Any]) -> None:
+    """The unit's upper link and head become explicit occurrences with distinctive ids, and the unit no longer
+    places either, so both are members of arm_sub that no step installs."""
+    assembly["operations"] = [
+        step for step in assembly["operations"] if step["id"] not in {"place_upper_link", "place_head"}
+    ]
+    arm_sub = assembly["subassemblies"][1]
+    for ident, pn in (("zq-upper", "LMP-0003"), ("zq-head", "LMP-0004")):
+        assembly["occurrences"].append({"id": ident, "PN": pn})
+        arm_sub["parts"].remove(pn)
+        arm_sub["occurrences"].append(f"@{ident}")
+
+
+def test_validate_gives_each_floating_member_of_a_sub_build_its_own_never_installed(lamp_arm: Path) -> None:
+    """FR-023: a sub-build with two floating members gives one `assembly.never_installed` per member, in record
+    order, each with the sub-build as its subject and at that member's own entry under `occurrences`, so neither
+    member passes silently. The fixed text names neither member nor any PN."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", upper_and_head_float_as_occurrences)
+    found = [item for item in validate(lamp_arm) if item.code == "assembly.never_installed"]
+    assert [(item.severity, item.path, item.pointer, item.subject) for item in found] == [
+        (Severity.error, documents.ASSEMBLY.path, "/occurrences/3", "arm_sub"),
+        (Severity.error, documents.ASSEMBLY.path, "/occurrences/4", "arm_sub"),
+    ]
+    for item in found:
+        for value in ("zq-upper", "zq-head", "LMP-", "arm_sub"):
+            assert value not in item.message
+            assert value not in (item.action or "")

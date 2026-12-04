@@ -1036,9 +1036,10 @@ class OrderReport:
     outcomes: tuple[JsonDict, ...]
     findings: tuple[JsonDict, ...]
     unresolved: tuple[str, ...] = ()
-    # The sub-builds, in build order, with an occurrence that no step of theirs installs and that isn't their base:
-    # their `assembly.never_installed`, which names no step, so validate gives it with the sub-build as subject.
-    floating_builds: tuple[str, ...] = ()
+    # Each sub-build, in build order, with an occurrence that no step of theirs installs and that isn't their base,
+    # to those occurrences in record order: their `assembly.never_installed`, which names no step, so validate gives
+    # one per occurrence with the sub-build as subject.
+    floating_builds: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def outcome(self, obligation: str) -> JsonDict:
         for row in self.outcomes:
@@ -1760,14 +1761,12 @@ def check_order(
         row, mine = _step_row(step, context)
         outcomes.append(row)
         findings.extend(mine)
-    floating: tuple[str, ...] = ()
+    floating: dict[str, tuple[str, ...]] = {}
     if inventory is not None:
         never = _never_installed(state, inventory)
         outcomes.append(_outcome(PRODUCT_ORDER, never))
         findings.extend(never)
-        floating = tuple(
-            key for key, build in state.builds.items() if key is not None and _sub_floating(build)
-        )
+        floating = _floating_members(state, inventory)
     unresolved = _unresolved_steps(operations, state, inventory)
     return OrderReport(tuple(outcomes), tuple(findings), unresolved, floating)
 
@@ -1786,6 +1785,18 @@ def _sub_floating(build: Build) -> frozenset[str]:
     """The occurrences a sub-build owns that none of its steps installs and that aren't its base. Its starting own
     occurrences hold no existing one, which never floats (FR-007)."""
     return build.starting.own - {build.base}
+
+
+def _floating_members(state: AssemblyState, inventory: Inventory) -> dict[str, tuple[str, ...]]:
+    """Each sub-build with a floating occurrence, in build order, to those occurrences in the inventory's record
+    order; one the inventory doesn't list follows, by id, so no member is dropped."""
+    rank = {ident: index for index, ident in enumerate(inventory.occurrences)}
+    found: dict[str, tuple[str, ...]] = {}
+    for key, build in state.builds.items():
+        loose = _sub_floating(build)
+        if key is not None and loose:
+            found[key] = tuple(sorted(loose, key=lambda ident: (rank.get(ident, len(rank)), ident)))
+    return found
 
 
 def _floating(state: AssemblyState) -> list[tuple[str, str | None, str]]:
@@ -1899,24 +1910,63 @@ def _validate_text(item: Mapping[str, Any]) -> tuple[str, str]:
     return VALIDATE_TEXT.get(code, UNLISTED_TEXT)
 
 
-def _floating_findings(operations: Operations, report: OrderReport) -> list[Finding]:
-    """One `assembly.never_installed` per sub-build with a floating occurrence (FR-023): the sub-build is the
-    subject, and the pointer is the `sub_build` key of its first step in record order, where the sub-build starts."""
+def _explicit_entries(assembly: Mapping[str, Any]) -> dict[str, str]:
+    """The pointer of each explicit occurrence id's first entry under `occurrences`, as role_checks points."""
+    entries: dict[str, str] = {}
+    for index, raw in enumerate(assembly.get("occurrences") or []):
+        if isinstance(raw, Mapping) and isinstance(raw.get("id"), str):
+            entries.setdefault(raw["id"], pointer("occurrences", index))
+    return entries
+
+
+def _implicit_entries(assembly: Mapping[str, Any]) -> dict[str, str]:
+    """The pointer of each part number's first entry in a subassembly's `parts` list, in record order: the entry
+    of the implicit occurrence the inventory makes of it."""
+    entries: dict[str, str] = {}
+    for index, raw in enumerate(assembly.get("subassemblies") or []):
+        parts = raw.get("parts") if isinstance(raw, Mapping) else None
+        for position, pn in enumerate(parts or []):
+            if isinstance(pn, str):
+                entries.setdefault(pn, pointer("subassemblies", index, "parts", position))
+    return entries
+
+
+def _member_pointer(
+    ident: str, inventory: Inventory | None, explicit: Mapping[str, str], implicit: Mapping[str, str]
+) -> str | None:
+    """The pointer of the entry that declares occurrence `ident`, or None when none is found."""
+    occurrence = inventory.occurrences.get(ident) if inventory is not None else None
+    if occurrence is None:
+        return None
+    return (explicit if occurrence.explicit else implicit).get(ident)
+
+
+def _floating_findings(
+    assembly: Mapping[str, Any], operations: Operations, report: OrderReport, inventory: Inventory | None
+) -> list[Finding]:
+    """One `assembly.never_installed` per floating member of a sub-build (FR-023), sub-build in build order and
+    member in record order: the sub-build is the subject, and the pointer is the member's own entry, under
+    `occurrences` for an explicit occurrence or in a subassembly's `parts` list for an implicit one. A member with
+    no entry found falls back to the `sub_build` key of its sub-build's first step in record order, where the
+    sub-build starts, so it still gets its finding."""
     first: dict[str, int] = {}
     for op in operations.items:
         if op.sub_build is not None:
             first.setdefault(op.sub_build, op.index)
+    explicit, implicit = _explicit_entries(assembly), _implicit_entries(assembly)
     message, action = SUB_BUILD_FLOATING
     return [
         error(
             NEVER_INSTALLED,
             ASSEMBLY,
             message,
-            pointer=pointer("operations", first[key], "sub_build"),
+            pointer=_member_pointer(ident, inventory, explicit, implicit)
+            or pointer("operations", first[key], "sub_build"),
             subject=key,
             action=action,
         )
-        for key in report.floating_builds
+        for key, members in report.floating_builds.items()
+        for ident in members
     ]
 
 
@@ -1925,8 +1975,8 @@ def validator_findings(
 ) -> list[Finding]:
     """The order findings validate gives: one error per producer finding about a step, and one
     `assembly.step_reference` per step whose references a usable inventory can't resolve, each at assembly.yaml
-    and that step's pointer with fixed text; then one `assembly.never_installed` per sub-build with an occurrence
-    that floats, the sub-build its subject; or one error when the steps cannot be normalized. The main build's
+    and that step's pointer with fixed text; then one `assembly.never_installed` per floating member of a
+    sub-build, the sub-build its subject and the member's entry its pointer; or one error when the steps cannot be normalized. The main build's
     `assembly.never_installed` findings stay in the OrderReport: as at the pin, they reach the user through a
     producer packet and the evidence assessment (NeverInstalledPacketTests). `facts` decides the bench rules."""
     try:
@@ -1953,7 +2003,7 @@ def validator_findings(
         for step, code, message, action in found
         if step in position
     ]
-    return [*steps, *_floating_findings(operations, report)]
+    return [*steps, *_floating_findings(assembly, operations, report, inventory)]
 
 
 # --------------------------------------------------------------------------- direction frame (FR-028)
