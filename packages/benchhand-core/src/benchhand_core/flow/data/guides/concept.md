@@ -22,7 +22,7 @@ The lead integrates the variants. One `cad-concept-designer` drafts each variant
 6. Collect the user's feedback. Change the shared scene only after the user approves.
 7. When the user says "commit batch", check the scene again and save one screenshot for each live variant. Hand the batch to the flow for its commit.
 8. At the variant gate, show the unresolved process and material dependencies and ask the user to select a variant.
-9. After the approval decision is recorded, export the handoff for layout. Never export a handoff before the user names the chosen variant and the approval decision is recorded.
+9. After the approval decision is recorded, save the approved variant as the scene's `chosen` value, and then export the handoff for layout. The handoff check fails for a scene with no chosen variant. Never export a handoff before the user names the chosen variant and the approval decision is recorded.
 10. When the gate has passed or the session ends, tell the user that the viewer URL is going away, and stop the viewer.
 
 The preview proves neither CAD validity nor manufacturability. Do not model fits, fasteners, fillets or tolerances here. That is the detail stage.
