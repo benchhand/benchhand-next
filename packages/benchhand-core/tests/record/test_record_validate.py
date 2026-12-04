@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import shutil
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from benchhand_contracts.models.flow.flow_schema import (
     BenchhandFlowDefinitionFlowYamlProvisional as FlowDefinition,
 )
 from benchhand_contracts.models.flow.flow_schema import FlowStage
+from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record.errors import (
     RecordColumnError,
@@ -32,6 +34,7 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.rules import roles
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
 from benchhand_core.record.store import load_record, read_record
@@ -651,6 +654,8 @@ def test_an_unused_part_folder_and_a_placed_part_without_a_bom_row_each_give_one
 ) -> None:
     bom = (lamp_arm / "hw/bom.csv").read_text(encoding="utf-8")
     add_part_folder(lamp_arm, "LMP-0012")
+    place_with_role(lamp_arm, "LMP-0013", "context")  # context and tooling place no part number needing a row
+    place_with_role(lamp_arm, "LMP-0014", "tooling")
     delete_bom_rows(
         lamp_arm, "LMP-0011", "LMP-0001"
     )  # LMP-0011 placed by three explicit occurrences, LMP-0001 by none
@@ -681,10 +686,58 @@ def test_an_unused_part_folder_and_a_placed_part_without_a_bom_row_each_give_one
     assert validate(lamp_arm) == []
 
 
+def place_with_role(root: Path, pn: str, role: str) -> None:
+    """A part folder `pn` placed by one explicit occurrence of `role`, in the arm subassembly."""
+    add_part_folder(root, pn)
+
+    def place(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": f"{role}-one", "PN": pn, "role": role})
+        assembly["subassemblies"][1]["occurrences"].append(f"@{role}-one")
+
+    edit(root, "assembly.yaml", place)
+
+
+def test_only_a_product_or_kit_occurrence_places_a_part_number_needing_a_bom_row(lamp_arm: Path) -> None:
+    for pn, role in (
+        ("LMP-0013", "context"),
+        ("LMP-0014", "tooling"),
+        ("LMP-0015", "product"),
+        ("LMP-0016", "kit"),
+    ):
+        place_with_role(lamp_arm, pn, role)
+    findings = validate(lamp_arm)
+    assert [(f.code, f.subject) for f in findings if f.code == MISSING_PART] == [
+        (MISSING_PART, "LMP-0015"),
+        (MISSING_PART, "LMP-0016"),
+    ]
+    assert UNUSED_PART not in {f.code for f in findings}
+
+
+def test_completeness_takes_each_role_from_the_role_resolver(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    place_with_role(lamp_arm, "LMP-0013", "context")
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts)
+    assert completeness(read, placed).missing_bom_rows == frozenset()
+    real = roles.resolve_occurrences
+    calls: list[str] = []
+
+    def as_product(*args: Any) -> Any:
+        calls.append("resolved")
+        return {ident: dataclasses.replace(found, role=Role.product) for ident, found in real(*args).items()}
+
+    monkeypatch.setattr(roles, "resolve_occurrences", as_product)
+    assert completeness(read, placed).missing_bom_rows == {"LMP-0013"}
+    assert calls == ["resolved"]
+
+
 def test_validate_gives_the_completeness_sets_of_the_shared_function(lamp_arm: Path) -> None:
     add_part_folder(lamp_arm, "LMP-0012")
     add_part_folder(lamp_arm, "LMP-0013")
     delete_bom_rows(lamp_arm, "LMP-0011", "LMP-0004")
+    place_with_role(lamp_arm, "LMP-0014", "context")
     read = read_record(lamp_arm)
     assert read.assembly is not None
     placed, _ = inventory(read.assembly, read.parts)
