@@ -29,6 +29,7 @@ from benchhand_core.record.rules.pose import net_pose
 
 ASSEMBLY = documents.ASSEMBLY.path
 UNKNOWN_PART = "assembly.unknown_part"
+SUBASSEMBLY_DUPLICATE = "assembly.subassembly_duplicate"
 TOO_LARGE = "assembly.too_large"
 TOO_LARGE_REASON = f"{ASSEMBLY} is past its size budget"
 """Why a check that needs the inventory is skipped for a record past the size budget."""
@@ -292,12 +293,25 @@ def _members(subassembly: Subassembly, index: int, explicit: dict[str, Occurrenc
 
 
 def first_definitions(assembly: Assembly) -> dict[str, Subassembly]:
-    """Each subassembly id's first definition, the one the inventory and the nesting read. A repeated id is not
-    refused here (bead bhn-6u25); the size budget alone counts every definition's link."""
+    """Each subassembly id's first definition, the one the inventory and the nesting read. A repeated id is
+    refused by the inventory (`assembly.subassembly_duplicate`, FR-011), so a reader of the first definitions
+    reports nothing further on a repeat; the size budget alone counts every definition's link."""
     first: dict[str, Subassembly] = {}
     for item in assembly.subassemblies:
         first.setdefault(item.id, item)
     return first
+
+
+def _duplicate_subassemblies(assembly: Assembly) -> list[Finding]:
+    """One finding on each definition of a subassembly id after the first. The message quotes no id."""
+    seen: set[str] = set()
+    findings: list[Finding] = []
+    for index, item in enumerate(assembly.subassemblies):
+        if item.id in seen:
+            message = "a subassembly id is defined more than once; each id may be defined only once"
+            findings.append(_error(SUBASSEMBLY_DUPLICATE, message, "subassemblies", index, "id"))
+        seen.add(item.id)
+    return findings
 
 
 def parent_graph(definitions: Mapping[str, Subassembly]) -> dict[str, set[str]]:
@@ -396,7 +410,7 @@ def inventory(
 def _build_inventory(
     assembly: Assembly, parts: Mapping[str, Part], known: frozenset[str]
 ) -> tuple[Inventory, list[Finding]]:
-    findings: list[Finding] = []
+    findings: list[Finding] = _duplicate_subassemblies(assembly)
     explicit = _explicit(assembly, known, findings)
     occurrences: dict[str, Occurrence] = {}
     group_of: dict[str, str] = {}
