@@ -2120,6 +2120,66 @@ def validator_findings(
     return [*steps, *_floating_findings(assembly, operations, report, inventory)]
 
 
+# --------------------------------------------------------------------------- declared interference (FR-030)
+
+
+@dataclass(frozen=True)
+class DeclaredInterference:
+    """One pair of occurrences a `heat_set` step declares interference between: the step's part and its receiver, as
+    occurrence ids.
+
+    The Phase 4 interference check (spec 31) reads these pairs beside the interface fits (RULE-39): a placed part's
+    fit comes from the interface the step cites, and the step declares only that this pair interferes."""
+
+    step: str
+    part: str
+    into: str
+
+
+def _unit_base(state: AssemblyState, unit: str) -> str | None:
+    """The base occurrence of the sub-build `unit`, as the build state resolves it (FR-021), else None."""
+    build = state.builds.get(unit)
+    return None if build is None else build.base
+
+
+def _interference_pair(
+    step: StepState, state: AssemblyState, inventory: Inventory
+) -> DeclaredInterference | None:
+    """The pair a `heat_set` step declares, or None when its part or receiver isn't exactly one occurrence."""
+    op = step.operation
+    if op.kind != "heat_set" or step.into is None or op.id in state.unresolved:
+        return None
+    part = _unit_base(state, step.part) if op.names_unit else step.part
+    if part is None or part not in inventory.occurrences or step.into not in inventory.occurrences:
+        return None
+    return DeclaredInterference(op.id, part, step.into)
+
+
+def declared_interference(
+    assembly: Mapping[str, Any], inventory: Inventory
+) -> tuple[DeclaredInterference, ...]:
+    """The occurrence pairs whose interference the steps declare, in step order (spec 006 FR-030): each `heat_set`
+    step's `part` and `into`. A sub-build id as the part stands for its unit's base occurrence (the unit's `Build.base`).
+    `place`, `bench`, `hold`, `fasten` and every other kind declare none: a placed part's fit comes from the interface
+    it cites.
+
+    Fails closed. A refused or over-budget inventory gives none, and so do steps that can't be normalized. A
+    `heat_set` whose part or `into` doesn't resolve to exactly one occurrence gives no pair, never a guessed one; validate
+    blocks that step already: `assembly.step_reference` for a reference that names no single occurrence, and
+    `assembly.sub_build_unknown` for a sub-build id that names no sub-build. A unit with no base occurrence in the
+    inventory gives no pair either; its bench step's `assembly.bench_misplaced` blocks the one case a record can state.
+
+    The Phase 4 interference check (spec 31) reads the pairs beside the interface fits (RULE-39)."""
+    if inventory.refused:
+        return ()
+    try:
+        state = sequence(normalize(assembly), inventory)
+    except OperationsError:
+        return ()
+    pairs = (_interference_pair(step, state, inventory) for step in state.steps)
+    return tuple(pair for pair in pairs if pair is not None)
+
+
 # --------------------------------------------------------------------------- direction frame (FR-028)
 
 DIRECTION_FRAME = "assembly.direction_frame"

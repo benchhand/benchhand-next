@@ -2033,3 +2033,112 @@ def test_a_schema_rule_naming_a_field_the_model_lacks_fails_closed() -> None:
     }
     with pytest.raises(step_fields.StepSchemaError):
         step_fields.read({"$defs": {"assembly_operation": operation}})
+
+
+# --------------------------------------------------------------------------- declared interference (FR-030)
+
+
+def heat_set(part: str, into: str = HOUSING, ident: str = "heat-set") -> dict[str, Any]:
+    return {
+        "id": ident,
+        "kind": "heat_set",
+        "part": part,
+        "into": into,
+        "interface": "IF-001",
+        "direction": [0, 0, -1],
+        "acceptance": {"kind": "flush", "features": ["top_end", "boss_top_face"]},
+    }
+
+
+def interference(
+    steps: list[dict[str, Any]], record: dict[str, Any] | None = None
+) -> list[tuple[str, str, str]]:
+    """The declared pairs of `steps` as (step, part, into), each occurrence by the PN or id it was placed under."""
+    record = record or unit_record()
+    placed, _ = placed_and_facts(record)
+    found = ops.declared_interference({"operations": steps}, placed)
+    return [(pair.step, pair.part, pair.into) for pair in found]
+
+
+def test_declared_interference_gives_a_heat_sets_part_and_receiver() -> None:
+    """FR-030: a `heat_set` declares exactly its (part, into) occurrence pair, in step order."""
+    steps = [heat_set("@mag-b", ident="first"), heat_set("@mag-a", HOUSING, ident="second")]
+    record = unit_record()
+    assert interference(steps, record) == [
+        ("first", "mag-b", HOUSING),
+        ("second", "mag-a", HOUSING),
+    ]
+
+
+def test_declared_interference_gives_none_for_the_other_kinds() -> None:
+    """FR-030: place, bench, hold, fasten and the rest declare none, beside the one heat_set that does."""
+    fasten = {**bond("mag-a"), "id": "fasten-a", "kind": "fasten"}
+    del fasten["sub_build"]
+    steps = [BENCH, CURE, bond("mag-a"), PLACE, fasten, heat_set("@mag-b")]
+    ops.normalize({"operations": steps})
+    assert interference(steps) == [("heat-set", "mag-b", HOUSING)]
+
+
+def test_declared_interference_resolves_a_sub_build_part_to_the_units_base() -> None:
+    """FR-021, FR-030: a sub-build id as the part stands for the unit's base occurrence, the bench step's part."""
+    steps = [BENCH, bond("mag-a"), heat_set("hanger")]
+    assert interference(steps) == [("heat-set", HANGER, HOUSING)]
+
+
+def nested_too_deep(record: dict[str, Any]) -> None:
+    """32 subassemblies nested below `main`: 33 levels, one past the default depth budget."""
+    above = "main"
+    for index in range(32):
+        record["subassemblies"].append(
+            {"id": f"nested{index}", "title": "Nested", "parts": [TAB], "parent": above}
+        )
+        above = f"nested{index}"
+
+
+def shared_occurrence(record: dict[str, Any]) -> None:
+    """One occurrence in two subassemblies: `assembly.occurrence` refuses the inventory."""
+    record["subassemblies"][0]["occurrences"] = ["@mag-a"]
+
+
+@pytest.mark.parametrize(
+    ("refuse", "too_large"),
+    [
+        pytest.param(shared_occurrence, False, id="refused"),
+        pytest.param(nested_too_deep, True, id="over budget"),
+    ],
+)
+def test_declared_interference_gives_none_for_a_refused_or_over_budget_inventory(
+    refuse: Callable[[dict[str, Any]], None], too_large: bool
+) -> None:
+    """Fail closed: an inventory that is refused, or past the size budget, has no resolvable occurrence, so no pair,
+    though the same step gives one against a usable inventory."""
+    steps = [heat_set("@mag-a")]
+    assert interference(steps) == [("heat-set", "mag-a", HOUSING)]
+    record = unit_record()
+    refuse(record)
+    placed, _ = inventory(Assembly.model_validate(record), {})
+    assert (placed.refused, placed.too_large) == (True, too_large)
+    assert ops.declared_interference({"operations": steps}, placed) == ()
+
+
+@pytest.mark.parametrize(
+    ("step", "blocking"),
+    [
+        pytest.param(heat_set("TST-9999"), ops.STEP_REFERENCE, id="a part that names no occurrence"),
+        pytest.param(heat_set("@mag-a", "@nowhere"), ops.STEP_REFERENCE, id="a receiver that names none"),
+        pytest.param(heat_set("ghost"), ops.SUB_BUILD_UNKNOWN, id="a sub-build that doesn't exist"),
+    ],
+)
+def test_declared_interference_leaves_out_an_unresolvable_step_that_validate_blocks(
+    step: dict[str, Any], blocking: str
+) -> None:
+    """A heat_set whose part or receiver isn't exactly one occurrence gives no pair, and validate gives its own error
+    at that step, so the record never passes with the pair missing."""
+    record = {**unit_record(), "operations": [heat_set("@mag-b", ident="good"), step]}
+    placed, facts = placed_and_facts(record)
+    assert [pair.step for pair in ops.declared_interference(record, placed)] == ["good"]
+    blockers = [
+        found for found in ops.validator_findings(record, placed, facts) if found.subject == step["id"]
+    ]
+    assert blocking in [found.code for found in blockers]
+    assert all(found.severity is Severity.error for found in blockers)
