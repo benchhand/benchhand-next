@@ -1225,12 +1225,86 @@ def test_envelope_placement_is_the_operated_occurrences_composed_placement() -> 
     [found] = ops.envelope_placements(record, placed)
     assert (found.step, found.entry, found.tool, found.occurrence) == ("bond-mag-a", 0, TOOL_NAME, "mag-a")
     assert found.placement == placed.placements["mag-a"]
+    assert found.unplaced is None
+    assert found.placement is not None
     assert len(found.placement) == 2  # the subassembly's placement, then the occurrence's
     pose = net_pose(found.placement)
     assert pose is not None
     assert not pose.identity
     # The hanger turns 90 degrees about Z (x, y -> -y, x), then moves by (10, 20, 30): (1, 2, 3) -> (8, 21, 33).
     assert [float(value) for value in pose.translation] == pytest.approx([8, 21, 33])
+
+
+def only_entry(step: dict[str, Any], record: dict[str, Any] | None = None) -> Any:
+    """The one envelope entry the single-tool `step` gives, over `record` (the envelope record by default)."""
+    record = envelope_record([step]) if record is None else record
+    [found] = ops.envelope_placements(record, holding_the_tool_part(record))
+    return found
+
+
+def test_envelope_placement_below_a_missing_parent_is_unplaced_never_a_partial_chain() -> None:
+    steps = [with_tools(bond("mag-a"), {"envelope_part": TOOL_PART})]
+    record = {**unit_record(placement=HANGER_AT, parent="ghost"), "operations": steps}
+    record["occurrences"][0]["placement"] = MAGNET_AT
+    placed = holding_the_tool_part(record)
+    assert len(placed.placements["mag-a"]) == 2  # the partial chain the reader must not return
+    [found] = ops.envelope_placements(record, placed)
+    assert found.placement is None
+    assert found.unplaced == "incomplete_ancestry"
+    assert found.occurrence == "mag-a"
+
+
+def test_envelope_placement_below_a_parent_with_an_incomplete_chain_is_unplaced() -> None:
+    steps = [with_tools(bond("mag-a"), {"envelope_part": TOOL_PART})]
+    record = {**unit_record(placement=HANGER_AT, parent="mid"), "operations": steps}
+    record["subassemblies"].append({"id": "mid", "title": "Mid", "parts": [LID], "parent": "ghost"})
+    found = only_entry(steps[0], record)
+    assert (found.placement, found.unplaced) == (None, "incomplete_ancestry")
+
+
+def test_envelope_placement_of_a_complete_nested_chain_stays_placed() -> None:
+    steps = [with_tools(bond("mag-a"), {"envelope_part": TOOL_PART})]
+    record = {**unit_record(placement=HANGER_AT, parent="mid"), "operations": steps}
+    record["subassemblies"].append({"id": "mid", "title": "Mid", "parts": [LID], "placement": MAGNET_AT})
+    found = only_entry(steps[0], record)
+    assert found.unplaced is None
+    assert found.placement is not None
+    assert len(found.placement) == 2
+
+
+def test_envelope_placement_of_an_unresolved_bare_part_number_is_unplaced() -> None:
+    found = only_entry(with_tools({**bond("mag-a"), "part": TOOL_PART}, {"envelope_part": TOOL_PART}))
+    assert (found.placement, found.unplaced) == (None, "unresolved_part")
+
+
+def test_envelope_placement_of_a_part_number_placed_several_times_is_unplaced() -> None:
+    found = only_entry(with_tools({**bond("mag-a"), "part": MAGNET}, {"envelope_part": TOOL_PART}))
+    assert (found.placement, found.unplaced) == (None, "ambiguous_part")
+
+
+def test_envelope_placement_of_a_dangling_occurrence_is_unplaced_unresolved_part() -> None:
+    """`@nowhere` names no occurrence: the part doesn't resolve, which is `unresolved_part`, not ambiguity."""
+    found = only_entry(with_tools({**bond("mag-a"), "part": "@nowhere"}, {"envelope_part": TOOL_PART}))
+    assert (found.placement, found.unplaced) == (None, "unresolved_part")
+
+
+def test_envelope_placement_of_an_unknown_sub_build_is_unplaced_unknown_unit() -> None:
+    found = only_entry(with_tools(dict(PLACE), {"envelope_part": TOOL_PART}))  # no step builds the hanger
+    assert (found.placement, found.unplaced) == (None, "unknown_unit")
+
+
+def test_envelope_placement_gives_every_declared_entry_once_placed_or_not() -> None:
+    placeable = {"envelope_part": TOOL_PART}
+    step = with_tools({**bond("mag-a"), "part": "@nowhere"}, placeable, placeable)
+    good = with_tools(bond("mag-b"), placeable)
+    record = envelope_record([step, good])
+    rows = ops.envelope_placements(record, holding_the_tool_part(record))
+    assert [(row.step, row.entry, row.unplaced) for row in rows] == [
+        ("bond-mag-a", 0, "unresolved_part"),
+        ("bond-mag-a", 1, "unresolved_part"),
+        ("bond-mag-b", 0, None),
+    ]
+    assert [row.placement is None for row in rows] == [True, True, False]
 
 
 def test_envelope_placement_ignores_the_steps_path_and_approach() -> None:
@@ -1254,6 +1328,7 @@ def test_envelope_placement_of_a_sub_build_id_is_the_units_base() -> None:
     [found] = ops.envelope_placements(record, placed)
     assert (found.step, found.occurrence) == ("install-hanger", HANGER)
     assert found.placement == placed.placements[HANGER]
+    assert found.unplaced is None
     assert found.placement != placed.placements["mag-a"]  # the base carries no placement of its own
 
 
@@ -1270,10 +1345,11 @@ def test_envelope_placement_gives_one_row_per_tool_access_entry_in_step_order() 
     ]
 
 
-def test_envelope_placement_leaves_out_an_entry_whose_part_names_no_occurrence() -> None:
+def test_envelope_placement_of_an_entry_whose_part_names_no_occurrence_is_unplaced() -> None:
     step = with_tools({**bond("mag-a"), "part": "@nowhere"}, {"envelope_part": TOOL_PART})
     record = envelope_record([step])
-    assert ops.envelope_placements(record, holding_the_tool_part(record)) == ()
+    [found] = ops.envelope_placements(record, holding_the_tool_part(record))
+    assert (found.placement, found.unplaced) == (None, "unresolved_part")
 
 
 def test_envelope_placement_from_a_refused_inventory_gives_none() -> None:

@@ -50,7 +50,7 @@ import types
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from benchhand_contracts.models.record.assembly_schema import Role
 
@@ -1575,16 +1575,22 @@ ENVELOPE_PART_UNKNOWN = "assembly.envelope_part_unknown"
 ENVELOPE_CONFLICT = "assembly.envelope_conflict"
 
 
+Unplaced = Literal["incomplete_ancestry", "unresolved_part", "ambiguous_part", "unknown_unit"]
+
+
 @dataclass(frozen=True)
 class EnvelopePlacement:
     """One `tool_access` entry's envelope placement: the step and the entry's index in that step's `tool_access`,
-    the operated occurrence's id, and its composed placement (outermost first; an empty chain is the identity)."""
+    the operated occurrence's id, and its composed placement (outermost first; an empty chain is the identity).
+    `placement` is None, and `unplaced` says why, when the entry can't be placed: None means unknown, never the
+    identity. `occurrence` is empty then, unless the occurrence is known (an incomplete ancestry)."""
 
     step: str
     entry: int
     tool: str
     occurrence: str
-    placement: ComposedPlacement
+    placement: ComposedPlacement | None
+    unplaced: Unplaced | None = None
 
 
 def _envelope_entry_findings(op: AssemblyOperation, inventory: Inventory) -> list[Finding]:
@@ -1621,13 +1627,31 @@ def envelope_findings(assembly: Mapping[str, Any], inventory: Inventory) -> list
     return [found for op in operations.items for found in _envelope_entry_findings(op, inventory)]
 
 
-def _operated(op: AssemblyOperation, state: AssemblyState, inventory: Inventory) -> Occurrence | None:
-    """The occurrence the step operates: its `part`, or the base of the sub-build its `part` names (FR-054)."""
-    unit = state.builds.get(op.part) if SUB_BUILD_ID.fullmatch(op.part) else None
-    if unit is not None:
-        return None if unit.base is None else inventory.occurrences.get(unit.base)
+def _operated(op: AssemblyOperation, state: AssemblyState, inventory: Inventory) -> Occurrence | Unplaced:
+    """The occurrence the step operates: its `part`, or the base of the sub-build its `part` names (FR-054); else
+    why none."""
+    if SUB_BUILD_ID.fullmatch(op.part):
+        unit = state.builds.get(op.part)
+        if unit is None:
+            return "unknown_unit"
+        base = None if unit.base is None else inventory.occurrences.get(unit.base)
+        return "unresolved_part" if base is None else base
     found = inventory.resolve(op.part)
-    return found if isinstance(found, Occurrence) else None
+    if isinstance(found, Occurrence):
+        return found
+    several = not op.part.startswith("@") and len(inventory.of(op.part)) > 1
+    return "ambiguous_part" if several else "unresolved_part"
+
+
+def _placed_entry(
+    op: AssemblyOperation, number: int, tool: Tool, operated: Occurrence | Unplaced, inventory: Inventory
+) -> EnvelopePlacement:
+    if isinstance(operated, str):
+        return EnvelopePlacement(op.id, number, tool.name, "", None, operated)
+    chain = inventory.placements.get(operated.id)
+    if chain is None or operated.id in inventory.incomplete_ancestry:
+        return EnvelopePlacement(op.id, number, tool.name, operated.id, None, "incomplete_ancestry")
+    return EnvelopePlacement(op.id, number, tool.name, operated.id, chain)
 
 
 def envelope_placements(assembly: Mapping[str, Any], inventory: Inventory) -> tuple[EnvelopePlacement, ...]:
@@ -1641,9 +1665,13 @@ def envelope_placements(assembly: Mapping[str, Any], inventory: Inventory) -> tu
     `path` offsets and its `approach` (in the receiving part's model frame, as `direction` is) don't change it.
     This function only returns it; the Phase 4 access check applies it to the geometry.
 
-    Fail closed: a refused inventory, or one past the size budget, gives no placement; so do steps that can't be
-    normalized. An entry whose operated part names no single occurrence is left out (its step already fails
-    `assembly.step_reference`)."""
+    Fail closed: a refused inventory, or one past the size budget, gives no entries (`()`); so do steps that can't
+    be normalized; validate blocks those. Otherwise every declared `tool_access` entry comes back exactly once, and
+    `placement` None means unknown for any consumer, with `unplaced` the reason: `incomplete_ancestry` (a
+    subassembly above the operated occurrence names a missing parent, so its chain is partial), `unresolved_part`,
+    `ambiguous_part` (a bare PN placed several times) or `unknown_unit` (a sub-build id no step builds). An
+    unknown unit fails `assembly.sub_build_unknown`; the part-number and occurrence cases fail
+    `assembly.step_reference`."""
     if inventory.refused:
         return ()
     try:
@@ -1653,14 +1681,9 @@ def envelope_placements(assembly: Mapping[str, Any], inventory: Inventory) -> tu
     state = sequence(operations, inventory)
     found: list[EnvelopePlacement] = []
     for op in operations.items:
-        operated = _operated(op, state, inventory) if any(tool.declared for tool in op.tools) else None
-        if operated is None:
-            continue
-        chain = inventory.placements[operated.id]
-        declared = (tool for tool in op.tools if tool.declared)
-        found += (
-            EnvelopePlacement(op.id, n, tool.name, operated.id, chain) for n, tool in enumerate(declared)
-        )
+        declared = [tool for tool in op.tools if tool.declared]
+        operated = _operated(op, state, inventory) if declared else "unresolved_part"
+        found += (_placed_entry(op, n, tool, operated, inventory) for n, tool in enumerate(declared))
     return tuple(found)
 
 
