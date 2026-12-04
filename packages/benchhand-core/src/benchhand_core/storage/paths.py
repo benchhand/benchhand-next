@@ -488,6 +488,11 @@ class SafeRoot:
         """The root folder's handle, open while the root is."""
         return self._chain.fd
 
+    @property
+    def parts(self) -> tuple[str, ...]:
+        """The root's folder names below its anchor: the project folder for a project root, else the state folder."""
+        return (*self._chain.prefix, *self._chain.names)
+
     def close(self) -> None:
         self._chain.close()
 

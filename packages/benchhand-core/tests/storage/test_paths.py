@@ -738,3 +738,20 @@ def test_a_linked_state_subfolder_is_refused(outside: Path, tmp_path: Path) -> N
         _refused(anchor.subfolder("0" * 32), tmp_path)
         _refused(anchor.subfolder("../x"), tmp_path)
     _unchanged(outside)
+
+
+def test_a_project_root_gives_its_folder_names_below_the_project(anchor: ProjectAnchor) -> None:
+    with _root(anchor, RootName.staging) as root:
+        assert root.parts == (".benchhand", "staging")
+        assert isinstance(root.parts, tuple)
+
+
+def test_a_root_outside_the_project_gives_its_names_below_its_own_anchor(tmp_path: Path) -> None:
+    """A state subfolder's parts start below the state folder, which is not the project."""
+    state = StateAnchor.open(tmp_path / "state")
+    assert isinstance(state, StateAnchor)
+    with state:
+        root = state.subfolder("0" * 32)
+        assert isinstance(root, SafeRoot)
+        with root:
+            assert root.parts == ("0" * 32,)

@@ -14,7 +14,10 @@ building a value, and stops at the entry budget plus one; the scan uses only the
 also breaks its contract, and is never parsed or treated as absent. `walk` lists a folder below a `SafeRoot` and
 every folder under it, each one reached by the root's no-follow walk from its held handle, and stops with
 `storage.budget_exceeded` at the first entry or level past its budget, or with `storage.cancelled` when the
-token is set, checked before each folder, at each listed entry and before the walk returns.
+token is set, checked before each folder, at each listed entry and before the walk returns. An entry whose
+project-relative path (`SafeRoot.parts` and the walk's parts, joined with `/`, as `os.fsencode` bytes) is longer
+than `max_path_bytes` is refused before it is stat'ed or entered, as descriptor-relative opens never meet the
+OS's own limit.
 
 `assemble` runs one operation in its own assembly folder. It makes the folder with an exclusive `mkdir`, so a
 folder already at its name raises `FileExistsError` and is never taken as its own, opens it without following a
@@ -91,6 +94,7 @@ MAX_MANIFEST_BYTES = "storage.max_manifest_bytes"
 MAX_MANIFEST_ENTRIES = "storage.max_manifest_entries"
 MAX_WALK_DEPTH = "storage.max_walk_depth"
 MAX_WALK_ENTRIES = "storage.max_walk_entries"
+MAX_PATH_BYTES = "storage.max_path_bytes"
 
 _SUBJECT = "project storage"
 _FULL_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
@@ -131,6 +135,7 @@ class Budgets:
     max_manifest_entries: int
     max_walk_depth: int
     max_walk_entries: int
+    max_path_bytes: int
     cancel: CancelToken = field(default_factory=CancelToken, compare=False)
 
     @classmethod
@@ -148,6 +153,7 @@ class Budgets:
             max_manifest_entries=value(MAX_MANIFEST_ENTRIES),
             max_walk_depth=value(MAX_WALK_DEPTH),
             max_walk_entries=value(MAX_WALK_ENTRIES),
+            max_path_bytes=value(MAX_PATH_BYTES),
             cancel=cancel or CancelToken(),
         )
 
@@ -356,6 +362,9 @@ class _Walk:
         self.base = path
         self.budgets = budgets
         self.seen = 0
+        base = relative_parts(path) if path else ()
+        # The project-relative path of a held folder, for `storage.max_path_bytes`; a bad `path` is refused on open.
+        self.lead = (*root.parts, *(() if isinstance(base, PathRefusal) else base))
         self.folders: list[str] = []
         self.files: list[str] = []
 
@@ -387,6 +396,8 @@ class _Walk:
             below: list[tuple[str | None, int]] = []
             for name in names:
                 entry = name if relative is None else f"{relative}/{name}"
+                if self._too_long(entry):
+                    return _exceeded(MAX_PATH_BYTES, "tree walk")
                 found = held.stat(name)
                 if isinstance(found, PathRefusal):
                     return found
@@ -398,6 +409,12 @@ class _Walk:
                 self.folders.append(entry)
                 below.append((entry, depth + 1))
             return below
+
+    def _too_long(self, entry: str) -> bool:
+        """Whether the entry's project-relative path, its parts joined with `/` and encoded as `os.fsencode`
+        does (the bytes the OS holds, a surrogate-escaped name included), is past `max_path_bytes`. Descriptor-relative
+        opens never meet the OS's whole-path limit, so the walk applies it itself."""
+        return len(os.fsencode("/".join((*self.lead, entry)))) > self.budgets.max_path_bytes
 
     def _names(self, held: Folder) -> list[str] | BoundsRefusal:
         """The folder's names from its held handle, listing no further than the entry budget or a set token."""

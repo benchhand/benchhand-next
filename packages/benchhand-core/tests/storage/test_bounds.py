@@ -40,6 +40,7 @@ from benchhand_core.storage.bounds import (
     DISK_FULL,
     MAX_MANIFEST_BYTES,
     MAX_MANIFEST_ENTRIES,
+    MAX_PATH_BYTES,
     MAX_WALK_DEPTH,
     MAX_WALK_ENTRIES,
     BoundsRefusal,
@@ -368,6 +369,82 @@ def test_a_walk_with_its_token_set_is_cancelled(staging: SafeRoot, project: Path
     result = walk(staging, "tree", Budgets.from_registry(cancel=cancel))
 
     _stopped(result, CANCELLED, None, tmp_path)
+
+
+# --- the tree walk's path length -------------------------------------------------------------------------
+
+_TREE_PREFIX = ".benchhand/staging/tree/"  # `SafeRoot.parts` of staging, then the walk's folder, then `/`
+
+
+def test_a_path_at_the_path_budget_is_walked_and_one_byte_over_is_refused(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = project / ".benchhand" / "staging" / "tree"
+    tree.mkdir()
+    (tree / ("a" * 10)).write_bytes(b"")
+    at_limit = len(_TREE_PREFIX) + 10
+
+    kept = walk(staging, "tree", _budgets(monkeypatch, max_path_bytes=at_limit))
+    refused = walk(staging, "tree", _budgets(monkeypatch, max_path_bytes=at_limit - 1))
+
+    assert kept == Tree(folders=(), files=("a" * 10,))
+    _stopped(refused, BUDGET_EXCEEDED, MAX_PATH_BYTES, tmp_path)
+
+
+def test_the_path_budget_counts_encoded_bytes_not_characters(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = project / ".benchhand" / "staging" / "tree"
+    tree.mkdir()
+    (tree / ("é" * 5)).write_bytes(b"")  # 5 characters, 10 bytes
+
+    kept = walk(staging, "tree", _budgets(monkeypatch, max_path_bytes=len(_TREE_PREFIX) + 10))
+    refused = walk(staging, "tree", _budgets(monkeypatch, max_path_bytes=len(_TREE_PREFIX) + 9))
+
+    assert isinstance(kept, Tree), kept
+    _stopped(refused, BUDGET_EXCEEDED, MAX_PATH_BYTES, tmp_path)
+
+
+def test_a_folder_past_the_path_budget_is_refused_before_it_is_entered(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".benchhand" / "staging" / "tree" / "short" / "deeper").mkdir(parents=True)
+    budgets = _budgets(monkeypatch, max_path_bytes=len(_TREE_PREFIX + "short/deepe"))
+    entered: list[str | None] = []
+    real = SafeRoot.folder
+
+    def spy(self: SafeRoot, path: str | None = None, *, create: bool = False) -> Folder | PathRefusal:
+        entered.append(path)
+        return real(self, path, create=create)
+
+    monkeypatch.setattr(SafeRoot, "folder", spy)
+
+    result = walk(staging, "tree", budgets)
+
+    _stopped(result, BUDGET_EXCEEDED, MAX_PATH_BYTES, tmp_path)
+    assert entered == ["tree", "tree/short"], "the folder past the budget is never opened"
+
+
+def test_a_project_file_lowers_the_path_budget_and_the_walk_reads_it(
+    staging: SafeRoot, project: Path, tmp_path: Path
+) -> None:
+    resolved = _resolved(tmp_path, "[storage]\nmax_path_bytes = 30\n")
+    values = resolved["values"]
+    assert isinstance(values, dict)
+    tree = project / ".benchhand" / "staging" / "tree"
+    tree.mkdir()
+    (tree / ("a" * 6)).write_bytes(b"")
+    (tree / ("b" * 7)).write_bytes(b"")
+
+    budgets = Budgets.from_registry(values)
+
+    assert resolved["findings"] == ()
+    assert budgets.max_path_bytes == 30 == len(_TREE_PREFIX) + 6
+    _stopped(walk(staging, "tree", budgets), BUDGET_EXCEEDED, MAX_PATH_BYTES, tmp_path)
+
+
+def test_the_real_path_budget_is_the_registry_default() -> None:
+    assert Budgets.from_registry().max_path_bytes == ENTRIES[MAX_PATH_BYTES].default == 4096
 
 
 # --- the assembly: a full disk and a cancellation --------------------------------------------------------
