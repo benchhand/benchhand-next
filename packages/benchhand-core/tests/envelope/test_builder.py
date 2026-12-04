@@ -274,6 +274,24 @@ def test_pending_lists_the_job_follow_up_once() -> None:
     assert envelope.next_actions == [GUIDE, given]
 
 
+def test_pending_follow_up_never_waits_on_the_user() -> None:
+    """FR-006: the tool's own follow-up for the job that needs the user gives way to the builder's poll, which
+    doesn't, so the agent polls the job without asking the user first."""
+    asks = EnvelopeNextAction(
+        tool=JOB_FOLLOW_UP_TOOL,
+        arguments={JOB_ID_ARGUMENT: "a81e5c0d77b4"},
+        reason="ask before polling",
+        needs_user=True,
+    )
+    envelope = build(ResultParts(status=PENDING, job=job_handle("a81e5c0d77b4"), next_actions=[GUIDE, asks]))
+    polls = [action for action in envelope.next_actions if action.tool == "jobs.status"]
+    assert [action.arguments for action in polls] == [{"jobId": "a81e5c0d77b4"}]
+    assert envelope.next_actions[0] is polls[0]
+    assert polls[0].needs_user is False
+    assert envelope.next_actions[1:] == [GUIDE]
+    assert "chat" not in (envelope.guidance or "")
+
+
 def test_needs_user_gives_the_chat_steps() -> None:
     """FR-013: a next action that needs the user gives the chat steps for that call."""
     decide = EnvelopeNextAction(
@@ -312,6 +330,22 @@ def test_items_left_out() -> None:
         assert item.subject == "collision sweep"
         assert all(name in item.message for name in left_out.items)
         assert left_out.reason in item.message
+
+
+@pytest.mark.parametrize("left_out_by", ["left-out", "tool-finding"])
+def test_left_out_finding_holds_the_verdict_at_not_assessed(left_out_by: str) -> None:
+    """FR-005: a check with an envelope.items_left_out finding never passes, whether the builder made the
+    finding from left_out or the tool passed it among its findings."""
+    left_out = LeftOut(subject="collision sweep", items=("TST-0001/TST-0002",), reason="not swept")
+    if left_out_by == "left-out":
+        parts = ResultParts(status=OK, check=[PASS, PASS], left_out=left_out)
+    else:
+        given = Finding(
+            code="envelope.items_left_out", severity=WARNING, subject="collision sweep", message="not swept"
+        )
+        parts = ResultParts(status=OK, check=[PASS, PASS], findings=[given])
+    envelope = build(parts)
+    assert envelope.to_wire()["verdict"] == "not_assessed"
 
 
 def test_items_left_out_never_moves_an_error_from_first() -> None:

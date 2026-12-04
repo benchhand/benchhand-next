@@ -111,7 +111,7 @@ def build(parts: ResultParts) -> Envelope:
     warm = warm_report(parts.provider_uses)
     fields: dict[str, Any] = {
         "status": parts.status,
-        "verdict": _verdict(parts),
+        "verdict": _verdict(parts.check, findings),
         "warm": warm.warm,
         "warm_reason": warm.reason,
         "reason": parts.reason,
@@ -139,13 +139,14 @@ def _finished(fields: dict[str, Any]) -> Envelope:
     return Envelope(**(fields | extra))  # not model_validate, which runs the schema check twice
 
 
-def _verdict(parts: ResultParts) -> Verdict | None:
-    """A check's verdict: its weakest part, held at ``not_assessed`` or weaker when it left items out (FR-004,
-    FR-005; research R6). None for a tool that isn't a check."""
-    if parts.check is None:
+def _verdict(check: Sequence[Verdict] | None, findings: Sequence[Finding]) -> Verdict | None:
+    """A check's verdict: its weakest part, held at ``not_assessed`` or weaker when any of its findings says it
+    left items out, whether the builder made that finding from ``left_out`` or the tool passed it (FR-004, FR-005;
+    research R6). None for a tool that isn't a check."""
+    if check is None:
         return None
-    verdicts = list(parts.check)
-    if parts.left_out is not None:
+    verdicts = list(check)
+    if any(finding.code == ITEMS_LEFT_OUT for finding in findings):
         verdicts.append(Verdict.not_assessed)
     return weakest(verdicts)
 
@@ -157,17 +158,25 @@ def _left_out_finding(left_out: LeftOut) -> Finding:
 
 
 def _next_actions(parts: ResultParts) -> list[EnvelopeNextAction]:
-    """The tool's next actions, led by the job follow-up on a ``pending`` result unless it is there (FR-006)."""
+    """The tool's next actions, led by the job follow-up on a ``pending`` result unless it is there (FR-006). A
+    follow-up of the tool's own for the same job that needs the user gives way to the builder's, which doesn't:
+    polling a job never waits on the user."""
     actions = list(parts.next_actions)
     if parts.status is not EnvelopeStatus.pending or parts.job is None:
         return actions
     arguments = {JOB_ID_ARGUMENT: parts.job.job_id}
-    if any(action.tool == JOB_FOLLOW_UP_TOOL and action.arguments == arguments for action in actions):
-        return actions
+    kept = [action for action in actions if not (_polls(action, arguments) and action.needs_user)]
+    if any(_polls(action, arguments) for action in kept):
+        return kept
     follow_up = EnvelopeNextAction(
         tool=JOB_FOLLOW_UP_TOOL, arguments=arguments, reason=_JOB_FOLLOW_UP_REASON, needs_user=False
     )
-    return [follow_up, *actions]
+    return [follow_up, *kept]
+
+
+def _polls(action: EnvelopeNextAction, arguments: dict[str, str]) -> bool:
+    """Whether ``action`` is the job follow-up call with ``arguments``."""
+    return action.tool == JOB_FOLLOW_UP_TOOL and action.arguments == arguments
 
 
 def _guidance(findings: Sequence[BenchhandFinding], next_actions: Sequence[EnvelopeNextAction]) -> str | None:
