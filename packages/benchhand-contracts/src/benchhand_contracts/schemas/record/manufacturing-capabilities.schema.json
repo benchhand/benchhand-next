@@ -323,6 +323,7 @@
       "type": "object",
       "properties": {
         "nozzle_diameter": {
+          "x-dimension": "length",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -333,6 +334,7 @@
           ]
         },
         "layer_height": {
+          "x-dimension": "length",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -343,6 +345,7 @@
           ]
         },
         "hotend_max_temperature": {
+          "x-dimension": "temperature",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -353,6 +356,7 @@
           ]
         },
         "bed_max_temperature": {
+          "x-dimension": "temperature",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -363,6 +367,7 @@
           ]
         },
         "max_speed": {
+          "x-dimension": "speed",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -373,6 +378,7 @@
           ]
         },
         "travel_x": {
+          "x-dimension": "length",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -383,6 +389,7 @@
           ]
         },
         "travel_y": {
+          "x-dimension": "length",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -393,6 +400,7 @@
           ]
         },
         "travel_z": {
+          "x-dimension": "length",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -403,6 +411,7 @@
           ]
         },
         "spindle_max_speed": {
+          "x-dimension": "frequency",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -413,6 +422,7 @@
           ]
         },
         "power": {
+          "x-dimension": "power",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -423,6 +433,7 @@
           ]
         },
         "pump_pressure": {
+          "x-dimension": "pressure",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -433,6 +444,7 @@
           ]
         },
         "press_brake_force": {
+          "x-dimension": "force",
           "allOf": [
             {
               "$ref": "common.schema.json#/$defs/fact"
@@ -523,12 +535,15 @@
           ],
           "properties": {
             "x": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "y": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "z": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             }
           }
@@ -2745,6 +2760,7 @@
           ]
         },
         "thickness": {
+          "x-dimension": "length",
           "$ref": "common.schema.json#/$defs/quantity_fact"
         },
         "coating": {
@@ -2828,9 +2844,11 @@
               "$ref": "common.schema.json#/$defs/text"
             },
             "size": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity"
             },
             "thickness": {
+              "x-dimension": "length",
               "$ref": "common.schema.json#/$defs/quantity"
             },
             "orientation": {
@@ -2855,7 +2873,8 @@
           ],
           "properties": {
             "limits": {
-              "description": "the measured range of the characteristic",
+              "description": "the range of the characteristic, measured or published",
+              "x-dimension": "any",
               "$ref": "common.schema.json#/$defs/quantity"
             },
             "distribution": {
@@ -2863,6 +2882,7 @@
             },
             "uncertainty": {
               "description": "the measurement uncertainty",
+              "x-dimension": "any",
               "$ref": "common.schema.json#/$defs/quantity"
             },
             "samples": {

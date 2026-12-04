@@ -218,7 +218,7 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `limits` | `quantity` | yes | the measured range of the characteristic |
+| `limits` | `quantity` | yes | the range of the characteristic, measured or published |
 | `distribution` | `text` | no |  |
 | `uncertainty` | `quantity` | no | the measurement uncertainty |
 | `samples` | `integer` | no | the number of measured samples: required unless the source kind is supplier |

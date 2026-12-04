@@ -13,7 +13,7 @@ namespace Records.Product;
 /** The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults. */
 @summary("benchhand product record (design/product.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/product.schema.json")
-@extension("x-version", "1.2.1")
+@extension("x-version", "1.3.0")
 model Product {
   record_version: Common.record_version;
 
@@ -459,6 +459,7 @@ model use_case {
   users: Common.text_fact;
   environment: {
     /** the operating temperature range, deg_C */
+    @extension("x-dimension", "temperature")
     temperature: Common.quantity_fact;
 
     heat_sources: Common.text_fact;
@@ -472,11 +473,17 @@ model use_case {
   loads: ProductUseCaseLoads0 | Common.fact_open;
 
   motion: {
+    @extension("x-dimension", #["speed", "frequency"])
     speed: Common.quantity_fact;
+
+    @extension("x-dimension", #["length", "plane_angle"])
     range: Common.quantity_fact;
+
     duty_cycle: Common.text_fact;
     friction: Common.text_fact;
     wear: Common.text_fact;
+
+    @extension("x-dimension", #["time", "cycle_count"])
     service_life: Common.quantity_fact;
   };
 
@@ -518,9 +525,12 @@ model use_case {
   };
   logistics: {
     /** how many, in count */
+    @extension("x-dimension", "count")
     quantity: Common.quantity_fact;
 
     budget: Common.money_fact;
+
+    @extension("x-dimension", "time")
     lead_time: Common.quantity_fact;
     maintenance: Common.text_fact;
     repair: Common.text_fact;
