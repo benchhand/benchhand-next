@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json",
+  "title": "version.parts arguments, provisional",
+  "description": "Provisional: the arguments of version.parts, which reads a sealed version and writes nothing (spec 003, FR-054). Without version it reads the latest sealed version; with pn it reads that one part. The payload is VersionPartsPayload. The tool descriptor joins once spec 011's descriptor contract lands",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The sealed version to read; absent reads the latest one",
+      "$ref": "../record/common.schema.json#/$defs/version"
+    },
+    "pn": {
+      "description": "The one part to read; absent reads every part and the assembly-wide outputs",
+      "$ref": "../record/common.schema.json#/$defs/pn"
+    }
+  },
+  "examples": [
+    {},
+    {
+      "version": "v4",
+      "pn": "LMP-0001"
+    }
+  ],
+  "$defs": {
+    "VersionPartsPayload": {
+      "description": "The parts of a sealed version, each with the outputs built for it, then the outputs that no part lists. That each output is a files key of the version's manifest.json, that a part's outputs are its build.json outputs, and that assembly_outputs is absent exactly when the call gave a pn, are tool rules, not schema rules",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "path",
+        "manifest_sha256",
+        "build_digest",
+        "parts"
+      ],
+      "properties": {
+        "version": {
+          "description": "The sealed version's label",
+          "$ref": "../record/common.schema.json#/$defs/version"
+        },
+        "path": {
+          "description": "The sealed version folder, project-relative",
+          "$ref": "#/$defs/version_folder"
+        },
+        "manifest_sha256": {
+          "description": "The version digest: the sha256 of the raw bytes of the version's manifest.json",
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        },
+        "build_digest": {
+          "description": "The build digest of the staged build the version sealed",
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        },
+        "parts": {
+          "description": "The version's parts, or the one part the call named; empty when the version has none",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sealed_part"
+          }
+        },
+        "assembly_outputs": {
+          "description": "The outputs that no part lists; absent when the call gave a pn",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part_output"
+          }
+        }
+      },
+      "examples": [
+        {
+          "version": "v4",
+          "path": ".benchhand/sealed/versions/v4",
+          "manifest_sha256": "9f2c4e1a7b3d5f6e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7",
+          "build_digest": "6b1d0e2f3a4c5b6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "rev": "X2",
+              "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "outputs": [
+                {
+                  "path": "build/parts/LMP-0001.step",
+                  "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+                  "present": false
+                }
+              ]
+            }
+          ],
+          "assembly_outputs": [
+            {
+              "path": "build/assembly.step",
+              "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+              "present": true
+            }
+          ]
+        },
+        {
+          "version": "v1",
+          "path": ".benchhand/sealed/versions/v1",
+          "manifest_sha256": "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+          "build_digest": "f9e8d7c6b5a40312f9e8d7c6b5a40312f9e8d7c6b5a40312f9e8d7c6b5a40312",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "rev": "X1",
+              "outputs": []
+            }
+          ]
+        }
+      ]
+    },
+    "sealed_part": {
+      "description": "One part of a sealed version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "outputs"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../record/common.schema.json#/$defs/pn"
+        },
+        "rev": {
+          "description": "The part's revision when the version was sealed",
+          "$ref": "../record/common.schema.json#/$defs/revision"
+        },
+        "source_sha256": {
+          "description": "sha256 of the model source the build read",
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        },
+        "outputs": {
+          "description": "The outputs built for the part; empty for a prototype version's part",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part_output"
+          }
+        }
+      }
+    },
+    "part_output": {
+      "description": "One output of a sealed version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "present"
+      ],
+      "properties": {
+        "path": {
+          "description": "The output's path within the version folder, under build/",
+          "$ref": "#/$defs/version_output_path"
+        },
+        "sha256": {
+          "description": "sha256 of the output's bytes, as the version's manifest.json records it",
+          "$ref": "../record/common.schema.json#/$defs/sha256"
+        },
+        "present": {
+          "description": "Whether the bytes are in this clone; false when the storage choice keeps them out of it",
+          "type": "boolean"
+        }
+      }
+    },
+    "version_folder": {
+      "description": "A sealed version folder: .benchhand/sealed/versions/<V>",
+      "type": "string",
+      "pattern": "^\\.benchhand/sealed/versions/v[1-9][0-9]*$"
+    },
+    "version_output_path": {
+      "description": "A path within a version folder, under build/, with / separators and no .. anywhere",
+      "type": "string",
+      "pattern": "^build/[^/\\\\][^\\\\]*$",
+      "not": {
+        "pattern": "\\.\\."
+      }
+    }
+  }
+}

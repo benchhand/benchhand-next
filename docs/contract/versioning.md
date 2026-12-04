@@ -385,6 +385,24 @@ Two seals of one label leave two claims with different file names. A git merge k
 
 The generated Python model drops the `not` rules and `uniqueItems`, so `benchhand_contracts.SealIntent` checks each intent it builds against the published schema. The seal writes `carried` in order of `kind`, then `subject`, with each pair once: a tool rule, not a schema rule. Spec 003 owns it. Migration note: none, because no file of this shape existed before.
 
+`version/parts.schema.json` (version `0.1.0`) is provisional. Its root, `VersionPartsInput`, is the arguments of `version.parts`: an optional `version` and an optional `pn`, and no other key (spec 003, FR-054). Its `$defs` hold the payload, `VersionPartsPayload`, which requires `version`, `path`, `manifest_sha256`, `build_digest` and `parts`, with `assembly_outputs` optional. Each part requires `pn` and `outputs`, with `rev` and `source_sha256` optional. Each output, in a part's `outputs` or in `assembly_outputs`, requires three fields:
+
+- `path`, under `build/` within the version folder, with no `..`
+- `sha256`, the output's sha256 in the version's `manifest.json`
+- `present`, false when the storage choice keeps the bytes out of the clone
+
+That `assembly_outputs` is absent exactly when the call gave a `pn` is a tool rule, not a schema rule. The `x-tool` descriptor isn't in this version; it joins once spec 011's descriptor contract lands. The contract goes to `1.0.0` when spec 24 registers the tool in phase 3. Spec 003 owns it. Migration note: none, because no message of this shape existed before.
+
+`version/seal.schema.json` (version `0.1.0`) is provisional. Its root, `VersionSealInput`, is the arguments of `version.seal`, and takes no key yet: `idempotency_key` and the `x-tool` descriptor join together once spec 004's `IdempotencyKey` scalar lands (analyze C6). Its `$defs` hold the payload, `VersionSealPayload` (spec 003, FR-030, FR-050, FR-057, FR-058, FR-060 and FR-064). It requires `version`, `path`, `manifest_sha256`, `build_digest`, `carried`, `not_carried`, `managed_files_restored`, `staging_removed` and `staging_retained_bytes`, with `recovered` optional:
+
+- A `carried` entry is a seal intent's carried check, its `kind` from `record/bundle-manifest`'s `BundleKind`, never `versions`, with its `sealed_path` under `.benchhand/sealed/`.
+- A `not_carried` entry is a carried check's three fields with a `reason`: `other_build`, `changed_input`, `manifest_unverified` or `writer_unverified`. An `if` requires `changed_inputs` when the reason is `changed_input` and refuses it otherwise.
+- `managed_files_restored` lists `.benchhand/.gitignore` or `.benchhand/.gitattributes`, each at most once.
+- `staging_removed` lists job ids, and `staging_retained_bytes` is a non-negative integer.
+- `recovered` names the version label of the interrupted seal this seal completed. What recovery completed is a stub until the spec names its identifiers.
+
+The contract goes to `1.0.0` when spec 24 registers the tool in phase 3. Spec 003 owns it. Migration note: none, because no message of this shape existed before.
+
 `record/service-scope.schema.json` (version `0.1.0`) is provisional. It is the service-class table, which ships once as package data, `benchhand_core/record/evidence/data/service-scope.yaml` (spec 007, FR-032, research R2). It requires `always_in_scope`, a list of obligation family prefixes, and `classes`, which maps each service class to a `ServiceClassPolicy`. A policy requires five fields and refuses any other key:
 
 - `families`, a list of family prefixes, or `all`

@@ -90,3 +90,5 @@ import "./tool/audit.tsp";
 import "./tool/descriptor.tsp";
 import "./tool/provenance.tsp";
 import "./tool/registry.tsp";
+import "./version/parts.tsp";
+import "./version/seal.tsp";

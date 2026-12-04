@@ -1,0 +1,46 @@
+...@../../classes
+direction: right
+
+"version_parts": {
+  class: document
+  label: "parts  «document»"
+  shape: sql_table
+  "version": "version"
+  "pn": "pn"
+}
+"aggregate__version_parts__VersionPartsPayload": {
+  class: aggregate
+  label: "VersionPartsPayload"
+  "version_parts__VersionPartsPayload": {
+    class: owned
+    label: "VersionPartsPayload  «type»"
+    shape: sql_table
+    "version": "version" { constraint: "req" }
+    "path": "version_folder" { constraint: "req" }
+    "manifest_sha256": "sha256" { constraint: "req" }
+    "build_digest": "sha256" { constraint: "req" }
+    "parts": "sealed_part[]" { constraint: "req" }
+    "assembly_outputs": "part_output[]"
+  }
+  "version_parts__sealed_part": {
+    class: owned
+    label: "sealed_part  «type»"
+    shape: sql_table
+    "pn": "pn" { constraint: "req" }
+    "rev": "revision"
+    "source_sha256": "sha256"
+    "outputs": "part_output[]" { constraint: "req" }
+  }
+  "version_parts__part_output": {
+    class: owned
+    label: "part_output  «type»"
+    shape: sql_table
+    "path": "version_output_path" { constraint: "req" }
+    "sha256": "sha256" { constraint: "req" }
+    "present": "boolean" { constraint: "req" }
+  }
+}
+
+"aggregate__version_parts__VersionPartsPayload"."version_parts__sealed_part"."outputs" -> "aggregate__version_parts__VersionPartsPayload"."version_parts__part_output": "outputs [0..*]" { class: composition }
+"aggregate__version_parts__VersionPartsPayload"."version_parts__VersionPartsPayload"."parts" -> "aggregate__version_parts__VersionPartsPayload"."version_parts__sealed_part": "parts [0..*]" { class: composition }
+"aggregate__version_parts__VersionPartsPayload"."version_parts__VersionPartsPayload"."assembly_outputs" -> "aggregate__version_parts__VersionPartsPayload"."version_parts__part_output": "assembly_outputs [0..*]" { class: composition }

@@ -415,3 +415,49 @@ def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> No
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [True] * len(valid) + [False] * len(MANIFEST_REFUSED)
+
+
+PARTS = "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json"
+SEAL = "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json"
+PARTS_PAYLOAD = f"{PARTS}#/$defs/VersionPartsPayload"
+SEAL_PAYLOAD = f"{SEAL}#/$defs/VersionSealPayload"
+NOT_CARRIED_REASONS = {"other_build", "changed_input", "manifest_unverified", "writer_unverified"}
+
+
+def _payload_example(contract: str, definition: str) -> dict[str, Any]:
+    doc = json.loads((CONTRACTS / "version" / f"{contract}.schema.json").read_text())
+    return copy.deepcopy(doc["$defs"][definition]["examples"][0])
+
+
+def test_a_parts_payload_with_per_part_and_assembly_wide_outputs_validates() -> None:
+    payload = _payload_example("parts", "VersionPartsPayload")
+    assert payload["parts"][0]["outputs"], "the example lists an output built for a part"
+    assert payload["assembly_outputs"], "the example lists an assembly-wide output"
+    assert {output["present"] for part in payload["parts"] for output in part["outputs"]} | {
+        output["present"] for output in payload["assembly_outputs"]
+    } == {True, False}
+    assert list(violations(PARTS_PAYLOAD, payload)) == []
+
+
+def test_a_seal_payload_with_every_not_carried_reason_validates() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    assert sorted(entry["reason"] for entry in payload["not_carried"]) == sorted(NOT_CARRIED_REASONS)
+    assert list(violations(SEAL_PAYLOAD, payload)) == []
+
+
+def test_an_unknown_not_carried_reason_is_refused() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    payload["not_carried"][0]["reason"] = "stale_build"
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        ("/not_carried/0/reason", f"{SEAL}#/$defs/not_carried_reason/enum")
+    ]
+
+
+def test_a_changed_input_reason_without_its_changed_inputs_is_refused() -> None:
+    payload = _payload_example("seal", "VersionSealPayload")
+    (entry,) = (entry for entry in payload["not_carried"] if entry["reason"] == "changed_input")
+    del entry["changed_inputs"]
+    index = payload["not_carried"].index(entry)
+    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
+        (f"/not_carried/{index}", f"{SEAL}#/$defs/not_carried_entry/then/required")
+    ]
