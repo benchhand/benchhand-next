@@ -20,6 +20,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.model import BomRow, Part, as_json
 from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory
+from benchhand_core.record.rules.roles import BOM_ROLES, ResolvedOccurrence
 
 BOM = documents.BOM.path
 PART_COLUMNS = ("rev", "title", "material", "process", "make_buy", "supplier")
@@ -308,17 +309,23 @@ def totals(rows: list[BomRow]) -> dict[str, int]:
     return quantities
 
 
-def _quantities(rows: list[BomRow], placed: Inventory) -> list[Finding]:
-    """A PN with explicit occurrences and a BOM row has a BOM quantity equal to its number of occurrences. A PN
-    with no BOM row is no quantity finding, as the pin's rule has it: rules/completeness.py reports it, or names its
-    check as skipped."""
+def _quantities(
+    rows: list[BomRow], placed: Inventory, resolved: Mapping[str, ResolvedOccurrence] | None
+) -> list[Finding]:
+    """A PN with explicit occurrences and a BOM row has a BOM quantity equal to its number of occurrences that place
+    a part number: those the `resolved` roles give product or kit (FR-048). With no resolution (a refused
+    inventory) every occurrence counts, as before. A PN with no BOM row is no quantity finding, as the pin's rule
+    has it: rules/completeness.py reports it, or names its check as skipped."""
     findings: list[Finding] = []
     quantities = totals(rows)
-    explicit_pns = dict.fromkeys(
-        occurrence.pn for occurrence in placed.occurrences.values() if occurrence.explicit
-    )
+    counted = [
+        occurrence
+        for ident, occurrence in placed.occurrences.items()
+        if resolved is None or (ident in resolved and resolved[ident].role in BOM_ROLES)
+    ]
+    explicit_pns = dict.fromkeys(occurrence.pn for occurrence in counted if occurrence.explicit)
     for pn in explicit_pns:
-        occurrences = placed.of(pn)
+        occurrences = [occurrence for occurrence in counted if occurrence.pn == pn]
         quantity = quantities.get(pn)
         if quantity is None or quantity == len(occurrences):
             continue
@@ -336,9 +343,11 @@ def check(
     parts: Mapping[str, Part],
     placed: Inventory | None,
     refused: Collection[str] = frozenset(),
+    resolved: Mapping[str, ResolvedOccurrence] | None = None,
 ) -> list[Finding]:
     """The BOM's findings. A row whose part.yaml the reader `refused` as too large is compared with nothing: the
-    reader's `record.too_large` is its one finding (FR-026)."""
+    reader's `record.too_large` is its one finding (FR-026). `resolved` is the role resolution, None where the
+    inventory is refused and no role can be resolved."""
     findings = [
         finding
         for index in range(len(rows))
@@ -351,5 +360,5 @@ def check(
             message = f"BOM quantity check skipped: {TOO_LARGE_REASON}, so no occurrence is counted"
             findings.append(info("record.check_skipped", documents.ASSEMBLY.path, message))
     elif placed is not None:
-        findings.extend(_quantities(rows, placed))
+        findings.extend(_quantities(rows, placed, resolved))
     return findings
