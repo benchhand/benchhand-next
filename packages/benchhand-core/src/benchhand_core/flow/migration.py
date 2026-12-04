@@ -48,7 +48,7 @@ publish, so `migrate` refuses with `flow.write.conflict`, writes nothing, and a 
 
 Known limits:
 
-- STUB(bhn-kumu): the whole-record contract check reads through the record store, which opens each document by
+- STUB(bhn-cisl): the whole-record contract check reads through the record store, which opens each document by
   path. It follows a symbolic link at a document that isn't a flow effect target, such as assembly.yaml, and
   reads a hard link's shared file as the project's own. FR-062 refuses a link, so until a confined, no-follow
   reader replaces it the check can judge a document outside the project through a link, symbolic or hard, that
@@ -645,7 +645,7 @@ def _record_refusals(at: ProjectAnchor) -> tuple[Finding, ...]:
     moved = (error(MOVED, documents.HW, _MOVED),)
     if not _names_anchor(at):
         return moved
-    # STUB(bhn-kumu): the record store's reader opens each document by path and follows a symbolic link at a
+    # STUB(bhn-cisl): the record store's reader opens each document by path and follows a symbolic link at a
     # document that isn't a flow effect target, such as assembly.yaml, which FR-062 refuses; a confined, no-follow
     # read (read_confined) replaces it.
     read = read_evaluation_record(at.path)
