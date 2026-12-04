@@ -152,13 +152,13 @@ def assess_part(root: Path, pn: str, part: Part) -> PartFidelity:
     """The basis and findings of the bought part `pn` of the record at `root`, as `assess` gives them; not cleared
     when the record root is absent, refused or can't be opened."""
     return _in_record(
-        root, lambda record: _assess_part(record, pn, part), lambda found: PartFidelity(Basis.not_cleared, found)
+        root,
+        lambda record: _assess_part(record, pn, part),
+        lambda found: PartFidelity(Basis.not_cleared, found),
     )
 
 
-def _in_record[T](
-    root: Path, use: Callable[[SafeRoot], T], unread: Callable[[tuple[Finding, ...]], T]
-) -> T:
+def _in_record[T](root: Path, use: Callable[[SafeRoot], T], unread: Callable[[tuple[Finding, ...]], T]) -> T:
     """`use` of the record root `hw/` of the project at `root`, held for the call; `unread` of the findings of a
     project or record root that is absent (none), refused or can't be opened."""
     try:
