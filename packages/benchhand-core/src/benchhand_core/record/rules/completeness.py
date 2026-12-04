@@ -21,9 +21,8 @@ this rule doesn't judge it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-
-from benchhand_contracts.models.record.assembly_schema import Role
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info
@@ -37,7 +36,6 @@ UNUSED_PART = "record.unused_part"
 MISSING_PART = "bom.missing_part"
 UNUSED_CHECK = "unused-part-folder check"
 BOM_ROW_CHECK = "BOM-row check"
-BOM_ROLES = frozenset({Role.product, Role.kit})  # the roles that place a part number (spec 006 FR-048)
 BOM_REFUSED_REASON = (
     f"{BOM} is past a work limit, so it was not read"  # the one skip of each check that needs it
 )
@@ -80,29 +78,57 @@ def _covered(read: RecordRead, placed: Inventory) -> frozenset[str]:
     )
 
 
-def _placed_parts(read: RecordRead, placed: Inventory) -> frozenset[str]:
+def unread_parts(read: RecordRead, resolved: Mapping[str, roles.ResolvedOccurrence]) -> frozenset[str]:
+    """The placed part numbers whose part.yaml exists but didn't read: each has no part record, and the reader's
+    finding names its path. Such a part is refused, never absent (FR-026)."""
+    unread = {error.path for error in read.errors}
+    return frozenset(
+        found.pn
+        for found in resolved.values()
+        if found.pn not in read.parts and documents.part(found.pn).path in unread
+    )
+
+
+def _placed_parts(
+    read: RecordRead, placed: Inventory, resolved: Mapping[str, roles.ResolvedOccurrence]
+) -> frozenset[str]:
     """The placed part numbers that need a BOM row: each one a product or kit occurrence places, unless another
     finding already names it. A context or tooling occurrence places none (spec 006 FR-002, FR-048); each role is
     the role resolver's."""
-    assert read.assembly is not None  # an inventory exists only for an assembly.yaml that read
-    resolved = roles.resolve_occurrences(read.assembly, read.parts, placed)
     placed_pns = frozenset(
-        occurrence.pn for ident, occurrence in placed.occurrences.items() if resolved[ident].role in BOM_ROLES
+        occurrence.pn
+        for ident, occurrence in placed.occurrences.items()
+        if resolved[ident].role in roles.BOM_ROLES
     )
     return placed_pns - _covered(read, placed)
 
 
-def completeness(read: RecordRead, placed: Inventory | None) -> Completeness:
+def resolution(read: RecordRead, placed: Inventory | None) -> dict[str, roles.ResolvedOccurrence] | None:
+    """The role resolution of `placed`'s occurrences, or None where it can't run: no assembly.yaml, or an
+    inventory that is refused or past the size budget."""
+    if read.assembly is None or placed is None or placed.refused:
+        return None
+    return roles.resolve_occurrences(read.assembly, read.parts, placed)
+
+
+def completeness(
+    read: RecordRead,
+    placed: Inventory | None,
+    resolved: Mapping[str, roles.ResolvedOccurrence] | None = None,
+) -> Completeness:
     """The unused part folders and the placed part numbers with no BOM row of the record `read`; `placed` is its
-    assembly's inventory, or None when assembly.yaml did not read."""
+    assembly's inventory, or None when assembly.yaml did not read. `resolved` is the role resolution of `placed`,
+    resolved here when not given."""
     if placed is None or placed.refused:
         return Completeness(unused_parts=None, missing_bom_rows=None)
+    if resolved is None:
+        resolved = resolution(read, placed) or {}
     used = {occurrence.pn for occurrence in placed.occurrences.values()}
     unused = frozenset(pn for pn in read.parts if pn not in used)
     if read.bom is None:
         return Completeness(unused_parts=unused, missing_bom_rows=None)
     rows = {row.pn for row in read.bom}
-    return Completeness(unused_parts=unused, missing_bom_rows=_placed_parts(read, placed) - rows)
+    return Completeness(unused_parts=unused, missing_bom_rows=_placed_parts(read, placed, resolved) - rows)
 
 
 def _skipped(check: str, path: str, why: str) -> Finding:
@@ -135,10 +161,14 @@ def _skips(read: RecordRead, placed: Inventory | None) -> list[Finding]:
     return []
 
 
-def check(read: RecordRead, placed: Inventory | None) -> list[Finding]:
+def check(
+    read: RecordRead,
+    placed: Inventory | None,
+    resolved: Mapping[str, roles.ResolvedOccurrence] | None = None,
+) -> list[Finding]:
     """Validate's completeness findings: one per unused part folder and per placed part number with no BOM row,
     and one skip per check that didn't run."""
-    result = completeness(read, placed)
+    result = completeness(read, placed, resolved)
     findings = _skips(read, placed)
     for pn in sorted(result.unused_parts or ()):
         findings.append(error(UNUSED_PART, part_folder(pn), unused_part_message(pn), subject=pn))
