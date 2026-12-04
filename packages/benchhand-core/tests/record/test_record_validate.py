@@ -42,6 +42,7 @@ from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
 
 from .evidence.conftest import build
+from .test_existing_parts import interface
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -1981,8 +1982,14 @@ def add_bom_row(root: Path, pn: str) -> None:
 
 
 def us1_record(root: Path) -> Path:
-    """US1: one existing part, one tooling occurrence and one kit occurrence beside the product."""
+    """US1: one existing part, mounted to a product part by one interface (FR-009), one tooling occurrence and
+    one kit occurrence beside the product."""
     place_existing(root, EXISTING_PN)
+    edit(
+        root,
+        "interfaces.yaml",
+        lambda document: document["interfaces"].append(interface("IF-900", "@existing-one", "LMP-0001")),
+    )
     place_with_role(root, TOOLING_PN, "tooling")
     place_with_role(root, KIT_PN, "kit")
     add_bom_row(root, KIT_PN)
