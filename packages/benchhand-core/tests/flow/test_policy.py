@@ -222,7 +222,7 @@ def test_auto_on_a_commitment_gate_is_refused_at_load(lamp_arm: Path, hybrid: Fl
 
     findings = _refused(_service(lamp_arm, hybrid).load())
 
-    assert {(finding.path, finding.pointer) for finding in findings} == {(POLICY, "/gates/*/*")}
+    assert {(finding.path, finding.pointer) for finding in findings} == {(POLICY, "/gates/*/mode")}
 
 
 def test_a_policy_naming_a_gate_the_flow_does_not_declare_is_refused_at_load(

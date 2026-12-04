@@ -13,6 +13,7 @@ from importlib.resources import files
 from typing import Any
 
 import pytest
+import yaml
 from benchhand_contracts import (
     ContractViolation,
     UnknownSchemaError,
@@ -263,8 +264,8 @@ def test_violations_with_an_explicit_registry_judge_its_schemas_and_leave_the_de
 
 
 def test_violations_with_an_explicit_registry_redact_a_nested_dynamic_key() -> None:
-    """The redactor reads the explicit registry: a map key is written as *, and so is every key below it; a
-    declared property above the map stays."""
+    """The redactor reads the explicit registry: a map key is written as *, a key the map's value schema
+    declares stays (owner decision A, bhn-mol-fvtx.3), and a declared property above the map stays."""
     nested = {
         "type": "object",
         "properties": {
@@ -278,7 +279,7 @@ def test_violations_with_an_explicit_registry_redact_a_nested_dynamic_key() -> N
     (found,) = violations(SYNTHETIC, {"groups": {"private-key": {"n": "x"}}}, registry=fresh)
     assert (found.pointer, found.public_pointer, found.schema_path) == (
         "/groups/private-key/n",
-        "/groups/*/*",
+        "/groups/*/n",
         f"{SYNTHETIC}#/properties/groups/additionalProperties/properties/n/type",
     )
 
@@ -525,16 +526,41 @@ def _map_of_marked(keyword: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("keyword", ["additionalProperties", "patternProperties"])
-def test_a_violation_below_a_map_key_has_every_key_masked_even_one_the_value_schema_declares(
-    keyword: str,
-) -> None:
-    """A map's value schema is reached through a key the instance picks, so it authorizes no key below it."""
+def test_a_violation_below_a_map_key_prints_a_key_the_value_schema_declares(keyword: str) -> None:
+    """Owner decision A (bhn-mol-fvtx.3): the value schema's allOf conjunct declares ``marker``, so it prints;
+    the map key, which the instance picks, stays masked."""
     fresh = Registry().with_resource(
         SYNTHETIC, Resource.from_contents(_synthetic_document(_map_of_marked(keyword)))
     )
     (found,) = violations(SYNTHETIC, {"k": {"marker": 7}}, registry=fresh)
     assert found.pointer == "/k/marker"
-    assert found.public_pointer == "/*/*"
+    assert found.public_pointer == "/*/marker"
+
+
+@pytest.mark.parametrize("keyword", ["additionalProperties", "patternProperties"])
+def test_a_key_the_map_value_schema_does_not_declare_stays_masked(keyword: str) -> None:
+    schema = _map_of_marked(keyword)
+    assert _redacted(schema, "private-key", "marker") == "/*/marker"
+    assert _redacted(schema, "marker", "other") == "/*/*"
+    assert _redacted(schema, "marker") == "/*"
+
+
+def test_a_pattern_value_schema_applies_to_a_key_that_properties_also_names() -> None:
+    """The validator applies every matching pattern next to the named property, so the walk must too."""
+    schema = {
+        "type": "object",
+        "properties": {"known": True},
+        "patternProperties": {"^": {"properties": {"marker": {"type": "string"}}}},
+    }
+    assert _redacted(schema, "known", "marker") == "/known/marker"
+    assert _redacted(schema, "instance-key", "marker") == "/*/marker"
+    assert _redacted(schema, "known", "other") == "/known/*"
+
+
+def test_a_key_only_a_branch_of_a_map_value_schema_declares_stays_masked() -> None:
+    value = {"oneOf": [{"type": "object", "properties": {"marker": {"type": "string"}}}, {"type": "object"}]}
+    schema = {"type": "object", "additionalProperties": value}
+    assert _redacted(schema, "k", "marker") == "/*/*"
 
 
 def test_a_malformed_id_in_an_unused_anyof_branch_leaves_the_real_finding() -> None:
@@ -563,3 +589,87 @@ def test_a_key_under_a_ref_into_a_schema_whose_id_is_no_string_is_masked() -> No
         "$defs": {"odd": {"$id": 5, "properties": {"k": {"properties": {"name": {"type": "string"}}}}}},
     }
     assert _redacted(schema, "a", "name") == "/a/*"
+
+
+# A recursive YAML alias builds a list or mapping that holds itself. No JSON text can write one, so the walk
+# that runs before the schema refuses it with the i-json rule at the container that repeats its ancestor.
+COMMON_ID = f"{CONTRACTS}record/common.schema.json"  # its root accepts any JSON value
+
+
+@pytest.mark.parametrize(
+    ("text", "pointer", "public_pointer"),
+    [("- &loop [*loop]", "/0/0", "/0/0"), ("a: &loop {b: *loop}", "/a/b", "/*/*")],
+    ids=["list", "mapping"],
+)
+def test_a_container_that_holds_itself_is_refused_not_walked_forever(
+    text: str, pointer: str, public_pointer: str
+) -> None:
+    instance = yaml.safe_load(text)
+    (found,) = violations(COMMON_ID, instance)
+    assert (found.pointer, found.public_pointer, found.schema_path, found.message) == (
+        pointer,
+        public_pointer,
+        "",
+        validation.I_JSON_RULE,
+    )
+    with pytest.raises(ContractViolation, match="i-json"):
+        validate(COMMON_ID, instance)
+
+
+def test_a_container_reached_twice_without_a_cycle_is_accepted() -> None:
+    instance = yaml.safe_load("a: &shared {k: [1]}\nb: *shared\nc: [*shared, *shared]")
+    assert instance["a"] is instance["b"]
+    assert violations(COMMON_ID, instance) == []
+    instance["a"]["k"].append(float("nan"))  # every path to the shared node is still walked
+    (found,) = violations(COMMON_ID, instance)
+    assert found.pointer == "/a/k/1"
+
+
+DEEP = 100_000
+"""Levels of nesting, past Python's default call-stack depth."""
+
+
+def test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_is_refused() -> None:
+    shared: dict[str, Any] = {"k": "fine"}
+    root: list[Any] = []
+    level = root
+    for _ in range(DEEP - 1):
+        inner: list[Any] = [shared]
+        level.append(inner)
+        level = inner
+    assert violations(COMMON_ID, root) == []
+    level.append(root)
+    (found,) = violations(COMMON_ID, root)
+    assert (found.pointer, found.message) == ("/0" + "/1" * (DEEP - 1), validation.I_JSON_RULE)
+
+
+# YAML builds containers JSON has no form for: !!omap and !!pairs give a list of tuples, which can alias back to
+# the list, !!set gives a set, !!binary gives bytes, and a mapping key can be null, a number or a boolean. Each is
+# refused with the i-json rule at the container, before a permissive schema could accept it or the walk could miss
+# an edge through it.
+@pytest.mark.parametrize(
+    ("text", "pointer", "public_pointer"),
+    [
+        ("a: &loop !!omap [k: *loop]", "/a/0", "/*/0"),
+        ("a: &loop !!pairs [k: *loop]", "/a/0", "/*/0"),
+        ("a: !!set {k}", "/a", "/*"),
+        ("a: [1, {null: &loop [*loop]}]", "/a/1", "/*/1"),
+        ("a: {1: &loop [*loop]}", "/a", "/*"),
+        ("a: {true: x}", "/a", "/*"),
+        ("a: !!binary YQ==", "/a", "/*"),
+    ],
+    ids=["omap-cycle", "pairs-cycle", "set", "null-key", "integer-key", "boolean-key", "binary"],
+)
+def test_a_container_json_cannot_write_is_refused_at_the_container(
+    text: str, pointer: str, public_pointer: str
+) -> None:
+    instance = yaml.safe_load(text)
+    (found,) = violations(COMMON_ID, instance)
+    assert (found.pointer, found.public_pointer, found.schema_path, found.message) == (
+        pointer,
+        public_pointer,
+        "",
+        validation.I_JSON_RULE,
+    )
+    with pytest.raises(ContractViolation, match="i-json"):
+        validate(COMMON_ID, instance)

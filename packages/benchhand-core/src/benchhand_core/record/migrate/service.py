@@ -36,6 +36,11 @@ from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.migrate import inventory as scanning
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
+from benchhand_core.record.rules.stage_documents import (
+    FlowUnreadableError,
+    StageOutputs,
+    shipped_stage_outputs,
+)
 from benchhand_core.record.validate import validate
 
 # The prototype product.yaml under hw/, the one file whose record_version picks the rules.
@@ -236,7 +241,7 @@ def _plan(root: Path, from_version: int, product: Any) -> _Plan:
 
 
 def _validate_copy(
-    root: Path, inventory: Inventory, changes: tuple[FileChange, ...]
+    root: Path, inventory: Inventory, changes: tuple[FileChange, ...], outputs: StageOutputs
 ) -> tuple[tuple[Finding, ...], list[Finding]]:
     """The validation findings of a real copy of the migrated record, its files under design/ as a future
     apply copies them, and any refusal or cleanup warning about the copy itself."""
@@ -250,7 +255,7 @@ def _validate_copy(
         incomplete = scanning.copy_complete(inventory, copy)
         if incomplete is not None:
             return (), [incomplete]
-        return tuple(validate(copy)), notes
+        return tuple(validate(copy, stage_outputs=outputs)), notes
     except ScanError as failure:
         return (), [failure.finding()]
     finally:
@@ -270,12 +275,12 @@ def _cleanup_failed(failure: OSError, fix: str) -> Finding:
     )
 
 
-def _checked(root: Path, from_version: int, product: Any) -> _Plan:
+def _checked(root: Path, from_version: int, product: Any, outputs: StageOutputs) -> _Plan:
     """The plan, with the validation of its migrated copy in `remaining`."""
     plan = _plan(root, from_version, product)
     if plan.migration.status == MigrationStatus.refused:
         return plan
-    remaining, notes = _validate_copy(root, plan.inventory, plan.migration.changes)
+    remaining, notes = _validate_copy(root, plan.inventory, plan.migration.changes, outputs)
     findings = (*plan.migration.findings, *notes)
     refused = _blocking(remaining) or _blocking(notes)
     status = MigrationStatus.refused if refused else MigrationStatus.ready
@@ -284,7 +289,7 @@ def _checked(root: Path, from_version: int, product: Any) -> _Plan:
     )
 
 
-def _current(root: Path) -> Migration:
+def _current(root: Path, outputs: StageOutputs) -> Migration:
     """A record_version 3 record under hw/: nothing to migrate, with the validation of its copy."""
     note = info(
         "migrate.current",
@@ -298,7 +303,7 @@ def _current(root: Path) -> Migration:
         return _refused(RECORD_VERSION, failure.finding())
     if _blocking(findings):
         return _refused(RECORD_VERSION, *findings)
-    remaining, notes = _validate_copy(root, inventory, ())
+    remaining, notes = _validate_copy(root, inventory, (), outputs)
     status = MigrationStatus.refused if _blocking(notes) else MigrationStatus.current
     return Migration(status, RECORD_VERSION, findings=(note, *findings, *notes), remaining=remaining)
 
@@ -342,9 +347,13 @@ def migrate(root: Path, *, apply: bool = False, resume: bool = False) -> Migrati
     found, product, refusals = source_version(root)
     if refusals or found is None:
         return _refused(found, *refusals)
+    try:  # the packaged flow's stage outputs; a flow that doesn't read refuses the dry run (FR-026)
+        outputs = shipped_stage_outputs()
+    except FlowUnreadableError as failure:
+        return _refused(found, failure.finding())
     if found == RECORD_VERSION:
-        return _current(root)
-    return _checked(root, found, product).migration
+        return _current(root, outputs)
+    return _checked(root, found, product, outputs).migration
 
 
 def undo(_backup: Path) -> Migration:  # the --undo BACKUP argument, refused whatever it names
