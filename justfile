@@ -99,9 +99,17 @@ secrets: (_need "gitleaks")
 secrets-history: (_need "gitleaks")
     gitleaks git --redact --no-banner
 
-# Secrets in the commits after `base` only: the PR range in CI's `hooks` job. Offline.
+# Secrets in the commits after `base` only: the PR range in CI's `hooks` job. Offline. `--diff-merges=remerge`
+# scans what a merge's resolution added, and not the other side's changes again; it handles two-parent merges only,
+# so an octopus merge in the range is refused.
 secrets-range base: (_need "gitleaks")
-    gitleaks git --log-opts="{{base}}..HEAD" --redact --no-banner
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -n "$(git rev-list --min-parents=3 '{{base}}..HEAD')" ]; then
+        echo "secrets-range: an octopus merge in the range; its resolution can't be scanned" >&2
+        exit 1
+    fi
+    gitleaks git --log-opts="--diff-merges=remerge {{base}}..HEAD" --redact --no-banner
 
 # Known vulnerabilities in the locked dependencies. Queries osv.dev, so it fails on a new advisory against a
 # dependency that did not change: CI runs it on a schedule as well as on lockfile changes. It audits the three

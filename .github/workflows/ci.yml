@@ -258,8 +258,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # The PR-range secret scan needs the PR's commits, not just the merge commit.
-          fetch-depth: 0
+          # The PR-range secret scan needs the PR's commits, not just the merge commit; other runs need no history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
