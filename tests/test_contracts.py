@@ -526,7 +526,10 @@ def test_a_changed_input_path_with_a_nul_is_refused() -> None:
     (index,) = (i for i, entry in enumerate(payload["not_carried"]) if entry["reason"] == "changed_input")
     payload["not_carried"][index]["changed_inputs"] = ["design/parts/LMP-0002/part\u0000.yaml"]
     assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        (f"/not_carried/{index}/changed_inputs", f"{SEAL}#/$defs/not_carried_entry/properties/changed_inputs/not")
+        (
+            f"/not_carried/{index}/changed_inputs",
+            f"{SEAL}#/$defs/not_carried_entry/properties/changed_inputs/not",
+        )
     ]
 
 
