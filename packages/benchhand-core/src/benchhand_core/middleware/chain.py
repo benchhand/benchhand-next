@@ -63,6 +63,18 @@ ToolBody = Callable[[CallState], Envelope]
 
 
 @dataclass(frozen=True)
+class PlaceholderBody:
+    """The typed marker of a tool whose descriptor ships but whose body isn't built. It satisfies the registry's
+    body check (011 FR-070), so the descriptor stays in the generated registry, but the registry never lists or
+    dispatches a tool bound to it: a call to it ends as an unknown tool. Calling it is a bug, so it raises."""
+
+    tool: str
+
+    def __call__(self, call: CallState) -> Envelope:
+        raise RuntimeError(f"{self.tool} is a placeholder and is never dispatched")
+
+
+@dataclass(frozen=True)
 class BoundTool:
     """A tool's descriptor with the body that runs it."""
 

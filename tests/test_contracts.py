@@ -505,6 +505,29 @@ def test_a_prototype_parts_payload_with_a_build_digest_is_refused() -> None:
     ]
 
 
+def test_version_parts_is_registered_with_the_data_model_descriptor_and_its_payload() -> None:
+    """Spec 003 data-model.md, version.parts descriptor: read, no stage gate, sync, no key, phase 3, no flag,
+    read-only annotations; the payload is VersionPartsPayload, and the published input carries no x-tool."""
+    registry = json.loads((CONTRACTS.parent / "tools" / "registry.json").read_text())
+    [entry] = [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.parts"]
+    descriptor = entry["descriptor"]
+    published = json.loads((CONTRACTS / "version" / "parts.schema.json").read_text())
+
+    assert {key: value for key, value in descriptor.items() if key != "description"} == {
+        "name": "version.parts",
+        "title": "Parts of a sealed version",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
+    }
+    assert descriptor["description"].startswith("Lists the parts of a sealed version")
+    assert (entry["input"]["id"], entry["payload"]["id"]) == (PARTS, PARTS_PAYLOAD)
+    assert entry["input"]["version"] == entry["payload"]["version"] == published["x-version"]
+    assert not {"x-tool", "x-tool-payload"} & set(published)
+
+
 def test_a_seal_never_writes_a_prototype_version_folder() -> None:
     payload = _payload_example("seal", "VersionSealPayload")
     payload["path"] = "hw/versions/v4"
