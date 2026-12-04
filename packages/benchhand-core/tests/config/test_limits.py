@@ -460,6 +460,9 @@ MOVED_LIMITS = {
     "record.max_document_depth": (64, 1, 256, LimitUnit.levels, False),
     "evidence.yaml_aliases": (1000, 1, 16_000, LimitUnit.entries, False),
     "record.max_part_folders": (5000, 1, 80_000, LimitUnit.entries, False),
+    # spec 005, FR-081
+    "record.max_journal_entries": (10_000, 1, 160_000, LimitUnit.entries, False),
+    "record.max_journal_bytes": (67_108_864, 1, 1_073_741_824, LimitUnit.bytes, False),
     "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars, True),
     # spec 010, research R9
     "providers.hook_timeout_s": (300, 1, 4800, LimitUnit.seconds, False),

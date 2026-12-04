@@ -326,6 +326,18 @@
           "minimum": 1,
           "default": 5000
         },
+        "max_journal_entries": {
+          "description": "The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 10000
+        },
+        "max_journal_bytes": {
+          "description": "The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 67108864
+        },
         "quote_max_chars": {
           "description": "The most characters of a quote a finding shows (spec 007, FR-040)",
           "type": "integer",

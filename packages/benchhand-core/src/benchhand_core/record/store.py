@@ -1370,10 +1370,9 @@ TRANSACTION_RECOVERED = "record.transaction_recovered"
 TRANSACTION_UNRECOVERABLE = "record.transaction_unrecoverable"
 READ_INCONSISTENT = "record.read_inconsistent"
 
-# STUB(bhn-ektj): the journal's bounds, until the limit registry (ADR-0024) holds them. One save of the largest
-# record the read bounds allow stays well inside each.
-MAX_JOURNAL_ENTRIES = WorkLimit("record.max_journal_entries", 10_000, "entries")
-MAX_JOURNAL_BYTES = WorkLimit("record.max_journal_bytes", 64 * 1024 * 1024, "bytes")
+# The journal's bounds (ADR-0024): one save of the largest record the read bounds allow stays well inside each.
+MAX_JOURNAL_ENTRIES = _work_limit("record.max_journal_entries", "entries")
+MAX_JOURNAL_BYTES = _work_limit("record.max_journal_bytes", "bytes")
 _GENERATION_LIMIT = WorkLimit("record.txn_generation_bytes", 32, "bytes")  # the counter's own format
 READ_PASSES = 2  # a read, and the one more FR-081 allows when a transaction starts or commits during it
 
