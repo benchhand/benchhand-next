@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The built benchhand-core wheel runs a job, loads a shipped rule-scope profile and loads both shipped flow profiles,
-when installed outside this checkout."""
+"""The built benchhand-core wheel runs a job, loads a shipped rule-scope profile, loads both shipped flow profiles and
+loads the shipped service-class table, when installed outside this checkout."""
 
 from __future__ import annotations
 
@@ -133,6 +133,20 @@ for name in ("flow.yaml", "hybrid.yaml"):
 """
 
 
+# Runs in the fresh venv: the packaged record/evidence/data/service-scope.yaml loads with no finding and keys every
+# service class but unknown (spec 007, FR-032).
+SCOPE_SCRIPT = """
+import sys
+
+from benchhand_core.record.evidence import scope
+
+assert not scope.__file__.startswith(sys.argv[1]), scope.__file__
+table = scope.shipped()
+assert table.findings == (), table.findings
+assert len(table.classes) == 6, table.classes
+"""
+
+
 @pytest.fixture(scope="module")
 def installed_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A fresh venv with the built benchhand-contracts, benchhand-provider and benchhand-core wheels."""
@@ -176,3 +190,11 @@ def test_the_installed_wheel_loads_the_shipped_flow_profiles_without_a_checkout(
 ) -> None:
     prototype_lists = PACKAGES.parent / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
     _run(tmp_path, installed_python, "-c", FLOW_SCRIPT, PACKAGES.parent, prototype_lists)
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(UV is None, reason="needs uv")
+def test_the_installed_wheel_loads_the_shipped_service_class_table_without_a_checkout(
+    installed_python: Path, tmp_path: Path
+) -> None:
+    _run(tmp_path, installed_python, "-c", SCOPE_SCRIPT, PACKAGES.parent)
