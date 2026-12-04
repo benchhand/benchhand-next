@@ -137,6 +137,10 @@ class StorageSettings(ContractModel):
     """
     The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
     """
+    max_git_file_bytes: Annotated[int, Field(ge=1)] = 65536
+    """
+    The largest git metadata file, in bytes, that storage reads to find the current branch: the .git file, and its gitdir target's HEAD, commondir and gitdir (spec 003, FR-023, research R8)
+    """
 
 
 class AssemblySettings(ContractModel):

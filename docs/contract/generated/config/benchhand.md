@@ -146,6 +146,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `max_path_bytes` | integer | no | The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17) `minimum: 1` |
+| `max_git_file_bytes` | integer | no | The largest git metadata file, in bytes, that storage reads to find the current branch: the .git file, and its gitdir target's HEAD, commondir and gitdir (spec 003, FR-023, research R8) `minimum: 1` |
 
 No other properties are allowed.
 

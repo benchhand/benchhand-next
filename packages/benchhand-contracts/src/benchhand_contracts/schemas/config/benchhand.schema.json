@@ -239,6 +239,12 @@
           "type": "integer",
           "minimum": 1,
           "default": 4096
+        },
+        "max_git_file_bytes": {
+          "description": "The largest git metadata file, in bytes, that storage reads to find the current branch: the .git file, and its gitdir target's HEAD, commondir and gitdir (spec 003, FR-023, research R8)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 65536
         }
       }
     },

@@ -148,6 +148,10 @@ model StorageSettings {
   /** The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17) */
   @minValue(1)
   max_path_bytes?: integer = 4096;
+
+  /** The largest git metadata file, in bytes, that storage reads to find the current branch: the .git file, and its gitdir target's HEAD, commondir and gitdir (spec 003, FR-023, research R8) */
+  @minValue(1)
+  max_git_file_bytes?: integer = 65536;
 }
 
 /** The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21) */
