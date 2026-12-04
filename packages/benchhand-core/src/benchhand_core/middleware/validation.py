@@ -105,9 +105,8 @@ def input_model(schema_id: str) -> type[BaseModel]:
     ``<area>/<stem>.schema.json#/$defs/<Name>`` is ``benchhand_contracts.models.<area>.<stem>_schema.<Name>``, and
     the contract's root is that module's one model that is no ``$defs`` entry, case and separators aside. A
     model is any pydantic model the module defines, a ``RootModel`` included, as the generator counts them.
-    Raise ``InputModelMissing`` when there is none, or more than one: a collision fails loudly, never picks one.
-    The normalisation is a minimal fix for the current registry entries, not collision-proof for future
-    contracts."""
+    Raise ``InputModelMissing`` when there is none, or more than one, or when two names of the schema collide
+    after normalisation: a collision fails loudly, never picks one."""
     document, _, fragment = schema_id.partition("#")
     stem = document.removeprefix(CONTRACTS_URI).removesuffix(SCHEMA_SUFFIX)
     if stem in (document, document.removeprefix(CONTRACTS_URI)):
@@ -120,12 +119,26 @@ def input_model(schema_id: str) -> type[BaseModel]:
     if fragment:
         found = _defs_model(module, fragment)
     else:
-        defs = {_class_key(name) for name in schema_at(document).get("$defs", {})}
+        schema = schema_at(document)
+        _refuse_collision(schema_id, schema)
+        defs = {_class_key(name) for name in schema.get("$defs", {})}
         roots = [model for model in _models_of(module) if _class_key(model.__name__) not in defs]
         found = roots[0] if len(roots) == 1 else None
     if found is None:
         raise InputModelMissing(f"{schema_id}: no one generated model in {module_name}")
     return found
+
+
+def _refuse_collision(schema_id: str, schema: Any) -> None:
+    """Raise ``InputModelMissing`` when two names of the schema (its root title and its ``$defs`` keys) share a
+    ``_class_key``: the generator suffixes the later class (``FooBar1``), so no name tells the root apart."""
+    names = [*schema.get("$defs", {}), *([schema["title"]] if isinstance(schema.get("title"), str) else [])]
+    seen: dict[str, str] = {}
+    for name in names:
+        key = _class_key(name)
+        if key in seen:
+            raise InputModelMissing(f"{schema_id}: {seen[key]!r} and {name!r} collide as {key!r}")
+        seen[key] = name
 
 
 def _defs_model(module: Any, fragment: str) -> type[BaseModel] | None:
