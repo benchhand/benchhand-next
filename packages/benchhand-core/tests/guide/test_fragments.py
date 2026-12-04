@@ -330,14 +330,58 @@ def test_a_guide_path_that_is_not_a_regular_file_is_refused(tree: Tree) -> None:
 def test_no_descriptor_is_left_open_by_a_read_or_a_refusal(tree: Tree) -> None:
     (tree.guides / "linked").symlink_to(tree.outside, target_is_directory=True)
     (tree.guides / "folder.md").mkdir()
-    before = set(os.listdir("/dev/fd"))
     guide = reader(tree)
+    # The first read pins the package folder for the process; that one descriptor is meant to stay open.
+    guide.flow()
+    before = set(os.listdir("/dev/fd"))
     guide.flow()
     guide.fragment("guides/parts.md#inner")
     for fragment in ("guides/linked/" + SECRET, "guides/gone.md", "guides/folder.md", "guides/parts.md#none"):
         with pytest.raises(FragmentInvalid):
             guide.fragment(fragment)
+    reader(tree).tool_note("flow.guide")
     assert set(os.listdir("/dev/fd")) == before
+
+
+def decoy_package(tree: Tree) -> Path:
+    """An outside folder laid out like the package, whose flow, fragment and tool notes hold the secret under the
+    headings a read asks for."""
+    decoy = tree.outside / "decoy-package"
+    (decoy / "flow" / "data" / "guides").mkdir(parents=True)
+    (decoy / "flow" / "data" / "flow.yaml").write_text("SECRET CONTENT\n", encoding="utf-8")
+    (decoy / "flow" / "data" / "guides" / "parts.md").write_text(
+        "## Light review\n\nSECRET CONTENT\n", encoding="utf-8"
+    )
+    (decoy / "flow" / "data" / "guides" / "tools.md").write_text(
+        "## flow.guide\n\nSECRET CONTENT\n", encoding="utf-8"
+    )
+    return decoy
+
+
+def test_the_package_folder_is_pinned_once_so_a_later_swap_of_its_path_is_never_followed(
+    tree: Tree, opened: Opened
+) -> None:
+    # The package folder is the trusted install and its open follows links, so it is pinned at the first read and
+    # never opened by path again in the process, by this reader or a later one.
+    assert reader(tree).fragment("guides/parts.md#light-review") == "## Light review\n\nReview it.\n"
+    decoy = decoy_package(tree)
+    tree.package.rename(tree.package.with_name("package-before"))
+    tree.package.symlink_to(decoy, target_is_directory=True)
+    opened.forget()
+    reads: list[ReportedInput] = []
+    guide = reader(tree, reads.append)
+    assert guide.fragment("guides/parts.md#light-review") == "## Light review\n\nReview it.\n"
+    assert guide.tool_note("flow.guide") == "## flow.guide\n\nCall it first.\n\n"
+    assert guide.flow() == b"stages: {}\n"
+    data = decoy / "flow" / "data"
+    decoys = (data / "flow.yaml", data / "guides" / "parts.md", data / "guides" / "tools.md")
+    assert opened.reached(*decoys) == []
+    assert [path for path in opened.paths if os.path.isabs(path)] == []
+    assert [read.path for read in reads] == [
+        "flow/data/guides/parts.md",
+        "flow/data/guides/tools.md",
+        "flow/data/flow.yaml",
+    ]
 
 
 def test_tools_notes_symlink_escape_refused(tree: Tree, opened: Opened) -> None:
