@@ -12,14 +12,16 @@ another build (evidence.py:1185-1228).
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Obligation
 
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed, Packet
 from benchhand_core.record.evidence.fingerprints import RECORD_FAMILIES
-from benchhand_core.record.evidence.obligations import uncovered_route
+from benchhand_core.record.evidence.obligations import location, subject_of, uncovered_route
 from benchhand_core.record.evidence.results import PHYSICAL
 from benchhand_core.record.evidence.view import JsonMap, items, mapping
 from benchhand_core.record.finding import Finding
@@ -45,6 +47,41 @@ def _shown(outcomes: list[JsonMap], covered: bool) -> str:
     return "not_assessed" if "not_assessed" in results else "pass"
 
 
+def _measured(subject: object, obligation: Obligation) -> bool:
+    """Whether a packet's expected check measured the obligation's own subject: the same location, as a
+    ledger entry must be (ledger.credit). A missing or malformed subject measured nothing the record can judge,
+    so it fails closed (bhn-e0q, prototype bead benchhand-x6ql)."""
+    if not isinstance(subject, Mapping) or not subject:
+        return False
+    return location(subject) == location(subject_of(obligation))
+
+
+def _expected_mismatches(own: Mapping[Any, JsonMap], expected: Mapping[str, Obligation]) -> list[str]:
+    """Where the packet's expected checks disagree with the record's obligations of the same id: another level,
+    stage or family (evidence.py:876), or another subject than the one it measured."""
+    problems = []
+    for ident, item in own.items():
+        mine = expected.get(ident) if isinstance(ident, str) else None
+        if mine is None:
+            continue
+        if (item.get("level"), item.get("stage"), item.get("family")) != (
+            mine.level.value,
+            mine.stage.value,
+            mine.family,
+        ):
+            problems.append(f"it expects {ident} at another level, stage or family than the record")
+        if not _measured(item.get("subject"), mine):
+            problems.append(f"it expects {ident} for another subject than the record")
+    return problems
+
+
+def _repeated_expected(data: JsonMap) -> list[str]:
+    """An expected id given twice: indexing by id would let one item hide another's subject, level, stage or
+    family, so the packet is refused (bhn-e0q)."""
+    counts = Counter(str(mapping(o).get("id")) for o in items(data.get("expected")))
+    return [f"it expects {ident} twice" for ident in sorted(i for i, n in counts.items() if n > 1)]
+
+
 def packet_problems(data: JsonMap, expected: Mapping[str, Obligation]) -> list[str]:
     """Why a packet cannot be counted: it contradicts itself or the record (evidence.py:876)."""
     outcomes = [mapping(o) for o in items(data.get("outcomes"))]
@@ -53,17 +90,11 @@ def packet_problems(data: JsonMap, expected: Mapping[str, Obligation]) -> list[s
     if len(ids) != len(set(ids)):
         problems.append("it gives an obligation two outcomes")
     own = {mapping(o).get("id"): mapping(o) for o in items(data.get("expected"))}
+    problems.extend(_repeated_expected(data))
     if set(ids) - set(own):
         extra = ", ".join(sorted(map(str, set(ids) - set(own))))
         problems.append(f"outcomes for obligations it did not expect: {extra}")
-    for ident, item in own.items():
-        mine = expected.get(ident) if isinstance(ident, str) else None
-        if mine is not None and (item.get("level"), item.get("stage"), item.get("family")) != (
-            mine.level.value,
-            mine.stage.value,
-            mine.family,
-        ):
-            problems.append(f"it expects {ident} at another level, stage or family than the record")
+    problems.extend(_expected_mismatches(own, expected))
     covered = set(own) <= set(ids)
     if data.get("complete") is True and not covered:
         missing = ", ".join(sorted(map(str, set(own) - set(ids))))

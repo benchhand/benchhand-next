@@ -40,7 +40,7 @@ from benchhand_contracts import Finding
 
 from benchhand_core.flow.findings import NOT_REGULAR, OUTSIDE_ROOT
 from benchhand_core.flow.records import safe_path
-from benchhand_core.record.errors import RecordError
+from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.finding import error
 from benchhand_core.record.store import FolderWalk, bounded_read, byte_limit, walk_to
 
@@ -65,6 +65,16 @@ class FlowFileError(Exception):
 
     def finding(self) -> Finding:
         return error(self.code, safe_path(self.path), _MESSAGES[self.code])
+
+
+class FileOverBoundError(Exception):
+    """The file at `path` is over its caller's byte bound `max_bytes`: the read stopped at the bound, before the
+    record store's own bound, and nothing of the file is given."""
+
+    def __init__(self, path: str, max_bytes: int) -> None:
+        super().__init__("this file is over its caller's byte bound")
+        self.path = path
+        self.max_bytes = max_bytes
 
 
 def sha256_hex(data: bytes) -> str:
@@ -92,9 +102,14 @@ def regular_status(folder_fd: int, name: str, path: str) -> os.stat_result | Non
     return status
 
 
-def read_in(folder_fd: int, name: str, path: str) -> bytes | None:
+def read_in(folder_fd: int, name: str, path: str, max_bytes: int | None = None) -> bytes | None:
     """The bytes of the regular file `name` in the folder `folder_fd`, None when it is absent. It is read
-    unbuffered under the record store's byte bound for `path`, so a file past it gives RecordTooLargeError."""
+    unbuffered under the record store's byte bound for `path`, so a file past it gives RecordTooLargeError.
+
+    With the caller's bound `max_bytes`, the read is bounded by the larger of the two, checked on the open file's
+    size first and then on the read, and nothing is parsed. A file past the caller's bound gives
+    FileOverBoundError, whether or not it is also past the record store's, and only a file past the record store's
+    bound alone gives RecordTooLargeError."""
     if regular_status(folder_fd, name, path) is None:
         return None
     try:
@@ -108,7 +123,19 @@ def read_in(folder_fd: int, name: str, path: str) -> bytes | None:
     with io.FileIO(fd, "rb", closefd=True) as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FlowFileError(NOT_REGULAR, path)
-        return bounded_read(stream, path, byte_limit(path))
+        record = byte_limit(path)
+        if max_bytes is None:
+            return bounded_read(stream, path, record)
+        larger = WorkLimit(record.name, max(max_bytes, record.value), record.counted)
+        try:
+            data = bounded_read(stream, path, larger)
+        except RecordTooLargeError:  # past the larger bound, so past both: the caller's wins
+            raise FileOverBoundError(path, max_bytes) from None
+        if len(data) > max_bytes:
+            raise FileOverBoundError(path, max_bytes)
+        if len(data) > record.value:
+            raise RecordTooLargeError(path, record)
+        return data
 
 
 @dataclass(frozen=True)
@@ -155,12 +182,12 @@ def confined_walk(root: Root, path: str, *, create: bool = True) -> Iterator[Fol
         raise FlowFileError(OUTSIDE_ROOT, path) from None
 
 
-def read_confined(root: Root, path: str) -> bytes | None:
+def read_confined(root: Root, path: str, *, max_bytes: int | None = None) -> bytes | None:
     """The bytes of the regular file at the relative `path` inside the folder `root`, None when it or one of
     its folders is absent. `root` is the project folder for a project file, or the provider's package folder
-    for a contribution file."""
+    for a contribution file. `max_bytes` is the caller's byte bound, as `read_in` takes it."""
     try:
         with confined_walk(root, path, create=False) as walk:
-            return read_in(walk.folder, walk.name, path)
+            return read_in(walk.folder, walk.name, path, max_bytes)
     except FileNotFoundError:
         return None
