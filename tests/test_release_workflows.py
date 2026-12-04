@@ -195,6 +195,17 @@ def test_validate_asks_the_api_that_the_tag_points_at_the_events_commit() -> Non
     assert 'git merge-base --is-ancestor "${GITHUB_SHA}" origin/main' in main["run"]
 
 
+def test_the_on_main_check_runs_before_any_checked_out_code_or_token() -> None:
+    validate = steps(JOBS["validate"])
+    main = next(i for i, s in enumerate(validate) if "merge-base --is-ancestor" in str(s.get("run", "")))
+    assert validate[main]["if"] == "github.event_name == 'push'"
+    for i, step in enumerate(validate):
+        if "python3 -m release_gate" in str(step.get("run", "")):
+            assert main < i, step.get("name")
+        if "GH_TOKEN" in step.get("env", {}):
+            assert main < i, step.get("name")
+
+
 # The workflows a candidate run checks out code in: release-candidate.yml and the two it calls.
 CANDIDATE_RUN = ["release-candidate.yml", "ci.yml", "release-gate.yml"]
 

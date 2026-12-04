@@ -69,6 +69,16 @@ jobs:
           persist-credentials: false
       - name: The checkout is the event's commit
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      # Runs first, before any checked-out code, so none of it runs before the commit is known to be on main.
+      # A release is cut from main: a tag on a commit that main doesn't hold publishes nothing.
+      - name: The tagged commit is on main
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::${GITHUB_SHA} is not on main; tag a commit of main"
+            exit 1
+          fi
       # tools/release is standard library only, so the runner's python3 runs it without a sync.
       - name: Parse the tag and derive the version
         id: tag
@@ -97,15 +107,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: tools/release
         run: python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${GITHUB_SHA}"
-      # A release is cut from main: a tag on a commit that main doesn't hold publishes nothing.
-      - name: The tagged commit is on main
-        if: github.event_name == 'push'
-        run: |
-          set -euo pipefail
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
-            echo "::error::${GITHUB_SHA} is not on main; tag a commit of main"
-            exit 1
-          fi
 
   ci:
     needs: validate
