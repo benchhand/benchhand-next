@@ -908,6 +908,12 @@ def test_policy_file_over_size_bound() -> None:
     )
 
 
+def test_file_bound_leaves_an_oversized_version_directive_to_the_parse_after() -> None:
+    raw = ("%YAML 1." + "9" * 5000 + "\n---\na: 1\n").encode()
+    assert len(raw) < DEFAULT_LIMITS.max_file_bytes
+    assert file_bound("flow.yaml", raw, DEFAULT_LIMITS) is None
+
+
 def _undeclared_edges(folder: Path, count: int) -> None:
     edges = "".join("  - {from: ground, to: intent, gate: no_such_gate}\n" for _ in range(count))
     _seed(folder, "flow.yaml", "edges:\n", "edges:\n" + edges)
