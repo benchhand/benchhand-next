@@ -22,7 +22,7 @@ one only when it reaches it, so the order is the merge's. Spec 002's host evalua
 - a merged fidelity outside `F0` to `F3`, a dispatch handler id that no handler has, and a `"none"` from the
   flow's own fidelity list are UNKNOWN with a finding, never a pass (FR-022).
 
-A finding names the kind, the list that gave the result and the domain the value missed. It never quotes the value,
+A finding names the kind, whether the flow's own list or a provider's gave the result, and the domain the value missed. It never quotes the value,
 a reserved one included: a list can compute a value from the record or hold it as a CEL literal (FR-022, FR-064).
 Every finding the merge returns is a copy, so a caller's later change to an input finding doesn't reach it.
 
@@ -33,20 +33,29 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from benchhand_contracts import Finding
 
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow, RuleListKind
+from benchhand_core.flow.findings import (
+    DISPATCH_NO_HANDLER,
+    DISPATCH_UNKNOWN,
+    FIDELITY_OUT_OF_RANGE,
+    MERGE_FIDELITY_NONE,
+    NO_VALUE,
+    OUTPUT_TYPE,
+)
+from benchhand_core.flow.loader import provider_file
 from benchhand_core.record.finding import Severity
 
 __all__ = [
     "DISPATCH_NO_HANDLER",
     "DISPATCH_UNKNOWN",
     "FIDELITIES",
-    "FIDELITY_NONE",
     "FIDELITY_OUT_OF_RANGE",
     "HOST_DISPATCH_UNKNOWN",
+    "MERGE_FIDELITY_NONE",
     "NO_MATCH",
     "NO_VALUE",
     "OUTPUT_TYPE",
@@ -59,13 +68,6 @@ __all__ = [
     "gate_requirements",
     "merge_rule_lists",
 ]
-
-FIDELITY_OUT_OF_RANGE = "flow.merge.fidelity_out_of_range"
-FIDELITY_NONE = "flow.merge.fidelity_none"
-DISPATCH_NO_HANDLER = "flow.merge.dispatch_no_handler"
-DISPATCH_UNKNOWN = "flow.merge.dispatch_unknown"
-OUTPUT_TYPE = "flow.merge.output_type"
-NO_VALUE = "flow.merge.no_value"
 
 # STUB(bhn-jyf5): spec 002's host defines this code with its rule-list evaluation (002 data-model, "Finding codes").
 HOST_DISPATCH_UNKNOWN = "cel.dispatch.unknown"
@@ -112,14 +114,29 @@ class Merged:
     unknown: Finding | None
 
 
-def _list_name(kind: RuleListKind, origin: str | None) -> str:
-    if origin is None:
+class _Origin(NamedTuple):
+    """Whose list gave a result: the provider's name and the path a finding gives for its list file, as the loader
+    names a provider's file (FR-064), both None for the flow's own list. A finding never holds the name."""
+
+    name: str | None
+    path: str | None
+
+
+_OWN = _Origin(None, None)
+
+
+def _list_name(kind: RuleListKind, origin: _Origin) -> str:
+    if origin.name is None:
         return f"the flow's own {kind.value} list"
-    return f"the {kind.value} list of provider {origin}"
+    return f"a provider's {kind.value} list"
 
 
-def _finding(code: str, kind: RuleListKind, message: str) -> Finding:
-    return Finding(code=code, severity=Severity.error, subject=kind.value, message=message)
+def _finding(code: str, kind: RuleListKind, message: str, origin: _Origin) -> Finding:
+    """A finding the merge makes for a list. A provider's list has the loader's path of its file; the contract has no
+    null, so the flow's own list has no `path`."""
+    if origin.path is None:
+        return Finding(code=code, severity=Severity.error, subject=kind.value, message=message)
+    return Finding(code=code, severity=Severity.error, subject=kind.value, message=message, path=origin.path)
 
 
 def _strings(value: Value) -> tuple[str, ...] | None:
@@ -154,66 +171,68 @@ def _passes(kind: RuleListKind, result: ListResult) -> bool:
     return _no_match(kind, result.value) and _failure(kind, result) is None
 
 
-def _failed(kind: RuleListKind, origin: str | None, result: ListResult) -> Finding:
+def _failed(kind: RuleListKind, origin: _Origin, result: ListResult) -> Finding:
     """The finding of a list that gave no usable value: its own, or one that says so (fail closed)."""
     if result.unknown is not None:
         return result.unknown
-    return _finding(NO_VALUE, kind, f"{_list_name(kind, origin)} gave no value, so the result is UNKNOWN")
+    return _finding(
+        NO_VALUE, kind, f"{_list_name(kind, origin)} gave no value, so the result is UNKNOWN", origin
+    )
 
 
-def _wrong_type(kind: RuleListKind, origin: str | None) -> Merged:
+def _wrong_type(kind: RuleListKind, origin: _Origin) -> Merged:
     message = f"{_list_name(kind, origin)} gave a value that isn't its kind's type, so the result is UNKNOWN"
-    return Merged(kind, None, origin, _finding(OUTPUT_TYPE, kind, message))
+    return Merged(kind, None, origin.name, _finding(OUTPUT_TYPE, kind, message, origin))
 
 
-def _fidelity(value: str, origin: str | None) -> Merged:
+def _fidelity(value: str, origin: _Origin) -> Merged:
     kind = RuleListKind.fidelity
     if value in FIDELITIES:
-        return Merged(kind, value, origin, None)
+        return Merged(kind, value, origin.name, None)
     domain = ", ".join(FIDELITIES)
     if value == NO_MATCH[kind]:
         message = (
             f"{_list_name(kind, origin)} gave the reserved no-match value, which only a contributed list may "
             f"give; a fidelity is one of {domain}, so it is UNKNOWN"
         )
-        return Merged(kind, None, origin, _finding(FIDELITY_NONE, kind, message))
+        return Merged(kind, None, origin.name, _finding(MERGE_FIDELITY_NONE, kind, message, origin))
     message = f"{_list_name(kind, origin)} gave a fidelity that isn't one of {domain}, so it is UNKNOWN"
-    return Merged(kind, None, origin, _finding(FIDELITY_OUT_OF_RANGE, kind, message))
+    return Merged(kind, None, origin.name, _finding(FIDELITY_OUT_OF_RANGE, kind, message, origin))
 
 
-def _dispatch(value: str, origin: str | None, unknown: Finding | None, handlers: frozenset[str]) -> Merged:
+def _dispatch(value: str, origin: _Origin, unknown: Finding | None, handlers: frozenset[str]) -> Merged:
     kind = RuleListKind.dispatch
     if value == NO_MATCH[kind]:
         message = (
             f"{_list_name(kind, origin)} names no handler for this obligation, so its coverage is UNKNOWN"
         )
-        return Merged(kind, value, origin, unknown or _finding(DISPATCH_UNKNOWN, kind, message))
+        return Merged(kind, value, origin.name, unknown or _finding(DISPATCH_UNKNOWN, kind, message, origin))
     if value in handlers:
-        return Merged(kind, value, origin, None)
+        return Merged(kind, value, origin.name, None)
     message = f"{_list_name(kind, origin)} gave a dispatch handler id that no handler has, so it is UNKNOWN"
-    return Merged(kind, None, origin, _finding(DISPATCH_NO_HANDLER, kind, message))
+    return Merged(kind, None, origin.name, _finding(DISPATCH_NO_HANDLER, kind, message, origin))
 
 
-def _result(kind: RuleListKind, origin: str | None, result: ListResult, handlers: frozenset[str]) -> Merged:
+def _result(kind: RuleListKind, origin: _Origin, result: ListResult, handlers: frozenset[str]) -> Merged:
     """The merged result a list gives, once it is the one that decides: a failure first, whatever its value, then
     the value checked against its kind's domain."""
     failure = _failure(kind, result)
     if failure is not None:
-        return Merged(kind, None, origin, failure)
+        return Merged(kind, None, origin.name, failure)
     value = result.value
     if value is None:
-        return Merged(kind, None, origin, _failed(kind, origin, result))
+        return Merged(kind, None, origin.name, _failed(kind, origin, result))
     if kind is RuleListKind.dispatch and isinstance(value, str):
         return _dispatch(value, origin, result.unknown, handlers)
     if kind is RuleListKind.fidelity and isinstance(value, str):
         return _fidelity(value, origin)
     checks = _strings(value)
     if kind is RuleListKind.checks_by_iteration and checks is not None:
-        return Merged(kind, checks, origin, None)
+        return Merged(kind, checks, origin.name, None)
     return _wrong_type(kind, origin)
 
 
-def _rigor(ordered: Sequence[tuple[str | None, Evaluate]]) -> Merged:
+def _rigor(ordered: Sequence[tuple[_Origin, Evaluate]]) -> Merged:
     kind = RuleListKind.rigor
     messages: dict[str, None] = {}
     unknown: Finding | None = None
@@ -228,13 +247,13 @@ def _rigor(ordered: Sequence[tuple[str | None, Evaluate]]) -> Merged:
 
 
 def _first_decisive(
-    kind: RuleListKind, ordered: Sequence[tuple[str, Evaluate]], flow: Evaluate, handlers: frozenset[str]
+    kind: RuleListKind, ordered: Sequence[tuple[_Origin, Evaluate]], flow: Evaluate, handlers: frozenset[str]
 ) -> Merged:
     for origin, evaluate in ordered:
         result = evaluate()
         if not _passes(kind, result):
             return _result(kind, origin, result, handlers)
-    return _result(kind, None, flow(), handlers)
+    return _result(kind, _OWN, flow(), handlers)
 
 
 def merge_rule_lists(
@@ -243,14 +262,24 @@ def merge_rule_lists(
     flow: Evaluate,
     *,
     handlers: frozenset[str] = frozenset(),
+    files: Mapping[str, str] | None = None,
 ) -> Merged:
     """The merged result of `kind`. `contributed` holds each provider's list as an evaluator, keyed by provider
     name, and `flow` the flow's own list. The merge runs them in ascending provider name, then the flow's list,
     whose result is final (FR-035). For a fall-through kind it stops at the first result that doesn't pass, so no
-    later list runs; rigor runs every list (FR-031). `handlers` are the dispatch handler ids that exist (FR-022)."""
-    ordered = [(name, contributed[name]) for name in sorted(contributed)]
+    later list runs; rigor runs every list (FR-031). `handlers` are the dispatch handler ids that exist (FR-022).
+
+    `files` holds each provider's list file, relative to the provider's root, as its contribution names it. A
+    finding the merge makes for a provider's list has the loader's path for that file (`provider_file`, FR-064), so
+    two providers' findings differ by `path` and the message names neither. A provider with no entry is named by its
+    root."""
+    names = files or {}
+    ordered = [
+        (_Origin(name, provider_file(name, names.get(name, ""))), contributed[name])
+        for name in sorted(contributed)
+    ]
     if kind is RuleListKind.rigor:
-        merged = _rigor([*ordered, (None, flow)])
+        merged = _rigor([*ordered, (_OWN, flow)])
     else:
         merged = _first_decisive(kind, ordered, flow, handlers)
     return replace(merged, unknown=_copy(merged.unknown))
@@ -289,18 +318,23 @@ def check_gate_step(
     failed evaluation included, is UNKNOWN, never a pass."""
     unmet: list[GateRequirement] = []
     unknown: list[Finding] = []
+    files = {item.provider: item.path for item in loaded.contributions}
     for requirement in gate_requirements(loaded, gate, step):
         result = evaluate(requirement)
         if result.unknown is not None or not isinstance(result.value, bool):
-            unknown.append(_copy(result.unknown) or _requirement_unknown(gate, requirement))
+            unknown.append(_copy(result.unknown) or _requirement_unknown(gate, requirement, files))
         elif not result.value:
             unmet.append(requirement)
     return GateStepCheck(tuple(unmet), tuple(unknown))
 
 
-def _requirement_unknown(gate: str, requirement: GateRequirement) -> Finding:
+def _requirement_unknown(gate: str, requirement: GateRequirement, files: Mapping[str, str]) -> Finding:
     """The finding of a requirement that gave no true or false and carries no finding of its own (fail closed).
-    It is grouped by its gate id as subject, and names where the requirement comes from."""
-    origin = "flow.yaml" if requirement.provider is None else f"provider {requirement.provider}"
-    message = f"a gate requirement of {origin} gave no true or false, so it is UNKNOWN"
-    return Finding(code=NO_VALUE, severity=Severity.error, subject=gate, message=message)
+    It is grouped by its gate id as subject, and names whether the flow or a provider gave it. A provider's has the
+    loader's path of that provider's contribution file (`provider_file`, FR-064), never its name in the message."""
+    if requirement.provider is None:
+        message = "a gate requirement of flow.yaml gave no true or false, so it is UNKNOWN"
+        return Finding(code=NO_VALUE, severity=Severity.error, subject=gate, message=message)
+    message = "a gate requirement of a provider gave no true or false, so it is UNKNOWN"
+    path = provider_file(requirement.provider, files.get(requirement.provider, ""))
+    return Finding(code=NO_VALUE, severity=Severity.error, subject=gate, message=message, path=path)

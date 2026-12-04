@@ -279,11 +279,11 @@ tool call fits. The stub reads and writes nothing. Each owner replaces its stub:
 | Entity | What it holds | Rule |
 | --- | --- | --- |
 | `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; a command that works on a project, run outside one, is refused with finding `cli.project_required`, exit 1, and a fix that names `--project`. When a configuration file's bytes differ from those the edge parsed, the call gets finding `cli.config_changed` (provisional wording); FR-011, FR-013, FR-058, FR-072 |
-| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | registered once by its owner; a second entry with one name is refused at import; FR-071 |
+| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | declared once by its owner, in its `LIMITS` tuple; a name declared twice is refused at the registry's first read, and nothing is published; FR-071 |
 | `LimitValue` | a limit's value for one command and its source | from `resolve_limits()`, with a finding per refused or ignored value; FR-072 to FR-074 |
 | Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
 | `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |
-| Exit mapping | an envelope to 0, 1 or 2 | one function, documented in `docs/cli.md`; 2 for an `error` whose first finding is under `infra.`; research R4 |
+| Exit mapping | an envelope to 0, 1 or 2 | one function, to be documented in `docs/cli.md` (bhn-dgsa); `ok` with verdict `not_assessed` is 1, never a pass; 2 for an `error` whose first finding is under `infra.`; research R4 |
 | Output rows | the stream, envelope and exit for each kind of outcome | the table of FR-064 |
 | `CheckSource` | one owner's doctor checks | returns `DoctorCheck` results and never raises. An error inside it becomes `unknown` with the reason. It declares passive inspection or one named probe with its limits (FR-030, FR-066) |
 | `StepSource` | one owner's setup steps | plans and runs its steps; reports each file it writes; adds its destinations and download identities to the plan digest; FR-067 |

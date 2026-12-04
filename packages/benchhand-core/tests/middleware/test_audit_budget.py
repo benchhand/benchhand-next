@@ -22,6 +22,7 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.middleware import ChainSlots, findings
 from benchhand_core.middleware import audit as audit_module
 from benchhand_core.middleware.audit import AUDIT_PATH, AuditStep
+from benchhand_core.middleware.step import CallFacts
 
 from .conftest import encoded
 from .test_audit_step import bound, chain_of, context, entries_in
@@ -56,8 +57,10 @@ def project(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def line_bytes(tmp_path: Path, clock: type[_Day]) -> int:
-    """The size of one entry of ``example.read``, written to a folder of its own."""
+def line_bytes(tmp_path: Path, clock: type[_Day], monkeypatch: pytest.MonkeyPatch) -> int:
+    """The size of one entry of ``example.read``, written to a folder of its own. Every call's ``duration_ms`` is
+    held at 0 from here on, so each entry of the test is this size whatever its wall time."""
+    monkeypatch.setattr(CallFacts, "duration_ms", lambda _facts: 0)
     elsewhere = tmp_path / "measure"
     elsewhere.mkdir()
     chain_of(bound("example.read")).call("example.read", encoded({}), context(elsewhere))
@@ -428,13 +431,20 @@ def test_entries_longer_than_the_rotation_size_still_clean_a_folder_over_a_lower
     assert list(_sizes(folder)) == ["2026-11-03.jsonl"]
 
 
-def test_a_full_read_only_latest_file_still_rotates(project: Path, clock: type[_Day]) -> None:
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes a file whatever its mode")
+def test_a_full_read_only_latest_file_still_rotates(
+    project: Path, line_bytes: int, clock: type[_Day]
+) -> None:
     folder = project / AUDIT_PATH
     folder.mkdir(parents=True)
     full = folder / f"{DAY}.jsonl"
-    full.write_bytes(_line(100) * 3)
+    full.write_bytes(_line(line_bytes) * 3)
     full.chmod(0o400)
 
-    _step(budget=10_000, rotate=300)._append(context(project), DAY, _line(100))
+    result = _chain(budget=10 * line_bytes, rotate=3 * line_bytes).call(
+        "example.read", encoded({}), context(project)
+    )
 
-    assert _sizes(folder) == {f"{DAY}.jsonl": 300, f"{DAY}.1.jsonl": 100}
+    assert result.findings == []
+    assert _sizes(folder) == {f"{DAY}.jsonl": 3 * line_bytes, f"{DAY}.1.jsonl": line_bytes}
+    assert full.stat().st_mode & 0o777 == 0o400

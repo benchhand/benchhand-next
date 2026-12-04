@@ -21,17 +21,42 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, replace
+from types import MappingProxyType
 
 import yaml
+from benchhand_contracts.models.config.benchhand_schema import FlowSettings
+from benchhand_contracts.models.config.limits_schema import LimitUnit
 
-from benchhand_core.config.limits import DEFAULT_CEILING_FACTOR, DEPTH_CEILING
+from benchhand_core.config.limits import LimitEntry
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import LoadIssue
+from benchhand_core.flow.findings import (
+    ALIAS_NOT_ALLOWED,
+    EVAL_LIMIT_EXCEEDED,
+    LIMIT_EXCEEDED,
+    TOO_MANY_ISSUES,
+)
 
-LIMIT_EXCEEDED = "flow.load.limit_exceeded"
-TOO_MANY_ISSUES = "flow.load.too_many_issues"
-ALIAS_NOT_ALLOWED = "flow.load.alias_not_allowed"
-EVAL_LIMIT_EXCEEDED = "flow.eval.limit_exceeded"
+OWNER = "001"
+
+LIMITS: tuple[LimitEntry, ...] = (
+    LimitEntry("flow.max_file_bytes", OWNER, FlowSettings, LimitUnit.bytes),
+    LimitEntry("flow.max_depth", OWNER, FlowSettings, LimitUnit.levels),
+    LimitEntry("flow.max_issues", OWNER, FlowSettings, LimitUnit.entries),
+    LimitEntry("flow.max_activation_entries", OWNER, FlowSettings, LimitUnit.entries),
+    LimitEntry("flow.excerpt_max_chars", OWNER, FlowSettings, LimitUnit.chars, project_may_raise=True),
+    LimitEntry("flow.settled_retention_days", OWNER, FlowSettings, LimitUnit.days, project_may_raise=True),
+    LimitEntry("flow.escalate_after_attempts", OWNER, FlowSettings, LimitUnit.attempts),
+    LimitEntry("flow.max_view_packets", OWNER, FlowSettings, LimitUnit.entries),
+)
+"""Research R19's eight entries, in its order. Each default and minimum comes from the `flow` table's generated
+field, and each ceiling is derived (ADR-0024, decision 7). A project may raise only the excerpt length and the
+retention (ADR-0024, decision 5). It may lower `flow.escalate_after_attempts`, which escalates sooner."""
+
+ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
+"""Each entry by its name."""
+_BY_FIELD = MappingProxyType({entry.key_path[1]: entry for entry in LIMITS})
+"""Each entry by its field in the `flow` table, a field of `FlowLimits`."""
 
 
 @dataclass(frozen=True)
@@ -40,27 +65,19 @@ class FlowLimits:
     to its ceiling (ADR-0024); a project may only lower them (research R19). A field is the limit
     `flow.<field>`."""
 
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_file_bytes`.
-    max_file_bytes: int = 1_048_576
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_depth`.
-    max_depth: int = 64
+    max_file_bytes: int = ENTRIES["flow.max_file_bytes"].default
+    max_depth: int = ENTRIES["flow.max_depth"].default
     """The top-level collection of a file is level 1, and each collection inside it adds a level. An alias to a
     collection is refused (`flow.load.alias_not_allowed`), so the levels written are the levels there are."""
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_issues`.
-    max_issues: int = 100
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_activation_entries`.
-    max_activation_entries: int = 10_000
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.escalate_after_attempts` (research R19). A project may
-    # lower it, which escalates sooner, and may not raise it (ADR-0024, decision 5).
-    escalate_after_attempts: int = 3
+    max_issues: int = ENTRIES["flow.max_issues"].default
+    max_activation_entries: int = ENTRIES["flow.max_activation_entries"].default
+    escalate_after_attempts: int = ENTRIES["flow.escalate_after_attempts"].default
     """K of FR-070: a finding goes to chat for the owner once it has this many attempts in a row
     (`flow/routing.py`)."""
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.excerpt_max_chars` (FR-064).
-    excerpt_max_chars: int = 200
+    excerpt_max_chars: int = ENTRIES["flow.excerpt_max_chars"].default
     """The most characters of a finding's excerpt: a longer source line is cut to this many around the column
     (`bounded_excerpt`)."""
-    # STUB(bhn-ektj): spec 009's limit registry gives `flow.max_view_packets` (FR-067, a bound of FR-063).
-    max_view_packets: int = 200
+    max_view_packets: int = ENTRIES["flow.max_view_packets"].default
     """The most packets the issue view holds. A version with more refuses the view and names the bound, and never
     drops a packet. flow/view's PacketsView.packets takes at most the ceiling, the most a user may tune it to."""
 
@@ -72,12 +89,8 @@ class FlowLimits:
 
     @classmethod
     def ceiling(cls, name: str) -> int:
-        """The limit's ceiling: `DEPTH_CEILING` for the nesting depth, else `DEFAULT_CEILING_FACTOR` times its
-        default (ADR-0024, decision 7)."""
-        if name == "max_depth":
-            return DEPTH_CEILING
-        default: int = getattr(cls, name)
-        return DEFAULT_CEILING_FACTOR * default
+        """The ceiling of the limit `flow.<name>`, from its registry entry (ADR-0024, decision 7)."""
+        return _BY_FIELD[name].ceiling
 
 
 DEFAULT_LIMITS = FlowLimits()
@@ -90,12 +103,12 @@ def _whole_file(code: str, file: str, message: str) -> LoadIssue:
 
 def _alias_issue(file: str, alias: yaml.AliasEvent) -> LoadIssue:
     line, column = alias.start_mark.line + 1, alias.start_mark.column + 1
-    message = f"{file} uses an alias to a collection here; an alias may name only a scalar, so the file isn't parsed"
+    message = "this file uses an alias to a collection here; an alias may name only a scalar, so the file isn't parsed"
     return LoadIssue(ALIAS_NOT_ALLOWED, file, "", line, column, None, " " * (column - 1) + "^", message)
 
 
 def _depth_issue(file: str, max_depth: int) -> LoadIssue:
-    message = f"{file} nests deeper than flow.max_depth, {max_depth} levels, so it isn't parsed"
+    message = f"this file nests deeper than flow.max_depth, {max_depth} levels, so it isn't parsed"
     return _whole_file(LIMIT_EXCEEDED, file, message)
 
 
@@ -124,19 +137,34 @@ def _event_scan(file: str, text: str, max_depth: int) -> LoadIssue | None:
     return None
 
 
+def over_byte_bound(file: str, limits: FlowLimits) -> LoadIssue:
+    """The one `flow.load.limit_exceeded` issue of `file`, a flow, policy or contribution file over
+    `flow.max_file_bytes`, which isn't parsed. A caller whose confined read stops at the bound gives this."""
+    message = f"this file is over flow.max_file_bytes, {limits.max_file_bytes} bytes, so it isn't parsed"
+    return _whole_file(LIMIT_EXCEEDED, file, message)
+
+
 def file_bound(file: str, raw: bytes, limits: FlowLimits) -> LoadIssue | None:
     """The one issue for the bytes `raw` of `file`, a flow, policy or contribution file, that keeps it from being
     parsed; else None. Bytes over the byte bound, or nesting deeper than the depth bound, give
     `flow.load.limit_exceeded`, and an alias to a collection gives `flow.load.alias_not_allowed`. Nothing is
     parsed into nodes, and text that isn't UTF-8 is left to the parse that follows."""
     if len(raw) > limits.max_file_bytes:
-        message = f"{file} is over flow.max_file_bytes, {limits.max_file_bytes} bytes, so it isn't parsed"
-        return _whole_file(LIMIT_EXCEEDED, file, message)
+        return over_byte_bound(file, limits)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return None
     return _event_scan(file, text, limits.max_depth)
+
+
+def too_many(rest: int, file: str, limits: FlowLimits) -> LoadIssue:
+    """The one `flow.load.too_many_issues` issue about `file` that follows the first `flow.max_issues`, with the
+    count `rest` of the issues it doesn't report."""
+    message = (
+        f"{rest} more issues aren't reported: one load reports at most flow.max_issues, {limits.max_issues}"
+    )
+    return _whole_file(TOO_MANY_ISSUES, file, message)
 
 
 def capped(issues: tuple[LoadIssue, ...], file: str, limits: FlowLimits) -> tuple[LoadIssue, ...]:
@@ -145,10 +173,7 @@ def capped(issues: tuple[LoadIssue, ...], file: str, limits: FlowLimits) -> tupl
     rest = len(issues) - limits.max_issues
     if rest <= 0:
         return issues
-    message = (
-        f"{rest} more issues aren't reported: one load reports at most flow.max_issues, {limits.max_issues}"
-    )
-    return (*issues[: limits.max_issues], _whole_file(TOO_MANY_ISSUES, file, message))
+    return (*issues[: limits.max_issues], too_many(rest, file, limits))
 
 
 def bounded_excerpt(issue: LoadIssue, limits: FlowLimits) -> LoadIssue:

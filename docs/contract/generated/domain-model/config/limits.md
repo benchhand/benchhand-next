@@ -38,7 +38,7 @@ One registered limit and its value in force (FR-071 to FR-075). minimum is at mo
 | `default` | `integer` | yes | The entry's default, from its owner's settings model |
 | `minimum` | `integer` | yes | The entry's minimum, from its owner's settings model |
 | `ceiling` | `integer` | yes | The entry's hard ceiling |
-| `unit` | `LimitUnit = bytes\|entries\|levels\|seconds\|milliseconds\|days` | yes | What the limit counts |
+| `unit` | `LimitUnit` | yes | What the limit counts |
 | `source` | `LimitSource = default\|user\|project\|cli` | yes | The layer that set the value: the default, the user's file, the project's file or --limit |
 | `file` | `string` | no | The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source |
 | `project_may_raise` | `boolean` | yes | Whether a project's file may raise the limit. It may always lower it (FR-074) |
@@ -67,5 +67,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `LimitUnit` | `bytes`, `entries`, `levels`, `seconds`, `milliseconds`, `days` | What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary |
+| `LimitUnit` | `bytes`, `entries`, `levels`, `seconds`, `milliseconds`, `days`, `attempts`, `chars` | What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary. attempts counts tries in a row, and chars counts the characters of a text |
 | `LimitSource` | `default`, `user`, `project`, `cli` | The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary |

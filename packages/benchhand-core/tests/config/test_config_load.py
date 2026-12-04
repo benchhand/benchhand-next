@@ -13,11 +13,15 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import os
 import tomllib
+import typing
 from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.cel.settings_schema import CelLimits
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
     BenchhandProviderSettingsProvisional,
@@ -158,6 +162,39 @@ def test_an_unknown_table_of_benchhand_config_gives_its_header_line(tmp_path: Pa
     assert loaded.config == BenchhandConfig()
 
 
+@pytest.mark.parametrize("layer", ["project", "user"])
+def test_a_compile_tool_named_in_the_cel_table_is_an_unknown_key(tmp_path: Path, layer: str) -> None:
+    """The cel table holds spec 002's limits only (``CelLimits``), so no benchhand.toml, a cloned project's above
+    all, can point the pipeline at a program of its choosing. The key is refused as an error, and the loaded table
+    has no place to hold it; the file's limits still apply."""
+    marker = "celcheck-planted-by-the-file"
+    text = f'[cel]\nmax_json_depth = 32\ncelcheck_path = "/opt/{marker}"\n'
+
+    loaded = load_config(_paths(tmp_path, **{layer: text}))
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.severity) == (SETTINGS_UNKNOWN_KEY, Severity.error)
+    if layer == "project":
+        assert (finding.line, finding.pointer) == (3, "/cel/celcheck_path")
+    else:
+        assert "line 3" in finding.message
+    assert marker not in finding.message and "/opt" not in finding.message
+    assert str(tmp_path) not in finding.model_dump_json()
+    assert loaded.config.cel == CelLimits(max_json_depth=32)
+    assert "celcheck_path" not in CelLimits.model_fields
+
+
+def test_a_composed_table_brings_no_path_command_or_url_into_benchhand_toml() -> None:
+    """Every table but ``providers`` holds integer limits alone. ``providers.manifests`` is a location, which a
+    project's file can't start without the user's file (FR-061, ``without_project_manifests``)."""
+    tables = {
+        name: field.annotation for name, field in BenchhandConfig.model_fields.items() if name != "providers"
+    }
+    for name, annotation in tables.items():
+        model = next(arg for arg in typing.get_args(annotation) if isinstance(arg, type))
+        assert {field.annotation for field in model.model_fields.values()} == {int}, name
+
+
 def test_a_value_in_an_array_of_tables_gives_the_line_of_its_element(tmp_path: Path) -> None:
     project = (
         '[[manifests]]\npath = "a/benchhand-provider.toml"\nsha256 = "' + "0" * 64 + '"\n\n'
@@ -261,10 +298,10 @@ def test_an_unreadable_file_finding_names_the_errno_never_the_os_message(
     paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
     os_text = f"Permission denied: {tmp_path}/secret"
 
-    def refuse(self: Path) -> bytes:
+    def refuse(self: Path, *_given: object, **_named: object) -> bytes:
         raise PermissionError(errno.EACCES, os_text)
 
-    monkeypatch.setattr(Path, "read_bytes", refuse)
+    monkeypatch.setattr(Path, "open", refuse)
     finding = _only(_load(ConfigPaths(user_file=None, project_file=paths.project_file)).findings)
 
     assert (finding.code, finding.message) == (SETTINGS_UNREADABLE, "benchhand.toml: can't be read (EACCES)")
@@ -439,6 +476,44 @@ def test_each_file_read_keeps_the_digest_of_its_bytes_whether_or_not_it_could_be
         ConfigRead(paths.user_file, in_project=False, sha256=_sha256(user)),
         ConfigRead(paths.project_file, in_project=True, sha256=_sha256(project)),
     )
+
+
+def test_each_file_read_keeps_the_identity_its_descriptor_gave(tmp_path: Path) -> None:
+    """The identity comes from the descriptor the loader read through, so it is of the file whose bytes were
+    read, whatever the path names later (FR-058; bhn-mol-fvtx.6, review r1)."""
+    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
+    assert paths.project_file is not None
+    found = os.stat(paths.project_file)
+
+    [read] = _load(paths).reads
+
+    assert read.identity == (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+
+
+def test_a_file_written_while_the_loader_reads_it_keeps_no_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer between the read and the ``fstat`` after it leaves the bytes tied to no identity, so the edge
+    reads them again before it reports them."""
+    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
+    project_file = paths.project_file
+    assert project_file is not None
+    real_fstat = os.fstat
+    calls: list[int] = []
+
+    def fstat_after_a_write(fd: int) -> os.stat_result:
+        calls.append(fd)
+        if len(calls) == 2:
+            with project_file.open("ab") as writer:
+                writer.write(b"# appended\n")
+        return real_fstat(fd)
+
+    monkeypatch.setattr(os, "fstat", fstat_after_a_write)
+    [read] = _load(paths).reads
+
+    assert len(calls) == 2
+    assert read.sha256 == _sha256(b"hook_timeout_s = 600\n")
+    assert read.identity is None
 
 
 def test_a_missing_file_is_not_read(tmp_path: Path) -> None:

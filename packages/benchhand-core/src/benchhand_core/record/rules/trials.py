@@ -34,9 +34,9 @@ from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.model import Trials
 
-# STUB(bhn-ektj): spec 009's limit registry gives `trials.max_trials`.
+# STUB(bhn-05iz): spec 009's limit registry gives `trials.max_trials`.
 MAX_TRIALS = 1_000
-# STUB(bhn-ektj): spec 009's limit registry gives `trials.max_text_length`, of conditions and observed.
+# STUB(bhn-05iz): spec 009's limit registry gives `trials.max_text_length`, of conditions and observed.
 MAX_TEXT_LENGTH = 4_000
 
 TRIALS = documents.TRIALS.path

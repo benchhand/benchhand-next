@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,7 @@ from benchhand_contracts import Envelope as CheckedEnvelope
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import Access, StageGateClass
+from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -30,8 +32,11 @@ from benchhand_core.middleware import (
     Chain,
     ChainSlots,
     Envelope,
+    InputDigestMismatch,
+    InputIdentityChanged,
     InputOutsideRoots,
     JsonObject,
+    NamedRoot,
     ProvenanceStep,
     RegisteredProvider,
     ReportedInput,
@@ -39,6 +44,7 @@ from benchhand_core.middleware import (
     ToolReport,
     findings,
 )
+from benchhand_core.middleware import step as step_module
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
@@ -398,6 +404,344 @@ def test_a_refused_input_gives_its_finding_and_no_digest(project: Project, tmp_p
     serialized = result.model_dump_json()
     assert str(tmp_path) not in serialized
     assert "outside.yaml" not in serialized
+
+
+# --- an input the edge read before the call (FR-065, FR-066) --------------------------------------------------
+
+
+def reporting(root: NamedRoot | None, path: str, **given: Any) -> Callable[[CallState], Envelope]:
+    """A body that reports an input it read before the call, with its bytes or its digest in ``given``."""
+
+    def body(call: CallState) -> Envelope:
+        call.report.pre_read_input(root, path, **given)
+        return ok()
+
+    return body
+
+
+def test_an_input_read_before_the_call_is_stamped_with_the_digest_of_the_bytes_given(
+    project: Project,
+) -> None:
+    loaded = b"[project]\nname = 'bracket'\n"
+    path = project.write("benchhand.toml", loaded)
+    path.write_bytes(b"[project]\nname = 'replaced'\n")  # the file changed after the loader read it
+
+    result = chain(reporting(None, "benchhand.toml", data=loaded)).call(TOOL, encoded({}), context(project))
+
+    assert stamp_of(result)["inputs"] == [{"path": "benchhand.toml", "sha256": sha256(loaded)}]
+    assert codes_of(result) == []
+
+
+def test_an_input_read_before_the_call_under_a_named_root_is_stamped_with_its_digest(
+    project: Project,
+) -> None:
+    project.write("settings.toml", b"theme = 'dark'\n", under=project.config)
+    digest = sha256(b"what the loader read\n")
+    body = reporting(NamedRoot.user_config, "settings.toml", sha256=digest)
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert stamp_of(result)["inputs"] == [{"root": "user-config", "path": "settings.toml", "sha256": digest}]
+
+
+def test_an_input_read_before_the_call_under_a_relative_named_root_needs_no_project(
+    project: Project, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.write("settings.toml", b"theme = 'dark'\n", under=project.config)
+    monkeypatch.chdir(tmp_path)
+    projectless = CallContext(
+        project_root=None,
+        session_id="session",
+        call_id="call-1",
+        benchhand_version=VERSION,
+        surface=Surface.mcp,
+        user_config_root=Path(project.config.name),
+    )
+    report = ToolReport(projectless)
+
+    report.pre_read_input(NamedRoot.user_config, "settings.toml", data=b"theme = 'dark'\n")
+
+    assert report.refusals == []
+    assert [(given.root, given.path) for given in report.inputs] == [(NamedRoot.user_config, "settings.toml")]
+
+
+@pytest.mark.parametrize(
+    ("root", "path"),
+    [
+        pytest.param(None, "../outside.yaml", id="parent"),
+        pytest.param(None, "hw/../fine.yaml", id="not-normal"),
+        pytest.param(None, "./fine.yaml", id="dot"),
+        pytest.param(None, "outside-link.yaml", id="link-out"),
+        pytest.param(None, "config-link/settings.toml", id="link-into-another-root"),
+        pytest.param(NamedRoot.user_config, "../project/fine.yaml", id="other-root"),
+        pytest.param(NamedRoot.package, "fine.yaml", id="root-not-set"),
+        pytest.param(None, "hw", id="folder"),
+    ],
+)
+def test_an_input_read_before_the_call_outside_its_root_is_refused(
+    project: Project, tmp_path: Path, root: NamedRoot | None, path: str
+) -> None:
+    (tmp_path / "outside.yaml").write_bytes(b"outside\n")
+    project.write("fine.yaml", b"fine\n")
+    project.write("hw/part.yaml", b"part\n")
+    project.write("settings.toml", b"theme\n", under=project.config)
+    (project.root / "outside-link.yaml").symlink_to(tmp_path / "outside.yaml")
+    (project.root / "config-link").symlink_to(project.config)
+    refused: list[InputOutsideRoots] = []
+
+    def body(call: CallState) -> Envelope:
+        with pytest.raises(InputOutsideRoots) as raised:
+            call.report.pre_read_input(root, path, data=b"outside\n")
+        refused.append(raised.value)
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert [refusal.finding.code for refusal in refused] == [findings.PROVENANCE_INPUT_OUTSIDE_ROOTS]
+    assert codes_of(result) == [findings.PROVENANCE_INPUT_OUTSIDE_ROOTS]
+    assert stamp_of(result)["inputs"] == []
+    assert str(tmp_path) not in result.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "digest",
+    ["A" * 64, "a" * 63, "a" * 65, "g" * 64, "a" * 64 + "\n", ""],
+    ids=["upper", "short", "long", "not-hex", "newline", "empty"],
+)
+def test_an_input_read_before_the_call_with_a_bad_digest_is_refused(project: Project, digest: str) -> None:
+    project.write("benchhand.toml", b"x\n")
+    messages: list[str] = []
+
+    def body(call: CallState) -> Envelope:
+        with pytest.raises(ValueError, match="sha256") as raised:
+            call.report.pre_read_input(None, "benchhand.toml", sha256=digest)
+        messages.append(str(raised.value))
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert stamp_of(result)["inputs"] == []
+    assert codes_of(result) == []
+    assert all(digest not in message for message in messages if digest)
+
+
+@pytest.mark.parametrize("given", [{}, {"data": b"x\n", "sha256": "a" * 64}], ids=["neither", "both"])
+def test_an_input_read_before_the_call_takes_its_bytes_or_its_digest(
+    project: Project, given: JsonObject
+) -> None:
+    project.write("benchhand.toml", b"x\n")
+    report = ToolReport(context(project))
+
+    with pytest.raises(TypeError):
+        report.pre_read_input(None, "benchhand.toml", **given)
+
+    assert report.inputs == []
+
+
+def test_an_input_read_before_the_call_that_is_missing_raises_file_not_found(project: Project) -> None:
+    report = ToolReport(context(project))
+
+    with pytest.raises(FileNotFoundError):
+        report.pre_read_input(None, "gone.toml", data=b"x\n")
+
+    assert report.inputs == []
+
+
+def identity_of(path: Path) -> FileIdentity:
+    """The identity a descriptor of ``path`` gives, as the configuration loader takes it."""
+    with path.open("rb") as handle:
+        return file_identity(os.fstat(handle.fileno()))
+
+
+def test_an_unchanged_input_read_before_the_call_is_stamped_from_one_contained_open(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The identity check and the registration share one descriptor (review r2, P2-1)."""
+    loaded = b"[project]\nname = 'bracket'\n"
+    identity = identity_of(project.write("benchhand.toml", loaded))
+    report = ToolReport(context(project))
+    original = step_module.open_contained
+    opened: list[str] = []
+
+    def counting(reported: Any, given: CallContext) -> Any:
+        opened.append(str(reported))
+        return original(reported, given)
+
+    monkeypatch.setattr(step_module, "open_contained", counting)
+    monkeypatch.setattr(step_module, "check_contained", counting)
+
+    report.pre_read_unchanged("benchhand.toml", sha256(loaded), identity)
+
+    assert opened == ["benchhand.toml"]
+    assert report.inputs == [ReportedInput(root=None, path="benchhand.toml", sha256=sha256(loaded))]
+    assert report.refusals == []
+
+
+def test_an_input_read_before_the_call_that_was_replaced_since_registers_nothing(project: Project) -> None:
+    """A file renamed over the one read has another identity, so its bytes can't be vouched for unread."""
+    loaded = b"[project]\nname = 'bracket'\n"
+    path = project.write("benchhand.toml", loaded)
+    identity = identity_of(path)
+    project.write("staged.toml", b"[project]\nname = 'replaced'\n").replace(path)
+    report = ToolReport(context(project))
+
+    with pytest.raises(InputIdentityChanged) as raised:
+        report.pre_read_unchanged("benchhand.toml", sha256(loaded), identity)
+
+    assert report.inputs == []
+    assert report.refusals == []
+    assert not isinstance(raised.value, (InputOutsideRoots, InputDigestMismatch, OSError))
+    assert "benchhand.toml" not in str(raised.value)
+
+
+def test_an_unchanged_input_read_before_the_call_outside_the_roots_is_refused(
+    project: Project, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.toml"
+    outside.write_bytes(b"outside\n")
+    report = ToolReport(context(project))
+
+    with pytest.raises(InputOutsideRoots):
+        report.pre_read_unchanged(outside, sha256(b"outside\n"), identity_of(outside))
+
+    assert report.inputs == []
+    assert [finding.code for finding in report.refusals] == [findings.PROVENANCE_INPUT_OUTSIDE_ROOTS]
+
+
+def test_an_unchanged_link_inside_its_root_is_stamped_at_its_target(project: Project) -> None:
+    target = project.write("settings.toml", b"theme = 'dark'\n", under=project.config)
+    (project.config / "benchhand.toml").symlink_to("settings.toml")
+    report = ToolReport(context(project))
+
+    report.pre_read_unchanged(
+        project.config / "benchhand.toml", sha256(b"theme = 'dark'\n"), identity_of(target)
+    )
+
+    assert [(given.root, given.path) for given in report.inputs] == [(NamedRoot.user_config, "settings.toml")]
+
+
+def test_an_unchanged_file_where_roots_nest_is_stamped_under_the_project(project: Project) -> None:
+    nested = project.write("config/benchhand.toml", b"theme = 'dark'\n")
+    within = CallContext(
+        project_root=project.root,
+        session_id="session",
+        call_id="call-1",
+        benchhand_version=VERSION,
+        surface=Surface.cli,
+        user_config_root=nested.parent,
+    )
+    report = ToolReport(within)
+
+    report.pre_read_unchanged(nested, sha256(b"theme = 'dark'\n"), identity_of(nested))
+
+    assert [(given.root, given.path) for given in report.inputs] == [(None, "config/benchhand.toml")]
+
+
+# --- an input registered only when its digest matches (FR-049, FR-065, FR-066) --------------------------------
+
+
+def test_an_input_whose_bytes_match_the_expected_digest_is_stamped_with_it(project: Project) -> None:
+    loaded = b"[project]\nname = 'bracket'\n"
+    project.write("benchhand.toml", loaded)
+    read: list[bytes] = []
+
+    def body(call: CallState) -> Envelope:
+        read.append(call.report.read_input_matching("benchhand.toml", sha256(loaded)))
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert read == [loaded]
+    assert stamp_of(result)["inputs"] == [{"path": "benchhand.toml", "sha256": sha256(loaded)}]
+    assert codes_of(result) == []
+
+
+def test_an_input_whose_bytes_do_not_match_the_expected_digest_registers_nothing(project: Project) -> None:
+    project.write("fine.yaml", b"fine\n")
+    # The file changed since it was checked.
+    project.write("benchhand.toml", b"[project]\nname = 'replaced'\n")
+    expected = sha256(b"[project]\nname = 'bracket'\n")
+    raised: list[BaseException] = []
+
+    def body(call: CallState) -> Envelope:
+        with call.report.open_input("fine.yaml") as handle:
+            handle.read()
+        before = call.report.inputs
+        with pytest.raises(InputDigestMismatch) as mismatch:
+            call.report.read_input_matching("benchhand.toml", expected)
+        assert call.report.inputs == before
+        raised.append(mismatch.value)
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert stamp_of(result)["inputs"] == [{"path": "fine.yaml", "sha256": sha256(b"fine\n")}]
+    assert codes_of(result) == []
+    [mismatch] = raised
+    assert not isinstance(mismatch, (InputOutsideRoots, ValueError, OSError))
+    assert "benchhand.toml" not in str(mismatch)
+    assert expected not in str(mismatch)
+
+
+@pytest.mark.parametrize(
+    "digest",
+    ["A" * 64, "a" * 63, "a" * 65, "g" * 64, "a" * 64 + "\n", ""],
+    ids=["upper", "short", "long", "not-hex", "newline", "empty"],
+)
+def test_an_input_expected_with_a_bad_digest_is_refused(project: Project, digest: str) -> None:
+    project.write("benchhand.toml", b"x\n")
+    report = ToolReport(context(project))
+
+    with pytest.raises(ValueError, match="sha256") as raised:
+        report.read_input_matching("benchhand.toml", digest)
+
+    assert report.inputs == []
+    assert report.refusals == []
+    assert not digest or digest not in str(raised.value)
+
+
+@pytest.mark.parametrize("method", ["pre_read_input", "read_input_matching"])
+def test_a_bad_digest_beside_a_surrogate_escaped_path_is_refused_before_any_open(
+    project: Project, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    # A name that isn't UTF-8, as os.fsdecode gives it: the path's own violation must not hide the digest's.
+    path = "name\udce9.toml"
+    opened: list[str] = []
+
+    def spy(*given: Any) -> Any:
+        opened.append(method)
+        raise AssertionError("opened before the digest was checked")
+
+    monkeypatch.setattr(step_module, "open_contained", spy)
+    monkeypatch.setattr(step_module, "check_contained", spy)
+    report = ToolReport(context(project))
+    calls: dict[str, Callable[[], object]] = {
+        "pre_read_input": lambda: report.pre_read_input(None, path, sha256="A" * 64),
+        "read_input_matching": lambda: report.read_input_matching(path, "A" * 64),
+    }
+
+    with pytest.raises(ValueError, match="sha256"):
+        calls[method]()
+
+    assert opened == []
+    assert report.inputs == []
+    assert report.refusals == []
+
+
+def test_an_expected_input_outside_the_roots_is_refused(project: Project, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(b"outside\n")
+
+    def body(call: CallState) -> Envelope:
+        with pytest.raises(InputOutsideRoots):
+            call.report.read_input_matching(outside, sha256(b"outside\n"))
+        return ok()
+
+    result = chain(body).call(TOOL, encoded({}), context(project))
+
+    assert codes_of(result) == [findings.PROVENANCE_INPUT_OUTSIDE_ROOTS]
+    assert stamp_of(result)["inputs"] == []
+    assert str(tmp_path) not in result.model_dump_json()
 
 
 # --- the digest is of the bytes the body read (FR-065, research R10) -------------------------------------------

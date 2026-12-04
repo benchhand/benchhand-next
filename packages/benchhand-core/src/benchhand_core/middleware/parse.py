@@ -17,15 +17,14 @@ import re
 from typing import Any, NoReturn
 
 from benchhand_core.middleware import findings as codes
+from benchhand_core.middleware.limits import ENTRIES
 from benchhand_core.middleware.step import JsonObject
 
-MAX_ARGUMENTS_BYTES = 1024 * 1024
-"""The byte bound on a call's arguments, registry entry ``chain.max_arguments_bytes`` (ceiling 16 MiB)."""
-# STUB(bhn-ektj): spec 009's limit registry gives the value.
-MAX_ARGUMENTS_DEPTH = 64
-"""The depth bound on a call's arguments, registry entry ``chain.max_arguments_depth`` (ceiling 256). The
+MAX_ARGUMENTS_BYTES = ENTRIES["chain.max_arguments_bytes"].default
+"""The byte bound on a call's arguments, the default of the registry entry ``chain.max_arguments_bytes``."""
+MAX_ARGUMENTS_DEPTH = ENTRIES["chain.max_arguments_depth"].default
+"""The depth bound on a call's arguments, the default of the registry entry ``chain.max_arguments_depth``. The
 arguments object is level 1, and each object or array inside it adds a level."""
-# STUB(bhn-ektj): spec 009's limit registry gives the value.
 
 _SIGNIFICANT = re.compile(r'["\\\[\]{}]')
 """The characters the depth scan acts on; it skips every other character without a step of its own."""

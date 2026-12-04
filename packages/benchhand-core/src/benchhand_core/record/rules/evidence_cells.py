@@ -38,6 +38,7 @@ from benchhand_contracts.models.record.verification_row_schema import Result
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.paths import project_location
 from benchhand_core.record.finding import Finding, error, info, pointer
+from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.store import MatrixRow, VerificationMatrix
 
 VERIFICATION = documents.VERIFICATION.path
@@ -45,8 +46,8 @@ EVIDENCE = "evidence"
 RESULT = "result"
 CHECK = "verification evidence"
 PLACEHOLDERS = frozenset({"tbd", "todo", "n/a", "none", "-"})  # matched case-insensitively after stripping
-# STUB(bhn-ektj): spec 009's limit registry gives `record.quote_max_chars`.
-QUOTE_MAX_CHARS = 120
+QUOTE_MAX_CHARS = ENTRIES["record.quote_max_chars"].default
+"""The most characters of a quote a finding shows: the default of the registry's entry ``record.quote_max_chars``."""
 _PLAIN_PATH = re.compile(r"[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+)*")
 _NOT_PLAIN = "is not a plain path: name the file with no .. or empty part"
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)

@@ -64,13 +64,11 @@ def record_migrate(
 
     if undo is not None:
         if hw is not None or apply or resume:
-            typer.echo("--undo BACKUP takes no HW, --apply or --resume", err=True)
-            raise typer.Exit(2)
+            raise typer.BadParameter("--undo BACKUP takes no HW, --apply or --resume")
         _print_migration(undo_migration(undo), diffs=False, undoing=True)
         return
     if hw is None or hw.absolute().name != "hw" or (resume and not apply):
-        typer.echo(f"{hw}: expected the project's hw/ directory (--resume needs --apply)", err=True)
-        raise typer.Exit(2)
+        raise typer.BadParameter(f"{hw}: expected the project's hw/ directory (--resume needs --apply)")
     result = migrate(hw.absolute().parent, apply=apply, resume=resume)
     _print_migration(result, diffs=not apply, undoing=False)
 

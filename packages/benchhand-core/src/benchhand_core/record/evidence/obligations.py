@@ -194,6 +194,25 @@ def subject_of(obligation: Obligation) -> JsonMap:
     return as_json(obligation.subject)
 
 
+LOCATION_KEYS = (
+    "product",
+    "PN",
+    "occurrence",
+    "component",
+    "operation",
+    "feature",
+    "region",
+    "interface",
+    "assembly_operation",
+)
+
+
+def location(subject: Mapping[str, object]) -> dict[str, object]:
+    """Where a subject is: the product, a part (with its occurrence, component, operation, feature and
+    region), an interface or an assembly operation. Only its requirements do not move it."""
+    return {key: subject[key] for key in LOCATION_KEYS if subject.get(key)}
+
+
 def _intent(part: JsonMap) -> JsonMap:
     """A part's intent; a part without one has every intent input unknown (manufacturing_intent.py:1700)."""
     intent = part.get("intent")

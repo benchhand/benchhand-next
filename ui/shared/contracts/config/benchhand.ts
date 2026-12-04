@@ -6,6 +6,18 @@
  */
 export interface BenchhandConfig {
   providers?: BenchhandProviderSettingsProvisional;
+  doctor?: DoctorSettings;
+  setup?: SetupSettings;
+  rules?: RulesSettings;
+  flow?: FlowSettings;
+  cel?: CelLimits;
+  storage?: StorageSettings;
+  jobs?: JobSettings;
+  assembly?: AssemblySettings;
+  record?: RecordSettings;
+  evidence?: EvidenceSettings;
+  chain?: ChainSettings;
+  audit?: AuditSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -50,4 +62,461 @@ export interface PinnedManifest {
    * The SHA-256 of the manifest bytes the user reviewed
    */
   sha256: string;
+}
+/**
+ * The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066)
+ */
+export interface DoctorSettings {
+  /**
+   * How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
+   */
+  probe_timeout_s?: number;
+  /**
+   * The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
+   */
+  probe_max_output_bytes?: number;
+}
+/**
+ * The setup table, the bounds of the managed download and its extraction (spec 009, FR-068)
+ */
+export interface SetupSettings {
+  /**
+   * How long the managed download may take, in seconds (FR-068)
+   */
+  download_timeout_s?: number;
+  /**
+   * The most bytes the managed download may fetch (FR-068)
+   */
+  download_max_bytes?: number;
+  /**
+   * The most bytes the extraction of a download may write (FR-068)
+   */
+  extract_max_bytes?: number;
+  /**
+   * The most archive entries the extraction of a download may write (FR-068)
+   */
+  extract_max_entries?: number;
+}
+/**
+ * The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069)
+ */
+export interface RulesSettings {
+  /**
+   * The most directory entries the walk of rules compile may visit under its root (FR-069)
+   */
+  max_walk_entries?: number;
+  /**
+   * How many levels below its root the walk of rules compile may descend (FR-069)
+   */
+  max_walk_depth?: number;
+  /**
+   * The most rule lists one run of rules compile may compile (FR-069)
+   */
+  max_lists?: number;
+}
+/**
+ * The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)
+ */
+export interface FlowSettings {
+  /**
+   * The largest flow, policy or contribution file, in bytes (spec 001, FR-063)
+   */
+  max_file_bytes?: number;
+  /**
+   * How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063)
+   */
+  max_depth?: number;
+  /**
+   * The most issues one load reports before it counts the rest (spec 001, FR-063)
+   */
+  max_issues?: number;
+  /**
+   * The most entries a list in an evaluation's activation may hold (spec 001, FR-063)
+   */
+  max_activation_entries?: number;
+  /**
+   * The most characters of a finding's excerpt (spec 001, FR-064)
+   */
+  excerpt_max_chars?: number;
+  /**
+   * Days a settled commit is kept (spec 001, FR-061)
+   */
+  settled_retention_days?: number;
+  /**
+   * How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)
+   */
+  escalate_after_attempts?: number;
+  /**
+   * The most packets the issue view holds (spec 001, FR-067)
+   */
+  max_view_packets?: number;
+}
+/**
+ * The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown
+ */
+export interface CelLimits {
+  /**
+   * The largest rule-list source, in bytes
+   */
+  max_source_bytes?: number;
+  /**
+   * The largest bundle, manifest or descriptor set, in bytes
+   */
+  max_artifact_bytes?: number;
+  /**
+   * The deepest JSON nesting the pipeline reads
+   */
+  max_json_depth?: number;
+  /**
+   * The deepest expression nesting the pipeline checks
+   */
+  max_expression_depth?: number;
+  /**
+   * The longest one compile may run, in seconds
+   */
+  compile_timeout_seconds?: number;
+  /**
+   * The most the compile tool may write to its output, in bytes
+   */
+  max_output_bytes?: number;
+  /**
+   * The most the compile tool may write to its error stream, in bytes
+   */
+  max_error_bytes?: number;
+  /**
+   * The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's message
+   */
+  max_authored_text_bytes?: number;
+}
+/**
+ * The storage table, the bounds of project storage (spec 003, research R18)
+ */
+export interface StorageSettings {
+  /**
+   * The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
+   */
+  max_path_bytes?: number;
+}
+/**
+ * The jobs table, spec 004's job settings (spec 004, research R21)
+ */
+export interface JobSettings {
+  /**
+   * Days a finished entry is kept. Older ones are pruned at start and after each final write.
+   */
+  journal_retention_days?: number;
+  /**
+   * Finished entries kept. The oldest ones, and their files, are pruned at start and after each final write.
+   */
+  journal_max_rows?: number;
+  /**
+   * Jobs one service runs at once. One more start is refused with jobs.too_many_running.
+   */
+  max_running_jobs?: number;
+  /**
+   * Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.
+   */
+  max_arguments_bytes?: number;
+  /**
+   * Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.
+   */
+  log_max_bytes?: number;
+  /**
+   * Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.
+   */
+  result_max_bytes?: number;
+  /**
+   * Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned.
+   */
+  writer_wait_ms?: number;
+  /**
+   * Milliseconds the start transaction may hold the journal's writer. Past it the transaction rolls back, nothing is spawned, and the start answers jobs.journal_busy.
+   */
+  writer_hold_ms?: number;
+}
+/**
+ * The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21)
+ */
+export interface AssemblySettings {
+  /**
+   * The most part occurrences one assembly may hold (spec 006, FR-055)
+   */
+  max_occurrences?: number;
+  /**
+   * The most subassemblies one assembly may hold (spec 006, FR-055)
+   */
+  max_subassemblies?: number;
+  /**
+   * The most steps one assembly may hold (spec 006, FR-055)
+   */
+  max_steps?: number;
+  /**
+   * The most retained-by ids one assembly may hold (spec 006, FR-055)
+   */
+  max_retained_by_ids?: number;
+  /**
+   * How many levels of subassemblies one assembly may nest (spec 006, FR-055)
+   */
+  max_depth?: number;
+}
+/**
+ * The record table, the bounds of the record files that validate reads (spec 007, FR-040 and FR-041; research R16)
+ */
+export interface RecordSettings {
+  /**
+   * The largest verification matrix, in bytes (spec 007, FR-041)
+   */
+  max_matrix_bytes?: number;
+  /**
+   * The most rows of the verification matrix (spec 007, FR-041)
+   */
+  max_matrix_rows?: number;
+  /**
+   * The largest bom.csv, in bytes (spec 007, FR-041)
+   */
+  max_bom_bytes?: number;
+  /**
+   * The most rows of bom.csv (spec 007, FR-041)
+   */
+  max_bom_rows?: number;
+  /**
+   * The largest other record file, in bytes (spec 007, FR-041)
+   */
+  max_document_bytes?: number;
+  /**
+   * How many levels a record file may nest (spec 007, FR-041)
+   */
+  max_document_depth?: number;
+  /**
+   * The most part folders a record may hold (spec 007, FR-041)
+   */
+  max_part_folders?: number;
+  /**
+   * The most characters of a quote a finding shows (spec 007, FR-040)
+   */
+  quote_max_chars?: number;
+}
+/**
+ * The evidence table, the bounds of the evidence that validate and the assessment read (spec 007, FR-041; research R16)
+ */
+export interface EvidenceSettings {
+  /**
+   * The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041)
+   */
+  yaml_aliases?: number;
+}
+/**
+ * The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)
+ */
+export interface ChainSettings {
+  /**
+   * The largest arguments of one call, in bytes (spec 011, FR-069)
+   */
+  max_arguments_bytes?: number;
+  /**
+   * How many levels the arguments of one call may nest (spec 011, FR-069)
+   */
+  max_arguments_depth?: number;
+}
+/**
+ * The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21)
+ */
+export interface AuditSettings {
+  /**
+   * Days an audit file is kept. Older files are removed at chain start and at each rotation
+   */
+  retention_days?: number;
+  /**
+   * Bytes all audit files may hold together. The oldest files are removed to meet it; when it can't be met, the audit stops writing and adds chain.audit.not_written
+   */
+  budget_bytes?: number;
+  /**
+   * Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day
+   */
+  rotate_bytes?: number;
+  /**
+   * Milliseconds an append waits for the file's lock. Past it the entry isn't written, and the audit adds chain.audit.not_written
+   */
+  lock_wait_ms?: number;
+}
+/**
+ * The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ */
+export interface DoctorSettings1 {
+  /**
+   * How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
+   */
+  probe_timeout_s?: number;
+  /**
+   * The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
+   */
+  probe_max_output_bytes?: number;
+}
+/**
+ * The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ */
+export interface SetupSettings1 {
+  /**
+   * How long the managed download may take, in seconds (FR-068)
+   */
+  download_timeout_s?: number;
+  /**
+   * The most bytes the managed download may fetch (FR-068)
+   */
+  download_max_bytes?: number;
+  /**
+   * The most bytes the extraction of a download may write (FR-068)
+   */
+  extract_max_bytes?: number;
+  /**
+   * The most archive entries the extraction of a download may write (FR-068)
+   */
+  extract_max_entries?: number;
+}
+/**
+ * The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ */
+export interface RulesSettings1 {
+  /**
+   * The most directory entries the walk of rules compile may visit under its root (FR-069)
+   */
+  max_walk_entries?: number;
+  /**
+   * How many levels below its root the walk of rules compile may descend (FR-069)
+   */
+  max_walk_depth?: number;
+  /**
+   * The most rule lists one run of rules compile may compile (FR-069)
+   */
+  max_lists?: number;
+}
+/**
+ * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only excerpt_max_chars and settled_retention_days (spec 001, research R19)
+ */
+export interface FlowSettings1 {
+  /**
+   * The largest flow, policy or contribution file, in bytes (spec 001, FR-063)
+   */
+  max_file_bytes?: number;
+  /**
+   * How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063)
+   */
+  max_depth?: number;
+  /**
+   * The most issues one load reports before it counts the rest (spec 001, FR-063)
+   */
+  max_issues?: number;
+  /**
+   * The most entries a list in an evaluation's activation may hold (spec 001, FR-063)
+   */
+  max_activation_entries?: number;
+  /**
+   * The most characters of a finding's excerpt (spec 001, FR-064)
+   */
+  excerpt_max_chars?: number;
+  /**
+   * Days a settled commit is kept (spec 001, FR-061)
+   */
+  settled_retention_days?: number;
+  /**
+   * How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)
+   */
+  escalate_after_attempts?: number;
+  /**
+   * The most packets the issue view holds (spec 001, FR-067)
+   */
+  max_view_packets?: number;
+}
+/**
+ * The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 003, research R18)
+ */
+export interface StorageSettings1 {
+  /**
+   * The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
+   */
+  max_path_bytes?: number;
+}
+/**
+ * The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)
+ */
+export interface AssemblySettings1 {
+  /**
+   * The most part occurrences one assembly may hold (spec 006, FR-055)
+   */
+  max_occurrences?: number;
+  /**
+   * The most subassemblies one assembly may hold (spec 006, FR-055)
+   */
+  max_subassemblies?: number;
+  /**
+   * The most steps one assembly may hold (spec 006, FR-055)
+   */
+  max_steps?: number;
+  /**
+   * The most retained-by ids one assembly may hold (spec 006, FR-055)
+   */
+  max_retained_by_ids?: number;
+  /**
+   * How many levels of subassemblies one assembly may nest (spec 006, FR-055)
+   */
+  max_depth?: number;
+}
+/**
+ * The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only quote_max_chars (spec 007, research R16)
+ */
+export interface RecordSettings1 {
+  /**
+   * The largest verification matrix, in bytes (spec 007, FR-041)
+   */
+  max_matrix_bytes?: number;
+  /**
+   * The most rows of the verification matrix (spec 007, FR-041)
+   */
+  max_matrix_rows?: number;
+  /**
+   * The largest bom.csv, in bytes (spec 007, FR-041)
+   */
+  max_bom_bytes?: number;
+  /**
+   * The most rows of bom.csv (spec 007, FR-041)
+   */
+  max_bom_rows?: number;
+  /**
+   * The largest other record file, in bytes (spec 007, FR-041)
+   */
+  max_document_bytes?: number;
+  /**
+   * How many levels a record file may nest (spec 007, FR-041)
+   */
+  max_document_depth?: number;
+  /**
+   * The most part folders a record may hold (spec 007, FR-041)
+   */
+  max_part_folders?: number;
+  /**
+   * The most characters of a quote a finding shows (spec 007, FR-040)
+   */
+  quote_max_chars?: number;
+}
+/**
+ * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 007, research R16)
+ */
+export interface EvidenceSettings1 {
+  /**
+   * The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041)
+   */
+  yaml_aliases?: number;
+}
+/**
+ * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 011, research R21)
+ */
+export interface ChainSettings1 {
+  /**
+   * The largest arguments of one call, in bytes (spec 011, FR-069)
+   */
+  max_arguments_bytes?: number;
+  /**
+   * How many levels the arguments of one call may nest (spec 011, FR-069)
+   */
+  max_arguments_depth?: number;
 }

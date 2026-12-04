@@ -13,18 +13,21 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
 import benchhand_core
 import pytest
 import typer
+from benchhand import cli as cli_module
 from benchhand import flags
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
-from benchhand.cli.edge import Edge, EdgeFailed, EdgeInputs, ProjectOption, read_invocation
+from benchhand.cli.edge import Edge, EdgeFailed, EdgeInputs, Host, ProjectOption, read_invocation
 from benchhand.flags import FLAGS
+from benchhand.state_dir import StateDirRefused, resolve_state_dir
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
@@ -46,8 +49,10 @@ from benchhand_core.middleware import (
     RunInputs,
     Surface,
     ToolBody,
+    logs_zone,
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.storage import UserFolders
 from openfeature.evaluation_context import EvaluationContext
 from openfeature.flag_evaluation import FlagResolutionDetails
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
@@ -486,11 +491,11 @@ def test_a_config_file_that_changes_after_the_edge_parsed_it_refuses_the_call(
     assert str(tmp_path) not in shown and "replaced-while-running" not in shown
 
 
-def test_a_refused_call_s_stamp_names_the_replacement_it_read_and_no_body_ran(
+def test_a_refused_call_s_stamp_names_no_bytes_when_the_sole_config_file_changed_and_no_body_ran(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:
-    """The limit ``report_config`` states (review round 2, lead ruling): the refusal's stamp carries the digest of
-    the bytes the check read, the replacement's, and no body ran on them."""
+    """The stamp names only bytes the edge validated (lead ruling, bhn-mol-fvtx.6): with the sole user file
+    replaced, it carries neither the loader's digest nor the replacement's, and no body went on."""
     (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
     monkeypatch.chdir(tmp_path)
     seen: Seen = []
@@ -499,7 +504,7 @@ def test_a_refused_call_s_stamp_names_the_replacement_it_read_and_no_body_ran(
     envelope = edge.call(CONFIG_TOOL, b"{}")
     assert envelope.status is EnvelopeStatus.refused
     assert seen == [], "the body did not go on"
-    assert _inputs(envelope) == [_stamped("user-config", REPLACED)]
+    assert _inputs(envelope) == []
 
 
 def test_a_config_file_turned_into_a_link_out_of_the_roots_after_the_parse_refuses_the_call(
@@ -620,3 +625,152 @@ def test_no_benchhand_core_module_evaluates_a_flag() -> None:
     assert FLAG_EVALUATION.search(Path(flags.__file__).read_text(encoding="utf-8"))
     offenders = [path.name for path in sources if FLAG_EVALUATION.search(path.read_text(encoding="utf-8"))]
     assert offenders == []
+
+
+# The user state directory from BENCHHAND_STATE_DIR (spec 011, FR-045; bhn-mol-fvtx.4).
+
+
+class CountingEnviron(Mapping[str, str]):
+    """An environment that counts each read of each variable, so a test sees how often the edge reads one."""
+
+    def __init__(self) -> None:
+        self.held: dict[str, str] = {}
+        self.reads: Counter[str] = Counter()
+
+    def __getitem__(self, key: str) -> str:
+        self.reads[key] += 1
+        return self.held[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.held)
+
+    def __len__(self) -> int:
+        return len(self.held)
+
+
+@pytest.fixture
+def edge_environ() -> CountingEnviron:
+    """The environment ``make_edge`` gives its host in this module: empty until a test fills ``held``."""
+    return CountingEnviron()
+
+
+def _audited_tools(folder: Path) -> list[str]:
+    """The tool of each audit entry in ``folder``, in the order written."""
+    return [
+        json.loads(line)["tool"]
+        for path in sorted(folder.iterdir())
+        for line in path.read_text("utf-8").splitlines()
+    ]
+
+
+def _files_under(*folders: Path) -> list[Path]:
+    return sorted(path for folder in folders for path in folder.rglob("*"))
+
+
+@pytest.mark.parametrize(
+    ("held", "expected"),
+    [
+        ({}, None),
+        ({"BENCHHAND_STATE_DIR": ""}, None),
+        ({"BENCHHAND_STATE_DIR": "/srv/state"}, Path("/srv/state")),
+    ],
+)
+def test_the_state_directory_is_the_absolute_value_else_none_for_the_platform_folder(
+    held: dict[str, str], expected: Path | None
+) -> None:
+    assert resolve_state_dir(held) == expected
+
+
+@pytest.mark.parametrize("value", ["state", "./state", "../state", "~/state"])
+def test_a_relative_state_directory_is_refused_with_a_finding_that_quotes_no_value(value: str) -> None:
+    with pytest.raises(StateDirRefused) as refused:
+        resolve_state_dir({"BENCHHAND_STATE_DIR": value})
+    finding = refused.value.finding
+    assert (finding.code, finding.severity.value, finding.subject) == (
+        "state.dir_not_absolute",
+        "error",
+        "BENCHHAND_STATE_DIR",
+    )
+    assert value not in finding.message
+
+
+def test_a_no_project_call_writes_its_audit_under_the_state_directory_the_variable_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_edge: MakeEdge,
+    edge_environ: CountingEnviron,
+    private_user_state: Path,
+) -> None:
+    state = tmp_path / "state"
+    edge_environ.held["BENCHHAND_STATE_DIR"] = str(state)
+    monkeypatch.chdir(tmp_path)
+    edge = _config_edge(make_edge, tmp_path, [], [])
+    for _ in range(2):
+        assert edge.call(CONFIG_TOOL, b"{}").status is EnvelopeStatus.ok
+    assert edge.context().state_dir == state
+    assert _audited_tools(state / "logs" / "audit") == [CONFIG_TOOL, CONFIG_TOOL]
+    assert _files_under(private_user_state) == []
+    # Read once, when the edge was built, however many calls the run makes.
+    assert edge_environ.reads == {"BENCHHAND_STATE_DIR": 1}
+
+
+def test_an_empty_state_directory_leaves_the_platform_user_state_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, edge_environ: CountingEnviron
+) -> None:
+    platform = tmp_path / "platform-state"
+    given: list[Path | None] = []
+
+    def folders(state_dir: Path | None = None, cache_dir: Path | None = None) -> UserFolders:
+        given.append(state_dir)
+        return UserFolders(state=platform if state_dir is None else state_dir, cache=tmp_path / "cache")
+
+    monkeypatch.setattr(logs_zone, "user_folders", folders)
+    edge_environ.held["BENCHHAND_STATE_DIR"] = ""
+    monkeypatch.chdir(tmp_path)
+    edge = _config_edge(make_edge, tmp_path, [], [])
+    assert edge.call(CONFIG_TOOL, b"{}").status is EnvelopeStatus.ok
+    assert given == [None]
+    assert _audited_tools(platform / "logs" / "audit") == [CONFIG_TOOL]
+    assert edge_environ.reads == {"BENCHHAND_STATE_DIR": 1}
+
+
+def test_main_reads_the_state_directory_from_the_process_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user_config_dir: Path
+) -> None:
+    built: list[Edge] = []
+
+    def build(given: Path | None, host: Host) -> Edge:
+        built.append(edge_module.build_edge(given, host))
+        return built[-1]
+
+    monkeypatch.setattr(cli_module, "build_edge", build)
+    monkeypatch.setenv("BENCHHAND_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as exited:
+        main(["version"])
+    assert exited.value.code == 0
+    [edge] = built
+    assert edge.context().state_dir == tmp_path / "state"
+
+
+def test_a_relative_state_directory_stops_the_run_before_any_command_and_writes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    user_config_dir: Path,
+    private_user_state: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("BENCHHAND_STATE_DIR", "relative/state")
+    monkeypatch.chdir(tmp_path)
+    before = _files_under(tmp_path, private_user_state)
+    with pytest.raises(SystemExit) as exited:
+        main(["version"])
+    assert exited.value.code == 2
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert _lines(printed.err) == [
+        "error the user state directory is refused",
+        "  state.dir_not_absolute: BENCHHAND_STATE_DIR must be an absolute path; unset it to use the default",
+    ]
+    assert "relative" not in printed.err and str(tmp_path) not in printed.err
+    assert _files_under(tmp_path, private_user_state) == before

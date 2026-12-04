@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -21,10 +22,18 @@ from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from benchhand_contracts import Envelope
+from benchhand_contracts import Envelope, violations
+from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 from pydantic import BaseModel
 
-from benchhand_core.middleware.containment import InputOutsideRoots, NamedRoot, open_contained
+from benchhand_core.files import FileIdentity, file_identity
+from benchhand_core.middleware.containment import (
+    ContainedFile,
+    InputOutsideRoots,
+    NamedRoot,
+    check_contained,
+    open_contained,
+)
 from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.record.finding import Finding
 
@@ -36,6 +45,30 @@ NO_PROVIDER_RAN = "no provider ran"
 
 JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
+
+INPUT_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceInput"
+"""The stamp's input entry in the contract, whose ``sha256`` rule an input's digest must meet."""
+_DIGEST_REFUSED = "A reported input's sha256 is not 64 lowercase hex digits."
+_DIGEST_MISMATCH = "A reported input's bytes don't match the sha256 expected of them."
+_IDENTITY_CHANGED = "A reported input is no longer the file read before the call."
+
+
+class InputDigestMismatch(Exception):
+    """The bytes of an input opened by ``ToolReport.read_input_matching`` don't hash to the sha256 the caller
+    expected, so nothing was registered. Core gives it no finding code: the caller maps it to its own refusal. Its
+    message is fixed and names neither the path nor either digest (FR-066)."""
+
+    def __init__(self) -> None:
+        super().__init__(_DIGEST_MISMATCH)
+
+
+class InputIdentityChanged(Exception):
+    """The file ``ToolReport.pre_read_unchanged`` opened isn't the identity the caller's own read saw, so nothing
+    was registered: the caller reads the bytes again to vouch for them. Core gives it no finding code. Its message
+    is fixed and names no path (FR-066)."""
+
+    def __init__(self) -> None:
+        super().__init__(_IDENTITY_CHANGED)
 
 
 class CacheOutcome(StrEnum):
@@ -69,7 +102,8 @@ class CallContext:
     state_dir: Path | None = None
     """The user state directory the edge read from ``BENCHHAND_STATE_DIR``, or None for the platform's user state
     folder (spec 011, FR-045; spec 003, FR-042). The core reads no environment variable of its own.
-    STUB(bhn-mol-fvtx.4): the edge resolves BENCHHAND_STATE_DIR into this field; until then it stays None."""
+    The CLI edge sets it. STUB(bhn-mol-fvtx.5): the MCP edge still has to resolve BENCHHAND_STATE_DIR into this
+    field; until it does, an MCP call leaves it None."""
 
 
 @dataclass(frozen=True)
@@ -200,14 +234,84 @@ class ToolReport:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
         closes. The digest is of the bytes the body reads through that handle; the path is never opened again.
         A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``."""
-        try:
-            contained = open_contained(path, self.context)
-        except InputOutsideRoots as refused:
-            self.refusals.append(refused.finding.model_copy(deep=True))
-            raise
+        contained = self._open_contained(path)
         handle = InputHandle(contained.handle)
         self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
+
+    def read_input_matching(self, path: str | PathLike[str], expected_sha256: str) -> bytes:
+        """Open a reported input as ``open_input`` does, read all of it, and return its bytes, registering the
+        input only when they hash to ``expected_sha256``. The stamp then names the bytes the caller checked.
+
+        On a mismatch nothing is registered and ``InputDigestMismatch`` is raised, which is neither a refusal
+        nor any other failure here. The checks of ``open_input`` still apply (FR-065): a refused input is kept in
+        ``refusals`` and raises ``InputOutsideRoots``. An ``expected_sha256`` that breaks the contract's pattern
+        raises ``ValueError`` with a fixed message before the file is opened, as in ``pre_read_input``."""
+        expected = _given_digest(None, expected_sha256)
+        contained = self._open_contained(path)
+        with contained.handle as handle:
+            data = handle.read()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != expected:
+            raise InputDigestMismatch
+        self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
+        return data
+
+    def _open_contained(self, path: str | PathLike[str]) -> ContainedFile:
+        try:
+            return open_contained(path, self.context)
+        except InputOutsideRoots as refused:
+            self.refusals.append(refused.finding.model_copy(deep=True))
+            raise
+
+    def pre_read_input(
+        self,
+        root: NamedRoot | None,
+        path: str,
+        *,
+        data: bytes | None = None,
+        sha256: str | None = None,
+    ) -> None:
+        """Report an input the edge read before the call, under ``root`` (None for the project) at the contained
+        relative path ``path``, with either the bytes it read (``data``) or their ``sha256``. The stamp then
+        carries that digest, so it names the bytes the loader read and validated, and the file isn't read again.
+
+        The checks of ``open_input`` still apply (FR-065): the file is opened and closed unread, and ``path`` must
+        be the contained relative path of ``root``. A file missing inside ``root`` raises ``FileNotFoundError``.
+        One that isn't a regular file contained under ``root`` is refused: its finding is kept in ``refusals`` and
+        ``InputOutsideRoots`` is raised. Neither registers anything. A ``sha256`` that breaks the contract's
+        pattern raises ``ValueError`` with a fixed message before the file is opened and registers nothing;
+        giving both or neither of ``data`` and ``sha256`` raises ``TypeError``.
+
+        This checks where the file lies, never its bytes: the trusted edge that calls it vouches that ``data`` or
+        ``sha256`` is what its own earlier read of that file gave."""
+        digest = _given_digest(data, sha256)
+        try:
+            check_contained(root, str(path), self.context)
+        except InputOutsideRoots as refused:
+            self.refusals.append(refused.finding.model_copy(deep=True))
+            raise
+        self._opened.append(ReportedInput(root=root, path=str(path), sha256=digest))
+
+    def pre_read_unchanged(self, path: str | PathLike[str], sha256: str, identity: FileIdentity) -> None:
+        """Report an input the edge read before the call at ``path``, as ``open_input`` takes it, with the
+        ``sha256`` of the bytes it read, when the file is still the one that read went through. The file is opened
+        once, inside an allowed root, and closed unread. The ``fstat`` of that descriptor must give ``identity``,
+        what ``file_identity`` gave of the descriptor of the edge's own read, and the input is registered under
+        the root and contained path that same open names, so a link is reported at its target and, where roots
+        nest, under the first that holds the file.
+
+        A different identity raises ``InputIdentityChanged`` and registers nothing: the caller reads the bytes
+        again to vouch for them. A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``; a
+        missing one raises ``FileNotFoundError``. A ``sha256`` that breaks the contract's pattern raises
+        ``ValueError`` with a fixed message before the file is opened."""
+        digest = _given_digest(None, sha256)
+        contained = self._open_contained(path)
+        with contained.handle as handle:
+            found = file_identity(os.fstat(handle.fileno()))
+        if found != identity:
+            raise InputIdentityChanged
+        self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
 
     def freeze(self) -> None:
         """Fix each opened input's digest at the bytes read through its handle so far."""
@@ -221,6 +325,18 @@ class ToolReport:
         )
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
         return copied
+
+
+def _given_digest(data: bytes | None, sha256: str | None) -> str:
+    """The digest of an input read before the call: of ``data``, or ``sha256`` once it meets the contract."""
+    if (data is None) == (sha256 is None):
+        raise TypeError("Report an input read before the call with either its bytes or its sha256.")
+    if data is not None:
+        return hashlib.sha256(bytes(data)).hexdigest()
+    digest = str(sha256)
+    if violations(f"{INPUT_DEF}/properties/sha256", digest):  # judged alone, so no path violation can hide it
+        raise ValueError(_DIGEST_REFUSED)
+    return digest
 
 
 @dataclass(kw_only=True)

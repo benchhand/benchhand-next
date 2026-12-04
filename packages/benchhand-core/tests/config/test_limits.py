@@ -7,13 +7,14 @@ loader's minimum rule for registered limits, and the ceilings derived from the t
 to FR-074; ADR-0024).
 
 ``BenchhandConfig`` 0.1.0 has no tables yet, so the files load against the ``provider/settings`` contract, the
-future ``providers`` table, and each layer is placed under that table. The entries are registered in a
-``LimitRegistry`` of the test's own, so the module's ``REGISTRY`` holds no test entry."""
+future ``providers`` table, and each layer is placed under that table. The entries are declared by an owner of
+the test's own, in a ``LimitRegistry`` of its own, so the module's ``REGISTRY`` holds no test entry."""
 
 from __future__ import annotations
 
-import threading
-import time
+import itertools
+import sys
+import types
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,7 +29,6 @@ from benchhand_core.config import (
     SETTINGS_LIMIT_UNKNOWN,
     ConfigLayer,
     ConfigPaths,
-    DuplicateLimitError,
     LimitEntry,
     LimitRegistry,
     LimitSource,
@@ -68,9 +68,21 @@ JSON_DEPTH = LimitEntry(
 
 
 def _registry(*entries: LimitEntry) -> LimitRegistry:
-    registry = LimitRegistry()
-    registry.register(*(entries or (HOOK,)))
+    """A registry over one owner of the test's own that declares ``entries``, published before it returns, so
+    the owner module leaves ``sys.modules`` again."""
+    name = f"_test_limit_owner_{next(_OWNER_NUMBERS)}"
+    owner = types.ModuleType(name)
+    owner.LIMITS = tuple(entries or (HOOK,))  # type: ignore[attr-defined]
+    sys.modules[name] = owner
+    try:
+        registry = LimitRegistry((name,))
+        registry.entries()
+    finally:
+        del sys.modules[name]
     return registry
+
+
+_OWNER_NUMBERS = itertools.count()
 
 
 def _paths(tmp_path: Path, user: str | None = None, project: str | None = None) -> ConfigPaths:
@@ -308,53 +320,9 @@ def test_a_cli_name_no_entry_has_is_unknown(tmp_path: Path) -> None:
     ]
 
 
-def test_a_second_entry_with_one_name_is_refused() -> None:
-    registry = _registry(HOOK)
-
-    with pytest.raises(DuplicateLimitError, match="providers.hook_timeout_s"):
-        registry.register(JSON_DEPTH, replace(HOOK, owner="another"))
-    with pytest.raises(DuplicateLimitError, match="cel.max_json_depth"):
-        LimitRegistry().register(JSON_DEPTH, JSON_DEPTH)
-    assert registry.entries() == (HOOK,), "a refused call registers none of its entries"
-
-
-class _SlowEntries(dict[str, LimitEntry]):
-    """A registry's entries whose membership check pauses, so two unguarded registrations would both pass it."""
-
-    def __contains__(self, key: object) -> bool:
-        held = super().__contains__(key)
-        time.sleep(0.05)
-        return held
-
-
-def test_two_threads_registering_one_name_leave_one_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    registry = LimitRegistry()
-    monkeypatch.setattr(registry, "_entries", _SlowEntries())
-    candidates = [replace(HOOK, owner="first"), replace(HOOK, owner="second")]
-    start = threading.Barrier(len(candidates))
-    registered: list[LimitEntry] = []
-    refused: list[DuplicateLimitError] = []
-
-    def attempt(entry: LimitEntry) -> None:
-        start.wait()
-        try:
-            registry.register(entry)
-        except DuplicateLimitError as error:
-            refused.append(error)
-        else:
-            registered.append(entry)
-
-    threads = [threading.Thread(target=attempt, args=(entry,)) for entry in candidates]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-    assert (len(registered), len(refused)) == (1, 1)
-    assert registry.entries() == (registered[0],), "the winner's entry is not overwritten"
-
-
-def test_the_units_are_the_six_of_adr_0024() -> None:
+def test_the_units_are_the_six_of_adr_0024_and_the_two_the_moved_limits_count() -> None:
+    """``attempts`` for ``flow.escalate_after_attempts`` and ``chars`` for the excerpt and quote lengths, which
+    ADR-0024's list of six lacks."""
     assert set(LimitUnit) == {
         LimitUnit.bytes,
         LimitUnit.entries,
@@ -362,6 +330,8 @@ def test_the_units_are_the_six_of_adr_0024() -> None:
         LimitUnit.seconds,
         LimitUnit.milliseconds,
         LimitUnit.days,
+        LimitUnit.attempts,
+        LimitUnit.chars,
     }
 
 
@@ -391,3 +361,171 @@ def test_the_derived_ceilings_move_with_the_constants(monkeypatch: pytest.Monkey
 def test_an_entry_that_breaks_its_shape_is_refused(changes: dict[str, object], problem: str) -> None:
     with pytest.raises(ValueError, match=problem):
         replace(HOOK, **changes)
+
+
+SPEC_009_LIMITS = {
+    "doctor.probe_timeout_s": (5, 1, 80, LimitUnit.seconds),
+    "doctor.probe_max_output_bytes": (65_536, 1, 1_048_576, LimitUnit.bytes),
+    "setup.download_timeout_s": (1800, 1, 28_800, LimitUnit.seconds),
+    "setup.download_max_bytes": (2_147_483_648, 1, 34_359_738_368, LimitUnit.bytes),
+    "setup.extract_max_bytes": (8_589_934_592, 1, 137_438_953_472, LimitUnit.bytes),
+    "setup.extract_max_entries": (200_000, 1, 3_200_000, LimitUnit.entries),
+    "rules.max_walk_entries": (10_000, 1, 160_000, LimitUnit.entries),
+    "rules.max_walk_depth": (32, 1, 256, LimitUnit.levels),
+    "rules.max_lists": (256, 1, 4096, LimitUnit.entries),
+}
+"""Research R16's table: each limit's default, minimum, ceiling and unit."""
+
+
+def _spec_009_entries() -> tuple[LimitEntry, ...]:
+    """Spec 009's entries, read through the module's ``REGISTRY`` alone, which loads its owners."""
+    return tuple(entry for entry in limits_module.REGISTRY.entries() if entry.owner == "009")
+
+
+def test_spec_009_registers_the_nine_limits_of_research_r16() -> None:
+    registered = {entry.name: entry for entry in _spec_009_entries()}
+
+    assert set(registered) == set(SPEC_009_LIMITS)
+    for name, expected in SPEC_009_LIMITS.items():
+        entry = registered[name]
+        assert (entry.default, entry.minimum, entry.ceiling, entry.unit) == expected, name
+        assert entry.project_may_raise is False, name
+
+
+def test_spec_009_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path) -> None:
+    registry = _registry(*_spec_009_entries())
+    user = "[setup]\ndownload_timeout_s = 3600\n"
+    project = "[doctor]\nprobe_timeout_s = 0\n\n[rules]\nmax_walk_depth = 64\nmax_lists = 8\n"
+    loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
+    resolved = resolve_limits(loaded.layers, registry=registry)
+
+    assert loaded.findings == (), "the loader leaves each registered limit's minimum to the registry"
+    assert [(f.code, f.pointer) for f in resolved.findings] == [
+        (SETTINGS_LIMIT_OUT_OF_RANGE, "/doctor/probe_timeout_s"),
+        (SETTINGS_LIMIT_PROJECT_RAISE, "/rules/max_walk_depth"),
+    ]
+    values = resolved.values
+    assert values["setup.download_timeout_s"] == LimitValue(
+        "setup.download_timeout_s", 3600, LimitSource.user, USER_DISPLAY
+    )
+    assert values["doctor.probe_timeout_s"] == LimitValue("doctor.probe_timeout_s", 5, LimitSource.default)
+    assert values["rules.max_walk_depth"] == LimitValue("rules.max_walk_depth", 32, LimitSource.default)
+    assert values["rules.max_lists"] == LimitValue(
+        "rules.max_lists", 8, LimitSource.project, "benchhand.toml"
+    )
+
+
+MOVED_LIMITS = {
+    # spec 001, research R19
+    "flow.max_file_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes, False),
+    "flow.max_depth": (64, 1, 256, LimitUnit.levels, False),
+    "flow.max_issues": (100, 1, 1600, LimitUnit.entries, False),
+    "flow.max_activation_entries": (10_000, 1, 160_000, LimitUnit.entries, False),
+    "flow.excerpt_max_chars": (200, 1, 3200, LimitUnit.chars, True),
+    "flow.settled_retention_days": (14, 1, 224, LimitUnit.days, True),
+    "flow.escalate_after_attempts": (3, 1, 48, LimitUnit.attempts, False),
+    "flow.max_view_packets": (200, 1, 3200, LimitUnit.entries, False),
+    # spec 002, research R20
+    "cel.max_source_bytes": (262_144, 1, 4_194_304, LimitUnit.bytes, False),
+    "cel.max_artifact_bytes": (4_194_304, 1, 67_108_864, LimitUnit.bytes, False),
+    "cel.max_json_depth": (64, 1, 256, LimitUnit.levels, False),
+    "cel.max_expression_depth": (64, 1, 256, LimitUnit.levels, False),
+    "cel.compile_timeout_seconds": (10, 1, 160, LimitUnit.seconds, False),
+    "cel.max_output_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes, False),
+    "cel.max_error_bytes": (65_536, 1, 1_048_576, LimitUnit.bytes, False),
+    "cel.max_authored_text_bytes": (1024, 1, 16_384, LimitUnit.bytes, False),
+    # spec 003, research R18
+    "storage.max_path_bytes": (4096, 1, 4096, LimitUnit.bytes, False),
+    # spec 004, research R21
+    "jobs.journal_retention_days": (30, 1, 480, LimitUnit.days, True),
+    "jobs.journal_max_rows": (20_000, 1, 320_000, LimitUnit.entries, True),
+    "jobs.max_running_jobs": (8, 1, 128, LimitUnit.entries, False),
+    "jobs.max_arguments_bytes": (65_536, 1, 1_048_576, LimitUnit.bytes, False),
+    "jobs.log_max_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes, False),
+    "jobs.result_max_bytes": (8_388_608, 1, 134_217_728, LimitUnit.bytes, False),
+    "jobs.writer_wait_ms": (5000, 1, 80_000, LimitUnit.milliseconds, False),
+    "jobs.writer_hold_ms": (2000, 1, 32_000, LimitUnit.milliseconds, False),
+    # spec 006, research R21
+    "assembly.max_occurrences": (5000, 1, 80_000, LimitUnit.entries, False),
+    "assembly.max_subassemblies": (1000, 1, 16_000, LimitUnit.entries, False),
+    "assembly.max_steps": (2000, 1, 32_000, LimitUnit.entries, False),
+    "assembly.max_retained_by_ids": (10_000, 1, 160_000, LimitUnit.entries, False),
+    "assembly.max_depth": (32, 1, 256, LimitUnit.levels, False),
+    # spec 007, research R16
+    "record.max_matrix_bytes": (4_194_304, 1, 67_108_864, LimitUnit.bytes, False),
+    "record.max_matrix_rows": (10_000, 1, 160_000, LimitUnit.entries, False),
+    "record.max_bom_bytes": (2_097_152, 1, 33_554_432, LimitUnit.bytes, False),
+    "record.max_bom_rows": (5000, 1, 80_000, LimitUnit.entries, False),
+    "record.max_document_bytes": (4_194_304, 1, 67_108_864, LimitUnit.bytes, False),
+    "record.max_document_depth": (64, 1, 256, LimitUnit.levels, False),
+    "evidence.yaml_aliases": (1000, 1, 16_000, LimitUnit.entries, False),
+    "record.max_part_folders": (5000, 1, 80_000, LimitUnit.entries, False),
+    "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars, True),
+    # spec 010, research R9
+    "providers.hook_timeout_s": (300, 1, 4800, LimitUnit.seconds, False),
+    "providers.long_hook_timeout_s": (3600, 1, 57_600, LimitUnit.seconds, False),
+    # spec 011, research R21
+    "chain.max_arguments_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes, False),
+    "chain.max_arguments_depth": (64, 1, 256, LimitUnit.levels, False),
+    "audit.retention_days": (30, 1, 480, LimitUnit.days, True),
+    "audit.budget_bytes": (67_108_864, 1, 1_073_741_824, LimitUnit.bytes, False),
+    "audit.rotate_bytes": (8_388_608, 1, 134_217_728, LimitUnit.bytes, False),
+    "audit.lock_wait_ms": (1000, 1, 16_000, LimitUnit.milliseconds, False),
+}
+"""The limits moved into the registry from the constants marked before it existed (bead bhn-ektj): each one's
+default, minimum, ceiling, unit and whether a project may raise it, from its owner's limits table. The minimum is
+1 for each, held by its contract field."""
+
+
+def test_each_moved_limit_has_the_values_of_its_owners_table() -> None:
+    registered = {entry.name: entry for entry in limits_module.REGISTRY.entries() if entry.owner != "009"}
+
+    assert set(registered) == set(MOVED_LIMITS)
+    for name, expected in MOVED_LIMITS.items():
+        entry = registered[name]
+        assert (
+            entry.default,
+            entry.minimum,
+            entry.ceiling,
+            entry.unit,
+            entry.project_may_raise,
+        ) == expected, name
+
+
+def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path) -> None:
+    moved = {entry.name: entry for entry in limits_module.REGISTRY.entries()}
+    registry = _registry(
+        *(
+            moved[name]
+            for name in (
+                "flow.excerpt_max_chars",
+                "flow.escalate_after_attempts",
+                "record.max_bom_rows",
+                "storage.max_path_bytes",
+                "audit.lock_wait_ms",
+            )
+        )
+    )
+    user = "[audit]\nlock_wait_ms = 2000\n"
+    project = (
+        "[flow]\nexcerpt_max_chars = 400\nescalate_after_attempts = 5\n\n"
+        "[record]\nmax_bom_rows = 10\n\n[storage]\nmax_path_bytes = 4097\n"
+    )
+    loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
+    resolved = resolve_limits(loaded.layers, registry=registry)
+
+    assert loaded.findings == ()
+    assert [(f.code, f.pointer) for f in resolved.findings] == [
+        (SETTINGS_LIMIT_PROJECT_RAISE, "/flow/escalate_after_attempts"),
+        (SETTINGS_LIMIT_OUT_OF_RANGE, "/storage/max_path_bytes"),
+    ]
+    values = resolved.values
+    assert values["flow.excerpt_max_chars"] == LimitValue(
+        "flow.excerpt_max_chars", 400, LimitSource.project, "benchhand.toml"
+    )
+    assert values["flow.escalate_after_attempts"].value == 3
+    assert values["record.max_bom_rows"].value == 10
+    assert values["storage.max_path_bytes"] == LimitValue("storage.max_path_bytes", 4096, LimitSource.default)
+    assert values["audit.lock_wait_ms"] == LimitValue(
+        "audit.lock_wait_ms", 2000, LimitSource.user, USER_DISPLAY
+    )

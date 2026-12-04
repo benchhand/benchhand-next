@@ -20,10 +20,10 @@ from typing import Any
 from benchhand_contracts.models.record import assembly_schema
 from benchhand_contracts.models.record.part_schema import ModelFrame
 
-from benchhand_core.config.limits import DEFAULT_CEILING_FACTOR, DEPTH_CEILING
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import Assembly, Part, as_json
 from benchhand_core.record.rules.pose import net_pose
 
@@ -119,16 +119,11 @@ class SizeLimits:
     state are built (research R20, R21). Each value is an estimate that a project and the CLI tune, up to its
     ceiling (ADR-0024). A field is the limit `assembly.<field>`."""
 
-    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_occurrences`.
-    max_occurrences: int = 5_000
-    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_subassemblies`.
-    max_subassemblies: int = 1_000
-    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_steps`.
-    max_steps: int = 2_000
-    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_retained_by_ids`.
-    max_retained_by_ids: int = 10_000
-    # STUB(bhn-ektj): spec 009's limit registry gives `assembly.max_depth`.
-    max_depth: int = 32
+    max_occurrences: int = ENTRIES["assembly.max_occurrences"].default
+    max_subassemblies: int = ENTRIES["assembly.max_subassemblies"].default
+    max_steps: int = ENTRIES["assembly.max_steps"].default
+    max_retained_by_ids: int = ENTRIES["assembly.max_retained_by_ids"].default
+    max_depth: int = ENTRIES["assembly.max_depth"].default
 
     def __post_init__(self) -> None:
         for name in (item.name for item in fields(self)):
@@ -138,12 +133,8 @@ class SizeLimits:
 
     @classmethod
     def ceiling(cls, name: str) -> int:
-        """The limit's ceiling: `DEPTH_CEILING` for the nesting depth, else `DEFAULT_CEILING_FACTOR` times its
-        default (ADR-0024, decision 7)."""
-        if name == "max_depth":
-            return DEPTH_CEILING
-        default: int = getattr(cls, name)
-        return DEFAULT_CEILING_FACTOR * default
+        """The ceiling of the limit `assembly.<name>`, from its registry entry (ADR-0024, decision 7)."""
+        return ENTRIES[f"assembly.{name}"].ceiling
 
 
 def _length(items: Any) -> int:

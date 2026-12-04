@@ -124,7 +124,6 @@ model AuditEntry {
 
 /** Provisional: the audit table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. Each field is a positive integer that takes its default when unset, and is also the limit registry's entry audit.<field>, which holds its ceiling. rotate_bytes is at most budget_bytes; the registry checks that order on the merged layers. A project's benchhand.toml may lower each one, and may raise only retention_days */
 model AuditSettings {
-  // STUB(bhn-ektj): the defaults below are constants until spec 009's limit registry holds them.
   /** Days an audit file is kept. Older files are removed at chain start and at each rotation */
   @minValue(1)
   retention_days?: integer = 30;
