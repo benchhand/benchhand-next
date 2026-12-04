@@ -20,8 +20,8 @@ CWE-117, CWE-532).
      and rebuilt as `scheme://host[:port]` and its path, with no userinfo, query or fragment. The rebuilt
      string is written only when the URL holds only RFC 3986 unreserved, reserved and pct-encoded characters,
      every `%` with two hex digits after it; its host is non-empty, `file:` excepted, and is a name or a
-     bracketed literal, with a port of digits only; its port is read without an error; its path doesn't hold
-     both an `@` and a `:`, as another URL's userinfo or an SCP-like one would; and splitting the rebuilt
+     bracketed literal, with a port of digits only; its port is read without an error; its path holds no `@`,
+     as another URL's userinfo, an SCP-like one or a password a `/` cut would; and splitting the rebuilt
      string again gives the same scheme, host and port. Anything else, the whole URL is the placeholder
      `[credential removed]`. Over-redaction fails closed.
   3. The text of a candidate before its scheme URL, or a whole candidate with none, that holds an `@`, such as
@@ -176,7 +176,7 @@ def _rebuilt(url: str) -> str | None:
     except ValueError:
         return None  # urllib refused the URL or its port; the error is never shown
     hosted = parts.hostname is not None or parts.scheme == "file"
-    known = hosted and _HOST_PORT.fullmatch(host_port) is not None and not {"@", ":"} <= set(parts.path)
+    known = hosted and _HOST_PORT.fullmatch(host_port) is not None and "@" not in parts.path
     return rebuilt if same and known else None
 
 
