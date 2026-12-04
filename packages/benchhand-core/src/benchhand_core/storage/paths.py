@@ -21,7 +21,8 @@ is only opened or made exclusively; `.benchhand/jobs/` only `<job-id>.fence` fil
 logs, made exactly 0700 (FR-065); the managed handle only the two managed files; the machine handle only creates
 the folders above; `hw/` is read, and only with `legacy_record`. Two roots have their own anchor. The git read
 finds the nearest `.git` entry at the project folder or a folder above it (`ProjectAnchor.find_git`, research
-R8), climbing from the project anchor by `..`, and walks a `gitdir:`, `gitdir` or `commondir` pointer one part at
+R8), climbing from the project anchor by `..`, or the nearest folder on that climb that is itself a bare git
+folder, and walks a `gitdir:`, `gitdir` or `commondir` pointer one part at
 a time from a held folder (`GitChain.walk`): the file system's root for an absolute pointer, else the folder the
 pointer was read in. The state folder of FR-042 is `StateAnchor`, and each project's subfolder is walked
 from it. The state database itself is opened by path by `storage.state`, after this walk: the one by-path
@@ -73,6 +74,7 @@ from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
     "PATH_REFUSED",
+    "BareGitFolder",
     "Folder",
     "GitChain",
     "GitEntry",
@@ -879,12 +881,14 @@ class ProjectAnchor(_Anchor):
         logs = self.layout.logs.relative_to(self.layout.root).parts
         return _Create(_FOLDER_MODE, exact=False, private=frozenset({logs}))
 
-    def find_git(self) -> GitEntry | None:
+    def find_git(self) -> GitEntry | BareGitFolder | None:
         """The nearest `.git` entry at the project folder or at a folder above it, read only (FR-023, research
-        R8). Each folder is reached as the physical parent (`..`) of the one held before it, never by a path, and
-        the entry is found by a no-follow `stat` in it. None only when no folder up to the file system's root
-        holds an entry named `.git`; any other failure, a folder that can't be searched included, raises its
-        `OSError`, so it never reads as outside git."""
+        R8), or the nearest such folder that is itself a bare git folder (`_bare_signature`), as git's discovery
+        (setup.c, `setup_git_directory_gently_1`) takes `.git` first, then the folder itself. Each folder is
+        reached as the physical parent (`..`) of the one held before it, never by a path, and its entries are
+        found by a no-follow `stat` in it. None only when no folder up to the file system's root holds an entry
+        named `.git` or is a bare git folder; any other failure, a folder that can't be searched included, raises
+        its `OSError`, so it never reads as outside git."""
         fd = os.dup(self.fd)
         ups = 0
         try:
@@ -894,6 +898,8 @@ class ProjectAnchor(_Anchor):
                     entry = GitEntry(GitChain([fd], [], absolute=False, ups=ups), found)
                     fd = -1
                     return entry
+                if _bare_signature(fd):
+                    return BareGitFolder(ups)
                 parent = os.open("..", _SEARCH_FLAGS, dir_fd=fd)
                 at_root = _identity(os.fstat(parent)) == _identity(os.fstat(fd))
                 _close(fd)
@@ -1085,6 +1091,33 @@ class GitFile:
 
     def close(self) -> None:
         os.close(self.fd)
+
+
+@dataclass(frozen=True)
+class BareGitFolder:
+    """A folder on `ProjectAnchor.find_git`'s climb, `ups` levels above the project folder, that is itself a bare
+    git folder git would use as the repository. Nothing in it is opened."""
+
+    ups: int
+
+    @property
+    def in_project(self) -> bool:
+        """Whether the bare git folder is the project folder itself."""
+        return self.ups == 0
+
+
+def _bare_signature(folder: int) -> bool:
+    """Whether the held `folder` may carry git's repository signature (setup.c, `is_git_directory`), by a
+    no-follow `stat` of each entry in it, nothing opened: a `HEAD` that is not a folder, and either a
+    `commondir`, which moves `objects` and `refs` to the folder it names, or both `objects` and `refs`. Any
+    entry of those names counts, a link or a file included, as git follows a link there (`access`), so every
+    folder git takes as a repository is one; the answer errs towards refusing."""
+    head = _existing(folder, "HEAD")
+    if head is None or stat.S_ISDIR(head.st_mode):
+        return False
+    if _existing(folder, "commondir") is not None:
+        return True
+    return all(_existing(folder, name) is not None for name in ("objects", "refs"))
 
 
 class StateAnchor(_Anchor):

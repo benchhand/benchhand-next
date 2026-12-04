@@ -49,8 +49,15 @@ folder and its control and format characters escaped (FR-065), and nothing under
 malformed, larger than the limit, unreadable, a link, gone after it was found, or whose `gitdir:` names no
 readable folder gives `version.git_unreadable`, and a path breach adds the `storage.path_refused` finding of
 `storage.paths`: either refuses the seal and never counts as outside git. So does a folder above the project that
-can't be searched. Only a project with no `.git` entry at its folder or any folder above it, up to the file
-system's root, is outside git and always on the main line. In git, a symbolic `HEAD` names the branch, which must
+can't be searched. A folder on the climb that is itself a bare git folder (`ProjectAnchor.find_git`: a `HEAD`
+that is no folder, and a `commondir` or both `objects` and `refs`, each by a no-follow `stat` in the held folder,
+nothing opened) is a repository git would use, so it gives `version.git_unreadable`, naming the folder as `.`
+when it is the project folder, else as "an enclosing folder" (lead ruling 2026-12-04, bhn-ji8c r2b). So does
+any of git's environment overrides `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and
+`GIT_OBJECT_DIRECTORY` set non-empty, read once from the environment before anything else, with the fixed text
+"git environment overrides are set". Only a project with no `.git` entry and no bare git folder at its folder
+or any folder above it, up to the file system's root, is outside git and always on the main line. In git, a
+symbolic `HEAD` names the branch, which must
 match the contract pattern of `storage.main_line`; a detached `HEAD` is on no branch. Another branch or a detached
 `HEAD` gives `version.not_main_line`, naming the recorded branch; no recorded branch gives
 `version.main_line_unset`.
@@ -83,6 +90,7 @@ import errno
 import os
 import re
 import stat
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -91,6 +99,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import (
+    BareGitFolder,
     GitChain,
     GitEntry,
     GitFile,
@@ -130,6 +139,9 @@ _LINE_ENDS = b"\n\r"
 # parse_loose_ref_contents (refs/files-backend.c): an object ID ends the trimmed HEAD or is followed by a space.
 _OBJECT_ID = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})(?=[\t\n\r ]|\Z)")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# The environment variables that move git's repository, work tree, index or object store away from the `.git`
+# that discovery finds (git's environment.h); any one set non-empty refuses the seal.
+_GIT_OVERRIDES = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 
 _GIT_ENTRY = "The .git entry"
 _TARGET = "The folder the .git file's gitdir: line names"
@@ -140,6 +152,9 @@ _UNREADABLE = "can't be read"
 _INCOMPLETE = "is not a complete git folder, as it lacks an objects or refs folder"
 _STRAY = "is in a git folder that is not a linked worktree's admin folder"
 _LINKED = "is or passes through a symbolic link, or is not a regular file or folder"
+_BARE = "A bare git folder, which git would use as the repository, was found at"
+_ENCLOSING = "an enclosing folder"
+_OVERRIDDEN = "git environment overrides are set"
 _UNSUPPORTED = (
     "The .git file's gitdir: line names a folder that is neither a linked worktree's admin folder that names "
     "this project back nor a submodule's folder, so the current branch wasn't read and the seal is refused."
@@ -184,9 +199,16 @@ class _Pointed:
 
 
 def check_main_line(
-    anchor: ProjectAnchor, recorded: str | None, *, max_git_file_bytes: int = _DEFAULT_LIMIT
+    anchor: ProjectAnchor,
+    recorded: str | None,
+    *,
+    max_git_file_bytes: int = _DEFAULT_LIMIT,
+    environ: Mapping[str, str] = os.environ,
 ) -> MainLineCheck:
-    """Whether a seal in the project of `anchor` is on its main line `recorded` (FR-023)."""
+    """Whether a seal in the project of `anchor` is on its main line `recorded` (FR-023). `environ` is read
+    once, first: any of git's environment overrides set non-empty refuses the seal."""
+    if any(environ.get(name) for name in _GIT_OVERRIDES):
+        return MainLineCheck((_overridden(),))
     try:
         head = _current_head(anchor, max_git_file_bytes)
     except _Refused as refused:
@@ -204,13 +226,16 @@ def check_main_line(
 
 
 def _current_head(anchor: ProjectAnchor, limit: int) -> _Head | None:
-    """The `HEAD` of the nearest `.git`, or None outside git; a refusal for anything git can't be read from."""
+    """The `HEAD` of the nearest `.git`, or None outside git; a refusal for anything git can't be read from,
+    and for a bare git folder on the climb."""
     try:
         entry = anchor.find_git()
     except OSError as error:
         raise _Refused(_unreadable(_GIT_ENTRY, _UNREADABLE, error)) from None
     if entry is None:
         return None
+    if isinstance(entry, BareGitFolder):
+        raise _Refused(_bare(entry))
     with entry:
         return _entry_head(anchor, entry, limit)
 
@@ -481,6 +506,20 @@ def _unreadable(what: str, why: str, error: OSError | None = None, *, in_project
     suffix = f" ({name})" if name else ""
     message = f"{what} {why}{suffix}, so the current branch is unknown and the seal is refused."
     return _finding(GIT_UNREADABLE, message, **({"path": ".git"} if in_project else {}))
+
+
+def _bare(folder: BareGitFolder) -> Finding:
+    """The refusal for a bare git folder on the climb, named relative to the project only when it is the
+    project folder."""
+    what = "." if folder.in_project else _ENCLOSING
+    message = f"{_BARE} {what}, so the current branch is unknown and the seal is refused."
+    return _finding(GIT_UNREADABLE, message, **({"path": "."} if folder.in_project else {}))
+
+
+def _overridden() -> Finding:
+    return _finding(
+        GIT_UNREADABLE, f"{_OVERRIDDEN}, so the current branch is unknown and the seal is refused."
+    )
 
 
 def _unsupported(pointed: _Pointed, target: GitChain) -> Finding:

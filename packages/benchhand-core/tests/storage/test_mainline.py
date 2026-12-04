@@ -15,8 +15,9 @@ import inspect
 import io
 import os
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.storage import ProjectLayout
@@ -60,6 +61,16 @@ def _git_branch(cwd: Path) -> str:
     return done.stdout.decode("utf-8").removesuffix("\n")
 
 
+def _git_dir(cwd: Path) -> Path | None:
+    """The repository git itself uses when run in `cwd`, or None when git finds none: the oracle for the bare
+    git folder tests."""
+    env = {**os.environ, **_GIT_ENV}
+    done = subprocess.run(
+        ["git", "rev-parse", "--absolute-git-dir"], cwd=cwd, env=env, check=False, capture_output=True
+    )
+    return Path(done.stdout.decode("utf-8").removesuffix("\n")) if done.returncode == 0 else None
+
+
 def _repository(path: Path) -> Path:
     path.mkdir()
     _git(path, "init", "-q", "-b", "main")
@@ -67,11 +78,20 @@ def _repository(path: Path) -> Path:
     return path
 
 
-def _check(project: Path, recorded: str | None = "main", limit: int | None = None) -> MainLineCheck:
+def _check(
+    project: Path,
+    recorded: str | None = "main",
+    limit: int | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> MainLineCheck:
+    """The check on `project`, with the defaults of `check_main_line` for any argument left out."""
+    options: dict[str, Any] = {}
+    if limit is not None:
+        options["max_git_file_bytes"] = limit
+    if environ is not None:
+        options["environ"] = environ
     with ProjectAnchor.open(ProjectLayout(project)) as anchor:
-        if limit is None:
-            return check_main_line(anchor, recorded)
-        return check_main_line(anchor, recorded, max_git_file_bytes=limit)
+        return check_main_line(anchor, recorded, **options)
 
 
 def _codes(check: MainLineCheck) -> list[str]:
@@ -256,6 +276,24 @@ def test_a_git_above_the_project_that_cant_be_read_refuses_and_is_never_outside_
     _refused(check, base)
     assert all(finding.path is None for finding in check.findings)
     assert (PATH_REFUSED in _codes(check)) == (breach == "link")
+
+
+def test_a_folder_above_the_project_that_cant_be_searched_refuses_and_is_never_outside_git(
+    base: Path,
+) -> None:
+    """The climb can't tell whether the folder holds a `.git` or is a bare git folder, so it refuses."""
+    holder = base / "holder"
+    project = holder / "designs" / "bracket"
+    project.mkdir(parents=True)
+    with ProjectAnchor.open(ProjectLayout(project)) as anchor:
+        holder.chmod(0)
+        try:
+            check = check_main_line(anchor, "main", environ={})
+        finally:
+            holder.chmod(0o755)
+
+    _refused(check, base)
+    assert "(EACCES)" in check.findings[0].message
 
 
 # --- unsupported gitdir: targets ----------------------------------------------------------------------------
@@ -759,6 +797,151 @@ def test_a_stray_commondir_in_an_ordinary_git_folder_is_unreadable(
     _refused(check, base)
     assert _codes(check) == [GIT_UNREADABLE]
     assert "commondir" in check.findings[0].message
+
+
+# --- a bare git folder on the climb, and git's environment (lead ruling 2026-12-04, bhn-ji8c r2b) -----------
+
+
+def _bare(path: Path, branch: str) -> Path:
+    """A bare repository at `path` whose `HEAD` names `branch`."""
+    _git(path.parent, "init", "-q", "--bare", "-b", branch, str(path))
+    return path
+
+
+def test_a_bare_repository_folder_above_the_project_on_another_branch_refuses(base: Path) -> None:
+    """git, run in the project, uses the bare folder two levels up as its repository, on `feature-x`; the check
+    refuses there rather than count the project as outside git."""
+    bare = _bare(base / "bare.git", "feature-x")
+    project = bare / "designs" / "bracket"
+    project.mkdir(parents=True)
+    assert _git_dir(project) == bare
+
+    check = _check(project, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert "an enclosing folder" in check.findings[0].message
+    assert check.findings[0].path is None
+
+
+@pytest.mark.parametrize("where", ["own-folder", "below-it"])
+def test_a_project_inside_the_own_folder_of_a_bare_repository_refuses_even_on_the_main_line(
+    base: Path, where: str
+) -> None:
+    """The bare folder is named `.` only when it is the project folder itself, the one folder of the climb that
+    is inside the project."""
+    bare = _bare(base / "bare.git", "main")
+    project = bare if where == "own-folder" else bare / "designs" / "bracket"
+    project.mkdir(parents=True, exist_ok=True)
+    assert _git_dir(project) == bare
+
+    check = _check(project, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    if where == "own-folder":
+        assert "found at .," in check.findings[0].message
+        assert check.findings[0].path == "."
+    else:
+        assert "an enclosing folder" in check.findings[0].message
+        assert check.findings[0].path is None
+
+
+@pytest.mark.parametrize("variant", ["head-link", "objects-link", "commondir"])
+def test_a_bare_git_folder_git_takes_through_a_link_or_a_commondir_refuses(base: Path, variant: str) -> None:
+    """git follows a link at `HEAD` or `objects`, and takes `objects` and `refs` from the folder a `commondir`
+    names, so each such folder counts as a bare git folder too."""
+    real = _bare(base / "real.git", "main")
+    folder = base / "folder"
+    folder.mkdir()
+    if variant == "head-link":
+        (folder / "refs" / "heads").mkdir(parents=True)
+        (folder / "refs" / "heads" / "main").write_bytes(b"0" * 40 + b"\n")
+        (folder / "HEAD").symlink_to("refs/heads/main")
+        (folder / "objects").mkdir()
+    else:
+        (folder / "HEAD").write_bytes(_HEAD_MAIN)
+    if variant == "objects-link":
+        (folder / "refs").mkdir()
+        (folder / "objects").symlink_to(real / "objects")
+    elif variant == "commondir":
+        (folder / "commondir").write_bytes(f"{real}\n".encode())
+    project = folder / "designs" / "bracket"
+    project.mkdir(parents=True)
+    assert _git_dir(project) == folder
+
+    check = _check(project, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert "an enclosing folder" in check.findings[0].message
+
+
+@pytest.mark.parametrize("missing", ["refs", "head-folder"])
+def test_a_folder_without_gits_signature_is_no_bare_git_folder(base: Path, missing: str) -> None:
+    """A folder git doesn't take as a repository leaves the project outside git."""
+    folder = base / "folder"
+    (folder / "objects").mkdir(parents=True)
+    if missing == "refs":
+        (folder / "HEAD").write_bytes(_HEAD_MAIN)
+    else:
+        (folder / "refs").mkdir()
+        (folder / "HEAD").mkdir()
+    project = folder / "designs" / "bracket"
+    project.mkdir(parents=True)
+    assert _git_dir(project) is None
+
+    assert _check(project, "main").allowed
+
+
+def test_a_bare_git_folder_is_refused_with_nothing_opened_in_it(
+    base: Path, opened: list[tuple[str, int]]
+) -> None:
+    bare = _bare(base / "bare.git", "main")
+    project = bare / "designs" / "bracket"
+    project.mkdir(parents=True)
+
+    assert _codes(_check_recording(project, "main", opened)) == [GIT_UNREADABLE]
+    assert _files(opened) == []
+
+
+_OVERRIDES = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]
+
+
+@pytest.mark.parametrize("name", _OVERRIDES)
+@pytest.mark.parametrize("fixture", ["repo", "project"])
+def test_a_git_environment_override_refuses_in_git_and_outside_it(
+    fixture: str, request: pytest.FixtureRequest, base: Path, name: str
+) -> None:
+    """Each override moves what git reads away from the `.git` the check finds, so the check refuses before it
+    reads anything, outside git too."""
+    project: Path = request.getfixturevalue(fixture)
+
+    check = _check(project, "main", environ={name: str(base / "other" / ".git")})
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert check.findings[0].message.startswith("git environment overrides are set,")
+    assert check.findings[0].path is None
+
+
+def test_an_empty_git_environment_override_is_ignored(repo: Path, project: Path) -> None:
+    empty = dict.fromkeys(_OVERRIDES, "")
+
+    assert _check(repo, "main", environ=empty).allowed
+    assert _check(project, "main", environ=empty).allowed
+    assert _codes(_check(repo, "trunk-7q", environ=empty)) == [NOT_MAIN_LINE]
+
+
+def test_the_environment_is_the_process_environment_by_default(
+    repo: Path, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_DIR", str(base / "other" / ".git"))
+
+    check = _check(repo, "main")
+
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert check.findings[0].message.startswith("git environment overrides are set,")
 
 
 # --- the size is checked before the read (round 2, finding 4) -----------------------------------------------

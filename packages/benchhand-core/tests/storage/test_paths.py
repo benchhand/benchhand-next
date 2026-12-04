@@ -18,6 +18,7 @@ from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage.paths import (
     Folder,
     GitChain,
+    GitEntry,
     GitFile,
     PathRefusal,
     ProjectAnchor,
@@ -667,7 +668,7 @@ def test_the_legacy_record_is_a_read_only_root_only_with_the_flag(
 
 def _git_entry(anchor: ProjectAnchor) -> GitChain | GitFile | PathRefusal:
     entry = anchor.find_git()
-    assert entry is not None
+    assert isinstance(entry, GitEntry)
     with entry:
         return entry.open()
 
@@ -706,7 +707,7 @@ def test_the_nearest_git_entry_above_the_project_is_found(tmp_path: Path) -> Non
     (tmp_path / "repo" / ".git").mkdir()
     with ProjectAnchor.open(ProjectLayout(inner)) as anchor:
         entry = anchor.find_git()
-        assert entry is not None
+        assert isinstance(entry, GitEntry)
         with entry:
             assert (entry.holder.ups, entry.in_project) == (2, False)
             assert entry.holder.identity() == _identity(tmp_path / "repo")
