@@ -116,11 +116,11 @@ def input_model(schema_id: str) -> type[BaseModel]:
         module = importlib.import_module(module_name)
     except ImportError as error:
         raise InputModelMissing(f"{schema_id}: no module {module_name}") from error
+    schema = schema_at(document)
+    _refuse_collision(schema_id, schema)
     if fragment:
         found = _defs_model(module, fragment)
     else:
-        schema = schema_at(document)
-        _refuse_collision(schema_id, schema)
         defs = {_class_key(name) for name in schema.get("$defs", {})}
         roots = [model for model in _models_of(module) if _class_key(model.__name__) not in defs]
         found = roots[0] if len(roots) == 1 else None
