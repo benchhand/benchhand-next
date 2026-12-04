@@ -24,6 +24,7 @@ from benchhand_core.guide.fragments import (
     GuidePackage,
     GuideReader,
     resolve,
+    section,
     slug,
 )
 from benchhand_core.middleware.containment import NamedRoot
@@ -326,6 +327,46 @@ def test_missing_heading_refused(tree: Tree) -> None:
     refused(lambda: guide.fragment("guides/fenced.md#hidden"), tree)
     refused(lambda: guide.tool_note("job.run"), tree)
 
+
+FENCED = {
+    "backtick": "```\n## Hidden\n```\n",
+    "tilde": "~~~\n## Hidden\n~~~\n",
+    "backtick indented two spaces": "  ```text\n## Hidden\n  ```\n",
+    "tilde indented three spaces": "   ~~~~ yaml\n## Hidden\n   ~~~~\n",
+    "closed by a longer run": "```\n## Hidden\n`````\n",
+    "four backticks with a three-backtick line inside": "````\n```\n## Hidden\n```\n````\n",
+    "tilde with backticks inside": "~~~\n```\n## Hidden\n```\n~~~\n",
+    "backtick with tildes inside": "```\n~~~\n## Hidden\n~~~\n```\n",
+    "a close with text after it is no close": "```\n``` text\n## Hidden\n```\n",
+    "never closed": "```\n## Hidden\n",
+}
+
+
+@pytest.mark.parametrize("case", FENCED.keys())
+def test_a_heading_like_line_inside_any_fence_is_no_anchor(tree: Tree, case: str) -> None:
+    (tree.guides / "fenced.md").write_text("# Top\n\n" + FENCED[case] + "\n## After\n", encoding="utf-8")
+    guide = reader(tree)
+    refused(lambda: guide.fragment("guides/fenced.md#hidden"), tree)
+
+
+NOT_FENCED = {
+    "indented four spaces": "    ```\n## Shown\n",
+    "two backticks": "``\n## Shown\n",
+    "backtick in a backtick info string": "``` a`b\n## Shown\n",
+    "after a closed fence": "~~~\nx\n~~~\n## Shown\n",
+}
+
+
+@pytest.mark.parametrize("case", NOT_FENCED.keys())
+def test_a_heading_after_a_line_that_opens_no_fence_is_an_anchor(case: str) -> None:
+    assert section(NOT_FENCED[case], "shown") == "## Shown\n"
+
+
+def test_a_section_does_not_end_at_a_heading_like_line_inside_a_fence() -> None:
+    body = "".join(FENCED[case] + "\n" for case in FENCED if case != "never closed")
+    text = "# Top\n\n## First\n\n" + body + "## After\n\nTail.\n"
+    assert section(text, "first") == "## First\n\n" + body
+    assert section(text, "after") == "## After\n\nTail.\n"
 
 def test_missing_file_refused(tree: Tree) -> None:
     failure = refused(lambda: reader(tree).fragment("guides/gone.md#part-unit"), tree)

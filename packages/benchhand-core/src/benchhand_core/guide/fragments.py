@@ -92,7 +92,9 @@ _NOT_TEXT = "A guide file is not UTF-8 text."
 _NO_HEADING = "A guide file holds no heading for the anchor it was asked for."
 
 _HEADING = re.compile(r"(#{1,6}) +(.+?)")
-_FENCE = "```"
+_FENCE_OPENING = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
+"""A fence opens with three or more backticks or tildes, indented by at most three spaces (CommonMark). The info
+string of a backtick fence holds no backtick."""
 
 type PackageReadSink = Callable[[ReportedInput], None]
 """Where a reader reports each package file it read: spec 011's ``ReportedInput``, under ``package``."""
@@ -155,8 +157,9 @@ def slug(heading: str) -> str:
 
 def section(text: str, anchor: str) -> str | None:
     """The section of ``text`` under the first heading whose slug is ``anchor``: from that heading's line up to
-    the next heading of the same or a higher level, or the end. A line inside a fenced block is never a heading.
-    None when no heading has that slug."""
+    the next heading of the same or a higher level, or the end. A line inside a fenced block is never a heading:
+    a fence is a backtick or tilde fence as CommonMark has it, and only a run of its own character, as long or
+    longer, closes it. None when no heading has that slug."""
     lines = text.splitlines(keepends=True)
     start, level = -1, 0
     for index, depth, title in _headings(lines):
@@ -169,14 +172,23 @@ def section(text: str, anchor: str) -> str | None:
 
 
 def _headings(lines: list[str]) -> Iterator[tuple[int, int, str]]:
-    """Each ATX heading of ``lines`` outside a fenced block: its line index, its level and its text."""
-    inside = False
+    """Each ATX heading of ``lines`` outside a fenced block: its line index, its level and its text. A fence that
+    never closes runs to the end."""
+    fence: str | None = None
     for index, line in enumerate(lines):
         bare = (line.splitlines() or [""])[0]
-        if bare.startswith(_FENCE):
-            inside = not inside
-        elif not inside and (match := _HEADING.fullmatch(bare)):
+        if fence is not None:
+            fence = None if _closes(bare, fence) else fence
+        elif opening := _FENCE_OPENING.fullmatch(bare):
+            fence = opening[2]
+        elif match := _HEADING.fullmatch(bare):
             yield index, len(match[1]), match[2]
+
+
+def _closes(line: str, fence: str) -> bool:
+    """Whether ``line`` closes the fence ``fence`` opened: at most three spaces of indent, a run of the same
+    character at least as long, and only spaces or tabs after it."""
+    return re.fullmatch(rf" {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}[ \t]*", line) is not None
 
 
 class GuideReader:
