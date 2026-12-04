@@ -210,7 +210,7 @@ def _signalling_pause(waiting: threading.Event) -> Callable[[float], None]:
 
 
 def test_the_bounded_wait_is_ten_seconds() -> None:
-    """STUB(bhn-mol-9jv.7)'s lead estimate, until the limit registry names it."""
+    """The lead's estimate, until bead bhn-mol-9jv.7 names it in the limit registry."""
     assert fences.FENCE_WAIT_MS == 10_000
 
 
