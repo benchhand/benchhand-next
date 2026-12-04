@@ -23,6 +23,7 @@ not_yet_specced:
   - decision-manifest-hash
   - state-database
   - managed-ignores
+  - units-model
   - object-store
   - job-journal
   - run-leases

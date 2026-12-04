@@ -76,7 +76,8 @@ def _error(code: str, message: str, index: int, key: str) -> Finding:
 
 
 def _unknown_parents(assembly: Assembly) -> list[Finding]:
-    defined = {item.id for item in assembly.subassemblies}
+    """Each first definition's unknown parent; a repeat has its `assembly.subassembly_duplicate` alone."""
+    defined = first_definitions(assembly)
     return [
         _error(
             PARENT_UNKNOWN,
@@ -85,7 +86,7 @@ def _unknown_parents(assembly: Assembly) -> list[Finding]:
             "parent",
         )
         for index, item in enumerate(assembly.subassemblies)
-        if item.parent is not None and item.parent not in defined
+        if item is defined[item.id] and item.parent is not None and item.parent not in defined
     ]
 
 
