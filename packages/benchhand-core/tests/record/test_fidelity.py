@@ -488,7 +488,8 @@ def test_a_counting_step_beside_a_hostile_model_py_gives_no_finding(
     assert_reading(reading, (AS_BOUGHT, [], True), PN, root)
     assert ENVELOPE_NAME not in seen.names
     assert not seen.touched(outside / ENVELOPE_NAME)
-    assert not seen.touched(folder / ENVELOPE_NAME)  # a FIFO is never stat-followed or opened, nor a link followed
+    # a FIFO is never stat-followed or opened, nor a link followed
+    assert not seen.touched(folder / ENVELOPE_NAME)
     assert seen.opens_of(folder / PART_FILE) == 1
 
 
