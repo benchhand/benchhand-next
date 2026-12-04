@@ -12,8 +12,11 @@ the packaged ``registry.json`` holds, so it reaches the real tools once Phase 3 
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
+import re
+import subprocess
 import sys
 import types
 from collections.abc import Iterator
@@ -71,6 +74,7 @@ from benchhand_core.middleware.validation import (
 )
 from benchhand_core.record.finding import Finding, Severity
 from contracts_gen.normalise import LiftedTool
+from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
 from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError, create_model
@@ -926,6 +930,103 @@ def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
 
     with pytest.raises(InputModelMissing):
         input_model(f"{CONTRACTS}tool/collision.schema.json")
+
+
+def test_a_root_title_and_defs_that_collide_after_normalisation_raise_on_a_generated_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The pinned generator's own output for a root titled FOOBAR with the definitions foo_bar and fooBar: it
+    # emits FooBar, FooBar1 and FOOBAR, so no class name tells the root from a definition.
+    schema = {
+        "title": "FOOBAR",
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/foo_bar"}, "b": {"$ref": "#/$defs/fooBar"}},
+        "$defs": {
+            "foo_bar": {"type": "object", "properties": {"x": {"type": "string"}}},
+            "fooBar": {"type": "object", "properties": {"y": {"type": "string"}}},
+        },
+    }
+    source = tmp_path / "in" / "collision.schema.json"
+    source.parent.mkdir()
+    source.write_text(json.dumps(schema), encoding="utf-8")
+    generated = tmp_path / "out"
+    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(source.parent)]
+    command += ["--output", str(generated), *DATAMODEL_CODEGEN_OPTIONS]
+    subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)  # noqa: S603
+    name = "benchhand_contracts.models.tool.collision_schema"
+    spec = importlib.util.spec_from_file_location(name, generated / "collision_schema.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    assert {"FooBar", "FooBar1", "FOOBAR"} <= set(vars(module))
+    monkeypatch.setattr(validation, "schema_at", lambda _document: schema)
+
+    with pytest.raises(InputModelMissing, match="collide"):
+        input_model(f"{CONTRACTS}tool/collision.schema.json")
+
+
+def _generate_collision_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: dict[str, Any]
+) -> None:
+    """Generate ``schema`` with the pinned generator and install it as ``tool.collision_schema``."""
+    source = tmp_path / "in" / "collision.schema.json"
+    source.parent.mkdir()
+    source.write_text(json.dumps(schema), encoding="utf-8")
+    generated = tmp_path / "out"
+    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(source.parent)]
+    command += ["--output", str(generated), *DATAMODEL_CODEGEN_OPTIONS]
+    subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)  # noqa: S603
+    name = "benchhand_contracts.models.tool.collision_schema"
+    spec = importlib.util.spec_from_file_location(name, generated / "collision_schema.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(validation, "schema_at", lambda _document: schema)
+
+
+def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_construction(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The pinned generator emits FooBar for foo_bar and FooBar1 for FooBar, so a chain that bound the class
+    # named after #/$defs/FooBar would validate against the wrong model.
+    schema = {
+        "title": "Root",
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/foo_bar"}, "b": {"$ref": "#/$defs/FooBar"}},
+        "$defs": {
+            "foo_bar": {"type": "object", "properties": {"x": {"type": "string"}}},
+            "FooBar": {"type": "object", "properties": {"y": {"type": "string"}}},
+        },
+    }
+    _generate_collision_module(monkeypatch, tmp_path, schema)
+    module = sys.modules["benchhand_contracts.models.tool.collision_schema"]
+    assert {"FooBar", "FooBar1"} <= set(vars(module))
+    schemas = no_argument_schemas("example.kernel")
+    schemas.input.id = f"{CONTRACTS}tool/collision.schema.json#/$defs/FooBar"
+
+    with pytest.raises(InputModelMissing, match="collide"):
+        Chain(
+            {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
+            schemas={"example.kernel": schemas},
+        )
+
+
+def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
+    inputs = _registered_inputs()
+    assert inputs
+    for schema_id in inputs.values():
+        document, _, fragment = schema_id.partition("#")
+        model = input_model(schema_id)
+        if fragment:
+            assert model.__name__ == fragment.rsplit("/", 1)[-1]
+        else:
+            assert model.__name__.lower() == re.sub(
+                r"[^0-9a-z]", "", validation.schema_at(document)["title"].lower()
+            )
 
 
 class AddsAFinding(PassThroughStep):
