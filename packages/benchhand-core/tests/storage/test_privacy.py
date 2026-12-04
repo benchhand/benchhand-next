@@ -317,6 +317,15 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
         (f"https://git.example.invalid/x?next=https://someone:{_TOKEN}@h/y", "https://git.example.invalid/x"),
         ("mailed ann@example.invalid at 10:00", "mailed ann@example.invalid at 10:00"),
         ("https://git.example.invalid/a@b", "https://git.example.invalid/a@b"),
+        (f"https://someone:{_TOKEN}?x@git.example.invalid/y?t=1", f"https://{_HIDDEN}/y"),
+        (f"https://someone:{_TOKEN}#x@git.example.invalid/y", f"https://{_HIDDEN}/y"),
+        (f"https://someone:{_TOKEN}/x@git.example.invalid/y", f"https://{_HIDDEN}/y"),
+        (f"someone:{_TOKEN}?x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
+        (f"someone:{_TOKEN}/x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
+        (
+            f"someone:{_TOKEN}@a.example.invalid:https://someone:{_TOKEN}@b.example.invalid/y",
+            f"{REDACTED}@a.example.invalid:https://{REDACTED}@b.example.invalid/y",
+        ),
     ],
     ids=[
         "two-urls",
@@ -334,6 +343,12 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
         "url-in-a-query",
         "email-kept",
         "at-in-a-path-kept",
+        "query-mark-in-password",
+        "fragment-mark-in-password",
+        "slash-in-password",
+        "scp-query-mark-in-password",
+        "scp-slash-in-password",
+        "scp-then-url-in-one-word",
     ],
 )
 def test_a_logged_line_keeps_no_userinfo_or_query_in_any_url_it_holds(
