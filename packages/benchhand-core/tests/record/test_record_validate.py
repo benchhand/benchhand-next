@@ -1698,6 +1698,106 @@ def test_a_steps_instructions_give_no_finding_and_a_blank_one_is_refused(
     assert len(skips) == len(COMPLETENESS_CHECKS)
 
 
+DATASHEET_SOURCE = {
+    "kind": "datasheet",
+    "reference": "Loctite EA 9466 TDS, cure schedule",
+    "url": "https://example.com/ea9466.pdf",
+    "accessed": "2026-11-24",
+}
+
+
+def cure_fact(value: float, units: str, source: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": "known",
+        "value": {"value": value, "units": units},
+        "basis": "supplier_typical",
+        "sources": [source],
+    }
+
+
+def cure_hold(temperature_source: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    """Append a cure hold of the base plate, whose cure temperature comes from `temperature_source`."""
+
+    def append(assembly: dict[str, Any]) -> None:
+        assembly["operations"].append(
+            {
+                "id": "cure_base",
+                "kind": "hold",
+                "part": "LMP-0001",
+                "duration": cure_fact(24, "h", DATASHEET_SOURCE),
+                "fixture": "bench cure jig",
+                "orientation": [0, 0, 1],
+                "cure": {
+                    "time": cure_fact(24, "h", DATASHEET_SOURCE),
+                    "temperature": cure_fact(23, "deg_C", temperature_source),
+                },
+            }
+        )
+
+    return append
+
+
+def test_us4_a_hold_whose_cure_temperature_has_a_datasheet_source_validates_clean(lamp_arm: Path) -> None:
+    """Spec 006 US4 scenario 4 (FR-025), the sourced half: a hold with a datasheet-sourced cure gives no finding."""
+    edit(lamp_arm, "assembly.yaml", cure_hold(DATASHEET_SOURCE))
+    assert validate(lamp_arm) == []
+
+
+def test_us4_a_hold_whose_cure_temperature_has_no_datasheet_source_is_cure_unsourced(lamp_arm: Path) -> None:
+    """Spec 006 US4 scenario 4 (FR-025): a hold with a cure temperature that has no datasheet source gives
+    `assembly.cure_unsourced`, an error at the hold, naming no record value."""
+    user = {"kind": "user", "reference": "the user", "origin": "TST"}
+    edit(lamp_arm, "assembly.yaml", cure_hold(user))
+    operations = len(
+        yaml.safe_load((lamp_arm / "hw/assembly.yaml").read_text(encoding="utf-8"))["operations"]
+    )
+    [finding] = validate(lamp_arm)
+    assert (finding.code, finding.severity, finding.path) == (
+        "assembly.cure_unsourced",
+        Severity.error,
+        "hw/assembly.yaml",
+    )
+    assert (finding.pointer, finding.subject) == (f"/operations/{operations - 1}", "cure_base")
+    assert "temperature" in finding.message
+    assert "23" not in finding.message
+
+
+def test_a_hold_duration_in_no_time_unit_is_refused_by_validate(lamp_arm: Path) -> None:
+    """FR-025 (fail closed): a known duration that is no time, here a temperature, isn't left unknown for validate to
+    pass: it gives the one `intent.schema` error at assembly.yaml, and the message quotes no value."""
+
+    def wrong(assembly: dict[str, Any]) -> None:
+        cure_hold(DATASHEET_SOURCE)(assembly)
+        assembly["operations"][-1]["duration"] = cure_fact(24, "deg_C", DATASHEET_SOURCE)
+
+    edit(lamp_arm, "assembly.yaml", wrong)
+    findings = [finding for finding in validate(lamp_arm) if finding.code != "record.check_skipped"]
+    assert [(finding.code, finding.severity, finding.path) for finding in findings] == [
+        ("intent.schema", Severity.error, "hw/assembly.yaml")
+    ]
+    assert "duration" in findings[0].message
+    assert "deg_C" not in findings[0].message
+
+
+def test_a_hold_with_a_reversed_duration_interval_is_a_blocking_finding(lamp_arm: Path) -> None:
+    """FR-025 (fail closed): a reversed duration interval isn't read as known; validate gives the one `intent.schema`
+    error at assembly.yaml, naming the duration and quoting no value."""
+
+    def reversed_duration(assembly: dict[str, Any]) -> None:
+        cure_hold(DATASHEET_SOURCE)(assembly)
+        fact = cure_fact(1, "s", DATASHEET_SOURCE)
+        fact["value"] = {"lower": 10, "upper": 5, "units": "s"}
+        assembly["operations"][-1]["duration"] = fact
+
+    edit(lamp_arm, "assembly.yaml", reversed_duration)
+    findings = [finding for finding in validate(lamp_arm) if finding.code != "record.check_skipped"]
+    assert [(finding.code, finding.severity, finding.path) for finding in findings] == [
+        ("intent.schema", Severity.error, "hw/assembly.yaml")
+    ]
+    assert "duration" in findings[0].message
+    assert "10" not in findings[0].message
+
+
 def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_receiver(lamp_arm: Path) -> None:
     """Spec 006 US8 scenario 3 (FR-028): base_sub turns the base plate LMP-0001 90 degrees about a diagonal, so
     the bushing step's direction, -Z, is an assembly axis and none of the plate's. It warns and never blocks."""
