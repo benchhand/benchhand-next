@@ -833,7 +833,9 @@ def test_on_equal_bounds_the_flow_byte_bound_wins(
 # --- round 3: one snapshot for load, recovery conflicts first, unequal byte bounds ----------------------------
 
 
-def _flagging_flock(real_flock: Callable[[int, int], None], blocked: threading.Event) -> Callable[[int, int], None]:
+def _flagging_flock(
+    real_flock: Callable[[int, int], None], blocked: threading.Event
+) -> Callable[[int, int], None]:
     """A flock that sets `blocked` when the writer thread's exclusive request finds the lock held, through a
     non-blocking probe of the same lock, whether its call blocks or is a try of the bounded wait."""
 

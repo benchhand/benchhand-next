@@ -365,7 +365,9 @@ def test_two_processes_holding_the_flow_lock_exclusively_serialise(
     with _holder(project, FenceName.flow_lock, exclusive=True) as child:
         while_held = hold(anchor, FenceName.flow_lock, exclusive=False, wait=False)
         monkeypatch.setattr(fences, "_pause", _signalling_pause(waiting))
-        waiter = threading.Thread(target=lambda: results.append(hold(anchor, FenceName.flow_lock, exclusive=True)))
+        waiter = threading.Thread(
+            target=lambda: results.append(hold(anchor, FenceName.flow_lock, exclusive=True))
+        )
         waiter.start()
         assert waiting.wait(60)
         _release(child)
@@ -439,7 +441,9 @@ def test_a_seal_holds_its_fence_from_its_intent_to_its_cleanup_and_its_child_doe
 # --- the bounded wait, the non-blocking request and an unsupported lock -----------------------------------
 
 
-@pytest.mark.parametrize("fence", [FenceName.staged_build_fence, FenceName.sealed_versions_fence, FenceName.flow_lock])
+@pytest.mark.parametrize(
+    "fence", [FenceName.staged_build_fence, FenceName.sealed_versions_fence, FenceName.flow_lock]
+)
 @pytest.mark.parametrize("exclusive", [False, True], ids=["shared", "exclusive"])
 def test_a_bounded_wait_that_runs_out_gives_fence_busy_naming_the_fence(
     anchor: ProjectAnchor, project: Path, clock: _Clock, fence: FenceName, exclusive: bool
@@ -472,20 +476,19 @@ def test_the_bounded_wait_follows_its_constant(
     assert clock.now == pytest.approx(0.25)
 
 
-def _flow_fence_calls(project: Path) -> dict[str, Callable[[int, int], contextlib.AbstractContextManager[object]]]:
-    """Spec 001's flow fences, each on a handle its own walk opened: the flow folder's, or the folder's own."""
+@contextlib.contextmanager
+def _passing(folder: int) -> Iterator[None]:
+    pass_fence(folder)
+    yield
 
-    @contextlib.contextmanager
-    def passing(folder: int, lock: int) -> Iterator[None]:
-        pass_fence(folder)
-        yield
 
-    return {
-        "file_fence": lambda folder, lock: file_fence(folder, ".lock"),
-        "shared_file_fence": lambda folder, lock: shared_file_fence(folder, ".lock"),
-        "fd_fence": lambda folder, lock: fd_fence(folder),
-        "pass_fence": passing,
-    }
+# Spec 001's flow fences, each on the flow folder's handle, which its own walk opened.
+_FLOW_FENCES: dict[str, Callable[[int], contextlib.AbstractContextManager[object]]] = {
+    "file_fence": lambda folder: file_fence(folder, ".lock"),
+    "shared_file_fence": lambda folder: shared_file_fence(folder, ".lock"),
+    "fd_fence": fd_fence,
+    "pass_fence": _passing,
+}
 
 
 @pytest.mark.parametrize(
@@ -507,7 +510,7 @@ def test_spec_001_flow_fences_give_fence_busy_once_the_bounded_wait_runs_out(
     try:
         with _holder(project, holds, exclusive=True) as child:
             with pytest.raises(FenceError) as raised:
-                with _flow_fence_calls(project)[call](folder, -1):
+                with _FLOW_FENCES[call](folder):
                     ran.append(True)
             _release(child)
     finally:
