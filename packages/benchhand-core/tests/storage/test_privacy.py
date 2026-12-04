@@ -52,17 +52,17 @@ def opened() -> Iterator[list[StateOpening]]:
 
 
 @pytest.fixture
-def umasked(request: pytest.FixtureRequest) -> Iterator[int]:
-    """The umask a test runs under; a test asks for it after its folders, so they're made first."""
-    previous = os.umask(request.param)
-    yield request.param
-    os.umask(previous)
-
-
-@pytest.fixture
 def anchor(project: Path) -> Iterator[ProjectAnchor]:
     with ProjectAnchor.open(ProjectLayout(project)) as opened:
         yield opened
+
+
+@pytest.fixture
+def umasked(request: pytest.FixtureRequest, anchor: ProjectAnchor) -> Iterator[int]:
+    """The umask a test runs under, set once the home and project folders are made."""
+    previous = os.umask(request.param)
+    yield request.param
+    os.umask(previous)
 
 
 def _mode(path: Path) -> int:
@@ -106,8 +106,9 @@ def _foreign(project: Path, state_dir: Path) -> None:
 
 
 @pytest.mark.parametrize("umasked", [0o022, 0o000], indirect=True, ids=["umask-022", "umask-000"])
+@pytest.mark.usefixtures("umasked")
 def test_a_fresh_state_subfolder_its_project_file_and_database_are_private(
-    project: Path, home: Path, opened: list[StateOpening], umasked: int
+    project: Path, home: Path, opened: list[StateOpening]
 ) -> None:
     state_dir = home / "state"
     database = _database(_open(opened, project, state_dir, home))
@@ -119,8 +120,9 @@ def test_a_fresh_state_subfolder_its_project_file_and_database_are_private(
 
 
 @pytest.mark.parametrize("umasked", [0o022, 0o000], indirect=True, ids=["umask-022", "umask-000"])
+@pytest.mark.usefixtures("umasked")
 def test_a_fresh_project_database_and_its_sidecars_are_private(
-    project: Path, opened: list[StateOpening], umasked: int
+    project: Path, opened: list[StateOpening]
 ) -> None:
     database = _database(_open(opened, project))
     _with_sidecars(database)
@@ -129,9 +131,8 @@ def test_a_fresh_project_database_and_its_sidecars_are_private(
 
 
 @pytest.mark.parametrize("umasked", [0o022, 0o000], indirect=True, ids=["umask-022", "umask-000"])
-def test_the_logs_folder_storage_creates_is_private(
-    anchor: ProjectAnchor, project: Path, umasked: int
-) -> None:
+@pytest.mark.usefixtures("umasked")
+def test_the_logs_folder_storage_creates_is_private(anchor: ProjectAnchor, project: Path) -> None:
     _log(anchor, "storage.log").close()
     assert _mode(project / ".benchhand" / "logs") == 0o700
 
@@ -149,9 +150,8 @@ def log_folders(anchor: ProjectAnchor, project: Path) -> None:
     "umasked", [0o022, 0o000, 0o277], indirect=True, ids=["umask-022", "umask-000", "umask-277"]
 )
 @pytest.mark.parametrize("path", ["storage.log", "jobs/job-1.log"])
-def test_each_log_file_is_0600_whatever_the_umask(
-    path: str, anchor: ProjectAnchor, project: Path, log_folders: None, umasked: int
-) -> None:
+@pytest.mark.usefixtures("log_folders", "umasked")
+def test_each_log_file_is_0600_whatever_the_umask(path: str, anchor: ProjectAnchor, project: Path) -> None:
     _log(anchor, path).close()
     assert _mode(project / ".benchhand" / "logs" / path) == 0o600
 
