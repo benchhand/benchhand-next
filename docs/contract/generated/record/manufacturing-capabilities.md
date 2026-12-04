@@ -2797,7 +2797,7 @@ Type: object
 | `scope.tool` | [`semantic_id`](common.md#semantic_id) | no |  |
 | `scope.finish` | [`text`](common.md#text) | no |  |
 | `result` | object | yes |  |
-| `result.limits` | [`quantity`](common.md#quantity) | yes | the measured range of the characteristic |
+| `result.limits` | [`quantity`](common.md#quantity) | yes | the range of the characteristic, measured or published |
 | `result.distribution` | [`text`](common.md#text) | no |  |
 | `result.uncertainty` | [`quantity`](common.md#quantity) | no | the measurement uncertainty |
 | `result.samples` | integer | no | the number of measured samples: required unless the source kind is supplier `minimum: 1` |

@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
   "title": "benchhand product record (design/product.yaml)",
   "description": "The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.",
-  "x-version": "1.2.1",
+  "x-version": "1.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -1415,6 +1415,7 @@
           "properties": {
             "temperature": {
               "description": "the operating temperature range, deg_C",
+              "x-dimension": "temperature",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "heat_sources": {
@@ -1461,9 +1462,17 @@
           ],
           "properties": {
             "speed": {
+              "x-dimension": [
+                "speed",
+                "frequency"
+              ],
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "range": {
+              "x-dimension": [
+                "length",
+                "plane_angle"
+              ],
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "duty_cycle": {
@@ -1476,6 +1485,10 @@
               "$ref": "common.schema.json#/$defs/text_fact"
             },
             "service_life": {
+              "x-dimension": [
+                "time",
+                "cycle_count"
+              ],
               "$ref": "common.schema.json#/$defs/quantity_fact"
             }
           }
@@ -1568,12 +1581,14 @@
           "properties": {
             "quantity": {
               "description": "how many, in count",
+              "x-dimension": "count",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "budget": {
               "$ref": "common.schema.json#/$defs/money_fact"
             },
             "lead_time": {
+              "x-dimension": "time",
               "$ref": "common.schema.json#/$defs/quantity_fact"
             },
             "maintenance": {

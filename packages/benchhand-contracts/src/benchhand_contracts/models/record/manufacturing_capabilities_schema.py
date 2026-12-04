@@ -736,7 +736,7 @@ class Result(ContractModel):
     )
     limits: common_schema.Quantity
     """
-    the measured range of the characteristic
+    the range of the characteristic, measured or published
     """
     distribution: Annotated[str | None, Field(min_length=1)] = None
     uncertainty: common_schema.Quantity | None = None

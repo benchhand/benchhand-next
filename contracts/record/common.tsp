@@ -14,7 +14,7 @@ namespace Records.Common;
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */
 @summary("Definitions shared by every benchhand record document")
 @id("https://benchhand.github.io/benchhand/contracts/record/common.schema.json")
-@extension("x-version", "1.5.0")
+@extension("x-version", "1.6.0")
 union Common {
   unknown,
 }
@@ -665,6 +665,7 @@ model load {
   kind: "static" | "sustained" | "cyclic" | "impact" | "vibration";
 
   /** a force (N, kN) or torque (N_mm, N_m) */
+  @extension("x-dimension", #["force", "torque"])
   magnitude: quantity_fact;
 
   /** The unit vector [x, y, z] along which the load acts (the force direction, or a torque's axis by the right-hand rule), in the model frame of the part that `application` names, or the assembly frame when `application` names the product, an interface or no part. Its norm must be 1 within 1e-6: validation reports load.direction_not_unit otherwise */
@@ -674,9 +675,16 @@ model load {
   direction: float64[];
 
   application?: subject;
+
+  @extension("x-dimension", "time")
   duration?: quantity_fact;
+
+  @extension("x-dimension", "frequency")
   frequency?: quantity_fact;
+
+  @extension("x-dimension", "cycle_count")
   cycles?: quantity_fact;
+
   requirements?: requirement_ids;
   note?: text;
 }
@@ -738,6 +746,7 @@ model finding {
   reason?: not_assessed_reason;
 
   @oneOf
+  @extension("x-dimension", "any")
   measured:
     | quantity_alias
     | {

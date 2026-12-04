@@ -32,6 +32,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_nozzle_diameter" }
     ]
   )
+  @extension("x-dimension", "length")
   nozzle_diameter?: unknown;
 
   @extension(
@@ -41,6 +42,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_layer_height" }
     ]
   )
+  @extension("x-dimension", "length")
   layer_height?: unknown;
 
   @extension(
@@ -50,6 +52,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_hotend_max_temperature" }
     ]
   )
+  @extension("x-dimension", "temperature")
   hotend_max_temperature?: unknown;
 
   @extension(
@@ -59,6 +62,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_bed_max_temperature" }
     ]
   )
+  @extension("x-dimension", "temperature")
   bed_max_temperature?: unknown;
 
   @extension(
@@ -68,6 +72,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_max_speed" }
     ]
   )
+  @extension("x-dimension", "speed")
   max_speed?: unknown;
 
   @extension(
@@ -77,6 +82,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_travel_x" }
     ]
   )
+  @extension("x-dimension", "length")
   travel_x?: unknown;
 
   @extension(
@@ -86,6 +92,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_travel_y" }
     ]
   )
+  @extension("x-dimension", "length")
   travel_y?: unknown;
 
   @extension(
@@ -95,6 +102,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_travel_z" }
     ]
   )
+  @extension("x-dimension", "length")
   travel_z?: unknown;
 
   @extension(
@@ -104,6 +112,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_spindle_max_speed" }
     ]
   )
+  @extension("x-dimension", "frequency")
   spindle_max_speed?: unknown;
 
   @extension(
@@ -113,6 +122,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_power" }
     ]
   )
+  @extension("x-dimension", "power")
   power?: unknown;
 
   @extension(
@@ -122,6 +132,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_pump_pressure" }
     ]
   )
+  @extension("x-dimension", "pressure")
   pump_pressure?: unknown;
 
   @extension(
@@ -131,6 +142,7 @@ model parameters {
       #{ $ref: "#/$defs/fact_press_brake_force" }
     ]
   )
+  @extension("x-dimension", "force")
   press_brake_force?: unknown;
 
   ...Record<Common.fact>;
@@ -181,8 +193,13 @@ model manufacturing_capabilities_profile {
 
   /** The usable working envelope in the machine frame */
   envelope?: {
+    @extension("x-dimension", "length")
     x: Common.quantity_fact;
+
+    @extension("x-dimension", "length")
     y: Common.quantity_fact;
+
+    @extension("x-dimension", "length")
     z: Common.quantity_fact;
   };
 
@@ -1317,7 +1334,10 @@ model material_approval {
   material: Common.profile_id;
 
   status: "approved" | "forbidden";
+
+  @extension("x-dimension", "length")
   thickness?: Common.quantity_fact;
+
   coating?: Common.text_fact;
   extraction?: Common.text_fact;
 
@@ -1475,20 +1495,27 @@ model calibration {
 
     condition?: Common.text;
     feature?: Common.text;
+
+    @extension("x-dimension", "length")
     size?: Common.quantity_alias;
+
+    @extension("x-dimension", "length")
     thickness?: Common.quantity_alias;
+
     orientation?: Common.text;
     setup?: Common.text;
     tool?: Common.semantic_id;
     finish?: Common.text;
   };
   result: {
-    /** the measured range of the characteristic */
+    /** the range of the characteristic, measured or published */
+    @extension("x-dimension", "any")
     limits: Common.quantity_alias;
 
     distribution?: Common.text;
 
     /** the measurement uncertainty */
+    @extension("x-dimension", "any")
     uncertainty?: Common.quantity_alias;
 
     /** the number of measured samples: required unless the source kind is supplier */
