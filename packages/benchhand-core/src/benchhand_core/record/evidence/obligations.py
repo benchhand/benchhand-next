@@ -657,6 +657,15 @@ def required_checks(record: RecordView) -> RequiredChecks:
         "intent",
         "a final material and process recommendation needs a confirmed use case",
     )
+    # Spec 006 FR-049, not in the 412b5d9 prototype: #337 (2e840b64) puts this at stage `layout`; the spec
+    # says `release` (data-model.md "Evidence rows"). No Phase 2 producer decides it.
+    add(
+        "cad.product_exports",
+        {"product": True},
+        "cad_valid",
+        "release",
+        "product.step and product.glb hold exactly the delivered product",
+    )
     for pn, part in sorted(record.parts.items()):
         _part_checks(record, pn, part, add)
     for if_id, interface in sorted(record.interfaces.items()):
