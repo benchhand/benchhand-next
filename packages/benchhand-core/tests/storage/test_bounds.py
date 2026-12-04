@@ -1248,6 +1248,39 @@ def test_a_cancellation_while_an_entry_is_inspected_stops_the_walk_before_a_late
     _assert_only_the_assembly_went(project, sibling, outside)
 
 
+def test_a_cancellation_while_the_last_entry_is_inspected_is_no_success(
+    staging: SafeRoot, project: Path, outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A token set while the walk's last entry is stat'ed meets no later per-entry check: the walk checks it once
+    more before it returns, so the result is the cancellation, and the assembly is removed."""
+    sibling = _project_with_a_sibling(project)
+    source = project / ".benchhand" / "staging" / "source"
+    source.mkdir()
+    (source / "a").write_bytes(b"a")
+    (source / "b").write_bytes(b"b")
+    cancel = CancelToken()
+    real = Folder.stat
+
+    def stat(self: Folder, name: str) -> os.stat_result | PathRefusal:
+        found = real(self, name)
+        if name == "b":
+            cancel.cancel()
+        return found
+
+    monkeypatch.setattr(Folder, "stat", stat)
+
+    result = assemble(
+        staging,
+        None,
+        Budgets.from_registry(cancel=cancel),
+        lambda held, budgets: walk(staging, "source", budgets),
+    )
+
+    refusal = _stopped(result, CANCELLED, None, tmp_path)
+    assert refusal.cleanup is None
+    _assert_only_the_assembly_went(project, sibling, outside)
+
+
 def test_another_error_is_raised_and_the_assembly_folder_left(staging: SafeRoot, project: Path) -> None:
     def build(held: Assembly, budgets: Budgets) -> str:
         _write(held, "first", b"written")
