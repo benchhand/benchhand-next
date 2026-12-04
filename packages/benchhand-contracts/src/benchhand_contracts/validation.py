@@ -376,9 +376,12 @@ def redacted_pointer(
 ) -> str:
     """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key written
     as ``*`` unless a subschema that always applies at that depth names it under ``properties``: one reached
-    from the root through named ``properties``, array items, ``$ref`` and ``allOf`` alone, never through the
-    value schemas of a map (``additionalProperties`` and ``patternProperties``), an ``anyOf``/``oneOf`` branch
-    or ``then``/``else``. A map's own keys are masked, and so is every key below one.
+    from the root through named ``properties``, array items, ``$ref`` and ``allOf`` alone, never through an
+    ``anyOf``/``oneOf`` branch or ``then``/``else``. The value schema of a map (``additionalProperties`` and
+    ``patternProperties``) counts as one that always applies below the map key, so a key it declares under
+    ``properties``, directly or through ``$ref``/``allOf``, prints (``/*/marker``). A map's own keys are
+    masked, and so is every key the value schema doesn't declare (owner decision A, bhn-mol-fvtx.3, over the
+    fail-closed ruling on #121).
     It is an allow-list: a key only a branch names is masked, whatever the other branches take, since which
     branch applies is unknown. Each ``$ref`` resolves in the scope of the schema that holds it, entering every
     embedded ``$id`` on the way as the validator does; a key below a ``$ref`` that doesn't resolve, or below an
@@ -401,7 +404,7 @@ def redacted_pointer(
         declared = any(part in schema.get("properties", {}) for schema, _ in always)
         shown.append(part if declared else "*")
         if named or mapped:
-            nodes, fixed = below, _named_below(always, part)
+            nodes, fixed = below, _key_in(always, part)[2]
         elif not (union_labels and _is_union_label(leaves, part)):
             nodes, fixed = [], []
     return _pointer(shown)
@@ -500,18 +503,6 @@ def _key_in(leaves: list[_Node], key: str) -> tuple[bool, bool, list[_Node]]:
                 node for segments, subschema in taken for node in _enter(resolver, segments, subschema)
             )
     return named, mapped, below
-
-
-def _named_below(leaves: list[_Node], key: str) -> list[_Node]:
-    """The subschemas the leaves that name ``key`` under ``properties`` hold for it, each in its own scope: the
-    only way a schema that always applies reaches the next depth, since a map's value schemas sit below a key
-    the instance picks."""
-    return [
-        node
-        for schema, resolver in leaves
-        if key in schema.get("properties", {})
-        for node in _enter(resolver, ("properties", key), schema["properties"][key])
-    ]
 
 
 def _map_value_schemas(schema: dict[str, Any], key: str) -> list[tuple[tuple[str, ...], Any]] | None:
