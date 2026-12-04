@@ -31,8 +31,8 @@ doc_corrections:
       - docs/design-plan.md:353
       - docs/adr/0018-baseline-and-no-forms.md:27
       - docs/adr/0018-baseline-and-no-forms.md:36
-      - docs/architecture/data-flow.md:349
-  - pointer: docs/architecture/data-flow.md:353
+      - docs/architecture/data-flow.md:269
+  - pointer: docs/architecture/data-flow.md:273
     says: the plan's CLI list (D1) still has no `record migrate`, an
       open question `cli-command-list`.
     correction: the question is closed; the CLI list is spec 009's
@@ -52,7 +52,7 @@ open_questions:
     question: The plan names jobs.start, jobs.status and jobs.result,
       and no cancel tool, although the job service cancels.
     pointers:
-      - docs/architecture/data-flow.md:351
+      - docs/architecture/data-flow.md:271
   - id: no-phase
     blocking: true
     owner: project-owner
@@ -74,7 +74,7 @@ open_questions:
       moves them into .benchhand/sealed/ and the object store. No provider
       writes into the record (specs/016-build-kernel-interface/spec.md).
     pointers:
-      - docs/architecture/data-flow.md:345
+      - docs/architecture/data-flow.md:265
   - id: release-refusals
     blocking: true
     owner: project-owner
@@ -83,7 +83,7 @@ open_questions:
     question: The full list of release refusal checks; the plan names
       the acceptance digest and the context and tooling refusal only.
     pointers:
-      - docs/architecture/data-flow.md:352
+      - docs/architecture/data-flow.md:272
   - id: envelope-phase
     blocking: false
     origin: existing
@@ -332,7 +332,7 @@ capabilities:
     no_tool_reason: Its MCP tools are the probe's own, not benchhand's.
   - id: record-store
     title: Record store, typed reads and writes
-    purpose: 'Read and write the hw/ design record as typed documents:
+    purpose: 'Read and write the design/ record as typed documents:
       YAML, CSV and decision records, each validated against its contract
       before it touches disk, with file identity and round-trip checks
       on save. Every other record capability reads and writes through
@@ -378,7 +378,7 @@ capabilities:
     title: Record validation
     purpose: Check a whole record against its contracts and the cross-document
       rules (BOM, interfaces, assembly, drawing, decisions, verification)
-      and report findings. It is how direct edits to hw/ are caught,
+      and report findings. It is how direct edits to design/ are caught,
       as findings and not prevented (D3).
     layer: core
     container: containers.md:validate
@@ -410,11 +410,11 @@ capabilities:
       - 17
   - id: record-migrate
     title: Record migration
-    purpose: 'Migrate a prototype record (record_version 2) to record
-      version 3 as a table of rules, one row per prototype change:
-      a dry run by default, an apply that backs up every file it changes,
-      resume after a stop, and undo from the backup. Each later prototype
-      change is ported as its own row with a fixture (ADR-0015).'
+    purpose: 'Show what a prototype record (record_version 2) needs to reach
+      record version 3, as a table of rules, one row per prototype change,
+      in a dry run. Apply, resume and undo are deprecated and refuse with
+      migrate.deprecated (spec 003, FR-002). Each later prototype change
+      is ported as its own row with a fixture (ADR-0015).'
     layer: core
     container: containers.md:migrate
     phase: 1
@@ -425,7 +425,7 @@ capabilities:
       The evidence reader''s in-memory upgrade of sealed v2 snapshots
       uses the same rules and is not behind the flag.'
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:674
+      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
       - packages/benchhand/src/benchhand/cli/app.py:42
       - packages/benchhand/src/benchhand/flags.py:35
     owner:
@@ -453,8 +453,8 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py:383
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py:394
+      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py:393
+      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py:395
     note: 'Left out: the stage and selection gates (Phase 2), release
       policy, stamped packets and version acceptance (Phase 4), and
       producer orchestration, which goes to check-orchestration (reference-map
@@ -632,7 +632,7 @@ capabilities:
       docs/adr/0020-cel-rule-pipeline.md:113-120).
   - id: gate-policy
     title: Gate policy
-    purpose: Each project sets a mode per gate in hw/policy.yaml (ask,
+    purpose: Each project sets a mode per gate in design/policy.yaml (ask,
       chat or auto) and names its rigor; every relaxation is recorded
       in a DR. Policy providers contribute rule lists and gate requirements
       in CEL, which hold as well as the flow's own.
@@ -680,7 +680,7 @@ capabilities:
     title: Gate decisions and decision records
     purpose: Record who approved what, through which channel (app,
       chat or auto), with the user's words quoted; an empty or declined
-      answer leaves the gate open. The engine writes hw/decisions/
+      answer leaves the gate open. The engine writes design/decisions/
       itself, including the VOIDs it records after a failing full
       check.
     layer: core
@@ -851,8 +851,7 @@ capabilities:
       seals versions on the main line only and refuses a version-label
       collision at a merge (docs/adr/0023-storage-layout.md:76). The
       prototype's sealed history stays readable where it lies under hw/.
-      The code writes hw/ until bead bhn-aef renames the record folder
-      to design/.
+      The record service writes design/ and never hw/ (spec 003, FR-002).
     owner:
       - packages/benchhand-core
     contracts:
@@ -1202,7 +1201,7 @@ capabilities:
   - id: design-recheck
     title: Design recheck record
     purpose: Write or verify the recheck record for the staged index
-      before a commit of hw/ changes, and show what changed since
+      before a commit of design/ changes, and show what changed since
       it was stamped.
     layer: core
     container: containers.md:domain
@@ -2950,7 +2949,7 @@ capabilities:
     title: Standards and parts data
     purpose: A pinned data package whose rows carry their provenance,
       searched through tools; a cited row is frozen into
-      hw/manufacturing/sources/,
+      design/manufacturing/sources/,
       which the acceptance inventory already hashes.
     layer: core
     container: containers.md:domain
@@ -3843,7 +3842,7 @@ tools:
       ref: tasks/cancel without its baseline
     implied_by:
       - docs/design-plan.md:345
-      - docs/architecture/data-flow.md:351
+      - docs/architecture/data-flow.md:271
     open_questions:
       - cancel-tool
   - name: jobs.strays
