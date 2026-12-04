@@ -42,12 +42,18 @@ class WaiverScope:
     critical: bool = False
 
 
+def _recorded_class(record: RecordView) -> str | None:
+    """The use case's known recorded service class, whatever the service-class table's state."""
+    fact = mapping(record.use_case.get("service_class"))
+    value = fact.get("value")
+    return value if fact.get("status") == "known" and isinstance(value, str) else None
+
+
 def service_class(record: RecordView) -> str | None:
     """The use case's known service class, None while it is unknown (evidence.py:311): a class the
     service-class table does not key, unknown included, is unknown (FR-033)."""
-    fact = mapping(record.use_case.get("service_class"))
-    value = fact.get("value")
-    return value if fact.get("status") == "known" and value in scope.service_classes() else None
+    value = _recorded_class(record)
+    return value if value in scope.service_classes() else None
 
 
 def _expiry_problem(waiver: JsonMap, today: date) -> WaiverProblem | None:
@@ -111,7 +117,8 @@ def waiver_problem(
     problem = _expiry_problem(waiver, today) or _scope_problem(waiver, scope)
     if problem is not None:
         return problem
-    safety_critical = service_class(record) == "safety_critical"
+    # the ban holds whatever the table's state: a refused table makes no recorded class unknown here (lead, PR #165)
+    safety_critical = _recorded_class(record) == "safety_critical"
     if scope.family is not None and scope.family.startswith("cad."):
         return WaiverProblem(
             "waiver.forbidden", f"{scope.obligation} is a geometry-integrity check; no waiver overrides it"

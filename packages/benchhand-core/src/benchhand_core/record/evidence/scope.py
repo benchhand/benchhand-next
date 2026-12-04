@@ -10,10 +10,14 @@ prototype's SERVICE_POLICY and `in_release_scope` (skills/cad-record/scripts/evi
 reference_commit 412b5d9, lines 150-175 and 518-528). Every consumer takes its class list and dispositions
 from here and keeps none of its own.
 
-A table that does not read, breaks its contract or names other classes than the record's service classes
-without `unknown` is refused with a named finding, never an exception. A refused table has no classes, so
-every class reads as unknown and every obligation stays in scope: the refusal can only demand more, and the
-finding names it.
+A table that does not read, breaks its contract, lacks one of the mandatory prefixes `requirement.` and `policy.`,
+or names other classes than the record's service classes without `unknown` is refused with a named finding, never
+an exception. Its text is fixed and quotes nothing of the table. A refused table gives no scope answer: it has no
+classes, so every class reads as unknown and every obligation stays in scope. The refusal can only demand more, and
+the finding names it.
+
+The loaded table stays private to this module. `shipped()` hands out a detached copy, so no caller can change a
+later answer.
 """
 
 from __future__ import annotations
@@ -33,12 +37,14 @@ from benchhand_contracts.models.record.service_scope_schema import ServiceClassP
 from pydantic import ValidationError
 
 from benchhand_core.record import contracts
-from benchhand_core.record.errors import described
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import FormatError, parse_yaml
+from benchhand_core.record.store import record_yaml_bounds
 
 __all__ = [
     "CONTRACT",
+    "MANDATORY_PREFIXES",
+    "REFUSAL",
     "TABLE_PATH",
     "TABLE_REFUSED",
     "ScopeTable",
@@ -54,6 +60,13 @@ TABLE_FILE = "service-scope.yaml"
 # the path a refusal names: the table is package data, not a record file
 TABLE_PATH = f"benchhand_core/record/evidence/data/{TABLE_FILE}"
 TABLE_REFUSED = "evidence.scope_table_refused"
+# the refusal's one text: fixed, so it quotes nothing of the table (FR-032)
+REFUSAL = (
+    "the shipped service-class table is malformed or unreadable, so it gives no scope answer and every obligation "
+    "stays in scope"
+)
+# the families every class must resolve, which a table must name (FR-032)
+MANDATORY_PREFIXES = ("requirement.", "policy.")
 
 # the record's service classes a table must key, exactly: every one but unknown (FR-032)
 _CLASSES = frozenset(member.value for member in ServiceClass if member is not ServiceClass.unknown)
@@ -80,10 +93,15 @@ class ScopeTable:
         found = self.table.classes.get(ServiceClass(service_class))
         return None if found is None else found.model_copy(deep=True)
 
+    def snapshot(self) -> ScopeTable:
+        """A copy that shares nothing mutable with this table, its findings included."""
+        table = None if self.table is None else self.table.model_copy(deep=True)
+        return ScopeTable(table, tuple(finding.model_copy(deep=True) for finding in self.findings))
+
     def in_scope(self, family: str, level: str, service_class: str | None) -> bool:
         """Whether a release of `service_class` must resolve an obligation of `family` at `level`
         (evidence.py:518-528)."""
-        always = tuple(self.table.always_in_scope) if self.table is not None else ()
+        always = MANDATORY_PREFIXES + (tuple(self.table.always_in_scope) if self.table is not None else ())
         if family.startswith(always):
             return True
         found = self.policy(service_class)
@@ -96,62 +114,61 @@ def _value(member: Enum | str) -> str:
     return member.value if isinstance(member, Enum) else member
 
 
-def _refused(message: str, pointer: str | None = None) -> ScopeTable:
-    return ScopeTable(None, (error(TABLE_REFUSED, TABLE_PATH, message, pointer=pointer),))
+def _refused(pointer: str | None = None) -> ScopeTable:
+    return ScopeTable(None, (error(TABLE_REFUSED, TABLE_PATH, REFUSAL, pointer=pointer),))
 
 
-def _class_problem(table: ServiceScopeTable) -> str | None:
-    keys = {_value(key) for key in table.classes}
-    missing, extra = sorted(_CLASSES - keys), sorted(keys - _CLASSES)
-    if not missing and not extra:
-        return None
-    parts = [f"lacks {', '.join(missing)}" if missing else "", f"adds {', '.join(extra)}" if extra else ""]
-    return (
-        "the table's classes must be exactly the record's service classes other than unknown; it "
-        + " and ".join(part for part in parts if part)
-    )
+def _keeps_classes(table: ServiceScopeTable) -> bool:
+    return {_value(key) for key in table.classes} == _CLASSES
+
+
+def _keeps_mandatory(table: ServiceScopeTable) -> bool:
+    return set(MANDATORY_PREFIXES) <= set(table.always_in_scope)
 
 
 def read_table(raw: bytes) -> ScopeTable:
-    """The service-class table in `raw`, or a refusal with a named finding (FR-026): never an exception."""
+    """The service-class table in `raw`, or a refusal with a named finding (FR-026): never an exception. It is
+    parsed under the record reader's YAML bounds, so an alias that holds itself is refused before the schema walk."""
     try:
-        data: Any = parse_yaml(raw.decode("utf-8"))
-    except (UnicodeDecodeError, FormatError) as problem:
-        return _refused(f"the service-class table cannot be read: {problem}")
+        data: Any = parse_yaml(raw.decode("utf-8"), record_yaml_bounds())
+    except (UnicodeDecodeError, FormatError):
+        return _refused()
     found = contracts.violations(CONTRACT, data)
     if found:
-        first = found[0]
-        return _refused(
-            f"the service-class table breaks {CONTRACT}: {described(first)}", first.pointer or None
-        )
+        # the public pointer names only schema-named properties, so it is I-JSON text whatever the keys hold
+        return _refused(found[0].public_pointer or None)
     try:
         table = ServiceScopeTable.model_validate(data)
-    except ValidationError as problem:
-        return _refused(f"the service-class table breaks {CONTRACT}: {problem.errors()[0]['msg']}")
-    problem = _class_problem(table)
-    return _refused(problem, "/classes") if problem else ScopeTable(table)
+    except ValidationError:
+        return _refused()
+    if not _keeps_mandatory(table):
+        return _refused("/always_in_scope")
+    return ScopeTable(table) if _keeps_classes(table) else _refused("/classes")
 
 
 @functools.cache
-def shipped() -> ScopeTable:
-    """The shipped table, read and checked once per process."""
+def _loaded() -> ScopeTable:
+    """The shipped table, read and checked once per process; never handed out."""
     try:
         raw = (files("benchhand_core.record.evidence") / "data" / TABLE_FILE).read_bytes()
-    except OSError as problem:
-        return _refused(
-            f"the service-class table cannot be read: {problem.strerror or type(problem).__name__}"
-        )
+    except OSError:
+        return _refused()
     return read_table(raw)
+
+
+def shipped() -> ScopeTable:
+    """A detached copy of the shipped table, with its findings."""
+    return _loaded().snapshot()
 
 
 def service_classes() -> tuple[str, ...]:
     """The service classes of the shipped table: every consumer's class list (FR-033)."""
-    return shipped().classes
+    return _loaded().classes
 
 
 def policy(service_class: str | None) -> ServiceClassPolicy | None:
     """A copy of the shipped table's policy of `service_class`; None for an unknown or absent class."""
-    return shipped().policy(service_class)
+    return _loaded().policy(service_class)
 
 
 def in_scope(obligation: Obligation | Mapping[str, Any], service_class: str | None) -> bool:
@@ -162,4 +179,4 @@ def in_scope(obligation: Obligation | Mapping[str, Any], service_class: str | No
         family, level = obligation.family, _value(obligation.level)
     else:
         family, level = str(obligation["family"]), _value(obligation["level"])
-    return shipped().in_scope(family, level, service_class)
+    return _loaded().in_scope(family, level, service_class)
