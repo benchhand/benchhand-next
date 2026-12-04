@@ -85,7 +85,7 @@ def where(
 
 
 def _project(folder: Path) -> Path:
-    (folder / "hw").mkdir(parents=True)
+    (folder / "design").mkdir(parents=True)
     return folder
 
 
@@ -222,7 +222,7 @@ def test_help_is_what_main_printed_before_the_edge(
 ) -> None:
     """The text in ``data/main-help-*.txt`` was captured from origin/main before the edge existed. The early
     ``--project`` read adds no option to the root app, and ``--help`` needs neither a project nor a readable
-    configuration: here the working directory holds no ``hw/`` and the user's file is malformed."""
+    configuration: here the working directory holds no ``design/`` and the user's file is malformed."""
     for key, value in HELP_ENV.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(tmp_path)
@@ -256,7 +256,7 @@ def test_a_project_command_help_shows_project_as_its_option_defines_it() -> None
     assert result.exit_code == 0
     text = re.sub(r"[\s│]+", " ", result.output)
     assert "--project DIR" in text
-    assert "The project folder, which holds hw/; default: the working directory." in text
+    assert "The project folder, which holds design/; default: the working directory." in text
 
 
 class CountingProvider(InMemoryProvider):

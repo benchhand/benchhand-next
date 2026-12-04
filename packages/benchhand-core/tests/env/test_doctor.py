@@ -56,8 +56,8 @@ from benchhand_core.env import (
 )
 from benchhand_core.env import probe as probe_module
 from benchhand_core.env.probe import probe_environment
-from benchhand_core.record.migrate import MigrationStatus, migrate
 from job_support import running, wait_until
+from record_support import convert
 
 P, W, F, S, U = (
     CheckStatus.pass_,
@@ -356,19 +356,18 @@ SMALL = ProbeLimits(timeout_s=1.5, max_output_bytes=1024)
 def template_product(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     """The project template's product.yaml, migrated to this release's record version once per session."""
     work = tmp_path_factory.mktemp("template")
-    shutil.copytree(TEMPLATE_HW, work / "hw")
-    assert migrate(work, apply=True).status == MigrationStatus.applied
-    return yaml.safe_load((work / "hw" / "product.yaml").read_text(encoding="utf-8"))
+    design = convert(TEMPLATE_HW, work)
+    return yaml.safe_load((design / "product.yaml").read_text(encoding="utf-8"))
 
 
 def project_with(tmp_path: Path, template: dict[str, Any], profile: Any = None) -> Path:
-    """A project root whose hw/product.yaml is the template's, with ``profile`` as flow.profile (none if None)."""
+    """A project root whose design/product.yaml is the template's, with ``profile`` as flow.profile (none if None)."""
     root = tmp_path / "project"
-    (root / "hw").mkdir(parents=True)
+    (root / "design").mkdir(parents=True)
     product = json.loads(json.dumps(template))
     if profile is not None:
         product["flow"]["profile"] = profile
-    (root / "hw" / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
+    (root / "design" / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
     return root
 
 
@@ -694,7 +693,7 @@ def test_fea_on_is_unknown_until_the_solver_provider_lands(
 def test_a_product_without_a_profile_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
     """FR-025: no profile enables FEA, so the check is skipped; the default FEA on is for a profile's fea."""
     root = project_with(tmp_path, template_product, None)
-    product = yaml.safe_load((root / "hw" / "product.yaml").read_text(encoding="utf-8"))
+    product = yaml.safe_load((root / "design" / "product.yaml").read_text(encoding="utf-8"))
     assert product["flow"].get("profile") is None
     check = only(FeaSolverCheck(root))
     assert (check.status, check.reason) == (
@@ -707,7 +706,7 @@ def test_a_record_version_value_reaches_no_fact(tmp_path: Path, template_product
     """FR-065: the record service's message quotes the record_version it found; the check keeps the finding's
     code and location under the doctor's own message."""
     root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
-    product = tmp_path / "project" / "hw" / "product.yaml"
+    product = tmp_path / "project" / "design" / "product.yaml"
     data = yaml.safe_load(product.read_text(encoding="utf-8"))
     product.write_text(yaml.safe_dump({**data, "record_version": SECRET}), encoding="utf-8")
     report = DoctorService([FeaSolverCheck(root)], benchhand_version="1").run()
@@ -717,7 +716,7 @@ def test_a_record_version_value_reaches_no_fact(tmp_path: Path, template_product
     assert [(fact.name, fact.value) for fact in check.facts or []] == [
         ("code", "record.version_unsupported"),
         ("message", "product.yaml's record_version isn't the one this release reads."),
-        ("path", "hw/product.yaml"),
+        ("path", "design/product.yaml"),
         ("pointer", "/record_version"),
     ]
     assert SECRET not in json.dumps(report.model_dump(mode="json"))
@@ -732,7 +731,7 @@ def test_a_malformed_profile_fails_with_its_validation_finding(
     assert check.status is F
     facts = [(fact.name, fact.value) for fact in check.facts or []]
     assert ("code", "record.schema") in facts
-    assert ("path", "hw/product.yaml") in facts
+    assert ("path", "design/product.yaml") in facts
     assert ("pointer", "/flow/profile/fea/enabled") in facts
     assert SECRET not in check.model_dump_json()
     assert check.fix
