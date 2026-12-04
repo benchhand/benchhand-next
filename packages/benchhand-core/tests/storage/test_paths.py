@@ -464,6 +464,34 @@ def test_the_logs_folder_is_made_private_whatever_the_umask(project: Path, umask
     assert stat.S_IMODE(machine_folder.stat().st_mode) == 0o777 & ~umask
 
 
+@pytest.mark.parametrize("umask", [0o022, 0o277], ids=["umask-022", "umask-277"])
+@pytest.mark.parametrize("through", ["machine", "staging"])
+def test_the_staging_folder_is_made_private_whatever_the_umask(
+    project: Path, umask: int, through: str
+) -> None:
+    """`storage.bounds` assembles only in a staging folder that is exactly 0700 (FR-064): it is made so through
+    the staging root and through the machine handle alike, and `.benchhand/` itself takes the umask."""
+    (project / ".benchhand").mkdir()
+    previous = os.umask(umask)
+    try:
+        with ProjectAnchor.open(ProjectLayout(project)) as anchor:
+            if through == "machine":
+                with _root(anchor, RootName.machine) as machine, _folder(machine) as held:
+                    assert held.make_folder("staging") is None
+            else:
+                _root(anchor, RootName.staging).close()
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE((project / ".benchhand" / "staging").stat().st_mode) == 0o700
+
+
+def test_an_existing_staging_folder_keeps_its_mode(anchor: ProjectAnchor, project: Path) -> None:
+    (project / ".benchhand" / "staging").mkdir(parents=True)
+    os.chmod(project / ".benchhand" / "staging", 0o750)
+    _root(anchor, RootName.staging).close()
+    assert stat.S_IMODE((project / ".benchhand" / "staging").stat().st_mode) == 0o750
+
+
 def test_an_existing_logs_folder_keeps_its_mode(anchor: ProjectAnchor, project: Path) -> None:
     (project / ".benchhand" / "logs").mkdir(parents=True)
     os.chmod(project / ".benchhand" / "logs", 0o750)

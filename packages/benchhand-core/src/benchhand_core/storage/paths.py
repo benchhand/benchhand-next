@@ -25,6 +25,10 @@ path (`open_git_target`). The state folder of FR-042 is `StateAnchor`, and each 
 from it. The state database itself is opened by path by `storage.state`, after this walk: the one by-path
 exception, allowed only by name.
 
+`.benchhand/staging/`, when the staging root or the machine handle makes it, is made exactly 0700 whatever the
+umask, as `storage.bounds` assembles only in a staging folder that is this user's and exactly 0700 (spec 003,
+FR-064; research R2). One that exists keeps its mode.
+
 A path is a relative POSIX path with no `..`, `.`, empty or absolute part and no NUL; a manifest key is checked
 by the same rule before use. Only regular files and folders are accepted. A breach gives a `PathRefusal`, whose
 finding is `storage.path_refused`: it is returned, never raised, and nothing falls back to another path. Its
@@ -447,6 +451,8 @@ _ACCESS: dict[RootName, Callable[[_Op, tuple[str, ...]], bool]] = {
 
 # The roots whose folders a walk from the anchor may create; `hw/` and `.git` are only ever read.
 _CREATABLE = frozenset(set(RootName) - {RootName.legacy, RootName.git})
+# The roots that make `.benchhand/staging/`, which is made exactly 0700 (`ProjectAnchor._made_with_staging`).
+_MAKES_STAGING = frozenset({RootName.staging, RootName.machine})
 
 
 def _root_path(layout: ProjectLayout, name: RootName) -> Path | None:
@@ -892,6 +898,9 @@ class ProjectAnchor(_Anchor):
             if where is None:
                 raise _Breach(("hw",), _NOT_A_ROOT)
             parts = where.relative_to(self.layout.root).parts
+            if name in _MAKES_STAGING:
+                made = self._made_with_staging()
+                return self._root(name, parts, made, create=create, in_project=True)
             return self._root(
                 name, parts, self._made(), create=create and name in _CREATABLE, in_project=True
             )
@@ -902,6 +911,14 @@ class ProjectAnchor(_Anchor):
         """A project folder takes the umask, except `.benchhand/logs/`, made exactly 0700 (FR-065)."""
         logs = self.layout.logs.relative_to(self.layout.root).parts
         return _Create(_FOLDER_MODE, exact=False, private=frozenset({logs}))
+
+    def _made_with_staging(self) -> _Create:
+        """`_made`, with `.benchhand/staging/` made exactly 0700 too, for the two roots that make it: the staging
+        root and the machine handle. `storage.bounds` assembles only in a staging folder that is this user's and
+        exactly 0700 (spec 003, FR-064; research R2)."""
+        made = self._made()
+        staging = self.layout.staging.relative_to(self.layout.root).parts
+        return _Create(made.mode, exact=made.exact, private=made.private | {staging})
 
     def git_entry(self) -> SafeRoot | GitFile | PathRefusal:
         """The `.git` entry, read only (FR-023): a folder as the `git` root, or a regular file, a worktree's

@@ -13,8 +13,12 @@ entry budget plus one. The pass keeps a fixed amount of state whatever the input
 the two outer containers, whether it is in a string and whether the last byte was a backslash, and of the bytes
 only a top-level string short enough to be a counted key, at most 50 bytes. It skips every other string's
 contents without copying them. A manifest past its byte or entry budget gives `storage.budget_exceeded`, naming
-the budget, even when it also breaks its contract, and is never parsed or treated as absent; one whose JSON is
-malformed, an unterminated string included, is handed to the model, which refuses it.
+the budget, even when it also breaks its contract, and is never parsed or treated as absent. Every error its
+generated model's parse gives, pydantic's `ValidationError`, a `json.JSONDecodeError`, a `UnicodeDecodeError` or
+any other `ValueError`, gives `objects.manifest_unreadable` (data-model.md) with a fixed message: malformed JSON,
+an unterminated string, bytes that aren't UTF-8, trailing bytes, a document that isn't an object and a break of
+its contract alike. The error is dropped, never raised or chained, so no byte of the manifest reaches a finding,
+a log or a traceback.
 
 `walk` lists a folder below a `SafeRoot` and every folder under it, each one reached by the root's no-follow walk
 from its held handle. It stops with `storage.budget_exceeded` at the first entry or level past its budget, and
@@ -24,23 +28,30 @@ and the walk's parts, joined with `/`, as `os.fsencode` bytes) is longer than `m
 it is opened, stat'ed or entered: the folder the walk starts at as well as each entry below it, as
 descriptor-relative opens never meet the OS's own limit.
 
-`assemble` runs one operation in a new assembly folder in an existing folder of a `SafeRoot`. Its name is
-`.assembly-` and 32 hex digits from `secrets.token_hex(16)`, so no other process can name it in advance. The
-root's access is checked for it, and its path against `max_path_bytes`, before anything is made. It is made with
-an exclusive `mkdir` of mode 0700 relative to the held parent's handle and opened from that same handle without
-following a link (`Folder.make_private_child`); its device and inode are taken from `fstat` on that handle, and
-it is taken as this call's own only if it is then empty, owned by `os.geteuid()` and exactly 0700. Anything else
-is refused and nothing in it is used or removed. The build gets the folder as an `Assembly`, whose `create` and
-`make_folder` refuse, before anything is made, an entry that would put the folder past the walk's depth, entry or
-path budget. An `ENOSPC` or `EDQUOT` while the folder is made or the build runs gives `storage.disk_full`, an
+`assemble` runs one operation in a new assembly folder made directly in the project's staging folder,
+`.benchhand/staging/` (research R2): the `SafeRoot` of `RootName.staging`, which its caller holds open for the
+whole call. Any other root is refused with a fixed finding and nothing is made. Before anything is made, `fstat`
+on the staging root's held handle must show a folder that this process's effective user owns, of mode exactly
+0700, or the call is refused with a fixed finding, nothing is made and no other folder is tried; `ProjectAnchor`
+makes `.benchhand/staging/` exactly 0700 when it makes it. The assembly folder's name is `.assembly-` and 32 hex
+digits from `secrets.token_hex(16)`, so no other process can name it in advance. Its path is checked against
+`max_path_bytes` before anything is made. It is made with an exclusive `mkdir` of mode 0700 relative to the held
+staging handle and opened from that same handle without following a link (`Folder.make_private_child`); its
+owner, mode, emptiness, device and inode are all taken from `fstat` on the handle opened, never from a later
+lookup of its name, and it is taken as this call's own only if it is then empty, owned by `os.geteuid()` and
+exactly 0700. Anything else is refused and nothing in it is used or removed; a umask that takes an owner bit
+off 0700 leaves the folder made in another mode, so it is refused and that empty folder stays. The build gets
+the folder as an `Assembly`, whose `create` and `make_folder` refuse, before anything is made, an entry that
+would put the folder past the walk's depth, entry or path budget, and whose `make_folder` refuses a path it made
+as a file. An `ENOSPC` or `EDQUOT` while the folder is made or the build runs gives `storage.disk_full`, an
 `OperationCancelled`, raised by `Budgets.checkpoint`, gives `storage.cancelled`, and a refusal the build returns
 is given as it is. On any of these the folder is removed from its held handle: each entry relative to its
 folder's handle, a link with `unlinkat` as the link itself, never followed, and each folder entered without
 following a link, within the walk's budgets, which an `Assembly` never lets the folder pass. Before anything is
-removed, and again before the folder itself goes, its name must still point at the folder this call holds; a
-folder found in its place is refused and nothing more is removed. The folder is renamed to a random name beside
-it, checked again there, and only then removed. A cleanup that stops gives its finding beside the primary
-refusal, which stays the result.
+removed, and again before the folder itself goes, its name in the held staging folder must still point at the
+folder this call holds; a folder found in its place is refused and nothing more is removed. The folder is
+renamed to a random name beside it, checked again there, and only then removed. A cleanup that stops gives its
+finding beside the primary refusal, which stays the result.
 
 A finding here holds a fixed message, the budget's name and at most an errno's symbolic name: never a record
 value, a host path or an operating system's error text. A path refused on the way is `storage.paths`'
@@ -54,11 +65,8 @@ What this module does not guard against (single-user threat model, FR-063):
 - The manifest's entry count counts a key given twice each time it is given, so a manifest whose parse would
   keep fewer entries can be refused: the count never falls below the parse's. Once the count passes, the
   generated model parses the bounded bytes and holds what it parses.
-- Another process of this user that swaps an empty folder of its own, mode 0700, in at the assembly folder's
-  name between its `mkdir` and its open makes a folder that can't be told from the one made: it is taken as the
-  assembly folder, and removed with what the build put in it on a refusal. It held nothing. A link, a folder
-  that holds anything, one of another mode or another owner is refused untouched. A umask that takes the owner's
-  bits off 0700 leaves the folder made in another mode, so the assembly is refused and that empty folder stays.
+- Within FR-063's single-user threat model, only this user can write into a 0700 folder this user owns, so no
+  other user can swap an entry in the staging folder.
 - An entry a build makes in its folder by any route but its `Assembly`, by an `os` call or another walk of the
   root, isn't counted against the budgets. A cleanup that meets such entries past a budget, or an entry moved or
   replaced while it ran, stops there and reports it beside the primary refusal; what it hadn't removed stays for
@@ -80,6 +88,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from types import TracebackType
+from typing import Literal
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -89,13 +98,21 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 
 from benchhand_core.config.limits import LimitValue
 from benchhand_core.storage.limits import ENTRIES
-from benchhand_core.storage.paths import PATH_REFUSED, Folder, PathRefusal, SafeRoot, relative_parts
+from benchhand_core.storage.paths import (
+    PATH_REFUSED,
+    Folder,
+    PathRefusal,
+    RootName,
+    SafeRoot,
+    relative_parts,
+)
 
 __all__ = [
     "ASSEMBLY_PREFIX",
     "BUDGET_EXCEEDED",
     "CANCELLED",
     "DISK_FULL",
+    "MANIFEST_UNREADABLE",
     "Assembly",
     "BoundsRefusal",
     "Budgets",
@@ -111,6 +128,7 @@ __all__ = [
 BUDGET_EXCEEDED = "storage.budget_exceeded"
 DISK_FULL = "storage.disk_full"
 CANCELLED = "storage.cancelled"
+MANIFEST_UNREADABLE = "objects.manifest_unreadable"
 
 MAX_MANIFEST_BYTES = "storage.max_manifest_bytes"
 MAX_MANIFEST_ENTRIES = "storage.max_manifest_entries"
@@ -133,6 +151,8 @@ _CHANGED_ERRNOS = frozenset(
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _PRIVATE = 0o700  # an assembly folder's mode, exactly, as `Folder.make_private_child` makes it
 _FILE_MODE = 0o600  # a file an `Assembly` creates, unless its caller asks for another mode
+
+type _Kind = Literal["file", "folder"]  # what an `Assembly` made at a path
 
 
 class CancelToken:
@@ -197,7 +217,8 @@ class Budgets:
 
 @dataclass(frozen=True)
 class BoundsRefusal:
-    """A stop of FR-064: its finding, `storage.budget_exceeded`, `storage.disk_full` or `storage.cancelled`, and
+    """A stop of FR-064: its finding, `storage.budget_exceeded`, `storage.disk_full`, `storage.cancelled` or, for a
+    manifest that doesn't parse, `objects.manifest_unreadable`, and
     the finding of an assembly cleanup that didn't finish, if one didn't. A refusal an assembly's operation gave,
     a `PathRefusal` included, comes back as one when its cleanup didn't finish, its finding kept first. Returned,
     never raised."""
@@ -237,6 +258,29 @@ def _not_made() -> Finding:
     )
 
 
+def _not_staging() -> Finding:
+    return _finding(
+        PATH_REFUSED,
+        "An assembly folder is made only in the project's staging folder, so nothing was made.",
+    )
+
+
+def _staging_shared() -> Finding:
+    return _finding(
+        PATH_REFUSED,
+        "The staging folder isn't a folder this user owns with mode 0700, so no assembly folder was made.",
+    )
+
+
+def _unreadable() -> BoundsRefusal:
+    return BoundsRefusal(
+        _finding(
+            MANIFEST_UNREADABLE,
+            "A bundle manifest wasn't valid JSON or broke its contract, so it wasn't used.",
+        )
+    )
+
+
 def disk_full(error: OSError) -> BoundsRefusal | None:
     """`storage.disk_full` for an `ENOSPC` or `EDQUOT`, naming the errno; None for any other error."""
     if error.errno not in _FULL_ERRNOS:
@@ -259,8 +303,10 @@ def read_manifest(
     """The bundle manifest `name` in `folder`, opened without following a link and read up to
     `max_manifest_bytes` plus one byte. A manifest past that, or with more than `max_manifest_entries` entries,
     every member of `files`, `inputs` and `parts` and every item of `binaries`, is refused before it is parsed.
-    One that breaks its contract, malformed JSON included, raises pydantic's `ValidationError`; an absent one,
-    `FileNotFoundError`."""
+    One the generated model can't parse, for any reason its parse gives (malformed JSON, bytes that aren't UTF-8,
+    a document that isn't an object, a break of its contract), gives `objects.manifest_unreadable` with a fixed
+    message; the parse's error, which quotes the input, is dropped, never raised or chained. An absent manifest
+    raises `FileNotFoundError`."""
     fd = folder.open(name)
     if isinstance(fd, PathRefusal):
         return fd
@@ -272,7 +318,11 @@ def read_manifest(
         return _exceeded(MAX_MANIFEST_BYTES, "manifest")
     if _more_than(_entry_starts(raw), budgets.max_manifest_entries):
         return _exceeded(MAX_MANIFEST_ENTRIES, "manifest")
-    return BundleManifest.model_validate_json(raw)
+    try:
+        manifest = BundleManifest.model_validate_json(raw)
+    except ValueError:  # a `ValidationError`, a JSON or a UTF-8 decode error: each one quotes the input
+        return _unreadable()
+    return manifest
 
 
 def _read_at_most(fd: int, limit: int) -> bytes:
@@ -526,19 +576,25 @@ def _join(base: str | None, relative: str | None) -> str | None:
 
 
 def assemble[T](
-    root: SafeRoot, parent: str | None, budgets: Budgets, build: Callable[[Assembly, Budgets], T]
+    root: SafeRoot, budgets: Budgets, build: Callable[[Assembly, Budgets], T]
 ) -> T | PathRefusal | BoundsRefusal:
-    """Run `build` in a new assembly folder, `ASSEMBLY_PREFIX` and 32 random hex digits, in the existing folder
-    `parent` of `root`, the root itself for None, and give what it gives. The root's access and `max_path_bytes`
-    are checked for the folder before it is made, and a token set before then gives `storage.cancelled`, each
-    with nothing made. The folder opened is refused untouched unless it is empty, this user's and exactly 0700.
-    An `ENOSPC` or `EDQUOT` while the folder is made or `build` runs gives `storage.disk_full`, an
-    `OperationCancelled` `storage.cancelled`, and a `PathRefusal` or `BoundsRefusal` that `build` returns is kept;
-    on each of these the folder this call made is removed and nothing is published (`_Owned.remove`). Any other
-    error is raised, and the folder is left. A finished build's folder is kept, at `Assembly.path`."""
+    """Run `build` in a new assembly folder, `ASSEMBLY_PREFIX` and 32 random hex digits, made directly in `root`,
+    which must be the staging root, `.benchhand/staging/` (research R2), held open by the caller for the whole
+    call, and give what it gives. A root of any other name is refused, as is a staging root whose held handle's
+    `fstat` shows anything but a folder this user owns of mode exactly 0700; a token set first gives
+    `storage.cancelled`, and a folder path past `max_path_bytes` `storage.budget_exceeded`. Each of these makes
+    nothing, and no other folder is tried. The folder is made by `mkdir` of mode 0700 relative to the staging
+    root's held handle and opened from it without following a link; the handle opened is refused untouched unless
+    its own `fstat` shows it empty, this user's and exactly 0700. An `ENOSPC` or `EDQUOT` while the folder is
+    made or `build` runs gives `storage.disk_full`, an `OperationCancelled` `storage.cancelled`, and a
+    `PathRefusal` or `BoundsRefusal` that `build` returns is kept; on each of these the folder this call made is
+    removed from the held handles and nothing is published (`_Owned.remove`). Any other error is raised, and the
+    folder is left. A finished build's folder is kept, at `Assembly.path`."""
     if budgets.cancel.cancelled:
         return _cancelled()
-    held = root.folder(parent)
+    if root.name is not RootName.staging:
+        return PathRefusal(_not_staging(), ())
+    held = root.folder()
     if isinstance(held, PathRefusal):
         return held
     try:
@@ -607,7 +663,7 @@ class Assembly:
         self._root = root
         self._owned = owned
         self._budgets = budgets
-        self._made: set[tuple[str, ...]] = set()
+        self._made: dict[tuple[str, ...], _Kind] = {}
 
     @property
     def parts(self) -> tuple[str, ...]:
@@ -630,24 +686,41 @@ class Assembly:
             return over
         made = self._in(parts, lambda held: held.create(parts[-1], mode))
         if isinstance(made, int):
-            self._made.add(parts)
+            self._made[parts] = "file"
         return made
 
     def make_folder(self, path: str) -> None | PathRefusal | BoundsRefusal:
         """`Folder.make_folder` of the folder `path` below the assembly folder, in a folder that exists; one this
-        `Assembly` made already is kept and not counted again."""
+        `Assembly` made already as a folder is kept and not counted again. A path it made as a file gives the
+        refusal `Folder.make_folder` gives for an existing entry that isn't a folder, and nothing is made."""
         parts = relative_parts(path)
         if isinstance(parts, PathRefusal):
             return parts
-        if parts in self._made:
+        kind = self._made.get(parts)
+        if kind == "folder":
             return None
+        if kind == "file":
+            return self._not_a_folder(parts)
         over = self._admit(parts, len(parts))
         if over is not None:
             return over
         made = self._in(parts, lambda held: held.make_folder(parts[-1]))
         if made is None:
-            self._made.add(parts)
+            self._made[parts] = "folder"
         return made
+
+    def _not_a_folder(self, parts: tuple[str, ...]) -> PathRefusal:
+        """The refusal at `parts`, a file this `Assembly` made, that `Folder.make_folder` gives for it: the root's
+        no-follow open of it as a folder, which makes nothing. A folder found there instead, or nothing, was put
+        by another route, and is refused as an entry changed under the assembly."""
+        try:
+            found = self._root.folder("/".join((*self.parts, *parts)))
+        except FileNotFoundError:
+            return PathRefusal(_changed(), ())
+        if isinstance(found, PathRefusal):
+            return found
+        found.close()
+        return PathRefusal(_changed(), ())
 
     def _admit(self, parts: tuple[str, ...], level: int) -> BoundsRefusal | None:
         """A refusal if one more entry at `parts`, in or as a folder `level` levels below the assembly folder,
@@ -688,8 +761,12 @@ class _Owned:
 
     @classmethod
     def make(cls, root: SafeRoot, parent: Folder, budgets: Budgets) -> _Owned | PathRefusal | BoundsRefusal:
-        """A new assembly folder in `parent`, made by `Folder.make_private_child` once its path is checked against
-        `max_path_bytes`, and taken as this call's own if it is empty, this user's and exactly 0700."""
+        """A new assembly folder in `parent`, the staging root's own held folder, made by
+        `Folder.make_private_child` once `fstat` on `parent`'s handle shows a folder this user owns of mode exactly
+        0700 and the new folder's path is checked against `max_path_bytes`; taken as this call's own if `fstat` on
+        its opened handle shows it empty, this user's and exactly 0700."""
+        if _shared(parent.fd):
+            return PathRefusal(_staging_shared(), ())
         name = f"{ASSEMBLY_PREFIX}{secrets.token_hex(16)}"
         if budgets.path_too_long((*root.parts, *parent.parts, name)):
             return _exceeded(MAX_PATH_BYTES, "assembly folder")
@@ -759,6 +836,16 @@ class _Owned:
         self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
         self.close()
+
+
+def _shared(fd: int) -> bool:
+    """Whether the staging folder held as `fd`, by `fstat` on that handle and never by a lookup of its name, is
+    anything but a folder owned by this process's effective user, of mode exactly 0700: one another user could
+    write into."""
+    found = os.fstat(fd)
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.geteuid():
+        return True
+    return stat.S_IMODE(found.st_mode) != _PRIVATE
 
 
 def _fresh(fd: int, found: os.stat_result) -> bool:
