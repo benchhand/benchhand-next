@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import math
+import sys
+import types
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
@@ -47,6 +49,7 @@ from benchhand_core.middleware import (
     ToolRegistry,
     findings,
     parse_arguments,
+    validation,
 )
 from benchhand_core.middleware.chain import ChainSteps, PassThroughStep, _steps_for
 from benchhand_core.middleware.descriptors import defined_flags
@@ -64,7 +67,7 @@ from benchhand_core.record.finding import Finding, Severity
 from contracts_gen.normalise import LiftedTool
 from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError, create_model
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -827,6 +830,20 @@ def test_a_root_model_input_is_built_and_reaches_the_body() -> None:
     [call] = seen
     assert isinstance(call.input, KernelBuildParams)
     assert call.input.model_dump(mode="json", by_alias=True) == instance
+
+
+def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "benchhand_contracts.models.tool.collision_schema"
+    module = types.ModuleType(name)
+    module.Root = create_model("Root", __module__=name)  # type: ignore[attr-defined]
+    module.Other = create_model("Other", __module__=name)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(validation, "schema_at", lambda _document: {"$defs": {"sealed_part": {}}})
+
+    with pytest.raises(InputModelMissing):
+        input_model(f"{CONTRACTS}tool/collision.schema.json")
 
 
 class AddsAFinding(PassThroughStep):

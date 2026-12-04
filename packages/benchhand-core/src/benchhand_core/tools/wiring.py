@@ -17,7 +17,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
-from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.record.finding import Severity
 from benchhand_core.tools.flow_migrate import flow_migrate_body
@@ -46,6 +46,16 @@ def _not_built(tool: str) -> BodyFactory:
     return factory
 
 
+def _placeholder(tool: str) -> BodyFactory:
+    """A factory of the marker for ``tool``, whose descriptor ships before its body: the registry neither lists
+    nor dispatches it (spec 011 defines no marker for an unbuilt tool, so this is a STUB(bhn-90es))."""
+
+    def factory(_inputs: RunInputs) -> ToolBody:
+        return PlaceholderBody(tool)
+
+    return factory
+
+
 def _flow_migrate(_inputs: RunInputs) -> ToolBody:
     """Spec 001's ``flow.migrate`` body. It reads the project root from each call, not the run's inputs. It fails
     closed with ``flow.migration.profile_unavailable`` until bhn-fl87 loads the hybrid profile, and the
@@ -63,7 +73,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "flow.migrate": _flow_migrate,
         "provider.trust": _not_built("provider.trust"),  # STUB(bhn-kfd6)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
-        "version.parts": _not_built("version.parts"),  # STUB(bhn-90es)
+        "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
     }
 )
 """The body factory of each built tool, by tool name."""

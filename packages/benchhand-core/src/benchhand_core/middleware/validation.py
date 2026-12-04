@@ -103,9 +103,11 @@ class ToolContractsMissing(LookupError):
 def input_model(schema_id: str) -> type[BaseModel]:
     """The generated model of the contract at ``schema_id``, by the generator's naming rule:
     ``<area>/<stem>.schema.json#/$defs/<Name>`` is ``benchhand_contracts.models.<area>.<stem>_schema.<Name>``, and
-    the contract's root is that module's one model that is no ``$defs`` entry, case and separators aside. A model is any pydantic model the
-    module defines, a ``RootModel`` included, as the generator counts them. Raise ``InputModelMissing`` when there
-    is none."""
+    the contract's root is that module's one model that is no ``$defs`` entry, case and separators aside. A
+    model is any pydantic model the module defines, a ``RootModel`` included, as the generator counts them.
+    Raise ``InputModelMissing`` when there is none, or more than one: a collision fails loudly, never picks one.
+    The normalisation is a minimal fix for the current registry entries, not collision-proof for future
+    contracts."""
     document, _, fragment = schema_id.partition("#")
     stem = document.removeprefix(CONTRACTS_URI).removesuffix(SCHEMA_SUFFIX)
     if stem in (document, document.removeprefix(CONTRACTS_URI)):
