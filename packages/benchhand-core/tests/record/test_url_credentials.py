@@ -32,7 +32,8 @@ INTERFACES = "hw/interfaces.yaml"
 INSERT = "hw/parts/LMP-0008/part.yaml"
 CALIBRATION_URL = "/profiles/0/calibrations/0/source/url"
 PREFERENCE_URL = "/preferences/0/source/url"
-ROUTE_PURCHASE = "/intent/route/0/purchase"
+# a route step's keys below its index are named only by the branch of its kind, so its public pointer masks them
+ROUTE_PURCHASE_URL = "/intent/route/0/*/*/0/*"
 
 
 def _source(url: str) -> dict[str, Any]:
@@ -134,6 +135,41 @@ def test_two_credentialed_urls_in_two_documents_give_two_findings(template: Path
     ]
 
 
+# --- a key the record chooses -----------------------------------------------------------------------------------
+
+# A capabilities parameter name is a semantic id, so the seeded password is one too.
+PARAMETER_SECRET = "seeded_secret"
+# the name, and every key below it that only a fact's branch names, masked
+PARAMETER_SOURCE = "/profiles/0/parameters/*/*/0/*"
+
+
+def _known(value: Any, url: str) -> dict[str, Any]:
+    """A known fact whose one source names `url`."""
+    return {"status": "known", "value": value, "basis": "supplier_typical", "sources": [_source(url)]}
+
+
+def _parameters(root: Path, names: dict[str, str]) -> None:
+    """A printer profile whose parameters are `names`, each a known fact whose source names its URL."""
+    _calibrated_printer(root, "https://example.com/sheet.pdf")
+    parameters = {name: _known({"value": 1, "units": "mm"}, url) for name, url in names.items()}
+    _edit(root, CAPABILITIES, lambda document: document["profiles"][0].update(parameters=parameters))
+
+
+def test_a_parameter_named_as_the_password_in_its_source_url_is_not_shown(template: Path) -> None:
+    url = f"https://user:{PARAMETER_SECRET}@example.com/sheet.pdf"  # gitleaks:allow (seeded test credential)
+    _parameters(template, {PARAMETER_SECRET: url})
+    found = [finding for finding in _findings(template) if finding.code == urls.CODE]
+    assert _credentials(found) == [(CAPABILITIES, PARAMETER_SOURCE)]
+    shown = _shown(found)
+    for part in (PARAMETER_SECRET, "user", "example.com"):
+        assert part not in shown
+
+
+def test_two_credentialed_urls_under_two_parameter_names_give_two_findings(template: Path) -> None:
+    _parameters(template, {"nozzle_wear": SECRET_URL, "bed_level": "https://user@example.com/sheet.pdf"})
+    assert _credentials(_findings(template)) == [(CAPABILITIES, PARAMETER_SOURCE)] * 2
+
+
 # --- a URL the parser refuses, and the backslash ----------------------------------------------------------------
 
 
@@ -206,7 +242,7 @@ def test_a_reference_catalogue_url_with_a_user_gives_a_warning(lamp_arm: Path) -
         part["intent"]["route"][0]["purchase"]["reference_catalogue"] = [entry]
 
     _edit(lamp_arm, INSERT, catalogue)
-    assert _credentials(_findings(lamp_arm)) == [(INSERT, f"{ROUTE_PURCHASE}/reference_catalogue/0/url")]
+    assert _credentials(_findings(lamp_arm)) == [(INSERT, ROUTE_PURCHASE_URL)]
 
 
 def test_a_heat_set_insert_source_with_a_user_gives_a_warning(lamp_arm: Path) -> None:
@@ -230,9 +266,139 @@ def test_a_shared_source_definition_reached_through_a_purchase_and_a_preference_
     _edit(lamp_arm, INSERT, supplier)
     _preference(lamp_arm, SECRET_URL)
     assert sorted(_credentials(_findings(lamp_arm))) == [
-        (INSERT, f"{ROUTE_PURCHASE}/supplier_evidence/0/url"),
+        (INSERT, ROUTE_PURCHASE_URL),
         (REQUIREMENTS, PREFERENCE_URL),
     ]
+
+
+# --- each document that can hold a Common.source URL, through validate() ------------------------------------------
+
+PRODUCT = "hw/product.yaml"
+ASSEMBLY = "hw/assembly.yaml"
+MATERIALS = "hw/manufacturing/materials.yaml"
+SELECTION = "hw/manufacturing/selection.yaml"
+EVIDENCE = "hw/manufacturing/evidence.yaml"
+GUIDELINE = "hw/manufacturing/guidelines/fdm.yaml"
+FACT_SOURCE = "/*/0/*"  # below a fact: its sources and url, which only the known branch names, masked
+
+
+def _product(root: Path) -> None:
+    purpose = _known("A desk lamp arm", SECRET_URL)
+    _edit(root, PRODUCT, lambda product: product["use_case"].update(purpose=purpose))
+
+
+def _interface(root: Path) -> None:
+    critical = _known(False, SECRET_URL)
+
+    def functional(document: Any) -> None:
+        document["interfaces"][3]["functional"].update(critical=critical)
+
+    _edit(root, INTERFACES, functional)
+
+
+def _operation(root: Path) -> None:
+    access = _known("from above, with the arm folded", SECRET_URL)
+    _edit(root, ASSEMBLY, lambda assembly: assembly["operations"][0].update(service_access=access))
+
+
+def _material(root: Path) -> None:
+    manufacturer = _known("Prusa", SECRET_URL)
+    _edit(root, MATERIALS, lambda document: document["profiles"][0].update(manufacturer=manufacturer))
+
+
+def _evidence(root: Path) -> None:
+    entry = {
+        "id": "EV-001",
+        "requirement": "REQ-001",
+        "subject": {"PN": "LMP-0001"},
+        "level": "process_planned",
+        "result": "planned",
+        "method": "print trial",
+        "source": _source(SECRET_URL),
+    }
+    _write(root / EVIDENCE, {"entries": [entry]})
+
+
+def _guideline(root: Path) -> None:
+    limit = {
+        "characteristic": "overhang_angle",
+        "operator": "<=",
+        "quantity": {"value": 45, "units": "deg"},
+        "citations": [_source(SECRET_URL)],
+    }
+    guideline = {
+        "schema_version": 1,
+        "id": "fdm.generic",
+        "revision": 1,
+        "title": "FDM guidance",
+        "scope": {"process": "fdm"},
+        "limits": [limit],
+    }
+    (root / GUIDELINE).parent.mkdir(parents=True, exist_ok=True)
+    _write(root / GUIDELINE, guideline)
+
+
+def _selection(root: Path, route: list[Any], evaluation: dict[str, Any]) -> None:
+    evaluated = {"requirement": "REQ-001", "outcome": "unknown", "method": "no creep data"}
+    candidate = {
+        "id": "printed",
+        "title": "Printed arm",
+        "architecture": "printed links on brass bushings",
+        "parts": [{"PN": "LMP-0008", "material_profile": "petg", "route": route}],
+        "evaluations": [evaluated | evaluation],
+        "pros": ["cheap"],
+        "cons": ["creep unknown"],
+        "tradeoffs": ["speed against evidence"],
+    }
+    recommendation = {
+        "status": "conditional",
+        "primary": "printed",
+        "reasons": ["only candidate"],
+        "limits": ["no creep evidence"],
+        "what_would_change": ["higher temperature"],
+    }
+    assessment = {"input_sha256": "a" * 64, "method": "selection 1", "date": "2026-01-01"}
+    selection = {"status": "assessed", "assessment": assessment, "candidates": [candidate]}
+    _write(root / SELECTION, selection | {"recommendation": recommendation})
+
+
+def _selection_source(root: Path) -> None:
+    _selection(root, [{"kind": "fdm", "capability": "printer"}], {"source": _source(SECRET_URL)})
+
+
+def _selection_catalogue(root: Path) -> None:
+    # the insert's purchase from its part.yaml, with a reference catalogue entry, as a candidate's purchased step
+    purchase = yaml.safe_load((root / INSERT).read_text(encoding="utf-8"))["intent"]["route"][0]["purchase"]
+    purchase["reference_catalogue"] = [{"vendor": "SPIROL", "part_number": "CMPL 4 X 8", "url": SECRET_URL}]
+    _selection(root, [{"kind": "purchased", "capability": "supplier", "purchase": purchase}], {})
+
+
+CATALOGUE_AT = "/candidates/0/parts/0/route/0/purchase/reference_catalogue/0/url"
+CRITICAL_AT = f"/interfaces/3/functional/critical{FACT_SOURCE}"
+
+
+@pytest.mark.parametrize(
+    ("seed", "path", "at"),
+    [
+        pytest.param(_product, PRODUCT, f"/use_case/purpose{FACT_SOURCE}", id="product"),
+        pytest.param(_interface, INTERFACES, CRITICAL_AT, id="interface"),
+        pytest.param(_operation, ASSEMBLY, "/operations/0/*/*/0/*", id="assembly"),
+        pytest.param(_material, MATERIALS, f"/profiles/0/manufacturer{FACT_SOURCE}", id="materials"),
+        pytest.param(_evidence, EVIDENCE, "/entries/0/source/url", id="evidence"),
+        pytest.param(_guideline, GUIDELINE, "/limits/0/citations/0/url", id="guideline"),
+        pytest.param(_selection_source, SELECTION, "/candidates/0/evaluations/0/source/url", id="selection"),
+        pytest.param(_selection_catalogue, SELECTION, CATALOGUE_AT, id="selection-catalogue"),
+    ],
+)
+def test_a_credentialed_url_in_each_document_that_can_hold_one_gives_a_warning(
+    lamp_arm: Path, seed: Callable[[Path], None], path: str, at: str
+) -> None:
+    seed(lamp_arm)
+    found = _findings(lamp_arm)
+    assert _credentials(found) == [(path, at)]
+    shown = _shown(found)
+    for part in ("seeded-secret", "example.com"):
+        assert part not in shown
 
 
 # --- the sites come from the published schemas ------------------------------------------------------------------

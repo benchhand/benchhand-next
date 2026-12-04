@@ -33,7 +33,10 @@ schema location it can enter from a contract. `url_sites` is the sites among the
 The documents the rule reads, and so the contracts whose sites it looks for, come from one inventory, `_KINDS`.
 
 A finding quotes nothing of the value: not the URL, its user, its password or its host. It names the document and
-the pointer, with one fixed message.
+the pointer, with one fixed message. The pointer is the contracts' public one (`redacted_pointer`): a key no
+schema that always applies there names, such as a parameter name the record chooses, is `*`, since it can hold
+any text, a URL's password too. One URL is one finding, told apart by its full path, so two URLs under two such
+keys give two findings at one pointer.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from benchhand_contracts import schema_at, violations
+from benchhand_contracts.validation import redacted_pointer
 
 from benchhand_core.record import documents
 from benchhand_core.record.contracts import schema_id
@@ -288,14 +292,22 @@ def contracts() -> tuple[str, ...]:
     return tuple(kind.contract for kind in _KINDS)
 
 
+def _public(contract: str, at: Path, where: Path) -> str:
+    """The pointer a finding names for `where`, in a document at `at` in its file: `at` as it is, a row index, and
+    the path below it as the contract's `redacted_pointer` writes it. A document is JSON, so each key is a string
+    and each integer an array index."""
+    return pointer(*at) + redacted_pointer(schema_id(contract), where[len(at) :])
+
+
 def _findings(kind: _Kind, document: Document) -> Iterable[Finding]:
     path, at, value = document
     if not url_sites(kind.contract):
         return ()
     urls = _urls(_anchored(schema_id(kind.contract)), value, at)
-    # one finding per pointer, though two branches of a schema may reach one value (FR-083)
-    pointers = dict.fromkeys(pointer(*where) for where, url in urls if has_userinfo(url))
-    return [warning(CODE, path, MESSAGE, pointer=at_pointer) for at_pointer in pointers]
+    # one finding per URL, though two branches of a schema may reach one value (FR-083): told apart by the full path,
+    # as two URLs under two masked keys share one public pointer
+    found = dict.fromkeys(where for where, url in urls if has_userinfo(url))
+    return [warning(CODE, path, MESSAGE, pointer=_public(kind.contract, at, where)) for where in found]
 
 
 def check(read: RecordRead) -> list[Finding]:
