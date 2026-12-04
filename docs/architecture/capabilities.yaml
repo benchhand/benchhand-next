@@ -3263,7 +3263,9 @@ capabilities:
       dimension. On main, record/units.py converts and compares
       quantities in the canonical unit and reports an incomparable or
       overflowing one as a finding (record.unit_incomparable,
-      record.unit_overflow), never as a pass. Planned, under bhn-gi0j:
+      record.unit_overflow), never as a pass. A reversed interval is
+      refused once, in reversed_interval, with intent.schema. Planned,
+      under bhn-gi0j:
       the validator findings record.unit_unknown and
       record.unit_dimension_mismatch. Modules:
       benchhand_contracts.quantity and benchhand_core/record/units.py.'
@@ -3274,14 +3276,19 @@ capabilities:
     scope: baseline
     evidence:
       - packages/benchhand-contracts/src/benchhand_contracts/quantity.py:36
-      - packages/benchhand-core/src/benchhand_core/record/units.py:33
-      - packages/benchhand-core/src/benchhand_core/record/units.py:34
-      - packages/benchhand-core/src/benchhand_core/record/units.py:60
-      - packages/benchhand-core/src/benchhand_core/record/units.py:79
+      - packages/benchhand-core/src/benchhand_core/record/units.py:35
+      - packages/benchhand-core/src/benchhand_core/record/units.py:36
+      - packages/benchhand-core/src/benchhand_core/record/units.py:38
+      - packages/benchhand-core/src/benchhand_core/record/units.py:63
+      - packages/benchhand-core/src/benchhand_core/record/units.py:80
+      - packages/benchhand-core/src/benchhand_core/record/units.py:104
     note: 'Finding codes. record.unit_incomparable and
       record.unit_overflow are in code
-      (packages/benchhand-core/src/benchhand_core/record/units.py:33,
-      :34; specs/005-record-model-extensions/data-model.md:64, :69).
+      (packages/benchhand-core/src/benchhand_core/record/units.py:35,
+      :36; specs/005-record-model-extensions/data-model.md:64, :70).
+      intent.schema for a reversed interval is in code
+      (packages/benchhand-core/src/benchhand_core/record/units.py:38;
+      specs/005-record-model-extensions/data-model.md:65).
       record.unit_unknown (specs/005-record-model-extensions/spec.md:623;
       specs/005-record-model-extensions/data-model.md:26) and
       record.unit_dimension_mismatch
