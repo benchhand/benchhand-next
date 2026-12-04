@@ -542,10 +542,14 @@ def _python_references(text: str) -> Iterator[str]:
     tree = ast.parse(text)
     docstrings = _docstrings(tree)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+        if not isinstance(node, ast.Constant) or id(node) in docstrings:
+            if isinstance(node, ast.Attribute) and node.attr in RECORD_CLASSES:
+                yield node.attr
+            continue
+        if isinstance(node.value, str):
             yield from CLASS_WORD.findall(node.value)
-        elif isinstance(node, ast.Attribute) and node.attr in RECORD_CLASSES:
-            yield node.attr
+        elif isinstance(node.value, bytes):
+            yield from CLASS_WORD.findall(node.value.decode("utf-8", "replace"))
 
 
 def class_references(root: Path, paths: Iterable[str]) -> Counter[tuple[str, str]]:
@@ -615,13 +619,15 @@ def test_the_guard_sees_a_class_list_split_across_files(tmp_path: Path) -> None:
     (tmp_path / "c.yaml").write_text("classes: [working_prototype]\n", encoding="utf-8")
     (tmp_path / "d.py").write_text("from x import ServiceClass as S\nCLASSES = list(S)\n", encoding="utf-8")
     (tmp_path / "e.py").write_text("import x\nCLASSES = [*x.ServiceClass]\n", encoding="utf-8")
-    paths = ["a.py", "b.py", "c.yaml", "d.py", "e.py"]
+    (tmp_path / "f.py").write_text('RAW = b"safety_critical"\n', encoding="utf-8")
+    paths = ["a.py", "b.py", "c.yaml", "d.py", "e.py", "f.py"]
     assert class_references(tmp_path, paths) == Counter(
         {
             ("a.py", "production"): 1,
             ("b.py", "functional_demo"): 1,
             ("b.py", "appearance_concept"): 1,
             ("c.yaml", "working_prototype"): 1,
+            ("f.py", "safety_critical"): 1,
         }
     )
     assert enum_readers(tmp_path, paths) == {"b.py", "d.py", "e.py"}

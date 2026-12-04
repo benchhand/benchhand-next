@@ -18,6 +18,11 @@ the finding names it.
 
 The loaded table stays private to this module. `shipped()` hands out a detached copy, so no caller can change a
 later answer.
+
+Stated limit (bhn-dwdc): the shipped table is trusted as part of the installed package. A table that is corrupted
+but still schema-valid can drop a class's families, and so take obligations out of scope, as long as it keeps every
+key and both mandatory prefixes. It is not checked against a release digest. That check is bhn-dwdc, and production
+wiring waits on it. Under the single-user model (spec 003 FR-063), changing installed package files is out of scope.
 """
 
 from __future__ import annotations

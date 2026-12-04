@@ -9,6 +9,11 @@ evidence it waives, the obligation it names, and an unexpired valid_until (recor
 `expires`). It never overrides a geometry-integrity check (cad.*), a requirement that forbids waivers or
 carries critical risk, a mandatory requirement of a safety-critical use case, or a critical finding of a
 safety-critical use case.
+
+Stated limit (bhn-2khm): the safety_critical waiver ban trusts the product's recorded service classification as the
+record states it. That classification is not bound to an approval, so a schema-valid downgrade of the class in the
+record lifts the ban, with no change to the decision reference. Binding it is bhn-2khm, and production wiring waits
+on it.
 """
 
 from __future__ import annotations
