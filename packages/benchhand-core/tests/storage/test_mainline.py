@@ -10,7 +10,9 @@ git builds the fixtures; the check itself reads the metadata and starts no proce
 
 from __future__ import annotations
 
+import builtins
 import inspect
+import io
 import os
 import subprocess
 from collections.abc import Callable, Iterator
@@ -39,6 +41,7 @@ _GIT_ENV = {
 }
 _SMALL_LIMIT = 64
 _HEAD_MAIN = b"ref: refs/heads/main\n"
+_MALFORMED = "is malformed"
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -106,23 +109,34 @@ def test_a_seal_on_the_recorded_branch_is_allowed(repo: Path) -> None:
 
 
 def test_another_branch_is_not_the_main_line_and_the_finding_names_the_recorded_branch(repo: Path) -> None:
+    _git(repo, "switch", "-q", "-c", "trunk-7q")
     _git(repo, "switch", "-q", "-c", "feature-x")
 
-    check = _check(repo, "main")
+    check = _check(repo, "trunk-7q")
 
     assert not check.allowed
     assert _codes(check) == [NOT_MAIN_LINE]
-    assert "main" in check.findings[0].message
+    assert "trunk-7q" in check.findings[0].message
     assert "feature-x" not in check.findings[0].message
 
 
 def test_a_detached_head_is_not_the_main_line_even_at_the_main_line_commit(repo: Path) -> None:
-    _git(repo, "switch", "-q", "--detach", "main")
+    _git(repo, "switch", "-q", "-c", "trunk-7q")
+    _git(repo, "switch", "-q", "--detach", "trunk-7q")
 
-    check = _check(repo, "main")
+    check = _check(repo, "trunk-7q")
 
     assert _codes(check) == [NOT_MAIN_LINE]
-    assert "main" in check.findings[0].message
+    assert "trunk-7q" in check.findings[0].message
+
+
+def test_a_branch_name_with_a_zero_width_joiner_is_read_and_compared(repo: Path) -> None:
+    """git and the contract pattern of `storage.main_line` allow any character but ASCII controls, a space and
+    `~^:?*[\\`, so a joiner is part of the name."""
+    _git(repo, "switch", "-q", "-c", "trunk\u200dline")
+
+    assert _check(repo, "trunk\u200dline").allowed
+    assert _codes(_check(repo, "trunkline")) == [NOT_MAIN_LINE]
 
 
 def test_a_branch_named_like_the_full_ref_is_not_the_main_line(repo: Path) -> None:
@@ -153,6 +167,86 @@ def test_a_submodule_resolves_its_own_branch(submodule: Path) -> None:
 
     assert _check(submodule, "subline").allowed
     assert _codes(_check(submodule, "main")) == [NOT_MAIN_LINE]
+
+
+def test_a_submodule_whose_folder_ends_in_worktrees_and_a_name_is_a_submodule(base: Path) -> None:
+    """Its git folder is `super/.git/modules/worktrees/inner`, shaped like a worktree's admin folder but with
+    no back-reference: the submodule layout is judged first."""
+    source = _repository(base / "source")
+    superproject = _repository(base / "super")
+    _git(superproject, "submodule", "add", "-q", str(source), "worktrees/inner")
+    checkout = superproject / "worktrees" / "inner"
+    _git(checkout, "switch", "-q", "-c", "innerline")
+    assert (superproject / ".git" / "modules" / "worktrees" / "inner" / "HEAD").is_file()
+
+    assert _check(checkout, "innerline").allowed
+    assert _codes(_check(checkout, "main")) == [NOT_MAIN_LINE]
+
+
+def test_a_worktree_with_relative_paths_resolves_its_own_branch(repo: Path, base: Path) -> None:
+    """git's `worktree.useRelativePaths` writes the `gitdir:` line and the back-reference relative, so both are
+    walked from the folder they were read in."""
+    _git(
+        repo, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "rel", str(base / "rel")
+    )
+    if (base / "rel" / ".git").read_text().startswith("gitdir: /"):
+        pytest.skip("this git writes no relative worktree paths")
+
+    assert _check(base / "rel", "rel").allowed
+    assert _codes(_check(base / "rel", "main")) == [NOT_MAIN_LINE]
+
+
+# --- a project below a repository's top level (research R8; lead ruling (b) on PR #185) ---------------------
+
+
+@pytest.mark.parametrize("fixture", ["repo", "worktree", "submodule"])
+def test_a_project_below_the_top_level_reads_the_nearest_git(
+    fixture: str, request: pytest.FixtureRequest
+) -> None:
+    top: Path = request.getfixturevalue(fixture)
+    recorded = {"repo": "main", "worktree": "wt", "submodule": "subline"}[fixture]
+    project = top / "designs" / "bracket"
+    project.mkdir(parents=True)
+
+    assert _check(project, recorded).allowed
+    assert _codes(_check(project, "trunk-7q")) == [NOT_MAIN_LINE]
+
+
+def test_a_project_below_the_top_level_on_another_branch_is_not_the_main_line(repo: Path) -> None:
+    project = repo / "designs" / "bracket"
+    project.mkdir(parents=True)
+    _git(repo, "switch", "-q", "-c", "feature-x")
+
+    check = _check(project, "main")
+
+    assert _codes(check) == [NOT_MAIN_LINE]
+    assert check.findings[0].path is None
+
+
+@pytest.mark.parametrize("breach", ["unreadable", "link", "oversized"])
+def test_a_git_above_the_project_that_cant_be_read_refuses_and_is_never_outside_git(
+    repo: Path, base: Path, breach: str
+) -> None:
+    holder = base / "holder"
+    project = holder / "designs" / "bracket"
+    project.mkdir(parents=True)
+    if breach == "unreadable":
+        (repo / ".git").rename(holder / ".git")
+    elif breach == "link":
+        (holder / ".git").symlink_to(repo / ".git")
+    else:
+        (holder / ".git").write_bytes(b"gitdir: ../repo/.git\n".ljust(_SMALL_LIMIT + 1, b"\n"))
+    if breach == "unreadable":
+        (holder / ".git").chmod(0)
+    try:
+        check = _check(project, limit=_SMALL_LIMIT)
+    finally:
+        if breach == "unreadable":
+            (holder / ".git").chmod(0o755)
+
+    _refused(check, base)
+    assert all(finding.path is None for finding in check.findings)
+    assert (PATH_REFUSED in _codes(check)) == (breach == "link")
 
 
 # --- unsupported gitdir: targets ----------------------------------------------------------------------------
@@ -203,6 +297,21 @@ def test_any_other_target_with_valid_metadata_is_unsupported_and_named_with_the_
     assert _codes(check) == [GIT_UNSUPPORTED]
     assert check.findings[0].host_path == "~/elsewhere/gitdir"
     assert str(base) not in check.findings[0].message
+
+
+def test_an_unsupported_target_is_shown_with_its_format_characters_escaped(
+    project: Path, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A right-to-left override in a folder's name is valid in a `gitdir:` line and escaped in `host_path`."""
+    monkeypatch.setenv("HOME", str(base))
+    target = base / "else\u202ewhere"
+    target.mkdir()
+    (project / ".git").write_text(f"gitdir: {target}\n")
+
+    check = _check(project)
+
+    assert _codes(check) == [GIT_UNSUPPORTED]
+    assert check.findings[0].host_path == "~/else%E2%80%AEwhere"
 
 
 # --- refusals that never count as outside git ---------------------------------------------------------------
@@ -284,12 +393,27 @@ def test_a_worktree_back_reference_over_the_limit_is_unreadable(
 
 
 @pytest.mark.parametrize(
-    "content", [b"ref: refs/remotes/origin/main\n", b"ref: refs/heads/\n", b"main\n", b"0" * 39]
+    "content",
+    [
+        b"ref: refs/remotes/origin/main\n",
+        b"ref: refs/heads/\n",
+        b"main\n",
+        b"0" * 39,
+        b"ref: refs/heads/ma\x01in\n",
+        b"ref: refs/heads/ma\x7fin\n",
+        b"ref: refs/heads/a b\n",
+        b"ref: refs/heads/main.lock\n",
+        b"ref: refs/heads/a..b\n",
+    ],
+    ids=["remote", "no-branch", "no-ref", "short-id", "control", "delete", "space", "lock", "dot-dot"],
 )
 def test_a_malformed_head_is_unreadable(repo: Path, base: Path, content: bytes) -> None:
     (repo / ".git" / "HEAD").write_bytes(content)
 
-    _refused(_check(repo), base)
+    check = _check(repo)
+
+    _refused(check, base)
+    assert _MALFORMED in check.findings[0].message
 
 
 def test_a_git_entry_that_is_a_link_is_refused(project: Path, repo: Path, base: Path) -> None:
@@ -329,6 +453,109 @@ def test_a_link_at_any_part_of_the_gitdir_target_path_is_refused(
     assert check.findings[0].code == GIT_UNREADABLE
 
 
+def test_a_dot_dot_after_a_link_in_the_gitdir_target_is_refused(worktree: Path, base: Path) -> None:
+    """`hop/..` folds to `base` only on paper: `hop` is a link, so the kernel's `..` would leave it from the
+    folder it points at. The walk refuses `hop` rather than fold it away."""
+    elsewhere = base / "elsewhere" / "deep"
+    elsewhere.mkdir(parents=True)
+    (base / "hop").symlink_to(elsewhere)
+    (worktree / ".git").write_text(f"gitdir: {base}/hop/../repo/.git/worktrees/wt\n")
+
+    check = _check(worktree, "wt")
+
+    _refused(check, base)
+    assert PATH_REFUSED in _codes(check)
+
+
+@pytest.mark.parametrize("pointer", ["gitdir", "commondir"])
+def test_a_worktree_pointer_through_a_link_is_refused(
+    worktree: Path, repo: Path, base: Path, pointer: str
+) -> None:
+    """The back-reference and `commondir` are walked like the target: each names the right file or folder,
+    but through the link `alias`."""
+    (base / "alias").symlink_to(base)
+    admin = repo / ".git" / "worktrees" / "wt"
+    if pointer == "gitdir":
+        (admin / "gitdir").write_text(f"{base}/alias/wt/.git\n")
+    else:
+        (admin / "commondir").write_text(f"{base}/alias/repo/.git\n")
+
+    check = _check(worktree, "wt")
+
+    _refused(check, base)
+    assert PATH_REFUSED in _codes(check)
+
+
+def _fd_identity(fd: int) -> tuple[int, int]:
+    found = os.fstat(fd)
+    return (found.st_dev, found.st_ino)
+
+
+def _path_identity(path: Path) -> tuple[int, int]:
+    found = path.stat()
+    return (found.st_dev, found.st_ino)
+
+
+def _on_open(monkeypatch: pytest.MonkeyPatch, folder: Path, act: Callable[[], object]) -> list[str]:
+    """Runs `act` once, right before the check opens `folder` by its name in its parent or by its path. The
+    list it returns holds the name once `act` has run."""
+    real_open = os.open
+    parent = _path_identity(folder.parent)
+    done: list[str] = []
+
+    def opening(path: str | os.PathLike[str], flags: int, *args: object, **kwargs: object) -> int:
+        name = os.fspath(path)
+        dir_fd = kwargs.get("dir_fd")
+        by_name = name == folder.name and isinstance(dir_fd, int) and _fd_identity(dir_fd) == parent
+        if not done and (by_name or name == str(folder)):
+            act()
+            done.append(name)
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", opening)
+    return done
+
+
+@pytest.mark.parametrize("swapped", ["repo", ".git", "worktrees", "wt"])
+def test_a_target_part_swapped_for_a_link_during_the_walk_is_refused(
+    worktree: Path, repo: Path, base: Path, monkeypatch: pytest.MonkeyPatch, swapped: str
+) -> None:
+    """Between the walk's steps another process swaps one part of `repo/.git/worktrees/wt` for a link to the
+    same folder moved aside, so a check made on the path before the open would pass (CWE-367)."""
+    git = repo / ".git"
+    folders = {"repo": repo, ".git": git, "worktrees": git / "worktrees", "wt": git / "worktrees" / "wt"}
+    folder = folders[swapped]
+
+    def swap() -> None:
+        aside = folder.with_name(f"{folder.name}-aside")
+        folder.rename(aside)
+        folder.symlink_to(aside)
+
+    done = _on_open(monkeypatch, folder, swap)
+    check = _check(worktree, "wt")
+
+    assert done
+    _refused(check, base)
+    assert PATH_REFUSED in _codes(check)
+
+
+@pytest.mark.parametrize("fixture", ["repo", "worktree"])
+def test_a_git_entry_removed_after_it_was_found_is_unreadable_not_outside_git(
+    fixture: str, request: pytest.FixtureRequest, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `.git` folder or file is there when the check looks for it and gone when it opens it."""
+    project: Path = request.getfixturevalue(fixture)
+    recorded = {"repo": "main", "worktree": "wt"}[fixture]
+    done = _on_open(monkeypatch, project / ".git", lambda: (project / ".git").rename(base / "gone"))
+
+    check = _check(project, recorded)
+
+    assert done
+    _refused(check, base)
+    assert check.findings[0].path == ".git"
+    assert "(ENOENT)" in check.findings[0].message
+
+
 def test_an_unreadable_git_file_is_refused_not_outside_git(worktree: Path, base: Path) -> None:
     (worktree / ".git").chmod(0)
     try:
@@ -355,56 +582,84 @@ def test_an_unreadable_git_folder_is_refused_not_outside_git(repo: Path, base: P
 
 
 @pytest.fixture
-def opened(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Every name `os.open` is given while the check runs, after its project anchor is open."""
-    names: list[str] = []
-    real_open = os.open
+def opened(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, int]]]:
+    """Every open while the check runs: each name `os.open` is given, with its flags, and each file that
+    `open`, `io.open` or `Path.open` is given (`Path.read_bytes` and `Path.read_text` go through `io.open`),
+    with the flags -1."""
+    names: list[tuple[str, int]] = []
+    real_os_open = os.open
+    real_io_open = io.open
 
     def recording(path: str | os.PathLike[str], flags: int, *args: object, **kwargs: object) -> int:
-        names.append(os.fspath(path))
-        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+        names.append((os.fspath(path), flags))
+        return real_os_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    def recording_file(file: object, *args: object, **kwargs: object) -> object:
+        names.append((str(file), -1))
+        return real_io_open(file, *args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(os, "open", recording)
+    monkeypatch.setattr(io, "open", recording_file)
+    monkeypatch.setattr(builtins, "open", recording_file)
     yield names
 
 
-def _check_recording(project: Path, recorded: str, opened: list[str]) -> MainLineCheck:
+def _check_recording(project: Path, recorded: str, opened: list[tuple[str, int]]) -> MainLineCheck:
+    """The check, recorded on its second run, so the contracts it loads on its first aren't counted."""
     with ProjectAnchor.open(ProjectLayout(project)) as anchor:
+        check_main_line(anchor, recorded)
         opened.clear()
         return check_main_line(anchor, recorded)
 
 
-def test_a_worktree_check_opens_only_the_git_file_its_target_and_the_three_files(
-    worktree: Path, repo: Path, opened: list[str]
+def _files(opened: list[tuple[str, int]]) -> list[str]:
+    """The names opened as files, sorted, after checking that every folder was opened by one part, or as the
+    file system's root, with no link followed."""
+    for name, flags in opened:
+        assert flags == -1 or flags & os.O_NOFOLLOW, name
+        assert name == "/" or "/" not in name, name
+    return sorted(name for name, flags in opened if flags == -1 or not flags & os.O_DIRECTORY)
+
+
+def test_a_worktree_check_opens_only_the_git_file_and_the_three_files(
+    worktree: Path, opened: list[tuple[str, int]]
 ) -> None:
     assert _check_recording(worktree, "wt", opened).allowed
 
-    admin = str(repo / ".git" / "worktrees" / "wt")
-    assert sorted(opened) == sorted([".git", admin, "gitdir", "commondir", "HEAD"])
+    assert _files(opened) == [".git", "HEAD", "commondir", "gitdir"]
 
 
-def test_a_submodule_check_opens_only_the_git_file_its_target_and_head(
-    submodule: Path, base: Path, opened: list[str]
+def test_a_submodule_check_opens_only_the_git_file_and_head(
+    submodule: Path, opened: list[tuple[str, int]]
 ) -> None:
     assert _check_recording(submodule, "subline", opened).allowed
 
-    assert sorted(opened) == sorted([".git", str(base / "super" / ".git" / "modules" / "sub"), "HEAD"])
+    assert _files(opened) == [".git", "HEAD"]
 
 
-def test_an_unsupported_target_is_opened_but_nothing_under_it_is_read(
-    project: Path, base: Path, opened: list[str]
+def test_an_unsupported_target_is_walked_but_nothing_under_it_is_read(
+    project: Path, base: Path, opened: list[tuple[str, int]]
 ) -> None:
     other = _repository(base / "other")
     (project / ".git").write_text(f"gitdir: {other / '.git'}\n")
 
     assert _codes(_check_recording(project, "main", opened)) == [GIT_UNSUPPORTED]
-    assert opened == [".git", str(other / ".git")]
+    assert _files(opened) == [".git"]
 
 
-def test_a_git_folder_check_opens_only_the_git_folder_and_head(repo: Path, opened: list[str]) -> None:
+def test_a_git_folder_check_opens_only_head(repo: Path, opened: list[tuple[str, int]]) -> None:
     assert _check_recording(repo, "main", opened).allowed
 
-    assert opened == [".git", "HEAD"]
+    assert _files(opened) == ["HEAD"]
+    assert (".git", os.O_DIRECTORY) in [(name, flags & os.O_DIRECTORY) for name, flags in opened]
+
+
+def test_a_check_below_the_top_level_opens_only_head(repo: Path, opened: list[tuple[str, int]]) -> None:
+    project = repo / "designs" / "bracket"
+    project.mkdir(parents=True)
+
+    assert _check_recording(project, "main", opened).allowed
+    assert _files(opened) == ["HEAD"]
 
 
 def _no_process(*args: object, **kwargs: object) -> None:
