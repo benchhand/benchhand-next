@@ -14,10 +14,10 @@ from benchhand_core.record.evidence.guidelines import (
     Context,
     GuidelineCatalog,
     GuidelineSet,
-    _matches,
     applicable,
     quantity_problem,
 )
+from benchhand_core.record.evidence.joints import LENGTH_MM
 
 REVERSED_TEXT = "{} must not be a reversed interval: its lower bound is above its upper"
 
@@ -38,39 +38,65 @@ def catalog_of(*sets: GuidelineSet) -> GuidelineCatalog:
     return GuidelineCatalog(sets={g.id: g for g in sets})
 
 
-def test_a_reversed_scope_interval_is_unknown_and_the_set_stays_applicable() -> None:
-    reversed_set = guideline(nozzle(0.8, 0.2))
-    # 0.4 mm lies inside the bounds in either order, so the old reading could drop the set; so could 0.9 mm.
-    for diameter in (0.4, 0.9):
-        assert _matches(reversed_set.scope, context(diameter)) is None
-        assert applicable(catalog_of(reversed_set), context(diameter)) == [reversed_set]
+def is_applicable(bounds: dict[str, object], diameter: float) -> bool:
+    scoped = guideline(bounds)
+    return scoped in applicable(catalog_of(scoped), context(diameter))
 
 
-def test_a_reversed_scope_interval_in_um_is_unknown_too() -> None:
-    assert _matches({"nozzle_diameter": nozzle(800, 200, "um")}, context(0.9)) is None
+def scaled(lower_mm: float, upper_mm: float, units: str) -> dict[str, object]:
+    return nozzle(lower_mm / LENGTH_MM[units], upper_mm / LENGTH_MM[units], units)
+
+
+@pytest.mark.parametrize("units", sorted(LENGTH_MM))
+@pytest.mark.parametrize("diameter", [0.3, 0.5, 0.8])
+def test_a_reversed_scope_interval_keeps_the_set_applicable_whatever_the_nozzle(
+    units: str, diameter: float
+) -> None:
+    # 0.8 and 0.3 lie outside both reversed ends: dropping the set or silently sorting the bounds would exclude
+    # the set for 0.8 mm (and for 0.3 mm), and 0.5 mm would match only a sorted reading.
+    assert is_applicable(scaled(0.6, 0.4, units), diameter)
+
+
+@pytest.mark.parametrize("units", sorted(LENGTH_MM))
+@pytest.mark.parametrize(
+    ("diameter", "expected"), [(0.5, True), (0.4, True), (0.6, True), (0.8, False), (0.3, False)]
+)
+def test_an_ordered_scope_interval_matches_only_a_nozzle_inside_it(
+    units: str, diameter: float, expected: bool
+) -> None:
+    assert is_applicable(scaled(0.4, 0.6, units), diameter) is expected
+
+
+@pytest.mark.parametrize(("diameter", "expected"), [(0.4, True), (0.5, False)])
+def test_an_equal_bound_scope_interval_matches_only_that_nozzle(diameter: float, expected: bool) -> None:
+    assert is_applicable(nozzle(0.4, 0.4), diameter) is expected
+
+
+@pytest.mark.parametrize(("diameter", "expected"), [(0.4, True), (0.6, False)])
+def test_a_single_value_scope_matches_only_that_nozzle(diameter: float, expected: bool) -> None:
+    assert is_applicable({"value": 0.4, "units": "mm"}, diameter) is expected
 
 
 @pytest.mark.parametrize(
-    ("bounds", "diameter", "expected"),
+    "bounds",
     [
-        (nozzle(0.2, 0.8), 0.4, True),
-        (nozzle(0.2, 0.8), 0.9, False),
-        (nozzle(0.4, 0.4), 0.4, True),
-        (nozzle(0.4, 0.4), 0.5, False),
-        (nozzle(200, 800, "um"), 0.4, True),
-        ({"value": 0.4, "units": "mm"}, 0.4, True),
-        ({"value": 0.4, "units": "mm"}, 0.6, False),
+        # Each would exclude a 0.4 mm nozzle if the bound were read as a number (True as 1, False as 0, inf).
+        nozzle(True, 5),  # type: ignore[arg-type]
+        nozzle(0.1, False),  # type: ignore[arg-type]
+        nozzle(False, True),  # type: ignore[arg-type]
+        nozzle(float("nan"), 0.2),
+        nozzle(0.8, float("nan")),
+        nozzle(float("inf"), 5),
+        nozzle(0.1, float("-inf")),
+        nozzle(float("-inf"), 0.2),
+        nozzle(0.8, float("inf")),
     ],
+    ids=lambda b: f"{b['lower']!r}..{b['upper']!r}",
 )
-def test_ordered_and_equal_scope_intervals_match_as_before(
-    bounds: dict[str, object], diameter: float, expected: bool
+def test_a_boolean_or_non_finite_scope_bound_is_unknown_and_the_set_stays_applicable(
+    bounds: dict[str, object],
 ) -> None:
-    assert _matches({"nozzle_diameter": bounds}, context(diameter)) is expected
-    assert (guideline(bounds) in applicable(catalog_of(guideline(bounds)), context(diameter))) is expected
-
-
-def test_a_known_non_match_still_drops_the_set() -> None:
-    assert applicable(catalog_of(guideline(nozzle(0.2, 0.3))), context(0.9)) == []
+    assert is_applicable(bounds, 0.4)
 
 
 def test_a_reversed_guideline_quantity_is_refused_with_a_fixed_text_quoting_no_bound() -> None:
