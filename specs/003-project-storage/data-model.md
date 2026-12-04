@@ -272,6 +272,8 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `lease.lost` | error | a renew that finds the lease taken over; the holder stops before it publishes | FR-047 |
 | `lease.unavailable` | info | work that ran without a lease because the database was unavailable | FR-048 |
 | `ignores.restored` | info | a managed file restored to its managed content | FR-030 |
+| `ignores.shadowed` | error | A git ignore rule outside the managed files would ignore a record file the version must track; names the rule's source and pattern. | FR-071 (lead ruling 2026-12-04, bhn-mol-9jv.8) |
+| `ignores.converted` | error | A git attribute outside the managed files would convert a record file at checkin or checkout; names the attribute and its source. | FR-071 (lead ruling 2026-12-04, bhn-mol-9jv.8) |
 | `migrate.deprecated` | refused reason | migrate's apply, `--resume` or `--undo`; writes nothing | FR-002 |
 | `evidence.scratch_path` | unchanged | a cited path under `.benchhand/` outside `sealed/`; the existing code of `record/evidence/paths.py` | FR-012 |
 

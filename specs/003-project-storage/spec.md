@@ -519,6 +519,10 @@ seal the same label, merge them, and validate.
   report a restore. (Source: capability `managed-ignores`.)
 - **FR-031**: The managed files MUST ignore nothing in `design/`, and MUST NOT cover `releases/`. The user's
   own git rules decide whether a release is committed. (Source: ADR-0023 Decision 3 and Consequences.)
+- **FR-071**: Before setup writes the managed files and before every seal, the storage layer MUST ask git which
+  ignore and attribute rules apply to each record file the version tracks, and MUST refuse with
+  ignores.shadowed or ignores.converted when a rule outside the managed files would ignore that file or convert
+  its bytes (lead ruling 2026-12-04, bhn-mol-9jv.8).
 
 **The object store**
 

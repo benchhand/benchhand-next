@@ -17,13 +17,18 @@ import pytest
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_core.storage import ProjectLayout
+from benchhand_core.storage import git as git_module
+from benchhand_core.storage.git import GitFailure
 from benchhand_core.storage.ignores import (
     BINARY_EXTENSIONS,
     GITATTRIBUTES,
     GITIGNORE,
+    IGNORES_CONVERTED,
     IGNORES_RESTORED,
+    IGNORES_SHADOWED,
     IgnoresRefused,
     IgnoresResult,
+    check_tracking,
     render_gitattributes,
     render_gitignore,
     restore_managed_files,
@@ -296,14 +301,341 @@ def test_a_sealed_file_survives_a_checkout_byte_for_byte(project: Path, choice: 
     assert sealed.read_bytes() == data
 
 
-# --- a parent rule that ignores `.benchhand/` itself (STUB, bhn-mol-9jv.8) --------------------------------
+# --- what git would do with the record files (FR-071, bhn-mol-9jv.8) ----------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="STUB(bhn-mol-9jv.8)")
-def test_a_parent_rule_ignoring_the_machine_folder_does_not_hide_sealed_files(project: Path) -> None:
+@pytest.fixture
+def own_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home of the test's own, so the host user's git configuration and ignore file stay out: the runner
+    passes `HOME` and `XDG_CONFIG_HOME` through as the user's git would see them."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    return home
+
+
+def _track(project: Path, records: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+    findings = check_tracking(ProjectLayout(project), records)
+    assert all(finding.severity is Severity.error for finding in findings)
+    return [(finding.code, finding.message) for finding in findings]
+
+
+def _codes(project: Path, records: tuple[str, ...] = ()) -> set[str]:
+    return {code for code, _ in _track(project, records)}
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("choice", _CHOICES)
+def test_parent_rules_the_managed_files_outrank_are_no_finding(project: Path, choice: SealedBinaries) -> None:
+    # The fixture's top-level `*.step` rule, and every conversion a parent `.gitattributes` can set (R10).
+    (project / ".gitattributes").write_bytes(_HOSTILE_PARENT + b"* text=auto\n")
+    (project / ".git" / "info" / "exclude").write_bytes(b"*.json\nsealed/\nrecord/\n")
+    assert _track(project) == []  # before setup writes the managed files
+    _set_up(project, choice)
+    assert _track(project, tuple(_RECORD_FILES)) == []
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("set_up", [False, True])
+def test_a_parent_rule_ignoring_the_machine_folder_is_refused(project: Path, set_up: bool) -> None:
     (project / ".gitignore").write_bytes(b".benchhand/\n")
+    if set_up:
+        _set_up(project, SealedBinaries.git)
+        # The failure this prevents: git never reads the managed exceptions, so a sealed file stays ignored.
+        assert _is_ignored(project, f"{_V1}/manifest.json")
+    assert _track(project) == [
+        (
+            IGNORES_SHADOWED,
+            "A git ignore rule in a parent .gitignore, `.benchhand/`, would ignore record files the version must "
+            "track.",
+        )
+    ]
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("where", "pattern", "kind"),
+    [
+        (".gitignore", "*", "a parent .gitignore"),
+        (".gitignore", "/.bench*", "a parent .gitignore"),
+        (".git/info/exclude", ".benchhand", "info/exclude"),
+        ("excludes-file", ".benchhand/", "core.excludesFile"),
+    ],
+)
+def test_the_source_and_pattern_of_a_hiding_rule_are_named(
+    project: Path, tmp_path: Path, where: str, pattern: str, kind: str
+) -> None:
+    (project / ".gitignore").unlink()
+    rules = tmp_path / "excludes" if where == "excludes-file" else project / where
+    rules.write_text(f"{pattern}\n")
+    if where == "excludes-file":
+        assert _git(project, "config", "core.excludesFile", str(rules)).returncode == 0
+    _set_up(project, SealedBinaries.lfs)
+    assert _is_ignored(project, f"{_RECORD}/model.py")
+    [(code, message)] = _track(project)
+    assert code == IGNORES_SHADOWED
+    assert f"in {kind}, `{pattern}`," in message
+    assert str(tmp_path) not in message
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_rule_above_the_project_that_hides_it_is_refused(tmp_path: Path) -> None:
+    top = tmp_path / "repo"
+    project = top / "hardware" / "arm"
+    project.mkdir(parents=True)
+    assert _git(top, "init", "-q").returncode == 0
+    (top / ".gitignore").write_bytes(b"hardware/\n")
+    _restore(project, None)
+    [(code, message)] = _track(project)
+    assert (code, "in a parent .gitignore, `hardware/`," in message) == (IGNORES_SHADOWED, True)
+    (top / ".gitignore").write_bytes(b"/hardware/*.step\n.benchhand/sealed/\n")
+    assert _track(project) == []  # rules for what lies below `.benchhand/` are the managed file's to decide
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_control_character_in_a_pattern_is_escaped(project: Path) -> None:
+    (project / ".gitignore").write_bytes(b"")
+    (project / ".git" / "info" / "exclude").write_bytes(b"[\x1b.]benchhand\n")
+    [(_, message)] = _track(project)
+    assert "\x1b" not in message
+    assert "`[%1B.]benchhand`" in message
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("relative", "code"),
+    [
+        (f"{_RECORD}/{GITIGNORE}", IGNORES_SHADOWED),
+        (f"{_MACHINE}/sealed/{GITIGNORE}", IGNORES_SHADOWED),
+        (f"{_RECORD}/deep/{GITATTRIBUTES}", IGNORES_CONVERTED),
+        (f"{_MACHINE}/objects/{GITATTRIBUTES}", IGNORES_CONVERTED),
+    ],
+)
+def test_a_rule_file_below_the_machine_folder_is_refused(project: Path, relative: str, code: str) -> None:
     _set_up(project, SealedBinaries.git)
-    assert not _is_ignored(project, f"{_V1}/manifest.json")
+    assert _track(project) == []
+    _plant(project, relative, b"# nothing yet\n")  # it outranks the managed file whatever it says
+    assert _codes(project) == {code}
+    assert _git(project, "add", "-f", "--", relative).returncode == 0
+    (project / relative).unlink()  # one in the index alone still counts: check-attr reads it
+    assert _codes(project) == {code}
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("name", "code"), [(GITIGNORE, IGNORES_SHADOWED), (GITATTRIBUTES, IGNORES_CONVERTED)]
+)
+def test_a_rule_file_the_seal_is_about_to_write_is_refused(project: Path, name: str, code: str) -> None:
+    _set_up(project, SealedBinaries.git)
+    assert _codes(project, (f"{_RECORD}/design/{name}",)) == {code}
+
+
+def _stored(project: Path, relative: str) -> bytes:
+    found = subprocess.run(
+        ["git", "-C", str(project), "cat-file", "blob", f":{relative}"],
+        capture_output=True,
+        env=_GIT_ENV,
+        check=True,
+    )
+    return found.stdout
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("choice", _CHOICES)
+def test_info_attributes_that_convert_a_record_file_are_refused(
+    project: Path, choice: SealedBinaries
+) -> None:
+    _set_up(project, choice)
+    record = f"{_RECORD}/model.py"
+    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** text eol=lf\n")
+    findings = _track(project)
+    assert {code for code, _ in findings} == {IGNORES_CONVERTED}
+    assert {message.split("`")[1] for _, message in findings} == {"text", "eol"}
+    assert all("info/attributes" in message for _, message in findings)
+    # The failure this prevents: `git add` stores normalised bytes, so a clone's digest no longer matches.
+    _plant(project, record, b"a\r\nb\r\n")
+    assert _git(project, "add", "--", record).returncode == 0
+    assert _stored(project, record) == b"a\nb\n"
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    "line",
+    [
+        b"*.json working-tree-encoding=UTF-16\n",
+        b"*.md ident\n",
+        b"*.step filter=lfs\n",
+        b"* crlf\n",
+        b"*.csv eol=crlf\n",
+        b"* text=auto\n",
+    ],
+)
+def test_every_conversion_in_info_attributes_is_refused(project: Path, line: bytes) -> None:
+    _set_up(project, SealedBinaries.lfs)
+    (project / ".git" / "info" / "attributes").write_bytes(line)
+    attribute = line.split()[1].split(b"=")[0].decode()
+    findings = _track(project)
+    assert [message.split("`")[1] for _, message in findings] == [attribute]
+
+
+@pytest.mark.usefixtures("own_home")
+def test_an_unset_attribute_in_info_attributes_is_no_finding(project: Path) -> None:
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(b"* -text -eol -ident -filter binary\n")
+    assert _track(project) == []
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_conversion_in_core_attributes_file_is_refused(project: Path, tmp_path: Path) -> None:
+    attributes = tmp_path / "attributes"
+    attributes.write_bytes(b"*.yaml working-tree-encoding=UTF-16\n")
+    assert _git(project, "config", "core.attributesFile", str(attributes)).returncode == 0
+    _set_up(project, SealedBinaries.git)
+    [(code, message)] = _track(project)
+    assert code == IGNORES_CONVERTED
+    assert "core.attributesFile" in message and str(tmp_path) not in message
+
+
+@pytest.mark.usefixtures("own_home")
+def test_the_seals_record_files_are_probed_by_their_own_names(project: Path) -> None:
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(b"*.kicad_sch ident\n")
+    assert _track(project) == []  # no probe has that extension
+    assert _codes(project, (f"{_RECORD}/board.kicad_sch",)) == {IGNORES_CONVERTED}
+
+
+@pytest.mark.parametrize(
+    "record",
+    ["design/model.py", f"{_MACHINE}/objects/x", f"{_RECORD}/../../../x", f"{_RECORD}//x", f"/{_RECORD}/x"],
+)
+def test_a_record_path_outside_sealed_is_a_caller_error(project: Path, record: str) -> None:
+    with pytest.raises(ValueError, match=r"below \.benchhand/sealed/"):
+        check_tracking(ProjectLayout(project), (record,))
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_project_path_no_shell_could_carry_is_checked(tmp_path: Path) -> None:
+    project = tmp_path / "a b; $(touch pwned) `touch pwned` |&"
+    project.mkdir()
+    assert _git(project, "init", "-q").returncode == 0
+    _restore(project, SealedBinaries.git)
+    assert _track(project) == []
+    (project / ".gitignore").write_bytes(b".benchhand/\n")
+    assert _codes(project) == {IGNORES_SHADOWED}
+    assert list(tmp_path.rglob("pwned")) == []
+
+
+def _unanswered(project: Path) -> tuple[str, str]:
+    [(code, message)] = _track(project)
+    return code, message
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_folder_outside_any_repository_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    code, message = _unanswered(alone)
+    assert code == IGNORES_SHADOWED
+    assert GitFailure.exit.value in message
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_missing_git_is_refused_not_passed(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(project / "no-such-folder"))
+    assert _unanswered(project) == (
+        IGNORES_SHADOWED,
+        f"Git couldn't say which rules apply to the record files: {GitFailure.unavailable.value}. Nothing may be "
+        "tracked until it can.",
+    )
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_git_that_hangs_is_refused_not_passed(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "git").write_text("#!/bin/sh\nexec sleep 60\n")
+    (bin_dir / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(git_module, "GIT_TIMEOUT_SECONDS", 0.3)
+    code, message = _unanswered(project)
+    assert (code, GitFailure.timeout.value in message) == (IGNORES_SHADOWED, True)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_too_much_output_is_refused_not_passed(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_up(project, SealedBinaries.git)
+    monkeypatch.setattr(git_module, "GIT_OUTPUT_LIMIT", 64)
+    code, message = _unanswered(project)
+    assert (code, GitFailure.too_long.value in message) == (IGNORES_SHADOWED, True)
+
+
+def _hostile_config(tmp_path: Path) -> Path:
+    """A git configuration whose excludes file ignores `.benchhand`, and whose attributes file converts."""
+    excludes = tmp_path / "hostile-excludes"
+    excludes.write_bytes(b".benchhand\n")
+    attributes = tmp_path / "hostile-attributes"
+    attributes.write_bytes(b"* text eol=crlf\n")
+    config = tmp_path / "hostile.gitconfig"
+    config.write_text(f"[core]\n\texcludesFile = {excludes}\n\tattributesFile = {attributes}\n")
+    return config
+
+
+def _hostile_environment(project: Path, tmp_path: Path) -> dict[str, str]:
+    """For each removed variable, a value that would have git ignore `.benchhand`, convert a record file or
+    answer for another repository."""
+    config = _hostile_config(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(exist_ok=True)
+    index = tmp_path / "hostile-index"  # an index that holds a `.gitattributes` below `.benchhand/`
+    planted = f"{_MACHINE}/sealed/{GITATTRIBUTES}"
+    _plant(project, planted)
+    subprocess.run(
+        ["git", "-C", str(project), "add", "-f", "--", planted],
+        env={**_GIT_ENV, "GIT_INDEX_FILE": str(index)},
+        check=True,
+    )
+    (project / planted).unlink()
+    (tmp_path / GITIGNORE).write_bytes(f"{project.name}/\n".encode())
+    return {
+        "GIT_CONFIG_GLOBAL": str(config),
+        "GIT_CONFIG_SYSTEM": str(config),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.excludesFile",
+        "GIT_CONFIG_VALUE_0": str(tmp_path / "hostile-excludes"),
+        "GIT_CONFIG_PARAMETERS": f"'core.excludesfile'='{tmp_path / 'hostile-excludes'}'",
+        "GIT_DIR": str(elsewhere),
+        "GIT_COMMON_DIR": str(elsewhere),
+        "GIT_WORK_TREE": str(tmp_path),  # its `.gitignore` then holds the project's own folder
+        "GIT_INDEX_FILE": str(index),
+    }
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("GIT_CONFIG_GLOBAL",),
+        ("GIT_CONFIG_SYSTEM",),
+        ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"),
+        ("GIT_CONFIG_PARAMETERS",),
+        ("GIT_DIR",),
+        ("GIT_COMMON_DIR",),
+        ("GIT_WORK_TREE",),
+        ("GIT_INDEX_FILE",),
+    ],
+)
+def test_the_callers_git_variables_do_not_reach_the_check(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...]
+) -> None:
+    _set_up(project, SealedBinaries.git)
+    hostile = _hostile_environment(project, tmp_path)
+    for name in names:
+        monkeypatch.setenv(name, hostile[name])
+    assert _track(project) == []
 
 
 # --- restore ----------------------------------------------------------------------------------------------
