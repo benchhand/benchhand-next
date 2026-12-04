@@ -12,6 +12,7 @@ import os
 import stat
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from benchhand_contracts import Finding
@@ -244,6 +245,102 @@ def test_a_logged_url_keeps_no_credential_query_or_fragment(
     assert _TOKEN not in written and _ENCODED not in written and "someone" not in written
 
 
+def _logged(anchor: ProjectAnchor, project: Path, home: Path, line: str) -> str:
+    """The bytes `StorageLog.write` writes for `line`, read back as text."""
+    with _log(anchor, "storage.log", home) as log:
+        log.write(line)
+    return (project / ".benchhand" / "logs" / "storage.log").read_text()
+
+
+_HIDDEN = f"{REDACTED}@git.example.invalid"
+# Each URL form, as a log line may hold it, and how the writer shows it.
+_FORMS = {
+    "scheme-user-token": (f"https://someone:{_TOKEN}@git.example.invalid/o/r.git", f"https://{_HIDDEN}/o/r.git"),
+    "scheme-token": (f"https://{_TOKEN}@git.example.invalid/o/r.git", f"https://{_HIDDEN}/o/r.git"),
+    "scheme-percent-encoded": (
+        f"https://some%40one:{_ENCODED}@git.example.invalid/o/r.git",
+        f"https://{_HIDDEN}/o/r.git",
+    ),
+    "scp-user-token": (f"someone:{_TOKEN}@git.example.invalid:o/r.git", f"{_HIDDEN}:o/r.git"),
+    "scp-token": (f"{_TOKEN}@git.example.invalid:o/r.git", f"{_HIDDEN}:o/r.git"),
+}
+# Each delimiter that sets a URL apart from a field label, as the text before and after it.
+_DELIMITERS = {
+    "space": (" ", " "),
+    "tab": ("\t", "\t"),
+    "newline": ("\n", "\n"),
+    "double-quote": ('"', '"'),
+    "single-quote": ("'", "'"),
+    "equals": ("=", ""),
+    "angle-brackets": ("<", ">"),
+}
+
+
+@pytest.mark.parametrize("form", list(_FORMS))
+@pytest.mark.parametrize("delimiter", list(_DELIMITERS))
+def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
+    delimiter: str, form: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    """A scheme URL keeps its label; an SCP-like form's userinfo runs back across a quote or `=`, which a
+    password may hold, to the last whitespace or control character, and the label before them goes with it."""
+    (before, after), (url, shown) = _DELIMITERS[delimiter], _FORMS[form]
+    written = _logged(anchor, project, home, f"remote{before}{url}{after} done")
+    label = f"remote{before}" if form.startswith("scheme") or before.isspace() else ""
+    assert written == f"{escaped(f'{label}{shown}{after} done')}\n"
+    assert _TOKEN not in written and _ENCODED not in written and "someone" not in written
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            f"fetched https://someone:{_TOKEN}@a.example.invalid/x and someone:{_TOKEN}@b.example.invalid:o/r",
+            f"fetched https://{REDACTED}@a.example.invalid/x and {REDACTED}@b.example.invalid:o/r",
+        ),
+        (
+            f'"https://a.example.invalid/x","https://someone:{_TOKEN}@b.example.invalid/y"',
+            f'"https://a.example.invalid/x","https://{REDACTED}@b.example.invalid/y"',
+        ),
+        (f"https://someone:{_TOKEN}==@git.example.invalid/x", f"https://{_HIDDEN}/x"),
+        (f"https://someone:{_TOKEN}'x@git.example.invalid/x", f"https://{_HIDDEN}/x"),
+        (f"https://someone:{_TOKEN}\tx@git.example.invalid/x", f"https://{_HIDDEN}/x"),
+        (f"https:/\t/{_TOKEN}@git.example.invalid/x", f"https:/\t/{_HIDDEN}/x"),
+        (f"someone:{_TOKEN}=@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
+        (f"https:someone:{_TOKEN}@git.example.invalid/x", f"{_HIDDEN}/x"),
+        (f"remote\t//{_TOKEN}@git.example.invalid/x", f"remote\t{_HIDDEN}/x"),
+        (f"url:\thttps://{_TOKEN}@git.example.invalid/x", f"url:\thttps://{_HIDDEN}/x"),
+        (f"https://git.example.invalid/x;a=b?access_token={_TOKEN}", "https://git.example.invalid/x;a=b"),
+        (f'url="https://git.example.invalid/x?t={_TOKEN}" done', 'url="https://git.example.invalid/x done'),
+        (f"https://git.example.invalid/x?next=https://someone:{_TOKEN}@h/y", "https://git.example.invalid/x"),
+        ("mailed ann@example.invalid at 10:00", "mailed ann@example.invalid at 10:00"),
+        ("https://git.example.invalid/a@b", "https://git.example.invalid/a@b"),
+    ],
+    ids=[
+        "two-urls",
+        "two-urls-joined-by-quotes",
+        "password-with-equals",
+        "password-with-quote",
+        "tab-in-userinfo",
+        "tab-in-slashes",
+        "scp-password-with-equals",
+        "scheme-without-slashes",
+        "protocol-relative",
+        "tab-after-a-field-label",
+        "query-after-equals",
+        "query-in-quotes",
+        "url-in-a-query",
+        "email-kept",
+        "at-in-a-path-kept",
+    ],
+)
+def test_a_logged_line_keeps_no_userinfo_or_query_in_any_url_it_holds(
+    line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    written = _logged(anchor, project, home, line)
+    assert written == f"{escaped(expected)}\n"
+    assert _TOKEN not in written and "someone" not in written
+
+
 def test_a_log_line_shows_the_home_folder_as_a_tilde(
     anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
@@ -280,6 +377,38 @@ def test_a_log_line_keeps_a_path_that_only_shares_a_prefix_with_home(
         log.write(f"read {tmp_path}/alice/x and {short}/y")
     written = (project / ".benchhand" / "logs" / "storage.log").read_text()
     assert written == f"read {tmp_path}/alice/x and ~/y\n"
+
+
+def test_a_log_line_shows_home_in_a_file_uri_as_a_tilde(anchor: ProjectAnchor, project: Path, home: Path) -> None:
+    written = _logged(
+        anchor, project, home, f"file://{home}/a FILE://{home}/b file:{home}/c file://localhost{home}/d"
+    )
+    assert written == "file://~/a FILE://~/b file:~/c file://localhost~/d\n"
+
+
+def test_a_file_uri_shows_a_linked_home_as_a_tilde_by_either_spelling(
+    anchor: ProjectAnchor, project: Path, home: Path, linked_home: Path
+) -> None:
+    written = _logged(anchor, project, linked_home, f"file://{linked_home}/a file://{home}/b")
+    assert written == "file://~/a file://~/b\n"
+
+
+def test_a_file_uri_keeps_a_path_that_only_shares_a_prefix_with_home(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path
+) -> None:
+    short = tmp_path / "al"
+    short.mkdir()
+    written = _logged(anchor, project, short, f"file://{tmp_path}/alice/x file://{short}/y")
+    assert written == f"file://{tmp_path}/alice/x file://~/y\n"
+
+
+def test_a_file_uri_shows_a_percent_encoded_home_as_a_tilde(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path
+) -> None:
+    spaced = tmp_path / "example user"
+    spaced.mkdir()
+    written = _logged(anchor, project, spaced, f"file://{quote(os.fspath(spaced))}/x and {spaced}/y")
+    assert written == "file://~/x and ~/y\n"
 
 
 def test_a_log_file_that_exists_is_not_reopened(anchor: ProjectAnchor, project: Path, home: Path) -> None:

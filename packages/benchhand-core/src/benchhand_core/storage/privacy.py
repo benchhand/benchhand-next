@@ -10,16 +10,21 @@ CWE-117, CWE-532).
   it.
 - `home_relative`: a host path outside the project shown with `~` for the home folder, for spec 008's
   `host_path`; a path outside the home folder has no display, and its finding names none.
-- `redacted`: each word of a text that holds a URL with userinfo, by spec 005's own test (`has_userinfo`,
-  `record.url_credentials`), has everything before its last `@` after the scheme and its slashes replaced, so no
-  user or password is kept. A word with no slashes after its first `:`, such as git's `user:token@host:path`,
-  has no scheme kept: everything before its last `@` goes, but leading punctuation.
-- `unqueried`: each URL in a text, a word with a scheme and a slash, cut at its first `?` or `#`, so a token in a
-  query string or a fragment is never kept.
+- `redacted`: the userinfo of each URL in a text removed, so no user, token or password is kept. One tokenizer
+  finds the URL candidates: runs of text between whitespace, control characters, quotes, `<`, `>` and `=`. A
+  candidate holding a scheme and its slashes, in any case, is a scheme URL: it keeps its scheme and slashes, and
+  its authority, read to the first `/`, `?`, `#` or space, loses everything before its last `@`. That authority
+  holds every `@` spec 005's `has_userinfo` (`record.url_credentials`) finds, and it runs across the tokenizer's
+  other boundaries, since a password may hold `=`, a quote, `<` or `>`, and spec 005's readers drop a tab or a
+  newline. A candidate with no scheme, SCP-like (`[userinfo@]host:path`, as git's `user:token@host:path` or
+  `token@host:path`) or one `has_userinfo` finds a user in, loses everything before its last `@`, back to the
+  last whitespace or control character before it, but for the quotes or `=` that open it.
+- `unqueried`: each scheme URL in a text cut at its first `?` or `#` after its scheme, to the next space, so a
+  token in a query string or a fragment is never kept, whatever `=` or quote it holds.
 - `home_spellings`, `canonical_home`: the home folder as it is given and as it resolves, so a home reached by a
   link is shown as `~` by either spelling.
-- `scrubbed`: a log line by the same rules as a finding: redacted, unqueried, the home folder shown as `~` in
-  either spelling, escaped.
+- `scrubbed`: a log line by the same rules as a finding: unqueried, redacted, the home folder shown as `~` in
+  either spelling, percent-encoded too, wherever a path starts, a `file:` URI's path included, then escaped.
 
 What this module doesn't do: it doesn't find a credential that isn't a URL's userinfo or in a URL's query or
 fragment, such as a bare key, and it doesn't find a host path other than one under the home folder it is given.
@@ -32,7 +37,9 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import quote
 
 __all__ = [
     "REDACTED",
@@ -48,12 +55,23 @@ __all__ = [
 REDACTED = "[credential removed]"
 """What replaces the userinfo of a URL in a log line."""
 
-_WORD = re.compile(r"[^ ]+")
-# What a redacted word keeps before `[credential removed]@`: up to its first `:` and the slashes after it, or,
-# with no slash there (git's `user:token@host:path`), only its leading punctuation.
-_KEPT = re.compile(r"[^:]*:[/\\]+|[^A-Za-z0-9]*")
-_URL_START = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:[/\\]")
+# A URL candidate: a run of text with no whitespace, control character, quote, `<`, `>` or `=` in it.
+_CANDIDATE = re.compile(r"[^\s\x00-\x1f\x7f-\x9f\"'`<>=]+")
+# The boundaries a userinfo may hold: a password may hold `=`, a quote, `<` or `>`.
+_MARKS = frozenset("\"'`<>=")
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:")
+# A scheme's slashes; spec 005's readers drop a tab or a newline in a URL.
+_SLASHES = re.compile(r"[\t\n\r]*[/\\][/\\\t\n\r]*")
+_LEADING_SLASHES = re.compile(r"[/\\]*")
+# Where a URL ends: whitespace that isn't a control character.
+_URL_END = re.compile(r"(?![\x00-\x1f\x7f-\x9f])\s")
+_AUTHORITY_END = re.compile(r"[/?#]")
 _QUERY_OR_FRAGMENT = re.compile(r"[?#]")
+# Where a home folder's path may start: a `file:` URI's path start, as `file:`, `file://` or `file://<host>`,
+# any case, or after a character no path part holds, the line's start, whitespace, a quote and `=` among them.
+_FILE_URI_PATH = r"(?P<uri>[Ff][Ii][Ll][Ee]:(?://[^/]*)?)"
+_PATH_START = rf"(?:{_FILE_URI_PATH}|(?<![\w.\-/]))"
+_PATH_END = r"(?![\w.\-])"
 
 
 def escaped(text: str) -> str:
@@ -98,47 +116,119 @@ def home_relative(path: Path, home: Path | None) -> str | None:
 
 
 def redacted(text: str) -> str:
-    """`text` with the userinfo of each URL in it removed. A word is a run of characters other than a space;
-    one that `has_userinfo` judges to hold a user or a password keeps its text up to its first `:` and the
-    slashes after it, and what follows its last `@`. Everything between, the userinfo at least, is gone."""
+    """`text` with the userinfo of each URL in it removed, written as `[credential removed]`. Each candidate the
+    tokenizer finds is a scheme URL, whose authority loses everything before its last `@`, or, with no scheme
+    before its first `@`, an SCP-like form or one `has_userinfo` finds a user in, which loses everything before
+    its last `@` back to the last whitespace or control character. The rest of a candidate after a removed
+    userinfo, or after a scheme with none, is read again, so a second URL in it loses its own."""
     # Imported here: `record.rules.urls` reads the record store, which takes storage's fences, and storage
     # loads this module.
     from benchhand_core.record.rules.urls import has_userinfo
 
-    def word(match: re.Match[str]) -> str:
-        found = match.group()
-        if ":" not in found or "@" not in found or not has_userinfo(found):
-            return found
-        kept = _KEPT.match(found)
-        return f"{kept.group() if kept else ''}{REDACTED}@{found.rpartition('@')[2]}"
+    pieces: list[str] = []
+    done = floor = pos = 0
+    while (found := _CANDIDATE.search(text, pos)) is not None:
+        start, end = found.span()
+        url = _url_at(text, start, end)
+        if url is not None and "@" not in text[start:url]:
+            floor = pos = url
+            userinfo = _url_userinfo(text, url)
+        else:
+            pos = end
+            userinfo = _bare_userinfo(text, start, end, floor, has_userinfo)
+        if userinfo is not None:
+            begin, at = userinfo
+            pieces += [text[done:begin], REDACTED]
+            done, floor, pos = at, at + 1, at + 1
+    pieces.append(text[done:])
+    return "".join(pieces)
 
-    return _WORD.sub(word, text)
+
+def _url_at(text: str, start: int, end: int) -> int | None:
+    """Where the slashes end of the first scheme in the candidate `text[start:end]`, any case; None for none."""
+    for scheme in _SCHEME.finditer(text, start, end):
+        if (slashes := _SLASHES.match(text, scheme.end())) is not None:
+            return slashes.end()
+    return None
+
+
+def _url_end(text: str, start: int) -> int:
+    """Where the URL that reaches `start` ends: at whitespace that isn't a control character, or the text's end."""
+    found = _URL_END.search(text, start)
+    return len(text) if found is None else found.start()
+
+
+def _url_userinfo(text: str, after: int) -> tuple[int, int] | None:
+    """The userinfo of the URL whose authority starts at `after`, as its start and its last `@`: the authority runs
+    to the first `/`, `?` or `#`, or to the URL's end, across a quote, `=`, `<`, `>` or a control character."""
+    end = _url_end(text, after)
+    cut = _AUTHORITY_END.search(text, after, end)
+    at = text.rfind("@", after, end if cut is None else cut.start())
+    return None if at < 0 else (after, at)
+
+
+def _bare_userinfo(
+    text: str, start: int, end: int, floor: int, has_userinfo: Callable[[str], bool]
+) -> tuple[int, int] | None:
+    """The userinfo of the candidate `text[start:end]`, which has no scheme before its first `@`, as its start and
+    its last `@`: an SCP-like `[userinfo@]host:path` always has one, and so does a form `has_userinfo` finds a
+    user in. It starts back at the last whitespace or control character, not before `floor`."""
+    body = _LEADING_SLASHES.match(text, start, end)
+    head = body.end() if body else start
+    cut = _AUTHORITY_END.search(text, head, end)
+    head_end = end if cut is None else cut.start()
+    at = text.rfind("@", head, head_end)
+    if not (at >= 0 and ":" in text[at + 1 : head_end]):
+        at = at if at >= 0 else text.rfind("@", start, end)
+        if at < 0 or not has_userinfo(text[start:end]):
+            return None
+    begin = start
+    while begin > floor and (text[begin - 1] in _MARKS or _CANDIDATE.match(text, begin - 1)):
+        begin -= 1
+    while begin < start and text[begin] in _MARKS:  # an opening quote or `=` sets the userinfo apart
+        begin += 1
+    return begin, at
 
 
 def unqueried(text: str) -> str:
-    """`text` with each URL in it, a word holding a scheme, a `:` and a slash, cut at the first `?` or `#` after
-    its scheme: a query string or a fragment may carry a token, and it is never kept."""
+    """`text` with each scheme URL in it cut at the first `?` or `#` after its scheme, to the URL's end, across a
+    quote, `=`, `<`, `>` or a control character: a query string or a fragment may carry a token, and it is never
+    kept."""
+    pieces: list[str] = []
+    done = pos = 0
+    while (found := _CANDIDATE.search(text, pos)) is not None:
+        pos = found.end()
+        if (url := _url_at(text, *found.span())) is None:
+            continue
+        end = _url_end(text, url)
+        if (cut := _QUERY_OR_FRAGMENT.search(text, url, end)) is not None:
+            pieces.append(text[done : cut.start()])
+            done = pos = end
+    pieces.append(text[done:])
+    return "".join(pieces)
 
-    def word(match: re.Match[str]) -> str:
-        found = match.group()
-        if (start := _URL_START.search(found)) is None:
-            return found
-        cut = _QUERY_OR_FRAGMENT.search(found, start.end())
-        return found if cut is None else found[: cut.start()]
 
-    return _WORD.sub(word, text)
+def _home_texts(home: Path | None) -> list[str]:
+    """Each spelling of `home`, as given or resolved, as a path and percent-encoded as a `file:` URI writes it; the
+    longer first."""
+    paths = (os.fspath(spelling) for spelling in home_spellings(home))
+    texts = dict.fromkeys(text for path in paths for text in (path, quote(path)))
+    return sorted(texts, key=len, reverse=True)
 
 
 def _home_shown(text: str, home: Path | None) -> str:
-    """`text` with the home folder's path, as given or resolved, written `~` wherever it stands as a whole path:
-    not inside a longer path part on either side, so `/home/ann` is `~` in `/home/ann/x` and kept in
-    `/home/anna` and in `/x/home/ann`."""
-    for spelling in home_spellings(home):
-        text = re.sub(r"(?<![\w.\-/])" + re.escape(os.fspath(spelling)) + r"(?![\w.\-])", "~", text)
+    """`text` with the home folder's path, in each spelling `_home_texts` gives, written `~` wherever a path
+    starts and it stands whole: at the line's start, after whitespace, a quote, `=` or any other character no path
+    part holds, or at a `file:` URI's path start (`file:`, `file://`, `file://<host>`), and not followed by more
+    of a path part. So `/home/ann` is `~` in `/home/ann/x` and in `file:///home/ann/x`, and kept in `/home/anna`
+    and in `/x/home/ann`."""
+    for spelling in _home_texts(home):
+        pattern = re.compile(_PATH_START + re.escape(spelling) + _PATH_END)
+        text = pattern.sub(lambda found: f"{found['uri'] or ''}~", text)
     return text
 
 
 def scrubbed(text: str, home: Path | None = None) -> str:
-    """One log line by the rules of a finding (FR-065): no URL userinfo, no URL query or fragment, the home
+    """One log line by the rules of a finding (FR-065): no URL query or fragment, no URL userinfo, the home
     folder as `~` in either spelling, escaped."""
     return escaped(_home_shown(redacted(unqueried(text)), home))

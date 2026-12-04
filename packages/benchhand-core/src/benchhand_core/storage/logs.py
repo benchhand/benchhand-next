@@ -12,16 +12,20 @@ it points (FR-063). `logs/` is made exactly 0700 when absent (FR-065). The file 
 never through a link, and made exactly 0600 by its handle, whatever the umask (FR-065).
 
 `StorageLog.write` writes one line by the rules of a finding (`storage.privacy.scrubbed`): the userinfo of a URL
-removed, a URL's query string and fragment dropped, the home folder shown as `~` by its given and its resolved
-spelling, and control characters, the newline included, escaped, so one call is one line.
+removed, a scheme URL's or an SCP-like one's, whatever whitespace, quote, `<`, `>` or `=` sets it apart, a URL's
+query string and fragment dropped, the home folder shown as `~` by its given and its resolved spelling wherever a
+path starts, a `file:` URI's path included, and control characters, the newline included, escaped, so one call
+is one line.
 
 The caller gives the home folder; there is no default that turns the `~` off. No caller writes a log yet; the one
 place the code takes the home folder from is `benchhand.cli.edge.Host.home` (`Path.home()`, resolved), and a
 log's caller takes it from there.
 
-Each folder the walk makes, `.benchhand/` and a folder below `logs/` included, is made exactly 0700 whatever the
-umask; one that exists keeps its mode. A link or any other entry that isn't a regular file at the log's own name
-is refused with `storage.path_refused`.
+`logs/` is made exactly 0700 whatever the umask. Each other folder the walk makes, `.benchhand/` and a folder
+below `logs/`, takes the umask's mode with owner read, write and search added, so a umask that masks the owner
+can't leave a folder a log can't be made in: 0755 under a umask of 022, 0700 under one of 077 or 277. FR-065
+asks 0700 of `logs/` alone. A folder that exists keeps its mode. A link or any other entry that isn't a regular
+file at the log's own name is refused with `storage.path_refused`.
 
 What this module doesn't do: it doesn't append to a log file that exists, which gives `FileExistsError`; each
 log is a new file. It writes no rotation and no bound on a log's size. It doesn't find a credential that isn't a
