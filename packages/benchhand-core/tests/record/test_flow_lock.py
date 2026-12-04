@@ -14,6 +14,10 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import signal
+import stat
+import subprocess
+import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -23,6 +27,18 @@ from benchhand_core.record.store import flow_lock, flow_read_lock
 from benchhand_core.storage import fences as fences_module
 
 FLOW = Path(".benchhand") / "flow"
+
+_HOLDER = """
+import sys
+from pathlib import Path
+
+from benchhand_core.record.store import flow_lock
+
+with flow_lock(Path(sys.argv[1])):
+    print("held", flush=True)
+    sys.stdin.read()
+"""
+"""A writer process: it holds the flow lock, says so on its output, and waits for its input to close."""
 
 
 @contextlib.contextmanager
@@ -45,7 +61,9 @@ def _held(path: Path) -> bool:
         return False
 
 
-def test_a_reader_inside_its_read_holds_the_lock_shared_and_nothing_of_the_writer_fence(tmp_path: Path) -> None:
+def test_a_reader_inside_its_read_holds_the_lock_shared_and_nothing_of_the_writer_fence(
+    tmp_path: Path,
+) -> None:
     """A reader that held the writer fence while it read would keep a writer from declaring its intent, so
     overlapping reads could hold a writer off again."""
     with flow_lock(tmp_path):
@@ -99,3 +117,68 @@ def test_a_writer_holds_its_intent_while_it_waits_for_the_lock_and_until_it_rele
     assert intent_while_holding == (True, True)
     assert (_held(tmp_path / FLOW), _held(tmp_path / FLOW / ".lock")) == (False, False)
 
+
+@pytest.mark.parametrize("present", [(), (".benchhand",)], ids=["no .benchhand", "no flow folder"])
+def test_a_reader_without_a_flow_folder_holds_nothing_and_creates_nothing(
+    tmp_path: Path, present: tuple[str, ...]
+) -> None:
+    """FR-052: the reader opens folders read-only and creates none, so the flow folder stays absent."""
+    for name in present:
+        (tmp_path / name).mkdir()
+    before = sorted(tmp_path.rglob("*"))
+
+    with flow_read_lock(tmp_path) as held:
+        assert not held
+
+    assert not (tmp_path / FLOW).exists()
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_writer_killed_while_it_holds_its_intent_lets_the_waiting_reader_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A writer process holds the flow folder's fence and the lock, and a reader waits at the fence. SIGKILL
+    ends the writer without its release: the kernel drops its flocks, and the reader takes the lock shared."""
+    blocked, inside = threading.Event(), threading.Event()
+    real_flock = fences_module.fcntl.flock
+    results: list[bool] = []
+    waited_on: list[bool] = []  # whether each lock the reader waited for was a folder's
+
+    def flock(fd: int, operation: int) -> None:
+        if threading.current_thread().name == "reader" and not operation & (fcntl.LOCK_UN | fcntl.LOCK_NB):
+            try:
+                return real_flock(fd, operation | fcntl.LOCK_NB)
+            except BlockingIOError:
+                waited_on.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+                blocked.set()  # the writer holds its intent: this reader waits at the fence
+        return real_flock(fd, operation)
+
+    def read() -> None:
+        with flow_read_lock(tmp_path) as held:
+            results.append(held)
+            inside.set()
+
+    command = [sys.executable, "-c", _HOLDER, str(tmp_path)]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as writer:
+        try:
+            assert writer.stdout is not None
+            assert writer.stdout.readline() == "held\n"
+            held_by_writer = (_held(tmp_path / FLOW), _held(tmp_path / FLOW / ".lock"))
+            monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+            reader = threading.Thread(target=read, name="reader")
+            reader.start()
+            assert blocked.wait(60)
+            entered_before_kill = inside.is_set()
+            writer.send_signal(signal.SIGKILL)
+            assert writer.wait(60) == -signal.SIGKILL
+        finally:
+            if writer.poll() is None:
+                writer.kill()
+    assert inside.wait(60)
+    reader.join(60)
+
+    assert held_by_writer == (True, True)
+    assert not entered_before_kill
+    assert waited_on == [True]  # it waited at the flow folder's fence, not at the lock
+    assert results == [True]
+    assert (_held(tmp_path / FLOW), _held(tmp_path / FLOW / ".lock")) == (False, False)

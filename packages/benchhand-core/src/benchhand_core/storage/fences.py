@@ -89,6 +89,8 @@ def fd_fence(fd: int) -> Iterator[None]:
 def pass_fence(fd: int) -> None:
     """Wait while another open of the file or folder `fd` holds it under `fd_fence`, then hold nothing: a shared
     `flock` taken and released at once. Readers that pass don't wait for each other, and a reader that has
-    passed doesn't hold the fence while it reads."""
+    passed doesn't hold the fence while it reads. Known limit, accepted under the single-user threat model
+    (spec 003, FR-063): a writer taking `fd_fence` still waits for the passes in flight, each two system calls
+    long, and `flock` promises no order among waiters, so no count bounds that step."""
     fcntl.flock(fd, fcntl.LOCK_SH)
     fcntl.flock(fd, fcntl.LOCK_UN)

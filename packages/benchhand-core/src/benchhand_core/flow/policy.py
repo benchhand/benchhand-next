@@ -475,9 +475,10 @@ class _ChangedWhileRead(Exception):
 
 def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
     """hw/policy.yaml's bytes as a reader takes them (FR-061), with the commit state as one snapshot. When the
-    flow's fence exists, the reader holds it shared, so no flow write runs while it reads. When it is absent, no
-    writer has run: the reader takes no lock and creates nothing, and reads the commit state, the bytes, then the
-    commit state again. A changed state, or a fence that appeared, raises `_ChangedWhileRead`."""
+    flow's fence exists, the reader first yields to a writer that waits for it, then holds it shared, so no flow
+    write runs while it reads. When it is absent, no writer has run: the reader takes no lock and creates
+    nothing, and reads the commit state, the bytes, then the commit state again. A changed state, or a fence
+    that appeared, raises `_ChangedWhileRead`."""
     read = _policy_bytes(limits)
     with flow_read_lock(at.fd) as held:
         if held:

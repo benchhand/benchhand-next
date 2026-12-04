@@ -1032,7 +1032,9 @@ def flow_read_lock(root: Path | int) -> Iterator[bool]:
     mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`.
 
     The reader first waits out a writer that holds its intent on the flow folder, and holds nothing of that
-    fence while it reads, so it yields to a writer that waits and never keeps one from declaring its intent."""
+    fence while it reads, so it yields to a writer that waits and never keeps one from declaring its intent.
+    A caller never takes it again, or takes `flow_lock`, while it holds it: a writer that declared its intent
+    in between would wait for this read while this read waits for it."""
     with contextlib.ExitStack() as stack:
         try:
             walk = stack.enter_context(walk_to(root, FLOW_LOCK_PATH, create=False))
