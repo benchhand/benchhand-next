@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from benchhand_contracts.models.record import common_schema, drawing_schema, interfaces_schema
+from benchhand_contracts.models.record.part_schema import MakeBuy
 
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, info, pointer
-from benchhand_core.record.model import Interfaces
+from benchhand_core.record.model import Interfaces, Part
 from benchhand_core.record.rules.assembly import TOO_LARGE_REASON, Inventory, Occurrence
 
 INTERFACES = documents.INTERFACES.path
@@ -122,3 +123,42 @@ def check(interfaces: Interfaces, placed: Inventory) -> list[Finding]:
                 clearances[pair] = index
         findings.extend(_limits(interface.limits, placed, index))
     return findings
+
+
+EXISTING_MISSING = "existing.interface_missing"
+EXISTING_MESSAGE = "existing equipment has no interface joining it to a product part"
+
+
+def _end_pn(ref: str, placed: Inventory | None) -> str | None:
+    """The part number an interface end names: an `@` end through the inventory, any other as written. None
+    when an `@` end resolves to nothing, so no part number is guessed."""
+    if not ref.startswith("@"):
+        return ref
+    found = placed.resolve(ref) if placed is not None else None
+    return found.pn if isinstance(found, Occurrence) else None
+
+
+def existing_check(
+    interfaces: Interfaces, parts: Mapping[str, Part], refused: Collection[str], placed: Inventory | None
+) -> list[Finding]:
+    """Each `existing` part has an interface whose `from` or `to` is a product part, which (as in #333) is any
+    part that is not existing. An end that resolves to nothing, or names a part whose record was refused,
+    leaves the part unjudged: interface.reference reports the first, and no guess stands in for either."""
+    ends: dict[str, set[str | None]] = {
+        pn: set() for pn, part in parts.items() if part.make_buy is MakeBuy.existing
+    }
+    for interface in interfaces.interfaces:
+        named = {_end_pn(interface.from_, placed), _end_pn(interface.to, placed)}
+        # an end that resolves to nothing might be any existing part, so it leaves every one of them unjudged
+        for pn in ends if None in named else ends.keys() & named:
+            ends[pn] |= named
+    return [
+        error(EXISTING_MISSING, documents.part(pn).path, EXISTING_MESSAGE, subject=pn)
+        for pn, named in sorted(ends.items())
+        if not any(end is None or end in refused or _is_product(end, parts) for end in named)
+    ]
+
+
+def _is_product(pn: str, parts: Mapping[str, Part]) -> bool:
+    part = parts.get(pn)
+    return part is not None and part.make_buy is not MakeBuy.existing
