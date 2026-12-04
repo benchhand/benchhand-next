@@ -32,8 +32,12 @@ from benchhand_contracts.models.envelope.envelope_schema import (
     Verdict,
 )
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildParams
-from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
+from benchhand_contracts.models.tool.descriptor_schema import (
+    BenchhandToolDescriptorProvisional,
+    StageGateClass,
+)
 from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
+from benchhand_contracts.models.version.seal_schema import VersionSealPayload
 from benchhand_contracts.validation import redacted_pointer
 from benchhand_core.middleware import (
     BoundTool,
@@ -45,6 +49,8 @@ from benchhand_core.middleware import (
     Envelope,
     InputModelMissing,
     JsonObject,
+    StageAllowed,
+    StageDecision,
     Surface,
     ToolRegistry,
     findings,
@@ -181,10 +187,20 @@ class Tools:
         return self.stand_ins if name in STAND_IN_INPUTS else self.registered
 
     def call(self, name: str, raw: bytes, project: Path | None = None) -> Envelope:
-        """Call ``name`` from ``mcp``, or from ``cli`` when it is an admin tool, which only ``cli`` reaches."""
+        """Call ``name`` from ``mcp``, or from ``cli`` when it is an admin tool, which only ``cli`` reaches. The
+        stage check lets every call run, so a seal tool reaches validation; the policy tests cover refusals."""
         registry = self.registry_of(name)
         surface = Surface.mcp if name in registry.view(Surface.mcp) else Surface.cli
-        return registry.chain(ChainSlots()).call(name, raw, context(project, surface))
+        slots = ChainSlots(stage_check=AnyStage())
+        return registry.chain(slots).call(name, raw, context(project, surface))
+
+
+class AnyStage:
+    """A stage check that lets a tool of any class run at any stage."""
+
+    def check(self, context: CallContext, stage_gate_class: StageGateClass) -> StageDecision:
+        del context, stage_gate_class
+        return StageAllowed()
 
 
 @pytest.fixture(scope="module")
@@ -648,6 +664,68 @@ def test_a_version_parts_payload_its_schema_accepts_reaches_the_caller_as_given(
 
     assert result.status is EnvelopeStatus.ok
     assert without_stamp(result) == ok(payload)
+
+
+SEAL_TOOL = "version.seal"
+SEALED_V4: JsonObject = {
+    "version": "v4",
+    "path": ".benchhand/sealed/versions/v4",
+    "manifest_sha256": DIGEST,
+    "build_digest": DIGEST,
+    "carried": [
+        {
+            "kind": "analysis",
+            "subject": "assembly",
+            "staged_manifest_sha256": DIGEST,
+            "sealed_path": ".benchhand/sealed/analysis/v4/assembly",
+        }
+    ],
+    "not_carried": [
+        {"kind": "checks", "subject": "LMP-0001", "staged_manifest_sha256": DIGEST, "reason": "other_build"}
+    ],
+    "managed_files_restored": [],
+    "staging_removed": ["build-01JDQ3"],
+    "staging_retained_bytes": 0,
+}
+
+
+def _with_versions_kind(field: str) -> JsonObject:
+    entry = {**SEALED_V4[field][0], "kind": "versions"}
+    return {**SEALED_V4, field: [entry]}
+
+
+@pytest.mark.parametrize(
+    ("payload", "rule"),
+    [
+        pytest.param(_with_versions_kind("carried"), "carried_entry/then", id="versions-carried"),
+        pytest.param(_with_versions_kind("not_carried"), "not_carried_entry/allOf/0/then", id="versions-not-carried"),
+    ],
+)
+def test_a_version_seal_payload_its_published_schema_refuses_is_withheld(
+    tools: Tools, payload: JsonObject, rule: str
+) -> None:
+    output = tools.registered.schemas(SEAL_TOOL).output_schema
+    VersionSealPayload.model_validate(payload)  # the `if`/`then` and `not` rules are in the published schema only
+    tools.bodies.result[SEAL_TOOL] = ok(payload)
+
+    result = tools.call(SEAL_TOOL, encoded({"idempotency_key": "seal:2026-03-02:01"}))
+
+    assert len(tools.bodies.calls) == 1
+    assert result.status is EnvelopeStatus.error
+    assert result.payload is None
+    assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert f"{rule}/properties/kind/not)" in result.findings[0].message
+    assert_findings_match_contract(result.findings)
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+
+
+def test_a_version_seal_payload_its_schema_accepts_reaches_the_caller_as_given(tools: Tools) -> None:
+    tools.bodies.result[SEAL_TOOL] = ok(SEALED_V4)
+
+    result = tools.call(SEAL_TOOL, encoded({"idempotency_key": "seal:2026-03-02:01"}))
+
+    assert result.status is EnvelopeStatus.ok
+    assert without_stamp(result) == ok(SEALED_V4)
 
 
 class AddsAnInvalidFinding(PassThroughStep):

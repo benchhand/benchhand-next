@@ -12,13 +12,19 @@ from typing import Annotated
 
 class VersionSealArgumentsProvisional(ContractModel):
     """
-    Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload. The idempotency key and the tool descriptor join together once spec 004's IdempotencyKey scalar lands (analyze C6)
+    Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
+    idempotency_key: Annotated[
+        str | None, Field(max_length=128, pattern="^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    ] = None
+    """
+    The caller's idempotency key for this seal, by spec 004's IdempotencyKey rules (its FR-026)
+    """
 
 
 class NotCarriedReason(Enum):

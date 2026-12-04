@@ -4,7 +4,10 @@
     {
       "schema_id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
       "valid": [
-        {}
+        {},
+        {
+          "idempotency_key": "seal:2026-03-02:01"
+        }
       ],
       "invalid": [
         {
@@ -22,6 +25,23 @@
           "instance": [
             "not-an-object"
           ]
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "idempotency_key": "seal:2026-03-02:01",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/idempotency_key",
+          "instance": {
+            "idempotency_key": 12345
+          }
         }
       ]
     },
