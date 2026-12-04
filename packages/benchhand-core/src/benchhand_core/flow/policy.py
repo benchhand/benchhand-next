@@ -46,8 +46,8 @@ checked. Spec 012's decision reader isn't on main yet.
 
 Known limit: shared readers give no writer priority. On Linux, a waiting exclusive flock doesn't stop new shared
 acquisitions, so a continuous stream of overlapping policy reads could delay `set()` or recovery indefinitely.
-Under the single-user threat model (spec 003 FR-063), reads are short and sequential. Bead bhn-gxp0 blocks
-production wiring on it.
+Under the single-user threat model (spec 003 FR-063), reads are short and sequential. The limit is tracked by
+bhn-15up, which blocks production wiring (bhn-gxp0).
 
 `EffectivePolicy` with its `Source` and `GateMode`, and the change types, are contract shapes that bead `bhn-p7y1`
 defines (`contracts/flow/transition` and `contracts/policy/effective`). Until then they are internal types, each
