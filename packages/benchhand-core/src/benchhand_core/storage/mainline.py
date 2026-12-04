@@ -6,12 +6,13 @@
 `storage.main_line` (spec 003, FR-023, FR-066; research R8; lead decision 003-Q2; plan-review S7; analyze check
 S7; CWE-22, CWE-59, CWE-367, CWE-400).
 
-Positive shape only (lead ruling, bhn-ji8c r4). The reader accepts only a positive, known shape: git's files ref
-backend, git's repository signature, and a `HEAD` whose framing git itself accepts. Each step classifies what it
-finds first and refuses anything it can't classify as that shape, with `version.git_unreadable`: the
-environment (`check_main_line`), the `.git` entry (`GitEntry.open`), the `gitdir:` target (`_target_kind`), the
-git folder's signature and ref backend (`_check_signature`) and `HEAD` (`_head`). No step ever falls back to
-"outside git" or to "on the main line", so a case git reads differently, now or in a later git, refuses.
+Positive shape only (lead rulings, bhn-ji8c r4 and r5). The reader accepts only a positive, known shape: git's
+files ref backend, git's repository signature, a repository config of a known files-backend shape, and a `HEAD`
+whose framing git itself accepts. Each step classifies what it finds first and refuses anything it can't
+classify as that shape, with `version.git_unreadable`: the environment (`check_main_line`), the `.git` entry
+(`GitEntry.open`), the `gitdir:` target (`_target_kind`), the git folder's signature and ref backend
+(`_check_signature`), the common folder's config (`_check_config`) and `HEAD` (`_head`). No step ever falls back
+to "outside git" or to "on the main line", so a case git reads differently, now or in a later git, refuses.
 
 The current branch is read from git's metadata directly, with no subprocess. The read finds the nearest `.git`
 entry at the project folder or at a folder above it through `ProjectAnchor.find_git` (research R8, lead ruling
@@ -21,9 +22,22 @@ root. A file `.git` is a `gitdir:` pointer: its target is walked one part at a t
 with no link followed and `..` taken as the physical parent of the held folder. Nothing is normalised or
 resolved by path before the walk. The read opens only these files, each a regular file whose size, by `fstat`
 on its held handle, is at most `storage.max_git_file_bytes` bytes before a byte is read, and which is read no
-further than one byte past it (research R18): the `.git` file, the target's `HEAD`, and, for a linked worktree,
-the target's `gitdir` back-reference and `commondir`. Other entries are only `stat`ed, without following a link,
-in a held folder.
+further than one byte past it (research R18): the `.git` file, the target's `HEAD`, the common git folder's
+`config`, and, for a linked worktree, the target's `gitdir` back-reference and `commondir`. Other entries are
+only `stat`ed, without following a link, in a held folder.
+
+The common folder's `config` is checked before `HEAD` is trusted, in the `.git` folder, submodule and linked
+worktree paths alike (`_check_config`; lead ruling 2026-12-04, bhn-ji8c r5): git's config syntax is parsed by
+a bounded parser beside this module (`_gitconfig`, after git's config.c) that follows no include and refuses
+what it can't classify, and the config must have a known files-backend shape, else `version.git_unreadable`
+with the fixed text "The repository config is not a supported shape", naming no key or value. The shape:
+`core.repositoryformatversion` absent or `0` with no `[extensions]` section, or `1` with only the extensions
+`partialclone`, `noop`, `objectformat = sha1`, `preciousobjects`, `relativeworktrees` and `refstorage = files`;
+`[core]` holding only `repositoryformatversion`, `filemode`, `bare` (false only), `logallrefupdates`,
+`ignorecase`, `precomposeunicode`, `symlinks` and `autocrlf`, plus `worktree` in a submodule's folder, where
+git writes it; no `[include]` or `[includeIf]`; no key of `[core]` or `[extensions]` given twice. Other
+sections are ignored once they parse. A worktree's `config.worktree` isn't read: `extensions.worktreeConfig`,
+without which git doesn't read it either, refuses.
 
 Each file is framed as bytes, by the rule git's own reader applies to it, and its payload is then decoded and
 validated unchanged; no Unicode whitespace is ever trimmed:
@@ -40,7 +54,7 @@ A git folder must carry git's repository signature (setup.c, `is_git_directory`)
 accepts, `ref:`, any git spaces and `refs/` all within its first 255 bytes for a symbolic one, and the folders
 `objects` and `refs` in its common folder, each a folder this process may search (`access(..., X_OK)`). The
 common folder must also use git's files ref backend: it holds no `reftable` entry of any type, and its
-`refs/heads` is a folder; nothing in it, its config included, is opened to tell. A `.git` folder, or a
+`refs/heads` is a folder, both by a no-follow `stat`, and its `config` has the files-backend shape above. A `.git` folder, or a
 submodule's folder, must also be an ordinary git folder, holding no `commondir`, which only a linked worktree's
 admin folder may hold. A folder git would reject as incomplete, or one of another ref backend, refuses the seal
 with `version.git_unreadable`, and the search for a `.git` doesn't go on above it as git's does: refusing is
@@ -91,13 +105,19 @@ than git's, and no case that could is a stated limit:
   bare git folder above a ceiling or a mount point is still read, and the answer errs towards refusing.
 - A link git would follow (a `HEAD` link to `refs/`, an `objects` folder that is a link), and a NUL byte git
   would cut a path at, refuse the seal.
-- A submodule's folder isn't checked to be this project's own submodule, as its `config` isn't read, and a
+- A submodule's folder isn't checked to be this project's own submodule, as the superproject's `config` isn't
+  read, and a
   hard link to the `.git` file elsewhere has its device and inode, so a back-reference that names the hard
   link is taken to name this `.git`. Either way the branch read is the one git reads through this `.git` file.
 - The project folder's own path, resolved, is used only to show a relative target in `host_path`; a move of the
   project during the read can make that shown path stale, never the check.
 - The branch is taken from `HEAD` as written: whether the branch's ref exists isn't checked, as git doesn't
   for the current branch either.
+- A repository config outside the known files-backend shape refuses, though git might read the branch from
+  `HEAD` all the same: a format-1 repository with any other extension (`worktreeConfig` included),
+  `objectFormat = sha256`, any `[core]` key outside the list (`core.worktree` outside a submodule's folder
+  included), a key of `[core]` or `[extensions]` given twice, `[core "x"]`, `[core.x]` or `[extensions "x"]`,
+  any include, a byte-order mark or control byte, and any syntax the parser can't classify.
 """
 
 from __future__ import annotations
@@ -113,6 +133,7 @@ from pathlib import Path
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.storage._gitconfig import files_backend
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import (
     BareGitFolder,
@@ -191,6 +212,8 @@ _LINKED = "is or passes through a symbolic link, or is not a regular file or fol
 _BARE = "A bare git folder, which git would use as the repository, was found at"
 _ENCLOSING = "an enclosing folder"
 _OVERRIDDEN = "git environment overrides are set"
+_CONFIG = "The repository config"
+_CONFIG_SHAPE = "is not a supported shape"
 _UNSUPPORTED = (
     "The .git file's gitdir: line names a folder that is neither a linked worktree's admin folder that names "
     "this project back nor a submodule's folder, so the current branch wasn't read and the seal is refused."
@@ -296,6 +319,7 @@ def _entry_head(anchor: ProjectAnchor, entry: GitEntry, limit: int) -> _Head:
     with opened:
         _check_ordinary(opened, _GIT_ENTRY, in_project=in_project)
         with opened.root(in_project=in_project) as root:
+            _check_config(root, limit)
             return _head(root, limit)
 
 
@@ -342,6 +366,7 @@ def _check_layout(pointed: _Pointed, target: GitChain, root: SafeRoot, limit: in
         _check_worktree(pointed, target, root, limit)
     elif kind == _PLAIN and _is_submodule(pointed.holder, target):
         _check_ordinary(target, _TARGET)
+        _check_config(root, limit, submodule=True)
     elif kind == _PLAIN:
         raise _Refused(_unsupported(pointed, target))
     else:
@@ -396,6 +421,24 @@ def _check_worktree(pointed: _Pointed, target: GitChain, root: SafeRoot, limit: 
         if _held_identity(led, common) != _held_identity(target, common, len(target.names) - 2):
             raise _Refused(_unsupported(pointed, target))
         _check_signature(led, _COMMON)
+        with led.root() as common_root:
+            _check_config(common_root, limit, submodule=_in_modules(led))
+
+
+def _in_modules(chain: GitChain) -> bool:
+    """Whether the last folder of `chain`, walked with no link followed, lies below a `.git/modules/` folder,
+    where git keeps a submodule's folder."""
+    names = chain.names
+    return any(names[index : index + 2] == [".git", "modules"] for index in range(len(names) - 2))
+
+
+def _check_config(root: SafeRoot, limit: int, *, submodule: bool = False) -> None:
+    """A refusal unless the common git folder's `config`, read as `HEAD` is (`_read`: a held, no-follow handle,
+    `fstat` size first, then a bounded read), has a known files-backend shape (`_gitconfig.files_backend`,
+    lead ruling 2026-12-04, bhn-ji8c r5). No include is followed. `submodule` allows `core.worktree`, which git
+    writes in a submodule's folder. A missing, linked, irregular, oversized or unreadable config refuses too."""
+    if not files_backend(_read(root, "config", limit), submodule=submodule):
+        raise _Refused(_unreadable(_CONFIG, _CONFIG_SHAPE))
 
 
 def _check_ordinary(chain: GitChain, what: str, *, in_project: bool = False) -> None:
@@ -436,7 +479,8 @@ def _signature_folder(chain: GitChain, name: str, what: str, *, in_project: bool
 def _check_files_backend(chain: GitChain, refs: os.stat_result, what: str, *, in_project: bool) -> None:
     """A refusal unless the common folder's `refs/heads` is a folder, by a no-follow `stat` in `refs`, held
     and checked to be the `refs` that was `stat`ed. git's reftable backend writes `refs/heads` as a file and a
-    `reftable` folder (refs/reftable-backend.c), which `_check_signature` refuses first; no config is read."""
+    `reftable` folder (refs/reftable-backend.c), which `_check_signature` refuses first; the config's
+    `extensions.refStorage` is checked by `_check_config`."""
     with _walk(chain, "refs", what) as held:
         if _held_identity(held, what) != _identity(refs):
             raise _Refused(_unreadable(what, _CHANGED, in_project=in_project))

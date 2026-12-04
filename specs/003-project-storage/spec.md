@@ -490,7 +490,10 @@ seal the same label, merge them, and validate.
   relative to the project if it is the project folder, else "an enclosing folder" (lead ruling 2026-12-04,
   bhn-ji8c r2b). Any of GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY or
   GIT_REFERENCE_BACKEND present in the environment, empty included, MUST refuse the seal with
-  version.git_unreadable (lead ruling 2026-12-04, bhn-ji8c r4).
+  version.git_unreadable (lead ruling 2026-12-04, bhn-ji8c r4). The main-line reader MUST also read the
+  repository's common config, without following includes, and MUST refuse with version.git_unreadable unless
+  its format version, extensions and core settings match a known files-backend shape (lead ruling 2026-12-04,
+  bhn-ji8c r5).
   (Source: owner decision, clarify 2026-11-28; lead decision 003-Q2; ADR-0023 Decision 11. Also constitution
   VI, plan-review S7 and analyze check S7.)
 - **FR-024**: When a merge brings two different seals of one label, validation MUST report the collision and

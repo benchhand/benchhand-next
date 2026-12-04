@@ -14,6 +14,7 @@ import builtins
 import inspect
 import io
 import os
+import shutil
 import subprocess
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -21,6 +22,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.storage import ProjectLayout
+from benchhand_core.storage._gitconfig import parse
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.mainline import (
     GIT_UNREADABLE,
@@ -43,6 +45,8 @@ _GIT_ENV = {
 _SMALL_LIMIT = 64
 _HEAD_MAIN = b"ref: refs/heads/main\n"
 _MALFORMED = "is malformed"
+# A config within `_SMALL_LIMIT`, so a test of another file's read limit isn't refused for the config first.
+_COMPACT_CONFIG = b"[core]\n\trepositoryformatversion = 0\n"
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -425,6 +429,7 @@ def test_a_gitdir_target_that_is_absent_is_unreadable(project: Path, base: Path)
 
 
 def test_a_head_over_the_limit_is_unreadable_and_one_at_the_limit_is_read(repo: Path, base: Path) -> None:
+    (repo / ".git" / "config").write_bytes(_COMPACT_CONFIG)
     head = repo / ".git" / "HEAD"
     head.write_bytes(_HEAD_MAIN.ljust(_SMALL_LIMIT, b"\n"))
     assert _check(repo, limit=_SMALL_LIMIT).allowed
@@ -1183,12 +1188,14 @@ def test_the_environment_is_the_process_environment_by_default(
 def test_a_file_over_the_limit_is_refused_before_any_read(
     repo: Path, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    (repo / ".git" / "config").write_bytes(_COMPACT_CONFIG)
     (repo / ".git" / "HEAD").write_bytes(_HEAD_MAIN.ljust(_SMALL_LIMIT + 1, b"\n"))
+    head = (repo / ".git" / "HEAD").stat().st_ino
     real_read = os.read
     reads: list[int] = []
 
     def reading(fd: int, size: int) -> bytes:
-        reads.append(fd)
+        reads.append(os.fstat(fd).st_ino)
         return real_read(fd, size)
 
     with ProjectAnchor.open(ProjectLayout(repo)) as anchor:
@@ -1197,13 +1204,15 @@ def test_a_file_over_the_limit_is_refused_before_any_read(
 
     _refused(check, base)
     assert "read limit" in check.findings[0].message
-    assert reads == []
+    assert head not in reads
+    assert reads
 
 
 def test_a_file_that_grows_past_the_limit_after_its_size_was_checked_is_refused(
     repo: Path, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`HEAD` is at the limit when its size is checked and grows by a byte before its first read."""
+    (repo / ".git" / "config").write_bytes(_COMPACT_CONFIG)
     head = repo / ".git" / "HEAD"
     head.write_bytes(_HEAD_MAIN.ljust(_SMALL_LIMIT, b"\n"))
     inode = head.stat().st_ino
@@ -1268,20 +1277,20 @@ def _files(opened: list[tuple[str, int]]) -> list[str]:
     return sorted(name for name, flags in opened if flags == -1 or not flags & os.O_DIRECTORY)
 
 
-def test_a_worktree_check_opens_only_the_git_file_and_the_three_files(
+def test_a_worktree_check_opens_only_the_git_file_the_three_files_and_the_config(
     worktree: Path, opened: list[tuple[str, int]]
 ) -> None:
     assert _check_recording(worktree, "wt", opened).allowed
 
-    assert _files(opened) == [".git", "HEAD", "commondir", "gitdir"]
+    assert _files(opened) == [".git", "HEAD", "commondir", "config", "gitdir"]
 
 
-def test_a_submodule_check_opens_only_the_git_file_and_head(
+def test_a_submodule_check_opens_only_the_git_file_head_and_the_config(
     submodule: Path, opened: list[tuple[str, int]]
 ) -> None:
     assert _check_recording(submodule, "subline", opened).allowed
 
-    assert _files(opened) == [".git", "HEAD"]
+    assert _files(opened) == [".git", "HEAD", "config"]
 
 
 def test_an_unsupported_target_is_walked_but_nothing_under_it_is_read(
@@ -1294,19 +1303,21 @@ def test_an_unsupported_target_is_walked_but_nothing_under_it_is_read(
     assert _files(opened) == [".git"]
 
 
-def test_a_git_folder_check_opens_only_head(repo: Path, opened: list[tuple[str, int]]) -> None:
+def test_a_git_folder_check_opens_only_head_and_the_config(repo: Path, opened: list[tuple[str, int]]) -> None:
     assert _check_recording(repo, "main", opened).allowed
 
-    assert _files(opened) == ["HEAD"]
+    assert _files(opened) == ["HEAD", "config"]
     assert (".git", os.O_DIRECTORY) in [(name, flags & os.O_DIRECTORY) for name, flags in opened]
 
 
-def test_a_check_below_the_top_level_opens_only_head(repo: Path, opened: list[tuple[str, int]]) -> None:
+def test_a_check_below_the_top_level_opens_only_head_and_the_config(
+    repo: Path, opened: list[tuple[str, int]]
+) -> None:
     project = repo / "designs" / "bracket"
     project.mkdir(parents=True)
 
     assert _check_recording(project, "main", opened).allowed
-    assert _files(opened) == ["HEAD"]
+    assert _files(opened) == ["HEAD", "config"]
 
 
 def _no_process(*args: object, **kwargs: object) -> None:
@@ -1343,3 +1354,279 @@ def test_the_git_file_limit_is_the_registry_entry_of_research_r18() -> None:
 
     assert (entry.default, entry.ceiling, entry.project_may_raise) == (65_536, 1_048_576, False)
     assert inspect.signature(default).parameters["max_git_file_bytes"].default == 65_536
+
+
+# --- the repository config (lead ruling 2026-12-04, bhn-ji8c r5) --------------------------------------------
+
+_CONFIG_SHAPE = "The repository config is not a supported shape,"
+_CORE_DEFAULT = (
+    b"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n"
+)
+_CORE_V1 = _CORE_DEFAULT.replace(b"repositoryformatversion = 0", b"repositoryformatversion = 1")
+
+
+def _git_list(path: Path) -> list[str] | None:
+    """Each entry git reads from the config file at `path` (`git config --file --list -z`), `key` or
+    `key\\nvalue`; None when git rejects the file. The oracle for the parser."""
+    env = {**os.environ, **_GIT_ENV}
+    done = subprocess.run(
+        ["git", "config", "--file", str(path), "--list", "-z"], env=env, check=False, capture_output=True
+    )
+    if done.returncode != 0:
+        return None
+    return done.stdout.decode("utf-8").split("\0")[:-1]
+
+
+def _git_get(path: Path, name: str) -> str:
+    """The value git reads for `name` from the config file at `path`."""
+    env = {**os.environ, **_GIT_ENV}
+    done = subprocess.run(
+        ["git", "config", "--file", str(path), "--get", name], env=env, check=True, capture_output=True
+    )
+    return done.stdout.decode("utf-8").removesuffix("\n")
+
+
+def _git_head_branch(cwd: Path) -> str | None:
+    """The branch git itself reads `HEAD` as naming, or None when git reads no symbolic `HEAD`."""
+    env = {**os.environ, **_GIT_ENV}
+    done = subprocess.run(
+        ["git", "symbolic-ref", "--short", "-q", "HEAD"], cwd=cwd, env=env, check=False, capture_output=True
+    )
+    return done.stdout.decode("utf-8").removesuffix("\n") if done.returncode == 0 else None
+
+
+def _config_refused(check: MainLineCheck, base: Path) -> None:
+    """The config shape refusal: one fixed finding, naming no key, value or path."""
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert check.findings[0].message.startswith(_CONFIG_SHAPE)
+    assert check.findings[0].path is None
+
+
+def _with_config(repo: Path, data: bytes) -> MainLineCheck:
+    (repo / ".git" / "config").write_bytes(data)
+    return _check(repo, "main")
+
+
+def test_a_reftable_config_refuses_though_the_layout_and_head_are_files_shaped(base: Path) -> None:
+    """The round-4 finding: `extensions.refStorage = reftable` makes git read refs from a reftable while the
+    folder keeps a files-shaped layout and a loose `HEAD` naming the recorded branch. The `reftable` folder is
+    removed and `refs/heads` made a folder, so only the config tells."""
+    repo = base / "repo"
+    repo.mkdir()
+    try:
+        _git(repo, "init", "-q", "-b", "trunk", "--ref-format=reftable")
+    except subprocess.CalledProcessError:
+        pytest.skip("the installed git can't create a reftable repository (git 2.45 or later can)")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "start")
+    git_folder = repo / ".git"
+    assert _git_branch(repo) == "trunk"
+    shutil.rmtree(git_folder / "reftable")
+    (git_folder / "refs" / "heads").unlink()
+    (git_folder / "refs" / "heads").mkdir()
+    (git_folder / "HEAD").write_bytes(_HEAD_MAIN)
+
+    assert _git_head_branch(repo) != "main"
+    _config_refused(_check(repo, "main"), base)
+
+
+def test_a_default_git_init_config_passes(repo: Path) -> None:
+    """The config the installed git writes: format 0 and its default `[core]` keys."""
+    config = repo / ".git" / "config"
+    assert _git_get(config, "core.repositoryformatversion") == "0"
+
+    assert _check(repo, "main").allowed
+
+
+def test_a_partial_clone_config_passes(repo: Path, base: Path) -> None:
+    """A real `git clone --filter=blob:none`: format 1 and `remote` and `branch` sections, which are ignored.
+    A git that records the clone as `remote.origin.promisor` writes no `extensions.partialClone`, so that form
+    is also built by hand."""
+    clone = base / "clone"
+    _git(repo, "config", "uploadpack.allowFilter", "true")
+    _git(base, "clone", "-q", "--filter=blob:none", repo.as_uri(), str(clone))
+    config = clone / ".git" / "config"
+    assert _git_get(config, "core.repositoryformatversion") == "1"
+    assert _git_get(config, "remote.origin.partialclonefilter") == "blob:none"
+
+    assert _check(clone, "main").allowed
+    assert _codes(_check(clone, "trunk-7q")) == [NOT_MAIN_LINE]
+
+    config.write_bytes(config.read_bytes() + b"[extensions]\n\tpartialClone = origin\n")
+    assert _git_get(config, "extensions.partialclone") == "origin"
+    assert _check(clone, "main").allowed
+
+
+def test_a_relative_worktrees_extension_passes_and_must_be_a_boolean(repo: Path, base: Path) -> None:
+    """git 2.48 and later write `extensions.relativeWorktrees` for `worktree.useRelativePaths`; the reader walks
+    relative worktree paths itself."""
+    assert _with_config(repo, _CORE_V1 + b"[extensions]\n\trelativeWorktrees = true\n").allowed
+    _config_refused(_with_config(repo, _CORE_V1 + b"[extensions]\n\trelativeWorktrees = maybe\n"), base)
+
+
+_REFUSED_CONFIGS = {
+    "bare-true": _CORE_DEFAULT.replace(b"bare = false", b"bare = true"),
+    "core-worktree": _CORE_DEFAULT + b"\tworktree = ../elsewhere\n",
+    "core-hooks-path": _CORE_DEFAULT + b"\thooksPath = hooks2\n",
+    "core-shared-repository": _CORE_DEFAULT + b"\tsharedRepository = group\n",
+    "worktree-config": _CORE_V1 + b"[extensions]\n\tworktreeConfig = true\n",
+    "sha256": _CORE_V1 + b"[extensions]\n\tobjectFormat = sha256\n",
+    "reftable": _CORE_V1 + b"[extensions]\n\trefStorage = reftable\n",
+    "unknown-extension": _CORE_V1 + b"[extensions]\n\tsomethingNew = true\n",
+    "extensions-in-format-0": _CORE_DEFAULT + b"[extensions]\n\trefStorage = files\n",
+    "format-2": _CORE_DEFAULT.replace(b"repositoryformatversion = 0", b"repositoryformatversion = 2"),
+    "format-bare-key": b"[core]\n\trepositoryformatversion\n",
+    "include": _CORE_DEFAULT + b"[include]\n\tpath = other.config\n",
+    "include-if": _CORE_DEFAULT + b'[includeIf "gitdir:/"]\n\tpath = other.config\n',
+    "empty-include": _CORE_DEFAULT + b"[include]\n",
+    "duplicate-key": _CORE_DEFAULT + b"\tbare = false\n",
+    "duplicate-extension": _CORE_V1
+    + b"[extensions]\n\trefStorage = files\n[extensions]\n\trefstorage = files\n",
+    "core-subsection": _CORE_DEFAULT + b'[core "x"]\n\tfilemode = true\n',
+    "core-dot-subsection": _CORE_DEFAULT + b"[core.x]\n\tfilemode = true\n",
+    "extensions-subsection": _CORE_V1 + b'[extensions "x"]\n\tnoop = 1\n',
+    "unterminated-quote": _CORE_DEFAULT + b'[user]\n\tname = "open\n',
+    "bad-escape": _CORE_DEFAULT + b"[user]\n\tname = a\\qb\n",
+    "unknown-line": _CORE_DEFAULT + b"%not a line\n",
+    "control-byte": _CORE_DEFAULT + b"[user]\n\tname = a\x01b\n",
+    "byte-order-mark": b"\xef\xbb\xbf" + _CORE_DEFAULT,
+}
+
+
+@pytest.mark.parametrize("name", sorted(_REFUSED_CONFIGS))
+def test_a_config_outside_the_files_backend_shape_refuses(repo: Path, base: Path, name: str) -> None:
+    _config_refused(_with_config(repo, _REFUSED_CONFIGS[name]), base)
+
+
+@pytest.mark.parametrize("name", ["unterminated-quote", "bad-escape", "unknown-line"])
+def test_config_syntax_git_rejects_is_refused(repo: Path, base: Path, name: str) -> None:
+    config = repo / ".git" / "config"
+    config.write_bytes(_REFUSED_CONFIGS[name])
+    assert _git_list(config) is None
+
+    assert parse(_REFUSED_CONFIGS[name]) is None
+    _config_refused(_check(repo, "main"), base)
+
+
+@pytest.mark.parametrize("fixture", ["repo", "worktree", "submodule"])
+def test_the_common_config_is_checked_in_each_layout(
+    fixture: str, request: pytest.FixtureRequest, base: Path
+) -> None:
+    """A linked worktree's and a submodule's common folder have their config checked too, before `HEAD`."""
+    project: Path = request.getfixturevalue(fixture)
+    recorded = {"repo": "main", "worktree": "wt", "submodule": "subline"}[fixture]
+    common = base / "super" / ".git" / "modules" / "sub" if fixture == "submodule" else base / "repo" / ".git"
+    config = common / "config"
+    original = config.read_bytes()
+    assert _check(project, recorded).allowed
+
+    config.write_bytes(original.replace(b"repositoryformatversion = 0", b"repositoryformatversion = 1"))
+    config.write_bytes(config.read_bytes() + b"[extensions]\n\trefStorage = reftable\n")
+
+    _config_refused(_check(project, recorded), base)
+
+
+def test_core_worktree_passes_only_in_a_submodules_folder(submodule: Path, repo: Path, base: Path) -> None:
+    """git writes `core.worktree` in a submodule's folder; anywhere else it is no known shape."""
+    assert _git_get(base / "super" / ".git" / "modules" / "sub" / "config", "core.worktree")
+    assert _check(submodule, "subline").allowed
+
+    _config_refused(_with_config(repo, _CORE_DEFAULT + b"\tworktree = ../repo\n"), base)
+
+
+@pytest.mark.parametrize("kind", ["absent", "link", "fifo", "folder"])
+def test_a_config_that_is_no_regular_file_is_unreadable(repo: Path, base: Path, kind: str) -> None:
+    config = repo / ".git" / "config"
+    copy = base / "copy.config"
+    copy.write_bytes(config.read_bytes())
+    config.unlink()
+    if kind != "absent":
+        _make(config, kind, copy)
+
+    check = _check(repo, "main")
+
+    _refused(check, base)
+    assert check.findings[0].code == GIT_UNREADABLE
+    assert check.findings[0].message.startswith("The git file config ")
+
+
+def test_a_config_over_the_limit_is_unreadable_and_one_at_the_limit_is_read(repo: Path, base: Path) -> None:
+    config = repo / ".git" / "config"
+    config.write_bytes(_COMPACT_CONFIG.ljust(_SMALL_LIMIT, b"\n"))
+    assert _check(repo, limit=_SMALL_LIMIT).allowed
+
+    config.write_bytes(_COMPACT_CONFIG.ljust(_SMALL_LIMIT + 1, b"\n"))
+    check = _check(repo, limit=_SMALL_LIMIT)
+
+    _refused(check, base)
+    assert check.findings[0].message.startswith("The git file config is larger than its read limit")
+
+
+# --- the config parser against git's own (config.c) ---------------------------------------------------------
+
+
+def test_a_semicolon_inside_quotes_is_part_of_the_value(repo: Path, base: Path) -> None:
+    data = _CORE_V1 + b'[extensions]\n\tnoop = "a;b"\n\trefStorage = files\n'
+    config = repo / ".git" / "config"
+    config.write_bytes(data)
+    assert _git_get(config, "extensions.noop") == "a;b"
+    assert _git_get(config, "extensions.refstorage") == "files"
+
+    assert _check(repo, "main").allowed
+
+
+@pytest.mark.parametrize(("value", "allowed"), [(b"files ; reftable", True), (b"reftable # files", False)])
+def test_a_comment_after_a_value_is_dropped(repo: Path, base: Path, value: bytes, allowed: bool) -> None:
+    config = repo / ".git" / "config"
+    config.write_bytes(_CORE_V1 + b"[extensions]\n\trefStorage = " + value + b"\n")
+    assert _git_get(config, "extensions.refstorage") == ("files" if allowed else "reftable")
+
+    assert _check(repo, "main").allowed is allowed
+
+
+@pytest.mark.parametrize(("value", "allowed"), [(b"fi\\\nles", True), (b"ref\\\ntable", False)])
+def test_a_backslash_newline_continues_the_value(repo: Path, base: Path, value: bytes, allowed: bool) -> None:
+    config = repo / ".git" / "config"
+    config.write_bytes(_CORE_V1 + b"[extensions]\n\trefStorage = " + value + b"\n")
+    assert _git_get(config, "extensions.refstorage") == ("files" if allowed else "reftable")
+
+    assert _check(repo, "main").allowed is allowed
+
+
+def test_section_and_key_names_fold_case(repo: Path, base: Path) -> None:
+    config = repo / ".git" / "config"
+    assert _with_config(repo, b"[Core] RepositoryFormatVersion = 0\n").allowed
+
+    _config_refused(
+        _with_config(repo, b"[Core] RepositoryFormatVersion = 1\n[EXTENSIONS]\n\tRefStorage = reftable\n"),
+        base,
+    )
+    assert _git_get(config, "extensions.refstorage") == "reftable"
+    _config_refused(_with_config(repo, b"[CORE]\n\tHooksPath = x\n"), base)
+
+
+def test_the_parser_reads_what_git_reads(base: Path) -> None:
+    """Comments, case rules, quoted and dot-form subsections, escapes, continuation, bare keys, inner spaces and
+    a key on its header's line, read by `git config --list` and by the parser alike."""
+    data = (
+        b"# a comment\n; another\n"
+        b"[Core]\n\tRepositoryFormatVersion = 0 ; trailing\n\tBare\n"
+        b'[remote "Origin"]\n\tURL = "a;b"  # c\n\tfetch = x\\\ny\n'
+        b'[Section.SubName]\n\tkey = "q\\"t\\\\b\\tc\\n"\n\tspaced =   a  \tb   \n'
+        b'[branch "Ma\\"In"] merge = refs/heads/x\r\n'
+        b'[user]\n\tname = ""  lead\n\tempty =\n'
+    )
+    config = base / "config"
+    config.write_bytes(data)
+    parsed = parse(data)
+    assert parsed is not None
+
+    ours = []
+    for entry in parsed.entries:
+        parts = [entry.section, *([entry.subsection] if entry.subsection is not None else []), entry.key]
+        name = b".".join(parts).decode("utf-8")
+        ours.append(name if entry.value is None else f"{name}\n{entry.value.decode('utf-8')}")
+
+    assert ours == _git_list(config)
+    assert "remote.Origin.url\na;b" in ours
+    assert 'section.subname.key\nq"t\\b\tc\n' in ours
