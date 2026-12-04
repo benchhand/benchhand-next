@@ -488,6 +488,7 @@ def test_a_counting_step_beside_a_hostile_model_py_gives_no_finding(
     assert_reading(reading, (AS_BOUGHT, [], True), PN, root)
     assert ENVELOPE_NAME not in seen.names
     assert not seen.touched(outside / ENVELOPE_NAME)
+    assert not seen.touched(folder / ENVELOPE_NAME)  # a FIFO is never stat-followed or opened, nor a link followed
     assert seen.opens_of(folder / PART_FILE) == 1
 
 
@@ -618,6 +619,33 @@ def test_an_artifact_path_that_climbs_or_is_absolute_is_refused_without_an_excep
     assert_reading(other, (AS_BOUGHT, [], True), OTHER, root)
     assert not seen.touched(target)
     assert text not in reading.findings[0].message
+
+
+@pytest.mark.parametrize("kind", ["climbing", "absolute"])
+def test_check_gives_the_contract_finding_for_a_climbing_or_absolute_artifact_and_the_sibling_is_unchanged(
+    root: Path, outside: Path, kind: str
+) -> None:
+    target = outside / "sources" / STEP_FILE
+    text = (
+        str(target)
+        if kind == "absolute"
+        else f"parts/{PN}/sources/../../../../../outside/sources/{STEP_FILE}"
+    )
+    assert Path(os.path.normpath(root / "hw" / text)) == target  # followed, it would reach the outside STEP
+    hostile = bought_part(PN, source=True, step="named")
+    hostile["bought_geometry"]["step"]["artifact"] = text
+    (write_part(root, hostile) / ENVELOPE_NAME).write_text("import cadquery\n", encoding="utf-8")
+    make(root, OTHER, envelope=True, source=True, step=STEP_BYTES)
+
+    with watching() as seen:
+        findings = fidelity.check(root)
+        assessed = fidelity.assess(root)
+
+    assert rows(findings) == [("record.schema", ERROR, part_path(PN), None)]
+    assert list(assessed.parts) == [OTHER]
+    assert_reading(assessed.parts[OTHER], (AS_BOUGHT, [], True), OTHER, root)
+    assert text not in findings[0].message
+    assert not seen.touched(target)
 
 
 # --- part discovery: a part.yaml reached through a link, or not a regular file, is refused and isn't read -------

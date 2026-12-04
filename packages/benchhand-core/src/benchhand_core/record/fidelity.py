@@ -35,7 +35,9 @@ of the record, as `store.read_record` reads it, and `validate()` reports it.
 
 The STEP is hashed in fixed chunks with no byte limit: a STEP the size of the disk is read whole. A record is the
 user's own, and a process of the same user is outside the single-user threat model of spec 003's FR-063, so the
-hash has no work bound of its own.
+hash has no work bound of its own. When two parts name the same STEP artifact, each part opens and hashes it
+through its own handle: a same-user swap between those two opens can give the two parts different answers, and
+each answer is true for the bytes that part read.
 
 A finding names the part by its part number as its subject. A STEP finding of the artifact's own path is located
 at it; a refused or unreadable STEP is located at its part's part.yaml and the `artifact` field, never at the path
