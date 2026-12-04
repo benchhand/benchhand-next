@@ -370,6 +370,14 @@ The record folder rename from `hw/` to `design/` (spec 003, FR-001) changed the 
 
 `record/bundle-manifest.schema.json` 1.2.1 also keeps the `path` of a manifest without `kind` to what it accepted before. That arm referred to `Common.project_path`, which now accepts `design/`, but a manifest without `kind` is a prototype bundle, and benchhand writes no bundle under `design/` (spec 003, FR-001). The arm now refers to its own `legacy_bundle_path`, with the pattern `^hw/[^\\]+$` and the `not` on a `.` or `..` segment: the rule `Common.project_path` had in 1.4.0. The breaking-change check against `main` reports `/properties/path/anyOf/1/$ref` as `ref-changed`, because it reports any changed `$ref` target. The set of accepted paths is unchanged, so only the patch version goes up. Migration note: none.
 
+`record/manufacturing-capabilities.schema.json` 1.1.0 lets a supplier calibration validate without samples (spec 005, FR-018 and FR-046; research R9; critique C3). The changes are:
+
+- `calibration.result.samples` leaves `required`. A new conditional of the calibration's `allOf` requires it unless `source.kind` is `supplier`.
+- A second conditional asks a calibration without `samples` for `source.revision`. The supplier source rule of `Common.source` already asks for a `url` or an `artifact`, and `date` is already required.
+- A supplier calibration with `samples` and no revision stays valid. That is the legacy case FR-018 states.
+
+The breaking-change check against the base reports `/$defs/calibration/allOf/7` and `/$defs/calibration/allOf/8` as `schema-constrained`. The change still widens the schema. Every 1.0.1 calibration holds `samples`, because 1.0.1 required it, so the first conditional's `else` holds for it and the second `if` never matches it. With no release tag reachable the check skips, so the widening is argued here and raises the minor version. The generated Python model makes `samples` optional and leaves out both conditionals. The record store checks each document against its schema before it builds the model. A consumer that reads `samples` must handle a supplier calibration without one. Migration note: none.
+
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
 

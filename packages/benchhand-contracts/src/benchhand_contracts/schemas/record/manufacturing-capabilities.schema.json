@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/manufacturing-capabilities.schema.json",
   "title": "benchhand manufacturing capability profiles (design/manufacturing/capabilities.yaml)",
   "description": "What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS",
-  "x-version": "1.0.1",
+  "x-version": "1.1.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -227,6 +227,92 @@
             }
           ],
           "calibrations": []
+        }
+      ]
+    },
+    {
+      "profiles": [
+        {
+          "id": "bureau_mjf",
+          "revision": 1,
+          "title": "An outsourced MJF bureau, with a measured and two supplier calibrations",
+          "process": "mjf",
+          "provider": "outsourced",
+          "parameters": {},
+          "materials": {
+            "status": "unknown",
+            "reason": "the bureau's material list isn't recorded yet"
+          },
+          "calibrations": [
+            {
+              "id": "wall_coupon",
+              "characteristic": "min_wall",
+              "scope": {
+                "material": "pa12"
+              },
+              "result": {
+                "limits": {
+                  "lower": 0.8,
+                  "upper": 1,
+                  "units": "mm"
+                },
+                "uncertainty": {
+                  "value": 0.05,
+                  "units": "mm"
+                },
+                "samples": 5
+              },
+              "source": {
+                "kind": "calibration",
+                "reference": "Wall coupon printed by the bureau, measured with calipers",
+                "url": "https://example.com/bureau/coupon-report",
+                "accessed": "2026-11-20"
+              },
+              "date": "2026-11-20"
+            },
+            {
+              "id": "supplier_min_feature",
+              "characteristic": "min_feature",
+              "scope": {
+                "material": "pa12"
+              },
+              "result": {
+                "limits": {
+                  "value": 0.5,
+                  "units": "mm"
+                }
+              },
+              "source": {
+                "kind": "supplier",
+                "reference": "Bureau MJF design guide, minimum embossed detail",
+                "revision": "rev C",
+                "url": "https://example.com/bureau/mjf-design-guide.pdf",
+                "accessed": "2026-11-20"
+              },
+              "date": "2026-11-20"
+            },
+            {
+              "id": "supplier_min_hole",
+              "characteristic": "min_hole",
+              "scope": {
+                "material": "pa12"
+              },
+              "result": {
+                "limits": {
+                  "value": 1.5,
+                  "units": "mm"
+                },
+                "samples": 3
+              },
+              "source": {
+                "kind": "supplier",
+                "reference": "Bureau MJF design guide, minimum hole diameter, from three bureau test prints",
+                "url": "https://example.com/bureau/mjf-design-guide.pdf",
+                "accessed": "2026-11-20"
+              },
+              "date": "2026-11-20"
+            }
+          ]
         }
       ]
     }
@@ -2705,7 +2791,7 @@
       }
     },
     "calibration": {
-      "description": "One demonstrated capability: the characteristic measured, its exact scope and the measured limits with their uncertainty and evidence",
+      "description": "One demonstrated capability: the characteristic, its exact scope and the limits with their uncertainty and evidence. A measured calibration states its sample count. A supplier calibration may leave out the sample count and the uncertainty and cite the supplier's published figure. A calibration without a sample count names the document's revision (source.revision). A supplier calibration with a sample count may still leave out the revision",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2765,8 +2851,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "limits",
-            "samples"
+            "limits"
           ],
           "properties": {
             "limits": {
@@ -2781,6 +2866,7 @@
               "$ref": "common.schema.json#/$defs/quantity"
             },
             "samples": {
+              "description": "the number of measured samples: required unless the source kind is supplier",
               "x-plausible": {
                 "min": 3
               },
@@ -2964,6 +3050,59 @@
                     "$ref": "#/$defs/qty_deviation"
                   }
                 }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "supplier"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "result": {
+                "required": [
+                  "samples"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "result": {
+                "not": {
+                  "required": [
+                    "samples"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "required": [
+                  "revision"
+                ]
               }
             }
           }
