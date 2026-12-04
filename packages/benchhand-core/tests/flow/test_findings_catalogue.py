@@ -80,6 +80,19 @@ NOT_CODES: dict[str, str] = {
     "flow.yaml": "the name of the flow file",
     "flow.guide": "the name of a tool",
     "flow.migrate": "the name of a tool",
+    **{
+        name: "a limit's name in the limit registry, its key in benchhand.toml's flow table (flow/limits.py)"
+        for name in (
+            "flow.max_file_bytes",
+            "flow.max_depth",
+            "flow.max_issues",
+            "flow.max_activation_entries",
+            "flow.excerpt_max_chars",
+            "flow.settled_retention_days",
+            "flow.escalate_after_attempts",
+            "flow.max_view_packets",
+        )
+    },
 }
 
 # Sources the scans skip, each by path under `packages/` and with why. Nothing else is skipped.

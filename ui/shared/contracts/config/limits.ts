@@ -32,7 +32,7 @@ export type LimitReport = {
   /**
    * What the limit counts
    */
-  unit: "bytes" | "entries" | "levels" | "seconds" | "milliseconds" | "days";
+  unit: "bytes" | "entries" | "levels" | "seconds" | "milliseconds" | "days" | "attempts" | "chars";
   /**
    * The layer that set the value: the default, the user's file, the project's file or --limit
    */
@@ -47,9 +47,9 @@ export type LimitReport = {
   project_may_raise: boolean;
 };
 /**
- * What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary
+ * What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary. attempts counts tries in a row, and chars counts the characters of a text
  */
-export type LimitUnit = "bytes" | "entries" | "levels" | "seconds" | "milliseconds" | "days";
+export type LimitUnit = "bytes" | "entries" | "levels" | "seconds" | "milliseconds" | "days" | "attempts" | "chars";
 /**
  * The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary
  */

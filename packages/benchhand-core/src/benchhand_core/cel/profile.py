@@ -48,6 +48,7 @@ from benchhand_core.cel.findings import (
     packaged_file,
     profile_finding,
 )
+from benchhand_core.cel.limits import ENTRIES
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.middleware.parse import nests_deeper_than
 from benchhand_core.record.finding import Finding, error
@@ -57,13 +58,11 @@ MAX_PROFILE_INTEGER = 2**53 - 1
 """The largest magnitude of an integer in a manifest: I-JSON's safe range, which RFC 8785 (Appendix B, note 1)
 recommends and ``middleware.digest`` enforces. 2^53 itself is refused, since a double can't tell it from
 2^53 + 1."""
-MAX_JSON_DEPTH = 64
+MAX_JSON_DEPTH = ENTRIES["cel.max_json_depth"].default
 """The nesting bound on a manifest, registry entry ``cel.max_json_depth`` (FR-048). The manifest object is level
 1, and each object or array inside it adds a level."""
-# STUB(bhn-ektj): spec 009's limit registry gives the value.
-MAX_JSON_DEPTH_CEILING = 256
+MAX_JSON_DEPTH_CEILING = ENTRIES["cel.max_json_depth"].ceiling
 """The ceiling of ``cel.max_json_depth`` (FR-048): no setting may raise the bound past it."""
-# STUB(bhn-ektj): spec 009's limit registry gives the value.
 
 _PLAIN_TYPES = (dict, list, str, int, bool, type(None))
 """The exact types of a manifest value. A subclass could override ``isascii``, ``__abs__`` or ``__int__``, so the
@@ -221,12 +220,10 @@ DECLARATION_SUFFIX = ".declaration.json"
 SCOPE_DECLARATION_SCHEMA_ID = (
     "https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json#/$defs/ScopeDeclaration"
 )
-MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
+MAX_ARTIFACT_BYTES = ENTRIES["cel.max_artifact_bytes"].default
 """The size bound on a manifest or a descriptor set, registry entry ``cel.max_artifact_bytes`` (FR-048)."""
-# STUB(bhn-ektj): spec 009's limit registry gives the value.
-MAX_ARTIFACT_BYTES_CEILING = 64 * 1024 * 1024
+MAX_ARTIFACT_BYTES_CEILING = ENTRIES["cel.max_artifact_bytes"].ceiling
 """The ceiling of ``cel.max_artifact_bytes`` (FR-048): no setting may raise the bound past it."""
-# STUB(bhn-ektj): spec 009's limit registry gives the value.
 
 EXTENSION_INVENTORY: Mapping[str, frozenset[int]] = MappingProxyType(
     {

@@ -27,7 +27,7 @@ from fractions import Fraction
 
 from benchhand_contracts.models.record import assembly_schema
 
-# STUB(bhn-ektj): spec 009's limit registry gives the pose tolerance: the largest translation (mm) and the
+# STUB(bhn-05iz): spec 009's limit registry gives the pose tolerance: the largest translation (mm) and the
 # largest rotation (sine of half the angle) still read as the identity, and the smallest axis length still read
 # as an axis.
 POSE_TOLERANCE = 1e-9

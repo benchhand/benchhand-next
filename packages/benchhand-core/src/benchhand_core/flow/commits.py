@@ -52,6 +52,7 @@ from benchhand_core.flow.files import (
     sha256_hex,
     sync_chain,
 )
+from benchhand_core.flow.limits import ENTRIES
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.store import DECISION_FILE, FolderWalk, byte_limit
@@ -60,7 +61,8 @@ from benchhand_core.storage.layout import ProjectLayout
 
 FOLDER_MODE = 0o700
 FILE_MODE = 0o600
-SETTLED_RETENTION_DAYS = 14  # STUB(bhn-5gsb): flow.settled_retention_days, the registry's entry (ADR-0024)
+SETTLED_RETENTION_DAYS = ENTRIES["flow.settled_retention_days"].default
+"""How many days a settled commit is kept: the default of the registry's entry `flow.settled_retention_days`."""
 ASSEMBLY_AGE_SECONDS = 60  # an assembly folder older than this was left by a crash
 MANIFEST = "manifest.json"
 PARENT = "parent"

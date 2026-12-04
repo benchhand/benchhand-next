@@ -108,7 +108,7 @@ SCOPE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/scope.sch
 PROFILE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json"
 PROTO_ROOT = "benchhand.contracts"
 
-# STUB(bhn-ektj): spec 009's limit registry gives the value.
+# STUB(bhn-05iz): spec 009's limit registry gives the value.
 MAX_WALK_DEPTH = 64
 """How many schema nodes deep the walk follows one chain of fields, ``$ref``s and combinators, and how deep it
 looks into nested combinators for a shape, before it refuses with ``cel.limit.exceeded``. A message is walked

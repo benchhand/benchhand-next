@@ -66,7 +66,7 @@ const configSetTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name */
 @summary("benchhand limit list, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/config/limits.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model LimitList {
   /** One entry per limit, sorted by name */
@@ -151,7 +151,7 @@ model LimitReport {
   project_may_raise: boolean;
 }
 
-/** What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary */
+/** What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary. attempts counts tries in a row, and chars counts the characters of a text */
 enum LimitUnit {
   bytes,
   entries,
@@ -159,6 +159,8 @@ enum LimitUnit {
   seconds,
   milliseconds,
   days,
+  attempts,
+  chars,
 }
 
 /** The layer that set a limit's value (FR-072): the default, the user's file, the project's file or --limit. The registry in benchhand_core.config.limits uses this vocabulary */
