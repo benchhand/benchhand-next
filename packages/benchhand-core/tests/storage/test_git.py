@@ -79,7 +79,10 @@ def test_each_removed_variable_is_dropped(name: str) -> None:
     }
 
 
-def test_the_argument_list_reaches_git_whole_and_no_shell_runs(fake_git: FakeGit, tmp_path: Path) -> None:
+def test_the_argument_list_reaches_git_whole_and_no_shell_runs(
+    fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)  # where a shell would run the planted command
     root = tmp_path / "a project; $(touch pwned) `touch pwned` | x"
     root.mkdir()
     fake_git("printf '%s\\0' \"$@\"")
@@ -88,8 +91,7 @@ def test_the_argument_list_reaches_git_whole_and_no_shell_runs(fake_git: FakeGit
     assert output.split(b"\0")[:-1] == [
         arg.encode() for arg in ["-C", str(root), "-c", "core.fsmonitor=false", *args]
     ]
-    assert not (tmp_path / "pwned").exists() and not (root / "pwned").exists()
-    assert not (Path.cwd() / "pwned").exists()
+    assert list(tmp_path.rglob("pwned")) == []
 
 
 def test_stdin_is_fed_whole(fake_git: FakeGit, tmp_path: Path) -> None:

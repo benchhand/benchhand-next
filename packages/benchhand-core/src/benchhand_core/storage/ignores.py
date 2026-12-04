@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The two managed files of `.benchhand/`: `.gitignore` and `.gitattributes`, rendered from the storage choice,
-compared byte for byte and rewritten atomically on a difference (spec 003, FR-015, FR-026 to FR-031, FR-063;
-research R10; plan-review C2; ADR-0023 Decisions 3 and 4).
+compared byte for byte and rewritten atomically on a difference, and the check that git will track the record
+files they govern (spec 003, FR-015, FR-026 to FR-031, FR-063, FR-071; research R10; plan-review C2; ADR-0023
+Decisions 3 and 4).
 
 `render_gitignore` and `render_gitattributes` are pure. `restore_managed_files` writes only through the managed
 root of `storage.paths` (`RootName.managed`: the two files and nothing else), reading each file with a no-follow

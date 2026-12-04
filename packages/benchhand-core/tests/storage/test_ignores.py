@@ -394,6 +394,16 @@ def test_a_rule_above_the_project_that_hides_it_is_refused(tmp_path: Path) -> No
 
 
 @pytest.mark.usefixtures("own_home")
+def test_a_rule_for_the_folders_contents_is_refused_until_the_managed_file_exists(project: Path) -> None:
+    # The stated limit: before setup, git can't tell `.benchhand/*` from a rule for the folder (fail closed).
+    (project / ".gitignore").write_bytes(b".benchhand/*\n")
+    assert _codes(project) == {IGNORES_SHADOWED}
+    _set_up(project, SealedBinaries.git)
+    assert not _is_ignored(project, f"{_V1}/manifest.json")
+    assert _track(project) == []
+
+
+@pytest.mark.usefixtures("own_home")
 def test_a_control_character_in_a_pattern_is_escaped(project: Path) -> None:
     (project / ".gitignore").write_bytes(b"")
     (project / ".git" / "info" / "exclude").write_bytes(b"[\x1b.]benchhand\n")
@@ -524,7 +534,10 @@ def test_a_record_path_outside_sealed_is_a_caller_error(project: Path, record: s
 
 
 @pytest.mark.usefixtures("own_home")
-def test_a_project_path_no_shell_could_carry_is_checked(tmp_path: Path) -> None:
+def test_a_project_path_no_shell_could_carry_is_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)  # where a shell would run the planted command
     project = tmp_path / "a b; $(touch pwned) `touch pwned` |&"
     project.mkdir()
     assert _git(project, "init", "-q").returncode == 0
