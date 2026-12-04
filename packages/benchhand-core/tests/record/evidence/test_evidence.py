@@ -256,6 +256,57 @@ def test_a_packet_contradicting_itself_is_refused(built: tuple[Path, str], write
     assert result["complete"] is False
 
 
+@pytest.mark.parametrize(
+    "measured",
+    [{"PN": "LMP-0002"}, {"PN": "LMP-0001", "feature": "bore", "region": "seal"}],
+    ids=["another part", "a region it does not name"],
+)
+def test_a_packet_for_another_subject_is_not_credited(
+    built: tuple[Path, str], write_packet: WritePacket, measured: dict[str, str]
+) -> None:
+    """bhn-e0q (prototype bead benchhand-x6ql, lead ruling): evidence binds to the subject it measured. A
+    packet whose expected check names another subject than the record's obligation of that id is refused
+    whole, as a level, stage or family mismatch is (evidence.py:876)."""
+    root, version_sha = built
+    data = packet(root, {READBACK: "pass"})
+    data["expected"] = [{**data["expected"][0], "subject": measured}]
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert f"it expects {READBACK} for another subject than the record" in finding["message"]
+    assert "LMP-0002" not in finding["message"] and "seal" not in finding["message"]  # FR-040
+    assert result["complete"] is False
+
+
+@pytest.mark.parametrize("subject", [None, {}, "LMP-0001"], ids=["missing", "empty", "not a subject"])
+def test_a_packet_whose_subject_cannot_be_judged_is_not_credited(
+    built: tuple[Path, str], write_packet: WritePacket, subject: object
+) -> None:
+    """bhn-e0q fails closed: an expected check without a usable subject measured nothing the record can judge."""
+    root, version_sha = built
+    data = packet(root, {READBACK: "pass"})
+    item = {k: v for k, v in data["expected"][0].items() if k != "subject"}
+    data["expected"] = [item if subject is None else {**item, "subject": subject}]
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert "packet.invalid" in codes(result)
+
+
+def test_a_packet_subject_differing_only_in_requirements_counts(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """bhn-e0q: requirements do not move a subject (ledger.credit's location rule), so the packet still
+    measured the obligation's own subject."""
+    root, version_sha = built
+    data = packet(root, {READBACK: "pass"})
+    first = data["expected"][0]
+    data["expected"] = [{**first, "subject": {**first["subject"], "requirements": ["REQ-001"]}}]
+    write_packet(root, "cad", data, version_sha)
+    assert statuses(run(root))[READBACK]["result"] == "pass"
+
+
 def test_a_changed_file_breaks_the_packet_seal(built: tuple[Path, str], write_packet: WritePacket) -> None:
     """test_evidence.py:591 (layout.py:837, evidence.py:1185): bytes that differ from the manifest count as
     nothing."""

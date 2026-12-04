@@ -23,7 +23,12 @@ from benchhand_contracts.models.record.common_schema import Obligation
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import BuiltVersion
 from benchhand_core.record.evidence.digest import MANIFEST
-from benchhand_core.record.evidence.obligations import obligation_anchor, subject_of, uncovered_route
+from benchhand_core.record.evidence.obligations import (
+    location,
+    obligation_anchor,
+    subject_of,
+    uncovered_route,
+)
 from benchhand_core.record.evidence.packets import GUIDELINE_CATALOG_MISSING
 from benchhand_core.record.evidence.paths import entry_problems as path_problems
 from benchhand_core.record.evidence.results import LEVELS, PHYSICAL
@@ -68,17 +73,6 @@ REQUIRED_DOMAINS: Mapping[str, Mapping[str, frozenset[str]]] = {
 # The version-bound roots below hw/ (layout.json bundle.* entries, and versions/).
 BUNDLE_ROOTS = ("versions", "checks", "drawings", "renders", "captures", "motion", "analysis")
 _OWNER = re.compile(rf"^hw/(?:{'|'.join(BUNDLE_ROOTS)})/(v[1-9][0-9]*)(?:/|$)")
-LOCATION_KEYS = (
-    "product",
-    "PN",
-    "occurrence",
-    "component",
-    "operation",
-    "feature",
-    "region",
-    "interface",
-    "assembly_operation",
-)
 # The required fields of manufacturing-evidence `physical` (contracts/record/manufacturing-evidence.tsp).
 PHYSICAL_FIELDS = (
     "specimen",
@@ -273,12 +267,6 @@ def judge_entry(entry: JsonMap, index: int, ctx: EntryContext) -> EntryJudgement
         if rule is not None:
             return rule
     return EntryJudgement(str(result), (f"{ident} {entry.get('level')} {result}",))
-
-
-def location(subject: Mapping[str, object]) -> dict[str, object]:
-    """Where a subject is: the product, a part (with its occurrence, component, operation, feature and
-    region), an interface or an assembly operation. Only its requirements do not move it."""
-    return {key: subject[key] for key in LOCATION_KEYS if subject.get(key)}
 
 
 def _physical_gap(entry: JsonMap) -> list[str]:
