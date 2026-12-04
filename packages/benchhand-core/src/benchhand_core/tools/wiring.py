@@ -74,6 +74,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "provider.trust": _not_built("provider.trust"),  # STUB(bhn-kfd6)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
+        "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)
     }
 )
 """The body factory of each built tool, by tool name."""
