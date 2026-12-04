@@ -6,8 +6,10 @@
 FR-033, FR-063, FR-074; research R3, R11).
 
 `PolicyService.load` holds the flow lock shared when its fence exists, so no flow write runs while it reads,
-and writes nothing (see `_policy_snapshot`). A load that starts while a writer waits for the lock waits for that
-writer first, so a stream of loads can't keep a writer out (`flow_read_lock`). It reads hw/policy.yaml through
+and writes nothing (see `_policy_snapshot`). Once a writer holds its intent on the flow folder and waits for the
+lock, only the loads already past that fence get in ahead of it, so a stream of loads can't keep a writer out
+(`flow_read_lock`). The writer's wait to take that fence has no such bound (`pass_fence`). It reads
+hw/policy.yaml through
 the confined read, under `flow.max_file_bytes` before the record store's own bound, and takes the bytes a reader
 takes through the write boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The
 bytes pass `file_bound` before they are parsed, and a file
