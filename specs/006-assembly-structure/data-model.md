@@ -92,6 +92,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.context_group_without_context` | error | a `context_group` on an occurrence that doesn't resolve to `context` | FR-042 |
 | `assembly.category_ambiguous` | error | an occurrence maps to no filter category or to two | FR-051 |
 | `assembly.subassembly_parent_unknown`, `assembly.subassembly_cycle` | error | nesting | FR-011 |
+| `assembly.subassembly_duplicate` | error | a subassembly id defined again after its first definition; one finding on each repeat, and the inventory is refused | FR-011 |
 | `assembly.final_assembly_repeated` | error | a second subassembly marked `final_assembly` | FR-013 |
 | `existing.base`, `existing.sub_build_member` | error | an existing occurrence as a build's base, or as a member of a sub-build | FR-007 |
 | `existing.installed` | error | an existing occurrence as the `part` of a joining kind, `close` or `bench` | FR-008 |
