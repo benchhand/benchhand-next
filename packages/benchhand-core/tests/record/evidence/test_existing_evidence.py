@@ -15,6 +15,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import pytest
+from benchhand_core.record.evidence import assess as assess_module
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.obligations import required_checks, subject_of
@@ -162,6 +164,81 @@ def test_a_ledger_pass_cannot_override_a_record_decided_row(lamp_arm: Path) -> N
     assert found["result"] == "not_applicable"
     assert found["sources"] == ["record"]
     assert "role `context`" in found["reasons"][0]
+
+
+def decided_entry(root: Path, **extra: Any) -> dict[str, Any]:
+    """A schema-valid ledger pass naming the existing part's `existing.purchase` row."""
+    sha = mounted(root)
+    subject = {"PN": MOUNT}
+    return ledger_entry(
+        root,
+        sha,
+        id="EV-901",
+        obligation=ROWS[0],
+        subject=subject,
+        level=expected(root)[ROWS[0]]["level"],
+        configuration={"version": "v1", "manifest_sha256": sha},
+        fingerprints=current_fingerprints(root, subject),
+        **extra,
+    )
+
+
+def assessed_state(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Any]:
+    """The assessment and the internal state its ledger step left (entry results, untargeted)."""
+    seen: list[Any] = []
+    original = assess_module._ledger_sources
+
+    def spy(state: Any) -> None:
+        original(state)
+        seen.append(state)
+
+    monkeypatch.setattr(assess_module, "_ledger_sources", spy)
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    result = assess(record, built, date(2026, 6, 1)).model_dump(mode="json", exclude_none=True)
+    return result, seen[0]
+
+
+def test_an_entry_naming_a_record_decided_row_is_refused_and_unknown(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """006 FR-059: one `evidence.record_decided` warning on the entry's obligation, the row keeps its record
+    result, and the entry's own result is unknown so it cannot stand as replacement evidence (review round 2, P1).
+    The disposition path reads `entry_results`; building a resolved disposition of a producer finding needs a
+    sealed packet and well over 30 lines, so the result is asserted directly."""
+    write_ledger(lamp_arm, decided_entry(lamp_arm))
+    result, state = assessed_state(lamp_arm, monkeypatch)
+    refusals = [f for f in result["findings"] if f["code"] == "evidence.record_decided"]
+    assert len(refusals) == 1
+    assert refusals[0]["severity"] == "warning"
+    assert refusals[0]["pointer"] == "/evidence/0/obligation"
+    assert refusals[0]["subject"] == "EV-901"
+    assert state.entry_results["EV-901"] == "unknown"
+    row = {s["obligation"]["id"]: s for s in result["statuses"]}[ROWS[0]]
+    assert row["result"] == "not_applicable"
+    assert row["sources"] == ["record"]
+
+
+def test_a_record_decided_entry_naming_a_requirement_adds_nothing_untargeted(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_ledger(lamp_arm, decided_entry(lamp_arm, requirement="REQ-001"))
+    _, state = assessed_state(lamp_arm, monkeypatch)
+    assert state.untargeted == {}
+    assert state.entry_results["EV-901"] == "unknown"
+
+
+def test_the_record_decided_message_quotes_no_record_value(lamp_arm: Path) -> None:
+    write_ledger(lamp_arm, decided_entry(lamp_arm))
+    result = assess(
+        load_record(lamp_arm),
+        read_built_version(lamp_arm, load_record(lamp_arm), "v1", shipped_guidelines=None),
+        date(2026, 6, 1),
+    ).model_dump(mode="json", exclude_none=True)
+    (message,) = [f["message"] for f in result["findings"] if f["code"] == "evidence.record_decided"]
+    assert MOUNT not in message
+    assert ROWS[0] not in message
+    assert "EV-901" not in message
 
 
 def test_an_existing_part_keeps_its_interface_and_assembly_obligations(lamp_arm: Path) -> None:

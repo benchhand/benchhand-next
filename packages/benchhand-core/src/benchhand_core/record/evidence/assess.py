@@ -191,6 +191,17 @@ def _guideline_refusals(state: _State) -> None:
         state.findings.append(_finding("intent.guideline", "error", refusal.path, message))
 
 
+def _refuse_decided(state: _State, index: int, ident: str) -> None:
+    """An entry naming a row the record decides credits nothing and is unknown, so it settles nothing
+    (006 FR-059). The message quotes no record value; the subject names the entry."""
+    message = "this ledger entry names an obligation the record decides; it credits nothing and its result is unknown"
+    pointer = f"/evidence/{index}/obligation"
+    state.findings.append(
+        _finding("evidence.record_decided", "warning", EVIDENCE, message, pointer=pointer, subject=ident)
+    )
+    state.entry_results[ident] = "unknown"
+
+
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
     context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
@@ -206,6 +217,9 @@ def _ledger_sources(state: _State) -> None:
         ident = str(entry.get("id"))
         judged = judgements[ident]
         state.findings.extend(judged.findings)
+        if entry.get("obligation") in decided:
+            _refuse_decided(state, index, ident)
+            continue
         targets = entry_targets(entry, open_rows)
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
         # an entry is as good as its weakest credit: a replacement that credits nothing settles nothing
