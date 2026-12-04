@@ -234,6 +234,61 @@ def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(lamp_arm: Path
     assert finding.code == EVIDENCE_ANCHOR and "cannot be formed" in finding.message
 
 
+def test_a_disposition_producer_payload_changed_under_its_manifest_is_an_anchor_finding(
+    lamp_arm: Path,
+) -> None:
+    """A finding disposition's producer bundle outside the frozen version's checks: the inventory holds its
+    manifest, so only its seal shows a payload changed under an unchanged manifest."""
+    hw = lamp_arm / "hw"
+    write_case(hw, built_as=3)
+    producer = hw / "checks" / "v0" / "old"
+    producer.mkdir(parents=True)
+    (producer / "report.txt").write_text("old report\n", encoding="utf-8")
+    bundle = {"bundle": "hw/checks/v0/old", "manifest_sha256": seal(producer)}
+    disposition = {"finding": "late_finding", "producer": bundle, "status": "open", "reason": "Kept open."}
+    write_yaml(hw / "manufacturing" / "findings.yaml", {"dispositions": [disposition]})
+    _freeze(lamp_arm, _assessed_anchor(lamp_arm))
+    assert _anchor_findings(lamp_arm) == []
+    manifest = (producer / "manifest.json").read_bytes()
+    (producer / "report.txt").write_text("another report\n", encoding="utf-8")
+    assert (producer / "manifest.json").read_bytes() == manifest
+    [finding] = _anchor_findings(lamp_arm)
+    assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
+def test_a_cited_bundle_folder_that_does_not_read_fails_its_seal(lamp_arm: Path) -> None:
+    """A folder of a sealed bundle that the walk cannot list could hold any unlisted file: the seal fails."""
+    root = _frozen(lamp_arm)
+    hidden = root / "hw" / "captures" / "v1" / "bench" / "hidden"
+    hidden.mkdir()
+    (hidden / "extra.txt").write_text("unlisted\n", encoding="utf-8")
+    hidden.chmod(0)
+    try:
+        [finding] = _anchor_findings(root)
+    finally:
+        hidden.chmod(0o755)
+    assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
+
+
+@pytest.mark.parametrize("form", ["file", "dangling-link"])
+def test_a_checks_parent_that_is_no_directory_is_an_anchor_finding(
+    lamp_arm: Path, tmp_path: Path, form: str
+) -> None:
+    """A freeze with no packets: hw/checks as a file or a dangling link would read as holding none."""
+    hw = lamp_arm / "hw"
+    write_case(hw, built_as=3)
+    shutil.rmtree(hw / "checks")
+    _freeze(lamp_arm, _assessed_anchor(lamp_arm))
+    assert _anchor_findings(lamp_arm) == []
+    if form == "file":
+        (hw / "checks").write_text("not a folder\n", encoding="utf-8")
+    else:
+        (hw / "checks").symlink_to(tmp_path / "absent")
+    [finding] = _anchor_findings(lamp_arm)
+    assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
+
+
 @pytest.mark.parametrize(
     "module",
     [

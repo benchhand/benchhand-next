@@ -10,10 +10,12 @@ release.toml reference_commit 412b5d9, lines 871-898). The digest is the evidenc
 inventory and digest `assess` forms), read with no git (FR-013). These give `record.evidence_anchor`:
 
 - a changed digest;
-- a bundle a ledger entry cites that fails its seal, as the assessment refuses its credit;
+- a bundle a ledger entry or a finding disposition cites that fails its seal, a folder of it that does not read
+  included;
 - a check bundle of the frozen version that packet collection refuses, for its seal, a link, a missing result or
   manifest, another build, a result that does not parse, is no packet or breaks its contract;
-- a checks folder that is no directory, or a sources folder that does not read;
+- a checks folder, or its hw/checks parent, that is a link or no directory, or a sources folder that does not
+  read;
 - an inventory that cannot form;
 - a manifest or packet that does not parse or is nested too deep;
 - a frozen version that is not built or fails its seal.
@@ -59,7 +61,8 @@ REFUSALS = {
     ),
     DigestRefusal.UNSEALED: (
         CANNOT_CHECK
-        + "a bundle the frozen version relies on, one the evidence ledger cites or a check bundle, fails its seal, "
+        + "a bundle the frozen version relies on, one the evidence ledger or a finding disposition cites or a check "
+        "bundle, fails its seal, "
         "lies behind a link or is bound to another build, so its payload is not the one relied on",
         "Restore the bundle's sealed files, or record new evidence through an engineering change.",
     ),

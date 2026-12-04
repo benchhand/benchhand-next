@@ -45,6 +45,7 @@ from benchhand_core.record.evidence.digest import (
     acceptance_inventory,
     cited_bundles,
     cited_paths,
+    disposition_bundles,
 )
 from benchhand_core.record.evidence.guideline_files import Layer, holds_shipped_copies
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
@@ -81,12 +82,21 @@ def _safe_name(name: str) -> bool:
     return bool(name) and name not in (".", "..") and not any(char in name for char in "/\\\0")
 
 
-def _tree(directory: Path) -> tuple[set[str], list[str], list[str]]:
-    """(regular files, links or special files or unsafe names, empty directories) below `directory`."""
+def _tree(directory: Path) -> tuple[set[str], list[str], list[str], list[str]]:
+    """(regular files, links or special files or unsafe names, empty directories, folders that do not read)
+    below `directory`. A folder the walk cannot list is reported, never skipped, so a seal cannot pass over
+    files it never saw."""
     files: set[str] = set()
     odd: list[str] = []
     empty: list[str] = []
-    for root, folders, names in os.walk(directory, followlinks=False):
+    unreadable: list[str] = []
+
+    def note(error: OSError) -> None:
+        where = Path(error.filename) if error.filename else directory
+        rel = where.relative_to(directory).as_posix() if where.is_relative_to(directory) else "."
+        unreadable.append(rel)
+
+    for root, folders, names in os.walk(directory, onerror=note, followlinks=False):
         rel = Path(root).relative_to(directory).as_posix()
         prefix = "" if rel == "." else f"{rel}/"
         for name in list(folders):
@@ -101,7 +111,7 @@ def _tree(directory: Path) -> tuple[set[str], list[str], list[str]]:
                 files.add(prefix + name)
         if prefix and not folders and not names:
             empty.append(rel)
-    return files, sorted(odd), sorted(empty)
+    return files, sorted(odd), sorted(empty), sorted(unreadable)
 
 
 def _manifest(directory: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -122,8 +132,9 @@ def seal_problems(directory: Path) -> list[str]:
     manifest, problem = _manifest(directory)
     if manifest is None:
         return [str(problem)]
-    files, odd, empty = _tree(directory)
-    problems = [f"{name} is a link, a special file or an unsafe name" for name in odd]
+    files, odd, empty, unreadable = _tree(directory)
+    problems = [f"{name}/ does not read" for name in unreadable]
+    problems += [f"{name} is a link, a special file or an unsafe name" for name in odd]
     problems += [f"{name}/ is an empty directory" for name in empty]
     for name, expected in sorted(manifest["files"].items()):
         if name == MANIFEST or posixpath.normpath(name) != name or name.startswith(("/", "../")):
@@ -463,15 +474,23 @@ def cited_bundle_seals(root: Path, record: RecordView) -> dict[str, tuple[str, .
     return {path: bundle_problems(root, path) for path in cited_bundles(record)}
 
 
+def _checks_refused(root: Path, version: str) -> bool:
+    """Whether hw/checks or hw/checks/<V> is a link, even a dangling one, or exists as no directory: either
+    would read as holding no packets."""
+    hw = root / documents.HW
+    parts = (hw / "checks", hw / "checks" / version)
+    return any(part.is_symlink() or (part.exists() and not part.is_dir()) for part in parts)
+
+
 def _version_digest(root: Path, record: RecordView, version: str) -> VersionDigest:
-    """Fails closed wherever the assessment's reading drops or skips an input: a cited bundle that fails its seal, a
-    check bundle collection refuses, a checks folder that is no directory, an unreadable sources folder (OSError)
-    and an inventory path that does not read."""
+    """Fails closed wherever the assessment's reading drops or skips an input: a relied-on bundle (a ledger entry's
+    or a finding disposition's) that fails its seal, a check bundle collection refuses, a checks folder that is a
+    link or no directory, an unreadable sources folder (OSError) and an inventory path that does not read."""
     manifest_sha = _sealed_manifest(root, version)
-    if any(cited_bundle_seals(root, record).values()):
+    relied_on = cited_bundles(record) | disposition_bundles(record)
+    if any(bundle_problems(root, path) for path in sorted(relied_on)):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    checks = root / documents.HW / "checks" / version
-    if checks.exists() and not checks.is_dir():
+    if _checks_refused(root, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     _, _, bound, refusals = _collect(root, version, manifest_sha)
     if refusals:
