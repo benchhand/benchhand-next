@@ -14,7 +14,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 |---|---|---|---|
 | assembly | references | common (library) | 42 refs |
 | bom-row | references | common (library) | 2 refs |
-| bundle-manifest | references | common (library) | 8 refs |
+| bundle-manifest | references | common (library) | 7 refs |
 | decision | references | bundle-manifest | 1 ref |
 | decision | references | common (library) | 22 refs |
 | drawing (library) | references | assembly | 3 refs |
