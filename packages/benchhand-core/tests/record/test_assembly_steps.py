@@ -31,6 +31,7 @@ from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules import nesting, step_fields
 from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, inventory
 from benchhand_core.record.rules.assembly_steps import DIRECTION_FRAME, direction_frame_findings
+from benchhand_core.record.rules.pose import net_pose
 from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
 
@@ -1120,3 +1121,183 @@ def test_a_schema_rule_naming_a_field_the_model_lacks_fails_closed() -> None:
     }
     with pytest.raises(step_fields.StepSchemaError):
         step_fields.read({"$defs": {"assembly_operation": operation}})
+
+
+# --------------------------------------------------------------------------- tool envelopes (FR-053, FR-054)
+
+TOOL_PART = "TST-0200"  # a project part the record holds, cited as a tool's envelope
+OTHER_PART = "TST-7777"  # a part number the record doesn't hold
+TOOL_NAME = "zq-driver"
+HANGER_AT = {"translation_mm": [10, 20, 30], "rotation": {"axis": [0, 0, 1], "angle_deg": 90}}
+MAGNET_AT = {"translation_mm": [1, 2, 3]}
+ENVELOPE_FILE = {"status": "unknown", "reason": "not measured"}
+
+
+def envelope_record(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """The hanger subassembly turned 90 degrees about Z and moved, and `mag-a` moved inside it."""
+    record = {**unit_record(placement=HANGER_AT), "operations": steps}
+    record["occurrences"][0]["placement"] = MAGNET_AT
+    return record
+
+
+def with_tools(step: dict[str, Any], *entries: dict[str, Any]) -> dict[str, Any]:
+    return {**step, "tool_access": [{"tool": TOOL_NAME, **entry} for entry in entries]}
+
+
+def holding_the_tool_part(record: dict[str, Any]) -> Inventory:
+    """The inventory of `record`, whose parts now include the tool part (the other helpers hold no part record)."""
+    placed, _ = inventory(Assembly.model_validate(record), {})
+    return replace(placed, part_numbers=placed.part_numbers | {TOOL_PART})
+
+
+def envelope_findings(*entries: dict[str, Any]) -> list[Finding]:
+    record = envelope_record([with_tools(bond("mag-a"), *entries)])
+    return ops.envelope_findings(record, holding_the_tool_part(record))
+
+
+def test_envelope_part_a_part_the_record_holds_gives_no_finding() -> None:
+    assert envelope_findings({"envelope_part": TOOL_PART}) == []
+
+
+def test_envelope_part_an_entry_with_neither_envelope_field_gives_no_finding() -> None:
+    assert envelope_findings({}) == []
+
+
+def test_envelope_part_unknown_part_is_an_error_at_the_entry_quoting_no_value() -> None:
+    [found] = envelope_findings({}, {"envelope_part": OTHER_PART})
+    assert (found.code, found.severity, found.path) == (
+        ops.ENVELOPE_PART_UNKNOWN,
+        Severity.error,
+        documents.ASSEMBLY.path,
+    )
+    assert (found.pointer, found.subject) == ("/operations/0/tool_access/1/envelope_part", "bond-mag-a")
+    for text in (found.message, found.action or ""):
+        assert OTHER_PART not in text
+        assert TOOL_NAME not in text
+        assert "bond-mag-a" not in text
+
+
+def test_envelope_conflict_an_entry_with_both_fields_is_an_error_at_the_entry_quoting_no_value() -> None:
+    [found] = envelope_findings({"envelope": ENVELOPE_FILE, "envelope_part": TOOL_PART})
+    assert (found.code, found.severity, found.path) == (
+        ops.ENVELOPE_CONFLICT,
+        Severity.error,
+        documents.ASSEMBLY.path,
+    )
+    assert (found.pointer, found.subject) == ("/operations/0/tool_access/0", "bond-mag-a")
+    for text in (found.message, found.action or ""):
+        assert TOOL_PART not in text
+        assert TOOL_NAME not in text
+
+
+def test_envelope_part_unknown_and_conflict_are_both_given_for_one_entry() -> None:
+    both = {"envelope": ENVELOPE_FILE, "envelope_part": OTHER_PART}
+    assert [found.code for found in envelope_findings(both)] == [
+        ops.ENVELOPE_PART_UNKNOWN,
+        ops.ENVELOPE_CONFLICT,
+    ]
+
+
+def test_envelope_findings_follow_step_order_and_skip_an_over_budget_inventory() -> None:
+    steps = [with_tools(bond(name), {"envelope_part": OTHER_PART}) for name in ("mag-b", "mag-a")]
+    record = envelope_record(steps)
+    placed = holding_the_tool_part(record)
+    assert [found.subject for found in ops.envelope_findings(record, placed)] == ["bond-mag-b", "bond-mag-a"]
+    too_big = replace(placed, refused=True, size_refusal=placed_refusal())
+    assert ops.envelope_findings(record, too_big) == []
+
+
+def placed_refusal() -> Finding:
+    """An over-budget refusal: the one a record with 32 nested subassemblies gets."""
+    record = unit_record()
+    above = "hanger"
+    for index in range(40):
+        record["subassemblies"].append({"id": f"n{index}", "title": "n", "parts": [LID], "parent": above})
+        above = f"n{index}"
+    refusal = inventory(Assembly.model_validate(record), {})[0].size_refusal
+    assert refusal is not None
+    return refusal
+
+
+def test_envelope_placement_is_the_operated_occurrences_composed_placement() -> None:
+    record = envelope_record([with_tools(bond("mag-a"), {"envelope_part": TOOL_PART})])
+    placed = holding_the_tool_part(record)
+    [found] = ops.envelope_placements(record, placed)
+    assert (found.step, found.entry, found.tool, found.occurrence) == ("bond-mag-a", 0, TOOL_NAME, "mag-a")
+    assert found.placement == placed.placements["mag-a"]
+    assert len(found.placement) == 2  # the subassembly's placement, then the occurrence's
+    pose = net_pose(found.placement)
+    assert pose is not None
+    assert not pose.identity
+    # The hanger turns 90 degrees about Z (x, y -> -y, x), then moves by (10, 20, 30): (1, 2, 3) -> (8, 21, 33).
+    assert [float(value) for value in pose.translation] == pytest.approx([8, 21, 33])
+
+
+def test_envelope_placement_ignores_the_steps_path_and_approach() -> None:
+    plain = with_tools(bond("mag-a"), {"envelope_part": TOOL_PART})
+    offset = with_tools(
+        {**bond("mag-a"), "path": {"start": [0, 0, 25]}},
+        {"envelope_part": TOOL_PART, "approach": [1, 0, 0]},
+    )
+    record = envelope_record([plain])
+    placed = holding_the_tool_part(record)
+    assert ops.normalize({"operations": [offset]}).items[0].path == ((0.0, 0.0, 25.0),)
+    assert ops.envelope_placements(envelope_record([offset]), placed) == ops.envelope_placements(
+        record, placed
+    )
+
+
+def test_envelope_placement_of_a_sub_build_id_is_the_units_base() -> None:
+    unit = with_tools(dict(PLACE), {"envelope_part": TOOL_PART})
+    record = envelope_record([dict(BENCH), bond("mag-a"), bond("mag-b"), unit])
+    placed = holding_the_tool_part(record)
+    [found] = ops.envelope_placements(record, placed)
+    assert (found.step, found.occurrence) == ("install-hanger", HANGER)
+    assert found.placement == placed.placements[HANGER]
+    assert found.placement != placed.placements["mag-a"]  # the base carries no placement of its own
+
+
+def test_envelope_placement_gives_one_row_per_tool_access_entry_in_step_order() -> None:
+    steps = [
+        with_tools(bond("mag-b"), {}, {"envelope_part": TOOL_PART}),
+        bond("mag-a"),  # no tool_access: no row
+    ]
+    record = envelope_record(steps)
+    rows = ops.envelope_placements(record, holding_the_tool_part(record))
+    assert [(row.step, row.entry, row.occurrence) for row in rows] == [
+        ("bond-mag-b", 0, "mag-b"),
+        ("bond-mag-b", 1, "mag-b"),
+    ]
+
+
+def test_envelope_placement_leaves_out_an_entry_whose_part_names_no_occurrence() -> None:
+    step = with_tools({**bond("mag-a"), "part": "@nowhere"}, {"envelope_part": TOOL_PART})
+    record = envelope_record([step])
+    assert ops.envelope_placements(record, holding_the_tool_part(record)) == ()
+
+
+def test_envelope_placement_from_a_refused_inventory_gives_none() -> None:
+    """`@mag-a` in two subassemblies refuses the inventory, so no placement is formed from it."""
+    record = envelope_record([with_tools(bond("mag-a"), {"envelope_part": TOOL_PART})])
+    usable = holding_the_tool_part(record)
+    assert len(ops.envelope_placements(record, usable)) == 1
+    record["subassemblies"].append({"id": "spare", "title": "Spare", "occurrences": ["@mag-a"]})
+    refused, _ = inventory(Assembly.model_validate(record), {})
+    assert refused.refused
+    assert ops.envelope_placements(record, refused) == ()
+
+
+def test_envelope_placement_from_an_over_budget_inventory_gives_none() -> None:
+    record = envelope_record([with_tools(bond("mag-a"), {"envelope_part": TOOL_PART})])
+    over = replace(holding_the_tool_part(record), refused=True, size_refusal=placed_refusal())
+    assert ops.envelope_placements(record, over) == ()
+
+
+def test_envelope_placement_of_steps_that_cannot_be_normalized_gives_none() -> None:
+    step = with_tools(bond("mag-a"), {"envelope_part": TOOL_PART})
+    record = envelope_record([step])
+    placed = holding_the_tool_part(record)
+    broken = envelope_record([{**step, "kind": "no_such_kind"}])
+    assert len(ops.envelope_placements(record, placed)) == 1
+    assert ops.envelope_placements(broken, placed) == ()
+    assert ops.envelope_findings(broken, placed) == []
