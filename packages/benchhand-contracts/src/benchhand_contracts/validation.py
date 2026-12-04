@@ -288,8 +288,8 @@ def _validator_in(registry: Registry, schema_id: str) -> Any:
 def _children(visit: _Visit) -> Iterable[tuple[str | int, Any]]:
     """The edges out of ``visit``'s value: an object's keys, a list's indices, none for a scalar. Raise
     :class:`_NotJson` at a mapping with a key that isn't a string, such as YAML's ``null`` or ``1``, and at any
-    other container, such as the tuples YAML's ``!!omap`` and ``!!pairs`` build or a set, since neither is
-    JSON and either could hide an edge back to an ancestor."""
+    other container, such as the tuples YAML's ``!!omap`` and ``!!pairs`` build, a set, or the bytes ``!!binary``
+    builds, since none is JSON and a container could hide an edge back to an ancestor."""
     value = visit.value
     if isinstance(value, dict):
         if not all(isinstance(key, str) for key in value):
@@ -297,7 +297,7 @@ def _children(visit: _Visit) -> Iterable[tuple[str | int, Any]]:
         return value.items()
     if isinstance(value, list):
         return enumerate(value)
-    if isinstance(value, Collection) and not isinstance(value, str | bytes | bytearray):
+    if isinstance(value, Collection) and not isinstance(value, str):
         raise _NotJson(visit.path())
     return ()
 

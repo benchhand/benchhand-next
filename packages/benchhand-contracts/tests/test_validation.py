@@ -644,8 +644,9 @@ def test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_
 
 
 # YAML builds containers JSON has no form for: !!omap and !!pairs give a list of tuples, which can alias back to
-# the list, !!set gives a set, and a mapping key can be null, a number or a boolean. Each is refused with the i-json
-# rule at the container, before a permissive schema could accept it or the walk could miss an edge through it.
+# the list, !!set gives a set, !!binary gives bytes, and a mapping key can be null, a number or a boolean. Each is
+# refused with the i-json rule at the container, before a permissive schema could accept it or the walk could miss
+# an edge through it.
 @pytest.mark.parametrize(
     ("text", "pointer", "public_pointer"),
     [
@@ -655,8 +656,9 @@ def test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_
         ("a: [1, {null: &loop [*loop]}]", "/a/1", "/*/1"),
         ("a: {1: &loop [*loop]}", "/a", "/*"),
         ("a: {true: x}", "/a", "/*"),
+        ("a: !!binary YQ==", "/a", "/*"),
     ],
-    ids=["omap-cycle", "pairs-cycle", "set", "null-key", "integer-key", "boolean-key"],
+    ids=["omap-cycle", "pairs-cycle", "set", "null-key", "integer-key", "boolean-key", "binary"],
 )
 def test_a_container_json_cannot_write_is_refused_at_the_container(
     text: str, pointer: str, public_pointer: str
