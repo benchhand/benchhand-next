@@ -62,8 +62,8 @@ from benchhand_core.flow.policy import (
 from benchhand_core.record import store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
-from benchhand_core.record.migrate import MigrationStatus, migrate
 from benchhand_core.storage import fences as fences_module
+from record_support import convert
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
 
@@ -132,7 +132,7 @@ def _tree(root: Path) -> dict[str, bytes]:
 
 
 def _decision_files(root: Path) -> list[str]:
-    return sorted(path.name for path in (root / "hw" / "decisions").glob("DR-*-policy-change.md"))
+    return sorted(path.name for path in (root / "design" / "decisions").glob("DR-*-policy-change.md"))
 
 
 # --- no policy file (FR-025, FR-033) -------------------------------------------------------------------------
@@ -172,12 +172,15 @@ def test_without_a_policy_file_an_agent_owned_step_delegates_and_a_commitment_as
 
 
 def test_a_migrated_project_without_a_policy_asks_at_every_gate(tmp_path: Path, legacy: Flow) -> None:
-    """FR-033's regression case: record migrate writes no policy, even for the prototype's key-gates profile."""
-    root = tmp_path / "migrated"
-    shutil.copytree(LAMP_ARM_HW, root / "hw")
-    product = root / "hw" / "product.yaml"
+    """FR-033's regression case: record migrate's rules write no policy, even for the prototype's key-gates
+    profile."""
+    prototype = tmp_path / "prototype" / "hw"
+    shutil.copytree(LAMP_ARM_HW, prototype)
+    product = prototype / "product.yaml"
     product.write_text(product.read_text().replace('human_approval: "all"', 'human_approval: "key"', 1))
-    assert migrate(root, apply=True).status == MigrationStatus.applied
+    root = tmp_path / "migrated"
+    convert(prototype, root)
+    assert not (root / "design" / "policy.yaml").exists()
 
     policy = _loaded(root, legacy)
 
@@ -411,7 +414,7 @@ def test_each_change_writes_one_decision_record_that_holds_it(lamp_arm: Path, le
         assert outcome.decision_id is not None
         [new] = sorted(set(_decision_files(lamp_arm)) - set(before))
         assert new.startswith(f"{outcome.decision_id}-")
-        written.append((lamp_arm / "hw" / "decisions" / new).read_text())
+        written.append((lamp_arm / "design" / "decisions" / new).read_text())
         assert outcome.policy == service.load().policy
 
     titles = [split_front_matter(text)[0]["title"] for text in written]
@@ -742,7 +745,7 @@ def test_a_refused_read_reports_the_recovery_its_own_session_ran(
     def failing_after_the_recovery(read: Callable[..., bytes | None]) -> Callable[..., bytes | None]:
         def confined(root: object, path: str, **options: Any) -> bytes | None:
             if read_fails and path == POLICY:
-                raise OSError(5, "failed: /a/host/path/hw/policy.yaml")
+                raise OSError(5, "failed: /a/host/path/design/policy.yaml")
             return read(root, path, **options)
 
         return confined
@@ -786,7 +789,7 @@ def test_an_os_error_on_the_sessions_own_read_is_an_unreadable_refusal(
     def failing_in_session(read: Callable[..., bytes | None]) -> Callable[..., bytes | None]:
         def confined(root: object, path: str, **options: Any) -> bytes | None:
             if in_session and path == POLICY:
-                raise PermissionError(13, "denied: /a/host/path/hw/policy.yaml")
+                raise PermissionError(13, "denied: /a/host/path/design/policy.yaml")
             return read(root, path, **options)
 
         return confined

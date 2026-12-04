@@ -6,7 +6,7 @@
 FR-033, FR-063, FR-074; research R3, R11).
 
 `PolicyService.load` holds the flow lock shared when its fence exists, so no flow write runs while it reads,
-and writes nothing (see `_policy_snapshot`). It reads hw/policy.yaml through the confined read, under
+and writes nothing (see `_policy_snapshot`). It reads design/policy.yaml through the confined read, under
 `flow.max_file_bytes` before the record store's own bound, and takes the bytes a reader takes through the write
 boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The bytes pass `file_bound`
 before they are parsed, and a file
@@ -36,7 +36,7 @@ every list's messages, each once, in the order first given, and holds only when 
 `standard` no rigor list runs.
 
 `PolicyService.set` makes one change, writes one decision record for it through the write boundary and its
-`DecisionWriter`, with hw/policy.yaml as the commit's effect (FR-030, FR-061). `benchhand policy set` is its only
+`DecisionWriter`, with design/policy.yaml as the commit's effect (FR-030, FR-061). `benchhand policy set` is its only
 caller outside tests (spec 009). The change refuses what the load would refuse, and writes nothing then. It
 settles any unsettled commit before it judges the request and reports that recovery on every outcome, and makes
 the change on the bytes its write session read, which the publish checks again (FR-061).
@@ -297,9 +297,11 @@ def _override_refusals(override: Mapping[str, Mode], declared: Mapping[str, bool
     findings: list[Finding] = []
     for gate, mode in override.items():
         if gate not in declared:
-            findings.append(error(OVERRIDE_UNDECLARED_GATE, documents.HW, _OVERRIDE_UNDECLARED, subject=gate))
+            findings.append(
+                error(OVERRIDE_UNDECLARED_GATE, documents.DESIGN, _OVERRIDE_UNDECLARED, subject=gate)
+            )
         elif mode is Mode.auto and gate in KEY_GATES:
-            findings.append(error(KEY_GATE_AUTO, documents.HW, _KEY_GATE_AUTO, subject=gate))
+            findings.append(error(KEY_GATE_AUTO, documents.DESIGN, _KEY_GATE_AUTO, subject=gate))
     return tuple(findings)
 
 
@@ -327,7 +329,7 @@ def _effective(
 
 
 def _parsed(raw: bytes, limits: FlowLimits) -> tuple[Policy | None, tuple[Finding, ...]]:
-    """The policy in `raw`, the bytes of hw/policy.yaml, once they are inside the file bounds and meet the
+    """The policy in `raw`, the bytes of design/policy.yaml, once they are inside the file bounds and meet the
     contract; else None with the findings."""
     issue = file_bound(POLICY, raw, limits)
     if issue is not None:
@@ -464,7 +466,7 @@ def _read_refusal(failure: Exception, limits: FlowLimits) -> tuple[Finding, ...]
 
 
 def _policy_bytes(limits: FlowLimits) -> FileReader:
-    """The confined read of hw/policy.yaml under `flow.max_file_bytes`, before the record store's own bound
+    """The confined read of design/policy.yaml under `flow.max_file_bytes`, before the record store's own bound
     (FR-063). A refused or failed read raises one of `_READ_FAILURES`."""
 
     def read(at: ProjectAnchor, path: str) -> bytes | None:
@@ -478,7 +480,7 @@ class _ChangedWhileRead(Exception):
 
 
 def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
-    """hw/policy.yaml's bytes as a reader takes them (FR-061), with the commit state as one snapshot. When the
+    """design/policy.yaml's bytes as a reader takes them (FR-061), with the commit state as one snapshot. When the
     flow's fence exists, the reader holds it shared, so no flow write runs while it reads. When it is absent, no
     writer has run: the reader takes no lock and creates nothing, and reads the commit state, the bytes, then the
     commit state again. A changed state, or a fence that appeared, raises `_ChangedWhileRead`."""
@@ -507,7 +509,7 @@ class PolicyService:
         object.__setattr__(self, "mode_override", MappingProxyType(dict(self.mode_override)))
 
     def load(self) -> PolicyLoad:
-        """The effective policy, from hw/policy.yaml as a reader takes it (FR-061), or the findings that refuse
+        """The effective policy, from design/policy.yaml as a reader takes it (FR-061), or the findings that refuse
         the file or the override, at most `flow.max_issues` of them and then one with the count of the rest. It
         reads the bytes and the commit state as one snapshot (`_policy_snapshot`), so a relaxation whose commit
         was superseded is never read, and it writes nothing. A flow write that ran while a reader without the
@@ -531,7 +533,7 @@ class PolicyService:
         return PolicyLoad(_effective(declared, policy, self.mode_override))
 
     def set(self, change: PolicyChange, *, today: datetime.date) -> PolicyChangeOutcome:
-        """Make `change` and write one decision record that holds it, dated `today`, with hw/policy.yaml's new
+        """Make `change` and write one decision record that holds it, dated `today`, with design/policy.yaml's new
         text as the commit's effect, through the write boundary (FR-030, FR-061). It refuses, writing nothing, a
         change the load would refuse, and any change while the policy file itself is refused.
 
