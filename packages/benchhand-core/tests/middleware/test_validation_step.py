@@ -608,7 +608,6 @@ def test_a_version_parts_payload_its_published_schema_refuses_is_withheld(
     result = tools.call(PARTS_TOOL, encoded({}))
 
     # The `not` and `if`/`else` rules are in the published schema only; the generated model passes those payloads.
-    assert (model_refusal is None) is model_accepts
     assert len(tools.bodies.calls) == 1
     assert result.status is EnvelopeStatus.error
     assert result.payload is None
@@ -617,6 +616,7 @@ def test_a_version_parts_payload_its_published_schema_refuses_is_withheld(
     assert SEED not in result.model_dump_json()
     assert_findings_match_contract(result.findings)
     assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+    assert (model_refusal is None) is model_accepts
 
 
 @pytest.mark.parametrize(
