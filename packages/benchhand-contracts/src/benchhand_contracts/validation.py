@@ -93,21 +93,17 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
 
     A NaN or Infinity is the only violation reported, since the schema can't judge one. So is a string or an
     object key that holds a lone surrogate, whose rule is ``I_JSON_RULE``: I-JSON (RFC 7493) forbids one, RFC 8785
-    can't write one, and no ECMAScript pattern the Rust engine also reads can refuse one.
+    can't write one, and no ECMAScript pattern the Rust engine also reads can refuse one. A list or object that
+    holds itself, as a recursive YAML alias builds one, is refused with the same rule at the container that
+    repeats its ancestor, since no JSON text can write it.
 
     ``registry`` replaces the packaged contracts, for a caller that judges schemas it has just written, such as
     the contracts generator. Nothing is cached for it."""
     catalog = _default_catalog() if registry is None else _catalog_of(registry)
     validator = _validator(schema_id) if registry is None else _validator_in(registry, schema_id)
-    parts = _non_finite_number(instance)
-    if parts is not None:
-        message = "NaN and Infinity are not JSON numbers"
-        violation = ContractViolation(schema_id, _pointer(parts), "", message)
-        return [_with_public_pointer(violation, parts, catalog)]
-    parts = _lone_surrogate(instance)
-    if parts is not None:
-        violation = ContractViolation(schema_id, _pointer(parts), "", I_JSON_RULE)
-        return [_with_public_pointer(violation, parts, catalog)]
+    boundary = _boundary_violation(schema_id, instance, catalog)
+    if boundary is not None:
+        return [boundary]
     errors = list(validator.iter_errors(instance))
     if not errors:
         return []
@@ -314,15 +310,38 @@ class _Visit:
         return tuple(reversed(parts))
 
 
+class _Cycle(Exception):
+    """A list or object inside itself, as a recursive YAML alias builds one. No JSON text can write it, so it isn't
+    I-JSON either."""
+
+    def __init__(self, parts: tuple[str | int, ...]) -> None:
+        super().__init__()
+        self.parts = parts
+        """The path to the container that repeats one of its ancestors."""
+
+
 def _first(value: Any, found: Callable[[_Visit], bool]) -> tuple[str | int, ...] | None:
     """The path to the first value, in document order, for whose visit ``found`` is true. The walk keeps its
-    own stack, so an instance of any depth can't exhaust Python's."""
-    stack = [_Visit(value)]
+    own stack, so an instance of any depth can't exhaust Python's. It keeps the identity of each container on
+    the current path and raises :class:`_Cycle` at one that holds itself, so a cyclic instance ends the walk.
+    A container met twice on different paths, such as a YAML alias used twice, is walked twice."""
+    open_containers: set[int] = set()
+    stack: list[tuple[_Visit, bool]] = [(_Visit(value), False)]
     while stack:
-        visit = stack.pop()
+        visit, leaving = stack.pop()
+        if leaving:
+            open_containers.remove(id(visit.value))
+            continue
         if found(visit):
             return visit.path()
-        stack.extend(_Visit(child, key, visit) for key, child in reversed(list(_children(visit.value))))
+        children = list(_children(visit.value))
+        if not children:
+            continue
+        if id(visit.value) in open_containers:
+            raise _Cycle(visit.path())
+        open_containers.add(id(visit.value))
+        stack.append((visit, True))
+        stack.extend((_Visit(child, key, visit), False) for key, child in reversed(children))
     return None
 
 
@@ -357,6 +376,24 @@ def _with_public_pointer(
 ) -> ContractViolation:
     violation.public_pointer = redacted_pointer(violation.schema_id, parts, registry=catalog.registry)
     return violation
+
+
+def _boundary_violation(schema_id: str, instance: Any, catalog: _Catalog) -> ContractViolation | None:
+    """The one violation of a value no schema keyword judges, which the schema must never see: a NaN or
+    Infinity, a string or key that holds a lone surrogate, or a container that holds itself."""
+    try:
+        parts = _non_finite_number(instance)
+        if parts is not None:
+            message = "NaN and Infinity are not JSON numbers"
+            violation = ContractViolation(schema_id, _pointer(parts), "", message)
+            return _with_public_pointer(violation, parts, catalog)
+        parts = _lone_surrogate(instance)
+    except _Cycle as cycle:
+        parts = cycle.parts
+    if parts is None:
+        return None
+    violation = ContractViolation(schema_id, _pointer(parts), "", I_JSON_RULE)
+    return _with_public_pointer(violation, parts, catalog)
 
 
 _Node = tuple[Any, Resolver]

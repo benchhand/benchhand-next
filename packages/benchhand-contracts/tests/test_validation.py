@@ -13,6 +13,7 @@ from importlib.resources import files
 from typing import Any
 
 import pytest
+import yaml
 from benchhand_contracts import (
     ContractViolation,
     UnknownSchemaError,
@@ -563,3 +564,55 @@ def test_a_key_under_a_ref_into_a_schema_whose_id_is_no_string_is_masked() -> No
         "$defs": {"odd": {"$id": 5, "properties": {"k": {"properties": {"name": {"type": "string"}}}}}},
     }
     assert _redacted(schema, "a", "name") == "/a/*"
+
+
+# A recursive YAML alias builds a list or mapping that holds itself. No JSON text can write one, so the walk
+# that runs before the schema refuses it with the i-json rule at the container that repeats its ancestor.
+COMMON_ID = f"{CONTRACTS}record/common.schema.json"  # its root accepts any JSON value
+
+
+@pytest.mark.parametrize(
+    ("text", "pointer", "public_pointer"),
+    [("- &loop [*loop]", "/0/0", "/0/0"), ("a: &loop {b: *loop}", "/a/b", "/*/*")],
+    ids=["list", "mapping"],
+)
+def test_a_container_that_holds_itself_is_refused_not_walked_forever(
+    text: str, pointer: str, public_pointer: str
+) -> None:
+    instance = yaml.safe_load(text)
+    (found,) = violations(COMMON_ID, instance)
+    assert (found.pointer, found.public_pointer, found.schema_path, found.message) == (
+        pointer,
+        public_pointer,
+        "",
+        validation.I_JSON_RULE,
+    )
+    with pytest.raises(ContractViolation, match="i-json"):
+        validate(COMMON_ID, instance)
+
+
+def test_a_container_reached_twice_without_a_cycle_is_accepted() -> None:
+    instance = yaml.safe_load("a: &shared {k: [1]}\nb: *shared\nc: [*shared, *shared]")
+    assert instance["a"] is instance["b"]
+    assert violations(COMMON_ID, instance) == []
+    instance["a"]["k"].append(float("nan"))  # every path to the shared node is still walked
+    (found,) = violations(COMMON_ID, instance)
+    assert found.pointer == "/a/k/1"
+
+
+DEEP = 100_000
+"""Levels of nesting, past Python's default call-stack depth."""
+
+
+def test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_is_refused() -> None:
+    shared: dict[str, Any] = {"k": "fine"}
+    root: list[Any] = []
+    level = root
+    for _ in range(DEEP - 1):
+        inner: list[Any] = [shared]
+        level.append(inner)
+        level = inner
+    assert violations(COMMON_ID, root) == []
+    level.append(root)
+    (found,) = violations(COMMON_ID, root)
+    assert (found.pointer, found.message) == ("/0" + "/1" * (DEEP - 1), validation.I_JSON_RULE)
