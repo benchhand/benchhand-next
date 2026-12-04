@@ -272,7 +272,6 @@ def test_every_complete_sealed_snapshot_still_reads_and_its_bytes_are_untouched(
     snapshot = read_snapshot(record, current)
     assert snapshot.assembly
     assert snapshot.parts
-    assert snapshot.parts
     assert hashes(record) == before
 
 
@@ -293,8 +292,9 @@ def test_the_replay_snapshots_upgrade_document_by_document_but_are_refused_whole
         assert upgraded
         if relative == "product.yaml":
             assert "record_version: 3" in upgraded
+    current = load_record(request.getfixturevalue("migrated_v2"))
     with pytest.raises(RecordError):
-        read_snapshot(record, load_record(request.getfixturevalue("migrated_v2")))
+        read_snapshot(record, current)
     assert hashes(record) == before
 
 
