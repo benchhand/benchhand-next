@@ -158,7 +158,9 @@ def test_a_submodule_resolves_its_own_branch(submodule: Path) -> None:
 # --- unsupported gitdir: targets ----------------------------------------------------------------------------
 
 
-def test_a_gitdir_naming_another_repositorys_git_folder_is_unsupported(project: Path, base: Path) -> None:
+def test_a_gitdir_naming_the_git_folder_of_another_repository_is_unsupported(
+    project: Path, base: Path
+) -> None:
     other = _repository(base / "other")
     (project / ".git").write_text(f"gitdir: {other / '.git'}\n")
 
