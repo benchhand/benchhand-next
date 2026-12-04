@@ -344,7 +344,7 @@ A store-level unit of several file writes (FR-006, FR-080, FR-081). It is a func
 
 | Step | Rule |
 | --- | --- |
-| lock | take the writer lock `.benchhand/record-txn/lock`; a held lock refuses with `record.busy` |
+| lock | take spec 001's `.benchhand/flow/.lock` first when the transaction writes a flow-effect target or allocates a decision id (`bhn-6rao`, 012 FR-005). Then take the writer lock `.benchhand/record-txn/lock`, never the reverse. A held writer lock refuses with `record.busy` |
 | allocate | a new decision id is chosen under the lock, the next free `DR-###` |
 | resolve | each target resolves under the record root with no symlink component and is a regular file or absent, else `record.path_refused` and nothing is written |
 | journal | write each target's earlier bytes, or its absence, to `.benchhand/record-txn/journal/` and flush it; then bump the generation |
