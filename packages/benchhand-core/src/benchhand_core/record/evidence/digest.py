@@ -55,6 +55,12 @@ def cited_bundles(record: RecordView) -> set[str]:
     return {path for path in found if isinstance(path, str)}
 
 
+def disposition_bundles(record: RecordView) -> set[str]:
+    """The producer bundles the finding dispositions name, whose manifests the inventory holds."""
+    found = {mapping(disposition.get("producer")).get("bundle") for disposition in record.dispositions}
+    return {path for path in found if isinstance(path, str)}
+
+
 def cited_paths(record: RecordView, bundles: Iterable[str]) -> set[str]:
     """The hw/ paths the inventory needs beside the ledger files and the sources directory: cited
     artifacts and bundle manifests, dispositioned and packet bundle manifests, and named source artifacts."""

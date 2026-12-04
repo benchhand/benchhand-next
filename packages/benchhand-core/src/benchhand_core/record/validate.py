@@ -23,6 +23,7 @@ from benchhand_core.record.rules import (
     criteria_drift,
     decisions,
     drawing,
+    evidence_anchor,
     evidence_cells,
     interfaces,
     nesting,
@@ -134,6 +135,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         findings.extend(commitments.check(read.product))
         # Past the part-folder limit no part record was read, so only product.yaml's own drawing check runs.
         findings.extend(drawing.check(read.product, read.parts))
+        findings.extend(evidence_anchor.check(root, read))
     if read.trials is not None:
         # a refused decision's record exists, so a trial citing it is no unknown decision (FR-026)
         known = read.decisions.keys() | read.refused_decisions
