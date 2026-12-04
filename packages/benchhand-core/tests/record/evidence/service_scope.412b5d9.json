@@ -2424,53 +2424,6 @@
     "working_prototype": true
    }
   },
-  "process.casting.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.casting.defects": {
    "cad_valid": {
     "(none)": true,
@@ -2660,53 +2613,6 @@
    }
   },
   "process.cnc.access": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
-  "process.cnc.coverage": {
    "cad_valid": {
     "(none)": true,
     "appearance_concept": true,
@@ -3035,53 +2941,6 @@
     "working_prototype": true
    }
   },
-  "process.coating.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.drilling.access": {
    "cad_valid": {
     "(none)": true,
@@ -3129,101 +2988,7 @@
     "working_prototype": true
    }
   },
-  "process.drilling.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.drilling.feature": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
-  "process.extrusion.coverage": {
    "cad_valid": {
     "(none)": true,
     "appearance_concept": true,
@@ -3318,53 +3083,6 @@
    }
   },
   "process.extrusion.secondary": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
-  "process.fdm.coverage": {
    "cad_valid": {
     "(none)": true,
     "appearance_concept": true,
@@ -3740,53 +3458,6 @@
     "working_prototype": true
    }
   },
-  "process.finishing.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.inspection.access": {
    "cad_valid": {
     "(none)": true,
@@ -3881,53 +3552,6 @@
     "working_prototype": true
    }
   },
-  "process.inspection.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.joining.access": {
    "cad_valid": {
     "(none)": true,
@@ -3975,101 +3599,7 @@
     "working_prototype": true
    }
   },
-  "process.joining.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.joining.distortion": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
-  "process.laser.coverage": {
    "cad_valid": {
     "(none)": true,
     "appearance_concept": true,
@@ -4398,53 +3928,6 @@
     "working_prototype": true
    }
   },
-  "process.moulding.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.moulding.defects": {
    "cad_valid": {
     "(none)": true,
@@ -4587,53 +4070,6 @@
    }
   },
   "process.moulding.walls": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
-  "process.plasma.coverage": {
    "cad_valid": {
     "(none)": true,
     "appearance_concept": true,
@@ -4868,53 +4304,6 @@
     "working_prototype": true
    }
   },
-  "process.purchased.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.reaming.access": {
    "cad_valid": {
     "(none)": true,
@@ -4963,100 +4352,6 @@
    }
   },
   "process.reaming.allowance": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
-  "process.reaming.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
-  "process.resin.coverage": {
    "cad_valid": {
     "(none)": true,
     "appearance_concept": true,
@@ -5432,53 +4727,6 @@
     "working_prototype": true
    }
   },
-  "process.sheet_forming.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.sheet_forming.distortion": {
    "cad_valid": {
     "(none)": true,
@@ -5667,101 +4915,7 @@
     "working_prototype": true
    }
   },
-  "process.tapping.coverage": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
   "process.tapping.engagement": {
-   "cad_valid": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "geometrically_manufacturable": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "physically_validated": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "process_planned": {
-    "(none)": true,
-    "appearance_concept": true,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   },
-   "simulation_supported": {
-    "(none)": true,
-    "appearance_concept": false,
-    "fit_assembly": true,
-    "functional_demo": true,
-    "production": true,
-    "safety_critical": true,
-    "working_prototype": true
-   }
-  },
-  "process.waterjet.coverage": {
    "cad_valid": {
     "(none)": true,
     "appearance_concept": true,

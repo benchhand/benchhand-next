@@ -74,7 +74,6 @@ def families() -> list[str]:
     for kind, checks in mi.PROCESS_CHECKS.items():
         prefix = "purchase" if kind == "purchased" else f"process.{kind}"
         found.update(f"{prefix}.{family}" for family, _level, _stage in checks)
-        found.add(f"process.{kind}.coverage")
     found.update(family for _function, family, _level in mi._FUNCTION_CHECKS)
     found.update(f"{prefix}.{level}" for prefix in LEVEL_PREFIXES for level in mi.EVIDENCE_LEVELS)
     return sorted(found)
