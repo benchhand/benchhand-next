@@ -93,6 +93,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.category_ambiguous` | error | an occurrence maps to no filter category or to two | FR-051 |
 | (no category finding) | n/a | an occurrence whose part number has no part record yet isn't categorised: an explicit one gives `assembly.unknown_part`, and the template's implicit placeholder is covered by `record.no_parts` from the parts stage on. A part record that doesn't read isn't categorised either; the reader's finding on it blocks | FR-051 |
 | `assembly.subassembly_parent_unknown`, `assembly.subassembly_cycle` | error | nesting | FR-011 |
+| `assembly.subassembly_duplicate` | error | a subassembly id defined again after its first definition; one finding on each repeat, and the inventory is refused | FR-011 |
 | `assembly.final_assembly_repeated` | error | a second subassembly marked `final_assembly` | FR-013 |
 | `existing.base`, `existing.sub_build_member` | error | an existing occurrence as a build's base, or as a member of a sub-build | FR-007 |
 | `existing.installed` | error | an existing occurrence as the `part` of a joining kind, `close` or `bench` | FR-008 |

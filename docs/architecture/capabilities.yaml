@@ -3255,6 +3255,58 @@ capabilities:
     adrs:
       - 23
 
+  - id: units-model
+    title: Units model, quantities and dimensions
+    purpose: 'The one quantity type of every contract: a value or a
+      closed interval in a unit of one closed list, each unit with one
+      dimension and an exact conversion to the canonical unit of its
+      dimension. On main, record/units.py converts and compares
+      quantities in the canonical unit and reports an incomparable or
+      overflowing one as a finding (record.unit_incomparable,
+      record.unit_overflow), never as a pass. Planned, under bhn-gi0j:
+      the validator findings record.unit_unknown and
+      record.unit_dimension_mismatch. Modules:
+      benchhand_contracts.quantity and benchhand_core/record/units.py.'
+    layer: core
+    container: containers.md:record
+    phase: 2
+    status: partial
+    scope: baseline
+    evidence:
+      - packages/benchhand-contracts/src/benchhand_contracts/quantity.py:36
+      - packages/benchhand-core/src/benchhand_core/record/units.py:33
+      - packages/benchhand-core/src/benchhand_core/record/units.py:34
+      - packages/benchhand-core/src/benchhand_core/record/units.py:60
+      - packages/benchhand-core/src/benchhand_core/record/units.py:79
+    note: 'Finding codes. record.unit_incomparable and
+      record.unit_overflow are in code
+      (packages/benchhand-core/src/benchhand_core/record/units.py:33,
+      :34; specs/005-record-model-extensions/data-model.md:64, :69).
+      record.unit_unknown (specs/005-record-model-extensions/spec.md:623;
+      specs/005-record-model-extensions/data-model.md:26) and
+      record.unit_dimension_mismatch
+      (specs/005-record-model-extensions/spec.md:621;
+      specs/005-record-model-extensions/data-model.md:50) are planned:
+      the validator keyword that gives them is bead bhn-gi0j, not built.
+      The design-parameter capability of spec 005 is a separate entry.
+      The entry is named at specs/005-record-model-extensions/plan.md:288
+      and its phase at plan.md:32-35.'
+    source:
+      kind: plan
+      ref: specs/005-record-model-extensions/plan.md:288
+    owner:
+      - packages/benchhand-contracts
+      - packages/benchhand-core
+    contracts:
+      - common/quantity.schema.json
+    depends_on:
+      - contracts-pipeline
+      - record-store
+    adrs:
+      - 17
+    no_tool_reason: A library the record service and the validator call;
+      it has no tool of its own.
+
 # MCP tools. input and output are contract references or `not yet defined`;
 # output is the envelope payload, since every result is the envelope. Where
 # the plan is silent, access follows what the prototype command writes: a

@@ -366,7 +366,9 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
 **Subassemblies**
 
 - **FR-011**: The record MUST be able to nest a subassembly in another. Validate MUST refuse a nesting that
-  names an unknown subassembly or makes a cycle. (Source: owner decision 2026-11-28, product tree item 1.)
+  names an unknown subassembly or makes a cycle. Validate MUST also refuse a subassembly id defined twice: each
+  repeat gets `assembly.subassembly_duplicate` and the inventory is refused. (Source: owner decision
+  2026-11-28, product tree item 1.)
 - **FR-012**: A subassembly MUST accept its own placement, applied to every member by the pose and the
   static checks. (Source: IR-029, deferred to this capability by `docs/specs/record-validation.md`.)
 - **FR-013**: The product tree's subassemblies MUST be the record's subassemblies. At most one subassembly MAY
