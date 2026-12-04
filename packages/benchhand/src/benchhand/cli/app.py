@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from benchhand_core.record.migrate import Migration
 
 app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical CAD.")
-record = typer.Typer(no_args_is_help=True, help="Work on a project's hw/ record.")
+record = typer.Typer(no_args_is_help=True, help="Work on a project's design/ record.")
 app.add_typer(record, name="record")
 
 

@@ -196,6 +196,7 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(name, str(tmp_path / folder))
     project = tmp_path / "project"
     shutil.copytree(LAMP_ARM_HW, project / "hw")
+    (project / "design").mkdir()  # the record folder marks the project (spec 003, FR-001)
     monkeypatch.chdir(project)
     provider = InMemoryProvider({RECORD_MIGRATION.key: InMemoryFlag("on", {"on": True, "off": False})})
     monkeypatch.setattr(edge_module, "file_provider", lambda: provider)

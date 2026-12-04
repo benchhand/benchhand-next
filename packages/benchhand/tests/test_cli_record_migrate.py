@@ -46,30 +46,23 @@ def invoke(make_edge: MakeEdge) -> Invoke:
     return run
 
 
-def test_record_migrate_with_a_relative_hw_path_prints_the_plan_applies_it_and_undoes_it(
+def test_record_migrate_with_a_relative_hw_path_prints_the_plan_and_apply_and_undo_refuse_as_deprecated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invoke: Invoke
 ) -> None:
+    """Migrate is deprecated (spec 003, FR-002): the dry run still prints the plan; --apply, --resume and --undo
+    refuse with migrate.deprecated, exit 1 and change no byte."""
     shutil.copytree(LAMP_ARM_HW, tmp_path / "hw")
     monkeypatch.chdir(tmp_path)
-    before = _tree(Path("hw"))
+    before = _tree(tmp_path)
     dry = invoke(["record", "migrate", "hw"])
     assert dry.exit_code == 0, dry.output
     assert "-record_version: 2\n+record_version: 3\n" in dry.output
     assert dry.output.endswith("ready: 10 files\n")
-    assert _tree(Path("hw")) == before
-    applied = invoke(["record", "migrate", "--apply", "hw"])
-    assert applied.exit_code == 0, applied.output
-    assert applied.output.endswith("applied: 10 of 10 files\n")
-    [undo_line] = [line for line in applied.output.splitlines() if line.startswith("to undo: ")]
-    command = undo_line.removeprefix("to undo: ")
-    backup = command.removeprefix("benchhand record migrate --undo ")
-    assert command.startswith("benchhand record migrate --undo ") and Path(backup).is_absolute()
-    again = invoke(["record", "migrate", "hw"])
-    assert again.output.endswith("current: 0 files\n")
-    undone = invoke(["record", "migrate", "--undo", backup])
-    assert undone.exit_code == 0, undone.output
-    assert undone.output.endswith("undone: 10 files\n")
-    assert _tree(Path("hw")) == before
+    for args in (["--apply", "hw"], ["--apply", "--resume", "hw"], ["--undo", str(tmp_path / "backup")]):
+        refused = invoke(["record", "migrate", *args])
+        assert refused.exit_code == 1, refused.output
+        assert "error migrate.deprecated hw" in refused.output
+    assert _tree(tmp_path) == before
 
 
 def test_record_migrate_exits_1_on_a_refusal_and_2_on_bad_arguments(tmp_path: Path, invoke: Invoke) -> None:
