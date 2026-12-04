@@ -30,6 +30,7 @@ from benchhand_core.record.rules import (
     retention,
     stage_documents,
     trials,
+    urls,
     verification,
     visibility,
 )
@@ -124,6 +125,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     read = read_record(root)
     findings = stage_documents.check(read, stage_outputs)
     findings.extend(decisions.check(read))
+    findings.extend(urls.check(read))
     if read.parts_too_large:
         findings.extend([*_part_skips(), *margins_check(read)])
     else:
