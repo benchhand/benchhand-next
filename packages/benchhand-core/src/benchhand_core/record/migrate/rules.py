@@ -42,7 +42,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         id="human-approval",
         documents=(f"{LEGACY}/product.yaml",),
-        changes="flow.profile.human_approval and its flow.profile.asked entry are removed; no hw/policy.yaml "
+        changes="flow.profile.human_approval and its flow.profile.asked entry are removed; no design/policy.yaml "
         "is written, so every gate asks, and a value other than all is reported",
         source="1903d0a0 (#307, the project-start profile)",
         fixture=_fixture("human-approval"),

@@ -30,18 +30,18 @@ The record service reads `record_version: 3` only. It refuses any other value, o
 
 | Document | Removed | Notes |
 |---|---|---|
-| `hw/product.yaml` | `flow.profile.human_approval`, and its key in `flow.profile.asked` | `hw/policy.yaml` now sets how each gate asks. A migrated record has no policy file, so every gate asks ([Decided defaults](#decided-defaults)). |
+| `hw/product.yaml` | `flow.profile.human_approval`, and its key in `flow.profile.asked` | `design/policy.yaml` now sets how each gate asks. A migrated record has no policy file, so every gate asks ([Decided defaults](#decided-defaults)). |
 
 ## New documents
 
-- **`hw/policy.yaml`** (`policy.schema.json`): `{policy_version: 1, default, gates}`. `default` is `ask`, `chat` or `auto`, and is `ask` when left out. `gates` maps a gate id (`^[a-z][a-z0-9_]*$`) to `{mode, decision}`. Any mode other than `ask` cites the decision that records it, and so does a `default` other than `ask`. A record without the file asks at every gate. The prototype has no counterpart, so migration writes no file.
+- **`design/policy.yaml`** (`policy.schema.json`): `{policy_version: 1, default, gates}`. `default` is `ask`, `chat` or `auto`, and is `ask` when left out. `gates` maps a gate id (`^[a-z][a-z0-9_]*$`) to `{mode, decision}`. Any mode other than `ask` cites the decision that records it, and so does a `default` other than `ask`. A record without the file asks at every gate. The prototype has no counterpart, so migration writes no file.
 
 ## Decision record format
 
 Prototype decisions are MADR 4.0.0 files. The front matter holds `status` (`proposed`, `accepted`, `rejected` or `deprecated`), `date`, `superseded-by`, an optional `gate: {from, to}`, `decision-makers`, `consulted` and `informed`. The body has required MADR sections. Record v3 keeps the file name `hw/decisions/DR-###-<slug>.md` and changes the rest (`decision.schema.json`):
 
 - The front matter carries `id` (matching the file name), `title` (taken from the body's `# ` heading, which the body keeps), `date` and a discriminated `kind`.
-- `kind: gate` records a flow gate: `status` is `approved`, `provisional` or `void`, plus `gate`, `stage` and optionally `version`, `evidence[]`, `supersedes[]` and `approval{channel, by, quote}`. `channel` is `app`, `form`, `chat` or `auto`. An approved gate carries `approval` unless the policy mode of its gate is `auto`. Validation checks this against `hw/policy.yaml`.
+- `kind: gate` records a flow gate: `status` is `approved`, `provisional` or `void`, plus `gate`, `stage` and optionally `version`, `evidence[]`, `supersedes[]` and `approval{channel, by, quote}`. `channel` is `app`, `form`, `chat` or `auto`. An approved gate carries `approval` unless the policy mode of its gate is `auto`. Validation checks this against `design/policy.yaml`.
 - `kind: design` records a design decision: `status` is `proposed`, `accepted`, `rejected` or `superseded`. `superseded` is now stored, and it names its replacements in `superseded_by` (renamed from `superseded-by`). `decision-makers` becomes `decision_makers`. `consulted` and `informed` keep their names.
 - The Markdown body stays as written. No section is required.
 - A decision cited as the approval of a freeze (`flow.frozen.decision`), an engineering change (`flow.change.decision`) or the flow profile (`flow.profile.decision`) must be a gate with status `approved` or a design decision with status `accepted`.
@@ -119,7 +119,7 @@ The CLI is `benchhand record migrate HW`, where `HW` is the project's prototype 
 
 The supervisor settled the first three open items as conservative, reversible defaults (2026-11-25). The owner decided the fourth on 2026-11-27.
 
-1. **`flow.profile.human_approval`.** Migration writes no `hw/policy.yaml`, so every gate asks, which is the v3 default. It removes the key and its `flow.profile.asked` entry. A value other than `all` let a passing full check approve the middle gates without the user. For such a value, the info finding `migrate.gates_now_ask` says those gates now ask, and its action says how to set `hw/policy.yaml`.
+1. **`flow.profile.human_approval`.** Migration writes no `design/policy.yaml`, so every gate asks, which is the v3 default. It removes the key and its `flow.profile.asked` entry. A value other than `all` let a passing full check approve the middle gates without the user. For such a value, the info finding `migrate.gates_now_ask` says those gates now ask, and its action says how to set `design/policy.yaml`.
 2. **A MADR decision with `gate: {from, to}`** stays `kind: design` with its mapped status. It does not become `kind: gate`, because a migrated record has no approval channel, approver or quote to give it. Each such file gets the info finding `migrate.gate_decision`.
    - The `gate` key becomes `migrated_gate: {from, to}` (`decision.schema.json` 1.2.0), with the same two stages. The trace is provenance only and grants no consent. A move to the hybrid flow profile takes an unconfirmed commitment from an accepted one, on the gate the profile puts on that edge, and never a brief (spec 001, FR-075). The trace names no version, so the move reads the version from its version facts, and refuses while they can't supply it. A trace on an edge the profile puts no gate on gives nothing, and the preview warns about it with `flow.migration.trace_ungated` (provisional).
    - Only `record migrate` writes `migrated_gate`. That is an exception to spec 001's FR-018 and FR-061, under which the engine is the normal writer, through the write boundary. The engine only reads the trace, and its write boundary refuses a decision that carries one with `flow.write.migrated_gate` (spec 012, FR-053).
