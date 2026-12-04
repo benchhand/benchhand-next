@@ -1314,6 +1314,29 @@ def test_an_instructions_edit_leaves_the_product_exports_fresh(built: tuple[Path
     assert statuses(run(root))[PRODUCT_EXPORTS]["result"] != "stale"
 
 
+def test_editing_a_profile_named_instructions_stales_the_product_exports(built: tuple[Path, str]) -> None:
+    """Spec 006 FR-027, review round 2: only an assembly operation's `instructions` field is display text. A
+    profile may be named `instructions` (^[a-z][a-z0-9_-]*$), and editing it must still stale the row."""
+    root, version_sha = built
+    profile = {
+        "input_unit": "deg",
+        "output_unit": "mm",
+        "period_deg": 360,
+        "interpolation": "linear",
+        "samples": [[0, 0], [180, 1]],
+    }
+    edit_assembly(root, lambda data: data.update(profiles={"instructions": profile}))
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(root, lambda data: data["profiles"]["instructions"]["samples"].__setitem__(1, [180, 2]))
+    assert current_fingerprints(root, subject) != before
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
+
+
 def test_moving_a_context_or_tooling_occurrence_stales_the_product_exports(built: tuple[Path, str]) -> None:
     """Intentional, stated limit (spec 006 FR-027, review round 1): the product row's `occurrences` value
     covers every occurrence, not only product ones, so moving a tooling placement stales it too. That fails

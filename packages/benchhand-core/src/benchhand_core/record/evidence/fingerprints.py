@@ -142,14 +142,20 @@ def _without(data: Any, *keys: str) -> Any:
     return {k: v for k, v in data.items() if k not in keys} if isinstance(data, Mapping) else data
 
 
-def without_instructions(data: Any) -> Any:
-    """`data` with every `instructions` key removed at any depth. Instructions are display text for the build
-    guide and the assembly sheets; no check reads them, so no fingerprint may cover them (FR-027)."""
-    if isinstance(data, Mapping):
-        return {k: without_instructions(v) for k, v in data.items() if k != "instructions"}
-    if isinstance(data, list):
-        return [without_instructions(child) for child in data]
-    return data
+def without_instructions(operations: Any) -> Any:
+    """`operations` with the `instructions` field removed from each operation entry only. Instructions are
+    display text for the build guide and the assembly sheets; no check reads them, so no fingerprint may cover
+    them (FR-027). Other keys, such as a user-named profile, are never touched."""
+    if isinstance(operations, list):
+        return [_without(op, "instructions") for op in operations]
+    return operations
+
+
+def assembly_without_instructions(assembly: Any) -> Any:
+    """`assembly` with its top-level `operations` projected through `without_instructions`."""
+    if isinstance(assembly, Mapping) and "operations" in assembly:
+        return {**assembly, "operations": without_instructions(assembly["operations"])}
+    return assembly
 
 
 def _get(data: Any, *path: str) -> Any:
@@ -213,7 +219,7 @@ class _Values:
         refuse_too_large(record.assembly)
         self.record, self.inventory, self.geometry = record, inventory, geometry
         self.use_case = record.use_case or None
-        self.assembly = without_instructions(record.assembly)
+        self.assembly = assembly_without_instructions(record.assembly)
         self.operations = [
             op for op in items(without_instructions(record.operations)) if isinstance(op, Mapping)
         ]
