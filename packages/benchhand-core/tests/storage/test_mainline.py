@@ -649,12 +649,14 @@ def test_a_commondir_ending_in_a_space_is_walked_with_it(worktree: Path, repo: P
 # --- a linked worktree of a submodule (round 2, finding 2) --------------------------------------------------
 
 
-@pytest.fixture
-def submodule_worktree(submodule: Path, base: Path) -> Path:
-    """A linked worktree of the submodule `sub` on the branch `subwt`; its admin folder is
-    `super/.git/modules/sub/worktrees/subwt`."""
-    _git(submodule, "worktree", "add", "-q", "-b", "subwt", str(base / "subwt"))
-    return base / "subwt"
+@pytest.fixture(params=["in-super", "outside"])
+def submodule_worktree(submodule: Path, base: Path, request: pytest.FixtureRequest) -> Path:
+    """A linked worktree of the submodule `sub` on the branch `subwt`, inside the superproject or outside it;
+    its admin folder is `super/.git/modules/sub/worktrees/subwt`. Inside, its `.git` file lies below `<super>`,
+    so its target also matches the submodule layout by path."""
+    folder = base / "super" / "wts" if request.param == "in-super" else base
+    _git(submodule, "worktree", "add", "-q", "-b", "subwt", str(folder / "subwt"))
+    return folder / "subwt"
 
 
 def _submodule_admin(base: Path, name: str) -> Path:
