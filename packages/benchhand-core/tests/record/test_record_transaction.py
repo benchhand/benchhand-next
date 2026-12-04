@@ -28,6 +28,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.config import REGISTRY, ConfigPaths, load_config, resolve_limits
+from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
+from benchhand_core.flow.commits import commit_states
+from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordTooLargeError, RecordTransactionError, WorkLimit
 from benchhand_core.record.model import as_json
@@ -785,3 +789,271 @@ def test_a_read_of_a_project_with_no_machine_folder_creates_none(lamp_arm: Path)
     store.read_record(lamp_arm)
     validate(lamp_arm)
     assert not (lamp_arm / ".benchhand").exists()
+
+
+# --- round 1: durability of new folders ---------------------------------------------------------------------
+
+
+def test_a_new_folder_is_flushed_into_its_parent_before_the_first_replace_and_the_journal_delete(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-081's durability (PR #184 review r1, P1): on a project with no .benchhand/, a transaction writes a file
+    into a part folder it creates. Every flush and rename is noted. The project, .benchhand/'s parent, and
+    .benchhand/, record-txn/'s parent, are flushed before the first target is replaced; hw/parts/, the new part
+    folder's parent, before the journal is deleted."""
+    part = documents.part("LMP-0099").path
+    text = (lamp_arm / documents.part("LMP-0001").path).read_text(encoding="utf-8")
+    events: list[tuple[str, Any]] = []
+    real_fsync, real_rename = os.fsync, os.rename
+
+    def fsync(fd: int) -> None:
+        status = os.fstat(fd)
+        events.append(("fsync", (status.st_dev, status.st_ino)))
+        real_fsync(fd)
+
+    def rename(
+        source: str, target: str, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
+    ) -> None:
+        events.append(("rename", target))
+        real_rename(source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "rename", rename)
+    assert not (lamp_arm / ".benchhand").exists() and not (lamp_arm / part).parent.exists()
+
+    commit(lamp_arm, {part: text})
+
+    def flushed(path: Path) -> int:
+        status = path.stat()
+        return events.index(("fsync", (status.st_dev, status.st_ino)))
+
+    first_replace = events.index(("rename", Path(part).name))
+    [deleted] = [
+        index
+        for index, (kind, name) in enumerate(events)
+        if kind == "rename" and str(name).startswith(store._DISCARD_PREFIX)
+    ]
+    assert flushed(lamp_arm) < first_replace
+    assert flushed(lamp_arm / ".benchhand") < first_replace
+    assert first_replace < deleted
+    assert flushed(lamp_arm / documents.PARTS_DIR) < deleted
+    assert (lamp_arm / part).read_text(encoding="utf-8") == text
+
+
+# --- round 1: live contention is record.busy ------------------------------------------------------------------
+
+
+def test_a_save_that_meets_a_live_flow_transaction_is_refused_with_one_record_busy(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SC-017 (PR #184 review r1, medium): a child holds a transaction of product.yaml, a flow effect target,
+    mid-way, with both locks and its journal. A save of another file in a thread here is refused with exactly one
+    record.busy before it waits for any lock, and changes no record file and no transaction state; the child then
+    commits."""
+    writes = {PRODUCT: changed_pair(lamp_arm)[PRODUCT]}
+    blocked_or_done = wait_flagged(monkeypatch, "saver")
+    results: list[Any] = []
+
+    def save() -> None:
+        try:
+            results.append(
+                store.save_document_text(
+                    lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n"
+                )
+            )
+        except BaseException as failure:  # handed to the test, which asserts on it
+            results.append(failure)
+        finally:
+            blocked_or_done.set()
+
+    with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": PRODUCT}) as process:
+        assert _line(process) == "stopped\n"
+        before = tree(lamp_arm, documents.HW) | tree(lamp_arm, store.TXN_FOLDER)
+        thread = threading.Thread(target=save, name="saver")
+        thread.start()
+        assert blocked_or_done.wait(WAIT)
+        answered = list(results)  # empty when the save waits for a lock instead
+        after = tree(lamp_arm, documents.HW) | tree(lamp_arm, store.TXN_FOLDER)
+        assert finish(process).startswith("committed")
+        thread.join(WAIT)
+
+    assert not thread.is_alive()
+    assert len(answered) == 1 and isinstance(answered[0], RecordError)
+    assert codes(answered[0]) == ["record.busy"]
+    assert after == before
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == writes[PRODUCT]
+
+
+# --- round 1: the effective journal bounds, checked before the reads they bound -----------------------------
+
+
+def lowered(tmp_path: Path, **values: int) -> store.JournalLimits:
+    """The journal bounds in force when a project's benchhand.toml sets `values` in its [record] table."""
+    project = tmp_path / "config" / "benchhand.toml"
+    project.parent.mkdir()
+    project.write_text("[record]\n" + "".join(f"{key} = {value}\n" for key, value in values.items()))
+    loaded = load_config(ConfigPaths(None, project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+    assert loaded.findings == () and resolved.findings == ()
+    return store.JournalLimits.resolved(resolved)
+
+
+def record_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The record files read through `bounded_read`, in order."""
+    reads: list[str] = []
+    real = store.bounded_read
+
+    def bounded_read(stream: Any, path: str, limit: WorkLimit | None) -> bytes:
+        if path.startswith(f"{documents.HW}/"):
+            reads.append(path)
+        return real(stream, path, limit)
+
+    monkeypatch.setattr(store, "bounded_read", bounded_read)
+    return reads
+
+
+def test_the_journal_bounds_in_force_are_the_project_lowered_ones(tmp_path: Path) -> None:
+    limits = lowered(tmp_path, max_journal_entries=3, max_journal_bytes=4096)
+    assert limits == store.JournalLimits(
+        WorkLimit("record.max_journal_entries", 3, "entries"),
+        WorkLimit("record.max_journal_bytes", 4096, "bytes"),
+    )
+    assert store.JournalLimits.default() == store.JournalLimits(
+        store.MAX_JOURNAL_ENTRIES, store.MAX_JOURNAL_BYTES
+    )
+
+
+def test_a_transaction_past_the_lowered_entry_bound_reads_no_earlier_bytes(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CWE-400 (PR #184 review r1, medium): with a project's record.max_journal_entries lowered to 1, a
+    transaction of two files is refused with record.too_large at that bound before it reads either file."""
+    limits = lowered(tmp_path, max_journal_entries=1)
+    texts = changed_pair(lamp_arm)
+    reads = record_reads(monkeypatch)
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordTooLargeError) as caught:
+        with store.RecordTransaction(lamp_arm, targets=list(texts), limits=limits) as transaction:
+            for path, text in texts.items():
+                transaction.write(path, text)
+
+    assert (caught.value.path, caught.value.limit) == (store.TXN_JOURNAL, limits.entries)
+    assert reads == []
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_transaction_past_the_lowered_byte_bound_stops_before_the_read_that_would_pass_it(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CWE-400 (PR #184 review r1, medium): with a project's record.max_journal_bytes lowered to one byte more
+    than product.yaml, a transaction of product.yaml and requirements.yaml reads product.yaml, then is refused
+    with record.too_large at that bound, by requirements.yaml's size, before it reads requirements.yaml."""
+    limits = lowered(tmp_path, max_journal_bytes=(lamp_arm / PRODUCT).stat().st_size + 1)
+    texts = changed_pair(lamp_arm)
+    assert list(texts) == [PRODUCT, REQUIREMENTS]
+    reads = record_reads(monkeypatch)
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordTooLargeError) as caught:
+        with store.RecordTransaction(lamp_arm, targets=list(texts), limits=limits) as transaction:
+            for path, text in texts.items():
+                transaction.write(path, text)
+
+    assert (caught.value.path, caught.value.limit) == (store.TXN_JOURNAL, limits.total_bytes)
+    assert reads == [PRODUCT]
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- round 1: the seam with spec 001's write boundary --------------------------------------------------------
+
+
+def boundary_write(root: Path, text: str) -> tuple[WriteOutcome, dict[str, bytes | None], list[str]]:
+    """One publication through the real write boundary: a decision and product.yaml's new `text`. It gives the
+    outcome, the files the session read and the codes of its record journal settle."""
+    with WriteBoundary(root, RecordStoreDecisionWriter()).write([PRODUCT]) as session:
+        read = dict(session.state.files)
+        settled = [finding.code for finding in session.state.records]
+        outcome = session.commit(store.read_decision(root, SOURCE_DECISION), {PRODUCT: text})
+    return outcome, read, settled
+
+
+def test_the_boundary_settles_a_killed_record_writers_journal_before_it_reads_and_its_write_survives(
+    lamp_arm: Path,
+) -> None:
+    """PR #184 review r1, P1 (spec 001 FR-061 with 005 FR-081): a record writer is killed after its first write,
+    product.yaml. A boundary publication then reads product.yaml as it was before that writer, publishes its own
+    text, and leaves no journal, so no later store open puts older bytes over the publication."""
+    before = record_files(lamp_arm)
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    assert record_files(lamp_arm) != before
+    flow_text = before[PRODUCT].decode() + "# moved by the flow\n"
+
+    outcome, read, settled = boundary_write(lamp_arm, flow_text)
+
+    assert read[PRODUCT] == before[PRODUCT]
+    assert settled == ["record.transaction_recovered"]
+    assert outcome.written and outcome.findings == ()
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+    assert store.recover(lamp_arm) == []
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == flow_text
+    assert (lamp_arm / REQUIREMENTS).read_bytes() == before[REQUIREMENTS]
+
+
+def test_the_boundary_refuses_to_publish_over_a_record_journal_it_cant_restore(lamp_arm: Path) -> None:
+    """PR #184 review r1, P1, failing closed: after a killed record writer, its journal's manifest is garbled. A
+    boundary publication is refused with record.transaction_unrecoverable naming the journal; no commit is
+    published, no file changes and the journal stays."""
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    _garbled_manifest(lamp_arm / store.TXN_JOURNAL)
+    left = record_files(lamp_arm)
+
+    outcome, _, settled = boundary_write(lamp_arm, left[PRODUCT].decode() + "# moved by the flow\n")
+
+    assert not outcome.written
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("record.transaction_unrecoverable", store.TXN_JOURNAL)
+    ]
+    assert settled == ["record.transaction_unrecoverable"]
+    assert commit_states(lamp_arm) == {}
+    assert record_files(lamp_arm) == left
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+
+
+def record_allocation(root: Path, slug: str) -> str:
+    """A new decision through a record transaction that allocates its id; it gives the id."""
+    source = store.read_decision(root, SOURCE_DECISION)
+    with store.RecordTransaction(root, allocates=True) as transaction:
+        found = transaction.allocate_decision_id()
+        mine = dataclasses.replace(source, slug=slug, front=source.front.model_copy(update={"id": found}))
+        transaction.write(*store.render_new_decision(mine))
+    return found
+
+
+def boundary_allocation(root: Path, slug: str) -> str | None:
+    outcome, _, _ = boundary_write(root, (root / PRODUCT).read_text(encoding="utf-8") + f"# {slug}\n")
+    assert outcome.findings == (), slug
+    return outcome.decision_id
+
+
+@pytest.mark.parametrize("first", ["record", "boundary"])
+def test_the_boundary_and_a_record_transaction_share_one_decision_id_allocator(
+    lamp_arm: Path, first: str
+) -> None:
+    """PR #184 review r1, P1 (spec 001 FR-061, spec 012 FR-005): the real write boundary and a record transaction
+    that allocates take turns, each writer order, four decisions in all, so the boundary has a flow parent when
+    the record writer's id is newer. Every decision gets the next id, each held by one file, and none is reused."""
+    writers = {"record": record_allocation, "boundary": boundary_allocation}
+    second = "boundary" if first == "record" else "record"
+    order = [first, second, first, second]
+
+    ids = [writers[name](lamp_arm, f"{name}-{turn}") for turn, name in enumerate(order)]
+
+    assert ids == ["DR-011", "DR-012", "DR-013", "DR-014"]
+    held = sorted(path.name[:6] for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[1-4]-*.md"))
+    assert held == ids
+    assert sorted(commit_states(lamp_arm)) == [
+        ids[turn] for turn, name in enumerate(order) if name == "boundary"
+    ]

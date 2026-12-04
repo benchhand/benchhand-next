@@ -8,14 +8,21 @@ Every engine write that pairs a decision with its effect goes through `WriteBoun
 flock on `.benchhand/flow/.lock` once and holds it from the recovery and the read of the parent through `.done`,
 so between benchhand writers the hash check and the replace are one critical section:
 
-1. **Recover.** Before the call validates its own step, `write` settles the newest commit when it isn't done.
+1. **Recover.** Before the call validates its own step, `write` settles what an interrupted record transaction
+   left (`record.store.settle_journal`, spec 005 FR-081), under the flock it already holds, so a record
+   journal's restore never lands over this call's commit; a journal that can't be restored refuses the call's
+   commit with `record.transaction_unrecoverable`, and the flow's own recovery doesn't run. It then settles the
+   newest commit when it isn't done.
    It reports what it did apart from the call's own outcome, and a recovery that finds a conflict refuses the
    call's own commit with that conflict.
 2. **Read.** `write` then reads each record file the call names and keeps its bytes, the parent (the last
-   settled commit) and the highest decision id a decision file holds, and gives a `WriteSession`. The caller
+   settled commit) and the call's decision id, and gives a `WriteSession`. The caller
    validates its step from `session.state.files`, the bytes the final re-check compares with.
-3. **Assemble.** `WriteSession.commit` derives the decision id from the parent, the parent's number plus one,
-   or before the first commit one more than the highest decision id read. It renders the decision through the
+3. **Assemble.** `WriteSession.commit` uses the decision id `write` took, under the flock, from the project's
+   one allocator, `record.store.next_decision_id`, which every record transaction that allocates also calls
+   under the flock: one past every id a decision file or a commit holds (spec 001, FR-061; spec 012, FR-005).
+   It renders the
+   decision through the
    `DecisionWriter`, checks every file against the work bounds it will be read back under, and writes the
    decision, each effect's new text, the bytes each effect target held, and the parent into an assembly
    folder beside the commits.
@@ -68,14 +75,11 @@ from benchhand_core.flow.commits import (
     check_sizes,
     commit_states,
     decision_at,
-    decision_id,
     discard_assembly,
     flow_path,
-    highest_decision,
     last_settled,
     mark,
     marker_conflicts,
-    number,
     prune,
     publish,
     read_commit,
@@ -94,10 +98,16 @@ from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
 from benchhand_core.flow.records import safe_path
 from benchhand_core.flow.swap import CONFLICTING, has_sidecar, keep_aside, plan, resolve, settle
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordTooLargeError
-from benchhand_core.record.finding import error
+from benchhand_core.record.errors import RecordError, RecordTooLargeError
+from benchhand_core.record.finding import Severity, error
 from benchhand_core.record.model import Decision
-from benchhand_core.record.store import DECISION_FILE, FLOW_EFFECT_DOCUMENTS, flow_lock
+from benchhand_core.record.store import (
+    DECISION_FILE,
+    FLOW_EFFECT_DOCUMENTS,
+    flow_lock,
+    next_decision_id,
+    settle_journal,
+)
 
 _CHANGED = "this file changed after the call read it"
 _STALE_PARENT = "another flow write settled after the call read the record"
@@ -136,13 +146,21 @@ class Recovery:
 
 @dataclass(frozen=True)
 class ReadState:
-    """What a call read: the bytes of each record file (None when absent), the parent and the highest decision
-    id, with the recovery the call did first. The caller validates its step from these bytes."""
+    """What a call read: the bytes of each record file (None when absent), the parent and the decision id the
+    project's allocator gave under the flock, with the recovery the call did first. `records` are the findings of
+    the record journal's settle before it: an info when it restored one, or the errors that refuse the call's
+    commit. The caller validates its step from these bytes."""
 
     files: Mapping[str, bytes | None]
     parent: str | None
-    highest_decision: int
+    decision_id: str
     recovery: Recovery | None = None
+    records: tuple[Finding, ...] = ()
+
+    @property
+    def refusal(self) -> tuple[Finding, ...]:
+        """The record journal's errors, which refuse the commit."""
+        return tuple(finding for finding in self.records if finding.severity is Severity.error)
 
 
 @dataclass(frozen=True)
@@ -176,6 +194,14 @@ class SnapshotReadError(Exception):
 
 def _conflicts(paths: Iterable[str], message: str) -> tuple[Finding, ...]:
     return tuple(error(CONFLICT, safe_path(path), message) for path in paths)
+
+
+def _settle_records(at: ProjectAnchor) -> tuple[Finding, ...]:
+    """Settle a record journal under the held flock: what it restored, or the findings that refuse the commit."""
+    try:
+        return tuple(settle_journal(at.fd))
+    except RecordError as refusal:
+        return tuple(refusal.findings())
 
 
 def _sha256(root: Root, path: str) -> str | None:
@@ -303,6 +329,8 @@ class WriteSession:
         self._open = False
         _check_effects(self.state, effects)
         recovery = self.state.recovery
+        if self.state.refusal:
+            return WriteOutcome(None, self.state.refusal, recovery)
         if recovery is not None and recovery.findings:
             return WriteOutcome(None, recovery.findings, recovery)
         if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
@@ -336,7 +364,9 @@ class WriteBoundary:
         of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061)."""
         with project_anchor(self.root) as at, flow_lock(at.fd):
             bound = dataclasses.replace(self, root=at)
-            recovery = bound._recover()
+            records = _settle_records(at)
+            refused = any(finding.severity is Severity.error for finding in records)
+            recovery = None if refused else bound._recover()
             if read is None:
                 files = {path: read_confined(at, path) for path in paths}
             else:
@@ -345,19 +375,23 @@ class WriteBoundary:
                 except Exception as failure:
                     raise SnapshotReadError(failure, recovery) from failure
             parent = last_settled(commit_states(at))
-            session = WriteSession(bound, ReadState(files, parent, highest_decision(at), recovery))
+            state = ReadState(files, parent, next_decision_id(at.fd), recovery, records)
+            session = WriteSession(bound, state)
             try:
                 yield session
             finally:
                 session.close()
 
     def recover(self) -> Recovery | None:
-        """Settle the newest commit under the flock, as a write's recovery does, and report it."""
+        """Settle a record journal and then the newest commit under the flock, as a write's recovery does, and
+        report the commit's. A record journal that can't be restored raises its `RecordTransactionError`, and
+        the commit is left as it is."""
         with project_anchor(self.root) as at, flow_lock(at.fd):
+            settle_journal(at.fd)
             return dataclasses.replace(self, root=at)._recover()
 
     def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
-        key = decision_id((number(state.parent) if state.parent else state.highest_decision) + 1)
+        key = state.decision_id
         refusal = self._refusal(state, key)
         if refusal:
             return WriteOutcome(None, refusal, state.recovery)
