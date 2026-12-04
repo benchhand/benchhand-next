@@ -1,0 +1,731 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The record transaction (spec 005, FR-006, FR-080, FR-081, SC-017; data-model.md, Record transaction; beads
+bhn-t442 and bhn-6rao): one writer at a time, the flow lock before the record transaction lock, a journal of
+earlier bytes that the next store open restores, and reads that see one committed state.
+
+Every test runs on a copy of the migrated lamp-arm record in tmp_path. A second writer is a real child process
+that stops at a named write and waits for its input to close, or a thread of this one; each step waits on a line,
+an event or a flock probe, never on a timer, and every wait is bounded by WAIT so a hang fails the test."""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import fcntl
+import json
+import os
+import select
+import signal
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_core.record import documents, store
+from benchhand_core.record.errors import RecordError, RecordTooLargeError, RecordTransactionError, WorkLimit
+from benchhand_core.record.model import as_json
+from benchhand_core.record.validate import validate
+from benchhand_core.storage import fences as fences_module
+
+WAIT = 60  # seconds: the most any step waits for another process or thread
+PRODUCT = documents.PRODUCT.path
+REQUIREMENTS = documents.REQUIREMENTS.path
+INTERFACES = documents.INTERFACES.path
+ASSEMBLY = documents.ASSEMBLY.path
+SOURCE_DECISION = "DR-004-bushings-lampholder-insert-and-retaining-rings-for-production.md"
+NEXT_FREE = "DR-011"  # the lamp-arm record holds DR-001 to DR-005 and DR-010
+OLD_TOLERANCE, NEW_TOLERANCE = 'general_tolerance: "ISO 2768-m"', 'general_tolerance: "ISO 2768-f"'
+OUTSIDE_TEXT = b"a file outside the project\n"
+
+_CHILD = r"""
+import dataclasses, json, sys
+from pathlib import Path
+
+from benchhand_core.record import store
+
+root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
+real = store._replace_through
+stopped = []
+
+def replaced_then_wait(fds, folders, name, path, text):
+    real(fds, folders, name, path, text)
+    if not stopped and path.startswith(plan["stop_after"]):
+        stopped.append(path)
+        print("stopped", flush=True)
+        sys.stdin.read()
+
+store._replace_through = replaced_then_wait
+
+def decision(decision_id):
+    source = store.read_decision(root, plan["source"])
+    front = source.front.model_copy(update={"id": decision_id})
+    return dataclasses.replace(source, slug=plan["slug"], front=front)
+
+found = None
+if plan["kind"] == "save_decision":
+    found = plan["id"]
+    store.save_decision(root, decision(found))
+else:
+    allocates = plan["kind"] == "allocate"
+    with store.RecordTransaction(root, targets=list(plan["writes"]), allocates=allocates) as transaction:
+        if allocates:
+            found = transaction.allocate_decision_id()
+            transaction.write(*store.render_new_decision(decision(found)))
+        for path, text in plan["writes"].items():
+            transaction.write(path, text)
+print("committed " + json.dumps(found), flush=True)
+"""
+"""A writer process: it runs the transaction `plan` names, says `stopped` after its first replace of a path
+that starts with `plan["stop_after"]`, waits there for its input to close, and says `committed` at the end."""
+
+_FLOW_HOLDER = """
+import sys
+from pathlib import Path
+
+from benchhand_core.record.store import flow_lock
+
+with flow_lock(Path(sys.argv[1])):
+    print("held", flush=True)
+    sys.stdin.read()
+"""
+"""A flow write boundary stand-in: it holds only spec 001's flow lock until its input closes."""
+
+
+# --- helpers ------------------------------------------------------------------------------------------------
+
+
+def tree(root: Path, below: str = "") -> dict[str, bytes]:
+    """Every file under `root`/`below` with its bytes, by its path from `root`."""
+    top = root / below
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in top.rglob("*") if path.is_file()}
+
+
+def record_files(root: Path) -> dict[str, bytes]:
+    return tree(root, documents.DESIGN)
+
+
+def changed_pair(root: Path, tag: str = "changed") -> dict[str, str]:
+    """New texts of product.yaml and requirements.yaml: a finer general tolerance, and a first rationale `tag`."""
+    product = (root / PRODUCT).read_text(encoding="utf-8")
+    assert OLD_TOLERANCE in product
+    requirements = (root / REQUIREMENTS).read_text(encoding="utf-8")
+    rationale = store.read_document(root, documents.REQUIREMENTS).requirements[0].rationale
+    assert rationale and f'"{rationale}"' in requirements
+    return {
+        PRODUCT: product.replace(OLD_TOLERANCE, NEW_TOLERANCE),
+        REQUIREMENTS: requirements.replace(f'"{rationale}"', f'"{tag}"', 1),
+    }
+
+
+def pair_of(read: store.RecordRead) -> tuple[str, str]:
+    """The state a read saw of the pair `changed_pair` writes: the tolerance and the first rationale."""
+    assert read.product is not None and read.requirements is not None
+    return as_json(read.product)["general_tolerance"], as_json(read.requirements)["requirements"][0][
+        "rationale"
+    ]
+
+
+def commit(root: Path, writes: dict[str, str]) -> None:
+    with store.RecordTransaction(root, targets=list(writes)) as transaction:
+        for path, text in writes.items():
+            transaction.write(path, text)
+
+
+def codes(caught: pytest.ExceptionInfo[RecordError] | RecordError) -> list[str]:
+    error = caught.value if isinstance(caught, pytest.ExceptionInfo) else caught
+    return [finding.code for finding in error.findings()]
+
+
+def transaction_codes(read: store.RecordRead) -> list[str]:
+    return [error.code for error in read.errors if isinstance(error, RecordTransactionError)]
+
+
+def _line(process: subprocess.Popen[str]) -> str:
+    """The next line the child writes, waiting at most WAIT seconds."""
+    assert process.stdout is not None
+    ready, _, _ = select.select([process.stdout], [], [], WAIT)
+    assert ready, "the child wrote nothing in time"
+    return process.stdout.readline()
+
+
+@contextlib.contextmanager
+def writer(root: Path, plan: dict[str, Any], script: str = _CHILD) -> Iterator[subprocess.Popen[str]]:
+    """A child writer, killed on the way out if it is still running."""
+    command = [sys.executable, "-c", script, str(root), json.dumps(plan)]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(WAIT)
+
+
+def finish(process: subprocess.Popen[str]) -> str:
+    """Let a stopped child go on, and give the rest of its output once it exits cleanly."""
+    out, _ = process.communicate(timeout=WAIT)
+    assert process.returncode == 0, out
+    return out
+
+
+def kill(process: subprocess.Popen[str]) -> None:
+    process.send_signal(signal.SIGKILL)
+    assert process.wait(WAIT) == -signal.SIGKILL
+
+
+def held(path: Path) -> bool:
+    """Whether another open holds the file or folder at `path` under any flock; False when it is absent."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def interrupted(root: Path, writes: dict[str, str], stop_after: str) -> None:
+    """A transaction of `writes` in a child process, killed once it has replaced `stop_after`."""
+    plan = {"kind": "writes", "writes": writes, "stop_after": stop_after}
+    with writer(root, plan) as process:
+        assert _line(process) == "stopped\n"
+        kill(process)
+
+
+def wait_flagged(monkeypatch: pytest.MonkeyPatch, thread_name: str) -> threading.Event:
+    """An event set when the thread `thread_name` would wait for an exclusive flock another open holds."""
+    waiting = threading.Event()
+    real_flock = fences_module.fcntl.flock
+
+    def flock(fd: int, operation: int) -> None:
+        if threading.current_thread().name == thread_name and operation == fcntl.LOCK_EX:
+            try:
+                return real_flock(fd, operation | fcntl.LOCK_NB)
+            except BlockingIOError:
+                waiting.set()
+        return real_flock(fd, operation)
+
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    return waiting
+
+
+def run_in_thread(name: str, work: Callable[[], Any], results: list[Any]) -> threading.Thread:
+    def run() -> None:
+        try:
+            results.append(work())
+        except BaseException as failure:  # handed to the test, which asserts on it
+            results.append(failure)
+
+    thread = threading.Thread(target=run, name=name)
+    thread.start()
+    return thread
+
+
+# --- write and fail -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("failing", "landed"),
+    [(2, False), (4, True)],
+    ids=["refused-after-the-first-write", "failing-once-the-last-write-landed"],
+)
+def test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, failing: int, landed: bool
+) -> None:
+    """FR-006 and the bead's first criterion, through save_record (lead ruling 2): a save that changes two files,
+    creates a part file and changes a decision fails on its second write, or once its fourth and last write has
+    landed. Every file is byte-identical to before, the created part file is gone, and no journal is left."""
+    record = store.load_record(lamp_arm)
+    texts = changed_pair(lamp_arm)
+    record.product = store.document_from_text(documents.PRODUCT, texts[PRODUCT])
+    record.requirements = store.document_from_text(documents.REQUIREMENTS, texts[REQUIREMENTS])
+    record.parts["LMP-0099"] = record.parts["LMP-0001"].model_copy(update={"pn": "LMP-0099"})
+    decision = record.decisions["DR-004"]
+    record.decisions["DR-004"] = dataclasses.replace(decision, body=f"{decision.body}\nA later note.\n")
+    before = record_files(lamp_arm)
+    real = store._replace_through
+    written: list[str] = []
+
+    def replace(fds: list[int], folders: list[str], name: str, path: str, text: str | bytes) -> None:
+        if path.startswith(f"{documents.DESIGN}/"):
+            written.append(path)
+            if len(written) == failing:
+                if landed:
+                    real(fds, folders, name, path, text)
+                raise OSError(28, "the disk at /Users/someone is full")
+        real(fds, folders, name, path, text)
+
+    monkeypatch.setattr(store, "_replace_through", replace)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_record(lamp_arm, record)
+
+    assert caught.value.message == "cannot be written: the system refused it (ENOSPC)"
+    assert "/Users/someone" not in str(caught.value)
+    order = [PRODUCT, REQUIREMENTS, "design/parts/LMP-0099/part.yaml", documents.decision_path(SOURCE_DECISION)]
+    assert written[:failing] == order[:failing]  # then the roll-back's own writes
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+    assert store.read_record(lamp_arm).errors == []
+
+
+# --- one writer at a time -----------------------------------------------------------------------------------
+
+
+def test_a_second_writer_is_refused_with_one_record_busy_and_writes_nothing(lamp_arm: Path) -> None:
+    """SC-017: a child holds a transaction of two files mid-way, after its first write. A second transaction
+    from this process is refused with one record.busy and changes no record file and no transaction state; the
+    child then commits."""
+    writes = {
+        REQUIREMENTS: changed_pair(lamp_arm)[REQUIREMENTS],
+        INTERFACES: (lamp_arm / INTERFACES).read_text(),
+    }
+    with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": REQUIREMENTS}) as process:
+        assert _line(process) == "stopped\n"
+        before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+
+        with pytest.raises(RecordError) as caught:
+            store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n")
+
+        after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+        assert finish(process).startswith("committed")
+
+    assert codes(caught) == ["record.busy"]
+    assert after == before
+    assert (lamp_arm / REQUIREMENTS).read_text(encoding="utf-8") == writes[REQUIREMENTS]
+
+
+@pytest.mark.parametrize("holder", ["allocate", "save_decision"])
+def test_a_decision_id_is_allocated_under_the_flow_lock_so_two_writers_never_share_one(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, holder: str
+) -> None:
+    """FR-081's allocation, and the contention test of lead ruling 1 (bhn-6rao, spec 012 FR-005): a child writes a
+    new decision, by a transaction that allocates its id or by save_decision, and stops before it commits. A
+    transaction here that allocates an id waits for the flow lock, so it allocates only once the child's decision
+    is in place: the two ids differ, and each is held by one file."""
+    plan = {
+        "kind": holder,
+        "writes": {},
+        "stop_after": f"{documents.DECISIONS_DIR}/",
+        "source": SOURCE_DECISION,
+    }
+    plan |= {"slug": "child-decision", "id": NEXT_FREE}
+    waiting = wait_flagged(monkeypatch, "allocator")
+    results: list[Any] = []
+
+    def allocate() -> str:
+        source = store.read_decision(lamp_arm, SOURCE_DECISION)
+        with store.RecordTransaction(lamp_arm, allocates=True) as transaction:
+            found = transaction.allocate_decision_id()
+            front = source.front.model_copy(update={"id": found})
+            transaction.write(
+                *store.render_new_decision(dataclasses.replace(source, slug="this-one", front=front))
+            )
+        return found
+
+    with writer(lamp_arm, plan) as process:
+        assert _line(process) == "stopped\n"
+        thread = run_in_thread("allocator", allocate, results)
+        assert waiting.wait(WAIT)
+        child = json.loads(finish(process).removeprefix("committed "))
+        thread.join(WAIT)
+
+    assert not thread.is_alive()
+    [mine] = results
+    assert child == NEXT_FREE and mine == "DR-012"
+    names = sorted(path.name for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[12]-*.md"))
+    assert names == ["DR-011-child-decision.md", "DR-012-this-one.md"]
+
+
+def test_the_flow_lock_is_taken_before_the_record_transaction_lock(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lead ruling 1 (bhn-6rao): a transaction that writes a flow effect target takes `.benchhand/flow/.lock`,
+    waiting, and only then `.benchhand/record-txn/lock`, without waiting. Every exclusive flock it takes is noted
+    by the file it locks."""
+    taken: list[tuple[tuple[int, int], int]] = []
+    real_flock = fences_module.fcntl.flock
+
+    def flock(fd: int, operation: int) -> None:
+        if not operation & fcntl.LOCK_UN:
+            status = os.fstat(fd)
+            taken.append(((status.st_dev, status.st_ino), operation))
+        return real_flock(fd, operation)
+
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
+
+    def identity(path: str) -> tuple[int, int]:
+        status = (lamp_arm / path).stat()
+        return status.st_dev, status.st_ino
+
+    order = [
+        (identity_, operation) for identity_, operation in taken if identity_ != identity(".benchhand/flow")
+    ]
+    assert order == [
+        (identity(store.FLOW_LOCK_PATH), fcntl.LOCK_EX),
+        (identity(store.TXN_LOCK), fcntl.LOCK_EX | fcntl.LOCK_NB),
+    ]
+
+
+def test_a_writer_waiting_for_the_flow_lock_holds_no_record_transaction_lock(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lead ruling 1 (bhn-6rao): while another process holds the flow lock, a transaction of a flow effect target
+    waits for it holding nothing of `.benchhand/record-txn/lock`, so it never takes that lock before the flow
+    lock; a transaction of other files meanwhile writes."""
+    store.recover(lamp_arm)  # the lock files exist
+    waiting = wait_flagged(monkeypatch, "flow-writer")
+    results: list[Any] = []
+    texts = changed_pair(lamp_arm)
+    with writer(lamp_arm, {}, _FLOW_HOLDER) as process:
+        assert _line(process) == "held\n"
+        thread = run_in_thread("flow-writer", lambda: commit(lamp_arm, {PRODUCT: texts[PRODUCT]}), results)
+        assert waiting.wait(WAIT)
+        txn_lock_held_while_waiting = held(lamp_arm / store.TXN_LOCK)
+        commit(
+            lamp_arm, {REQUIREMENTS: texts[REQUIREMENTS]}
+        )  # not a flow effect target: it needs no flow lock
+        finish(process)
+        thread.join(WAIT)
+
+    assert not txn_lock_held_while_waiting
+    assert not thread.is_alive() and results == [None]
+    assert record_files(lamp_arm)[PRODUCT].decode() == texts[PRODUCT]
+    assert record_files(lamp_arm)[REQUIREMENTS].decode() == texts[REQUIREMENTS]
+
+
+def test_a_new_decision_id_that_is_taken_or_malformed_is_refused(lamp_arm: Path) -> None:
+    """FR-005 and FR-081: under the lock, an existing id is refused, a malformed one too, and nothing is written."""
+    before = record_files(lamp_arm)
+    with store.RecordTransaction(lamp_arm, allocates=True) as transaction:
+        with pytest.raises(RecordError) as taken:
+            transaction.claim_decision_id("DR-004")
+        with pytest.raises(RecordError) as malformed:
+            transaction.claim_decision_id("DR-4")
+        transaction.claim_decision_id(NEXT_FREE)
+        assert transaction.allocate_decision_id() == "DR-012"  # past the claimed one
+
+    assert codes(taken) == ["decision.duplicate"] and codes(malformed) == ["decision.file_name"]
+    assert record_files(lamp_arm) == before
+
+
+# --- recovery -----------------------------------------------------------------------------------------------
+
+
+def test_a_writer_killed_after_its_first_write_is_rolled_back_by_the_next_store_open(lamp_arm: Path) -> None:
+    """SC-017 and the bead's fourth criterion: a child killed after its first of two writes leaves the journal.
+    A reader reports the transaction open and restores nothing; the next store open restores every file
+    byte-identical and reports one record.transaction_recovered; then the record reads."""
+    before = record_files(lamp_arm)
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    assert record_files(lamp_arm) != before  # the first write landed
+
+    assert transaction_codes(store.read_record(lamp_arm)) == ["record.transaction_open"]
+    assert record_files(lamp_arm) != before  # a reader never restores
+    recovered = store.recover(lamp_arm)
+
+    assert [(finding.code, finding.severity.value, finding.path) for finding in recovered] == [
+        ("record.transaction_recovered", "info", store.TXN_JOURNAL)
+    ]
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+    assert store.read_record(lamp_arm).errors == []
+    assert store.recover(lamp_arm) == []
+
+
+def _unreadable_manifest(journal: Path) -> None:
+    (journal / "manifest.json").chmod(0o000)
+
+
+def _garbled_manifest(journal: Path) -> None:
+    (journal / "manifest.json").write_bytes(b"{not json")
+
+
+def _damaged_entry(journal: Path) -> None:
+    (journal / "0").write_bytes(b"other bytes\n")
+
+
+def _missing_entry(journal: Path) -> None:
+    (journal / "0").unlink()
+
+
+def _journal_not_a_folder(journal: Path) -> None:
+    for entry in journal.iterdir():
+        entry.unlink()
+    journal.rmdir()
+    journal.write_bytes(b"")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+@pytest.mark.parametrize(
+    "spoil", [_unreadable_manifest, _garbled_manifest, _damaged_entry, _missing_entry, _journal_not_a_folder]
+)
+def test_a_journal_that_cant_be_restored_refuses_every_write(
+    lamp_arm: Path, spoil: Callable[[Path], None]
+) -> None:
+    """The bead's fourth criterion, failing closed: a journal that can't be read, parsed or checked against its
+    sizes and digests is never taken as absent. The next store open and every later write are refused with
+    record.transaction_unrecoverable naming the journal, and no file changes."""
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    journal = lamp_arm / store.TXN_JOURNAL
+    spoil(journal)
+    left = record_files(lamp_arm)
+    try:
+        with pytest.raises(RecordTransactionError) as on_open:
+            store.recover(lamp_arm)
+        with pytest.raises(RecordTransactionError) as on_write:
+            store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n")
+    finally:
+        if journal.is_dir() and (journal / "manifest.json").exists():
+            (journal / "manifest.json").chmod(0o600)
+
+    for caught in (on_open, on_write):
+        assert caught.value.code == "record.transaction_unrecoverable"
+        assert caught.value.path == store.TXN_JOURNAL
+        assert str(lamp_arm) not in str(caught.value.findings())
+    assert record_files(lamp_arm) == left
+    assert os.path.lexists(journal)
+
+
+def test_a_restore_target_replaced_by_a_link_outside_the_root_is_refused(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """FR-080 and the bead's last criterion: after an interrupted transaction, its first target is replaced by a
+    link to a file outside the root. The restore is refused with record.path_refused at that target, so the journal
+    stays and writes are refused; the outside file is unchanged."""
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(OUTSIDE_TEXT)
+    (lamp_arm / PRODUCT).unlink()
+    (lamp_arm / PRODUCT).symlink_to(outside)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+        ("record.transaction_unrecoverable", store.TXN_JOURNAL),
+        ("record.path_refused", PRODUCT),
+    ]
+    assert outside.read_bytes() == OUTSIDE_TEXT
+    assert (lamp_arm / PRODUCT).is_symlink()
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+
+
+# --- the journal's bounds -----------------------------------------------------------------------------------
+
+
+def test_the_journal_bounds_have_their_defaults() -> None:
+    assert (store.MAX_JOURNAL_ENTRIES.name, store.MAX_JOURNAL_ENTRIES.value) == (
+        "record.max_journal_entries",
+        10_000,
+    )
+    assert (store.MAX_JOURNAL_BYTES.name, store.MAX_JOURNAL_BYTES.value) == (
+        "record.max_journal_bytes",
+        64 * 2**20,
+    )
+
+
+@pytest.mark.parametrize("bound", ["MAX_JOURNAL_ENTRIES", "MAX_JOURNAL_BYTES"])
+def test_a_transaction_past_a_journal_bound_is_refused_before_any_write(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    """A transaction whose journal would pass its entry or byte bound is refused with record.too_large before the
+    journal or any target is written."""
+    limit = getattr(store, bound)
+    monkeypatch.setattr(
+        store, bound, WorkLimit(limit.name, 1 if bound == "MAX_JOURNAL_ENTRIES" else 100, "x")
+    )
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordTooLargeError) as caught:
+        commit(lamp_arm, changed_pair(lamp_arm))
+
+    assert (caught.value.path, caught.value.limit.name) == (store.TXN_JOURNAL, limit.name)
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+@pytest.mark.parametrize("bound", ["MAX_JOURNAL_ENTRIES", "MAX_JOURNAL_BYTES"])
+def test_a_journal_past_a_bound_is_not_restored_and_refuses_writes(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    """Recovery reads a journal within the same bounds: one past its entries or bytes is refused as unrecoverable
+    before any entry is read, and nothing is restored."""
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    left = record_files(lamp_arm)
+    limit = getattr(store, bound)
+    monkeypatch.setattr(
+        store, bound, WorkLimit(limit.name, 1 if bound == "MAX_JOURNAL_ENTRIES" else 100, "x")
+    )
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert limit.name in caught.value.message
+    assert record_files(lamp_arm) == left
+
+
+# --- readers ------------------------------------------------------------------------------------------------
+
+
+def test_a_read_while_another_process_holds_a_transaction_reports_it_open_and_no_validity(
+    lamp_arm: Path,
+) -> None:
+    """The bead's fifth criterion: a child holds the lock mid-transaction, after its first write. A read reports
+    record.transaction_open alone and no document; validate reports that one error; load_record raises it."""
+    with writer(
+        lamp_arm, {"kind": "writes", "writes": changed_pair(lamp_arm), "stop_after": PRODUCT}
+    ) as process:
+        assert _line(process) == "stopped\n"
+        read = store.read_record(lamp_arm)
+        findings = validate(lamp_arm)
+        with pytest.raises(RecordTransactionError) as loaded:
+            store.load_record(lamp_arm)
+        finish(process)
+
+    assert transaction_codes(read) == ["record.transaction_open"] and len(read.errors) == 1
+    assert read.product is None and read.requirements is None
+    assert [(finding.code, finding.severity.value) for finding in findings] == [
+        ("record.transaction_open", "error")
+    ]
+    assert loaded.value.code == "record.transaction_open"
+
+
+def after_first_file(monkeypatch: pytest.MonkeyPatch, hook: Callable[[int], None]) -> None:
+    """Run `hook(n)` right after the n-th read pass reads its first file, product.yaml."""
+    read_document = store.read_document
+    passes: list[int] = []
+
+    def read_then_hook(root: Path, spec: documents.DocumentSpec) -> Any:
+        document = read_document(root, spec)
+        if spec == documents.PRODUCT:
+            passes.append(len(passes) + 1)
+            hook(passes[-1])
+        return document
+
+    monkeypatch.setattr(store, "read_document", read_then_hook)
+
+
+def test_a_transaction_that_commits_after_the_first_file_gives_one_state_of_the_pair(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bead's sixth criterion: after the reader's first file, a transaction changes product.yaml and
+    requirements.yaml and commits. The read gives the old pair or the new pair, never one of each."""
+    old = pair_of(store.read_record(lamp_arm))
+    texts = changed_pair(lamp_arm)
+    after_first_file(monkeypatch, lambda n: commit(lamp_arm, texts) if n == 1 else None)
+
+    read = store.read_record(lamp_arm)
+
+    assert read.errors == []
+    assert pair_of(read) in (old, ("ISO 2768-f", "changed"))
+    assert pair_of(read) == ("ISO 2768-f", "changed")  # the second pass read the committed state
+
+
+def test_a_transaction_that_only_starts_after_the_first_file_gives_it_open_or_the_old_pair(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bead's seventh criterion: after the reader's first file, a writer thread writes its journal, bumps the
+    generation and stops, holding the lock. The read gives record.transaction_open or the old pair, never a mix."""
+    old = pair_of(store.read_record(lamp_arm))
+    texts = changed_pair(lamp_arm)
+    started, release = threading.Event(), threading.Event()
+    real = store._replace_through
+
+    def replace(fds: list[int], folders: list[str], name: str, path: str, text: str | bytes) -> None:
+        real(fds, folders, name, path, text)
+        if threading.current_thread().name == "writer" and not started.is_set():
+            started.set()  # its journal is written and the generation bumped; no target is written yet
+            assert release.wait(WAIT)
+
+    monkeypatch.setattr(store, "_replace_through", replace)
+    results: list[Any] = []
+
+    def start(n: int) -> None:
+        if n == 1:
+            run_in_thread("writer", lambda: commit(lamp_arm, texts), results)
+            assert started.wait(WAIT)
+
+    after_first_file(monkeypatch, start)
+    try:
+        read = store.read_record(lamp_arm)
+    finally:
+        release.set()
+    for thread in threading.enumerate():
+        if thread.name == "writer":
+            thread.join(WAIT)
+
+    assert results == [None]
+    if transaction_codes(read):
+        assert transaction_codes(read) == ["record.transaction_open"] and len(read.errors) == 1
+    else:
+        assert pair_of(read) == old
+    assert transaction_codes(read) == ["record.transaction_open"]  # the second pass found the journal
+
+
+def test_a_transaction_that_commits_on_every_pass_gives_one_read_inconsistent_and_no_validity(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bead's eighth criterion: a transaction commits after the first file of every read pass. The read gives
+    exactly one record.read_inconsistent and no document, and validate that one error."""
+    texts = [changed_pair(lamp_arm, "first"), changed_pair(lamp_arm, "second")]
+    commits: list[int] = []
+
+    def commit_each_pass(n: int) -> None:
+        commits.append(n)
+        commit(lamp_arm, texts[len(commits) % 2])
+
+    after_first_file(monkeypatch, commit_each_pass)
+
+    read = store.read_record(lamp_arm)
+    findings = validate(lamp_arm)
+
+    assert transaction_codes(read) == ["record.read_inconsistent"] and len(read.errors) == 1
+    assert read.product is None
+    assert [(finding.code, finding.severity.value) for finding in findings] == [
+        ("record.read_inconsistent", "error")
+    ]
+    assert commits == [1, 2, 3, 4]  # two passes for the read, two for validate's
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only folder")
+def test_a_read_of_a_copy_whose_machine_folder_is_read_only_succeeds_and_creates_nothing(
+    lamp_arm: Path,
+) -> None:
+    """The bead's ninth criterion: a reader takes no lock and needs no write access. With .benchhand/ and all in it
+    read-only, the record reads and validates as before, and no file or folder is made."""
+    expected = validate(lamp_arm)
+    store.recover(lamp_arm)  # .benchhand/ holds the lock files a writer leaves
+    machine = lamp_arm / ".benchhand"
+    folders = [machine, *(path for path in machine.rglob("*") if path.is_dir())]
+    before = sorted(lamp_arm.rglob("*"))
+    for folder in folders:
+        folder.chmod(0o555)
+    try:
+        read = store.read_record(lamp_arm)
+        findings = validate(lamp_arm)
+    finally:
+        for folder in reversed(folders):
+            folder.chmod(0o755)
+
+    assert transaction_codes(read) == []
+    assert findings == expected
+    assert sorted(lamp_arm.rglob("*")) == before
+
+
+def test_a_read_of_a_project_with_no_machine_folder_creates_none(lamp_arm: Path) -> None:
+    store.read_record(lamp_arm)
+    validate(lamp_arm)
+    assert not (lamp_arm / ".benchhand").exists()
