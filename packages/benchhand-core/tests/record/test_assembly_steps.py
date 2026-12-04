@@ -1945,6 +1945,50 @@ def test_a_cured_hold_with_a_non_positive_duration_is_unknown_too() -> None:
     assert report.findings == ()
 
 
+def _interval(fact: dict[str, Any], lower: float, upper: float, units: str) -> dict[str, Any]:
+    return {**fact, "value": {"lower": lower, "upper": upper, "units": units}}
+
+
+REVERSED = [
+    pytest.param(
+        "duration", lambda: {**CURE, "duration": _interval(sourced(1, "s"), 10, 5, "s")}, id="duration"
+    ),
+    pytest.param(
+        "cure/time",
+        lambda: {**CURE, "cure": {"time": _interval(sourced(1, "h"), 24, 12, "h")}},
+        id="cure time",
+    ),
+    pytest.param(
+        "cure/temperature",
+        lambda: {
+            **CURE,
+            "cure": {**CURE["cure"], "temperature": _interval(sourced(1, "deg_C"), 30, 20, "deg_C")},
+        },
+        id="cure temperature",
+    ),
+]
+
+
+@pytest.mark.parametrize(("field", "make"), REVERSED)
+def test_a_hold_figure_with_a_reversed_interval_is_refused_not_read_as_known(field: str, make: Any) -> None:
+    """FR-025, quantity.tsp (lower <= upper): a reversed interval is never known, so it is refused with
+    `intent.schema` naming the field and quoting no value, not read as a positive time."""
+    with pytest.raises(ops.OperationsError) as refused:
+        ops.normalize({"operations": [make()]})
+    assert refused.value.code == "intent.schema"
+    assert f"operations/0/{field}" in str(refused.value)
+    assert "reversed" in str(refused.value)
+    assert "10" not in str(refused.value)
+
+
+@pytest.mark.parametrize(("lower", "upper"), [(5, 10), (5, 5)])
+def test_an_ordered_or_degenerate_interval_is_still_read(lower: float, upper: float) -> None:
+    hold = {**CURE, "duration": _interval(sourced(1, "s"), lower, upper, "s")}
+    report = order(cure_steps(hold))
+    assert report.findings == ()
+    assert report.outcome("assembly.order@op:cure-hanger")["outcome"] == "pass"
+
+
 def _unreadable(fact: dict[str, Any], **value: Any) -> dict[str, Any]:
     return {**fact, "value": value}
 

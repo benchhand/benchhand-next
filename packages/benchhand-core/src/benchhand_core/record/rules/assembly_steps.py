@@ -56,7 +56,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeGuard
 
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.part_schema import MakeBuy
@@ -331,7 +331,7 @@ def _optional_text(raw: Mapping[str, Any], key: str, where: str) -> str | None:
     return None if raw.get(key) is None else _text(raw[key], f"{where}/{key}")
 
 
-def _finite(value: Any) -> bool:
+def _finite(value: Any) -> TypeGuard[int | float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -480,6 +480,8 @@ def _quantity_fact(value: Any, dimension: str, where: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise OperationsError(f"{where} must be a fact")
     status = value.get("status")
+    if status not in OPEN_STATUS and status == "known" and _reversed(value.get("value")):
+        raise OperationsError(f"{where} must not be a reversed interval: its lower bound is above its upper")
     if status not in OPEN_STATUS and (status != "known" or _least(value.get("value"), dimension) is None):
         raise OperationsError(
             f"{where} must be an open fact or a known {dimension} quantity in a listed unit"
@@ -522,10 +524,22 @@ def cure_sourced(fact: Any) -> bool:
     return any(isinstance(source, Mapping) and source.get("kind") in CURE_SOURCES for source in sources)
 
 
+def _reversed(value: Any) -> bool:
+    """Whether a quantity is an interval whose lower bound is above its upper (quantity.tsp: lower <= upper), which
+    is never a known figure. A non-numeric bound is not reversed: `_least` refuses it."""
+    if not isinstance(value, Mapping):
+        return False
+    lower, upper = value.get("lower"), value.get("upper")
+    if not (_finite(lower) and _finite(upper)):
+        return False
+    return bool(lower > upper)
+
+
 def _least(value: Any, dimension: str) -> float | None:
-    """The smallest figure a quantity states (its value, or its lower bound) times its unit's factor, or None when it
-    isn't a finite quantity of `dimension` in a listed unit: another dimension, an unlisted unit, a missing or
-    non-finite number, or an interval with one bound (which the schema refuses)."""
+    """The smallest figure a quantity states (its value, or its lower bound), or None when it isn't a finite,
+    ordered quantity of `dimension` in a listed unit: another dimension, an unlisted unit, a missing or non-finite
+    number, a reversed interval, or an interval with one bound (which the schema refuses). The figure is in the unit
+    stated, not converted: every listed time unit has a positive factor, so its sign is the converted figure's."""
     if not isinstance(value, Mapping) or not isinstance(value.get("units"), str):
         return None
     entry = unit_entry(value["units"])
@@ -534,7 +548,9 @@ def _least(value: Any, dimension: str) -> float | None:
     bounds = [value[key] for key in ("value", "lower", "upper") if value.get(key) is not None]
     if not bounds or not all(_finite(bound) for bound in bounds) or ("lower" in value) != ("upper" in value):
         return None
-    return min(bounds) * entry.factor
+    if _reversed(value):
+        return None
+    return min(bounds)
 
 
 def positive_time(fact: Any) -> bool:
