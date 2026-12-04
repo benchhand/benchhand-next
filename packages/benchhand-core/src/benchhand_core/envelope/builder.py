@@ -220,35 +220,64 @@ def _location(finding: BenchhandFinding) -> str | None:
     """Where a finding points, by what it names (FR-036, critique C6): ``path:line:column``, ``path:line``,
     ``path``, the argument's pointer, the ``host_path``, or None for the subject alone."""
     if finding.path is not None:
-        place = [finding.path, finding.line, finding.column]
-        return _quoted(":".join(str(part) for part in place if part is not None))
+        place = [_home_path_form(finding.path), finding.line, finding.column]
+        return _as_data(":".join(str(part) for part in place if part is not None))
     if finding.argument is not None:
         pointer = finding.argument.pointer
         return f"argument {_quoted(pointer)}" if pointer else WHOLE_ARGUMENTS
     if finding.host_path is not None:
-        return _quoted(finding.host_path)
+        return _as_data(_home_path_form(finding.host_path))
     return None
 
 
-def _home_form(value: str) -> str:
-    """``value`` with the home folder shown as ``~`` wherever it appears as a whole folder: followed by a
-    separator, a quote, whitespace, closing prose punctuation, a full stop that ends a sentence, or the end. A
-    sibling that only shares its prefix, such as ``<home>.bak``, is left alone, so no guidance carries the user's
-    home folder."""
+def _home() -> str | None:
+    """The home folder without a trailing separator, or None when there is none to hide: no home folder can be
+    found, or it is the root, which every path starts with."""
     try:
         home = str(Path.home()).rstrip("/" + os.sep)
-    except RuntimeError:  # no home folder can be found, so none can be shown either
-        return value
-    if not home:  # the home folder is the root, which every path starts with
+    except RuntimeError:
+        return None
+    return home or None
+
+
+def _home_path_form(path: str) -> str:
+    """A structured path (a finding's ``path`` or ``host_path``) with the home folder shown as ``~``, only when
+    the path is the home folder or starts with it and a separator. Punctuation is part of a path's name, so a
+    sibling such as ``<home>,project`` or ``<home>.bak`` is left alone and the location names the real place
+    (FR-036)."""
+    home = _home()
+    if home is None:
+        return path
+    if path == home or any(path.startswith(home + separator) for separator in {"/", os.sep}):
+        return "~" + path[len(home) :]
+    return path
+
+
+def _home_form(value: str) -> str:
+    """Prose (a subject, a message or a pointer) with the home folder shown as ``~`` wherever it appears as a
+    whole folder: followed by a separator, a quote, whitespace, closing prose punctuation, a full stop that ends
+    a sentence or comes before a closing bracket or quote, or the end. A sibling that only shares its prefix,
+    such as ``<home>.bak``, is left alone, so no guidance carries the user's home folder. Structured paths use
+    ``_home_path_form`` instead."""
+    home = _home()
+    if home is None:
         return value
     boundary = re.escape("/" + os.sep + "\"')]}>,;:!?")
-    return re.sub(re.escape(home) + rf"(?=[{boundary}\s]|\.(?:\s|$)|$)", "~", value)
+    closer = re.escape("\"')]}>")
+    return re.sub(re.escape(home) + rf"(?=[{boundary}\s]|\.(?:[{closer}\s]|$)|$)", "~", value)
 
 
 def _quoted(value: str) -> str:
-    """``value`` as quoted data: the home folder shown as ``~``, one line, at most ``QUOTE_MAX_CHARS``
+    """Prose as quoted data, with the home folder shown as ``~`` by the prose rule of ``_home_form``. Structured
+    paths take the path rule of ``_home_path_form`` and go straight to ``_as_data``, so each value gets exactly
+    one rewrite."""
+    return _as_data(_home_form(value))
+
+
+def _as_data(value: str) -> str:
+    """``value``, its home folder already shown as ``~``, as quoted data: one line, at most ``QUOTE_MAX_CHARS``
     characters, with each ``"`` written as ``'`` so it can't end its own quote (FR-051)."""
-    printable = "".join(char if char.isprintable() else " " for char in _home_form(value))
+    printable = "".join(char if char.isprintable() else " " for char in value)
     line = " ".join(printable.split()).replace('"', "'")
     if len(line) > QUOTE_MAX_CHARS:
         line = line[: QUOTE_MAX_CHARS - len(_CUT)] + _CUT

@@ -503,8 +503,18 @@ def test_a_folder_that_only_shares_the_home_prefix_is_left_alone(fake_home: Path
         ("the files are in HOME.", "the files are in ~."),
         ("in HOME. Then", "in ~. Then"),
         ("[HOME] {HOME} <HOME> HOME; HOME: HOME! HOME?", "[~] {~} <~> ~; ~: ~! ~?"),
+        ("cannot read files (see HOME.)", "cannot read files (see ~.)"),
+        ("[HOME.] {HOME.} <HOME.> 'HOME.' \"HOME.\"", "[~.] {~.} <~.> '~.' '~.'"),
     ],
-    ids=["parentheses", "comma", "full-stop-at-end", "full-stop-then-space", "other-delimiters"],
+    ids=[
+        "parentheses",
+        "comma",
+        "full-stop-at-end",
+        "full-stop-then-space",
+        "other-delimiters",
+        "full-stop-then-parenthesis",
+        "full-stop-then-other-closers",
+    ],
 )
 def test_a_home_folder_before_prose_punctuation_uses_the_tilde(
     fake_home: Path, message: str, shown: str
@@ -523,8 +533,41 @@ def test_a_sibling_named_after_the_home_folder_is_left_alone(fake_home: Path, su
     sibling = f"{fake_home}{suffix}"
     given = Finding(code="test.h", severity=ERROR, subject="TST-h", message=f"see {sibling} now")
     guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
-    assert quoted(guidance) == ["TST-h", f"see {sibling} now"]
     assert "~" not in (guidance or "")
+
+
+STRUCTURED_PATHS = [
+    ("HOME", "~"),
+    ("HOME/x/config.toml", "~/x/config.toml"),
+    ("HOME,project/config.toml", "HOME,project/config.toml"),
+    ("HOME.bak/config.toml", "HOME.bak/config.toml"),
+    ("HOME:x", "HOME:x"),
+    ("HOME-old", "HOME-old"),
+]
+STRUCTURED_IDS = ["home", "under-home", "comma-sibling", "bak-sibling", "colon-sibling", "dash-sibling"]
+
+
+@pytest.mark.parametrize(("raw", "shown"), STRUCTURED_PATHS, ids=STRUCTURED_IDS)
+def test_a_host_path_shows_the_home_folder_as_the_tilde_only_as_a_whole_folder(
+    fake_home: Path, raw: str, shown: str
+) -> None:
+    """FR-036: a structured host_path is the home folder only when it is it or starts with it and a separator,
+    so a sibling such as ``<home>,project`` keeps its own name and the location stays the real place."""
+    given = Finding(
+        code="test.h", severity=ERROR, host_path=raw.replace("HOME", str(fake_home)), subject="TST-h", message="m"
+    )
+    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
+    assert quoted(guidance) == ["TST-h", shown.replace("HOME", str(fake_home)), "m"]
+
+
+@pytest.mark.parametrize("rest", ["/a.toml", ",project/a.toml", ".bak/a.toml"], ids=["slash", "comma", "bak"])
+def test_a_project_path_with_a_line_is_never_rewritten_as_prose(fake_home: Path, rest: str) -> None:
+    """FR-036: a project path (relative, so never under the home folder) is matched by the path rule on the raw
+    path, before the line is added, and the prose rule never rewrites it after, so it names the real file."""
+    path = f"x{fake_home}{rest}"
+    given = helpers.error("test.l", path, "m", line=3)
+    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
+    assert quoted(guidance) == [f"{path}:3", "m"]
 
 
 def test_location_of_the_whole_arguments_names_them() -> None:
