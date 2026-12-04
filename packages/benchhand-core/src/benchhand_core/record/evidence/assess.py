@@ -22,10 +22,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.record.common_schema import Obligation
-from benchhand_contracts.models.record.evidence_assessment_schema import (
-    BenchhandEvidenceAssessmentOfOneBuiltVersion as EvidenceAssessment,
-)
 
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence import scope
