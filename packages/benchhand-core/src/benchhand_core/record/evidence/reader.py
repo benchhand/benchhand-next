@@ -31,9 +31,11 @@ from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import (
     BuiltVersion,
     ChangedSinceBuild,
+    DigestRefusal,
     FileState,
     NotComputed,
     Packet,
+    VersionDigest,
 )
 from benchhand_core.record.evidence.digest import (
     LEDGER_FILES,
@@ -431,16 +433,37 @@ def _acceptance_files(root: Path, record: RecordView, bound: Sequence[str]) -> d
     }
 
 
-def version_digest(root: Path, record: Record, version: str) -> str | None:
+def cited_bundle_seals(root: Path, record: RecordView) -> dict[str, tuple[str, ...]]:
+    """Each bundle a ledger entry of `record` cites, with why it fails its seal (empty when it verifies)."""
+    return {path: bundle_problems(root, path) for path in cited_bundles(record)}
+
+
+def _version_digest(root: Path, record: RecordView, version: str) -> VersionDigest:
+    manifest_sha = _sealed_manifest(root, version)
+    if any(cited_bundle_seals(root, record).values()):
+        return VersionDigest(refusal=DigestRefusal.UNSEALED)
+    _, _, bound = collect_packets(root, version, manifest_sha)
+    found, _ = acceptance_inventory(record, bound, _acceptance_files(root, record, bound))
+    if found is None:
+        return VersionDigest(refusal=DigestRefusal.UNFORMED)
+    return VersionDigest(digest=acceptance_digest(found))
+
+
+def version_digest(root: Path, record: Record, version: str) -> VersionDigest:
     """The acceptance digest (evidence_sha256) of built `version` for `record`, the current record of the project
     at `root`: the inventory and digest `assess` forms, read with no git (FR-013). The ledger path refusals that
-    git decides stay the assessment's. None when the inventory cannot be formed. BuiltVersionError as
-    read_built_version; AssemblyTooLargeError, before anything is read, past the size budget (FR-055)."""
+    git decides stay the assessment's. No digest is formed when a bundle a ledger entry cites fails its seal, as
+    the assessment refuses its credit, when the inventory cannot be formed, or when a file does not read, does not
+    parse or is nested too deep (FR-026): the refusal says which, and no partial digest is formed.
+    BuiltVersionError as read_built_version; AssemblyTooLargeError, before anything is read, past the size budget
+    (FR-055)."""
     refuse_too_large(as_json(record.assembly))
-    _, _, bound = collect_packets(root, version, _sealed_manifest(root, version))
-    record_view = view(record)
-    found, _ = acceptance_inventory(record_view, bound, _acceptance_files(root, record_view, bound))
-    return None if found is None else acceptance_digest(found)
+    try:
+        return _version_digest(root, view(record), version)
+    except OSError:
+        return VersionDigest(refusal=DigestRefusal.UNFORMED)
+    except (ValueError, RecursionError):
+        return VersionDigest(refusal=DigestRefusal.MALFORMED)
 
 
 def read_built_version(
@@ -465,7 +488,7 @@ def read_built_version(
     geometry = current_geometry(hw)
     packets, packet_findings, bound = collect_packets(root, version, manifest_sha)
     files = _acceptance_files(root, view(record), bound)
-    bundles = {path: bundle_problems(root, path) for path in cited_bundles(view(record))}
+    bundles = cited_bundle_seals(root, view(record))
     verdicts = judge_all(root, ledger_queries(view(record)))
     layers = [Layer(root / documents.GUIDELINES_DIR, documents.GUIDELINES_DIR)]
     shipped = [Layer(shipped_guidelines, "shipped", shipped=True)] if shipped_guidelines is not None else []

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog
@@ -81,3 +82,21 @@ class BuiltVersion:
     guidelines: GuidelineCatalog = field(default_factory=GuidelineCatalog)
     guideline_catalog_missing: bool = False
     catalog_missing_subjects: frozenset[str] = frozenset()
+
+
+class DigestRefusal(StrEnum):
+    """Why no acceptance digest of a built version was formed, from a closed set that quotes no file or error."""
+
+    UNFORMED = "unformed"  # a file the inventory holds is missing, a link, outside hw/ or does not read
+    UNSEALED = (
+        "unsealed"  # a bundle a ledger entry cites fails its seal, so its payload is not the one relied on
+    )
+    MALFORMED = "malformed"  # a manifest or packet does not parse or is nested too deep to read
+
+
+@dataclass(frozen=True)
+class VersionDigest:
+    """The acceptance digest (evidence_sha256) of a built version, or why none was formed."""
+
+    digest: str | None = None
+    refusal: DigestRefusal | None = None

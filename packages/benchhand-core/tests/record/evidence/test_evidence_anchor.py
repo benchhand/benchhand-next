@@ -9,11 +9,14 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
@@ -142,6 +145,56 @@ def test_a_frozen_version_that_fails_its_seal_is_an_anchor_finding(lamp_arm: Pat
     assert [f.code for f in _anchor_findings(root)] == [EVIDENCE_ANCHOR]
 
 
+def test_a_cited_bundle_payload_changed_under_its_manifest_is_an_anchor_finding(lamp_arm: Path) -> None:
+    """The inventory holds a cited bundle's manifest, not its payload: only the bundle's seal shows the payload
+    the ledger relied on changed, and the assessment refuses that entry's credit."""
+    root = _frozen(lamp_arm)
+    bundle = root / "hw" / "captures" / "v1" / "bench"
+    manifest = (bundle / "manifest.json").read_bytes()
+    (bundle / "photo.txt").write_text("another photo\n", encoding="utf-8")
+    assert (bundle / "manifest.json").read_bytes() == manifest
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert "fails its seal" in finding.message and "bench" not in finding.message
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    ["versions/v1/manifest.json", "checks/v1/cad/manifest.json", "captures/v1/bench/manifest.json"],
+    ids=["version", "packet", "cited-bundle"],
+)
+def test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception(
+    lamp_arm: Path, manifest: str
+) -> None:
+    """FR-026: input past the parser's depth bound gives a named finding and no partial digest. The C JSON
+    decoder's bound does not follow sys.setrecursionlimit, so the input is a real 40 KB manifest nested
+    20,000 deep, past CPython 3.12's bound."""
+    root = _frozen(lamp_arm)
+    depth = 20_000
+    (root / "hw" / manifest).write_text("[" * depth + "]" * depth, encoding="utf-8")
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert "nested too deep" in finding.message
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "benchhand_core.record.validate",
+        "benchhand_core.record.evidence.reader",
+        "benchhand_core.record.rules.evidence_anchor",
+        "benchhand_core.record.migrate",
+    ],
+)
+def test_each_module_imports_first_in_a_fresh_interpreter(module: str) -> None:
+    """validate imports the anchor rule, whose reader imports the migrate package, whose service imports validate:
+    each must import first without a cycle."""
+    done = subprocess.run(
+        [sys.executable, "-c", f"import {module}"], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+
+
 def test_a_freeze_whose_record_does_not_read_in_full_is_unassessed_not_stale(lamp_arm: Path) -> None:
     """bhn-5k7 (prototype benchhand-98ve): a missing required input makes the record incomplete, and an
     incomplete record's anchor is unassessed. The evidence changed too, yet no stale finding is given."""
@@ -164,7 +217,7 @@ def test_a_product_without_its_use_case_is_refused_by_its_contract_and_never_sta
     _edit_yaml(root / "hw" / "product.yaml", lambda product: product.pop("use_case"))
     codes = [finding.code for finding in validate(root)]
     assert "record.schema" in codes
-    assert EVIDENCE_ANCHOR not in codes
+    assert not set(ANCHOR_CODES) & set(codes)
 
 
 def test_a_freeze_without_an_anchor_gives_no_anchor_finding(lamp_arm: Path) -> None:
