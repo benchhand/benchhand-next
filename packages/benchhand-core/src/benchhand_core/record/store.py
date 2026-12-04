@@ -25,7 +25,7 @@ import re
 import secrets
 import stat
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1111,50 +1111,6 @@ def _path_refused(path: str, message: str) -> RecordError:
     return RecordError(path, message, code="record.path_refused")
 
 
-# the open of a file a reader checks before it reads: no link followed, and a FIFO or a device doesn't block it
-_READ_REGULAR = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
-
-
-def open_regular(folder: int, name: str, path: str) -> int:
-    """The file `name` in `folder`, opened once without following a link and without blocking, and found regular
-    through that handle (FR-080). A link, a folder, a FIFO or a device gives `record.path_refused` at the
-    project-relative `path`, and nothing is read. Any other OSError of the open, FileNotFoundError and
-    PermissionError among them, passes through. STUB(bhn-cisl): storage/paths.py's SafeRoot replaces it."""
-    try:
-        fd = os.open(name, _READ_REGULAR, dir_fd=folder)
-    except OSError as failure:
-        if failure.errno in _LINK_ERRNOS | {errno.ENXIO}:
-            raise _path_refused(path, _NOT_REGULAR) from None
-        raise
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise _path_refused(path, _NOT_REGULAR)
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
-def read_regular[T](root: Path, path: str, use: Callable[[int], T]) -> T | None:
-    """What `use` gives for the regular file at the project-relative `path` below `root`, reached by `walk_to`
-    with no link followed and opened once by `open_regular`: `use` checks, reads or hashes through that one handle,
-    so a folder swapped for a link after the open doesn't redirect it. None when the file or a folder of its path
-    is absent. A link at any component, or a target that isn't a regular file, gives `record.path_refused`, and
-    `use` never runs. Any other failure, of the walk, the open or `use`, gives a RecordError with a fixed message
-    and the errno's name. STUB(bhn-cisl): storage/paths.py's SafeRoot replaces the walk."""
-    try:
-        with walk_to(root, path, create=False) as walk:
-            fd = open_regular(walk.folder, walk.name, path)
-            try:
-                return use(fd)
-            finally:
-                os.close(fd)
-    except FileNotFoundError:
-        return None
-    except OSError as failure:
-        raise RecordError(path, _read_failure(failure)) from None
-
-
 def _plain_parts(path: str) -> list[str]:
     """The parts of a document path. A DocumentSpec path is built by code, and a finding can't locate one with
     an empty, . or .. part, so such a path is a programming error, not a finding."""
@@ -1234,10 +1190,16 @@ def _refuse_past_bounds(fds: list[int], folders: list[str], name: str, spec: Doc
     on the open descriptor. An absent file, or one this user may not read, is replaceable as it always was."""
     _check_still_placed(fds, folders, spec.path)
     try:
-        fd = open_regular(fds[-1], name, spec.path)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=fds[-1])
     except (FileNotFoundError, PermissionError):
         return
+    except OSError as failure:
+        if failure.errno in _LINK_ERRNOS | {errno.ENXIO}:
+            raise _path_refused(spec.path, _NOT_REGULAR) from None
+        raise
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise _path_refused(spec.path, _NOT_REGULAR)
         stream = os.fdopen(fd, "rb", buffering=0)
     except BaseException:
         os.close(fd)
