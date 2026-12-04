@@ -1577,8 +1577,8 @@ def test_a_contribution_for_a_step_its_gate_lacks_is_refused(flow_folder: Path) 
     issue = _only(
         _load_contributions(flow_folder, _contribution("acme", gates=gates)), loader.CONTRIBUTION_NO_STEP
     )
-    # The step sits below a gate id, a map key, so it is masked too.
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/*")
+    # The gate id is a map key and masked; the step name is declared by the value schema (owner decision A).
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/provisional")
     assert issue.line is not None
 
 
@@ -1601,7 +1601,7 @@ def test_each_gate_kind_accepts_exactly_its_own_steps(
         assert load.flow is not None, load.issues
     else:
         issue = _only(load, loader.CONTRIBUTION_NO_STEP)
-        assert issue.pointer == "/gates/*/*"
+        assert issue.pointer == f"/gates/*/{step}"
 
 
 def test_an_unavailable_cel_host_keeps_the_providers_other_findings(flow_folder: Path) -> None:
@@ -1749,7 +1749,7 @@ def test_a_contributed_requirement_that_doesnt_check_is_refused_without_its_lite
     body = f"gates:\n  parts:\n    provisional:\n{line}\n"
     load = _load_contributions(flow_folder, _requirements_only("acme", body))
     issue = _only(load, loader.EXPRESSION)
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/*/0")
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/provisional/0")
     assert issue.line == 4 and issue.column is not None and issue.column > 9
     assert issue.message == "this contributed gate_requirement expression doesn't check"
     # The excerpt is the expression's line with the literal's content elided, and the caret marks the column.
@@ -1791,7 +1791,7 @@ def test_a_contributed_requirement_that_doesnt_give_bool_is_refused(flow_folder:
         contributions=[_contribution("acme", gates={"parts": {"full": [text]}})],
     )
     issue = _only(load, loader.NOT_BOOLEAN)
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/*/0")
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/full/0")
     assert issue.message == "this contributed gate_requirement expression doesn't give bool"
     assert SECRET not in issue.finding().model_dump_json()
 
@@ -1805,7 +1805,7 @@ def test_a_contributed_requirement_the_checker_gives_no_program_for_is_refused(f
         contributions=[_contribution("acme", gates={"parts": {"human": ["record.contributed.present"]}})],
     )
     assert load.flow is None
-    assert _only(load, loader.EXPRESSION).pointer == "/gates/*/*/0"
+    assert _only(load, loader.EXPRESSION).pointer == "/gates/*/human/0"
 
 
 class _ContributionsUnchecked(SyntaxOnlyCel):
