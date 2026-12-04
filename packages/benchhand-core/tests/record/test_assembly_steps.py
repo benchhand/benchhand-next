@@ -2373,14 +2373,15 @@ def test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_se
     us4_record(lamp_arm)
     edit(lamp_arm, "assembly.yaml", install_arm_by(HEAT_SET_ARM))
     assert errors_of(lamp_arm) == []
-    assert ARM_INSTALL in {pair.step for pair in arm_interference(lamp_arm)}
+    before = arm_interference(lamp_arm)
+    assert ARM_INSTALL in {pair.step for pair in before}
     edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
     assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_ABSENT) == [
         (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
     ]
-    pairs = arm_interference(lamp_arm)
-    assert pairs
-    assert ARM_INSTALL not in {pair.step for pair in pairs}
+    expected = tuple(pair for pair in before if pair.step != ARM_INSTALL)
+    assert expected
+    assert arm_interference(lamp_arm) == expected
 
 
 def test_validate_gives_base_absent_for_a_place_install(lamp_arm: Path) -> None:
