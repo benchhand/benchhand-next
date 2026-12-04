@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
@@ -407,27 +406,7 @@ def test_the_guides_name_no_host_path(stage: str, shipped_guides: dict[str, dict
     assert not re.search(r"/(?:Users|home)/", text)
 
 
-def slopvac_command() -> list[str] | None:
-    """The command that runs slopvac: through mise when the checkout pins it there (docs/tooling.md), else on PATH."""
-    if shutil.which("mise"):
-        return ["mise", "x", "--", "slopvac"]
-    found = shutil.which("slopvac")
-    return [found] if found else None
-
-
-def test_slopvac_lint() -> None:
-    command = slopvac_command()
-    if command is None:
-        pytest.skip("slopvac isn't installed; the CI prose job lints the guides")
-    result = subprocess.run(
-        [*command, "lint", *GUIDE_PATHS, "--format", "json"],
-        cwd=REPOSITORY,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=300,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+# The prose gate of CI lints the guides (FR-027): it runs slopvac on every changed Markdown file (docs/tooling.md).
 
 
 def test_the_guide_paths_are_the_files_the_flow_names(shipped_guides: dict[str, dict[str, str]]) -> None:
