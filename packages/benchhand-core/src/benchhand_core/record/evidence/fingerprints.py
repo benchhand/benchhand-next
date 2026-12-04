@@ -67,6 +67,7 @@ _ENGINEERING = _JUDGED | {
 FAMILY_DOMAINS: tuple[tuple[str, frozenset[str]], ...] = (
     ("cad.", frozenset({"geometry"})),
     ("cad.glb_step_agreement", frozenset({"geometry", "occurrences"})),
+    ("cad.product_exports", frozenset({"geometry", "occurrences"})),
     ("cad.declared_dimensions", frozenset({"occurrences"})),
     ("route.", _JUDGED | _MAKING),
     ("process.", _JUDGED | _MAKING | {"geometry"}),
@@ -441,6 +442,14 @@ class _Values:
         heat_sets = self.heat_set_inputs(key) if key in self.record.interfaces else None
         if heat_sets is not None:
             combined["occurrences"] = heat_sets
+        # cad.product_exports places every delivered occurrence where the record does (impact.py:481)
+        if key == "product":
+            combined["occurrences"] = {
+                "assembly": self.record.assembly,
+                "sourcing": {
+                    pn: (part or {}).get("make_buy") for pn, part in sorted(self.record.parts.items())
+                },
+            }
         return combined
 
     def _subject_view(self, key: str, combined: Mapping[str, Any]) -> dict[str, Any]:
