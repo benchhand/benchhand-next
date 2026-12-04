@@ -248,6 +248,16 @@ visibility binding's minimum visible fraction defaults to 0.5.
 
 Each is an error and credits nothing. The assessment forms no digest after any of them.
 
+### Acceptance anchor (FR-046)
+
+| Rule | Finding code | FR |
+| --- | --- | --- |
+| a freeze's `evidence_sha256` isn't the frozen version's acceptance digest now, its inventory can't form, or the version isn't built or fails its seal | `record.evidence_anchor`, an error | FR-046 |
+| a frozen, anchored record has a document that didn't read or that a bound refuses | `record.evidence_anchor_unassessed`, `info` | FR-046 |
+
+Both findings point at `/flow/frozen/evidence_sha256` in `product.yaml`. The rule lives in
+`record/rules/evidence_anchor.py`.
+
 ## State
 
 Validate and the assessment hold no state, apart from the session's fixed `git` path (FR-042). The service-class table
