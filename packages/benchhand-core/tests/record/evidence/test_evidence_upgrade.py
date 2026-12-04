@@ -23,7 +23,6 @@ import pytest
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed
-from benchhand_core.record.evidence.digest import acceptance_digest
 from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version, read_snapshot
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Record
@@ -38,6 +37,26 @@ from .digest_case import build_version, write_case
 TODAY = date(2026, 6, 1)
 PACKET = "hw/checks/v1/cad"
 VERSION = "hw/versions/v1"
+
+# The acceptance inventory of `migrated_v2` and its evidence_sha256, derived once (bhn-aef fix round 1) without
+# the production helpers: the files were listed by the inventory's definition (digest.py, evidence.py:1283-1317)
+# read off the fixture (the ledger files that exist, the ledger entry's artifact, bundle manifest and source and
+# criterion-source artifacts, the version's packet manifests, every file under design/manufacturing/sources/ and
+# each part's specification artifact), each hashed with hashlib, and the digest computed by hand as the sha256 of
+# the canonical JSON {"schema": "cad-acceptance-inventory/1", "files": sorted [path, sha256] pairs}. The
+# reader gave the same set and digest. Authored files are under design/, sealed history under hw/ (bhn-9rr9).
+V2_INVENTORY = [
+    "design/docs/readback.txt",
+    "design/manufacturing/evidence.yaml",
+    "design/manufacturing/sources/curves/creep.csv",
+    "design/manufacturing/sources/datasheet.txt",
+    "design/parts/LMP-0001/sources/coupon.txt",
+    "design/parts/LMP-0010/sources/lampholder-insert-requirement.md",
+    "design/verification.csv",
+    "hw/captures/v1/bench/manifest.json",
+    "hw/checks/v1/cad/manifest.json",
+]
+V2_EVIDENCE_SHA256 = "b4b5af2adcf6e5c0db7d95461aacbb60b9563b428d12c2074b654814a498f835"
 
 
 def hashes(directory: Path) -> dict[str, str]:
@@ -212,15 +231,16 @@ def test_a_v2_built_version_and_its_v3_twin_agree(migrated_v2: Path, tmp_path: P
 
 
 def test_a_v2_built_versions_evidence_digest_is_the_one_of_its_bytes(migrated_v2: Path) -> None:
-    """The digest of a v2 built version states the bytes on disk, not the forms the reader upgraded, so a
-    digest already recorded for one stays valid."""
+    """Pin: the inventory and digest of a v2 built version, both fixed literals, so a dropped or added entry, or
+    a digest of upgraded forms instead of the bytes on disk, fails. A digest already recorded for one stays
+    valid."""
     acceptance = dumped(migrated_v2)["acceptance"]
-    on_disk = {path: sha256(migrated_v2 / path) for path in acceptance["inventory"]}
-    assert acceptance["inventory"] == on_disk
+    assert sorted(acceptance["inventory"]) == V2_INVENTORY
+    assert acceptance["evidence_sha256"] == V2_EVIDENCE_SHA256
     assert (
         json.loads((migrated_v2 / PACKET / "result.json").read_text(encoding="utf-8"))["record_version"] == 2
     )
-    assert acceptance["evidence_sha256"] == acceptance_digest(on_disk)
+    assert acceptance["inventory"] == {path: sha256(migrated_v2 / path) for path in V2_INVENTORY}
 
 
 @pytest.mark.parametrize("form", [2, 3])
