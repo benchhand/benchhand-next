@@ -125,9 +125,9 @@ and `tsp init` (init/init.js:83, then install/install.js:61); this repository ru
 id = "GHSA-9hmx-4f52-v64x"
 effectiveUntil = 2027-01-15
 reason = """\
-tar 7.5.24 (hang, crash or memory use in extraction bookkeeping): reading a crafted compressed archive from a file buffers inflated chunks and zero-size entries without a bound, so extract or list uses unbounded memory under the decompression-ratio cap. \
-Reached only by @typespec/compiler 1.18.0's package download, run by `tsp install` (core/cli/cli.js:272) \
-and `tsp init` (init/init.js:83, then install/install.js:61); this repository runs neither. \
+tar 7.5.24 (hang, crash or memory use in extraction bookkeeping): reading a crafted compressed archive from a file buffers inflated chunks and zero-size entries without a bound, so file-backed extract or list uses unbounded memory under the decompression-ratio cap. \
+The compiler's only tar use is a streaming extract with no `file` option, in the package download that only `tsp install` (core/cli/cli.js:272) \
+and `tsp init` (init/init.js:83, then install/install.js:61) run; this repository runs neither, and nothing calls list. \
 `tsp compile` and compile() never call extract. Fixed in tar 8, which the compiler's ^7.5.22 range excludes.\
 """
 
