@@ -6,10 +6,11 @@
 FR-033, FR-063, FR-074; research R3, R11).
 
 `PolicyService.load` holds the flow lock shared when its fence exists, so no flow write runs while it reads,
-and writes nothing (see `_policy_snapshot`). It reads hw/policy.yaml through the confined read, under
-`flow.max_file_bytes` before the record store's own bound, and takes the bytes a reader takes through the write
-boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The bytes pass `file_bound`
-before they are parsed, and a file
+and writes nothing (see `_policy_snapshot`). A load that starts while a writer waits for the lock waits for that
+writer first, so a stream of loads can't keep a writer out (`flow_read_lock`). It reads hw/policy.yaml through
+the confined read, under `flow.max_file_bytes` before the record store's own bound, and takes the bytes a reader
+takes through the write boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The
+bytes pass `file_bound` before they are parsed, and a file
 over a bound gives its one `flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
 permission or an I/O failure, gives `flow.policy.unreadable` with a fixed message and is never read as absent.
 The record service then checks the bytes against `record/policy` 2.0.0, which refuses a mode or a default other
@@ -43,11 +44,6 @@ the change on the bytes its write session read, which the publish checks again (
 
 Known limit: FR-026 requires a citation, not a lookup, so the cited relaxation decision's existence is not
 checked. Spec 012's decision reader isn't on main yet.
-
-Known limit: shared readers give no writer priority. On Linux, a waiting exclusive flock doesn't stop new shared
-acquisitions, so a continuous stream of overlapping policy reads could delay `set()` or recovery indefinitely.
-Under the single-user threat model (spec 003 FR-063), reads are short and sequential. The limit is tracked by
-bhn-15up, which blocks production wiring (bhn-gxp0).
 
 `EffectivePolicy` with its `Source` and `GateMode`, and the change types, are contract shapes that bead `bhn-p7y1`
 defines (`contracts/flow/transition` and `contracts/policy/effective`). Until then they are internal types, each

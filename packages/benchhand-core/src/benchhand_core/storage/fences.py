@@ -4,9 +4,10 @@
 
 """Fences: advisory `fcntl.flock` locks held across one short step (spec 003, FR-069).
 
-STUB(bhn-4npe): this module holds only `file_fence`, the fence on a regular file that spec 001's
-`.benchhand/flow/.lock` is (003, FR-070). The folder fences, their bounded wait and `storage.fence_busy` land
-with that bead.
+STUB(bhn-4npe): this module holds only the fences spec 001's flow lock takes: `file_fence` and
+`shared_file_fence` on the regular file `.benchhand/flow/.lock` (003, FR-070), and `fd_fence` and `pass_fence`,
+the writer-intent fence on the open handle of the flow folder. The folder fences, their bounded wait and
+`storage.fence_busy` land with that bead.
 
 A fence is no lock file of the kind 003 FR-049 bans: it names no owner, guards no run, and goes away when its
 process exits, so a crash leaves nothing to clear.
@@ -72,3 +73,22 @@ def shared_file_fence(folder_fd: int, name: str) -> Iterator[bool]:
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
+
+
+@contextlib.contextmanager
+def fd_fence(fd: int) -> Iterator[None]:
+    """Hold an exclusive `flock` on the open handle `fd`, a file's or a folder's, waiting for it. The handle is
+    the caller's and stays open."""
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def pass_fence(fd: int) -> None:
+    """Wait while another open of the file or folder `fd` holds it under `fd_fence`, then hold nothing: a shared
+    `flock` taken and released at once. Readers that pass don't wait for each other, and a reader that has
+    passed doesn't hold the fence while it reads."""
+    fcntl.flock(fd, fcntl.LOCK_SH)
+    fcntl.flock(fd, fcntl.LOCK_UN)
