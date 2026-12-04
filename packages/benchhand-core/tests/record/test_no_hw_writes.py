@@ -12,6 +12,7 @@ takes is under .benchhand/), and leaves every byte under hw/ as it was. Migrate'
 from __future__ import annotations
 
 import datetime
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -99,28 +100,33 @@ def _set_policy(root: Path) -> None:
     assert outcome.findings == ()
 
 
-WRITERS: dict[str, Callable[[Path], None]] = {
-    "save_record": _save_record,
-    "save_document": _save_document,
-    "save_document_text": _save_document_text,
-    "save_decision": _save_decision,
-    "policy_set": _set_policy,
+# Each writer and the files it must change, written with the literal zone names so a layout constant that moved
+# would fail here rather than move the expectation with it.
+WRITERS: dict[str, tuple[Callable[[Path], None], tuple[str, ...]]] = {
+    "save_record": (_save_record, (r"design/bom\.csv",)),
+    "save_document": (_save_document, (r"design/product\.yaml",)),
+    "save_document_text": (_save_document_text, (r"design/requirements\.yaml",)),
+    "save_decision": (_save_decision, (r"design/decisions/DR-001-[^/]+\.md",)),
+    "policy_set": (_set_policy, (r"design/policy\.yaml", r"design/decisions/DR-\d{3}-[^/]+\.md")),
 }
 
 
-@pytest.mark.parametrize("write", WRITERS.values(), ids=WRITERS.keys())
+@pytest.mark.parametrize(("write", "expected"), WRITERS.values(), ids=WRITERS.keys())
 def test_every_record_service_writer_lands_under_design_and_none_under_hw(
-    project: Path, write: Callable[[Path], None]
+    project: Path, write: Callable[[Path], None], expected: tuple[str, ...]
 ) -> None:
     before = tree(project)
     write(project)
     after = tree(project)
     touched = changed(before, after)
-    assert {path for path in touched if path.startswith(f"{documents.DESIGN}/")}, "the writer wrote nothing"
-    outside = {path for path in touched if not path.startswith((f"{documents.DESIGN}/", ".benchhand"))}
+    for pattern in expected:
+        assert any(re.fullmatch(pattern, path) for path in touched), f"the writer left {pattern} as it was"
+    outside = {
+        path for path in touched if path != ".benchhand" and not path.startswith(("design/", ".benchhand/"))
+    }
     assert outside == set()
-    assert {path: data for path, data in after.items() if path.split("/")[0] == documents.LEGACY} == {
-        path: data for path, data in before.items() if path.split("/")[0] == documents.LEGACY
+    assert {path: data for path, data in after.items() if path.split("/")[0] == "hw"} == {
+        path: data for path, data in before.items() if path.split("/")[0] == "hw"
     }
 
 

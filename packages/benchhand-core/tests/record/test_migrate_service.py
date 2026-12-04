@@ -200,8 +200,11 @@ def test_human_approval_key_is_reported_because_those_gates_now_ask(tmp_path: Pa
     result = migrate(root)
     assert result.status == MigrationStatus.ready
     [note] = [finding for finding in result.findings if finding.code == "migrate.gates_now_ask"]
-    assert (note.severity.value, note.pointer) == ("info", "/flow/profile/human_approval")
-    assert "hw/policy.yaml" in (note.action or "")
+    assert (note.severity.value, note.path, note.pointer) == ("info", "hw/product.yaml", "/flow/profile/human_approval")
+    # PolicyService reads the policy from the authored zone (spec 003 FR-001): the advice names that file, not hw/.
+    for text in (note.message, note.action or ""):
+        assert "design/policy.yaml" in text
+        assert "hw/policy.yaml" not in text
     # record/policy 2.0.0 refuses auto on the commitment gates (FR-027): the advice excludes each of them by name,
     # and no suggestion sets one of them to auto.
     for gate in ("brief", "layout_freeze", "design_freeze", "release"):
