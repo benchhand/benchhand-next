@@ -5573,6 +5573,53 @@
     "working_prototype": true
    }
   },
+  "process.sintering.coverage": {
+   "cad_valid": {
+    "(none)": true,
+    "appearance_concept": true,
+    "fit_assembly": true,
+    "functional_demo": true,
+    "production": true,
+    "safety_critical": true,
+    "working_prototype": true
+   },
+   "geometrically_manufacturable": {
+    "(none)": true,
+    "appearance_concept": true,
+    "fit_assembly": true,
+    "functional_demo": true,
+    "production": true,
+    "safety_critical": true,
+    "working_prototype": true
+   },
+   "physically_validated": {
+    "(none)": true,
+    "appearance_concept": false,
+    "fit_assembly": true,
+    "functional_demo": true,
+    "production": true,
+    "safety_critical": true,
+    "working_prototype": true
+   },
+   "process_planned": {
+    "(none)": true,
+    "appearance_concept": true,
+    "fit_assembly": true,
+    "functional_demo": true,
+    "production": true,
+    "safety_critical": true,
+    "working_prototype": true
+   },
+   "simulation_supported": {
+    "(none)": true,
+    "appearance_concept": false,
+    "fit_assembly": true,
+    "functional_demo": true,
+    "production": true,
+    "safety_critical": true,
+    "working_prototype": true
+   }
+  },
   "process.tapping.access": {
    "cad_valid": {
     "(none)": true,

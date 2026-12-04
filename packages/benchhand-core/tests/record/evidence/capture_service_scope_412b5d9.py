@@ -61,12 +61,16 @@ LITERAL_FAMILIES = (
     "contact.compatibility",
     "motion.play",
 )
+# required_checks emits process.<kind>.coverage for any route kind with no PROCESS_CHECKS contract
+# (manufacturing_intent.py:2733); the kind set is open-ended, so one representative stands for it: the
+# prototype's own unsupported kind "sintering" (skills/cad-record/tests/test_manufacturing_intent.py:256,733).
+UNSUPPORTED_KIND_FAMILIES = ("process.sintering.coverage",)
 # Families built from a level: requirement.<level>, policy.<level>, interface.acceptance.<level>.
 LEVEL_PREFIXES = ("requirement", "policy", "interface.acceptance")
 
 
 def families() -> list[str]:
-    found: set[str] = set(LITERAL_FAMILIES)
+    found: set[str] = {*LITERAL_FAMILIES, *UNSUPPORTED_KIND_FAMILIES}
     for kind, checks in mi.PROCESS_CHECKS.items():
         prefix = "purchase" if kind == "purchased" else f"process.{kind}"
         found.update(f"{prefix}.{family}" for family, _level, _stage in checks)
