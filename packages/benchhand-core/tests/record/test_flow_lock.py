@@ -12,6 +12,7 @@ too. A writer blocked on the flock says so through a non-blocking try of the sam
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import os
 import signal
@@ -23,8 +24,20 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from benchhand_core.record.store import flow_lock, flow_read_lock
+from benchhand_contracts import Finding
+from benchhand_core.record import documents
+from benchhand_core.record.store import flow_lock, flow_read_lock, save_document_text
+from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage import fences as fences_module
+from benchhand_core.storage.fences import (
+    FENCE_BUSY,
+    FENCE_UNSUPPORTED,
+    FenceError,
+    FenceName,
+    FenceRefusal,
+    hold,
+)
+from benchhand_core.storage.paths import ProjectAnchor
 
 FLOW = Path(".benchhand") / "flow"
 
@@ -186,3 +199,73 @@ def test_a_writer_killed_while_it_holds_its_intent_lets_the_waiting_reader_in(
     assert set(waited_on) == {True}  # it waited at the flow folder's fence, not at the lock
     assert results == [True]
     assert (_held(tmp_path / FLOW), _held(tmp_path / FLOW / ".lock")) == (False, False)
+
+
+# --- spec 003, FR-069: a save whose flow fence isn't taken keeps the fence's finding -----------------------
+
+POLICY_TEXT = "policy_version: 1\n"
+
+
+@pytest.fixture
+def jumping_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bounded wait's clock and pause, injected: each pause moves the clock on at once, so no test waits."""
+    now = [0.0]
+    monkeypatch.setattr(fences_module, "_clock", lambda: now[0])
+    monkeypatch.setattr(fences_module, "_pause", lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+
+def _fence_finding(root: Path, fence: FenceName) -> Finding:
+    """The finding `hold` gives for `fence` of `root`'s project as things stand."""
+    with ProjectAnchor.open(ProjectLayout(root)) as anchor:
+        refused = hold(anchor, fence, exclusive=True)
+    assert isinstance(refused, FenceRefusal), refused
+    return refused.finding
+
+
+@pytest.mark.usefixtures("jumping_clock")
+@pytest.mark.parametrize(
+    ("held", "fence"), [(FLOW, FenceName.flow), (FLOW / ".lock", FenceName.flow_lock)], ids=["flow", "flow_lock"]
+)
+def test_a_save_whose_flow_fence_stays_busy_raises_fence_busy_naming_the_fence(
+    tmp_path: Path, held: Path, fence: FenceName
+) -> None:
+    """FR-069: `save_document_text` of a flow effect document, while another open holds the flow folder's fence or
+    the lock, raises the fence's `FenceError` with its `storage.fence_busy` finding as `hold` gives it, never a
+    write failure, and writes nothing."""
+    with flow_lock(tmp_path):
+        pass  # a writer has run: the lock file exists
+
+    with _opened(tmp_path / held) as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(FenceError) as raised:
+            save_document_text(tmp_path, documents.POLICY, POLICY_TEXT)
+        expected = _fence_finding(tmp_path, fence)
+
+    finding = raised.value.refusal.finding
+    assert finding == expected
+    assert finding.code == FENCE_BUSY
+    assert f"fence {fence.value} " in finding.message
+    assert not (tmp_path / documents.POLICY.path).exists()
+
+
+def test_a_save_on_a_file_system_without_the_lock_raises_fence_unsupported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-069: a lock call that fails with `ENOLCK` refuses the save with `storage.fence_unsupported`, the
+    fence's finding as it is, and the file is never written unfenced."""
+    with flow_lock(tmp_path):
+        pass
+
+    def flock(fd: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, "raw system text")
+
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    with pytest.raises(FenceError) as raised:
+        save_document_text(tmp_path, documents.POLICY, POLICY_TEXT)
+    expected = _fence_finding(tmp_path, FenceName.flow)
+
+    finding = raised.value.refusal.finding
+    assert finding == expected
+    assert finding.code == FENCE_UNSUPPORTED
+    assert "ENOLCK" in finding.message and "raw system text" not in finding.model_dump_json()
+    assert not (tmp_path / documents.POLICY.path).exists()

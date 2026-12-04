@@ -176,16 +176,24 @@ def _try_lock(fd: int, operation: int) -> bool:
 def _lock(fd: int, operation: int, fence: FenceName, *, wait: bool) -> bool | FenceRefusal:
     """Take `operation`, `LOCK_SH` or `LOCK_EX`, on `fd`: True when taken; False when `wait` is off and another
     open holds it; `storage.fence_busy` once `FENCE_WAIT_MS` has run out; `storage.fence_unsupported` when the
-    file system has no lock."""
+    file system has no lock.
+
+    The clock is read again after every pause, before any further try: a request that wakes at or past its
+    deadline refuses without another try, so only a try that began before the deadline takes the fence, however
+    long the process slept."""
     try:
         if _try_lock(fd, operation):
             return True
         if not wait:
             return False
-        deadline = _clock() + FENCE_WAIT_MS / 1000
+        left = FENCE_WAIT_MS / 1000
+        deadline = _clock() + left
         pause = _FIRST_PAUSE_S
-        while (left := deadline - _clock()) > 0:
+        while left > 0:
             _pause(min(pause, left))
+            left = deadline - _clock()
+            if left <= 0:
+                break
             if _try_lock(fd, operation):
                 return True
             pause = min(pause * 2, _LONGEST_PAUSE_S)
@@ -292,8 +300,10 @@ def hold(
 
 def make_flow_lock(anchor: ProjectAnchor) -> None | PathRefusal:
     """Create `.benchhand/flow/.lock`, the flow lock's regular file, mode `FENCE_MODE`, once (FR-070): an
-    existing name is kept as it is, and nothing here or in `hold` removes it. The flow folder is made when absent.
-    The file is created through the anchor's walk, exclusively, so a link at its name is never followed."""
+    existing regular file is kept as it is, and nothing here or in `hold` removes it. The flow folder is made when
+    absent. The file is created through the anchor's walk, exclusively, so a link at its name is never followed;
+    an existing name is checked with the walk's no-follow regular-file open, so a link, a folder or any other
+    entry that isn't a regular file gives `storage.path_refused` and is neither replaced nor removed."""
     root = anchor.root(RootName.flow, create=True)
     if isinstance(root, PathRefusal):
         return root
@@ -302,6 +312,10 @@ def make_flow_lock(anchor: ProjectAnchor) -> None | PathRefusal:
         try:
             fd = root.create_file(name, FENCE_MODE)
         except FileExistsError:
+            fd = root.open_file(name)
+            if isinstance(fd, PathRefusal):
+                return fd
+            os.close(fd)
             return None
         if isinstance(fd, PathRefusal):
             return fd

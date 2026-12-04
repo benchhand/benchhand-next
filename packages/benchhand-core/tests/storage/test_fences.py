@@ -306,6 +306,41 @@ def test_the_flow_lock_file_is_made_once_and_never_removed(anchor: ProjectAnchor
     assert (found.st_ino, stat.S_IMODE(found.st_mode)) == (made.st_ino, 0o600)
 
 
+def _a_link(lock: Path) -> None:
+    target = lock.parent.parent / "target"
+    target.write_bytes(b"kept")
+    lock.symlink_to(target)
+
+
+_NOT_REGULAR: dict[str, Callable[[Path], None]] = {
+    "link": _a_link,
+    "folder": Path.mkdir,
+    "fifo": os.mkfifo,
+}
+
+
+@pytest.mark.parametrize("entry", sorted(_NOT_REGULAR))
+def test_an_existing_flow_lock_that_is_not_a_regular_file_is_refused_and_kept(tmp_path: Path, entry: str) -> None:
+    """FR-063, FR-070: `make_flow_lock` checks a name it finds with the walk's no-follow regular-file open, so a
+    link, a folder or a FIFO at `.lock` gives `storage.path_refused`, as `hold` would, and stays as it was: the
+    link still points where it did, and its target is untouched."""
+    layout = ProjectLayout(tmp_path)
+    layout.flow.mkdir(parents=True)
+    lock = layout.flow_lock
+    _NOT_REGULAR[entry](lock)
+    before = os.lstat(lock)
+    with ProjectAnchor.open(layout) as anchor:
+        refused = make_flow_lock(anchor)
+
+    assert isinstance(refused, PathRefusal)
+    assert refused.finding.code == PATH_REFUSED
+    after = os.lstat(lock)
+    assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
+    if entry == "link":
+        assert os.readlink(lock) == str(tmp_path / ".benchhand" / "target")
+        assert (tmp_path / ".benchhand" / "target").read_bytes() == b"kept"
+
+
 # --- shared, exclusive, and a holder's death --------------------------------------------------------------
 
 
@@ -474,6 +509,34 @@ def test_the_bounded_wait_follows_its_constant(
 
     assert isinstance(refused, FenceRefusal) and refused.finding.code == FENCE_BUSY
     assert clock.now == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize("fence", [FenceName.objects_fence, FenceName.flow_lock])
+def test_a_wake_past_the_deadline_refuses_though_the_holder_released_meanwhile(
+    anchor: ProjectAnchor, project: Path, clock: _Clock, monkeypatch: pytest.MonkeyPatch, fence: FenceName
+) -> None:
+    """FR-069: a request descheduled past its deadline, during which the holder releases the fence, refuses with
+    `storage.fence_busy` on waking and makes no further try: the step never runs past its bound. The injected
+    pause oversleeps to 20 s of a 10 s bound and releases the holder while it sleeps."""
+    pauses: list[float] = []
+    with _holder(project, fence, exclusive=True) as child:
+
+        def oversleep(seconds: float) -> None:
+            pauses.append(seconds)
+            _release(child)
+            clock.now = 20.0
+
+        monkeypatch.setattr(fences, "_pause", oversleep)
+        before = _open_fds()
+        refused = hold(anchor, fence, exclusive=True)
+        fds_after = _open_fds()
+
+    assert isinstance(refused, FenceRefusal), refused
+    assert refused.finding.code == FENCE_BUSY
+    assert fence.value in refused.finding.message
+    assert len(pauses) == 1
+    assert fds_after == before
+    assert not _held(_named(project, fence))
 
 
 @contextlib.contextmanager

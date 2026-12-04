@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import fcntl
 import os
 import shutil
@@ -64,7 +65,10 @@ from benchhand_core.record import store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.migrate import MigrationStatus, migrate
+from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage import fences as fences_module
+from benchhand_core.storage.fences import FENCE_BUSY, FENCE_UNSUPPORTED, FenceName, FenceRefusal, hold
+from benchhand_core.storage.paths import ProjectAnchor
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
 
@@ -1242,3 +1246,67 @@ def test_a_stream_of_overlapping_loads_lets_a_waiting_writer_in_within_one_load_
     assert all(load.policy is not None for load in loads), [load.findings for load in loads]
     [change] = changes
     assert change.decision_id is not None
+
+
+# --- spec 003, FR-069: a load whose flow fence isn't taken keeps the fence's finding -----------------------
+
+
+@pytest.fixture
+def jumping_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bounded wait's clock and pause, injected: each pause moves the clock on at once, so no test waits."""
+    now = [0.0]
+    monkeypatch.setattr(fences_module, "_clock", lambda: now[0])
+    monkeypatch.setattr(fences_module, "_pause", lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+
+def _fence_finding(root: Path, fence: FenceName) -> Finding:
+    """The finding `hold` gives for a shared request of `fence` of `root`'s project as things stand."""
+    with ProjectAnchor.open(ProjectLayout(root)) as anchor:
+        refused = hold(anchor, fence, exclusive=False)
+    assert isinstance(refused, FenceRefusal), refused
+    return refused.finding
+
+
+@pytest.mark.usefixtures("jumping_clock")
+@pytest.mark.parametrize(
+    ("held", "fence"), [("", FenceName.flow), (".lock", FenceName.flow_lock)], ids=["flow", "flow_lock"]
+)
+def test_a_load_whose_flow_fence_stays_busy_gives_fence_busy_naming_the_fence(
+    lamp_arm: Path, legacy: Flow, held: str, fence: FenceName
+) -> None:
+    """FR-069: while another open holds the flow folder's fence or the lock past the bounded wait, the load
+    refuses with the fence's own `storage.fence_busy` finding, as `hold` gives it, not `flow.policy.unreadable`."""
+    with store.flow_lock(lamp_arm):
+        pass  # a writer has run: the lock file exists
+
+    fd = os.open(lamp_arm / ".benchhand" / "flow" / held, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        [finding] = _refused(_service(lamp_arm, legacy).load())
+        expected = _fence_finding(lamp_arm, fence)
+    finally:
+        os.close(fd)
+
+    assert finding == expected
+    assert finding.code == FENCE_BUSY
+    assert f"fence {fence.value} " in finding.message
+
+
+def test_a_load_on_a_file_system_without_the_lock_gives_fence_unsupported(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-069: a lock call that fails with `ENOLCK` refuses the load with the fence's own
+    `storage.fence_unsupported` finding, naming the errno and no system text; the policy is never read unfenced."""
+    with store.flow_lock(lamp_arm):
+        pass
+
+    def flock(fd: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, "raw system text")
+
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+    expected = _fence_finding(lamp_arm, FenceName.flow)
+
+    assert finding == expected
+    assert finding.code == FENCE_UNSUPPORTED
+    assert "ENOLCK" in finding.message and "raw system text" not in finding.model_dump_json()
