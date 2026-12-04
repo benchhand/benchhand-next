@@ -53,7 +53,7 @@ The release workflows check that the tag still points at the commit they validat
 `--commands-only` runs the first three rows and skips the tracker, the sign-offs and the tag ruleset, which need the bead database, the owner's evidence file and a maintainer's `gh` login. `.github/workflows/release-gate.yml` runs this mode in the job "Release gate (command items)":
 
 - It runs on `ubuntu-latest` with `contents: read`, no secrets, no environment and no cache.
-- `release-candidate.yml` calls it on every candidate tag and on a dispatch run, with the tag as its `tag` input and the commit its `validate` job checked as `sha`, which the job checks out. `build`, and so every later job, needs it.
+- `release-candidate.yml` calls it on every candidate tag and on a dispatch run, with the tag as its `tag` input. The job checks out the caller's commit, the tag push's `github.sha`, and takes no commit as an input. `build`, and so every later job, needs it.
 - A pull request that changes the workflow, `tools/release/**`, `tests/test_release_*.py` or `tests/test_acceptance_*.py` also runs it, with no tag, so a change to the gate is tested before it merges.
 - The `smoke` job of `release-candidate.yml` runs the same mode again with `BENCHHAND_RC_DIST` pointing at the built wheels, so each acceptance test installs the wheels that the release publishes.
 

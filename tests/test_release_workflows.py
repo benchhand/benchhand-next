@@ -7,8 +7,8 @@
 Each test reads the workflow YAML, or runs one of its scripts, and checks one rule the release depends on:
 - a stable tag creates no release (stable publication is bead bhn-bn3w.1);
 - every asset goes on the draft once and is never replaced after publication;
-- every job after validate works on the commit validate checked, which the tag must still point at when the
-  release is created and published;
+- every job works on the push event's commit, which the tag must point at when validate runs and still point at
+  when the release is created and published;
 - the release is created, filled and published by its id, never looked up again by its tag;
 - it is published as a prerelease only while its assets are the uploaded bytes, and checked again after;
 - each token reaches only the steps that need it.
@@ -177,31 +177,77 @@ def test_the_release_is_created_filled_checked_and_published_in_that_order() -> 
 # --- the validated commit ---
 
 
-def test_validate_records_the_commit_it_checked() -> None:
-    validate = JOBS["validate"]
-    assert validate["outputs"]["sha"] == "${{ steps.sha.outputs.sha }}"
-    assert [c["with"].get("ref") for c in checkouts(validate)] == ["${{ github.sha }}"]
+def test_validate_outputs_the_events_commit_for_the_release_jobs_api_calls() -> None:
+    assert JOBS["validate"]["outputs"]["sha"] == "${{ github.sha }}"
 
 
-@pytest.mark.parametrize("job", ["build", "smoke", "release"])
-def test_every_later_job_checks_out_the_validated_commit(job: str) -> None:
-    found = checkouts(JOBS[job])
-    assert found and all(c["with"].get("ref") == SHA for c in found)
+def test_validate_asks_the_api_that_the_tag_points_at_the_events_commit() -> None:
+    validate = steps(JOBS["validate"])
+    tag = next(i for i, s in enumerate(validate) if s.get("id") == "tag")
+    target = next(i for i, s in enumerate(validate) if "check-tag-target" in str(s.get("run", "")))
+    found = validate[target]
+    assert tag < target
+    assert found["if"] == "github.event_name == 'push'"
+    assert found["run"] == TAG_TARGET.replace('"${SHA}"', '"${GITHUB_SHA}"')
+    assert found["env"]["TAG"] == "${{ steps.tag.outputs.tag }}"
+    assert found["env"]["GH_TOKEN"] == "${{ github.token }}"
+    main = next(s for s in validate if "merge-base --is-ancestor" in str(s.get("run", "")))
+    assert 'git merge-base --is-ancestor "${GITHUB_SHA}" origin/main' in main["run"]
 
 
-@pytest.mark.parametrize("job", ["ci", "release-gate"])
-def test_every_called_workflow_gets_the_validated_commit(job: str) -> None:
-    assert JOBS[job]["with"]["sha"] == SHA
+# The workflows a candidate run checks out code in: release-candidate.yml and the two it calls.
+CANDIDATE_RUN = ["release-candidate.yml", "ci.yml", "release-gate.yml"]
 
 
-@pytest.mark.parametrize("name", ["ci.yml", "release-gate.yml", "release-provenance.yml"])
-def test_a_called_workflow_checks_out_the_commit_it_is_given(name: str) -> None:
-    called = workflow(name)
+@pytest.mark.parametrize("name", CANDIDATE_RUN)
+def test_no_checkout_takes_its_commit_from_an_input_or_a_job_output(name: str) -> None:
+    # CodeQL counts a ref from an input or an output as untrusted; the default ref is the event's github.sha.
+    for job_name, job in workflow(name)["jobs"].items():
+        for checkout in checkouts(job):
+            assert "ref" not in checkout.get("with", {}), f"{name} {job_name}"
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    for line in lines(text):
+        if line.startswith("ref:"):
+            assert "inputs." not in line and "outputs." not in line, f"{name}: {line}"
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "release-gate.yml"])
+def test_a_called_workflow_takes_no_commit_input(name: str) -> None:
     # PyYAML reads the `on:` key as True.
+    call = workflow(name)[True]["workflow_call"] or {}
+    assert "sha" not in call.get("inputs", {})
+
+
+def test_ci_is_called_with_no_inputs() -> None:
+    assert workflow("ci.yml")[True]["workflow_call"] is None
+    assert "with" not in JOBS["ci"]
+    assert JOBS["release-gate"]["with"] == {"tag": "${{ needs.validate.outputs.tag }}"}
+
+
+BUILDING_JOBS = [
+    ("release-candidate.yml", "validate"),
+    ("release-candidate.yml", "build"),
+    ("release-candidate.yml", "smoke"),
+    ("release-candidate.yml", "release"),
+    ("release-gate.yml", "release-gate"),
+]
+
+
+@pytest.mark.parametrize(("name", "job_name"), BUILDING_JOBS)
+def test_each_building_job_first_checks_its_checkout_is_the_events_commit(name: str, job_name: str) -> None:
+    job_steps = steps(workflow(name)["jobs"][job_name])
+    first = next(i for i, s in enumerate(job_steps) if str(s.get("uses", "")).startswith("actions/checkout@"))
+    path = job_steps[first].get("with", {}).get("path")
+    git = f"git -C {path}" if path else "git"
+    assert job_steps[first + 1]["run"] == f'test "$({git} rev-parse HEAD)" = "${{GITHUB_SHA}}"'
+
+
+def test_the_provenance_workflow_checks_out_the_commit_it_is_given() -> None:
+    called = workflow("release-provenance.yml")
     assert "sha" in called[True]["workflow_call"]["inputs"]
     for job_name, job in called["jobs"].items():
         for checkout in checkouts(job):
-            assert checkout["with"].get("ref") == "${{ inputs.sha }}", f"{name} {job_name}"
+            assert checkout["with"].get("ref") == "${{ inputs.sha }}", job_name
 
 
 def test_the_release_is_created_on_and_published_from_the_validated_commit() -> None:
@@ -212,7 +258,8 @@ def test_the_release_is_created_on_and_published_from_the_validated_commit() -> 
     assert draft[create - 1] == TAG_TARGET
     assert 'target_commitish="${SHA}"' in draft[create]
     assert publish[1] == TAG_TARGET
-    assert "GITHUB_SHA" not in script(RELEASE)
+    # The API calls use validate's output; GITHUB_SHA appears only in the checkout check.
+    assert "GITHUB_SHA" not in step(RELEASE, "draft")["run"] + step(RELEASE, "publish")["run"]
 
 
 # --- the release is bound to its id ---

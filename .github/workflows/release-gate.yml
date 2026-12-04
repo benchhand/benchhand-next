@@ -24,11 +24,6 @@ on:
         description: "The tag this release run is for: rc/vX.Y.Z-rc.N or vX.Y.Z"
         required: true
         type: string
-      # The commit release-candidate.yml's validate job checked; the job checks out exactly that commit.
-      sha:
-        description: "The commit to check out and run the gate on"
-        required: true
-        type: string
   # A change to the gate runs it before it merges. The paths are the gate's own files and the acceptance tests
   # it runs; every other pull request skips this workflow.
   pull_request:
@@ -54,11 +49,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      # A pull request checks out its merge commit; a release call checks out the commit its caller validated.
+      # A pull request checks out its merge commit; a release call checks out the caller's commit, its push
+      # event's `github.sha`, never one handed on as an input.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.sha }}
           persist-credentials: false
+      - name: The checkout is the event's commit
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
       # No cache: a tag run would save one under its own ref, and nothing here needs it.
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
