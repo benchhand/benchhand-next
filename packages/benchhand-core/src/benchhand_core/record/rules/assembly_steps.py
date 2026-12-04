@@ -1628,9 +1628,10 @@ def envelope_findings(assembly: Mapping[str, Any], inventory: Inventory) -> list
 
 
 def _operated(op: AssemblyOperation, state: AssemblyState, inventory: Inventory) -> Occurrence | Unplaced:
-    """The occurrence the step operates: its `part`, or the base of the sub-build its `part` names (FR-054); else
-    why none."""
-    if SUB_BUILD_ID.fullmatch(op.part):
+    """The occurrence the step operates (FR-054); else why none.
+
+    A step that installs a unit operates the unit's base, and any other part is an occurrence reference."""
+    if op.installs_unit:
         unit = state.builds.get(op.part)
         if unit is None:
             return "unknown_unit"

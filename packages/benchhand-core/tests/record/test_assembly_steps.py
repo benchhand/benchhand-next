@@ -1293,6 +1293,13 @@ def test_envelope_placement_of_an_unknown_sub_build_is_unplaced_unknown_unit() -
     assert (found.placement, found.unplaced) == (None, "unknown_unit")
 
 
+def test_envelope_placement_of_an_adjusted_unit_shaped_part_naming_nothing_is_unresolved() -> None:
+    """An `adjust` step installs no unit: its unit-shaped `part` is an occurrence reference, not a sub-build."""
+    step = {**bond("mag-a"), "kind": "adjust", "part": "ghost"}
+    found = only_entry(with_tools(step, {"envelope_part": TOOL_PART}))
+    assert (found.placement, found.unplaced) == (None, "unresolved_part")
+
+
 def test_envelope_placement_gives_every_declared_entry_once_placed_or_not() -> None:
     placeable = {"envelope_part": TOOL_PART}
     step = with_tools({**bond("mag-a"), "part": "@nowhere"}, placeable, placeable)
