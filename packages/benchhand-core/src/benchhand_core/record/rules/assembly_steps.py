@@ -85,6 +85,10 @@ KINDS = (
     "place",
     "bench",
 )
+# The installing and joining kinds (FR-015) and the acceptance kinds' feature counts are the pin's semantics, kept
+# local: record/assembly 1.2.0 (contracts/record/assembly.tsp) names no such set and states no per-kind feature count.
+# Its schema agrees with them where it touches them: a path only on an installing kind, edge_distance only on a
+# joining one, one or two acceptance features.
 INSTALLING = frozenset(
     ("press_fit", "heat_set", "retaining_ring", "insert", "fasten", "join", "close", "place")
 )
