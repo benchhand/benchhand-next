@@ -2,34 +2,45 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Bounded storage I/O: the budgets of a manifest parse and a tree walk, and the refusals of a full disk and a
-cancellation (spec 003, FR-064; research R17, R18; plan-review S4; CWE-400, CWE-703, CWE-367, CWE-59).
+"""Bounded storage I/O: the budgets of a manifest parse, a tree walk and an assembly, and the refusals of a full
+disk and a cancellation (spec 003, FR-064; research R17, R18; plan-review S4; CWE-400, CWE-703, CWE-367, CWE-59).
 
 `Budgets` holds research R17's byte, entry and depth budgets, read from the limit registry (research R18), and a
 `CancelToken`. `read_manifest` reads a `record/bundle-manifest` document through `storage.paths`' no-follow open,
-at most its byte budget plus one byte. Before its generated model parses it, a scan of the bounded bytes' JSON
-tokens counts its entries, every member of `files`, `inputs` and `parts` and every item of `binaries`, without
-building a value, and stops at the entry budget plus one; the scan uses only the standard library's `re` and
-`json`. A manifest past its byte or entry budget gives `storage.budget_exceeded`, naming the budget, even when it
-also breaks its contract, and is never parsed or treated as absent. `walk` lists a folder below a `SafeRoot` and
-every folder under it, each one reached by the root's no-follow walk from its held handle, and stops with
-`storage.budget_exceeded` at the first entry or level past its budget, or with `storage.cancelled` when the
-token is set, checked before each folder, at each listed entry and before the walk returns. An entry whose
-project-relative path (`SafeRoot.parts` and the walk's parts, joined with `/`, as `os.fsencode` bytes) is longer
-than `max_path_bytes` is refused before it is stat'ed or entered, as descriptor-relative opens never meet the
-OS's own limit.
+at most its byte budget plus one byte. Before its generated model parses it, one pass over the bounded bytes
+counts its entries, every member of `files`, `inputs` and `parts` and every item of `binaries`, and stops at the
+entry budget plus one. The pass keeps a fixed amount of state whatever the input: the nesting depth, the kinds of
+the two outer containers, whether it is in a string and whether the last byte was a backslash, and of the bytes
+only a top-level string short enough to be a counted key, at most 50 bytes. It skips every other string's
+contents without copying them. A manifest past its byte or entry budget gives `storage.budget_exceeded`, naming
+the budget, even when it also breaks its contract, and is never parsed or treated as absent; one whose JSON is
+malformed, an unterminated string included, is handed to the model, which refuses it.
 
-`assemble` runs one operation in its own assembly folder. It makes the folder with an exclusive `mkdir`, so a
-folder already at its name raises `FileExistsError` and is never taken as its own, opens it without following a
-link, and holds that handle, checked against the name by device and inode, for the operation's life. An
-`ENOSPC` or `EDQUOT` while the folder is made or while the operation runs gives `storage.disk_full`, an
-`OperationCancelled`, raised by `Budgets.checkpoint`, gives `storage.cancelled`, and a refusal the operation
-returns is given as it is. On any of these the folder is removed from its held handle: each entry is removed
-relative to its folder's handle, a link with `unlinkat` as the link itself, never followed, and each folder
-entered without following a link, within the walk's budgets. Before anything is removed, and again before the
-folder itself goes, its name must still point at the folder this call made; a folder found in its place is
-refused and nothing more is removed. The folder is renamed to a random name beside it, checked again there, and
-only then removed. A cleanup that stops gives its finding beside the primary refusal, which stays the result.
+`walk` lists a folder below a `SafeRoot` and every folder under it, each one reached by the root's no-follow walk
+from its held handle. It stops with `storage.budget_exceeded` at the first entry or level past its budget, and
+with `storage.cancelled` when the token is set, checked before each folder, before each listed entry is counted,
+before each entry is stat'ed and before the walk returns. A path whose project-relative form (`SafeRoot.parts`
+and the walk's parts, joined with `/`, as `os.fsencode` bytes) is longer than `max_path_bytes` is refused before
+it is opened, stat'ed or entered: the folder the walk starts at as well as each entry below it, as
+descriptor-relative opens never meet the OS's own limit.
+
+`assemble` runs one operation in a new assembly folder in an existing folder of a `SafeRoot`. Its name is
+`.assembly-` and 32 hex digits from `secrets.token_hex(16)`, so no other process can name it in advance. The
+root's access is checked for it, and its path against `max_path_bytes`, before anything is made. It is made with
+an exclusive `mkdir` of mode 0700 relative to the held parent's handle and opened from that same handle without
+following a link (`Folder.make_private_child`); its device and inode are taken from `fstat` on that handle, and
+it is taken as this call's own only if it is then empty, owned by `os.geteuid()` and exactly 0700. Anything else
+is refused and nothing in it is used or removed. The build gets the folder as an `Assembly`, whose `create` and
+`make_folder` refuse, before anything is made, an entry that would put the folder past the walk's depth, entry or
+path budget. An `ENOSPC` or `EDQUOT` while the folder is made or the build runs gives `storage.disk_full`, an
+`OperationCancelled`, raised by `Budgets.checkpoint`, gives `storage.cancelled`, and a refusal the build returns
+is given as it is. On any of these the folder is removed from its held handle: each entry relative to its
+folder's handle, a link with `unlinkat` as the link itself, never followed, and each folder entered without
+following a link, within the walk's budgets, which an `Assembly` never lets the folder pass. Before anything is
+removed, and again before the folder itself goes, its name must still point at the folder this call holds; a
+folder found in its place is refused and nothing more is removed. The folder is renamed to a random name beside
+it, checked again there, and only then removed. A cleanup that stops gives its finding beside the primary
+refusal, which stays the result.
 
 A finding here holds a fixed message, the budget's name and at most an errno's symbolic name: never a record
 value, a host path or an operating system's error text. A path refused on the way is `storage.paths`'
@@ -40,11 +51,21 @@ What this module does not guard against (single-user threat model, FR-063):
 - A folder's entries are listed from its held handle (`os.scandir` on `Folder.fd`, as `storage.state` lists a
   state subfolder), as `SafeRoot` has no listing of its own; each entry the walk meets is then checked by
   `Folder.stat`, which refuses a link or anything but a regular file or a folder. No name is resolved by path.
-- The manifest's entry scan counts a key given twice each time it is given, so a manifest whose parse would
-  keep fewer entries can be refused: the count never falls below the parse's.
-- A cleanup past the walk's budget, or one that meets an entry moved or replaced while it ran, stops there and
-  reports it beside the primary refusal; what it hadn't removed stays for spec 004's start-time cleanup. Any
-  other `OSError` during the cleanup, apart from a full disk, is raised.
+- The manifest's entry count counts a key given twice each time it is given, so a manifest whose parse would
+  keep fewer entries can be refused: the count never falls below the parse's. Once the count passes, the
+  generated model parses the bounded bytes and holds what it parses.
+- Another process of this user that swaps an empty folder of its own, mode 0700, in at the assembly folder's
+  name between its `mkdir` and its open makes a folder that can't be told from the one made: it is taken as the
+  assembly folder, and removed with what the build put in it on a refusal. It held nothing. A link, a folder
+  that holds anything, one of another mode or another owner is refused untouched. A umask that takes the owner's
+  bits off 0700 leaves the folder made in another mode, so the assembly is refused and that empty folder stays.
+- An entry a build makes in its folder by any route but its `Assembly`, by an `os` call or another walk of the
+  root, isn't counted against the budgets. A cleanup that meets such entries past a budget, or an entry moved or
+  replaced while it ran, stops there and reports it beside the primary refusal; what it hadn't removed stays for
+  spec 004's start-time cleanup. Any other `OSError` during the cleanup, apart from a full disk, is raised.
+- The folder itself is removed by its random aside name, after a check by device and inode; an empty folder
+  swapped in at that name between the check and the `rmdir` is removed in its place. `rmdir` removes only an
+  empty folder, so no file goes with it.
 """
 
 from __future__ import annotations
@@ -53,7 +74,6 @@ import errno
 import itertools
 import json
 import os
-import re
 import secrets
 import stat
 import threading
@@ -72,9 +92,11 @@ from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PATH_REFUSED, Folder, PathRefusal, SafeRoot, relative_parts
 
 __all__ = [
+    "ASSEMBLY_PREFIX",
     "BUDGET_EXCEEDED",
     "CANCELLED",
     "DISK_FULL",
+    "Assembly",
     "BoundsRefusal",
     "Budgets",
     "CancelToken",
@@ -96,6 +118,9 @@ MAX_WALK_DEPTH = "storage.max_walk_depth"
 MAX_WALK_ENTRIES = "storage.max_walk_entries"
 MAX_PATH_BYTES = "storage.max_path_bytes"
 
+ASSEMBLY_PREFIX = ".assembly-"
+"""An assembly folder's name before its 32 random hex digits; the dot keeps it outside the job-id pattern."""
+
 _SUBJECT = "project storage"
 _FULL_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
 _CHUNK = 1 << 20  # one read's most bytes; a parse never asks for more than its budget plus one byte in all
@@ -106,7 +131,8 @@ _CHANGED_ERRNOS = frozenset(
     {errno.ENOENT, errno.ELOOP, errno.EMLINK, errno.ENOTDIR, errno.EISDIR, errno.ENOTEMPTY, errno.EEXIST}
 )
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_FOLDER_MODE = 0o777  # an assembly folder takes the umask, as `storage.paths` makes a project folder
+_PRIVATE = 0o700  # an assembly folder's mode, exactly, as `Folder.make_private_child` makes it
+_FILE_MODE = 0o600  # a file an `Assembly` creates, unless its caller asks for another mode
 
 
 class CancelToken:
@@ -162,6 +188,12 @@ class Budgets:
         if self.cancel.cancelled:
             raise OperationCancelled
 
+    def path_too_long(self, parts: tuple[str, ...]) -> bool:
+        """Whether the project-relative path of `parts`, joined with `/` and encoded as `os.fsencode` does (the
+        bytes the OS holds, a surrogate-escaped name included), is past `max_path_bytes`. Descriptor-relative
+        opens never meet the OS's whole-path limit, so the walk and the assembly apply it themselves."""
+        return len(os.fsencode("/".join(parts))) > self.max_path_bytes
+
 
 @dataclass(frozen=True)
 class BoundsRefusal:
@@ -197,6 +229,14 @@ def _changed() -> Finding:
     )
 
 
+def _not_made() -> Finding:
+    return _finding(
+        PATH_REFUSED,
+        "The folder opened at the assembly folder's name wasn't empty, this user's and private, so it wasn't "
+        "the one made and nothing in it was used or removed.",
+    )
+
+
 def disk_full(error: OSError) -> BoundsRefusal | None:
     """`storage.disk_full` for an `ENOSPC` or `EDQUOT`, naming the errno; None for any other error."""
     if error.errno not in _FULL_ERRNOS:
@@ -219,7 +259,8 @@ def read_manifest(
     """The bundle manifest `name` in `folder`, opened without following a link and read up to
     `max_manifest_bytes` plus one byte. A manifest past that, or with more than `max_manifest_entries` entries,
     every member of `files`, `inputs` and `parts` and every item of `binaries`, is refused before it is parsed.
-    One that breaks its contract raises pydantic's `ValidationError`; an absent one, `FileNotFoundError`."""
+    One that breaks its contract, malformed JSON included, raises pydantic's `ValidationError`; an absent one,
+    `FileNotFoundError`."""
     fd = folder.open(name)
     if isinstance(fd, PathRefusal):
         return fd
@@ -253,12 +294,13 @@ def _more_than(items: Iterator[None], budget: int) -> bool:
 
 
 _COUNTED = frozenset({"files", "inputs", "parts", "binaries"})
-# One JSON token: a string with its escapes, a bracket, a colon or a comma, or a number or a literal. Whitespace
-# between tokens is skipped; valid JSON has nothing else outside its strings.
-_TOKEN = re.compile(rb'"(?:[^"\\]|\\.)*"|[\[\]{}:,]|[^\s"\[\]{}:,]+', re.DOTALL)
-_OPEN_OBJECT, _OPEN_ARRAY, _COLON, _COMMA, _QUOTE = b'{[:,"'
-_OPENS = frozenset(b"{[")
+_OPEN_OBJECT, _OPEN_ARRAY, _CLOSE_ARRAY = b"{[]"
 _CLOSES = frozenset(b"}]")
+_COLON, _COMMA, _QUOTE, _BACKSLASH = b':,"\\'
+_WHITESPACE = frozenset(b" \t\r\n")
+# The longest a top-level string can be and still decode to a counted key: `binaries`, each of its eight characters
+# written as a six-byte `\uXXXX` escape, between its two quotes.
+_KEY_BYTES = 8 * 6 + 2
 
 
 def _entry_starts(raw: bytes) -> Iterator[None]:
@@ -267,61 +309,95 @@ def _entry_starts(raw: bytes) -> Iterator[None]:
 
 
 class _EntryScan:
-    """The entries of a manifest's counted keys, from its JSON tokens alone: the members of an object, and the
+    """The entries of a manifest's counted keys, in one pass over its bytes: the members of an object, and the
     items of an array, that is the value of `files`, `inputs`, `parts` or `binaries` in the top-level object.
-    It keeps a level count and the kinds of the two outer levels, never a value, and a key is decoded only at
-    the top level, so `"fil\\u0065s"` counts as `files`. Malformed JSON is only scanned; its parse refuses it."""
+
+    Its state is fixed in size: the depth, the kind of the top-level container and of a counted container open at
+    level 2, whether a counted array's next item may start, and the last top-level string while it is no longer
+    than `_KEY_BYTES`, decoded only at its colon, so `"fil\\u0065s"` counts as `files`. Each string is skipped by
+    `_string_end`, which copies nothing. Malformed JSON is only scanned; its parse refuses it."""
 
     def __init__(self) -> None:
         self.depth = 0
-        self.kinds: list[int] = []  # the opening byte of the containers at levels 1 and 2
-        self.pending: bytes | None = None  # the last string at level 1, a key once its colon follows
-        self.key: str | None = None  # the last key at level 1
-        self.counted = False  # the container at level 2 is a counted key's value
+        self.outer = 0  # the opening byte of the container at level 1, 0 before it opens
+        self.counted = 0  # the opening byte of a counted key's container while it is open at level 2, else 0
+        self.expect = False  # a counted array's next item may start: after its `[` or a `,` at level 2
+        self.key: bytes | None = None  # the last string at level 1, quotes included; None for a longer one
+        self.name: str | None = None  # the last key at level 1, decoded at its colon
 
     def entries(self, raw: bytes) -> Iterator[None]:
-        for token in _TOKEN.finditer(raw):
-            if self._step(raw[token.start()], token):
+        position, end = 0, len(raw)
+        while position < end:
+            byte = raw[position]
+            if byte in _WHITESPACE:
+                position += 1
+                continue
+            if self._starts_entry(byte):
                 yield None
+            if byte == _QUOTE:
+                position = self._string(raw, position)
+            else:
+                self._structure(byte)
+                position += 1
 
-    def _step(self, lead: int, token: re.Match[bytes]) -> bool:
-        """Whether `token`, whose first byte is `lead`, starts an entry."""
-        if lead in _OPENS:
-            return self._open(lead)
-        if lead in _CLOSES:
+    def _starts_entry(self, byte: int) -> bool:
+        """Whether `byte`, not whitespace, starts an entry: the colon of a member of a counted object, or the
+        first byte of an item of a counted array."""
+        if self.depth != 2 or self.counted == 0:
+            return False
+        if self.counted == _OPEN_OBJECT:
+            return byte == _COLON
+        if not self.expect or byte in (_COMMA, _CLOSE_ARRAY):
+            return False
+        self.expect = False
+        return True
+
+    def _string(self, raw: bytes, start: int) -> int:
+        """The position after the string that opens at `start`; a top-level one is kept while it is short."""
+        close = _string_end(raw, start)
+        if self.depth == 1:
+            self.key = raw[start:close] if close - start <= _KEY_BYTES else None
+        return close
+
+    def _structure(self, byte: int) -> None:
+        if byte in (_OPEN_OBJECT, _OPEN_ARRAY):
+            self._open(byte)
+        elif byte in _CLOSES:
             self._close()
-            return False
-        if lead == _COLON:
-            return self._colon()
-        if lead == _COMMA:
-            return False
-        if self.depth == 1 and lead == _QUOTE:
-            self.pending = token.group()
-        return self._in_counted(_OPEN_ARRAY)
+        elif byte == _COLON and self.depth == 1:
+            self.name = _decoded(self.key)
+            self.key = None
+        elif byte == _COMMA and self.depth == 2:
+            self.expect = True
 
-    def _in_counted(self, kind: int) -> bool:
-        return self.depth == 2 and self.counted and self.kinds[1] == kind
-
-    def _open(self, lead: int) -> bool:
-        entry = self._in_counted(_OPEN_ARRAY)
+    def _open(self, byte: int) -> None:
         self.depth += 1
-        if self.depth <= 2:
-            self.kinds.append(lead)
-        if self.depth == 2:
-            self.counted = self.key in _COUNTED
-        return entry
+        if self.depth == 1:
+            self.outer = byte
+        elif self.depth == 2:
+            self.counted = byte if self.outer == _OPEN_OBJECT and self.name in _COUNTED else 0
+            self.expect = True
 
     def _close(self) -> None:
-        if 0 < self.depth <= 2:
-            self.kinds.pop()
+        if self.depth == 2:
+            self.counted = 0
         self.depth = max(self.depth - 1, 0)
 
-    def _colon(self) -> bool:
-        if self.depth == 1:
-            self.key = _decoded(self.pending)
-            self.pending = None
-            return False
-        return self._in_counted(_OPEN_OBJECT)
+
+def _string_end(raw: bytes, start: int) -> int:
+    """The position after the closing quote of the string whose opening quote is at `start`, or `len(raw)` for a
+    string never closed. A backslash escapes the byte after it. Each `bytes.find` starts where the last one left
+    off, so the string is passed once and nothing of it is copied."""
+    position = start + 1
+    quote = raw.find(_QUOTE, position)
+    while quote >= 0:
+        escape = raw.find(_BACKSLASH, position, quote)
+        if escape < 0:
+            return quote + 1
+        position = escape + 2
+        if position > quote:
+            quote = raw.find(_QUOTE, position)
+    return len(raw)
 
 
 def _decoded(string: bytes | None) -> str | None:
@@ -348,12 +424,16 @@ class Tree:
 
 
 def walk(root: SafeRoot, path: str | None, budgets: Budgets) -> Tree | PathRefusal | BoundsRefusal:
-    """Every folder and regular file below the folder `path` of `root`, the root itself for None. A folder more
-    than `max_walk_depth` levels below it, or an entry past `max_walk_entries`, stops the walk with
-    `storage.budget_exceeded` before it is entered or listed further; a set token stops it with
-    `storage.cancelled`, checked before each folder, at each listed entry and before the walk returns. A link or
-    anything but a regular file or a folder is refused."""
+    """Every folder and regular file below the folder `path` of `root`, the root itself for None. A starting
+    folder or an entry whose project-relative path is past `max_path_bytes`, a folder more than `max_walk_depth`
+    levels below it, or an entry past `max_walk_entries`, stops the walk with `storage.budget_exceeded` before it
+    is opened, entered or listed further; a set token stops it with `storage.cancelled`, checked before each
+    folder, at each listed entry, before each entry is stat'ed and before the walk returns. A link or anything
+    but a regular file or a folder is refused."""
     return _Walk(root, path, budgets).run()
+
+
+type _Below = tuple[str, int]  # a folder to walk next: its path below the walk's folder, and its depth
 
 
 class _Walk:
@@ -369,6 +449,10 @@ class _Walk:
         self.files: list[str] = []
 
     def run(self) -> Tree | PathRefusal | BoundsRefusal:
+        if self.budgets.cancel.cancelled:
+            return _cancelled()
+        if self.budgets.path_too_long(self.lead):
+            return _exceeded(MAX_PATH_BYTES, "tree walk")
         pending: list[tuple[str | None, int]] = [(None, 0)]
         while pending:
             relative, depth = pending.pop()
@@ -382,9 +466,7 @@ class _Walk:
             return _cancelled()
         return Tree(tuple(self.folders), tuple(self.files))
 
-    def _list(
-        self, relative: str | None, depth: int
-    ) -> list[tuple[str | None, int]] | PathRefusal | BoundsRefusal:
+    def _list(self, relative: str | None, depth: int) -> list[_Below] | PathRefusal | BoundsRefusal:
         """The folders below `relative` to walk next, each file and folder recorded."""
         held = self.root.folder(_join(self.base, relative))
         if isinstance(held, PathRefusal):
@@ -393,28 +475,32 @@ class _Walk:
             names = self._names(held)
             if isinstance(names, BoundsRefusal):
                 return names
-            below: list[tuple[str | None, int]] = []
+            below: list[_Below] = []
             for name in names:
-                entry = name if relative is None else f"{relative}/{name}"
-                if self._too_long(entry):
-                    return _exceeded(MAX_PATH_BYTES, "tree walk")
-                found = held.stat(name)
-                if isinstance(found, PathRefusal):
+                found = self._inspect(held, name if relative is None else f"{relative}/{name}", depth)
+                if isinstance(found, (PathRefusal, BoundsRefusal)):
                     return found
-                if not stat.S_ISDIR(found.st_mode):
-                    self.files.append(entry)
-                    continue
-                if depth + 1 > self.budgets.max_walk_depth:
-                    return _exceeded(MAX_WALK_DEPTH, "tree walk")
-                self.folders.append(entry)
-                below.append((entry, depth + 1))
+                if found is not None:
+                    below.append(found)
             return below
 
-    def _too_long(self, entry: str) -> bool:
-        """Whether the entry's project-relative path, its parts joined with `/` and encoded as `os.fsencode`
-        does (the bytes the OS holds, a surrogate-escaped name included), is past `max_path_bytes`. Descriptor-relative
-        opens never meet the OS's whole-path limit, so the walk applies it itself."""
-        return len(os.fsencode("/".join((*self.lead, entry)))) > self.budgets.max_path_bytes
+    def _inspect(self, held: Folder, entry: str, depth: int) -> _Below | PathRefusal | BoundsRefusal | None:
+        """The folder `entry`, the last part of it in `held`, to walk next, or None for a file; recorded either
+        way. The token is checked first, then the path budget, and only then is it stat'ed."""
+        if self.budgets.cancel.cancelled:
+            return _cancelled()
+        if self.budgets.path_too_long((*self.lead, entry)):
+            return _exceeded(MAX_PATH_BYTES, "tree walk")
+        found = held.stat(entry.rpartition("/")[2])
+        if isinstance(found, PathRefusal):
+            return found
+        if not stat.S_ISDIR(found.st_mode):
+            self.files.append(entry)
+            return None
+        if depth + 1 > self.budgets.max_walk_depth:
+            return _exceeded(MAX_WALK_DEPTH, "tree walk")
+        self.folders.append(entry)
+        return (entry, depth + 1)
 
     def _names(self, held: Folder) -> list[str] | BoundsRefusal:
         """The folder's names from its held handle, listing no further than the entry budget or a set token."""
@@ -440,41 +526,41 @@ def _join(base: str | None, relative: str | None) -> str | None:
 
 
 def assemble[T](
-    root: SafeRoot, path: str, budgets: Budgets, build: Callable[[Folder, Budgets], T]
+    root: SafeRoot, parent: str | None, budgets: Budgets, build: Callable[[Assembly, Budgets], T]
 ) -> T | PathRefusal | BoundsRefusal:
-    """Run `build` in the new assembly folder `path` of `root`, made with its absent parents, and give what it
-    gives. A folder already at `path` raises `FileExistsError`, and a token set before the folder is made gives
-    `storage.cancelled` with nothing made. An `ENOSPC` or `EDQUOT` while the folder is made or `build` runs gives
-    `storage.disk_full`, an `OperationCancelled` `storage.cancelled`, and a `PathRefusal` or `BoundsRefusal`
-    that `build` returns is kept; on each of these the folder this call made is removed and nothing is published
-    (`_Owned.remove`). Any other error is raised, and the folder is left."""
+    """Run `build` in a new assembly folder, `ASSEMBLY_PREFIX` and 32 random hex digits, in the existing folder
+    `parent` of `root`, the root itself for None, and give what it gives. The root's access and `max_path_bytes`
+    are checked for the folder before it is made, and a token set before then gives `storage.cancelled`, each
+    with nothing made. The folder opened is refused untouched unless it is empty, this user's and exactly 0700.
+    An `ENOSPC` or `EDQUOT` while the folder is made or `build` runs gives `storage.disk_full`, an
+    `OperationCancelled` `storage.cancelled`, and a `PathRefusal` or `BoundsRefusal` that `build` returns is kept;
+    on each of these the folder this call made is removed and nothing is published (`_Owned.remove`). Any other
+    error is raised, and the folder is left. A finished build's folder is kept, at `Assembly.path`."""
     if budgets.cancel.cancelled:
         return _cancelled()
+    held = root.folder(parent)
+    if isinstance(held, PathRefusal):
+        return held
     try:
-        owned = _Owned.make(root, path)
-    except OSError as error:
-        full = disk_full(error)
-        if full is None:
-            raise
-        return full
-    if isinstance(owned, PathRefusal):
+        owned = _Owned.make(root, held, budgets)
+    except BaseException:
+        held.close()
+        raise
+    if not isinstance(owned, _Owned):
+        held.close()
         return owned
     with owned:
-        result = _build_in(owned, root, path, budgets, build)
+        result = _build_in(Assembly(root, owned, budgets), budgets, build)
         if not isinstance(result, (PathRefusal, BoundsRefusal)):
             return result
         return _with_cleanup(result, _cleanup(owned, budgets))
 
 
 def _build_in[T](
-    owned: _Owned, root: SafeRoot, path: str, budgets: Budgets, build: Callable[[Folder, Budgets], T]
+    assembly: Assembly, budgets: Budgets, build: Callable[[Assembly, Budgets], T]
 ) -> T | PathRefusal | BoundsRefusal:
     try:
-        held = owned.hold(root, path)
-        if isinstance(held, PathRefusal):
-            return held
-        with held:
-            return build(held, budgets)
+        return build(assembly, budgets)
     except OperationCancelled:
         return _cancelled()
     except OSError as error:
@@ -510,72 +596,146 @@ def _identity(found: os.stat_result) -> tuple[int, int]:
     return (found.st_dev, found.st_ino)
 
 
-class _Owned:
-    """The assembly folder this call made: its parent folder held, its name in it, and its own handle with the
-    device and inode it had when it was made. Closed with the operation; the folder itself is kept unless
-    `remove` removes it."""
+class Assembly:
+    """The assembly folder an `assemble` call made and holds, given to its build. Each entry the build makes in
+    it through `create` or `make_folder` is checked first against the walk's budgets: a folder no deeper than
+    `max_walk_depth` levels, no more than `max_walk_entries` entries in all, and no project-relative path past
+    `max_path_bytes`. An entry that would pass one is refused with `storage.budget_exceeded` and not made, so the
+    folder never holds more than its cleanup, or a walk of it, can take."""
 
-    def __init__(self, parent: Folder, name: str, fd: int, identity: tuple[int, int]) -> None:
-        self.parent = parent
-        self.name = name
-        self.fd = fd
-        self.identity = identity
+    def __init__(self, root: SafeRoot, owned: _Owned, budgets: Budgets) -> None:
+        self._root = root
+        self._owned = owned
+        self._budgets = budgets
+        self._made: set[tuple[str, ...]] = set()
 
-    @classmethod
-    def make(cls, root: SafeRoot, path: str) -> _Owned | PathRefusal:
-        """The folder `path`, made by an exclusive `mkdir` in its parent, made with its absent parents. An
-        existing name raises `FileExistsError`; a folder that isn't the one made when it is opened is refused."""
+    @property
+    def parts(self) -> tuple[str, ...]:
+        """The assembly folder's parts below its root."""
+        return self._owned.folder.parts
+
+    @property
+    def path(self) -> str:
+        """The assembly folder's path below its root, for a walk of it or its publish."""
+        return "/".join(self.parts)
+
+    def create(self, path: str, mode: int = _FILE_MODE) -> int | PathRefusal | BoundsRefusal:
+        """`Folder.create` of the new regular file `path` below the assembly folder, in a folder that exists; the
+        caller closes the handle."""
         parts = relative_parts(path)
         if isinstance(parts, PathRefusal):
             return parts
-        *above, name = parts
-        parent = root.folder("/".join(above) or None, create=True)
-        if isinstance(parent, PathRefusal):
-            return parent
-        try:
-            made = _make_folder(parent.fd, name)
-        except BaseException:
-            parent.close()
-            raise
-        if made is None:
-            parent.close()
-            return PathRefusal(_changed(), ())
-        return cls(parent, name, *made)
+        over = self._admit(parts, len(parts) - 1)
+        if over is not None:
+            return over
+        made = self._in(parts, lambda held: held.create(parts[-1], mode))
+        if isinstance(made, int):
+            self._made.add(parts)
+        return made
 
-    def hold(self, root: SafeRoot, path: str) -> Folder | PathRefusal:
-        """The folder as `root`'s `Folder`, with the root's access checked for it, refused unless it is the one
-        this call made."""
-        held = root.folder(path, create=True)
+    def make_folder(self, path: str) -> None | PathRefusal | BoundsRefusal:
+        """`Folder.make_folder` of the folder `path` below the assembly folder, in a folder that exists; one this
+        `Assembly` made already is kept and not counted again."""
+        parts = relative_parts(path)
+        if isinstance(parts, PathRefusal):
+            return parts
+        if parts in self._made:
+            return None
+        over = self._admit(parts, len(parts))
+        if over is not None:
+            return over
+        made = self._in(parts, lambda held: held.make_folder(parts[-1]))
+        if made is None:
+            self._made.add(parts)
+        return made
+
+    def _admit(self, parts: tuple[str, ...], level: int) -> BoundsRefusal | None:
+        """A refusal if one more entry at `parts`, in or as a folder `level` levels below the assembly folder,
+        would put the folder past a budget its cleanup and a walk of it keep."""
+        if len(self._made) + 1 > self._budgets.max_walk_entries:
+            return _exceeded(MAX_WALK_ENTRIES, "build in an assembly folder")
+        if level > self._budgets.max_walk_depth:
+            return _exceeded(MAX_WALK_DEPTH, "build in an assembly folder")
+        if self._budgets.path_too_long((*self._root.parts, *self.parts, *parts)):
+            return _exceeded(MAX_PATH_BYTES, "build in an assembly folder")
+        return None
+
+    def _in[R](self, parts: tuple[str, ...], act: Callable[[Folder], R | PathRefusal]) -> R | PathRefusal:
+        """`act` on the folder that holds `parts`: the assembly folder's own handle, or a folder below it reached
+        by the root's no-follow walk and checked to pass through the assembly folder this call holds."""
+        if len(parts) == 1:
+            return act(self._owned.folder)
+        held = self._root.folder("/".join((*self.parts, *parts[:-1])))
         if isinstance(held, PathRefusal):
             return held
-        if _identity(os.fstat(held.fd)) != self.identity:
-            held.close()
-            return PathRefusal(_changed(), ())
-        return held
+        with held:
+            moved = self._owned.placed(self._owned.name)
+            if moved is not None:
+                return PathRefusal(moved, ())
+            return act(held)
+
+
+class _Owned:
+    """The assembly folder this call made: the folder it was made in, its name there, and its own `Folder`,
+    with the device and inode `fstat` gave on that `Folder`'s handle. Closed with the operation, its parent
+    with it; the folder itself is kept unless `remove` removes it."""
+
+    def __init__(self, parent: Folder, name: str, folder: Folder, identity: tuple[int, int]) -> None:
+        self.parent = parent
+        self.name = name
+        self.folder = folder
+        self.identity = identity
+
+    @classmethod
+    def make(cls, root: SafeRoot, parent: Folder, budgets: Budgets) -> _Owned | PathRefusal | BoundsRefusal:
+        """A new assembly folder in `parent`, made by `Folder.make_private_child` once its path is checked against
+        `max_path_bytes`, and taken as this call's own if it is empty, this user's and exactly 0700."""
+        name = f"{ASSEMBLY_PREFIX}{secrets.token_hex(16)}"
+        if budgets.path_too_long((*root.parts, *parent.parts, name)):
+            return _exceeded(MAX_PATH_BYTES, "assembly folder")
+        try:
+            made = parent.make_private_child(name)
+        except OSError as error:
+            full = disk_full(error)
+            if full is None:
+                raise
+            return full
+        if isinstance(made, PathRefusal):
+            return made
+        try:
+            found = os.fstat(made.fd)
+            fresh = _fresh(made.fd, found)
+        except BaseException:
+            made.close()
+            raise
+        if not fresh:
+            made.close()
+            return PathRefusal(_not_made(), ())
+        return cls(parent, name, made, _identity(found))
 
     def remove(self, budgets: Budgets) -> Finding | None:
         """Remove the folder and everything in it, from its held handle, within the walk's budgets. Its name is
         checked to point at this folder before anything is removed and again before it is renamed aside; the
         aside name, random, is checked again before the folder is removed. A check that fails removes nothing
         more and gives its finding, as does a budget the removal goes past."""
-        changed = self._placed(self.name)
+        changed = self.placed(self.name)
         if changed is not None:
             return changed
-        stopped = _Removal(budgets).empty(self.fd, 0)
+        stopped = _Removal(budgets).empty(self.folder.fd, 0)
         if stopped is not None:
             return stopped
-        changed = self._placed(self.name)
+        changed = self.placed(self.name)
         if changed is not None:
             return changed
         aside = f".assembly-removing-{secrets.token_hex(16)}"
         os.rename(self.name, aside, src_dir_fd=self.parent.fd, dst_dir_fd=self.parent.fd)
-        changed = self._placed(aside)
+        changed = self.placed(aside)
         if changed is not None:
             return changed
         os.rmdir(aside, dir_fd=self.parent.fd)
         return None
 
-    def _placed(self, name: str) -> Finding | None:
+    def placed(self, name: str) -> Finding | None:
         """A finding unless the parent is still placed and `name` in it is this folder, by device and inode."""
         refused = self.parent.check()
         if refused is not None:
@@ -588,7 +748,7 @@ class _Owned:
 
     def close(self) -> None:
         try:
-            os.close(self.fd)
+            self.folder.close()
         finally:
             self.parent.close()
 
@@ -601,21 +761,13 @@ class _Owned:
         self.close()
 
 
-def _make_folder(parent: int, name: str) -> tuple[int, tuple[int, int]] | None:
-    """The new folder `name` in `parent`, made exclusively and opened without following a link, and its device
-    and inode when made; None when the folder opened isn't the one made."""
-    os.mkdir(name, _FOLDER_MODE, dir_fd=parent)
-    made = _identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
-    try:
-        fd = os.open(name, _FOLDER_FLAGS, dir_fd=parent)
-    except OSError as error:
-        if error.errno in _CHANGED_ERRNOS:
-            return None
-        raise
-    if _identity(os.fstat(fd)) != made:
-        os.close(fd)
-        return None
-    return fd, made
+def _fresh(fd: int, found: os.stat_result) -> bool:
+    """Whether the folder held as `fd`, with `found` its `fstat`, is one a `mkdir` of this call could have just
+    made: owned by this process's effective user, exactly 0700, and empty."""
+    if found.st_uid != os.geteuid() or stat.S_IMODE(found.st_mode) != _PRIVATE:
+        return False
+    with os.scandir(fd) as listing:
+        return next(iter(listing), None) is None
 
 
 class _Removal:

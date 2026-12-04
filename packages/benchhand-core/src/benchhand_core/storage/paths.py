@@ -683,6 +683,32 @@ class Folder:
             return self.root._refused(breach)
         return None
 
+    def make_private_child(self, name: str) -> Folder | PathRefusal:
+        """The new folder `name` in this folder, held: the root's access is checked for it and the held folders
+        checked still placed before anything is made, then it is made by an exclusive `mkdir` with mode 0700 (the
+        umask may narrow it) relative to this folder's handle, and opened from that same handle without
+        following a link. An existing name, a link included, raises `FileExistsError`. The folder given borrows
+        this folder's handles, so this folder stays open while it is held.
+
+        Another process of this user can swap the name between the `mkdir` and the open: the open then refuses a
+        link, but the caller checks that the folder it holds is the one it wants, from `Folder.fd`, as
+        `storage.bounds` does by its owner, its mode and its emptiness (spec 003, FR-064)."""
+        try:
+            part, shown = self._entry(_Op.make_folder, name)
+            self._chain.check()
+            os.mkdir(part, _PRIVATE_FOLDER, dir_fd=self.fd)
+            fd = _open_folder(self.fd, part, shown)
+            names = (*self._chain.names, part)
+            chain = _Chain((*self._chain.fds, fd), names, self._chain.prefix, len(self._chain.fds))
+            try:
+                chain.check()
+            except BaseException:
+                _close(fd)
+                raise
+            return Folder(self.root, chain, (*self.parts, part))
+        except _Breach as breach:
+            return self.root._refused(breach)
+
     def replace(self, name: str, data: bytes) -> None | PathRefusal:
         """The regular file `name`, replaced by `data` through a private temporary file beside it and a rename.
         The access is checked for `name`; the temporary file is this call's own and never outlives it."""
