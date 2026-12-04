@@ -77,7 +77,9 @@ def _reversed(quantity: Quantity | Quantity4, where: str) -> Unknown | None:
     return None
 
 
-def to_canonical(quantity: Quantity | Quantity4, *, where: str = "the interval") -> Quantity | Quantity4 | Unknown:
+def to_canonical(
+    quantity: Quantity | Quantity4, *, where: str = "the interval"
+) -> Quantity | Quantity4 | Unknown:
     """`quantity` in the canonical unit of its dimension, as a new quantity of the same form: `value * factor +
     offset`, or both ends of an interval, in order. A reversed interval gives UNKNOWN with `intent.schema`, naming
     `where`, before anything is converted. A result that is not a finite number gives UNKNOWN with

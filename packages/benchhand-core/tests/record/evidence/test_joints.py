@@ -277,7 +277,10 @@ REVERSED_EDGE = "screw: the edge distance must not be a reversed interval: its l
 def test_a_reversed_edge_distance_is_unknown_never_a_pass_or_a_fail(lamp_arm: Path) -> None:
     """A reversed known distance is no measurement: it can't pass the minimum nor fail it, in either unit."""
     minimum = criterion(">=", 4.5)
-    for reversed_distance in ({"lower": 9, "upper": 2, "units": "mm"}, {"lower": 9000, "upper": 2000, "units": "um"}):
+    for reversed_distance in (
+        {"lower": 9, "upper": 2, "units": "mm"},
+        {"lower": 9000, "upper": 2000, "units": "um"},
+    ):
         found = screw_result(lamp_arm, edge_distance(minimum, known(reversed_distance)))
         assert found == ("unknown", [REVERSED_EDGE]), reversed_distance
     assert not any(digit in REVERSED_EDGE for digit in "0123456789")

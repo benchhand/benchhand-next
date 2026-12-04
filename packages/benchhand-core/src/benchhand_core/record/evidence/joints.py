@@ -150,7 +150,9 @@ def _edge_distance(op: JsonMap) -> JointFinding | None:
         return None
     bounds = _criterion_mm(mapping(edge.get("criterion")))
     distance = mapping(edge.get("distance"))
-    measured = length_mm(distance.get("value"), "the edge distance") if distance.get("status") == "known" else None
+    measured = (
+        length_mm(distance.get("value"), "the edge distance") if distance.get("status") == "known" else None
+    )
     if bounds is None:
         return JointFinding("unknown", f"{ident}: the edge distance criterion is not a length bound")
     if isinstance(measured, Unknown):
