@@ -25,7 +25,6 @@ from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.provider.protocol_schema import Artifact
 from benchhand_core.envelope import builder, first_actionable_finding, order_findings, warm, weakest
 from benchhand_core.envelope.builder import (
-    CHAT_STEPS,
     ITEMS_LEFT_OUT,
     JOB_FOLLOW_UP_TOOL,
     JOB_ID_ARGUMENT,
@@ -301,14 +300,17 @@ def test_needs_user_gives_the_chat_steps() -> None:
         ResultParts(status=REFUSED, reason="the gate needs the user", next_actions=[GUIDE, decide])
     )
     assert envelope.guidance is not None
-    assert CHAT_STEPS.format(tool="flow.record_decision") in envelope.guidance
-    assert "chat" in CHAT_STEPS
-    assert "quoted" in CHAT_STEPS
+    chat = envelope.guidance
+    assert "The next action flow.record_decision needs the user" in chat
+    assert "ask them in the chat" in chat
+    assert "their words quoted as they gave them" in chat
+    assert "Then call flow.record_decision with their reply" in chat
+    assert chat.endswith("and the channel chat.")
 
 
 def test_no_needs_user_gives_no_chat_steps() -> None:
     envelope = build(ResultParts(status=REFUSED, reason="refused", next_actions=[GUIDE]))
-    assert envelope.guidance is None or CHAT_STEPS.format(tool="flow.guide") not in envelope.guidance
+    assert "chat" not in (envelope.guidance or "")
 
 
 # --- items left out (FR-005, SC-004) ------------------------------------------------------------------------
@@ -607,3 +609,20 @@ def test_build_checks_the_contract_once_for_100_findings(monkeypatch: pytest.Mon
     envelope = build(ResultParts(status=OK, check=[PASS], findings=findings))
     assert checked == [ENVELOPE_SCHEMA_ID]
     assert len(envelope.findings) == 100
+
+
+def test_refresh_guidance_checks_the_contract_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plan.md, Performance Goals: refresh_guidance() also costs one schema check of the whole envelope."""
+    findings = [finding(f"f{index}", (ERROR, WARNING, INFO)[index % 3]) for index in range(100)]
+    envelope = build(ResultParts(status=OK, check=[PASS], findings=findings))
+    checked: list[str] = []
+    check = benchhand_contracts.checked.violations
+
+    def counted(schema_id: str, instance: Any) -> Sequence[Any]:
+        checked.append(schema_id)
+        return check(schema_id, instance)
+
+    monkeypatch.setattr(benchhand_contracts.checked, "violations", counted)
+    refreshed = refresh_guidance(envelope)
+    assert checked == [ENVELOPE_SCHEMA_ID]
+    assert len(refreshed.findings) == 100
