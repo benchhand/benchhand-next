@@ -174,7 +174,7 @@ def _path_refused(fence: FenceName, parts: tuple[str, ...], denied: int | None =
     else:
         name = errno.errorcode.get(denied, "unknown")
         message = (
-            f"The fence {fence.value}'s entry, or a folder on its path, can't be opened, so it wasn't used ({name})."
+            f"The fence {fence.value}, or a folder on its path, can't be opened, so it wasn't used ({name})."
         )
     finding = Finding.model_validate(
         {"code": PATH_REFUSED, "severity": Severity.error, "subject": _PATH_SUBJECT, "message": message}
