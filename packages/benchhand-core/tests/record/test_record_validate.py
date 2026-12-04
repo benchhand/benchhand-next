@@ -22,7 +22,6 @@ from benchhand_contracts import validate as validate_contract
 from benchhand_contracts.models.flow.flow_schema import (
     BenchhandFlowDefinitionFlowYamlProvisional as FlowDefinition,
 )
-from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record.errors import (
