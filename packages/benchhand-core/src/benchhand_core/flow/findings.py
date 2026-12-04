@@ -94,6 +94,7 @@ POLICY_UNDECLARED_GATE = "flow.policy.undeclared_gate"
 OVERRIDE_UNDECLARED_GATE = "flow.policy.override_undeclared_gate"
 KEY_GATE_AUTO = "flow.policy.key_gate_auto"
 RELAXATION_UNCITED = "flow.policy.relaxation_uncited"
+POLICY_UNREADABLE = "flow.policy.unreadable"
 
 # flow/invariant.py
 FACTS_ABSENT = "flow.invariant.facts_absent"
@@ -168,6 +169,7 @@ SUMMARIES: Mapping[str, str] = {
     OVERRIDE_UNDECLARED_GATE: "the test-only mode override names a gate the flow doesn't declare",
     KEY_GATE_AUTO: "a commitment gate always needs the user, so its mode can't be auto",
     RELAXATION_UNCITED: "a mode other than ask needs the decision that records the relaxation",
+    POLICY_UNREADABLE: "the policy file can't be read, so no policy is taken in its place",
     FACTS_ABSENT: "the expected checks of the version weren't derived",
     VERSION_UNSEALED: "the version isn't sealed",
     CHECK_FAILED: "an expected check has a failed result on the version",

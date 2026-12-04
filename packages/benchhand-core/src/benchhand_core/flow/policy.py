@@ -5,11 +5,15 @@
 """The policy service: each gate's effective mode, the rigor, and policy changes (spec 001, FR-025 to FR-031,
 FR-033, FR-063, FR-074; research R3, R11).
 
-`PolicyService.load` reads hw/policy.yaml as a reader takes it through the write boundary (`effective_text`), so a
-policy change that isn't in force yet isn't read. Its bytes pass `file_bound` before they are parsed, and a file
-over a bound gives its one `flow.load.limit_exceeded` finding (FR-063). The record service then checks them
-against `record/policy` 2.0.0, which refuses a mode or a default other than `ask` without its decision (FR-026) and
-`auto` on a commitment gate (FR-027). The service refuses a policy that names a gate the flow doesn't declare.
+`PolicyService.load` reads hw/policy.yaml through the confined read, under `flow.max_file_bytes` before the
+record store's own bound, and takes the bytes a reader takes through the write boundary (`effective_from`), so a
+policy change that isn't in force yet isn't read. The bytes pass `file_bound` before they are parsed, and a file
+over a bound gives its one `flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
+permission or an I/O failure, gives `flow.policy.unreadable` with a fixed message and is never read as absent.
+The record service then checks the bytes against `record/policy` 2.0.0, which refuses a mode or a default other
+than `ask` without its decision (FR-026) and `auto` on a commitment gate (FR-027). The service refuses a policy
+that names a gate the flow doesn't declare. One load reports at most `flow.max_issues` findings, then one with the
+count of the rest.
 
 Each gate the flow declares gets its mode and the source of that mode:
 
@@ -31,7 +35,9 @@ every list's messages, each once, in the order first given, and holds only when 
 
 `PolicyService.set` makes one change, writes one decision record for it through the write boundary and its
 `DecisionWriter`, with hw/policy.yaml as the commit's effect (FR-030, FR-061). `benchhand policy set` is its only
-caller outside tests (spec 009). The change refuses what the load would refuse, and writes nothing then.
+caller outside tests (spec 009). The change refuses what the load would refuse, and writes nothing then. It
+settles any unsettled commit before it judges the request and reports that recovery on every outcome, and makes
+the change on the bytes its write session read, which the publish checks again (FR-061).
 
 Known limit: FR-026 requires a citation, not a lookup, so the cited relaxation decision's existence is not
 checked. Spec 012's decision reader isn't on main yet.
@@ -57,16 +63,23 @@ from benchhand_contracts.models.flow.activation_schema import GatePolicyFacts
 from benchhand_contracts.models.record.decision_schema import DesignDecision, Status1
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 
-from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome, WriteSession, effective_text
+from benchhand_core.flow.boundary import Recovery, WriteBoundary, WriteOutcome, WriteSession, effective_from
 from benchhand_core.flow.definition import Flow, RuleListKind
-from benchhand_core.flow.files import FlowFileError, project_anchor
+from benchhand_core.flow.files import (
+    FileOverBoundError,
+    FlowFileError,
+    ProjectAnchor,
+    project_anchor,
+    read_confined,
+)
 from benchhand_core.flow.findings import (
     KEY_GATE_AUTO,
     OVERRIDE_UNDECLARED_GATE,
     POLICY_UNDECLARED_GATE,
+    POLICY_UNREADABLE,
     RELAXATION_UNCITED,
 )
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, file_bound
+from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, file_bound, over_byte_bound, too_many
 from benchhand_core.flow.loader import COMMITMENT_GATES
 from benchhand_core.flow.merge import Evaluate, merge_rule_lists
 from benchhand_core.flow.records import error_findings
@@ -103,6 +116,7 @@ _UNDECLARED = "the policy names a gate the flow doesn't declare"
 _OVERRIDE_UNDECLARED = "the test-only mode override names a gate the flow doesn't declare"
 _KEY_GATE_AUTO = "a commitment gate always needs the user, so its mode can't be auto"
 _UNCITED = "a mode other than ask needs the decision that records the relaxation"
+_UNREADABLE = "the policy file can't be read, so no policy is taken in its place"
 
 _SLUG = "policy-change"
 _BODY_QUOTE = "The user's words:\n\n"
@@ -211,6 +225,9 @@ class PolicyChangeOutcome:
     decision_id: str | None
     findings: tuple[Finding, ...] = ()
     write: WriteOutcome | None = None
+    recovery: Recovery | None = None
+    """What the call's recovery did to the newest commit before it judged the request, apart from the call's
+    own outcome (FR-061), on every path, a refusal included."""
 
 
 @dataclass(frozen=True)
@@ -373,8 +390,46 @@ def _read(
     return (None, findings) if findings else (policy, ())
 
 
-def _read_refusal(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...]:
-    return (failure.finding(),) if isinstance(failure, FlowFileError) else tuple(failure.findings())
+def _capped(findings: tuple[Finding, ...], limits: FlowLimits) -> tuple[Finding, ...]:
+    """The first `flow.max_issues` of `findings`, then one `flow.load.too_many_issues` finding with the count of
+    the rest (FR-063)."""
+    rest = len(findings) - limits.max_issues
+    if rest <= 0:
+        return findings
+    return (*findings[: limits.max_issues], too_many(rest, POLICY, limits).finding())
+
+
+_REFUSED = (FlowFileError, RecordTooLargeError, FileOverBoundError)
+_READ_FAILURES = (*_REFUSED, OSError)
+
+
+def _read_refusal(failure: Exception, limits: FlowLimits) -> tuple[Finding, ...]:
+    """The fixed-message finding of a policy file the confined read refused or couldn't read. An I/O or
+    permission failure never reads as an absent file, and no system text reaches the finding (FR-064)."""
+    if isinstance(failure, FlowFileError):
+        return (failure.finding(),)
+    if isinstance(failure, RecordTooLargeError):
+        return tuple(failure.findings())
+    if isinstance(failure, FileOverBoundError):
+        return (over_byte_bound(POLICY, limits).finding(),)
+    return (error(POLICY_UNREADABLE, POLICY, _UNREADABLE),)
+
+
+def _bounded_policy(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
+    """hw/policy.yaml's bytes as a reader takes them (FR-061), read under `flow.max_file_bytes` at the confined
+    read, before the record store's own bound (FR-063). A refused or failed read raises one of `_READ_FAILURES`."""
+    return effective_from(at, POLICY, read_confined(at, POLICY, max_bytes=limits.max_file_bytes))
+
+
+def _unreadable(at: ProjectAnchor, limits: FlowLimits) -> tuple[Finding, ...]:
+    """The refusal of a policy file that the confined read refuses or can't read, as `load` gives it, checked
+    before a change's write session reads the file under the record store's bound only. A failure of the write
+    itself is no read failure, so it isn't caught here."""
+    try:
+        _bounded_policy(at, limits)
+    except _READ_FAILURES as failure:
+        return _capped(_read_refusal(failure, limits), limits)
+    return ()
 
 
 @dataclass(frozen=True)
@@ -392,48 +447,74 @@ class PolicyService:
 
     def load(self) -> PolicyLoad:
         """The effective policy, from hw/policy.yaml as a reader takes it (FR-061), or the findings that refuse
-        the file or the override."""
+        the file or the override, at most `flow.max_issues` of them and then one with the count of the rest."""
         declared = _declared(self.flow)
         refused = _override_refusals(self.mode_override, declared)
         try:
-            raw = effective_text(self.boundary.root, POLICY)
-        except (FlowFileError, RecordTooLargeError) as failure:
-            return PolicyLoad(None, (*_read_refusal(failure), *refused))
+            with project_anchor(self.boundary.root) as at:
+                raw = _bounded_policy(at, self.limits)
+        except _READ_FAILURES as failure:
+            return PolicyLoad(None, _capped((*_read_refusal(failure, self.limits), *refused), self.limits))
         policy, findings = _read(raw, declared, self.limits)
         if findings or refused:
-            return PolicyLoad(None, (*findings, *refused))
+            return PolicyLoad(None, _capped((*findings, *refused), self.limits))
         return PolicyLoad(_effective(declared, policy, self.mode_override))
 
     def set(self, change: PolicyChange, *, today: datetime.date) -> PolicyChangeOutcome:
         """Make `change` and write one decision record that holds it, dated `today`, with hw/policy.yaml's new
         text as the commit's effect, through the write boundary (FR-030, FR-061). It refuses, writing nothing, a
-        change the load would refuse, and any change while the policy file itself is refused."""
+        change the load would refuse, and any change while the policy file itself is refused.
+
+        The call first settles any unsettled commit, before it judges the request, and every outcome carries that
+        recovery apart from its own result; a recovery that finds a conflict refuses the call. The change is made
+        on the bytes the write session read, the bytes its publish checks again, so a save after that read
+        either refuses the call with `flow.write.conflict` or plays no part in the change."""
         declared = _declared(self.flow)
-        refused = (*_override_refusals(self.mode_override, declared), *_change_refusals(change, declared))
-        if refused:
-            return PolicyChangeOutcome(None, None, refused)
+        recovery: Recovery | None = None
         try:
             with project_anchor(self.boundary.root) as at:
-                with dataclasses.replace(self.boundary, root=at).write([POLICY]) as session:
-                    return self._commit(effective_text(at, POLICY), session, change, today)
-        except (FlowFileError, RecordTooLargeError) as failure:
-            return PolicyChangeOutcome(None, None, _read_refusal(failure))
+                bound = dataclasses.replace(self.boundary, root=at)
+                recovery = bound.recover()
+                if recovery is not None and recovery.findings:
+                    return PolicyChangeOutcome(None, None, recovery.findings, recovery=recovery)
+                refused = (
+                    *_override_refusals(self.mode_override, declared),
+                    *_change_refusals(change, declared),
+                )
+                if refused:
+                    return PolicyChangeOutcome(None, None, refused, recovery=recovery)
+                unreadable = _unreadable(at, self.limits)
+                if unreadable:
+                    return PolicyChangeOutcome(None, None, unreadable, recovery=recovery)
+                with bound.write([POLICY]) as session:
+                    return self._commit(at, session, change, today, session.state.recovery or recovery)
+        except _REFUSED as failure:
+            findings = _capped(_read_refusal(failure, self.limits), self.limits)
+            return PolicyChangeOutcome(None, None, findings, recovery=recovery)
 
     def _commit(
-        self, current: bytes | None, session: WriteSession, change: PolicyChange, today: datetime.date
+        self,
+        at: ProjectAnchor,
+        session: WriteSession,
+        change: PolicyChange,
+        today: datetime.date,
+        recovery: Recovery | None,
     ) -> PolicyChangeOutcome:
-        """The change's one commit in `session`, made on `current`, the bytes a reader takes for the policy once
-        the session's recovery is done."""
+        """The change's one commit in `session`, made on the policy bytes the session read, as a reader takes
+        them (FR-061), so the commit's text and the publish's conflict check judge the same snapshot."""
+        if recovery is not None and recovery.findings:
+            return PolicyChangeOutcome(None, None, recovery.findings, recovery=recovery)
         declared = _declared(self.flow)
+        current = effective_from(at, POLICY, session.state.files[POLICY])
         policy, findings = _read(current, declared, self.limits)
         if findings:
-            return PolicyChangeOutcome(None, None, findings)
+            return PolicyChangeOutcome(None, None, _capped(findings, self.limits), recovery=recovery)
         text = render_yaml(_changed(policy, change))
         changed, findings = _read(text.encode("utf-8"), declared, self.limits)
         if findings:  # the contract's own check of the new text, after the change's checks passed
-            return PolicyChangeOutcome(None, None, findings)
+            return PolicyChangeOutcome(None, None, _capped(findings, self.limits), recovery=recovery)
         written = session.commit(_decision(change, today), {POLICY: text})
         if not written.written:
-            return PolicyChangeOutcome(None, None, written.findings, written)
+            return PolicyChangeOutcome(None, None, written.findings, written, recovery)
         effective = _effective(declared, changed, self.mode_override)
-        return PolicyChangeOutcome(effective, written.decision_id, (), written)
+        return PolicyChangeOutcome(effective, written.decision_id, (), written, recovery)

@@ -208,7 +208,15 @@ def effective_text(root: Root, path: str) -> bytes | None:
     absent target stops the walk at a commit that read it present and has no set-aside name of its own: the
     target existed after every older commit, so the absence is a deletion, whatever an older swap left."""
     with project_anchor(root) as at:
-        current, is_live = read_confined(at, path), True
+        return effective_from(at, path, read_confined(at, path))
+
+
+def effective_from(root: Root, path: str, current: bytes | None) -> bytes | None:
+    """The bytes a reader takes for the effect target `path` when it holds `current` (None when absent), the
+    bytes a caller read, as `effective_text` walks back from the file's own bytes. A write session passes the
+    bytes it read, which its publish checks again, so its change is made on exactly those bytes."""
+    with project_anchor(root) as at:
+        is_live = True
         for commit, effective in _effects_at(at, path):
             if effective:
                 return current

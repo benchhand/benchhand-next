@@ -111,8 +111,8 @@ _KIND = "a commitment kind of COMMITMENT_GATES or COMMITMENT_BINDINGS, or a rule
 _RULE_LIST_KIND = "a RuleListKind member"
 SITE_ALLOWED: dict[str, dict[str, str]] = {
     "flow/limits.py:_depth_issue": {"max_depth": "a count, the depth bound"},
-    "flow/limits.py:capped": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
-    "flow/limits.py:file_bound": {"limits.max_file_bytes": "a count, the byte bound"},
+    "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
+    "flow/limits.py:over_byte_bound": {"limits.max_file_bytes": "a count, the byte bound"},
     "flow/loader.py:_Expressions._check": {"slot.value": "a ScopeSlot member"},
     "flow/loader.py:_commitment_gates": {
         "kind": _KIND,

@@ -10,9 +10,11 @@ prototype's legacy flow or the hybrid profile, through the write boundary and th
 
 from __future__ import annotations
 
+import contextlib
 import datetime
+import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,17 +22,22 @@ import pytest
 import yaml
 from benchhand_contracts import Finding, schema_at
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
-from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow import boundary as boundary_module
+from benchhand_core.flow.boundary import WriteBoundary, WriteSession
 from benchhand_core.flow.cel import ScopeSlot
+from benchhand_core.flow.commits import CommitState
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import (
+    CONFLICT,
     KEY_GATE_AUTO,
     LIMIT_EXCEEDED,
     OUTSIDE_ROOT,
     OVERRIDE_UNDECLARED_GATE,
     POLICY_UNDECLARED_GATE,
+    POLICY_UNREADABLE,
     RELAXATION_UNCITED,
+    TOO_MANY_ISSUES,
 )
 from benchhand_core.flow.limits import FlowLimits
 from benchhand_core.flow.loader import load_flow
@@ -47,6 +54,8 @@ from benchhand_core.flow.policy import (
     Source,
     check_rigor,
 )
+from benchhand_core.record import store
+from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.migrate import MigrationStatus, migrate
 
@@ -525,3 +534,153 @@ def test_a_rigor_list_that_fails_to_evaluate_never_holds() -> None:
     assert result.messages == ()
     assert result.unknown is not None
     assert not result.held
+
+
+# --- round 1: the hybrid default, the session snapshot, recovery, read failures and the issue cap -------------
+
+
+def test_default_auto_leaves_all_four_commitment_gates_at_ask_under_the_hybrid_profile(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "auto", "decision": "DR-003"})
+
+    policy = _loaded(lamp_arm, hybrid)
+
+    for gate in COMMITMENT_GATES:
+        mode = policy.mode(gate)
+        assert (mode.mode, mode.source, mode.decision, mode.asks_user) == (
+            Mode.ask,
+            Source.key_gate,
+            None,
+            True,
+        )
+    for gate in AGENT_OWNED:
+        mode = policy.mode(gate)
+        assert (mode.mode, mode.source, mode.asks_user) == (Mode.auto, Source.default, False)
+
+
+def test_a_save_after_the_session_read_never_persists_a_mode_that_no_decision_records(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An editor saves the policy after the write session read it, and reverts the save before the publish's
+    check. The change is made on the bytes the session read, so the save plays no part in it."""
+    _write_policy(lamp_arm, {"policy_version": 1})
+    original = (lamp_arm / POLICY).read_bytes()
+    transient = yaml.safe_dump(
+        {"policy_version": 1, "gates": {"parts": {"mode": "auto", "decision": "DR-009"}}}
+    )
+    real_write, real_commit = WriteBoundary.write, WriteSession.commit
+
+    @contextlib.contextmanager
+    def saving_after_the_read(self: WriteBoundary, paths: Iterable[str]) -> Iterator[WriteSession]:
+        with real_write(self, paths) as session:
+            (lamp_arm / POLICY).write_text(transient, encoding="utf-8")
+            yield session
+
+    def reverted_before_the_publish(self: WriteSession, *args: object) -> object:
+        (lamp_arm / POLICY).write_bytes(original)
+        return real_commit(self, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(WriteBoundary, "write", saving_after_the_read)
+    monkeypatch.setattr(WriteSession, "commit", reverted_before_the_publish)
+
+    outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+    monkeypatch.undo()
+
+    if outcome.decision_id is None:  # a refusal is the other safe outcome
+        assert [finding.code for finding in outcome.findings] == [CONFLICT]
+        assert (lamp_arm / POLICY).read_bytes() == original
+    else:
+        assert yaml.safe_load((lamp_arm / POLICY).read_text()) == {"policy_version": 1, "rigor": "regulated"}
+    assert _loaded(lamp_arm, legacy).mode("parts").mode is Mode.ask
+
+
+def test_a_refused_change_after_a_recovery_still_reports_the_recovery(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-061: the call settles the unsettled commit before it judges the request, and reports that apart."""
+    real_mark = boundary_module.mark
+
+    def failing_done(root: object, key: str, state: CommitState) -> object:
+        if state is CommitState.done:
+            raise OSError(5, "injected")
+        return real_mark(root, key, state)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(boundary_module, "mark", failing_done)
+    service = _service(lamp_arm, legacy)
+    with pytest.raises(OSError):
+        service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+    monkeypatch.undo()
+    [pending] = _decision_files(lamp_arm)
+
+    outcome = service.set(GateModeChange("release", Mode.auto, "Release.", decision="DR-003"), today=TODAY)
+
+    assert [finding.code for finding in outcome.findings] == [KEY_GATE_AUTO]
+    assert outcome.recovery is not None
+    assert pending.startswith(f"{outcome.recovery.decision_id}-")
+    assert (outcome.recovery.state, outcome.recovery.findings) == (CommitState.done, ())
+    assert _loaded(lamp_arm, legacy).rigor is Rigor.regulated
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_policy_file_that_cannot_be_read_is_refused_never_read_as_absent(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    _write_policy(lamp_arm, {"policy_version": 1, "default": "chat", "decision": "DR-003"})
+    (lamp_arm / POLICY).chmod(0)
+    try:
+        load = _service(lamp_arm, legacy).load()
+        outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+    finally:
+        (lamp_arm / POLICY).chmod(0o644)
+
+    [finding] = _refused(load)
+    assert (finding.code, finding.path, finding.pointer) == (POLICY_UNREADABLE, POLICY, None)
+    assert finding.message == "the policy file can't be read, so no policy is taken in its place"
+    assert [found.code for found in outcome.findings] == [POLICY_UNREADABLE]
+    assert outcome.decision_id is None
+
+
+def test_one_load_reports_at_most_its_issue_bound_then_the_count_of_the_rest(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """FR-063: the cap covers every finding of the load, the policy's and the override's."""
+    gates = {f"absent_{index}": {"mode": "ask"} for index in range(3)}
+    _write_policy(lamp_arm, {"policy_version": 1, "gates": gates})
+    override = {"brief": Mode.ask, "release": Mode.auto}
+
+    findings = _refused(
+        _service(lamp_arm, legacy, limits=FlowLimits(max_issues=2), mode_override=override).load()
+    )
+
+    assert [finding.code for finding in findings] == [
+        POLICY_UNDECLARED_GATE,
+        POLICY_UNDECLARED_GATE,
+        TOO_MANY_ISSUES,
+    ]
+    assert findings[-1].message.startswith("3 more issues aren't reported")
+
+
+def test_the_issue_bound_caps_the_contract_findings_too(lamp_arm: Path, legacy: Flow) -> None:
+    gates = {gate: {"mode": "chat"} for gate in ("parts", "detail", "analysis", "intent")}
+    _write_policy(lamp_arm, {"policy_version": 1, "gates": gates})
+
+    findings = _refused(_service(lamp_arm, legacy, limits=FlowLimits(max_issues=2)).load())
+
+    assert len(findings) == 3
+    assert findings[-1].code == TOO_MANY_ISSUES
+
+
+def test_a_policy_over_the_record_bound_reports_the_flow_byte_bound(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flow's byte bound applies at the confined read, before the record store's own bound."""
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 128, "bytes"))
+    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 40)
+    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
+
+    [finding] = _refused(service.load())
+    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]

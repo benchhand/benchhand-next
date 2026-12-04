@@ -137,19 +137,34 @@ def _event_scan(file: str, text: str, max_depth: int) -> LoadIssue | None:
     return None
 
 
+def over_byte_bound(file: str, limits: FlowLimits) -> LoadIssue:
+    """The one `flow.load.limit_exceeded` issue of `file`, a flow, policy or contribution file over
+    `flow.max_file_bytes`, which isn't parsed. A caller whose confined read stops at the bound gives this."""
+    message = f"this file is over flow.max_file_bytes, {limits.max_file_bytes} bytes, so it isn't parsed"
+    return _whole_file(LIMIT_EXCEEDED, file, message)
+
+
 def file_bound(file: str, raw: bytes, limits: FlowLimits) -> LoadIssue | None:
     """The one issue for the bytes `raw` of `file`, a flow, policy or contribution file, that keeps it from being
     parsed; else None. Bytes over the byte bound, or nesting deeper than the depth bound, give
     `flow.load.limit_exceeded`, and an alias to a collection gives `flow.load.alias_not_allowed`. Nothing is
     parsed into nodes, and text that isn't UTF-8 is left to the parse that follows."""
     if len(raw) > limits.max_file_bytes:
-        message = f"this file is over flow.max_file_bytes, {limits.max_file_bytes} bytes, so it isn't parsed"
-        return _whole_file(LIMIT_EXCEEDED, file, message)
+        return over_byte_bound(file, limits)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         return None
     return _event_scan(file, text, limits.max_depth)
+
+
+def too_many(rest: int, file: str, limits: FlowLimits) -> LoadIssue:
+    """The one `flow.load.too_many_issues` issue about `file` that follows the first `flow.max_issues`, with the
+    count `rest` of the issues it doesn't report."""
+    message = (
+        f"{rest} more issues aren't reported: one load reports at most flow.max_issues, {limits.max_issues}"
+    )
+    return _whole_file(TOO_MANY_ISSUES, file, message)
 
 
 def capped(issues: tuple[LoadIssue, ...], file: str, limits: FlowLimits) -> tuple[LoadIssue, ...]:
@@ -158,10 +173,7 @@ def capped(issues: tuple[LoadIssue, ...], file: str, limits: FlowLimits) -> tupl
     rest = len(issues) - limits.max_issues
     if rest <= 0:
         return issues
-    message = (
-        f"{rest} more issues aren't reported: one load reports at most flow.max_issues, {limits.max_issues}"
-    )
-    return (*issues[: limits.max_issues], _whole_file(TOO_MANY_ISSUES, file, message))
+    return (*issues[: limits.max_issues], too_many(rest, file, limits))
 
 
 def bounded_excerpt(issue: LoadIssue, limits: FlowLimits) -> LoadIssue:
