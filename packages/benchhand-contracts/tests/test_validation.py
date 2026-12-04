@@ -544,6 +544,18 @@ def test_a_key_the_map_value_schema_does_not_declare_stays_masked(keyword: str) 
     assert _redacted(schema, "marker") == "/*"
 
 
+def test_a_pattern_value_schema_applies_to_a_key_that_properties_also_names() -> None:
+    """The validator applies every matching pattern next to the named property, so the walk must too."""
+    schema = {
+        "type": "object",
+        "properties": {"known": True},
+        "patternProperties": {"^": {"properties": {"marker": {"type": "string"}}}},
+    }
+    assert _redacted(schema, "known", "marker") == "/known/marker"
+    assert _redacted(schema, "instance-key", "marker") == "/*/marker"
+    assert _redacted(schema, "known", "other") == "/known/*"
+
+
 def test_a_key_only_a_branch_of_a_map_value_schema_declares_stays_masked() -> None:
     value = {"oneOf": [{"type": "object", "properties": {"marker": {"type": "string"}}}, {"type": "object"}]}
     schema = {"type": "object", "additionalProperties": value}

@@ -492,30 +492,32 @@ def _key_in(leaves: list[_Node], key: str) -> tuple[bool, bool, list[_Node]]:
     below: list[_Node] = []
     for schema, resolver in leaves:
         properties = schema.get("properties", {})
-        if key in properties:
+        is_named = key in properties
+        taken = _map_value_schemas(schema, key, named=is_named)
+        if is_named:
             named = True
             below.extend(_enter(resolver, ("properties", key), properties[key]))
-            continue
-        taken = _map_value_schemas(schema, key)
-        if taken is not None:
+        elif taken is not None:
             mapped = True
-            below.extend(
-                node for segments, subschema in taken for node in _enter(resolver, segments, subschema)
-            )
+        for segments, subschema in taken or []:
+            below.extend(_enter(resolver, segments, subschema))
     return named, mapped, below
 
 
-def _map_value_schemas(schema: dict[str, Any], key: str) -> list[tuple[tuple[str, ...], Any]] | None:
-    """The subschemas an unnamed ``key`` meets in ``schema``, each with the keywords that reach it, or None when
-    ``schema`` takes no such key."""
+def _map_value_schemas(
+    schema: dict[str, Any], key: str, *, named: bool
+) -> list[tuple[tuple[str, ...], Any]] | None:
+    """The subschemas ``key`` meets in ``schema`` besides its own ``properties`` entry, each with the keywords
+    that reach it, or None when ``schema`` takes no such key. Every matching ``patternProperties`` schema
+    applies, named or not; ``additionalProperties`` only when neither a property nor a pattern takes ``key``."""
     matched = [
         (("patternProperties", pattern), subschema)
         for pattern, subschema in schema.get("patternProperties", {}).items()
         if _ecmascript_regex(pattern).find(key) is not None
     ]
     additional = schema.get("additionalProperties")
-    if matched:
-        return matched
+    if matched or named:
+        return matched or None
     if additional is False:
         return None
     if additional is not None:
