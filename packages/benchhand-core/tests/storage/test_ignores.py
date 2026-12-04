@@ -406,7 +406,8 @@ def test_a_linked_managed_file_is_refused_and_its_target_untouched(
     assert isinstance(refusal, PathRefusal)
     assert refusal.finding.code == PATH_REFUSED
     assert victim.read_bytes() == b"precious"
-    if name == GITATTRIBUTES:  # the ignore file was repaired first, and that repair is reported with the refusal
+    if name == GITATTRIBUTES:
+        # The ignore file was repaired first, and that repair is reported with the refusal.
         assert isinstance(result, IgnoresResult)
         assert result.restored == (GITIGNORE,)
         assert [(finding.code, finding.path) for finding in result.findings] == [
