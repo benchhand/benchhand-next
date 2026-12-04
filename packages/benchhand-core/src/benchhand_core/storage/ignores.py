@@ -551,7 +551,9 @@ def _routed_to_lfs(path: str) -> bool:
 def _judged(path: str, attribute: str, value: str, *, lfs: bool, line_endings: bool) -> Finding | None:
     """The finding for git's `value` of `attribute` on `path`, None when git keeps the bytes."""
     if value in _UNCONVERTED:
-        return _LINE_ENDINGS_FINDING if attribute == "text" and value == "unspecified" and line_endings else None
+        return (
+            _LINE_ENDINGS_FINDING if attribute == "text" and value == "unspecified" and line_endings else None
+        )
     if attribute == "filter" and value == "lfs" and lfs and _routed_to_lfs(path):
         return None  # the managed file's own LFS route
     return _converted(attribute)

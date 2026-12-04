@@ -788,7 +788,9 @@ def test_a_reset_text_under_core_autocrlf_is_refused(project: Path) -> None:
 
 
 @pytest.mark.usefixtures("own_home")
-def test_a_text_reset_under_the_default_git_for_windows_autocrlf_is_refused(project: Path, own_home: Path) -> None:
+def test_a_text_reset_under_the_default_git_for_windows_autocrlf_is_refused(
+    project: Path, own_home: Path
+) -> None:
     # Git for Windows' default `core.autocrlf=true`, in the user's .gitconfig: a path whose managed `-text` the
     # `info/attributes` resets has no explicit `text`, so git converts it.
     _set_up(project, SealedBinaries.git)
