@@ -175,6 +175,7 @@ class Access:
     names: list[str] = field(default_factory=list)
     opened: Counter[Identity] = field(default_factory=Counter)
     followed: set[Identity] = field(default_factory=set)
+    inside: int = 0  # how deep in a recorded open by path the call is: an open it makes is the same open
 
     def open(self, target: Any) -> None:
         if (found := _identity(target)) is not None:
@@ -200,12 +201,17 @@ class Access:
 
     def opening(self, real: Callable[..., Any]) -> Callable[..., Any]:
         """`real`, an open by path, that records the file it reaches. An open of a handle already open (an int)
-        isn't counted again: its file was counted when `os.open` opened it."""
+        isn't counted again: its file was counted when `os.open` opened it. Nor is the open an open by path makes
+        (`Path.open` calls `io.open`)."""
 
         def recorded(target: Any, *args: Any, **kwargs: Any) -> Any:
-            if not isinstance(target, int):
+            if not isinstance(target, int) and not self.inside:
                 self.open(target)
-            return real(target, *args, **kwargs)
+            self.inside += 1
+            try:
+                return real(target, *args, **kwargs)
+            finally:
+                self.inside -= 1
 
         return recorded
 
