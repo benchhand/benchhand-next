@@ -771,6 +771,49 @@ def test_a_managed_artifact_named_only_in_prose_earns_no_credit(built: tuple[Pat
     assert result["acceptance"]["status"] == "refused"
 
 
+def test_a_citation_missing_from_design_is_not_credited_from_a_stale_authored_copy_under_hw(
+    built: tuple[Path, str],
+) -> None:
+    """FR-005: hw/ is read for sealed history only. A relative citation that design/ doesn't hold is missing, even
+    when a prototype copy of an authored file lies tracked under hw/; a sealed bundle under hw/ still resolves."""
+    import subprocess
+
+    root, version_sha = built
+    stale = root / "hw" / "docs" / "old-report.txt"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("the prototype's report\n", encoding="utf-8")
+    assert not (root / "design" / "docs" / "old-report.txt").exists()
+    write_ledger(root, ledger_entry(root, version_sha, note="as docs/old-report.txt states"))
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.scratch_path"]
+    assert "docs/old-report.txt, which does not exist" in finding["message"]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_relative_citation_of_sealed_history_under_hw_still_resolves() -> None:
+    """The legacy fallback keeps a sealed bundle under hw/ citable by its path below the record folder."""
+    import tempfile
+
+    from benchhand_core.record.evidence.path_judge import GitView, PathJudge
+    from benchhand_core.record.evidence.paths import PathQuery
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        sealed = root / "hw" / "checks" / "v1" / "cad" / "result.json"
+        sealed.parent.mkdir(parents=True)
+        sealed.write_text("{}\n", encoding="utf-8")
+        (root / "hw" / "docs").mkdir()
+        (root / "hw" / "docs" / "old-report.txt").write_text("stale\n", encoding="utf-8")
+        judge = PathJudge(root, GitView(not_worktree=True))
+        found = judge.judge(PathQuery("checks/v1/cad/result.json", False))
+        assert (found.rel, found.problem, found.managed) == ("hw/checks/v1/cad/result.json", None, True)
+        missing = judge.judge(PathQuery("docs/old-report.txt", False))
+        assert (missing.rel, missing.problem) == ("docs/old-report.txt", "does not exist")
+
+
 def test_an_entry_resting_on_a_refused_entry_earns_no_credit(built: tuple[Path, str]) -> None:
     """evidence.py:801-806, evidence_paths.py:238: an entry whose prose names a refused entry is unknown."""
     root, version_sha = built

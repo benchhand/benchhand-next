@@ -31,7 +31,9 @@ from benchhand_core.record.evidence.paths import (
 # STUB(bhn-9rr9): a record-managed result location is a sealed bundle below hw/ until that bead lands.
 _MANAGED_VERSION = re.compile(rf"^{SEALED_ROOT}/versions/v[1-9][0-9]*/.+")
 _VERSION = re.compile(r"v[1-9][0-9]*")
-# A relative citation names a file below the authored record, else a sealed bundle below SEALED_ROOT.
+# A relative citation names a file below the authored record, else a sealed bundle below SEALED_ROOT: the
+# legacy root is a fallback for recognised sealed history only, so a stale authored copy left under hw/ never
+# stands in for a file missing from design/ (FR-005).
 _RECORD_ROOTS = (f"{documents.DESIGN}/", f"{SEALED_ROOT}/")
 
 
@@ -123,7 +125,9 @@ class PathJudge:
             return Verdict(None, HOME)
         candidates = [cited]
         if not query.structured and not cited.startswith(("/", "..", ".cad-work", *_RECORD_ROOTS)):
-            candidates.extend(f"{folder}{cited}" for folder in _RECORD_ROOTS)
+            candidates.append(f"{documents.DESIGN}/{cited}")
+            if managed(f"{SEALED_ROOT}/{cited}"):
+                candidates.append(f"{SEALED_ROOT}/{cited}")
         resolved = [(self.root / c).resolve() for c in candidates]
         full = next((found for found in resolved if found.exists()), (self.root / cited).resolve())
         location = project_location(self.root, cited, full)
