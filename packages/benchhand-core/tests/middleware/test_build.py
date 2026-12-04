@@ -144,6 +144,7 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("env.setup", "bhn-wqqi"),
         ("provider.trust", "bhn-kfd6"),
         ("rules.compile", "bhn-iby0"),
+        ("version.parts", "bhn-90es"),
     ],
 )
 def test_a_stub_body_fails_with_tool_not_built_through_the_chain(

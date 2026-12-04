@@ -103,7 +103,7 @@ class ToolContractsMissing(LookupError):
 def input_model(schema_id: str) -> type[BaseModel]:
     """The generated model of the contract at ``schema_id``, by the generator's naming rule:
     ``<area>/<stem>.schema.json#/$defs/<Name>`` is ``benchhand_contracts.models.<area>.<stem>_schema.<Name>``, and
-    the contract's root is that module's one model that is no ``$defs`` entry. A model is any pydantic model the
+    the contract's root is that module's one model that is no ``$defs`` entry, case and separators aside. A model is any pydantic model the
     module defines, a ``RootModel`` included, as the generator counts them. Raise ``InputModelMissing`` when there
     is none."""
     document, _, fragment = schema_id.partition("#")
@@ -118,8 +118,8 @@ def input_model(schema_id: str) -> type[BaseModel]:
     if fragment:
         found = _defs_model(module, fragment)
     else:
-        defs = set(schema_at(document).get("$defs", {}))
-        roots = [model for model in _models_of(module) if model.__name__ not in defs]
+        defs = {_class_key(name) for name in schema_at(document).get("$defs", {})}
+        roots = [model for model in _models_of(module) if _class_key(model.__name__) not in defs]
         found = roots[0] if len(roots) == 1 else None
     if found is None:
         raise InputModelMissing(f"{schema_id}: no one generated model in {module_name}")
@@ -132,6 +132,12 @@ def _defs_model(module: Any, fragment: str) -> type[BaseModel] | None:
         return None
     found = getattr(module, parts[2], None)
     return found if found in _models_of(module) else None
+
+
+def _class_key(name: str) -> str:
+    """A ``$defs`` name or a generated class name with case and separators set aside. The generator spells a
+    snake_case definition as a PascalCase class, so ``sealed_part`` and ``SealedPart`` share one key."""
+    return re.sub(r"[^0-9a-z]", "", name.lower())
 
 
 def _models_of(module: Any) -> list[type[BaseModel]]:

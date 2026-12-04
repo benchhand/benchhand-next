@@ -31,6 +31,7 @@ from benchhand_contracts.models.envelope.envelope_schema import (
 )
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildParams
 from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
+from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
 from benchhand_contracts.validation import redacted_pointer
 from benchhand_core.middleware import (
     BoundTool,
@@ -557,6 +558,91 @@ def test_a_valid_payload_leaves_the_result_as_the_body_gave_it(tools: Tools) -> 
 
     assert result.provenance is not None
     assert without_stamp(result) == ok(PAYLOAD)
+
+
+PARTS_TOOL = "version.parts"
+DIGEST = "9f2c4e1a7b3d5f6e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7"
+SEALED_PARTS: JsonObject = {
+    "version": "v4",
+    "path": ".benchhand/sealed/versions/v4",
+    "manifest_sha256": DIGEST,
+    "build_digest": DIGEST,
+    "parts": [
+        {
+            "pn": "LMP-0001",
+            "rev": "X2",
+            "outputs": [{"path": "build/parts/LMP-0001.step", "sha256": DIGEST, "present": True}],
+        }
+    ],
+    "assembly_outputs": [],
+}
+
+
+def _with_output_path(path: str) -> JsonObject:
+    part = {**SEALED_PARTS["parts"][0], "outputs": [{"path": path, "sha256": DIGEST, "present": True}]}
+    return {**SEALED_PARTS, "parts": [part]}
+
+
+@pytest.mark.parametrize(
+    ("payload", "model_accepts"),
+    [
+        pytest.param(_with_output_path(f"build/{SEED}\u0000.step"), False, id="nul-in-output-path"),
+        pytest.param(_with_output_path(f"build/{SEED}/../../.git"), True, id="dot-dot-in-output-path"),
+        pytest.param({**SEALED_PARTS, "path": "hw/versions/v4"}, True, id="prototype-path-with-build-digest"),
+        pytest.param(
+            {k: v for k, v in SEALED_PARTS.items() if k != "build_digest"}, True, id="sealed-path-without-digest"
+        ),
+    ],
+)
+def test_a_version_parts_payload_its_published_schema_refuses_is_withheld(
+    tools: Tools, payload: JsonObject, model_accepts: bool
+) -> None:
+    output = tools.registered.schemas(PARTS_TOOL).output_schema
+    model_refusal = None
+    try:
+        VersionPartsPayload.model_validate(payload)
+    except ValidationError as refusal:
+        model_refusal = refusal
+    tools.bodies.result[PARTS_TOOL] = ok(payload)
+
+    result = tools.call(PARTS_TOOL, encoded({}))
+
+    # The `not` and `if`/`else` rules are in the published schema only; the generated model passes those payloads.
+    assert (model_refusal is None) is model_accepts
+    assert len(tools.bodies.calls) == 1
+    assert result.status is EnvelopeStatus.error
+    assert result.payload is None
+    assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert f"(rule {output['$id']}#/$defs/" in result.findings[0].message
+    assert SEED not in result.model_dump_json()
+    assert_findings_match_contract(result.findings)
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(SEALED_PARTS, id="sealed"),
+        pytest.param(
+            {
+                "version": "v1",
+                "path": "hw/versions/v1",
+                "manifest_sha256": DIGEST,
+                "parts": [{"pn": "LMP-0001", "outputs": []}],
+            },
+            id="prototype",
+        ),
+    ],
+)
+def test_a_version_parts_payload_its_schema_accepts_reaches_the_caller_as_given(
+    tools: Tools, payload: JsonObject
+) -> None:
+    tools.bodies.result[PARTS_TOOL] = ok(payload)
+
+    result = tools.call(PARTS_TOOL, encoded({"version": "v4"}))
+
+    assert result.status is EnvelopeStatus.ok
+    assert without_stamp(result) == ok(payload)
 
 
 class AddsAnInvalidFinding(PassThroughStep):

@@ -63,6 +63,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "flow.migrate": _flow_migrate,
         "provider.trust": _not_built("provider.trust"),  # STUB(bhn-kfd6)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
+        "version.parts": _not_built("version.parts"),  # STUB(bhn-90es)
     }
 )
 """The body factory of each built tool, by tool name."""
