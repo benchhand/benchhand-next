@@ -35,9 +35,12 @@ LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry(
         "storage.max_walk_entries", OWNER, StorageSettings, LimitUnit.entries, stated_ceiling=3_200_000
     ),
+    # The fence wait (FR-069; lead ruling, round 1 of PR #194): registered before the fences module reads it, so
+    # a project's file may lower it and raise none. Its ceiling is the derived one, 16 times the default.
+    LimitEntry("storage.fence_wait_ms", OWNER, StorageSettings, LimitUnit.milliseconds),
 )
-"""Research R18's entries that spec 003's code reads so far. The registry loads them; this module registers
-nothing."""
+"""Research R18's entries that spec 003's code reads so far, and the fence wait. The registry loads them; this
+module registers nothing."""
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
 """Each entry by its name."""

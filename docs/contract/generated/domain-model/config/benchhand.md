@@ -108,7 +108,7 @@ The storage table of benchhand.toml. Each field is a limit in spec 009's limit r
 | `max_manifest_entries` | `integer` | no | The most entries one manifest may hold before its parse stops with storage.budget_exceeded (spec 003, FR-064, research R17) |
 | `max_walk_depth` | `integer` | no | How many levels of folders a tree walk may descend before it stops with storage.budget_exceeded (spec 003, FR-064, research R17) |
 | `max_walk_entries` | `integer` | no | The most entries a tree walk may meet before it stops with storage.budget_exceeded (spec 003, FR-064, research R17) |
-| `fence_wait_ms` | `integer` | no | How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). It becomes a limit in the registry when the fences module reads it; until then nothing reads it |
+| `fence_wait_ms` | `integer` | no | How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). A limit in the registry; nothing reads it yet |
 
 ### `AssemblySettings`
 

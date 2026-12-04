@@ -440,6 +440,7 @@ MOVED_LIMITS = {
     "storage.max_manifest_entries": (100_000, 1, 1_600_000, LimitUnit.entries, False),
     "storage.max_walk_depth": (64, 1, 256, LimitUnit.levels, False),
     "storage.max_walk_entries": (200_000, 1, 3_200_000, LimitUnit.entries, False),
+    "storage.fence_wait_ms": (10_000, 1, 160_000, LimitUnit.milliseconds, False),
     # spec 004, research R21
     "jobs.journal_retention_days": (30, 1, 480, LimitUnit.days, True),
     "jobs.journal_max_rows": (20_000, 1, 320_000, LimitUnit.entries, True),

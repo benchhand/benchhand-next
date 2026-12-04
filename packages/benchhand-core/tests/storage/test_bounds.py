@@ -4,21 +4,27 @@
 
 """The bounded-I/O primitive on real folders: the manifest parse's byte and entry budgets, the tree walk's depth
 and entry budgets, and the refusals of a full disk and a cancellation, which remove only the operation's own
-assembly folder (spec 003, FR-064; research R17, R18; plan-review S4; CWE-400, CWE-703).
+assembly folder, from its held handle and never through a link (spec 003, FR-064; research R17, R18; plan-review
+S4; CWE-400, CWE-703, CWE-367, CWE-59).
 
 The budgets are small: each test lowers the registry entries' defaults, so no input is built at full scale. One
 test pins the real defaults and ceilings by value."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pydantic
 import pytest
 from benchhand_contracts.models.config.benchhand_schema import StorageSettings
+from benchhand_contracts.models.config.limits_schema import LimitUnit
+from benchhand_contracts.models.record.bundle_manifest_schema import (
+    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+)
 from benchhand_core.config import (
     REGISTRY,
     SETTINGS_LIMIT_PROJECT_RAISE,
@@ -27,7 +33,7 @@ from benchhand_core.config import (
     load_config,
     resolve_limits,
 )
-from benchhand_core.storage import ProjectLayout
+from benchhand_core.storage import ProjectLayout, bounds
 from benchhand_core.storage.bounds import (
     BUDGET_EXCEEDED,
     CANCELLED,
@@ -39,13 +45,14 @@ from benchhand_core.storage.bounds import (
     BoundsRefusal,
     Budgets,
     CancelToken,
+    OperationCancelled,
     Tree,
     assemble,
     read_manifest,
     walk,
 )
 from benchhand_core.storage.limits import ENTRIES
-from benchhand_core.storage.paths import Folder, PathRefusal, ProjectAnchor, RootName, SafeRoot
+from benchhand_core.storage.paths import PATH_REFUSED, Folder, PathRefusal, ProjectAnchor, RootName, SafeRoot
 
 _DIGEST = "0" * 64
 _OUTSIDE_BYTES = b"outside the project"
@@ -103,8 +110,8 @@ def _stopped(result: object, code: str, budget: str | None, tmp_path: Path) -> B
     return result
 
 
-def _manifest_text(entries: int, pad: int = 0) -> bytes:
-    files = ", ".join(f'"f{index}": "{_DIGEST}"' for index in range(entries))
+def _manifest_text(entries: int, pad: int = 0, digest: str = _DIGEST) -> bytes:
+    files = ", ".join(f'"f{index}": "{digest}"' for index in range(entries))
     return ('{"files": {' + files + "}}" + " " * pad).encode()
 
 
@@ -183,6 +190,79 @@ def test_a_manifest_entry_count_takes_its_lists_and_maps_together(
         result = read_manifest(held, "manifest.json", budgets)
 
     _stopped(result, BUDGET_EXCEEDED, MAX_MANIFEST_ENTRIES, tmp_path)
+
+
+def test_a_manifest_over_its_entry_budget_is_refused_even_when_it_breaks_its_contract(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The budget is met before the parse, so a broken manifest's parse error never hides it."""
+    (project / ".benchhand" / "staging" / "manifest.json").write_bytes(
+        _manifest_text(3, digest="not a digest")
+    )
+    budgets = _budgets(monkeypatch, max_manifest_entries=2)
+
+    with _folder(staging) as held:
+        result = read_manifest(held, "manifest.json", budgets)
+
+    _stopped(result, BUDGET_EXCEEDED, MAX_MANIFEST_ENTRIES, tmp_path)
+
+
+def test_the_entry_count_takes_its_budget_plus_one_entries_and_parses_nothing(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".benchhand" / "staging" / "manifest.json").write_bytes(_manifest_text(50))
+    budgets = _budgets(monkeypatch, max_manifest_entries=3)
+    taken: list[None] = []
+    real = bounds._entry_starts
+
+    def counting(raw: bytes) -> Iterator[None]:
+        for entry in real(raw):
+            taken.append(entry)
+            yield entry
+
+    def parse(*args: object, **kwargs: object) -> BundleManifest:
+        raise AssertionError("a manifest past its entry budget is never parsed")
+
+    monkeypatch.setattr(bounds, "_entry_starts", counting)
+    monkeypatch.setattr(BundleManifest, "model_validate_json", parse)
+
+    with _folder(staging) as held:
+        result = read_manifest(held, "manifest.json", budgets)
+
+    _stopped(result, BUDGET_EXCEEDED, MAX_MANIFEST_ENTRIES, tmp_path)
+    assert len(taken) == 4, "the count stops at the budget plus one entry"
+
+
+def test_a_counted_key_written_with_escapes_is_counted(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = _manifest_text(3).replace(b'"files"', b'"fil\\u0065s"')
+    (project / ".benchhand" / "staging" / "manifest.json").write_bytes(text)
+    budgets = _budgets(monkeypatch, max_manifest_entries=2)
+
+    with _folder(staging) as held:
+        result = read_manifest(held, "manifest.json", budgets)
+
+    _stopped(result, BUDGET_EXCEEDED, MAX_MANIFEST_ENTRIES, tmp_path)
+
+
+def test_the_entry_count_leaves_out_other_keys_and_nested_values(
+    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the counted keys' own members and items count: not an unread key's list, nor a string that holds
+    brackets, colons, commas or an escaped quote."""
+    text = (
+        f'{{"note": "a [list] {{\\"files\\": 1}}, b: c", "extra": [1, 2, [3, 4], {{"x": [5]}}],'
+        f' "files": {{"a,b:[c]": "{_DIGEST}", "d": "{_DIGEST}"}}}}'
+    )
+    (project / ".benchhand" / "staging" / "manifest.json").write_text(text)
+    budgets = _budgets(monkeypatch, max_manifest_entries=2)
+
+    with _folder(staging) as held:
+        manifest = read_manifest(held, "manifest.json", budgets)
+
+    assert not isinstance(manifest, (BoundsRefusal, PathRefusal)), manifest
+    assert sorted(manifest.files) == ["a,b:[c]", "d"]
 
 
 def test_a_manifest_refused_by_its_budget_is_never_taken_as_absent_or_parsed(
@@ -384,10 +464,11 @@ def test_a_cancellation_before_the_assembly_makes_nothing(
     assert not (project / ".benchhand" / "staging" / "jobs").exists()
 
 
-def test_the_cleanup_goes_through_the_walk_and_follows_no_link(
+def test_a_link_in_the_assembly_is_removed_as_a_link_and_its_target_kept(
     staging: SafeRoot, project: Path, outside: Path, tmp_path: Path
 ) -> None:
-    """A link the operation met in its folder is refused by the cleanup's walk, and its target is kept."""
+    """A link the operation left in its folder is removed as a link, and its target is kept."""
+    sibling = _project_with_a_sibling(project)
 
     def build(held: Folder, budgets: Budgets) -> str:
         os.symlink(outside, project / ".benchhand" / "staging" / "jobs" / ".assembly-1" / "link")
@@ -396,8 +477,248 @@ def test_the_cleanup_goes_through_the_walk_and_follows_no_link(
     result = assemble(staging, "jobs/.assembly-1", Budgets.from_registry(), build)
 
     refusal = _stopped(result, DISK_FULL, None, tmp_path)
-    assert refusal.cleanup is not None and refusal.cleanup.code == "storage.path_refused"
-    assert outside.read_bytes() == _OUTSIDE_BYTES
+    assert refusal.cleanup is None
+    _assert_only_the_assembly_went(project, sibling, outside)
+
+
+def _assembly(project: Path) -> Path:
+    return project / ".benchhand" / "staging" / "jobs" / ".assembly-1"
+
+
+def test_a_link_refusal_removes_the_assembly_and_keeps_each_link_target(
+    staging: SafeRoot, project: Path, outside: Path
+) -> None:
+    """The operation's own walk refuses a link it left; the cleanup removes the link, to a file and to a folder
+    beside the assembly, and never what it points at."""
+    sibling = _project_with_a_sibling(project)
+
+    def build(held: Folder, budgets: Budgets) -> object:
+        held.make_folder("sub")
+        _write(held, "first", b"written")
+        os.symlink(outside, _assembly(project) / "sub" / "to-a-file")
+        os.symlink(sibling, _assembly(project) / "to-a-folder")
+        return walk(staging, "jobs/.assembly-1", budgets)
+
+    result = assemble(staging, "jobs/.assembly-1", Budgets.from_registry(), build)
+
+    assert isinstance(result, PathRefusal), result
+    assert result.finding.code == PATH_REFUSED
+    _assert_only_the_assembly_went(project, sibling, outside)
+
+
+def test_a_depth_refusal_removes_the_assembly(
+    staging: SafeRoot, project: Path, outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The operation's walk of a source too deep gives its refusal, and the cleanup removes what it built."""
+    sibling = _project_with_a_sibling(project)
+    _deep(project / ".benchhand" / "staging" / "source", 4)
+    budgets = _budgets(monkeypatch, max_walk_depth=3)
+
+    def build(held: Folder, budgets: Budgets) -> object:
+        _deep(_assembly(project), 3)
+        return walk(staging, "source", budgets)
+
+    result = assemble(staging, "jobs/.assembly-1", budgets, build)
+
+    refusal = _stopped(result, BUDGET_EXCEEDED, MAX_WALK_DEPTH, tmp_path)
+    assert refusal.cleanup is None
+    _assert_only_the_assembly_went(project, sibling, outside)
+
+
+def test_a_cleanup_past_the_depth_budget_stops_and_reports_it_beside_the_refusal(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    budgets = _budgets(monkeypatch, max_walk_depth=2)
+
+    def build(held: Folder, budgets: Budgets) -> str:
+        _deep(_assembly(project), 3)
+        raise OSError(errno.ENOSPC, "full")
+
+    result = assemble(staging, "jobs/.assembly-1", budgets, build)
+
+    refusal = _stopped(result, DISK_FULL, None, tmp_path)
+    assert refusal.cleanup is not None and refusal.cleanup.code == BUDGET_EXCEEDED
+    assert MAX_WALK_DEPTH in refusal.cleanup.message
+    assert (_assembly(project) / "d0" / "d1" / "d2" / "leaf").read_bytes() == b"leaf"
+
+
+def test_a_folder_made_at_the_name_before_the_create_is_never_taken_as_its_own(
+    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another process makes the folder just before the `mkdir`: the create is exclusive, so it refuses."""
+    real = os.mkdir
+
+    def mkdir(name: str, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        if name == ".assembly-1":
+            real(name, mode, dir_fd=dir_fd)
+            (_assembly(project) / "theirs").write_bytes(b"theirs")
+        real(name, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    built: list[str] = []
+
+    with pytest.raises(FileExistsError):
+        assemble(staging, "jobs/.assembly-1", Budgets.from_registry(), lambda held, b: built.append("x"))
+
+    assert built == []
+    assert sorted(os.listdir(_assembly(project))) == ["theirs"]
+
+
+def test_a_folder_swapped_in_under_the_name_is_never_removed(
+    staging: SafeRoot, project: Path, tmp_path: Path
+) -> None:
+    """The assembly folder is moved away and another put at its name: the cleanup refuses it and removes
+    nothing, neither the folder now at the name nor what the moved one holds."""
+    moved = project / ".benchhand" / "staging" / "jobs" / "moved"
+
+    def build(held: Folder, budgets: Budgets) -> str:
+        _write(held, "first", b"written")
+        os.rename(_assembly(project), moved)
+        _assembly(project).mkdir()
+        (_assembly(project) / "theirs").write_bytes(b"theirs")
+        raise OSError(errno.ENOSPC, "full")
+
+    result = assemble(staging, "jobs/.assembly-1", Budgets.from_registry(), build)
+
+    refusal = _stopped(result, DISK_FULL, None, tmp_path)
+    assert refusal.cleanup is not None and refusal.cleanup.code == PATH_REFUSED
+    assert (_assembly(project) / "theirs").read_bytes() == b"theirs"
+    assert (moved / "first").read_bytes() == b"written"
+    assert sorted(os.listdir(_assembly(project).parent)) == [".assembly-1", "moved"]
+
+
+def test_an_empty_folder_swapped_in_under_the_name_is_never_removed(
+    staging: SafeRoot, project: Path, tmp_path: Path
+) -> None:
+    moved = project / ".benchhand" / "staging" / "jobs" / "moved"
+
+    def build(held: Folder, budgets: Budgets) -> str:
+        os.rename(_assembly(project), moved)
+        _assembly(project).mkdir()
+        raise OperationCancelled
+
+    result = assemble(staging, "jobs/.assembly-1", Budgets.from_registry(), build)
+
+    refusal = _stopped(result, CANCELLED, None, tmp_path)
+    assert refusal.cleanup is not None and refusal.cleanup.code == PATH_REFUSED
+    assert _assembly(project).is_dir()
+
+
+def test_a_folder_the_roots_access_refuses_is_removed_once_made(project: Path) -> None:
+    """The flow root makes only `commits/<DR-NNN>/`: a refused name is given as the refusal, and the folder the
+    exclusive create made for it is gone."""
+    with ProjectAnchor.open(ProjectLayout(project)) as anchor:
+        flow = anchor.root(RootName.flow, create=True)
+        assert isinstance(flow, SafeRoot), flow
+        with flow:
+            result = assemble(flow, "commits/not-a-decision", Budgets.from_registry(), lambda held, b: "x")
+
+    assert isinstance(result, PathRefusal), result
+    assert result.finding.code == PATH_REFUSED
+    assert os.listdir(project / ".benchhand" / "flow" / "commits") == []
+
+
+# --- a full disk while the folder is made or removed -----------------------------------------------------
+
+
+def _failing(monkeypatch: pytest.MonkeyPatch, name: str, code: int, when: Callable[[str], bool]) -> None:
+    """`os.<name>` raises `code` for each entry name `when` takes."""
+    real = getattr(os, name)
+
+    def failing(entry: str, *args: object, **kwargs: object) -> object:
+        if when(entry):
+            raise OSError(code, os.strerror(code))
+        return real(entry, *args, **kwargs)
+
+    monkeypatch.setattr(os, name, failing)
+
+
+def test_a_full_disk_while_the_assembly_folder_is_made_gives_disk_full(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _failing(monkeypatch, "mkdir", errno.ENOSPC, lambda entry: entry == ".assembly-1")
+
+    result = assemble(staging, "jobs/.assembly-1", Budgets.from_registry(), lambda held, b: "x")
+
+    refusal = _stopped(result, DISK_FULL, None, tmp_path)
+    assert "(ENOSPC)" in refusal.finding.message
+    assert not _assembly(project).exists()
+
+
+def test_a_full_quota_in_the_cleanup_is_reported_beside_the_refusal_it_never_replaces(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def build(held: Folder, budgets: Budgets) -> str:
+        _write(held, "first", b"written")
+        _failing(monkeypatch, "unlink", errno.EDQUOT, lambda entry: entry == "first")
+        raise OperationCancelled
+
+    result = assemble(staging, "jobs/.assembly-1", Budgets.from_registry(), build)
+
+    refusal = _stopped(result, CANCELLED, None, tmp_path)
+    assert refusal.cleanup is not None and refusal.cleanup.code == DISK_FULL
+    assert "(EDQUOT)" in refusal.cleanup.message
+    assert os.strerror(errno.EDQUOT) not in refusal.cleanup.message
+
+
+@pytest.mark.parametrize("stage", ["mkdir", "unlink"])
+def test_another_error_while_the_folder_is_made_or_removed_is_raised(
+    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    def build(held: Folder, budgets: Budgets) -> str:
+        _write(held, "first", b"written")
+        raise OperationCancelled
+
+    _failing(monkeypatch, stage, errno.EIO, lambda entry: entry in (".assembly-1", "first"))
+
+    with pytest.raises(OSError) as raised:
+        assemble(staging, "jobs/.assembly-1", Budgets.from_registry(), build)
+
+    assert raised.value.errno == errno.EIO
+
+
+# --- a cancellation while the operation's walk lists its last folder ------------------------------------
+
+
+def _cancel_while_listing(monkeypatch: pytest.MonkeyPatch, cancel: CancelToken, *, at_close: bool) -> None:
+    """Each listing sets `cancel` after its first entry, or once it has listed every entry and closed."""
+    real = os.scandir
+
+    def entries(listing: Iterator[os.DirEntry[str]]) -> Iterator[os.DirEntry[str]]:
+        for entry in listing:
+            yield entry
+            if not at_close:
+                cancel.cancel()
+
+    @contextlib.contextmanager
+    def hooked(fd: int) -> Iterator[Iterator[os.DirEntry[str]]]:
+        with real(fd) as listing:
+            yield entries(listing)
+        if at_close:
+            cancel.cancel()
+
+    monkeypatch.setattr(os, "scandir", hooked)
+
+
+@pytest.mark.parametrize("at_close", [False, True], ids=["after-the-first-entry", "after-the-last-entry"])
+def test_a_cancellation_while_the_last_folder_is_listed_is_no_success(
+    staging: SafeRoot, project: Path, outside: Path, monkeypatch: pytest.MonkeyPatch, at_close: bool
+) -> None:
+    tmp_path = project.parent
+    sibling = _project_with_a_sibling(project)
+    cancel = CancelToken()
+
+    def build(held: Folder, budgets: Budgets) -> object:
+        _write(held, "first", b"written")
+        _write(held, "second", b"written")
+        _cancel_while_listing(monkeypatch, cancel, at_close=at_close)
+        return walk(staging, "jobs/.assembly-1", budgets)
+
+    result = assemble(staging, "jobs/.assembly-1", Budgets.from_registry(cancel=cancel), build)
+
+    refusal = _stopped(result, CANCELLED, None, tmp_path)
+    assert refusal.cleanup is None
+    _assert_only_the_assembly_went(project, sibling, outside)
 
 
 def test_another_error_is_raised_and_the_assembly_folder_left(staging: SafeRoot, project: Path) -> None:
@@ -490,6 +811,25 @@ def test_a_project_file_may_not_raise_a_budget(tmp_path: Path) -> None:
         assert (values[name].value, values[name].source) == (ENTRIES[name].default, LimitSource.default), name
 
 
+def test_a_project_file_may_lower_the_fence_wait_and_may_not_raise_it(tmp_path: Path) -> None:
+    name = "storage.fence_wait_ms"
+    (tmp_path / "lowered").mkdir()
+    (tmp_path / "raised").mkdir()
+    lowered = _resolved(tmp_path / "lowered", "[storage]\nfence_wait_ms = 500\n")
+    raised = _resolved(tmp_path / "raised", "[storage]\nfence_wait_ms = 10001\n")
+    lowered_values, raised_values = lowered["values"], raised["values"]
+    raised_findings = raised["findings"]
+    assert isinstance(lowered_values, dict) and isinstance(raised_values, dict)
+    assert isinstance(raised_findings, tuple)
+
+    assert lowered["findings"] == ()
+    assert (lowered_values[name].value, lowered_values[name].source) == (500, LimitSource.project)
+    assert [(f.code, f.pointer) for f in raised_findings] == [
+        (SETTINGS_LIMIT_PROJECT_RAISE, "/storage/fence_wait_ms")
+    ]
+    assert (raised_values[name].value, raised_values[name].source) == (10_000, LimitSource.default)
+
+
 def test_the_real_defaults_and_ceilings_are_pinned() -> None:
     budgets = Budgets.from_registry()
 
@@ -505,4 +845,11 @@ def test_the_real_defaults_and_ceilings_are_pinned() -> None:
         MAX_WALK_DEPTH: (256, False),
         MAX_WALK_ENTRIES: (3_200_000, False),
     }
-    assert StorageSettings().fence_wait_ms == 10_000
+    fence = ENTRIES["storage.fence_wait_ms"]
+    assert (fence.default, fence.minimum, fence.ceiling, fence.unit, fence.project_may_raise) == (
+        10_000,
+        1,
+        160_000,
+        LimitUnit.milliseconds,
+        False,
+    )
