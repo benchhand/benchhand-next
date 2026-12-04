@@ -28,13 +28,21 @@ from benchhand_core.record.rules import (
     interfaces,
     nesting,
     retention,
+    role_checks,
     stage_documents,
     trials,
+    urls,
     verification,
     visibility,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
-from benchhand_core.record.rules.completeness import BOM_REFUSED_REASON, BOM_ROW_CHECK, UNUSED_CHECK
+from benchhand_core.record.rules.completeness import (
+    BOM_REFUSED_REASON,
+    BOM_ROW_CHECK,
+    UNUSED_CHECK,
+    resolution,
+    unread_parts,
+)
 from benchhand_core.record.rules.completeness import check as completeness_check
 from benchhand_core.record.rules.margins import check as margins_check
 from benchhand_core.record.rules.retention import check as retention_check
@@ -82,6 +90,9 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     """The rules whose input holds the part records or the inventory built from them, in validate's order. The
     clearance-margin check reads neither and keeps its place among them."""
     placed, findings = _placement(read)
+    resolved = resolution(read, placed)
+    if resolved is not None and read.assembly is not None:
+        findings.extend(role_checks.check(read.assembly, resolved, unread_parts(read, resolved)))
     if read.interfaces is not None and placed is not None:
         findings.extend(interfaces.check(read.interfaces, placed))
     if read.interfaces is not None:
@@ -89,9 +100,9 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     findings.extend(retention_check(read, placed))
     findings.extend(margins_check(read))
     findings.extend(visibility_check(read, placed))
-    findings.extend(completeness_check(read, placed))
+    findings.extend(completeness_check(read, placed, resolved))
     if read.bom is not None:
-        findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts))
+        findings.extend(bom.check(read.bom, read.parts, placed, read.refused_parts, resolved))
     elif documents.BOM.path in read.refused_paths:
         findings.append(info(CHECK_SKIPPED, documents.BOM.path, f"{BOM_CHECK} skipped: {BOM_REFUSED_REASON}"))
     return findings
@@ -131,6 +142,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     read = read_record(root)
     findings = stage_documents.check(read, stage_outputs)
     findings.extend(decisions.check(read))
+    findings.extend(urls.check(read))
     if read.parts_too_large:
         findings.extend([*_part_skips(), *margins_check(read)])
     else:

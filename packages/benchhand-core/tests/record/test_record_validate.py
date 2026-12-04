@@ -24,6 +24,7 @@ from benchhand_contracts.models.flow.flow_schema import (
 )
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.record import documents
 from benchhand_core.record.errors import (
     RecordColumnError,
     RecordError,
@@ -41,6 +42,7 @@ from benchhand_core.record.store import load_record, read_record
 from benchhand_core.record.validate import validate
 
 from .evidence.conftest import build
+from .test_existing_parts import interface
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -1926,3 +1928,229 @@ def test_os_and_tool_junk_anywhere_in_hw_changes_nothing(lamp_arm: Path, junk: s
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"\x00\x00\x00\x01Bud1")
     assert validate(lamp_arm) == before
+
+
+# --- roles, context groups and categories (spec 006 FR-003, FR-042, FR-048, FR-051; US1) ---------------------
+
+ROLE_CODES = {
+    "assembly.role_conflict",
+    "assembly.context_group_without_context",
+    "assembly.customer_group",
+    "assembly.category_ambiguous",
+}
+EXISTING_PN, TOOLING_PN, KIT_PN = "LMP-0013", "LMP-0014", "LMP-0016"
+
+
+def add_existing_part(root: Path, pn: str) -> None:
+    """A part folder `pn` holding an existing part: a dimension range with its basis and sources, nothing else."""
+    folder = root / "hw/parts" / pn
+    folder.mkdir()
+    part = {
+        "PN": pn,
+        "rev": "A",
+        "title": "Customer desk",
+        "material": "Oak",
+        "process": "other",
+        "finish": "As found",
+        "mass_target": None,
+        "make_buy": "existing",
+        "existing": {
+            "dimensions": {
+                "status": "known",
+                "value": {"lower": 18, "upper": 40, "units": "mm"},
+                "basis": "user_declared",
+                "sources": [{"kind": "user", "reference": "Desk thickness", "origin": "product owner"}],
+            }
+        },
+    }
+    (folder / "part.yaml").write_text(yaml.safe_dump(part, sort_keys=False), encoding="utf-8")
+
+
+def place_existing(root: Path, pn: str, ident: str = "existing-one", **fields: Any) -> None:
+    """One explicit occurrence `ident` of the existing part `pn`, in the arm subassembly."""
+    add_existing_part(root, pn)
+
+    def place(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": ident, "PN": pn, **fields})
+        assembly["subassemblies"][1]["occurrences"].append(f"@{ident}")
+
+    edit(root, "assembly.yaml", place)
+
+
+def add_bom_row(root: Path, pn: str) -> None:
+    """A BOM row for `pn`, a copy of LMP-0001's row."""
+    edit_csv(root, "bom.csv", lambda lines: lines.append(lines[1].replace("LMP-0001", pn)))
+
+
+def us1_record(root: Path) -> Path:
+    """US1: one existing part, mounted to a product part by one interface (FR-009), one tooling occurrence and
+    one kit occurrence beside the product."""
+    place_existing(root, EXISTING_PN)
+    edit(
+        root,
+        "interfaces.yaml",
+        lambda document: document["interfaces"].append(interface("IF-900", "@existing-one", "LMP-0001")),
+    )
+    place_with_role(root, TOOLING_PN, "tooling")
+    place_with_role(root, KIT_PN, "kit")
+    add_bom_row(root, KIT_PN)
+    return root
+
+
+def role_findings(root: Path) -> list[tuple[str, str | None, str | None]]:
+    return [(f.code, f.pointer, f.subject) for f in validate(root) if f.code in ROLE_CODES]
+
+
+def test_us1_a_record_with_an_existing_part_a_tooling_and_a_kit_occurrence_validates_clean(
+    lamp_arm: Path,
+) -> None:
+    assert validate(us1_record(lamp_arm)) == []
+
+
+@pytest.mark.parametrize("role", ["product", "kit"])
+def test_us1_an_existing_occurrence_with_role_product_or_kit_is_a_role_conflict(
+    lamp_arm: Path, role: str
+) -> None:
+    place_existing(us1_record(lamp_arm), "LMP-0017", "extra", role=role)
+    conflicts = [item for item in role_findings(lamp_arm) if item[0] == "assembly.role_conflict"]
+    assert [(pointer, subject) for _, pointer, subject in conflicts] == [
+        (f"/occurrences/{len(yaml_occurrences(lamp_arm)) - 1}/role", "LMP-0017@extra")
+    ]
+
+
+def yaml_occurrences(root: Path) -> list[Any]:
+    return yaml.safe_load((root / "hw/assembly.yaml").read_text(encoding="utf-8"))["occurrences"]
+
+
+def test_us1_a_context_group_on_a_product_occurrence_is_a_finding_without_the_value(lamp_arm: Path) -> None:
+    edit(
+        us1_record(lamp_arm),
+        "assembly.yaml",
+        lambda assembly: assembly["occurrences"][0].update(context_group="neighbours"),
+    )
+    findings = [f for f in validate(lamp_arm) if f.code == "assembly.context_group_without_context"]
+    assert [(f.pointer, f.subject) for f in findings] == [
+        ("/occurrences/0/context_group", "LMP-0011@ring-base")
+    ]
+    assert "neighbours" not in findings[0].message
+
+
+@pytest.mark.parametrize("group", ["mounting", "neighbours"])
+def test_us1_an_existing_part_in_a_scene_group_is_a_customer_group_finding(
+    lamp_arm: Path, group: str
+) -> None:
+    place_existing(us1_record(lamp_arm), "LMP-0017", "extra", context_group=group)
+    assert [item[0] for item in role_findings(lamp_arm)] == ["assembly.customer_group"]
+
+
+def test_us1_a_placed_existing_part_with_no_bom_row_is_no_quantity_or_missing_part_finding(
+    lamp_arm: Path,
+) -> None:
+    codes = {finding.code for finding in validate(us1_record(lamp_arm))}
+    assert not codes & {"bom.quantity", "bom.missing_part"}
+
+
+def bom_quantity_subjects(root: Path) -> list[str | None]:
+    return [finding.subject for finding in validate(root) if finding.code == "bom.quantity"]
+
+
+@pytest.mark.parametrize("role", ["product", "kit"])
+def test_the_bom_quantity_counts_a_product_and_a_kit_occurrence(lamp_arm: Path, role: str) -> None:
+    """LMP-0011's BOM row says 3 and three occurrences place it."""
+    edit(lamp_arm, "assembly.yaml", lambda assembly: assembly["occurrences"][2].update(role=role))
+    assert bom_quantity_subjects(lamp_arm) == []
+
+
+@pytest.mark.parametrize("role", ["context", "tooling"])
+def test_the_bom_quantity_leaves_out_a_context_and_a_tooling_occurrence(lamp_arm: Path, role: str) -> None:
+    edit(lamp_arm, "assembly.yaml", lambda assembly: assembly["occurrences"][2].update(role=role))
+    assert bom_quantity_subjects(lamp_arm) == ["LMP-0011"]
+
+
+def add_duplicate_occurrence_id(root: Path) -> None:
+    """A second occurrence with an id already used: the inventory is refused."""
+    edit(
+        root,
+        "assembly.yaml",
+        lambda assembly: assembly["occurrences"].append(dict(assembly["occurrences"][0])),
+    )
+
+
+def test_with_a_refused_inventory_no_role_rule_runs_and_the_bom_quantity_counts_every_occurrence(
+    lamp_arm: Path,
+) -> None:
+    place_existing(lamp_arm, "LMP-0017", "extra", role="product", context_group="mounting")
+    add_duplicate_occurrence_id(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", lambda assembly: assembly["occurrences"][2].update(role="tooling"))
+    findings = validate(lamp_arm)
+    assert any(finding.code == "assembly.occurrence" for finding in findings)
+    assert not {finding.code for finding in findings} & ROLE_CODES
+    # the tooling occurrence still counts, as it did before roles: three occurrences, a BOM row of three
+    assert bom_quantity_subjects(lamp_arm) == []
+
+
+def test_a_bom_quantity_with_every_occurrence_resolving_to_tooling_is_a_finding(lamp_arm: Path) -> None:
+    def retool(assembly: dict[str, Any]) -> None:
+        for occurrence in assembly["occurrences"]:
+            if occurrence["PN"] == "LMP-0011":
+                occurrence["role"] = "tooling"
+
+    edit(lamp_arm, "assembly.yaml", retool)
+    assert bom_quantity_subjects(lamp_arm) == ["LMP-0011"]
+
+
+UNKNOWN_PN = "LMP-0099"
+
+
+def place_unrecorded(root: Path) -> None:
+    def place(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": "ghost", "PN": UNKNOWN_PN})
+        assembly["subassemblies"][1]["occurrences"].append("@ghost")
+
+    edit(root, "assembly.yaml", place)
+
+
+def test_an_explicit_occurrence_of_a_part_with_no_record_is_unknown_and_not_categorised(
+    lamp_arm: Path,
+) -> None:
+    place_unrecorded(lamp_arm)
+    codes = [finding.code for finding in validate(lamp_arm)]
+    assert codes == ["assembly.unknown_part"]
+
+
+def test_the_template_placeholder_is_covered_by_no_parts_from_the_parts_stage_on(template: Path) -> None:
+    parts_stage = SHIPPED_OUTPUTS["parts/"]
+    order = list(Stage)
+    for stage in order:
+        findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
+        expected = ["record.no_parts"] if order.index(stage) >= order.index(parts_stage) else []
+        assert [finding.code for finding in findings] == expected
+
+
+PART_BREAKS = {
+    "unreadable": lambda part: "PN: [\n",
+    "invalid": lambda part: yaml.safe_dump({**part, "make_buy": "nonsense"}, sort_keys=False),
+}
+
+
+@pytest.mark.parametrize("how", list(PART_BREAKS))
+def test_a_placed_part_whose_part_yaml_is_refused_gives_the_readers_error_and_no_category(
+    lamp_arm: Path, how: str
+) -> None:
+    path = lamp_arm / documents.part("LMP-0004").path
+    part = yaml.safe_load(path.read_text(encoding="utf-8"))
+    path.write_text(PART_BREAKS[how](part), encoding="utf-8")
+    findings = validate(lamp_arm)
+    refusals = [finding for finding in findings if finding.path == documents.part("LMP-0004").path]
+    assert refusals
+    assert {finding.severity for finding in refusals} == {Severity.error}
+    assert "assembly.category_ambiguous" not in {finding.code for finding in findings}
+
+
+def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:
+    place_existing(lamp_arm, "LMP-0017", "extra", role="product", context_group="mounting")
+    edit(lamp_arm, "assembly.yaml", lambda a: a["occurrences"][0].update(context_group="neighbours"))
+    findings = [f for f in validate(lamp_arm) if f.code in ROLE_CODES]
+    assert len(findings) >= 3
+    assert all("LMP-" not in f.message and "extra" not in f.message for f in findings)
+    assert all(f.subject is not None for f in findings)
