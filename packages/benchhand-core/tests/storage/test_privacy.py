@@ -201,7 +201,7 @@ def test_a_log_line_with_a_token_url_is_written_without_the_token(
         log.write(f"fetched {_REMOTE} in 2 s")
     written = (project / ".benchhand" / "logs" / "jobs" / "job-1.log").read_text()
     assert _TOKEN not in written and "someone" not in written
-    assert written == f"fetched https://{REDACTED}@git.example.invalid/owner/repo.git in 2 s\n"
+    assert written == "fetched https://git.example.invalid/owner/repo.git in 2 s\n"
 
 
 _ENCODED = _TOKEN.replace("-", "%2D")
@@ -215,12 +215,12 @@ _ENCODED = _TOKEN.replace("-", "%2D")
             f"{REDACTED}@git.example.invalid:owner/repo.git",
         ),
         (f"'someone:{_TOKEN}@git.example.invalid:o/r'", f"'{REDACTED}@git.example.invalid:o/r'"),
-        (f"https://some%40one:{_ENCODED}@git.example.invalid/x", f"https://{REDACTED}@git.example.invalid/x"),
-        (f"https://{_TOKEN}@git.example.invalid/x", f"https://{REDACTED}@git.example.invalid/x"),
-        (f"HTTPS://someone:{_TOKEN}@GIT.EXAMPLE.INVALID/x", f"HTTPS://{REDACTED}@GIT.EXAMPLE.INVALID/x"),
+        (f"https://some%40one:{_ENCODED}@git.example.invalid/x", "https://git.example.invalid/x"),
+        (f"https://{_TOKEN}@git.example.invalid/x", "https://git.example.invalid/x"),
+        (f"HTTPS://someone:{_TOKEN}@GIT.EXAMPLE.INVALID/x", "HTTPS://GIT.EXAMPLE.INVALID/x"),
         (f"https://git.example.invalid/x?access_token={_TOKEN}", "https://git.example.invalid/x"),
         (f"HTTPS://git.example.invalid/x#{_TOKEN} done", "HTTPS://git.example.invalid/x done"),
-        (f"https://u:{_TOKEN}@git.example.invalid/x?t={_TOKEN}", f"https://{REDACTED}@git.example.invalid/x"),
+        (f"https://u:{_TOKEN}@git.example.invalid/x?t={_TOKEN}", "https://git.example.invalid/x"),
         ("asked why? at 10:00 #3", "asked why? at 10:00 #3"),
     ],
     ids=[
@@ -253,17 +253,12 @@ def _logged(anchor: ProjectAnchor, project: Path, home: Path, line: str) -> str:
 
 
 _HIDDEN = f"{REDACTED}@git.example.invalid"
+_SHOWN = "https://git.example.invalid/o/r.git"
 # Each URL form, as a log line may hold it, and how the writer shows it.
 _FORMS = {
-    "scheme-user-token": (
-        f"https://someone:{_TOKEN}@git.example.invalid/o/r.git",
-        f"https://{_HIDDEN}/o/r.git",
-    ),
-    "scheme-token": (f"https://{_TOKEN}@git.example.invalid/o/r.git", f"https://{_HIDDEN}/o/r.git"),
-    "scheme-percent-encoded": (
-        f"https://some%40one:{_ENCODED}@git.example.invalid/o/r.git",
-        f"https://{_HIDDEN}/o/r.git",
-    ),
+    "scheme-user-token": (f"https://someone:{_TOKEN}@git.example.invalid/o/r.git", _SHOWN),
+    "scheme-token": (f"https://{_TOKEN}@git.example.invalid/o/r.git", _SHOWN),
+    "scheme-percent-encoded": (f"https://some%40one:{_ENCODED}@git.example.invalid/o/r.git", _SHOWN),
     "scp-user-token": (f"someone:{_TOKEN}@git.example.invalid:o/r.git", f"{_HIDDEN}:o/r.git"),
     "scp-token": (f"{_TOKEN}@git.example.invalid:o/r.git", f"{_HIDDEN}:o/r.git"),
 }
@@ -284,8 +279,9 @@ _DELIMITERS = {
 def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
     delimiter: str, form: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
-    """A scheme URL keeps its label; an SCP-like form's userinfo runs back across a quote or `=`, which a
-    password may hold, to the last whitespace or control character, and the label before them goes with it."""
+    """A scheme URL keeps its label; an SCP-like form's userinfo runs back across a quote or an angle bracket,
+    which a password may hold, and across `=`, to the last whitespace or control character, and the label before
+    them goes with it."""
     (before, after), (url, shown) = _DELIMITERS[delimiter], _FORMS[form]
     written = _logged(anchor, project, home, f"remote{before}{url}{after} done")
     label = f"remote{before}" if form.startswith("scheme") or before.isspace() else ""
@@ -298,33 +294,33 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
     [
         (
             f"fetched https://someone:{_TOKEN}@a.example.invalid/x and someone:{_TOKEN}@b.example.invalid:o/r",
-            f"fetched https://{REDACTED}@a.example.invalid/x and {REDACTED}@b.example.invalid:o/r",
+            f"fetched https://a.example.invalid/x and {REDACTED}@b.example.invalid:o/r",
         ),
         (
             f'"https://a.example.invalid/x","https://someone:{_TOKEN}@b.example.invalid/y"',
-            f'"https://a.example.invalid/x","https://{REDACTED}@b.example.invalid/y"',
+            '"https://a.example.invalid/x","https://b.example.invalid/y"',
         ),
-        (f"https://someone:{_TOKEN}==@git.example.invalid/x", f"https://{_HIDDEN}/x"),
-        (f"https://someone:{_TOKEN}'x@git.example.invalid/x", f"https://{_HIDDEN}/x"),
-        (f"https://someone:{_TOKEN}\tx@git.example.invalid/x", f"https://{_HIDDEN}/x"),
-        (f"https:/\t/{_TOKEN}@git.example.invalid/x", f"https:/\t/{_HIDDEN}/x"),
+        (f"https://someone:{_TOKEN}==@git.example.invalid/x", "https://git.example.invalid/x"),
+        (f"https://someone:{_TOKEN}'x@git.example.invalid/x", f"{REDACTED}'{_HIDDEN}/x"),
+        (f"https://someone:{_TOKEN}\tx@git.example.invalid/x", f"{REDACTED}\t{_HIDDEN}/x"),
+        (f"https:/\t/{_TOKEN}@git.example.invalid/x", f"{REDACTED}\t{_HIDDEN}/x"),
         (f"someone:{_TOKEN}=@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (f"https:someone:{_TOKEN}@git.example.invalid/x", f"{_HIDDEN}/x"),
         (f"remote\t//{_TOKEN}@git.example.invalid/x", f"remote\t{_HIDDEN}/x"),
-        (f"url:\thttps://{_TOKEN}@git.example.invalid/x", f"url:\thttps://{_HIDDEN}/x"),
+        (f"url:\thttps://{_TOKEN}@git.example.invalid/x", "url:\thttps://git.example.invalid/x"),
         (f"https://git.example.invalid/x;a=b?access_token={_TOKEN}", "https://git.example.invalid/x;a=b"),
-        (f'url="https://git.example.invalid/x?t={_TOKEN}" done', 'url="https://git.example.invalid/x done'),
+        (f'url="https://git.example.invalid/x?t={_TOKEN}" done', 'url="https://git.example.invalid/x" done'),
         (f"https://git.example.invalid/x?next=https://someone:{_TOKEN}@h/y", "https://git.example.invalid/x"),
-        ("mailed ann@example.invalid at 10:00", "mailed ann@example.invalid at 10:00"),
+        ("mailed ann@example.invalid at 10:00", f"mailed {REDACTED}@example.invalid at 10:00"),
         ("https://git.example.invalid/a@b", "https://git.example.invalid/a@b"),
-        (f"https://someone:{_TOKEN}?x@git.example.invalid/y?t=1", f"https://{_HIDDEN}/y"),
-        (f"https://someone:{_TOKEN}#x@git.example.invalid/y", f"https://{_HIDDEN}/y"),
-        (f"https://someone:{_TOKEN}/x@git.example.invalid/y", f"https://{_HIDDEN}/y"),
+        (f"https://someone:{_TOKEN}?x@git.example.invalid/y?t=1", REDACTED),
+        (f"https://someone:{_TOKEN}#x@git.example.invalid/y", REDACTED),
+        (f"https://someone:{_TOKEN}/x@git.example.invalid/y", REDACTED),
         (f"someone:{_TOKEN}?x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (f"someone:{_TOKEN}/x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (
             f"someone:{_TOKEN}@a.example.invalid:https://someone:{_TOKEN}@b.example.invalid/y",
-            f"{REDACTED}@a.example.invalid:https://{REDACTED}@b.example.invalid/y",
+            f"{REDACTED}@a.example.invalid:https://b.example.invalid/y",
         ),
     ],
     ids=[
@@ -341,7 +337,7 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
         "query-after-equals",
         "query-in-quotes",
         "url-in-a-query",
-        "email-kept",
+        "email-local-part-removed",
         "at-in-a-path-kept",
         "query-mark-in-password",
         "fragment-mark-in-password",
@@ -357,6 +353,74 @@ def test_a_logged_line_keeps_no_userinfo_or_query_in_any_url_it_holds(
     written = _logged(anchor, project, home, line)
     assert written == f"{escaped(expected)}\n"
     assert _TOKEN not in written and "someone" not in written
+
+
+_REBUILT = "https://git.example.invalid"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (f"https://git.example.invalid?x=@{_TOKEN}", _REBUILT),
+        (f"https://git.example.invalid#@{_TOKEN}", _REBUILT),
+        (f"https://git.example.invalid?{_TOKEN}", _REBUILT),
+        (f"https://someone:{_TOKEN}@git.example.invalid?t={_TOKEN}", _REBUILT),
+        (f"https://git.example.invalid\\@{_TOKEN}/x", REDACTED),
+        (f"https://someone:{_TOKEN}%zz@git.example.invalid/x", REDACTED),
+        (f"https://someone:{_TOKEN}@g\u00eft.example.invalid/x", REDACTED),
+        (f"https://{_TOKEN}\uff20git.example.invalid/x", REDACTED),
+        (f"https://someone:{_TOKEN}@git.example.invalid:99999/x", REDACTED),
+        (
+            f"fetched https://someone:{_TOKEN}@a.example.invalid?t={_TOKEN} and "
+            f"https://b.example.invalid#{_TOKEN} done",
+            "fetched https://a.example.invalid and https://b.example.invalid done",
+        ),
+        (f"https://a.example.invalid/x,https://someone:{_TOKEN}@b.example.invalid/y", REDACTED),
+        (f"https://someone@[::1]@[{_TOKEN}]/x", REDACTED),
+        (f"https://{_TOKEN}%40git.example.invalid/x", REDACTED),
+        (f"file://someone:{_TOKEN}@localhost/srv/x?t={_TOKEN}", "file://localhost/srv/x"),
+    ],
+    ids=[
+        "at-in-the-query-of-a-url-with-no-path",
+        "at-in-the-fragment-of-a-url-with-no-path",
+        "query-with-no-slash",
+        "userinfo-and-query-with-no-path",
+        "backslash-in-the-authority",
+        "percent-without-two-hex-digits",
+        "non-ascii-host",
+        "fullwidth-at-in-the-host",
+        "invalid-port",
+        "two-urls-on-one-line",
+        "url-userinfo-in-a-path",
+        "host-that-does-not-split-back-the-same",
+        "percent-encoded-host",
+        "file-uri-with-userinfo-and-query",
+    ],
+)
+def test_a_logged_url_is_written_in_its_known_shape_or_as_the_placeholder(
+    line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    """The positive-shape rule: a URL is rebuilt as `scheme://host[:port]` and its path only when it re-parses
+    the same, with only RFC 3986 characters; anything else is the placeholder, whole (CWE-532)."""
+    written = _logged(anchor, project, home, line)
+    assert written == f"{escaped(expected)}\n"
+    assert _TOKEN not in written and "someone" not in written
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://git.example.invalid:8443/owner/repo.git",
+        "ssh://git.example.invalid:22/o/r.git",
+        "http://[2001:db8::1]:8080/a/b@c",
+        "https://git.example.invalid",
+        "file:///srv/x",
+    ],
+)
+def test_a_well_formed_url_keeps_its_scheme_host_port_and_path_exactly(
+    url: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    assert _logged(anchor, project, home, f"fetched {url} done") == f"fetched {url} done\n"
 
 
 def test_a_log_line_shows_the_home_folder_as_a_tilde(
@@ -403,7 +467,7 @@ def test_a_log_line_shows_home_in_a_file_uri_as_a_tilde(
     written = _logged(
         anchor, project, home, f"file://{home}/a FILE://{home}/b file:{home}/c file://localhost{home}/d"
     )
-    assert written == "file://~/a FILE://~/b file:~/c file://localhost~/d\n"
+    assert written == "file://~/a FILE://~/b file://~/c file://localhost~/d\n"
 
 
 def test_a_file_uri_shows_a_linked_home_as_a_tilde_by_either_spelling(
@@ -575,15 +639,15 @@ def test_a_file_name_with_a_newline_is_escaped_for_a_finding_path() -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        (f"url = {_REMOTE}", f"url = https://{REDACTED}@git.example.invalid/owner/repo.git"),
-        (f'"{_REMOTE}"', f'"https://{REDACTED}@git.example.invalid/owner/repo.git"'),
-        (f"https:\\\\someone:{_TOKEN}@host/x", f"https:\\\\{REDACTED}@host/x"),
+        (f"url = {_REMOTE}", "url = https://git.example.invalid/owner/repo.git"),
+        (f'"{_REMOTE}"', '"https://git.example.invalid/owner/repo.git"'),
+        (f"https:\\\\someone:{_TOKEN}@host/x", REDACTED),
         ("https://git.example.invalid/owner/repo.git", "https://git.example.invalid/owner/repo.git"),
         ("https://host/a@b", "https://host/a@b"),
-        ("at 10:00 by ann@example.invalid", "at 10:00 by ann@example.invalid"),
+        ("at 10:00 by ann@example.invalid", f"at 10:00 by {REDACTED}@example.invalid"),
     ],
 )
-def test_redacted_removes_the_userinfo_spec_005_finds(text: str, expected: str) -> None:
+def test_redacted_writes_a_url_in_its_known_shape_or_the_placeholder(text: str, expected: str) -> None:
     assert redacted(text) == expected
 
 

@@ -11,11 +11,11 @@ under `logs/jobs/`. It reaches the folder by `storage.paths`' no-follow walk fro
 it points (FR-063). `logs/` is made exactly 0700 when absent (FR-065). The file is created with `O_EXCL`,
 never through a link, and made exactly 0600 by its handle, whatever the umask (FR-065).
 
-`StorageLog.write` writes one line by the rules of a finding (`storage.privacy.scrubbed`): the userinfo of a URL
-removed, a scheme URL's or an SCP-like one's, whatever whitespace, quote, `<`, `>` or `=` sets it apart, a URL's
-query string and fragment dropped, the home folder shown as `~` by its given and its resolved spelling wherever a
-path starts, a `file:` URI's path included, and control characters, the newline included, escaped, so one call
-is one line.
+`StorageLog.write` writes one line by the rules of a finding (`storage.privacy.scrubbed`): each URL written as
+its scheme, host, port and path only, when it re-parses in a known shape, and as the placeholder otherwise; an
+SCP-like form's userinfo removed, whatever whitespace, quote, `<`, `>` or `=` sets it apart; the home folder
+shown as `~` by its given and its resolved spelling wherever a path starts, a `file:` URI's path included; and
+control characters, the newline included, escaped, so one call is one line.
 
 The caller gives the home folder; there is no default that turns the `~` off. No caller writes a log yet; the one
 place the code takes the home folder from is `benchhand.cli.edge.Host.home` (`Path.home()`, resolved), and a
@@ -28,8 +28,8 @@ asks 0700 of `logs/` alone. A folder that exists keeps its mode. A link or any o
 file at the log's own name is refused with `storage.path_refused`.
 
 What this module doesn't do: it doesn't append to a log file that exists, which gives `FileExistsError`; each
-log is a new file. It writes no rotation and no bound on a log's size. It doesn't find a credential that isn't a
-URL's userinfo, query or fragment (`storage.privacy`). The audit log is spec 011's, with its own rules.
+log is a new file. It writes no rotation and no bound on a log's size. Non-URL credentials are
+`storage.privacy`'s STUB(bhn-mol-9jv.10). The audit log is spec 011's, with its own rules.
 """
 
 from __future__ import annotations
