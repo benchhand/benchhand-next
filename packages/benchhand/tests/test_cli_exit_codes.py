@@ -294,7 +294,10 @@ def test_a_project_raise_of_a_limit_is_warned_and_ignored(
 
     assert code == OK, err
     assert out.startswith("0."), out
-    assert f"warning {SETTINGS_LIMIT_PROJECT_RAISE}:" in err
+    assert (
+        f"warning {SETTINGS_LIMIT_PROJECT_RAISE}: benchhand.toml line 2: flow.escalate_after_attempts can't be "
+        "raised by a project's file; the value in force is 3 attempts, from default\n"
+    ) in err
     assert SETTINGS_LIMIT_NOT_APPLIED not in err
     assert "5" not in err.replace(SETTINGS_LIMIT_PROJECT_RAISE, "")
 
@@ -310,8 +313,13 @@ def test_an_out_of_range_user_value_is_warned_and_the_command_runs(
 
     assert code == OK, err
     assert out.startswith("0."), out
-    assert f"error {SETTINGS_LIMIT_OUT_OF_RANGE}:" in err
+    [line] = [line for line in err.splitlines() if SETTINGS_LIMIT_OUT_OF_RANGE in line]
+    assert line.startswith(f"error {SETTINGS_LIMIT_OUT_OF_RANGE}: "), line
+    assert line.endswith(
+        "benchhand.toml line 2: flow.max_issues is out of range: it must be 1 to 1600 entries"
+    )
     assert "987654" not in err
+    assert str(isolated_host.parent) not in err
     assert SETTINGS_LIMIT_NOT_APPLIED not in err
 
 

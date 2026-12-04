@@ -42,8 +42,6 @@ from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistr
 from benchhand_core.config.limits import (
     REGISTRY,
     SETTINGS_LIMIT_NOT_APPLIED,
-    SETTINGS_LIMIT_OUT_OF_RANGE,
-    SETTINGS_LIMIT_PROJECT_RAISE,
     ResolvedLimits,
     resolve_limits,
 )
@@ -473,18 +471,11 @@ def _print_load_findings(findings: Sequence[Finding]) -> None:
 
 
 def _print_limit_findings(findings: Sequence[Finding]) -> None:
+    """Print each limit finding with the resolver's own message: the file's label and line, the limit's name, its
+    allowed range (FR-073) or the value in force and its source (FR-074). It never quotes the refused value, and
+    names a file only by its label, ``~/…``, ``<user-config>/…`` or ``benchhand.toml`` (FR-065)."""
     for finding in findings:
-        what = _LIMIT_FINDING_TEXT.get(finding.code, "sets a limit benchhand can't use")
-        typer.echo(
-            f"{finding.severity.value} {finding.code}: the {_whose(finding)} {CONFIG_FILE} {what}", err=True
-        )
-
-
-_LIMIT_FINDING_TEXT = {
-    SETTINGS_LIMIT_OUT_OF_RANGE: "sets a limit outside its range, so the layer below gives that limit",
-    SETTINGS_LIMIT_PROJECT_RAISE: "raises a limit a project may not raise, so the value below it stays",
-}
-"""Fixed text for each limit finding of a file (FR-065)."""
+        typer.echo(f"{finding.severity.value} {finding.code}: {finding.message}", err=True)
 
 
 def _whose(finding: Finding) -> str:
