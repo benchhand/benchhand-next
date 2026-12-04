@@ -36,6 +36,8 @@ from benchhand_core.record.rules.assembly_steps import DIRECTION_FRAME, directio
 from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
 
+from .test_record_validate import edit, us4_record
+
 STEP = "seat_bushing"
 DIAGONAL = [1.0, 1.0, 0.0]  # no principal axis, so a 90 degree turn about it maps no axis onto an axis
 
@@ -2249,11 +2251,13 @@ def test_an_install_with_its_base_in_place_isnt_base_absent() -> None:
 
 
 def test_an_existing_base_is_refused_once_by_existing_base_not_base_absent() -> None:
-    """An existing occurrence is never moved, so the rule leaves it to `existing.base`."""
-    record = {**unit_record(), "subassemblies": unit_record()["subassemblies"]}
-    record["subassemblies"][1]["parts"] = [MOUNT]
+    """An existing occurrence is never moved, so the rule leaves it to `existing.base`: the mount, existing
+    equipment, is the sub-build's bench base and the unit is then installed, and the report has one
+    `existing.base` and no `assembly.sub_build_base_absent`."""
     steps = [{**BENCH, "part": MOUNT}, bond("mag-a"), bond("mag-b"), dict(PLACE)]
-    report = order(steps, record)
+    report = existing_order(steps, mounted(in_hanger=True))
+    assert ops.EXISTING_BASE in codes(report, "bench-hanger")
+    assert codes(report).count(ops.EXISTING_BASE) == 1
     assert ops.SUB_BUILD_BASE_ABSENT not in codes(report)
 
 
@@ -2296,3 +2300,108 @@ def test_base_removed_looks_each_unit_up_once_without_rescanning_steps(
     report = ops.check_order(ops.normalize({"operations": steps}), placed, facts)
     assert codes(report).count(ops.SUB_BUILD_BASE_REMOVED) == magnets
     assert visits[0] <= len(steps)
+
+
+# ------------------------------------------------------- the same rules through the public validate (FR-024)
+
+ARM_BASE = "LMP-0002"
+ARM_INSTALL = "place_arm"
+HEAT_SET_ARM: dict[str, Any] = {
+    "id": ARM_INSTALL,
+    "kind": "heat_set",
+    "part": "arm_sub",
+    "into": "LMP-0001",
+    "interface": "IF-001",
+    "verify_joint": "J-001",
+    "direction": [0, 0, -1],
+    "acceptance": {"kind": "flush", "features": ["top_end", "boss_top_face"]},
+}
+DROP_ARM_BASE: dict[str, Any] = {
+    "id": "drop_arm_base",
+    "kind": "disassemble",
+    "part": ARM_BASE,
+    "into": "LMP-0001",
+    "direction": [0, 0, 1],
+}
+
+
+def install_arm_by(install: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    """Replace the arm unit's `place_arm` with `install`."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        assembly["operations"] = [
+            install if step["id"] == ARM_INSTALL else step for step in assembly["operations"]
+        ]
+
+    return change
+
+
+def drop_arm_base(*, before_install: bool) -> Callable[[dict[str, Any]], None]:
+    """Disassemble the arm unit's base in its own sub-build before the install, or in the main build after it."""
+
+    def change(assembly: dict[str, Any]) -> None:
+        step = {**DROP_ARM_BASE, "sub_build": "arm_sub"} if before_install else dict(DROP_ARM_BASE)
+        steps = assembly["operations"]
+        at = next(index for index, item in enumerate(steps) if item["id"] == ARM_INSTALL)
+        steps.insert(at if before_install else at + 1, step)
+
+    return change
+
+
+def errors_of(root: Path) -> list[Finding]:
+    return [item for item in validate(root) if item.severity is Severity.error]
+
+
+def found_by_validate(root: Path, code: str) -> list[tuple[Severity, str | None, str]]:
+    """Each public-validate finding of `code` as (severity, subject, message)."""
+    return [(item.severity, item.subject, item.message) for item in validate(root) if item.code == code]
+
+
+def arm_interference(root: Path) -> tuple[ops.DeclaredInterference, ...]:
+    """`declared_interference` on the record's own assembly.yaml."""
+    document = yaml.safe_load((root / documents.ASSEMBLY.path).read_text(encoding="utf-8"))
+    placed, _ = inventory(Assembly.model_validate(document), {})
+    return ops.declared_interference(document, placed)
+
+
+def test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_set_install(
+    lamp_arm: Path,
+) -> None:
+    """FR-024, FR-030 through the public validate: the arm unit installed by a heat_set is clean, then the unit's
+    base is disassembled first and validate gives `assembly.sub_build_base_absent` at the install, while
+    `declared_interference` gives that step no pair, and still gives the record's other heat_sets theirs."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", install_arm_by(HEAT_SET_ARM))
+    assert errors_of(lamp_arm) == []
+    assert ARM_INSTALL in {pair.step for pair in arm_interference(lamp_arm)}
+    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
+    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_ABSENT) == [
+        (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
+    ]
+    pairs = arm_interference(lamp_arm)
+    assert pairs
+    assert ARM_INSTALL not in {pair.step for pair in pairs}
+
+
+def test_validate_gives_base_absent_for_a_place_install(lamp_arm: Path) -> None:
+    """FR-024 through the public validate: the arm unit installed by a place is clean, then its base is
+    disassembled first and validate gives `assembly.sub_build_base_absent` at the place."""
+    us4_record(lamp_arm)
+    assert errors_of(lamp_arm) == []
+    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=True))
+    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_ABSENT) == [
+        (Severity.error, ARM_INSTALL, BASE_ABSENT_TEXT)
+    ]
+
+
+def test_validate_gives_base_removed_for_the_base_of_an_installed_unit_with_members_present(
+    lamp_arm: Path,
+) -> None:
+    """FR-024 through the public validate: the arm unit is installed and clean, then its base is disassembled while
+    the unit's other parts are still on it, and validate gives `assembly.sub_build_base_removed` at that step."""
+    us4_record(lamp_arm)
+    assert errors_of(lamp_arm) == []
+    edit(lamp_arm, "assembly.yaml", drop_arm_base(before_install=False))
+    assert found_by_validate(lamp_arm, ops.SUB_BUILD_BASE_REMOVED) == [
+        (Severity.error, DROP_ARM_BASE["id"], BASE_REMOVED_TEXT)
+    ]
