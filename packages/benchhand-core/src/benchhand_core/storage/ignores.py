@@ -436,12 +436,22 @@ def _not_managed(name: str) -> Finding:
     )
 
 
-_LINE_ENDING_CHANGE = _finding(
-    IGNORES_CONVERTED,
-    "Git's core.autocrlf or core.eol is set, so git may change the line endings of a record file whose `text` "
-    "attribute is unset or unspecified.",
-    "Remove core.autocrlf and core.eol from this repository's git configuration and from yours, then try again.",
-)
+_LINE_ENDING_ACTION = "Remove core.autocrlf and core.eol from this repository's git configuration and from yours, then try again."
+# Keyed by git's value of `text`: unspecified, git converts by those settings; unset, it doesn't, but the lead's
+# fail-closed ruling H1 refuses any line-ending setting all the same.
+_LINE_ENDINGS_FINDING = {
+    "unspecified": _finding(
+        IGNORES_CONVERTED,
+        "Git's core.autocrlf or core.eol is set, and a rule outside the managed files leaves `text` unspecified "
+        "on a record file, so git would change its line endings.",
+        _LINE_ENDING_ACTION,
+    ),
+    "unset": _finding(
+        IGNORES_CONVERTED,
+        "Git's core.autocrlf or core.eol is set; a record file whose `text` is unset is refused while either is set.",
+        _LINE_ENDING_ACTION,
+    ),
+}
 
 
 def _decoded(field: bytes) -> str:
@@ -548,7 +558,7 @@ def _routed_to_lfs(path: str) -> bool:
 def _judged(path: str, attribute: str, value: str, *, lfs: bool, line_endings: bool) -> Finding | None:
     """The finding for git's `value` of `attribute` on `path`, None when git keeps the bytes."""
     if value in _UNCONVERTED:
-        return _LINE_ENDING_CHANGE if attribute == "text" and line_endings else None
+        return _LINE_ENDINGS_FINDING[value] if attribute == "text" and line_endings else None
     if attribute == "filter" and value == "lfs" and lfs and _routed_to_lfs(path):
         return None  # the managed file's own LFS route
     return _converted(attribute)

@@ -776,8 +776,10 @@ def test_a_reset_text_under_core_autocrlf_is_refused(project: Path) -> None:
     (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** !text\n")
     assert _track(project) == []  # unspecified `text` and no line-ending setting: git keeps the bytes
     assert _git(project, "config", "core.autocrlf", "true").returncode == 0
-    [(code, message)] = _track(project)
-    assert (code, "core.autocrlf or core.eol is set" in message) == (IGNORES_CONVERTED, True)
+    messages = {message for code, message in _track(project) if code == IGNORES_CONVERTED}
+    assert "leaves `text` unspecified on a record file, so git would change its line endings" in " ".join(
+        messages
+    )
     record, _ = _crlf_record(project)  # the failure this prevents
     assert _git(project, "add", "--", record).returncode == 0
     assert _stored(project, record) == b"a\nb\n"
@@ -798,7 +800,11 @@ def test_any_line_ending_setting_is_refused_even_under_the_managed_unset_text(
     else:
         section, name = key.split(".")
         (own_home / ".gitconfig").write_text(f"[{section}]\n\t{name} = {value}\n")
-    assert _codes(project) == {IGNORES_CONVERTED}
+    [(code, message)] = _track(project)
+    assert (code, "whose `text` is unset is refused while either is set" in message) == (
+        IGNORES_CONVERTED,
+        True,
+    )
 
 
 @pytest.mark.usefixtures("own_home")
