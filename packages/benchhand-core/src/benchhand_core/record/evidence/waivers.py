@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.view import JsonMap, RecordView, mapping
 
 
@@ -42,10 +43,11 @@ class WaiverScope:
 
 
 def service_class(record: RecordView) -> str | None:
-    """The use case's known service class, None while it is unknown (evidence.py:311)."""
+    """The use case's known service class, None while it is unknown (evidence.py:311): a class the
+    service-class table does not key, unknown included, is unknown (FR-033)."""
     fact = mapping(record.use_case.get("service_class"))
     value = fact.get("value")
-    return value if fact.get("status") == "known" and value != "unknown" else None
+    return value if fact.get("status") == "known" and value in scope.service_classes() else None
 
 
 def _expiry_problem(waiver: JsonMap, today: date) -> WaiverProblem | None:
