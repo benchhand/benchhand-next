@@ -554,7 +554,11 @@ def test_a_host_path_shows_the_home_folder_as_the_tilde_only_as_a_whole_folder(
     """FR-036: a structured host_path is the home folder only when it is it or starts with it and a separator,
     so a sibling such as ``<home>,project`` keeps its own name and the location stays the real place."""
     given = Finding(
-        code="test.h", severity=ERROR, host_path=raw.replace("HOME", str(fake_home)), subject="TST-h", message="m"
+        code="test.h",
+        severity=ERROR,
+        host_path=raw.replace("HOME", str(fake_home)),
+        subject="TST-h",
+        message="m",
     )
     guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
     assert quoted(guidance) == ["TST-h", shown.replace("HOME", str(fake_home)), "m"]
