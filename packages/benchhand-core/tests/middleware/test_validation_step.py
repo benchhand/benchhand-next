@@ -886,7 +886,9 @@ def test_a_root_title_and_defs_that_collide_after_normalisation_raise_on_a_gener
         input_model(f"{CONTRACTS}tool/collision.schema.json")
 
 
-def _generate_collision_module(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: dict[str, Any]) -> None:
+def _generate_collision_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: dict[str, Any]
+) -> None:
     """Generate ``schema`` with the pinned generator and install it as ``tool.collision_schema``."""
     source = tmp_path / "in" / "collision.schema.json"
     source.parent.mkdir()
