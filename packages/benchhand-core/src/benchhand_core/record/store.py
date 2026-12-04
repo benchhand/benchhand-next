@@ -84,7 +84,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.fences import file_fence, shared_file_fence
+from benchhand_core.storage.fences import fd_fence, file_fence, pass_fence, shared_file_fence
 from benchhand_core.storage.layout import ProjectLayout
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
@@ -1010,10 +1010,14 @@ def _is_flow_effect_target(path: str) -> bool:
 def flow_lock(root: Path | int) -> Iterator[None]:
     """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
     path or a handle to it already open. The file is reached without following a link and created when
-    missing; it names no owner and is never removed (spec 003, FR-070)."""
+    missing; it names no owner and is never removed (spec 003, FR-070).
+
+    Before it waits for the lock, the writer holds its intent: an exclusive flock on its handle of the flow
+    folder, kept until it releases the lock. A reader passes that fence before it takes the lock shared
+    (`flow_read_lock`), so once a writer waits, no new reader joins the ones it waits for."""
     with walk_to(root, FLOW_LOCK_PATH) as walk:
         os.fchmod(walk.folder, FLOW_FOLDER_MODE)
-        with file_fence(walk.folder, walk.name):
+        with fd_fence(walk.folder), file_fence(walk.folder, walk.name):
             yield
 
 
@@ -1025,13 +1029,19 @@ def _flow_locked(root: Path, path: str) -> contextlib.AbstractContextManager[Non
 def flow_read_lock(root: Path | int) -> Iterator[bool]:
     """Hold the flock on `.benchhand/flow/.lock` shared, waiting for it, and give True; give False, holding
     nothing, when the fence or a folder of its path is absent. A reader's lock: it creates nothing, changes no
-    mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`."""
+    mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`.
+
+    The reader first waits out a writer that holds its intent on the flow folder, and holds nothing of that
+    fence while it reads, so it yields to a writer that waits and never keeps one from declaring its intent.
+    A caller never takes it again, or takes `flow_lock`, while it holds it: a writer that declared its intent
+    in between would wait for this read while this read waits for it."""
     with contextlib.ExitStack() as stack:
         try:
             walk = stack.enter_context(walk_to(root, FLOW_LOCK_PATH, create=False))
         except FileNotFoundError:  # a folder of the fence's path is absent: no writer has run
             yield False
             return
+        pass_fence(walk.folder)
         yield stack.enter_context(shared_file_fence(walk.folder, walk.name))
 
 
