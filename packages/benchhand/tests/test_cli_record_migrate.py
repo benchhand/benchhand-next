@@ -46,11 +46,10 @@ def invoke(make_edge: MakeEdge) -> Invoke:
     return run
 
 
-def test_record_migrate_with_a_relative_hw_path_prints_the_plan_and_apply_and_undo_refuse_as_deprecated(
+def test_record_migrate_with_a_relative_hw_path_prints_the_plan_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invoke: Invoke
 ) -> None:
-    """Migrate is deprecated (spec 003, FR-002): the dry run still prints the plan; --apply, --resume and --undo
-    refuse with migrate.deprecated, exit 1 and change no byte."""
+    """Migrate is deprecated (spec 003, FR-002): the dry run still prints the plan, and changes no byte."""
     shutil.copytree(LAMP_ARM_HW, tmp_path / "hw")
     monkeypatch.chdir(tmp_path)
     before = _tree(tmp_path)
@@ -58,10 +57,27 @@ def test_record_migrate_with_a_relative_hw_path_prints_the_plan_and_apply_and_un
     assert dry.exit_code == 0, dry.output
     assert "-record_version: 2\n+record_version: 3\n" in dry.output
     assert dry.output.endswith("ready: 10 files\n")
-    for args in (["--apply", "hw"], ["--apply", "--resume", "hw"], ["--undo", str(tmp_path / "backup")]):
-        refused = invoke(["record", "migrate", *args])
-        assert refused.exit_code == 1, refused.output
-        assert "error migrate.deprecated hw" in refused.output
+    assert _tree(tmp_path) == before
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["--apply", "hw"], ["--apply", "--resume", "hw"], ["--resume", "hw"], ["--undo", "backup"]],
+    ids=["apply", "apply-resume", "resume", "undo"],
+)
+def test_every_write_form_of_record_migrate_refuses_as_deprecated_and_changes_no_byte(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invoke: Invoke, args: list[str]
+) -> None:
+    """--apply, --apply --resume, --resume alone and --undo each refuse with migrate.deprecated and exit 1, with
+    the flag on, and leave every byte of the project as it was (spec 003, FR-002)."""
+    shutil.copytree(LAMP_ARM_HW, tmp_path / "hw")
+    (tmp_path / "design").mkdir()
+    monkeypatch.chdir(tmp_path)
+    before = _tree(tmp_path)
+    refused = invoke(["record", "migrate", *args])
+    assert refused.exit_code == 1, refused.output
+    codes = [line.split()[1] for line in refused.output.splitlines() if line.startswith("error ")]
+    assert codes == ["migrate.deprecated"], refused.output
     assert _tree(tmp_path) == before
 
 
@@ -72,7 +88,6 @@ def test_record_migrate_exits_1_on_a_refusal_and_2_on_bad_arguments(tmp_path: Pa
     result = invoke(["record", "migrate", str(hw)])
     assert result.exit_code == 1
     assert "error record.version_unsupported hw/product.yaml#/record_version" in result.output
-    assert invoke(["record", "migrate", "--resume", str(hw)]).exit_code == 2
     assert invoke(["record", "migrate", "--undo", str(tmp_path), str(hw)]).exit_code == 2
     assert invoke(["record", "migrate"]).exit_code == 2
 

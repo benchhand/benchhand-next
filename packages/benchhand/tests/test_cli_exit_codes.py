@@ -173,7 +173,7 @@ SWEEP = [
     (["record", "migrate"], ["\x00", "not/a/path"], USAGE, "embedded null character"),
     (["record", "migrate"], ["--undo"], USAGE, "requires an argument"),
     (["record", "migrate"], ["--apply", "--resume", "--undo", "x", "y"], USAGE, "takes no HW"),
-    (["record", "migrate"], ["--resume", "hw"], USAGE, "hw: expected the project's hw/ directory"),
+    (["record", "migrate"], ["--resume", "hw"], REFUSED, "error migrate.deprecated hw"),
     (["record", "migrate"], ["--undo", "x", "hw"], USAGE, "takes no HW, --apply or --resume"),
     (["record", "migrate"], ["not-hw"], USAGE, "expected the project's hw/ directory"),
 ]

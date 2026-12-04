@@ -66,10 +66,11 @@ def record_migrate(
             raise typer.BadParameter("--undo BACKUP takes no HW, --apply or --resume")
         _print_migration(undo_migration(undo), diffs=False)
         return
-    if hw is None or hw.absolute().name != LEGACY or (resume and not apply):
-        raise typer.BadParameter(f"{hw}: expected the project's {LEGACY}/ directory (--resume needs --apply)")
+    if hw is None or hw.absolute().name != LEGACY:
+        raise typer.BadParameter(f"{hw}: expected the project's {LEGACY}/ directory")
+    # every --apply and --resume form refuses with migrate.deprecated (FR-002), --resume alone included
     result = migrate(hw.absolute().parent, apply=apply, resume=resume)
-    _print_migration(result, diffs=not apply)
+    _print_migration(result, diffs=not (apply or resume))
 
 
 def _refuse_disabled() -> None:
