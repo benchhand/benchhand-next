@@ -14,14 +14,14 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
-| P2 | 28 | 1 | 1 | 25 | 1 | 0 | 25 | 3 |
+| P2 | 29 | 1 | 2 | 25 | 1 | 0 | 26 | 3 |
 | P3 | 11 | 0 | 1 | 8 | 2 | 0 | 9 | 2 |
 | P4 | 32 | 0 | 0 | 24 | 8 | 0 | 23 | 9 |
 | P5 | 9 | 0 | 0 | 7 | 1 | 1 | 7 | 2 |
 | P6 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **97** | 7 | 5 | 72 | 12 | 1 | 76 | 21 |
+| **all** | **98** | 7 | 6 | 72 | 12 | 1 | 77 | 21 |
 
 MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 16. Doc corrections: 2.
 
@@ -78,6 +78,7 @@ MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [product-identity](#product-identity) | Product identity fields | contracts | `containers.md:record` | planned | baseline | `contracts` | 0 | 0 |
 | [decision-manifest-hash](#decision-manifest-hash) | The manifest hash of an approval | contracts | `containers.md:record` | planned | baseline | `contracts` | 0 | 0 |
 | [product-scene-structure](#product-scene-structure) | Product and scene exports by occurrence role | core | `containers.md:record` | proposed | deferred | `contracts`, `packages/benchhand-core` | 0 | 0 |
+| [units-model](#units-model) | Units model, quantities and dimensions | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
 
 ### P3
 
@@ -217,6 +218,7 @@ flowchart LR
     product_identity["Product identity fields<br/>P2, planned"]:::planned
     decision_manifest_hash["The manifest hash of an approval<br/>P2, planned"]:::planned
     product_scene_structure["Product and scene exports by occurrence role<br/>P2, proposed"]:::proposed
+    units_model["Units model, quantities and dimensions<br/>P2, partial"]:::partial
   end
   subgraph phase_P3["P3"]
     mcp_server["MCP server<br/>P3, planned"]:::planned
@@ -486,6 +488,8 @@ flowchart LR
   shared_parts -.->|proposed| record_store
   shared_parts -.->|proposed| object_store
   shared_parts -.->|proposed| part_source_provider
+  units_model --> contracts_pipeline
+  units_model --> record_store
   classDef built fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,color:#1b1b1b
   classDef partial fill:#f1faf3,stroke:#2e7d32,stroke-width:2px,stroke-dasharray:6 3,color:#1b1b1b
   classDef planned fill:#ffffff,stroke:#616161,stroke-width:1px,stroke-dasharray:6 4,color:#1b1b1b
@@ -897,9 +901,9 @@ None.
 - `emit.py --sarif` ([result-envelope](#result-envelope))
 - `layout.py` ([version-snapshots](#version-snapshots))
 
-### Intentional CLI or internal replacements (43)
+### Intentional CLI or internal replacements (44)
 
-#### Capabilities with no MCP tool by design (33)
+#### Capabilities with no MCP tool by design (34)
 
 - [contracts-pipeline](#contracts-pipeline): Build-time tooling; nothing runs it through MCP.
 - [contract-validation](#contract-validation): A library that every boundary calls.
@@ -934,6 +938,7 @@ None.
 - [golden-parity](#golden-parity): A test that drives the other tools.
 - [fact-cache](#fact-cache): Internal to the server; the check, diff, pose and render tools use it.
 - [resident-kernels](#resident-kernels): Providers are reached through the host, not through tools.
+- [units-model](#units-model): A library the record service and the validator call; it has no tool of its own.
 
 #### Prototype commands a CLI command replaces (3)
 
@@ -2708,3 +2713,19 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [record-store](#record-store), [object-store](#object-store), [part-source-provider](#part-source-provider)
 - ADRs: ADR-0023
 - Source: design: `docs/design/shared-parts.md:12`
+
+### units-model
+
+**Units model, quantities and dimensions.** The one quantity type of every contract: a value or a closed interval in a unit of one closed list, each unit with one dimension and an exact conversion to the canonical unit of its dimension. The record service converts and compares quantities in the canonical unit, and reports a unit that is unknown, of the wrong dimension, incomparable or not finite as a finding, never as a pass. Modules: benchhand_contracts.quantity and benchhand_core/record/units.py.
+
+- Layer and container: core, `containers.md:record`
+- Phase and status: P2, partial, baseline
+- Owner: `packages/benchhand-contracts`, `packages/benchhand-core`
+- Contracts: `common/quantity.schema.json`
+- MCP tools: –
+- CLI: –
+- Depends on: [contracts-pipeline](#contracts-pipeline), [record-store](#record-store)
+- ADRs: ADR-0017
+- Evidence: `packages/benchhand-contracts/src/benchhand_contracts/quantity.py:36`, `packages/benchhand-core/src/benchhand_core/record/units.py:33`, `packages/benchhand-core/src/benchhand_core/record/units.py:34`, `packages/benchhand-core/src/benchhand_core/record/units.py:60`, `packages/benchhand-core/src/benchhand_core/record/units.py:79`
+- Note: Finding codes. record.unit_incomparable and record.unit_overflow are in code (packages/benchhand-core/src/benchhand_core/record/units.py:33, :34; specs/005-record-model-extensions/data-model.md:64, :69). record.unit_unknown (specs/005-record-model-extensions/spec.md:623; specs/005-record-model-extensions/data-model.md:26) and record.unit_dimension_mismatch (specs/005-record-model-extensions/spec.md:621; specs/005-record-model-extensions/data-model.md:50) are planned: the validator keyword that gives them is bead bhn-gi0j, not built. The design-parameter capability of spec 005 is a separate entry.
+- Source: plan: `docs/design-plan.md:685`
