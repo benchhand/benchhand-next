@@ -41,6 +41,7 @@ from benchhand_core.record.evidence.ledger import (
 from benchhand_core.record.evidence.obligations import required_checks, subject_of, uncovered_route
 from benchhand_core.record.evidence.packets import Candidate, OutcomeReading, packet_problems, read_outcomes
 from benchhand_core.record.evidence.paths import PATH_CODES, dependents, disposition_problems
+from benchhand_core.record.evidence.record_decided import record_decided
 from benchhand_core.record.evidence.results import LEVELS, NOT_REQUIRED, best, facets, worst
 from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
@@ -103,9 +104,12 @@ def _record_sources(state: _State) -> None:
     """intent.* and assembly.joint are decided by the record itself (evidence.py:739-750)."""
     joints = joint_results(state.record, _part_of(state.placed))
     use_case = assess_use_case(state.record)
+    decided = record_decided(state.record)
     for obligation in state.expected:
         found = state.candidates[obligation.id]
-        if obligation.family == "intent.use_case":
+        if obligation.id in decided:
+            found.append((decided[obligation.id].result, "record", decided[obligation.id].reason))
+        elif obligation.family == "intent.use_case":
             ready = ("pass", "record", "the use case is confirmed and supports a final choice")
             blocked = ("unknown", "record", "; ".join(use_case.blocking))
             found.append(ready if use_case.final_ready else blocked)
@@ -187,6 +191,17 @@ def _guideline_refusals(state: _State) -> None:
         state.findings.append(_finding("intent.guideline", "error", refusal.path, message))
 
 
+def _refuse_decided(state: _State, index: int, ident: str) -> None:
+    """An entry naming a row the record decides credits nothing and is unknown, so it settles nothing
+    (006 FR-059). The message quotes no record value; the subject names the entry."""
+    message = "this ledger entry names an obligation the record decides; it credits nothing and its result is unknown"
+    pointer = f"/evidence/{index}/obligation"
+    state.findings.append(
+        _finding("evidence.record_decided", "warning", EVIDENCE, message, pointer=pointer, subject=ident)
+    )
+    state.entry_results[ident] = "unknown"
+
+
 def _ledger_sources(state: _State) -> None:
     """The accepted ledger (evidence.py:792-816)."""
     context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
@@ -195,11 +210,17 @@ def _ledger_sources(state: _State) -> None:
         for index, entry in enumerate(state.record.evidence)
     }
     _reliant(state, judgements)
+    # the record decides these rows; a ledger entry naming one is treated as naming an unexpected obligation
+    decided = record_decided(state.record)
+    open_rows = [o for o in state.expected if o.id not in decided]
     for index, entry in enumerate(state.record.evidence):
         ident = str(entry.get("id"))
         judged = judgements[ident]
         state.findings.extend(judged.findings)
-        targets = entry_targets(entry, state.expected)
+        if entry.get("obligation") in decided:
+            _refuse_decided(state, index, ident)
+            continue
+        targets = entry_targets(entry, open_rows)
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
         # an entry is as good as its weakest credit: a replacement that credits nothing settles nothing
         shown = {c.result for c in credited}
