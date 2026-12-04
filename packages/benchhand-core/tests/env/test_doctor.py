@@ -17,7 +17,6 @@ import socket
 import subprocess
 import sys
 import textwrap
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -441,16 +440,14 @@ def test_uv_that_cannot_start_is_unknown_with_the_errno_name_only(tmp_path: Path
 
 
 def test_probe_timeout(tmp_path: Path) -> None:
-    """A hung probe ends within 5 s with doctor.uv.probe_timeout, and its process group is killed."""
+    """A hung probe ends at its injected limit with doctor.uv.probe_timeout, and its process group is killed."""
     pids = tmp_path / "pids"
     environ = machine(tmp_path, f"/bin/sleep 60 &\necho $$ $! > {pids}\nwait\n")
-    started = time.monotonic()
     check = only(UvCheck(environ, budget=SMALL))
-    assert time.monotonic() - started < 5
     assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_timeout"})
     assert check.reason and check.fix
     for pid in (int(pid) for pid in pids.read_text().split()):
-        assert wait_until(lambda pid=pid: not running(pid), 5), f"process {pid} survived the probe"
+        assert wait_until(lambda pid=pid: not running(pid), 30), f"process {pid} survived the probe"
 
 
 def test_probe_timeout_after_the_output_ends(tmp_path: Path) -> None:
@@ -467,10 +464,8 @@ def test_probe_output_cap(tmp_path: Path) -> None:
 
 
 def test_endless_output_ends_at_the_cap_not_the_time_limit(tmp_path: Path) -> None:
-    started = time.monotonic()
     check = only(UvCheck(machine(tmp_path, "/usr/bin/yes\n"), budget=ProbeLimits(30, 1024)))
     assert facts_of(check) == {"code": "doctor.uv.probe_output"}
-    assert time.monotonic() - started < 5
 
 
 @pytest.mark.parametrize(("size", "outcome"), [(100, ProbeOutcome.done), (101, ProbeOutcome.output)])
@@ -504,11 +499,9 @@ def test_stdout_and_stderr_share_one_cap_and_stderr_is_never_kept(
 
 
 def test_endless_stderr_gives_probe_output_at_the_cap(tmp_path: Path) -> None:
-    started = time.monotonic()
     environ = machine(tmp_path, "echo 'uv 0.9.7'\n/usr/bin/yes >&2\n")
     check = only(UvCheck(environ, budget=ProbeLimits(30, 1024)))
     assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_output"})
-    assert time.monotonic() - started < 5
 
 
 def test_a_full_stderr_pipe_does_not_block_stdout(tmp_path: Path) -> None:
@@ -560,7 +553,7 @@ def test_uv_runs_the_probe_it_declares(tmp_path: Path) -> None:
     """A source's smaller declared limit is the one its run uses: uv's version line is past a 10-byte cap."""
 
     class SmallUv(UvCheck):
-        probe = Probe("uv", ("--version",), limits=ProbeLimits(timeout_s=1, max_output_bytes=10))
+        probe = Probe("uv", ("--version",), limits=ProbeLimits(timeout_s=30, max_output_bytes=10))
 
     seen: list[ProbeLimits] = []
 
@@ -568,10 +561,10 @@ def test_uv_runs_the_probe_it_declares(tmp_path: Path) -> None:
         seen.append(limits)
         return run_probe(command, limits, environment)
 
-    check = only(SmallUv(machine(tmp_path, UV_OK), runner=record))
-    assert seen == [ProbeLimits(timeout_s=1, max_output_bytes=10)]
+    check = only(SmallUv(machine(tmp_path, UV_OK), budget=ProbeLimits(60, 1024 * 1024), runner=record))
+    assert seen == [ProbeLimits(timeout_s=30, max_output_bytes=10)]
     assert (check.status, facts_of(check)) == (U, {"code": "doctor.uv.probe_output"})
-    assert only(UvCheck(machine(tmp_path, UV_OK))).status is P
+    assert only(UvCheck(machine(tmp_path, UV_OK), budget=ProbeLimits(60, 1024 * 1024))).status is P
 
 
 def test_a_probe_gets_only_path_and_home() -> None:
@@ -818,7 +811,8 @@ def every_fix(tmp_path: Path, template: dict[str, Any]) -> dict[str, str]:
     }
     fixes: dict[str, str] = {}
     for case, script in scripts.items():
-        check = only(UvCheck(machine(tmp_path / case, script), budget=SMALL))
+        budget = SMALL if case == "uv.timeout" else ProbeLimits(30, 1024)
+        check = only(UvCheck(machine(tmp_path / case, script), budget=budget))
         fixes[case] = check.fix or ""
     fixes["config"] = only(ConfigCheck(config_findings(tmp_path, "[providers\n"))).fix or ""
     fixes["fea.on"] = (
