@@ -14,11 +14,13 @@ import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.record.migrate import MigrationStatus, migrate, recovery, service, undo
 from benchhand_core.record.migrate.inventory import LOCK_NAME, OWNER_NAME, TEMP_SUFFIX
 from benchhand_core.record.model import as_json
+from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
@@ -60,7 +62,7 @@ def test_a_reference_record_migrates_and_validates_with_no_findings(source: Path
     assert result.written[-1] == "hw/product.yaml"
     assert result.backup is not None and result.recovery == f"benchhand record migrate --undo {result.backup}"
     assert _codes(result.findings) == ["migrate.backup_written"]
-    assert validate(root) == []
+    assert validate(root, stage_outputs=shipped_stage_outputs()) == []
     load_record(root)
     assert not (root / "hw" / LOCK_NAME).exists()
 
@@ -74,7 +76,7 @@ def test_a_prototype_part_without_a_render_default_or_a_designation_needs_no_mig
     root = _copy(LAMP_ARM_HW, tmp_path)
     assert not any(change.path.startswith("hw/parts/") for change in migrate(root).changes)
     migrate(root, apply=True)
-    assert validate(root) == []
+    assert validate(root, stage_outputs=shipped_stage_outputs()) == []
     parts = load_record(root).parts.values()
     assert {part.render for part in parts} == {None}
     routes = [as_json(part)["intent"]["route"] for part in parts]
@@ -187,7 +189,7 @@ def test_prototype_pr_319_record_version_1_migrates_as_version_2(tmp_path: Path)
     product = root / "hw" / "product.yaml"
     product.write_text(product.read_text().replace("record_version: 2", "record_version: 1", 1))
     assert migrate(root, apply=True).status == MigrationStatus.applied
-    assert validate(root) == []
+    assert validate(root, stage_outputs=shipped_stage_outputs()) == []
 
 
 @pytest.mark.parametrize("value", ["7", "'2'", "true", None])
@@ -275,7 +277,7 @@ def test_os_and_tool_junk_is_never_read_or_rewritten(tmp_path: Path) -> None:
         for path in junk:
             os.chmod(root / path, 0o644)
     assert {path: (root / path).read_bytes() for path in junk} == junk
-    assert validate(root) == []
+    assert validate(root, stage_outputs=shipped_stage_outputs()) == []
 
 
 def test_a_directory_that_cannot_be_listed_refuses_the_record(tmp_path: Path) -> None:
@@ -557,10 +559,10 @@ def test_a_stop_after_the_last_write_is_resumed_or_undone_from_record_version_3(
     for finish in ("resume", "undo"):
         root = _copy(LAMP_ARM_HW, tmp_path / finish)
 
-        def crash_on_final_validation(where: Path, root: Path = root) -> object:
+        def crash_on_final_validation(where: Path, root: Path = root, **kwargs: Any) -> object:
             if where == root:
                 raise _Crash
-            return real_validate(where)
+            return real_validate(where, **kwargs)
 
         monkeypatch.setattr(service, "validate", crash_on_final_validation)
         with pytest.raises(_Crash):

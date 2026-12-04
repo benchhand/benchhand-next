@@ -40,6 +40,7 @@ from benchhand_core.record.migrate import recovery
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.recovery import Entry, Preimage
 from benchhand_core.record.migrate.rules import rewrite, rules_for
+from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.validate import validate
 
 
@@ -247,7 +248,7 @@ def _validate_copy(root: Path, plan: _Plan) -> tuple[tuple[Finding, ...], list[F
         incomplete = scanning.copy_complete(plan.inventory, copy)
         if incomplete is not None:
             return (), [incomplete]
-        return tuple(validate(copy)), notes
+        return tuple(validate(copy, stage_outputs=shipped_stage_outputs())), notes
     except ScanError as failure:
         return (), [failure.finding()]
     finally:
@@ -372,7 +373,7 @@ def _write_all(run: _Run, migration: Migration) -> Migration:
         recovery.sync_parents(run.root, run.targets)
     except OSError as failure:
         return _stopped(run, migration, _not_durable(documents.HW, failure, run.recover()))
-    remaining = tuple(validate(run.root))
+    remaining = tuple(validate(run.root, stage_outputs=shipped_stage_outputs()))
     if _blocking(remaining):
         note = error(
             "migrate.invalid_result",
@@ -671,7 +672,7 @@ def _current(root: Path) -> Migration:
         f"the record is already record_version {RECORD_VERSION}; nothing to migrate",
         pointer="/record_version",
     )
-    remaining = tuple(validate(root))
+    remaining = tuple(validate(root, stage_outputs=shipped_stage_outputs()))
     return Migration(MigrationStatus.current, RECORD_VERSION, findings=(note,), remaining=remaining)
 
 

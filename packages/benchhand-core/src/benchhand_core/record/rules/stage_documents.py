@@ -6,15 +6,20 @@
 
 The stage that produces each document is a named input, the stage-output map built from the loaded flow's
 `FlowStage.outputs`; this module keeps no table of its own. The part-records rule is the map's `parts/` entry and
-keeps `record.no_parts` (FR-015).
+keeps `record.no_parts` (FR-015). With no map, or a map that doesn't name a document, that document is reported at
+every stage.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from importlib.resources import files
 
+import yaml
+from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.common_schema import Stage
 
+from benchhand_core.flow.definition import Flow
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error, info
@@ -24,29 +29,43 @@ StageOutputs = Mapping[str, Stage]
 """Each record document, named relative to hw/ as `FlowStage.outputs` names it (a directory ends in /), to the
 stage that produces it."""
 
-# With no stage-output map, or a map that doesn't name parts/, part records are needed from the layout stage on,
-# the behaviour before FR-014.
-NO_MAP_PARTS_FROM = Stage.layout  # STUB(bhn-ebea)
 STAGES = list(Stage)
+
+
+def stage_outputs(flow: Flow) -> StageOutputs:
+    """The stage-output map of `flow`: each document a stage lists in `FlowStage.outputs`, to that stage (FR-014).
+
+    The one function the flow engine's pre-activation validation and `record.validate` both call. It reads the
+    loaded definition and evaluates nothing."""
+    return {
+        document: Stage(name)
+        for name, stage in flow.stages
+        for document in (stage.outputs if isinstance(stage, FlowStage) and stage.outputs else [])
+    }
+
+
+def shipped_stage_outputs() -> StageOutputs:
+    """The stage-output map of the shipped flow, `flow/data/flow.yaml`.
+
+    The shipped file is validated against the generated flow model, not run through `load_flow`, which needs the
+    CEL host and the rule lists of spec 002 (`bhn-fl87`, `bhn-6dy`); a test shows the loader gives the same map."""
+    source = (files("benchhand_core.flow") / "data" / "flow.yaml").read_text(encoding="utf-8")
+    return stage_outputs(Flow.model_validate(yaml.safe_load(source)))
 
 
 def _reached(stage: Stage, producer: Stage) -> bool:
     return STAGES.index(stage) >= STAGES.index(producer)
 
 
-def _producer(path: str, stage_outputs: StageOutputs) -> Stage | None:
-    """The stage that produces `path`. A map that doesn't name parts/ keeps the layout start for parts/."""
+def _producer(path: str, outputs: StageOutputs) -> Stage | None:
+    """The stage that produces `path`, or None when the map doesn't name it."""
     name = path.removeprefix(f"{documents.HW}/")
-    named = stage_outputs.get(name, stage_outputs.get(f"{name}/"))
-    if named is None and path == documents.PARTS_DIR:
-        return NO_MAP_PARTS_FROM
-    return named
+    return outputs.get(name, outputs.get(f"{name}/"))
 
 
 def _reported(found: RecordError, stage: Stage, stage_outputs: StageOutputs) -> bool:
     """Whether `found` is a finding at `stage`: every error but a missing document whose producing stage the
-    record hasn't reached. A missing document the map doesn't name is reported, as with no map; parts/ keeps the
-    layout start."""
+    record hasn't reached. A missing document the map doesn't name is reported, as with no map."""
     if not isinstance(found, RecordMissingError):
         return True
     producer = _producer(found.path, stage_outputs)
@@ -59,7 +78,7 @@ def _no_parts(read: RecordRead, stage: Stage, stage_outputs: StageOutputs | None
     if read.parts or parts_unread:
         return []
     producer = _producer(documents.PARTS_DIR, stage_outputs) if stage_outputs is not None else None
-    if not _reached(stage, producer or NO_MAP_PARTS_FROM):
+    if producer is not None and not _reached(stage, producer):
         return []
     message = f"no part records found; the {stage.value} stage needs {documents.PARTS_DIR}/<PN>/part.yaml"
     return [error("record.no_parts", documents.PARTS_DIR, message)]
