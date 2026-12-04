@@ -255,7 +255,10 @@ def _logged(anchor: ProjectAnchor, project: Path, home: Path, line: str) -> str:
 _HIDDEN = f"{REDACTED}@git.example.invalid"
 # Each URL form, as a log line may hold it, and how the writer shows it.
 _FORMS = {
-    "scheme-user-token": (f"https://someone:{_TOKEN}@git.example.invalid/o/r.git", f"https://{_HIDDEN}/o/r.git"),
+    "scheme-user-token": (
+        f"https://someone:{_TOKEN}@git.example.invalid/o/r.git",
+        f"https://{_HIDDEN}/o/r.git",
+    ),
     "scheme-token": (f"https://{_TOKEN}@git.example.invalid/o/r.git", f"https://{_HIDDEN}/o/r.git"),
     "scheme-percent-encoded": (
         f"https://some%40one:{_ENCODED}@git.example.invalid/o/r.git",
@@ -379,7 +382,9 @@ def test_a_log_line_keeps_a_path_that_only_shares_a_prefix_with_home(
     assert written == f"read {tmp_path}/alice/x and ~/y\n"
 
 
-def test_a_log_line_shows_home_in_a_file_uri_as_a_tilde(anchor: ProjectAnchor, project: Path, home: Path) -> None:
+def test_a_log_line_shows_home_in_a_file_uri_as_a_tilde(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
     written = _logged(
         anchor, project, home, f"file://{home}/a FILE://{home}/b file:{home}/c file://localhost{home}/d"
     )
