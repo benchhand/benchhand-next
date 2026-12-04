@@ -13,13 +13,14 @@ contract, never copied here. ``refresh_guidance()`` re-derives the order and the
 envelope holds, for the findings spec 011's chain adds after the build (FR-036). Neither cuts a result.
 
 The guidance names the first finding by its code, its subject, its location and its message. Every value in it
-that comes from a record, a provider or a parser is quoted as data: one line, at most ``QUOTE_MAX_CHARS``
-characters, with no ``"`` of its own, so it can't close its quote. No such value adds a step or a next action
-(FR-051, security review S6)."""
+that comes from a record, a provider or a parser is quoted as data: the home folder shown as ``~``, one line, at
+most ``QUOTE_MAX_CHARS`` characters, with no ``"`` of its own, so it can't close its quote. No such value adds a
+step or a next action (FR-051, security review S6)."""
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +39,8 @@ from benchhand_core.record.finding import Finding, Severity
 
 QUOTE_MAX_CHARS = 200
 """The most characters of one quoted value in guidance: the default of the registry entry
-``envelope.quote_max_chars`` (FR-051), which spec 009's limit registry doesn't hold yet."""
+``envelope.quote_max_chars`` (FR-051), which spec 009's limit registry doesn't hold yet.
+STUB(bhn-mol-w7gg.1): read the registry entry once that bead registers it."""
 
 ITEMS_LEFT_OUT = "envelope.items_left_out"
 """The code of the warning on a result that left out items it was asked to cover (FR-005)."""
@@ -207,8 +209,7 @@ def _described(finding: BenchhandFinding) -> str:
 
 def _location(finding: BenchhandFinding) -> str | None:
     """Where a finding points, by what it names (FR-036, critique C6): ``path:line:column``, ``path:line``,
-    ``path``, the argument's pointer, the ``host_path`` with ``~`` for the home folder, or None for the subject
-    alone."""
+    ``path``, the argument's pointer, the ``host_path``, or None for the subject alone."""
     if finding.path is not None:
         place = [finding.path, finding.line, finding.column]
         return _quoted(":".join(str(part) for part in place if part is not None))
@@ -216,25 +217,27 @@ def _location(finding: BenchhandFinding) -> str | None:
         pointer = finding.argument.pointer
         return f"argument {_quoted(pointer)}" if pointer else WHOLE_ARGUMENTS
     if finding.host_path is not None:
-        return _quoted(_home_form(finding.host_path))
+        return _quoted(finding.host_path)
     return None
 
 
-def _home_form(path: str) -> str:
-    """``path`` with the home folder shown as ``~``, so no guidance carries the user's home folder."""
+def _home_form(value: str) -> str:
+    """``value`` with the home folder shown as ``~`` wherever it appears as a whole folder, followed by a
+    separator, a quote, whitespace or the end, so no guidance carries the user's home folder."""
     try:
-        home = str(Path.home())
+        home = str(Path.home()).rstrip("/" + os.sep)
     except RuntimeError:  # no home folder can be found, so none can be shown either
-        return path
-    if path == home or path.startswith(home.rstrip(os.sep) + os.sep):
-        return "~" + path[len(home.rstrip(os.sep)) :]
-    return path
+        return value
+    if not home:  # the home folder is the root, which every path starts with
+        return value
+    separators = re.escape("/" + os.sep)
+    return re.sub(re.escape(home) + rf"(?=[{separators}\"'\s]|$)", "~", value)
 
 
 def _quoted(value: str) -> str:
-    """``value`` as quoted data: one line, at most ``QUOTE_MAX_CHARS`` characters, with each ``"`` written as
-    ``'`` so it can't end its own quote (FR-051)."""
-    printable = "".join(char if char.isprintable() else " " for char in value)
+    """``value`` as quoted data: the home folder shown as ``~``, one line, at most ``QUOTE_MAX_CHARS``
+    characters, with each ``"`` written as ``'`` so it can't end its own quote (FR-051)."""
+    printable = "".join(char if char.isprintable() else " " for char in _home_form(value))
     line = " ".join(printable.split()).replace('"', "'")
     if len(line) > QUOTE_MAX_CHARS:
         line = line[: QUOTE_MAX_CHARS - len(_CUT)] + _CUT

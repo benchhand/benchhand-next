@@ -451,11 +451,46 @@ def test_location_by_kind(given: Finding, location: str | None) -> None:
 def test_location_of_a_host_path_under_home_uses_the_tilde(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     envelope = build(ResultParts(status=FAILED, findings=[home_finding(tmp_path)]))
     assert envelope.guidance is not None
     assert "~/.config/benchhand.toml" in quoted(envelope.guidance)
     assert str(tmp_path) not in envelope.guidance
+
+
+@pytest.fixture
+def fake_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    home = tmp_path / "user"
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    return home
+
+
+def test_a_home_path_in_a_message_uses_the_tilde_as_the_location_does(fake_home: Path) -> None:
+    """FR-051: a finding that repeats its host_path in its message shows the home folder as ~ in both."""
+    config = fake_home / ".config" / "benchhand.toml"
+    given = Finding(
+        code="test.h", severity=ERROR, host_path=str(config), subject="TST-h", message=f"cannot read {config}"
+    )
+    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
+    assert quoted(guidance) == ["TST-h", "~/.config/benchhand.toml", "cannot read ~/.config/benchhand.toml"]
+    assert str(fake_home) not in (guidance or "")
+
+
+def test_a_home_path_in_a_subject_uses_the_tilde(fake_home: Path) -> None:
+    given = Finding(code="test.h", severity=ERROR, subject=f'"{fake_home}" folder', message="m")
+    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
+    assert quoted(guidance) == ["'~' folder", "m"]
+    assert str(fake_home) not in (guidance or "")
+
+
+def test_a_folder_that_only_shares_the_home_prefix_is_left_alone(fake_home: Path) -> None:
+    sibling = fake_home.parent / "userx" / "a.toml"
+    given = Finding(
+        code="test.h", severity=ERROR, host_path=str(sibling), subject="TST-h", message=str(sibling)
+    )
+    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
+    assert quoted(guidance) == ["TST-h", str(sibling), str(sibling)]
+    assert "~" not in (guidance or "")
 
 
 def test_location_of_the_whole_arguments_names_them() -> None:
