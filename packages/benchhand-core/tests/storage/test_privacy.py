@@ -89,7 +89,7 @@ def _with_sidecars(database: StateDatabase) -> None:
     assert database.path.with_name("state.sqlite-shm").exists()
 
 
-def _log(anchor: ProjectAnchor, path: str, home: Path | None = None) -> StorageLog:
+def _log(anchor: ProjectAnchor, path: str, home: Path) -> StorageLog:
     log = create_log(anchor, path, home=home)
     assert isinstance(log, StorageLog), log
     return log
@@ -132,18 +132,42 @@ def test_a_fresh_project_database_and_its_sidecars_are_private(
 
 @pytest.mark.parametrize("umasked", [0o022, 0o000], indirect=True, ids=["umask-022", "umask-000"])
 @pytest.mark.usefixtures("umasked")
-def test_the_logs_folder_storage_creates_is_private(anchor: ProjectAnchor, project: Path) -> None:
-    _log(anchor, "storage.log").close()
+def test_the_logs_folder_storage_creates_is_private(anchor: ProjectAnchor, project: Path, home: Path) -> None:
+    _log(anchor, "storage.log", home).close()
     assert _mode(project / ".benchhand" / "logs") == 0o700
+
+
+@pytest.mark.parametrize("umasked", [0o277, 0o777], indirect=True, ids=["umask-277", "umask-777"])
+@pytest.mark.usefixtures("umasked")
+def test_a_first_nested_log_on_a_fresh_project_is_made_whatever_the_umask(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    """A umask that masks owner write would leave a fresh `.benchhand/` or `logs/jobs/` unwritable."""
+    with _log(anchor, "jobs/job-1.log", home) as log:
+        log.write("first")
+    machine = project / ".benchhand"
+    for folder in (machine, machine / "logs", machine / "logs" / "jobs"):
+        assert _mode(folder) == 0o700, folder
+    assert _mode(machine / "logs" / "jobs" / "job-1.log") == 0o600
+    assert (machine / "logs" / "jobs" / "job-1.log").read_text() == "first\n"
+
+
+def test_a_log_keeps_the_mode_of_a_folder_that_exists(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    (project / ".benchhand").mkdir()
+    os.chmod(project / ".benchhand", 0o755)
+    _log(anchor, "storage.log", home).close()
+    assert _mode(project / ".benchhand") == 0o755
 
 
 # The log writer (FR-065).
 
 
 @pytest.fixture
-def log_folders(anchor: ProjectAnchor, project: Path) -> None:
-    """`.benchhand/logs/jobs/`, made before a narrow umask that would leave `.benchhand/` unwritable."""
-    _log(anchor, "jobs/made-first.log").close()
+def log_folders(anchor: ProjectAnchor, project: Path, home: Path) -> None:
+    """`.benchhand/logs/jobs/`, made before a narrow umask."""
+    _log(anchor, "jobs/made-first.log", home).close()
 
 
 @pytest.mark.parametrize(
@@ -151,14 +175,18 @@ def log_folders(anchor: ProjectAnchor, project: Path) -> None:
 )
 @pytest.mark.parametrize("path", ["storage.log", "jobs/job-1.log"])
 @pytest.mark.usefixtures("log_folders", "umasked")
-def test_each_log_file_is_0600_whatever_the_umask(path: str, anchor: ProjectAnchor, project: Path) -> None:
-    _log(anchor, path).close()
+def test_each_log_file_is_0600_whatever_the_umask(
+    path: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    _log(anchor, path, home).close()
     assert _mode(project / ".benchhand" / "logs" / path) == 0o600
 
 
-def test_a_log_line_has_its_control_characters_escaped(anchor: ProjectAnchor, project: Path) -> None:
+def test_a_log_line_has_its_control_characters_escaped(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
     """A newline, an escape sequence or a bidirectional override can't forge a line or hide text (CWE-117)."""
-    with _log(anchor, "storage.log") as log:
+    with _log(anchor, "storage.log", home) as log:
         log.write("took a\nforged line\x1b[31m\u202e")
         log.write("second")
     written = (project / ".benchhand" / "logs" / "storage.log").read_text()
@@ -166,13 +194,54 @@ def test_a_log_line_has_its_control_characters_escaped(anchor: ProjectAnchor, pr
 
 
 def test_a_log_line_with_a_token_url_is_written_without_the_token(
-    anchor: ProjectAnchor, project: Path
+    anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
-    with _log(anchor, "jobs/job-1.log") as log:
+    with _log(anchor, "jobs/job-1.log", home) as log:
         log.write(f"fetched {_REMOTE} in 2 s")
     written = (project / ".benchhand" / "logs" / "jobs" / "job-1.log").read_text()
     assert _TOKEN not in written and "someone" not in written
     assert written == f"fetched https://{REDACTED}@git.example.invalid/owner/repo.git in 2 s\n"
+
+
+_ENCODED = _TOKEN.replace("-", "%2D")
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            f"someone:{_TOKEN}@git.example.invalid:owner/repo.git",
+            f"{REDACTED}@git.example.invalid:owner/repo.git",
+        ),
+        (f"'someone:{_TOKEN}@git.example.invalid:o/r'", f"'{REDACTED}@git.example.invalid:o/r'"),
+        (f"https://some%40one:{_ENCODED}@git.example.invalid/x", f"https://{REDACTED}@git.example.invalid/x"),
+        (f"https://{_TOKEN}@git.example.invalid/x", f"https://{REDACTED}@git.example.invalid/x"),
+        (f"HTTPS://someone:{_TOKEN}@GIT.EXAMPLE.INVALID/x", f"HTTPS://{REDACTED}@GIT.EXAMPLE.INVALID/x"),
+        (f"https://git.example.invalid/x?access_token={_TOKEN}", "https://git.example.invalid/x"),
+        (f"HTTPS://git.example.invalid/x#{_TOKEN} done", "HTTPS://git.example.invalid/x done"),
+        (f"https://u:{_TOKEN}@git.example.invalid/x?t={_TOKEN}", f"https://{REDACTED}@git.example.invalid/x"),
+        ("asked why? at 10:00 #3", "asked why? at 10:00 #3"),
+    ],
+    ids=[
+        "scp",
+        "scp-quoted",
+        "percent-encoded",
+        "token-only",
+        "uppercase",
+        "query",
+        "fragment",
+        "both",
+        "no-url",
+    ],
+)
+def test_a_logged_url_keeps_no_credential_query_or_fragment(
+    line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    with _log(anchor, "storage.log", home) as log:
+        log.write(line)
+    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
+    assert written == f"{escaped(expected)}\n"
+    assert _TOKEN not in written and _ENCODED not in written and "someone" not in written
 
 
 def test_a_log_line_shows_the_home_folder_as_a_tilde(
@@ -185,15 +254,67 @@ def test_a_log_line_shows_the_home_folder_as_a_tilde(
     assert written == f"read ~/notes.txt and ~\nkept {home}-other\n"
 
 
-def test_a_log_file_that_exists_is_not_reopened(anchor: ProjectAnchor, project: Path) -> None:
-    _log(anchor, "storage.log").close()
+@pytest.fixture
+def linked_home(home: Path, tmp_path: Path) -> Path:
+    """A link to the home folder, as a home reached by a link is given."""
+    link = tmp_path / "linked-home"
+    link.symlink_to(home, target_is_directory=True)
+    return link
+
+
+def test_a_log_line_shows_a_linked_home_as_a_tilde_by_either_spelling(
+    anchor: ProjectAnchor, project: Path, home: Path, linked_home: Path
+) -> None:
+    with _log(anchor, "storage.log", linked_home) as log:
+        log.write(f"read {linked_home}/a and {home}/b")
+    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
+    assert written == "read ~/a and ~/b\n"
+
+
+def test_a_log_line_keeps_a_path_that_only_shares_a_prefix_with_home(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path
+) -> None:
+    short = tmp_path / "al"
+    short.mkdir()
+    with _log(anchor, "storage.log", short) as log:
+        log.write(f"read {tmp_path}/alice/x and {short}/y")
+    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
+    assert written == f"read {tmp_path}/alice/x and ~/y\n"
+
+
+def test_a_log_file_that_exists_is_not_reopened(anchor: ProjectAnchor, project: Path, home: Path) -> None:
+    _log(anchor, "storage.log", home).close()
     with pytest.raises(FileExistsError):
-        create_log(anchor, "storage.log")
+        create_log(anchor, "storage.log", home=home)
+
+
+@pytest.mark.parametrize("kind", ["link", "dangling-link", "folder"])
+def test_a_link_or_a_folder_at_the_log_name_is_refused(
+    kind: str, anchor: ProjectAnchor, project: Path, home: Path, tmp_path: Path
+) -> None:
+    """FR-063: the log's own name is a link, to a file outside the project or to nothing, or a folder."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "target.log").write_text("")
+    logs = project / ".benchhand" / "logs"
+    logs.mkdir(parents=True)
+    at = logs / "storage.log"
+    if kind == "folder":
+        at.mkdir()
+    else:
+        at.symlink_to(outside / ("target.log" if kind == "link" else "absent.log"))
+    refused = create_log(anchor, "storage.log", home=home)
+    assert isinstance(refused, PathRefusal), refused
+    assert refused.finding.code == PATH_REFUSED
+    assert refused.finding.path == ".benchhand/logs/storage.log"
+    assert str(tmp_path) not in refused.finding.model_dump_json()
+    assert sorted(path.name for path in outside.iterdir()) == ["target.log"]
+    assert (outside / "target.log").read_text() == ""
 
 
 @pytest.mark.parametrize("at", ["logs", "logs/jobs"])
 def test_a_linked_logs_folder_is_refused_and_nothing_is_written_outside(
-    at: str, anchor: ProjectAnchor, project: Path, tmp_path: Path
+    at: str, anchor: ProjectAnchor, project: Path, home: Path, tmp_path: Path
 ) -> None:
     """FR-063: `.benchhand/logs`, or a folder below it, replaced by a link to a folder outside the project."""
     outside = tmp_path / "outside"
@@ -201,7 +322,7 @@ def test_a_linked_logs_folder_is_refused_and_nothing_is_written_outside(
     machine = project / ".benchhand"
     (machine / at).parent.mkdir(parents=True, exist_ok=True)
     (machine / at).symlink_to(outside)
-    refused = create_log(anchor, "jobs/job-1.log")
+    refused = create_log(anchor, "jobs/job-1.log", home=home)
     assert isinstance(refused, PathRefusal), refused
     assert refused.finding.code == PATH_REFUSED
     assert refused.finding.path == f".benchhand/{at}"
@@ -209,8 +330,8 @@ def test_a_linked_logs_folder_is_refused_and_nothing_is_written_outside(
     assert list(outside.iterdir()) == []
 
 
-def test_a_log_path_that_leaves_its_root_is_refused(anchor: ProjectAnchor, project: Path) -> None:
-    refused = create_log(anchor, "../escaped.log")
+def test_a_log_path_that_leaves_its_root_is_refused(anchor: ProjectAnchor, project: Path, home: Path) -> None:
+    refused = create_log(anchor, "../escaped.log", home=home)
     assert isinstance(refused, PathRefusal), refused
     assert refused.finding.code == PATH_REFUSED
     assert not (project / ".benchhand" / "escaped.log").exists()
@@ -247,6 +368,29 @@ def test_a_finding_outside_the_home_folder_names_no_host_path(
     finding = _foreign_finding(opened, project, state_dir, home)
     assert finding.host_path is None
     assert str(state_dir) not in finding.model_dump_json()
+
+
+def test_a_state_directory_under_a_linked_home_keeps_its_host_path(
+    project: Path, home: Path, linked_home: Path, opened: list[StateOpening]
+) -> None:
+    """The state directory resolves through the link, so it is held to the resolved home (FR-065)."""
+    state_dir = linked_home / "state"
+    finding = _foreign_finding(opened, project, state_dir, linked_home)
+    subfolder = ProjectLayout(project.resolve()).state_subfolder(state_dir).name
+    assert finding.host_path == f"~/state/{subfolder}"
+    shown = finding.model_dump_json()
+    assert str(home) not in shown and str(linked_home) not in shown
+
+
+def test_a_state_directory_that_only_shares_a_prefix_with_home_names_no_host_path(
+    project: Path, tmp_path: Path, opened: list[StateOpening]
+) -> None:
+    short = (tmp_path / "al").resolve()
+    short.mkdir()
+    state_dir = (tmp_path / "alice" / "state").resolve()
+    finding = _foreign_finding(opened, project, state_dir, short)
+    assert finding.host_path is None
+    assert str(tmp_path) not in finding.model_dump_json()
 
 
 def test_a_host_path_with_a_control_character_is_escaped(

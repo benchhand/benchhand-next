@@ -41,7 +41,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
-from benchhand_core.storage.privacy import home_relative
+from benchhand_core.storage.privacy import canonical_home, home_relative
 
 __all__ = [
     "STORAGE_TABLES",
@@ -351,7 +351,9 @@ def _location(layout: ProjectLayout, state_dir: Path | None, home: Path | None =
     database = resolved.moved_state_database(anchor)
     folder = database.parent.relative_to(anchor).parts
     project_file = resolved.state_project_file(anchor).name
-    return _Location(anchor, folder, database.name, project_file, os.fsencode(root) + b"\n", home)
+    # The anchor is resolved, so it is held to the resolved home: a home reached by a link still shows `~`.
+    canonical = None if home is None else canonical_home(home)
+    return _Location(anchor, folder, database.name, project_file, os.fsencode(root) + b"\n", canonical)
 
 
 @dataclass(frozen=True)

@@ -12,12 +12,20 @@ it points (FR-063). `logs/` is made exactly 0700 when absent (FR-065). The file 
 never through a link, and made exactly 0600 by its handle, whatever the umask (FR-065).
 
 `StorageLog.write` writes one line by the rules of a finding (`storage.privacy.scrubbed`): the userinfo of a URL
-removed, the home folder shown as `~`, and control characters, the newline included, escaped, so one call is one
-line.
+removed, a URL's query string and fragment dropped, the home folder shown as `~` by its given and its resolved
+spelling, and control characters, the newline included, escaped, so one call is one line.
+
+The caller gives the home folder; there is no default that turns the `~` off. No caller writes a log yet; the one
+place the code takes the home folder from is `benchhand.cli.edge.Host.home` (`Path.home()`, resolved), and a
+log's caller takes it from there.
+
+Each folder the walk makes, `.benchhand/` and a folder below `logs/` included, is made exactly 0700 whatever the
+umask; one that exists keeps its mode. A link or any other entry that isn't a regular file at the log's own name
+is refused with `storage.path_refused`.
 
 What this module doesn't do: it doesn't append to a log file that exists, which gives `FileExistsError`; each
 log is a new file. It writes no rotation and no bound on a log's size. It doesn't find a credential that isn't a
-URL's userinfo (`storage.privacy`). The audit log is spec 011's, with its own rules.
+URL's userinfo, query or fragment (`storage.privacy`). The audit log is spec 011's, with its own rules.
 """
 
 from __future__ import annotations
@@ -27,7 +35,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, relative_parts
+from benchhand_core.storage.paths import Folder, PathRefusal, ProjectAnchor, RootName, relative_parts
 from benchhand_core.storage.privacy import scrubbed
 
 __all__ = ["LOG_FILE_MODE", "StorageLog", "create_log"]
@@ -39,7 +47,7 @@ LOG_FILE_MODE = 0o600
 class StorageLog:
     """One log file, open for writing; each line it writes is scrubbed by the rules of a finding."""
 
-    def __init__(self, fd: int, home: Path | None) -> None:
+    def __init__(self, fd: int, home: Path) -> None:
         self._fd = fd
         self._home = home
 
@@ -61,10 +69,11 @@ class StorageLog:
         self.close()
 
 
-def create_log(anchor: ProjectAnchor, path: str, *, home: Path | None = None) -> StorageLog | PathRefusal:
+def create_log(anchor: ProjectAnchor, path: str, *, home: Path) -> StorageLog | PathRefusal:
     """The new log file at `path` below `.benchhand/logs/`, such as `storage.log` or `jobs/<job-id>.log`, each
-    absent folder on the way made. A path breach, a link included, is a `PathRefusal` and nothing is made; an
-    existing file raises `FileExistsError`. `home` is the folder a line shows as `~`."""
+    absent folder on the way made. A path breach, a link included, at a folder or at the file's own name, is a
+    `PathRefusal` and nothing is made; an existing regular file raises `FileExistsError`. `home` is the folder a
+    line shows as `~`."""
     parts = relative_parts(path)
     if isinstance(parts, PathRefusal):
         return parts
@@ -77,7 +86,7 @@ def create_log(anchor: ProjectAnchor, path: str, *, home: Path | None = None) ->
         if isinstance(held, PathRefusal):
             return held
         with held:
-            fd = held.create(name, LOG_FILE_MODE)
+            fd = _created(held, name)
     if isinstance(fd, PathRefusal):
         return fd
     try:
@@ -86,3 +95,15 @@ def create_log(anchor: ProjectAnchor, path: str, *, home: Path | None = None) ->
         os.close(fd)
         raise
     return StorageLog(fd, home)
+
+
+def _created(held: Folder, name: str) -> int | PathRefusal:
+    """The new file `name` in `held`; at an existing name, a link or any other entry but a regular file is
+    refused (FR-063), and a regular file raises `FileExistsError`."""
+    try:
+        return held.create(name, LOG_FILE_MODE)
+    except FileExistsError:
+        refused = held.collision(name)
+        if refused is None:
+            raise
+        return refused
