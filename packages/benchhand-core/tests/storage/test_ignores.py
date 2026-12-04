@@ -736,17 +736,19 @@ def test_a_nested_ignore_file_is_refused_under_literal_pathspecs(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Round-1 finding 3: `GIT_LITERAL_PATHSPECS=1` in the parent would turn `_rule_files`' `:(glob)` into a
-    # literal name, and `git ls-files` would find nothing.
+    # literal name, so `git ls-files` would find nothing (and `git check-ignore` would refuse the literal magic).
+    below = (
+        IGNORES_SHADOWED,
+        "A .gitignore below .benchhand/ outranks the managed one, so it may ignore record files.",
+    )
     _set_up(project, SealedBinaries.git)
     nested = f"{_RECORD}/deep/{GITIGNORE}"
     _plant(project, nested, b"*\n")
     assert _git(project, "add", "-f", "--", nested).returncode == 0
     monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
-    assert _codes(project, (f"{_RECORD}/model.py",)) == {
-        IGNORES_SHADOWED
-    }  # on disk, and the seal lists it not
+    assert _track(project, (f"{_RECORD}/model.py",)) == [below]  # on disk, and the seal doesn't list it
     (project / nested).unlink()
-    assert _codes(project) == {IGNORES_SHADOWED}  # in the index alone, where only git can find it
+    assert _track(project) == [below]  # in the index alone, where only git can find it
 
 
 # --- the real tree: macros and line endings (round-1 finding 1, ruling H1) --------------------------------
