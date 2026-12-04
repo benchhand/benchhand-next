@@ -56,7 +56,6 @@ import os
 import re
 import secrets
 import stat
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, StrEnum
@@ -68,6 +67,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.privacy import escaped as _escaped
 
 __all__ = [
     "PATH_REFUSED",
@@ -173,19 +173,6 @@ def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
     if in_project and shown and not violations(_PROJECT_PATH, shown):
         fields["path"] = shown
     return PathRefusal(Finding.model_validate(fields), breach.parts)
-
-
-def _escaped(text: str) -> str:
-    """`text` with each control, format or line-separator character, such as an escape, a newline or a
-    bidirectional override, each lone surrogate, and each `%`, written as the `%XX` escapes of its UTF-8 bytes (FR-065). A backslash
-    escape would not do: a `ProjectPath` holds no backslash."""
-    return "".join(_escape(char) for char in text)
-
-
-def _escape(char: str) -> str:
-    if char != "%" and unicodedata.category(char) not in ("Cc", "Cf", "Cs", "Zl", "Zp"):
-        return char
-    return "".join(f"%{byte:02X}" for byte in char.encode("utf-8", "surrogatepass"))
 
 
 class _Guard:

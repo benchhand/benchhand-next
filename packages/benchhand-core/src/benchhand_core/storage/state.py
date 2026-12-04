@@ -41,6 +41,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
+from benchhand_core.storage.privacy import home_relative
 
 __all__ = [
     "STORAGE_TABLES",
@@ -205,12 +206,18 @@ class TableRegistry:
         return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF or 1
 
     def open(
-        self, layout: ProjectLayout, state_dir: Path | None = None, limits: StateLimits | None = None
+        self,
+        layout: ProjectLayout,
+        state_dir: Path | None = None,
+        limits: StateLimits | None = None,
+        *,
+        home: Path | None = None,
     ) -> StateOpening:
-        """Open the database of `layout`'s project, in `.benchhand/` or in the state directory `state_dir`."""
+        """Open the database of `layout`'s project, in `.benchhand/` or in the state directory `state_dir`. A
+        finding about the state subfolder names it in `host_path` with `~` when it lies in `home` (FR-065)."""
         tables = _Tables(self.names, self.schema_version, tuple(self._statements()))
         try:
-            location = _location(layout, state_dir)
+            location = _location(layout, state_dir, home)
         except _Refusal as refusal:
             opening = StateOpening(StateUnavailable(refusal.reason), (refusal.finding,))
         else:
@@ -307,6 +314,7 @@ class _Location:
     name: str  # the database file in that folder
     project_file: str | None  # in a state subfolder, the file that records the project path
     project: bytes  # the resolved project path, as the project file holds it
+    home: Path | None = None  # the home folder a host path is shown under with `~` (FR-065)
 
     @property
     def in_project(self) -> bool:
@@ -316,8 +324,12 @@ class _Location:
     def shown(self, *names: str) -> str:
         return "/".join((*self.folder, *names))
 
+    def host_path(self, shown: str) -> str | None:
+        """`shown`, a path below the state directory, with `~` for the home folder; None outside it."""
+        return home_relative(self.anchor.joinpath(*shown.split("/")), self.home)
 
-def _location(layout: ProjectLayout, state_dir: Path | None) -> _Location:
+
+def _location(layout: ProjectLayout, state_dir: Path | None, home: Path | None = None) -> _Location:
     if state_dir is None:
         root = Path(os.path.abspath(layout.root))
         database = replace(layout, root=root).state_database
@@ -339,7 +351,7 @@ def _location(layout: ProjectLayout, state_dir: Path | None) -> _Location:
     database = resolved.moved_state_database(anchor)
     folder = database.parent.relative_to(anchor).parts
     project_file = resolved.state_project_file(anchor).name
-    return _Location(anchor, folder, database.name, project_file, os.fsencode(root) + b"\n")
+    return _Location(anchor, folder, database.name, project_file, os.fsencode(root) + b"\n", home)
 
 
 @dataclass(frozen=True)
@@ -402,6 +414,8 @@ def _finding(location: _Location, severity: Severity, code: str, shown: str, mes
     fields = {"code": code, "severity": severity, "subject": _SUBJECT, "message": message}
     if location.in_project:
         fields["path"] = shown
+    elif (host := location.host_path(shown)) is not None:
+        fields["host_path"] = host
     return Finding.model_validate(fields)
 
 

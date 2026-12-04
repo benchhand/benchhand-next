@@ -1,0 +1,345 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Storage privacy on real folders (spec 003, FR-065, FR-063; research R11; plan-review S5; analyze check S5):
+private modes, host paths with `~`, escaped control characters, no credential-bearing value, and the log
+writer."""
+
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from benchhand_contracts import Finding
+from benchhand_core.storage import ProjectLayout, StateOpening, storage_registry
+from benchhand_core.storage.logs import StorageLog, create_log
+from benchhand_core.storage.paths import PATH_REFUSED, PathRefusal, ProjectAnchor, RootName, SafeRoot
+from benchhand_core.storage.privacy import REDACTED, escaped, home_relative, redacted
+from benchhand_core.storage.state import StateDatabase, StateUnavailable, StateUnavailableReason
+
+# An obviously fake credential, planted where a remote URL's token would be.
+_TOKEN = "planted-not-a-real-credential"
+_REMOTE = f"https://someone:{_TOKEN}@git.example.invalid/owner/repo.git"
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    folder = tmp_path / "home"
+    folder.mkdir()
+    return folder.resolve()
+
+
+@pytest.fixture
+def project(home: Path) -> Path:
+    """A git project in the home folder whose remote URL carries a token, which storage never reads."""
+    root = home / "project"
+    (root / ".git").mkdir(parents=True)
+    (root / ".git" / "config").write_text(f'[remote "origin"]\n\turl = {_REMOTE}\n')
+    return root
+
+
+@pytest.fixture
+def opened() -> Iterator[list[StateOpening]]:
+    openings: list[StateOpening] = []
+    yield openings
+    for opening in openings:
+        if isinstance(opening.state, StateDatabase):
+            opening.state.close()
+
+
+@pytest.fixture
+def umasked(request: pytest.FixtureRequest) -> Iterator[int]:
+    """The umask a test runs under; a test asks for it after its folders, so they're made first."""
+    previous = os.umask(request.param)
+    yield request.param
+    os.umask(previous)
+
+
+@pytest.fixture
+def anchor(project: Path) -> Iterator[ProjectAnchor]:
+    with ProjectAnchor.open(ProjectLayout(project)) as opened:
+        yield opened
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(os.stat(path, follow_symlinks=False).st_mode)
+
+
+def _open(
+    opened: list[StateOpening], project: Path, state_dir: Path | None = None, home: Path | None = None
+) -> StateOpening:
+    opening = storage_registry().open(ProjectLayout(project), state_dir, home=home)
+    opened.append(opening)
+    return opening
+
+
+def _database(opening: StateOpening) -> StateDatabase:
+    assert isinstance(opening.state, StateDatabase), opening
+    return opening.state
+
+
+def _with_sidecars(database: StateDatabase) -> None:
+    """A write that leaves `-wal` and `-shm` beside the database while the connection is open."""
+    database.connection.execute("INSERT INTO object_uses VALUES ('a', 'b')")
+    assert database.path.with_name("state.sqlite-wal").exists()
+    assert database.path.with_name("state.sqlite-shm").exists()
+
+
+def _log(anchor: ProjectAnchor, path: str, home: Path | None = None) -> StorageLog:
+    log = create_log(anchor, path, home=home)
+    assert isinstance(log, StorageLog), log
+    return log
+
+
+def _foreign(project: Path, state_dir: Path) -> None:
+    """A state subfolder that records another project's path."""
+    layout = ProjectLayout(project.resolve())
+    layout.state_subfolder(state_dir).mkdir(parents=True)
+    layout.state_project_file(state_dir).write_text(f"{project.parent}/someone-else\n")
+
+
+# Private modes (FR-065, research R11).
+
+
+@pytest.mark.parametrize("umasked", [0o022, 0o000], indirect=True, ids=["umask-022", "umask-000"])
+def test_a_fresh_state_subfolder_its_project_file_and_database_are_private(
+    project: Path, home: Path, opened: list[StateOpening], umasked: int
+) -> None:
+    state_dir = home / "state"
+    database = _database(_open(opened, project, state_dir, home))
+    _with_sidecars(database)
+    layout = ProjectLayout(project.resolve())
+    assert _mode(layout.state_subfolder(state_dir)) == 0o700
+    for name in ("project", "state.sqlite", "state.sqlite-wal", "state.sqlite-shm"):
+        assert _mode(layout.state_subfolder(state_dir) / name) == 0o600, name
+
+
+@pytest.mark.parametrize("umasked", [0o022, 0o000], indirect=True, ids=["umask-022", "umask-000"])
+def test_a_fresh_project_database_and_its_sidecars_are_private(
+    project: Path, opened: list[StateOpening], umasked: int
+) -> None:
+    database = _database(_open(opened, project))
+    _with_sidecars(database)
+    for name in ("state.sqlite", "state.sqlite-wal", "state.sqlite-shm"):
+        assert _mode(project / ".benchhand" / name) == 0o600, name
+
+
+@pytest.mark.parametrize("umasked", [0o022, 0o000], indirect=True, ids=["umask-022", "umask-000"])
+def test_the_logs_folder_storage_creates_is_private(
+    anchor: ProjectAnchor, project: Path, umasked: int
+) -> None:
+    _log(anchor, "storage.log").close()
+    assert _mode(project / ".benchhand" / "logs") == 0o700
+
+
+# The log writer (FR-065).
+
+
+@pytest.fixture
+def log_folders(anchor: ProjectAnchor, project: Path) -> None:
+    """`.benchhand/logs/jobs/`, made before a narrow umask that would leave `.benchhand/` unwritable."""
+    _log(anchor, "jobs/made-first.log").close()
+
+
+@pytest.mark.parametrize(
+    "umasked", [0o022, 0o000, 0o277], indirect=True, ids=["umask-022", "umask-000", "umask-277"]
+)
+@pytest.mark.parametrize("path", ["storage.log", "jobs/job-1.log"])
+def test_each_log_file_is_0600_whatever_the_umask(
+    path: str, anchor: ProjectAnchor, project: Path, log_folders: None, umasked: int
+) -> None:
+    _log(anchor, path).close()
+    assert _mode(project / ".benchhand" / "logs" / path) == 0o600
+
+
+def test_a_log_line_has_its_control_characters_escaped(anchor: ProjectAnchor, project: Path) -> None:
+    """A newline, an escape sequence or a bidirectional override can't forge a line or hide text (CWE-117)."""
+    with _log(anchor, "storage.log") as log:
+        log.write("took a\nforged line\x1b[31m\u202e")
+        log.write("second")
+    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
+    assert written == "took a%0Aforged line%1B[31m%E2%80%AE\nsecond\n"
+
+
+def test_a_log_line_with_a_token_url_is_written_without_the_token(
+    anchor: ProjectAnchor, project: Path
+) -> None:
+    with _log(anchor, "jobs/job-1.log") as log:
+        log.write(f"fetched {_REMOTE} in 2 s")
+    written = (project / ".benchhand" / "logs" / "jobs" / "job-1.log").read_text()
+    assert _TOKEN not in written and "someone" not in written
+    assert written == f"fetched https://{REDACTED}@git.example.invalid/owner/repo.git in 2 s\n"
+
+
+def test_a_log_line_shows_the_home_folder_as_a_tilde(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    with _log(anchor, "storage.log", home) as log:
+        log.write(f"read {home}/notes.txt and {home}")
+        log.write(f"kept {home}-other")
+    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
+    assert written == f"read ~/notes.txt and ~\nkept {home}-other\n"
+
+
+def test_a_log_file_that_exists_is_not_reopened(anchor: ProjectAnchor, project: Path) -> None:
+    _log(anchor, "storage.log").close()
+    with pytest.raises(FileExistsError):
+        create_log(anchor, "storage.log")
+
+
+@pytest.mark.parametrize("at", ["logs", "logs/jobs"])
+def test_a_linked_logs_folder_is_refused_and_nothing_is_written_outside(
+    at: str, anchor: ProjectAnchor, project: Path, tmp_path: Path
+) -> None:
+    """FR-063: `.benchhand/logs`, or a folder below it, replaced by a link to a folder outside the project."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    machine = project / ".benchhand"
+    (machine / at).parent.mkdir(parents=True, exist_ok=True)
+    (machine / at).symlink_to(outside)
+    refused = create_log(anchor, "jobs/job-1.log")
+    assert isinstance(refused, PathRefusal), refused
+    assert refused.finding.code == PATH_REFUSED
+    assert refused.finding.path == f".benchhand/{at}"
+    assert str(tmp_path) not in refused.finding.model_dump_json()
+    assert list(outside.iterdir()) == []
+
+
+def test_a_log_path_that_leaves_its_root_is_refused(anchor: ProjectAnchor, project: Path) -> None:
+    refused = create_log(anchor, "../escaped.log")
+    assert isinstance(refused, PathRefusal), refused
+    assert refused.finding.code == PATH_REFUSED
+    assert not (project / ".benchhand" / "escaped.log").exists()
+
+
+# Host paths and escaping in findings (FR-065).
+
+
+def _foreign_finding(opened: list[StateOpening], project: Path, state_dir: Path, home: Path) -> Finding:
+    _foreign(project, state_dir)
+    opening = _open(opened, project, state_dir, home)
+    assert isinstance(opening.state, StateUnavailable)
+    assert opening.state.reason is StateUnavailableReason.foreign_project
+    (finding,) = opening.findings
+    assert finding.code == "state.foreign_project"
+    return finding
+
+
+def test_a_foreign_project_finding_shows_the_home_folder_as_a_tilde(
+    project: Path, home: Path, opened: list[StateOpening]
+) -> None:
+    state_dir = home / ".local" / "state" / "benchhand"
+    finding = _foreign_finding(opened, project, state_dir, home)
+    subfolder = ProjectLayout(project.resolve()).state_subfolder(state_dir).name
+    assert finding.host_path == f"~/.local/state/benchhand/{subfolder}"
+    assert finding.path is None
+    assert str(home) not in finding.model_dump_json()
+
+
+def test_a_finding_outside_the_home_folder_names_no_host_path(
+    project: Path, home: Path, tmp_path: Path, opened: list[StateOpening]
+) -> None:
+    state_dir = (tmp_path / "elsewhere").resolve()
+    finding = _foreign_finding(opened, project, state_dir, home)
+    assert finding.host_path is None
+    assert str(state_dir) not in finding.model_dump_json()
+
+
+def test_a_host_path_with_a_control_character_is_escaped(
+    project: Path, home: Path, opened: list[StateOpening]
+) -> None:
+    state_dir = home / "st\nate\x1b"
+    finding = _foreign_finding(opened, project, state_dir, home)
+    subfolder = ProjectLayout(project.resolve()).state_subfolder(state_dir).name
+    assert finding.host_path == f"~/st%0Aate%1B/{subfolder}"
+
+
+def test_home_relative_is_the_tilde_or_nothing(home: Path, tmp_path: Path) -> None:
+    assert home_relative(home, home) == "~"
+    assert home_relative(home / "a" / "b", home) == "~/a/b"
+    assert home_relative(tmp_path / "other", home) is None
+    assert home_relative(home / "a", None) is None
+    assert home_relative(Path("/etc/x"), Path("/")) is None  # a home of `/` would show every path
+
+
+def test_a_file_name_with_a_newline_is_escaped_for_a_finding_path() -> None:
+    """The escape `version.file_unlisted` names an unlisted file by.
+
+    STUB(bhn-q6ve): bundle verification, the producer of `version.file_unlisted`, hasn't landed; its finding
+    takes its path from `escaped`, and the end-to-end case lands with it."""
+    shown = escaped("parts/PN-1/a\nb%.step")
+    assert shown == "parts/PN-1/a%0Ab%25.step"
+    finding = Finding.model_validate(
+        {"code": "version.file_unlisted", "severity": "error", "path": shown, "message": "An unlisted file."}
+    )
+    assert finding.path == shown
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"url = {_REMOTE}", f"url = https://{REDACTED}@git.example.invalid/owner/repo.git"),
+        (f'"{_REMOTE}"', f'"https://{REDACTED}@git.example.invalid/owner/repo.git"'),
+        (f"https:\\\\someone:{_TOKEN}@host/x", f"https:\\\\{REDACTED}@host/x"),
+        ("https://git.example.invalid/owner/repo.git", "https://git.example.invalid/owner/repo.git"),
+        ("https://host/a@b", "https://host/a@b"),
+        ("at 10:00 by ann@example.invalid", "at 10:00 by ann@example.invalid"),
+    ],
+)
+def test_redacted_removes_the_userinfo_spec_005_finds(text: str, expected: str) -> None:
+    assert redacted(text) == expected
+
+
+# No credential-bearing value (FR-065).
+
+
+def _everything_under(folder: Path) -> bytes:
+    """The bytes of every file below `folder`, not following a link."""
+    files = (path for path in sorted(folder.rglob("*")) if not path.is_symlink() and path.is_file())
+    return b"".join(path.read_bytes() for path in files)
+
+
+def test_a_token_url_in_git_config_reaches_no_finding_row_or_log_line(
+    project: Path, home: Path, tmp_path: Path, anchor: ProjectAnchor, opened: list[StateOpening]
+) -> None:
+    """Storage reads no `.git/config`; a caller that logs the remote URL has its token removed.
+
+    STUB(bhn-q6ve): bundle manifests have no producer yet; the bundle assembly holds them to project-relative
+    paths when it lands. Leases, the claim rows, are state rows: the database bytes and rows are read here."""
+    findings: list[Finding] = []
+    in_project = _database(_open(opened, project, home=home))
+    _with_sidecars(in_project)
+    moved = _database(_open(opened, project, home / "state", home))
+    _with_sidecars(moved)
+    foreign_dir = home / "foreign"
+    _foreign(project, foreign_dir)
+    findings += _open(opened, project, foreign_dir, home).findings
+    (project / ".benchhand" / "sealed").mkdir()
+    (project / ".benchhand" / "sealed" / "link").symlink_to(project / ".git" / "config")
+    findings.append(_refusal_finding(anchor))
+    with _log(anchor, "jobs/job-1.log", home) as log:
+        log.write(f"remote {_REMOTE}")
+    rows = [
+        row
+        for database in (in_project, moved)
+        for table in database.tables
+        for row in database.connection.execute(f"SELECT * FROM {table}")  # the registry's own table names
+    ]
+    assert findings and rows
+    assert _TOKEN not in "".join(finding.model_dump_json() for finding in findings)
+    assert _TOKEN not in repr(rows)
+    for folder in (project / ".benchhand", home / "state", foreign_dir):
+        assert _TOKEN.encode() not in _everything_under(folder), folder
+
+
+def _refusal_finding(anchor: ProjectAnchor) -> Finding:
+    root = anchor.root(RootName.sealed)
+    assert isinstance(root, SafeRoot)
+    with root:
+        refused = root.open_file("link")
+    assert isinstance(refused, PathRefusal)
+    return refused.finding
