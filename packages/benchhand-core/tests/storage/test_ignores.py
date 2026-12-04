@@ -787,26 +787,44 @@ def test_a_reset_text_under_core_autocrlf_is_refused(project: Path) -> None:
     assert _stored(project, record) == b"a\nb\n"
 
 
+@pytest.mark.usefixtures("own_home")
+def test_a_text_reset_under_the_default_git_for_windows_autocrlf_is_refused(project: Path, own_home: Path) -> None:
+    # Git for Windows' default `core.autocrlf=true`, in the user's .gitconfig: a path whose managed `-text` the
+    # `info/attributes` resets has no explicit `text`, so git converts it.
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** !text\n")
+    (own_home / ".gitconfig").write_text("[core]\n\tautocrlf = true\n")
+    assert {code for code, _ in _track(project)} == {IGNORES_CONVERTED}
+    record, _ = _crlf_record(project)  # the failure this prevents; _GIT_ENV hides the user's file, so pass it
+    assert _git(project, "-c", "core.autocrlf=true", "add", "--", record).returncode == 0
+    assert _stored(project, record) == b"a\nb\n"
+
+
 @pytest.mark.parametrize(
     ("where", "key", "value"),
-    [("repo", "core.autocrlf", "input"), ("repo", "core.eol", "lf"), ("user", "core.autocrlf", "false")],
+    [
+        ("repo", "core.autocrlf", "input"),
+        ("repo", "core.autocrlf", "true"),
+        ("repo", "core.eol", "lf"),
+        ("repo", "core.eol", "crlf"),
+        ("user", "core.autocrlf", "false"),
+        ("user", "core.autocrlf", "true"),
+    ],
 )
-def test_any_line_ending_setting_is_refused_even_under_the_managed_unset_text(
+def test_a_line_ending_setting_under_the_managed_unset_text_passes(
     project: Path, own_home: Path, where: str, key: str, value: str
 ) -> None:
-    # Lead ruling H1, fail closed: a set `core.autocrlf` or `core.eol`, to any value, from any configuration git
-    # reads, refuses an unset `text` too.
+    # Lead ruling, 2026-12-04: git doesn't convert a path whose `text` is unset, so no setting refuses it.
     _set_up(project, SealedBinaries.git)
     if where == "repo":
         assert _git(project, "config", key, value).returncode == 0
     else:
         section, name = key.split(".")
         (own_home / ".gitconfig").write_text(f"[{section}]\n\t{name} = {value}\n")
-    [(code, message)] = _track(project)
-    assert (code, "whose `text` is unset is refused while either is set" in message) == (
-        IGNORES_CONVERTED,
-        True,
-    )
+    assert _track(project) == []
+    record, data = _crlf_record(project)  # and git indeed keeps the bytes
+    assert _git(project, "-c", f"{key}={value}", "add", "--", record).returncode == 0
+    assert _stored(project, record) == data
 
 
 @pytest.mark.usefixtures("own_home")

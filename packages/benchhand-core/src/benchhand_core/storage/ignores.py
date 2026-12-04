@@ -64,8 +64,9 @@ matching: git matches and decides, and this module only sorts git's answer, usin
   knows, as git applies them at checkin and checkout. What the managed file switches off can only come back from
   a source that outranks it: `$GIT_DIR/info/attributes`, or a `.gitattributes` below `.benchhand/` (found as for
   `.gitignore`). Any value but `unspecified` or `unset` is a finding, except the `filter=lfs` the managed file
-  itself gives a generated binary under the `lfs` choice. An `unspecified` or `unset` `text` is a finding too
-  whenever git's effective `core.autocrlf` or `core.eol` is set, read with `git config --get`.
+  itself gives a generated binary under the `lfs` choice. An `unspecified` `text` is a finding too whenever git's
+  effective `core.autocrlf` or `core.eol` is set, read with `git config --get`: git converts only then. An `unset`
+  `text` (the managed `-text`) passes whatever they hold.
 - What is asked: fixed probes in each tracked zone (sealed text of each tracked extension and record snapshot
   files with each FR-032 and text extension, none and a folder), the two managed files, and the real files. With
   `paths=None` (setup) those are every entry below `.benchhand/` that isn't a folder, listed by a walk that opens
@@ -77,8 +78,7 @@ matching: git matches and decides, and this module only sorts git's answer, usin
   read or classified) is an error finding of the stage that asked, never an empty result. So is a match from a
   source this module can't name, and a walk that can't finish.
 
-The check refuses more than git would convert, by the lead's fail-closed rulings: `text` unset by the managed
-file is refused while `core.autocrlf` or `core.eol` is set to any value, and a `crlf` value is refused although
+The check refuses more than git would convert, by the lead's fail-closed ruling: a `crlf` value is refused although
 git reads `crlf` only while `text` is unspecified.
 
 The bounds (ADR-0024). STUB(bhn-mol-9jv.9): spec 009's limit registry has no entry for the walk yet; that task
@@ -437,21 +437,14 @@ def _not_managed(name: str) -> Finding:
 
 
 _LINE_ENDING_ACTION = "Remove core.autocrlf and core.eol from this repository's git configuration and from yours, then try again."
-# Keyed by git's value of `text`: unspecified, git converts by those settings; unset, it doesn't, but the lead's
-# fail-closed ruling H1 refuses any line-ending setting all the same.
-_LINE_ENDINGS_FINDING = {
-    "unspecified": _finding(
-        IGNORES_CONVERTED,
-        "Git's core.autocrlf or core.eol is set, and a rule outside the managed files leaves `text` unspecified "
-        "on a record file, so git would change its line endings.",
-        _LINE_ENDING_ACTION,
-    ),
-    "unset": _finding(
-        IGNORES_CONVERTED,
-        "Git's core.autocrlf or core.eol is set; a record file whose `text` is unset is refused while either is set.",
-        _LINE_ENDING_ACTION,
-    ),
-}
+# What git does with a path whose `text` is unspecified: converts it by core.autocrlf and core.eol. A path whose
+# `text` is unset (the managed `-text`) isn't converted, whatever those hold (lead ruling, 2026-12-04).
+_LINE_ENDINGS_FINDING = _finding(
+    IGNORES_CONVERTED,
+    "Git's core.autocrlf or core.eol is set, and a rule outside the managed files leaves `text` unspecified "
+    "on a record file, so git would change its line endings.",
+    _LINE_ENDING_ACTION,
+)
 
 
 def _decoded(field: bytes) -> str:
@@ -558,7 +551,7 @@ def _routed_to_lfs(path: str) -> bool:
 def _judged(path: str, attribute: str, value: str, *, lfs: bool, line_endings: bool) -> Finding | None:
     """The finding for git's `value` of `attribute` on `path`, None when git keeps the bytes."""
     if value in _UNCONVERTED:
-        return _LINE_ENDINGS_FINDING[value] if attribute == "text" and line_endings else None
+        return _LINE_ENDINGS_FINDING if attribute == "text" and value == "unspecified" and line_endings else None
     if attribute == "filter" and value == "lfs" and lfs and _routed_to_lfs(path):
         return None  # the managed file's own LFS route
     return _converted(attribute)
