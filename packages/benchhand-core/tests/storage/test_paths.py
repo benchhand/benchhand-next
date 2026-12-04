@@ -27,7 +27,7 @@ from benchhand_core.storage.paths import (
     relative_parts,
 )
 
-_SECRET = b"outside the project"
+_OUTSIDE_BYTES = b"outside the project"
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def outside(tmp_path: Path) -> Path:
     folder = tmp_path / "outside"
     (folder / "a" / "b").mkdir(parents=True)
     for file in (folder / "f", folder / "a" / "f", folder / "a" / "b" / "f"):
-        file.write_bytes(_SECRET)
+        file.write_bytes(_OUTSIDE_BYTES)
     return folder
 
 
@@ -83,7 +83,7 @@ def _unchanged(outside: Path) -> None:
     """Nothing outside the project was written: only the fixture's own files are there."""
     found = sorted(str(path.relative_to(outside)) for path in outside.rglob("*"))
     assert found == ["a", "a/b", "a/b/f", "a/f", "f"]
-    assert all(path.read_bytes() == _SECRET for path in outside.rglob("f"))
+    assert all(path.read_bytes() == _OUTSIDE_BYTES for path in outside.rglob("f"))
 
 
 def _swap_for_link(folder: Path, target: Path) -> Path:
@@ -119,7 +119,7 @@ def test_a_link_at_any_folder_part_is_refused(project: Path, tmp_path: Path, par
     rest = Path(".benchhand/sealed/a/b/f").relative_to(part)
     mirror = tmp_path / "mirror"
     (mirror / rest).parent.mkdir(parents=True)
-    (mirror / rest).write_bytes(_SECRET)
+    (mirror / rest).write_bytes(_OUTSIDE_BYTES)
     _swap_for_link(project / part, mirror)
     with ProjectAnchor.open(ProjectLayout(project)) as anchor:
         root = anchor.root(RootName.sealed, create=True)
