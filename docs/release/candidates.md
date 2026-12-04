@@ -1,0 +1,140 @@
+# Release candidates
+
+A release candidate is a build of the tree that a stable release will ship. benchhand cuts one at each review gate of the [design plan](../design-plan.md#steps-phased). The owner installs the candidate, tries its components on a copy of a real record and signs it off before the next candidate's work merges. A stable release promotes a candidate that passed. The checks a candidate must pass are in [the readiness gate](readiness-gate.md).
+
+Until Phase 7, a candidate builds, tests and attests the five workspace packages, and publishes them only as a GitHub prerelease: wheels, sdists and a `SHA256SUMS` file. Nothing goes to PyPI or GHCR yet. The owner chooses the PyPI and npm names, and no name is registered. Those publishing steps come later, behind the same gate (see [Later steps](#later-steps)).
+
+## Tags and versions
+
+| Tag | Example | Python version | What the workflow publishes |
+|---|---|---|---|
+| `rc/vX.Y.Z-rc.N` | `rc/v0.3.0-rc.1` | `X.Y.ZrcN`, here `0.3.0rc1` | A GitHub prerelease |
+| `vX.Y.Z` | `v0.3.0` | `X.Y.Z` | An unpublished GitHub release. A maintainer publishes it, and then `release-docs.yml` deploys the site and attaches the schemas |
+
+N starts at 1 and has no leading zero. The tag is the only source of the package version. The committed `packages/*/pyproject.toml` files keep `version = "0.0.0"`. The release workflow stamps the tag's version into its own checkout (`python -m release_gate stamp`), so no commit carries a release version. The stamp also pins each dependency on another workspace package to that version, so the `benchhand` wheel of `0.3.0rc1` installs only with the `benchhand-core` wheel of `0.3.0rc1`.
+
+`tools/release/release-gate.toml` names the version that the candidates lead to (`[release] version`). The gate fails a tag of any other version.
+
+### Package versions and contract versions
+
+The two are separate, and neither one sets the other.
+
+- A package version belongs to a release: every wheel built from one tag carries the same version.
+- A contract version belongs to one published schema file: its `x-version`, which follows the rules in [contract versioning](../contract/versioning.md). A release ships the contract files as they stand at its commit, and each one keeps its own version. A release can leave a contract's version unchanged, or raise it by a major step.
+- They meet at the breaking-change check. `contracts_gen breaking` compares each contract with its copy at the nearest `v*` tag (`RELEASE_TAG_PATTERN`). A candidate tag starts with `rc/`, so it is never that baseline. Before the first stable tag the check has no baseline and skips. After it, a narrowed contract needs a major bump of that contract file. The versioning page says that before the first release "nothing is published, so a narrowing keeps its version", and the first stable tag ends that period.
+- On the stable tag's commit, the nearest tag is the stable tag itself, so the check has nothing to compare there. The candidate with the same tree ran it against the previous stable tag, and the provenance rule requires that candidate to have passed.
+
+## The candidates of 0.3.0
+
+Each candidate is one review gate. The phase summary is the file that the gate needs in the tree before the tag, and the acceptance item is the pytest marker that the gate runs.
+
+| Candidate | Gate | Phase summary | Acceptance |
+|---|---|---|---|
+| rc.1 | Phases 0 and 1, approved on 2026-11-27, as built by this pipeline | `docs/phases/phase-0-1.md` | `rc1`: the installed wheels report their version, migrate the reference lamp-arm record and validate it, and `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off |
+
+`release-gate.toml` lists rc.1 only. The lead adds each later candidate's `[[candidate]]` entry, and its acceptance command in the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
+
+## What a candidate needs
+
+Before anyone pushes `rc/vX.Y.Z-rc.N`, `just release-gate rc/vX.Y.Z-rc.N` must exit 0 on the commit to tag. In order:
+
+1. Every bead labelled `release:X.Y.Z` and `rc.N` is closed, except the candidate's cut bead, "Cut X.Y.Z-rc.N".
+2. The phase summary of the candidate is merged: `docs/phases/phase-N.md`, as the design plan's Steps describe.
+3. The candidate's acceptance tests exist, carry its marker, and pass. pytest exits 5 when a marker selects no test, and the gate counts that exit as a failure.
+4. The owner signed off every earlier candidate. rc.1 needs no sign-off.
+
+## Cut a candidate
+
+The lead or the owner pushes the tag. No agent tags or publishes.
+
+```sh
+just release-gate rc/v0.3.0-rc.1
+git tag rc/v0.3.0-rc.1 origin/main
+git push origin rc/v0.3.0-rc.1
+```
+
+The tag starts `.github/workflows/release-candidate.yml`:
+
+1. `validate` parses the tag and derives the Python version. For a pushed tag it also requires the commit to be on `main`.
+2. `ci` runs all of `ci.yml` on the tagged commit: every test shard, the wheel tests, the contract checks and the hooks.
+3. `release-gate` runs the gate's command items (`release-gate.yml`), with `contents: read` and no secrets. An exit of 1 or 2 fails the job.
+4. `build` needs `ci` and `release-gate`. It stamps the version, builds every wheel and sdist with `uv build --all-packages`, and runs `check-dist`. The check fails unless the directory holds one wheel and one sdist of each workspace package, each at the tag's version, each pinning the other workspace packages to that version.
+5. `smoke` installs the built wheels with the command from [Install a candidate](#install-a-candidate) and checks that `benchhand version` prints the tag's version. It then runs the gate's command items again with `BENCHHAND_RC_DIST` set, so each candidate's acceptance tests install the wheels about to be published instead of building their own.
+6. `release` attests the build provenance of every file (`actions/attest`), creates an unpublished release with the files and a `SHA256SUMS` file, and publishes it as a prerelease. With immutable releases on, a published release takes no new asset, so the files go onto the unpublished release first.
+
+A candidate gets no release notes beyond the install pointer. Its phase summary is the record of what it holds.
+
+## Install a candidate
+
+Pip and uv skip prereleases unless asked, and these wheels are on no index, so a candidate is always opt-in. Download the wheels, verify one, and install every workspace wheel by path:
+
+```sh
+gh release download rc/v0.3.0-rc.1 -R benchhand/benchhand-next -p '*.whl' -D bh-rc1
+gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand-next
+cd bh-rc1
+uv tool install --python 3.12 ./benchhand-0.3.0rc1-py3-none-any.whl \
+  --with ./benchhand_core-0.3.0rc1-py3-none-any.whl \
+  --with ./benchhand_contracts-0.3.0rc1-py3-none-any.whl \
+  --with ./benchhand_provider-0.3.0rc1-py3-none-any.whl
+benchhand version
+```
+
+To run it once without installing, use `uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl` with the same `--with` options, followed by `benchhand version`.
+
+Pass every workspace wheel by path. With only the `benchhand` wheel, uv looks for `benchhand-core==0.3.0rc1` on PyPI, where no package has that name. A package published there under that name would be installed in its place. A path requirement outranks an index, so the `--with` options rule that out. No `--prerelease allow` is needed either: the versions are pinned exactly.
+
+rc.1 has no record command beyond `record migrate`, which stays off. The Phase 0 and 1 gate ran `validate()` and `assess()` through the Python API, and rc.1's acceptance (`tests/test_acceptance_rc1.py`) runs `migrate()` and `validate()` the same way. To validate a copy of a record, run the same call in the tool's environment. It prints the findings, one per problem:
+
+```sh
+uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl --with ./benchhand_core-0.3.0rc1-py3-none-any.whl \
+  --with ./benchhand_contracts-0.3.0rc1-py3-none-any.whl --with ./benchhand_provider-0.3.0rc1-py3-none-any.whl \
+  python -c 'import sys; from pathlib import Path; from benchhand_core.record.validate import validate; print(validate(Path(sys.argv[1])))' ~/copy-of-project
+```
+
+## Sign off a candidate
+
+The sign-off is the design plan's review gate. The candidate's cut bead stays open until the owner has done the following:
+
+1. Read the phase summary that the candidate shipped.
+2. Installed the candidate's wheels as above and run them against a copy of a real record (a copy of `benchhand-test-project`), with the commands the summary lists.
+3. Approved the candidate. The lead then records the approval in `tools/release/release-evidence.toml`, which git ignores, and closes the cut bead with the same link:
+
+```toml
+[[sign-off]]
+candidate = "rc/v0.3.0-rc.1"
+approver = "sjors"
+date = 2026-12-10
+evidence = ["https://github.com/benchhand/benchhand-next/pull/190#issuecomment-1"]
+```
+
+The next candidate's gate reads the file, so rc.N+1 can't be cut before rc.N is signed off. The file stays out of the tree: a committed sign-off would change the tree that a stable tag must share with its candidate. Work for the next candidate may wait on a branch, but it doesn't merge before the sign-off (design plan, Steps).
+
+## Check without publishing
+
+Run `release-candidate.yml` from the Actions tab (`workflow_dispatch`). Pick the ref, and give a tag name that sets the version: it need not exist. The run validates, runs CI and the gate, builds, checks and smoke-tests the wheels, and publishes nothing. The provenance rule accepts push runs only, so a dispatch run never proves a candidate.
+
+## Promote to stable
+
+Tag the commit of the last candidate, or any commit with the same tree, with `vX.Y.Z`, after `just release-gate vX.Y.Z` passes. In full mode on a stable tag, every `release:X.Y.Z` bead is closed except those in `allowed_open`, no `stub` bead of the release is open, and the owner signed off every candidate.
+
+The tag runs `release-candidate.yml` with one more job before `build`: `provenance` (`release-provenance.yml`, backed by `python -m release_gate check-stable`). It requires all of these:
+
+- The stable tag still points at the commit the workflow runs on.
+- A tag `rc/vX.Y.Z-rc.N` of the same version exists, and its tree equals the stable tag's tree. A squash merge keeps a tree.
+- A push run of `release-candidate.yml` for that candidate tag, at that commit, finished with success. Runs of other workflows, other events, other refs or other commits don't count.
+
+The run builds the wheels at `X.Y.Z` and leaves the release unpublished. A maintainer publishes it. That `release` event runs `release-docs.yml`, which checks the same provenance rule again before it deploys the site or attaches the schemas. So a release published by hand on a `v*` tag that no candidate proves gets neither.
+
+## Later steps
+
+These come with Phase 7. Each needs the `release` job, so the gate and the provenance rule cover it:
+
+- PyPI: `benchhand` and `benchhand-celcheck` through Trusted Publishing, in a `pypi` environment with required reviewers. The names are the owner's call.
+- GHCR: the OCI image, scanned with `trivy image` before the push.
+- The host packages of section 10 of the design plan.
+
+## Maintainer setup
+
+- Add a tag ruleset for `rc/v*` and `v*` that lets only maintainers create these tags, and blocks updates and deletions. A moved or recreated tag would let a second run claim the candidate.
+- The `github-pages` environment already has to allow deployments from `v*` tags ([release-docs.yml](../../.github/workflows/release-docs.yml)). That workflow deploys from a stable tag only.
+- Turn on immutable releases if you want them. The workflow already adds the files before it publishes.

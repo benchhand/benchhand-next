@@ -8,13 +8,16 @@
 #
 # A tag push checks that the committed contracts are what `just contracts` generates and that the
 # docs site builds from the tagged commit; it deploys nothing. A published release does the same,
-# then
+# checks the provenance rule of a stable tag (release-provenance.yml: a passed candidate
+# rc/vX.Y.Z-rc.N has the same tree, docs/release/candidates.md), then
 # - deploys the site to GitHub Pages, only when its tag is the highest stable semver tag at that
 #   moment (the check runs inside the shared `pages` concurrency group, so deploys can't race);
 # - attaches the published schemas to the release, always, so a backport or an older release
 #   still gets its schema assets and the site keeps the newest version.
 # Tags are `v*` (tools/gen/contracts_gen/breaking.py, RELEASE_TAG_PATTERN); release.toml names the
-# repository and carries no version.
+# repository and carries no version. A candidate's tag is `rc/v*`, so its prerelease never runs this
+# workflow: release-candidate.yml publishes it. A `v*` release whose tag is not vX.Y.Z, or that no
+# passed candidate proves, gets neither the site nor the schemas.
 #
 # The `github-pages` environment must allow deployments from `v*` tags (Settings, Environments,
 # github-pages, Deployment branches and tags); by default it allows only the default branch.
@@ -94,9 +97,18 @@ jobs:
         with:
           path: site/dist
 
+  provenance:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v')
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-provenance.yml
+    with:
+      tag: ${{ github.event.release.tag_name }}
+
   deploy:
     if: github.event_name == 'release'
-    needs: build
+    needs: [build, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -143,7 +155,7 @@ jobs:
     if: github.event_name == 'release'
     # The build job has checked that the committed schemas are the generated ones, so this job
     # packs them from its own checkout of the same commit.
-    needs: build
+    needs: [build, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

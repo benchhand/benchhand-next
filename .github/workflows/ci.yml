@@ -10,13 +10,15 @@ name: ci
 # whose run already tested that tree, so a push run would repeat it. The nightly run tests `main` as it stands, so a
 # break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
 # and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
-# on demand.
+# on demand. release-candidate.yml calls it (`workflow_call`) on every release tag, so a candidate's commit passes
+# the whole of CI before anything is built from it.
 on:
   pull_request:
     paths-ignore: ["reference/**"]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}

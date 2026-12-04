@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment,
+# which zizmor and Dependabot read; those lines exceed 80 columns.
+# yamllint disable rule:line-length
+#
+# The provenance rule of a stable tag (docs/release/candidates.md, "Promote to stable"): `vX.Y.Z` passes only
+# when a candidate `rc/vX.Y.Z-rc.N` has the same tree and release-candidate.yml's push run for that candidate
+# tag, at that commit, finished with success. release-candidate.yml calls it before it builds a stable release,
+# and release-docs.yml before it deploys the site or attaches the schemas.
+name: release-provenance
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "The stable tag, vX.Y.Z"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  provenance:
+    name: Stable tag provenance
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reads the candidate workflow's runs.
+      actions: read
+    steps:
+      # The whole history and every tag: the rule compares the stable tag's tree with each candidate tag's.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: A passed candidate has the stable tag's tree
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: tools/release
+        run: python3 -m release_gate check-stable "${TAG}" --repo "${GITHUB_REPOSITORY}" --sha "${GITHUB_SHA}"
