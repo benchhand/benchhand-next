@@ -20,6 +20,9 @@ The stable API:
 - ``Finding`` is the model of the packaged schema ``schemas/common/finding.schema.json``. Building one checks
   the schema's rules the generated model can't express, and raises ``ContractRefusal`` on a break.
 - ``Envelope`` is the model of the packaged schema ``schemas/envelope/envelope.schema.json``, checked the same way.
+- ``EvidenceAssessment`` is the model of the packaged schema ``schemas/record/evidence-assessment.schema.json``,
+  checked the same way, so a finding in its ``findings`` is held to ``common/finding.schema.json``. So is one in
+  an ``Envelope``.
 - ``ProvenanceStamp`` is the model of the packaged schema ``schemas/tool/provenance.schema.json``, checked the
   same way.
 - ``SealIntent`` is the model of the packaged schema ``schemas/record/seal-intent.schema.json``, checked the
@@ -39,6 +42,7 @@ The schemas ship as package data in ``benchhand_contracts/schemas`` and the conf
 from .audit import AuditEntry
 from .checked import ContractRefusal, SchemaCheckedModel
 from .envelope import Envelope
+from .evidence_assessment import EvidenceAssessment
 from .finding import Finding
 from .provenance import ProvenanceStamp
 from .provider_manifest import ProviderManifest
@@ -51,6 +55,7 @@ __all__ = [
     "ContractRefusal",
     "ContractViolation",
     "Envelope",
+    "EvidenceAssessment",
     "Finding",
     "ProvenanceStamp",
     "ProviderManifest",
