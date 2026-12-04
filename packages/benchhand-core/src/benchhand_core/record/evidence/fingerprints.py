@@ -215,7 +215,10 @@ def record_artifacts(record: RecordView) -> dict[str, Any]:
 
 def _existing_values(values: dict[str, Any], part: JsonMap) -> None:
     """An existing part's `existing.dimensions` joins its geometry values, without its cited sources, and those
-    sources join `source` (FR-006). A part without `existing` is left as it was, so its digests don't move."""
+    sources join `source` (FR-006). A part without `existing` is left as it was, so its digests don't move.
+
+    Source freshness tracks the sha256 the record names. A cited file that goes missing or changes without a
+    record edit is refused by the acceptance inventory, not by row staleness (bead bhn-mol-592.1)."""
     dimensions = mapping(part.get("existing")).get("dimensions")
     if dimensions is None:
         return

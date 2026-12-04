@@ -17,7 +17,7 @@ from typing import Any
 
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.obligations import required_checks
+from benchhand_core.record.evidence.obligations import required_checks, subject_of
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.evidence.record_decided import EXISTING_FAMILIES, record_decided
 from benchhand_core.record.evidence.view import view
@@ -26,11 +26,29 @@ from benchhand_core.record.store import load_record
 
 from ..test_existing_parts import MOUNT, PRODUCT, edit, with_mount
 from .conftest import WritePacket, build
-from .test_evidence import packet
+from .test_evidence import current_fingerprints, expected, ledger_entry, packet, write_ledger
 
 IF_ID = "IF-900"
-ROWS = [f"{family}@{MOUNT}" for family in EXISTING_FAMILIES]
+# The five families an existing part's rows are decided in, written out so that dropping one from production
+# fails here (FR-005).
+FAMILIES = (
+    "existing.purchase",
+    "existing.route",
+    "existing.process",
+    "existing.form",
+    "existing.manufacture",
+)
+ROWS = [f"{family}@{MOUNT}" for family in FAMILIES]
 FIT = f"interface.fit@{IF_ID}"
+SEAT = "seat_mount"
+# The geometry and source digests of two parts without `existing`, as main 93a6ec61 computed them over the
+# lamp-arm record (no geometry source). The existing-part code path must not move them.
+MAIN_DIGESTS = {
+    (PRODUCT, "geometry"): "1b51433426a717988824fd38955f89c407236f1f13209aab24e9247e9493b824",
+    (PRODUCT, "source"): "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    ("LMP-0008", "geometry"): "668f01c0aac49f515aee333377be62e490a5b147e3d9c62f16efffb7162702e5",
+    ("LMP-0008", "source"): "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+}
 
 
 def critical(document: dict[str, Any]) -> None:
@@ -59,6 +77,26 @@ def mounted(root: Path, end: str = MOUNT) -> str:
 
 def sealed_fit(root: Path, version_sha: str, write_packet: WritePacket) -> None:
     write_packet(root, "interface", packet(root, {FIT: "pass"}), version_sha)
+
+
+def seat_mount(root: Path) -> None:
+    """A step that presses the base plate onto the existing equipment through its interface."""
+
+    def add(document: dict[str, Any]) -> None:
+        document["operations"].append(
+            {
+                "id": SEAT,
+                "kind": "press_fit",
+                "part": PRODUCT,
+                "into": MOUNT,
+                "interface": IF_ID,
+                "direction": [0.0, 0.0, -1.0],
+                "acceptance": {"kind": "standoff", "features": ["head_underside", "hub_top_face"]},
+                "tools": ["Arbor press or pin punch"],
+            }
+        )
+
+    edit(root, "assembly.yaml", add)
 
 
 def change_range(root: Path) -> None:
@@ -103,14 +141,40 @@ def test_an_existing_part_has_five_not_applicable_rows_each_naming_its_role(lamp
     assert [ident for ident in found if ident.endswith(f"@{MOUNT}")] == sorted(ROWS)
 
 
+def test_a_ledger_pass_cannot_override_a_record_decided_row(lamp_arm: Path) -> None:
+    """The record decides an existing part's five rows. A schema-valid ledger pass naming one credits nothing: the
+    row stays `not_applicable` with its record reason, and only the record is its source (review round 1, P1)."""
+    sha = mounted(lamp_arm)
+    row = ROWS[0]
+    subject = {"PN": MOUNT}
+    entry = ledger_entry(
+        lamp_arm,
+        sha,
+        id="EV-900",
+        obligation=row,
+        subject=subject,
+        level=expected(lamp_arm)[row]["level"],
+        configuration={"version": "v1", "manifest_sha256": sha},
+        fingerprints=current_fingerprints(lamp_arm, subject),
+    )
+    write_ledger(lamp_arm, entry)
+    found = assessed(lamp_arm)[row]
+    assert found["result"] == "not_applicable"
+    assert found["sources"] == ["record"]
+    assert "role `context`" in found["reasons"][0]
+
+
 def test_an_existing_part_keeps_its_interface_and_assembly_obligations(lamp_arm: Path) -> None:
     """Ported from #333's test_existing_equipment_carries_no_obligation_of_its_own (2ef059f8), rewritten: the
     interface the part mounts through is still checked, open until a producer shows it, and the assembly steps
     still give order and access rows. The clearance and sweep producers are Phase 4's: no row names them yet."""
     mounted(lamp_arm)
+    seat_mount(lamp_arm)
     found = assessed(lamp_arm)
     assert found[FIT]["result"] == "unknown"
-    assert any(ident.startswith("assembly.access@") for ident in found)
+    access = found[f"assembly.access@op:{SEAT}"]
+    assert access["obligation"]["subject"] == {"assembly_operation": SEAT}
+    assert access["result"] == "unknown"
 
 
 def test_a_record_without_existing_parts_decides_nothing(lamp_arm: Path) -> None:
@@ -139,6 +203,14 @@ def test_a_changed_range_stales_geometry_and_interface_evidence_but_not_the_rows
     assert "geometry" in found[FIT]["reasons"][0]
     assert [found[row]["result"] for row in ROWS] == ["not_applicable"] * 5
     assert not [row for row in ROWS if "changed since" in " ".join(found[row]["reasons"])]
+    # the part's own geometry-domain evidence is stale, and none of its record-decided rows is
+    entry = {"obligation": f"cad.valid@{MOUNT}", "fingerprints": {"geometry": before[MOUNT]["geometry"]}}
+    assert fp.evidence_staleness(entry, before[MOUNT]) == ()
+    assert fp.evidence_staleness(entry, fingerprints(lamp_arm)[MOUNT]) == ("geometry",)
+    expected = required_checks(view(load_record(lamp_arm))).obligations
+    stale = fp.stale_obligations([fp.SubjectOf(o, subject_of(o)) for o in expected], changed)
+    assert FIT in stale
+    assert not set(ROWS) & set(stale)
 
 
 def test_a_changed_range_stales_an_interface_that_names_the_part_by_occurrence(lamp_arm: Path) -> None:
@@ -170,9 +242,8 @@ def test_a_changed_cited_source_changes_only_the_source_digest(
 
 
 def test_a_part_without_existing_keeps_its_digest(lamp_arm: Path) -> None:
-    """A part without `existing` carries no new key, so its digests are as they were (the lamp-arm goldens stay
-    byte for byte)."""
+    """A part without `existing` has the digests main 93a6ec61 gave it, by value (pinned above)."""
     record = load_record(lamp_arm)
-    values = fp._Values(view(record), None, {}).part_values(PRODUCT)
-    assert "existing" not in values["geometry"]
-    assert "existing.dimensions" not in values["source"]
+    placed, _ = inventory(record.assembly, record.parts)
+    found = fp.subject_fingerprints(view(record), placed, {})
+    assert {key: found[key[0]][key[1]] for key in MAIN_DIGESTS} == MAIN_DIGESTS

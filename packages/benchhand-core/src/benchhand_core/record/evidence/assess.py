@@ -199,11 +199,14 @@ def _ledger_sources(state: _State) -> None:
         for index, entry in enumerate(state.record.evidence)
     }
     _reliant(state, judgements)
+    # the record decides these rows; a ledger entry naming one is treated as naming an unexpected obligation
+    decided = record_decided(state.record)
+    open_rows = [o for o in state.expected if o.id not in decided]
     for index, entry in enumerate(state.record.evidence):
         ident = str(entry.get("id"))
         judged = judgements[ident]
         state.findings.extend(judged.findings)
-        targets = entry_targets(entry, state.expected)
+        targets = entry_targets(entry, open_rows)
         credited = [credit(entry, index, judged, state.by_id[target], context) for target in targets]
         # an entry is as good as its weakest credit: a replacement that credits nothing settles nothing
         shown = {c.result for c in credited}
