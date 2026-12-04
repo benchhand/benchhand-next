@@ -81,7 +81,6 @@ model carried_entry {
 @extension("else", #{ not: #{ required: #["changed_inputs"] } })
 model not_carried_entry {
   ...Records.SealIntent.carried_check;
-
   reason: not_carried_reason;
 
   /** The project-relative path of each input the check recorded whose bytes differ from the seal's snapshot */
