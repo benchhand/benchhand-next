@@ -146,6 +146,11 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `max_path_bytes` | integer | no | The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17) `minimum: 1` |
+| `max_manifest_bytes` | integer | no | The most bytes a manifest parse reads before it stops with storage.budget_exceeded (spec 003, FR-064, research R17) `minimum: 1` |
+| `max_manifest_entries` | integer | no | The most entries one manifest may hold before its parse stops with storage.budget_exceeded (spec 003, FR-064, research R17) `minimum: 1` |
+| `max_walk_depth` | integer | no | How many levels of folders a tree walk may descend before it stops with storage.budget_exceeded (spec 003, FR-064, research R17) `minimum: 1` |
+| `max_walk_entries` | integer | no | The most entries a tree walk may meet before it stops with storage.budget_exceeded (spec 003, FR-064, research R17) `minimum: 1` |
+| `fence_wait_ms` | integer | no | How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate) `minimum: 1` |
 
 No other properties are allowed.
 

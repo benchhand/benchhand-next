@@ -148,6 +148,26 @@ model StorageSettings {
   /** The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17) */
   @minValue(1)
   max_path_bytes?: integer = 4096;
+
+  /** The most bytes a manifest parse reads before it stops with storage.budget_exceeded (spec 003, FR-064, research R17) */
+  @minValue(1)
+  max_manifest_bytes?: integer = 16777216;
+
+  /** The most entries one manifest may hold before its parse stops with storage.budget_exceeded (spec 003, FR-064, research R17) */
+  @minValue(1)
+  max_manifest_entries?: integer = 100000;
+
+  /** How many levels of folders a tree walk may descend before it stops with storage.budget_exceeded (spec 003, FR-064, research R17) */
+  @minValue(1)
+  max_walk_depth?: integer = 64;
+
+  /** The most entries a tree walk may meet before it stops with storage.budget_exceeded (spec 003, FR-064, research R17) */
+  @minValue(1)
+  max_walk_entries?: integer = 200000;
+
+  /** How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate) */
+  @minValue(1)
+  fence_wait_ms?: integer = 10000;
 }
 
 /** The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21) */

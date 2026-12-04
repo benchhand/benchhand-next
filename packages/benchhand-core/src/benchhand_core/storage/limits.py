@@ -24,6 +24,17 @@ PATH_MAX = 4096
 
 LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("storage.max_path_bytes", OWNER, StorageSettings, LimitUnit.bytes, stated_ceiling=PATH_MAX),
+    # FR-064 and research R17's budgets; the ceilings are research R18's: 16 times the default, 256 for a depth.
+    LimitEntry(
+        "storage.max_manifest_bytes", OWNER, StorageSettings, LimitUnit.bytes, stated_ceiling=268_435_456
+    ),
+    LimitEntry(
+        "storage.max_manifest_entries", OWNER, StorageSettings, LimitUnit.entries, stated_ceiling=1_600_000
+    ),
+    LimitEntry("storage.max_walk_depth", OWNER, StorageSettings, LimitUnit.levels, stated_ceiling=256),
+    LimitEntry(
+        "storage.max_walk_entries", OWNER, StorageSettings, LimitUnit.entries, stated_ceiling=3_200_000
+    ),
 )
 """Research R18's entries that spec 003's code reads so far. The registry loads them; this module registers
 nothing."""

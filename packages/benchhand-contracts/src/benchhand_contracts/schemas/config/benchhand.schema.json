@@ -239,6 +239,36 @@
           "type": "integer",
           "minimum": 1,
           "default": 4096
+        },
+        "max_manifest_bytes": {
+          "description": "The most bytes a manifest parse reads before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 16777216
+        },
+        "max_manifest_entries": {
+          "description": "The most entries one manifest may hold before its parse stops with storage.budget_exceeded (spec 003, FR-064, research R17)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 100000
+        },
+        "max_walk_depth": {
+          "description": "How many levels of folders a tree walk may descend before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 64
+        },
+        "max_walk_entries": {
+          "description": "The most entries a tree walk may meet before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 200000
+        },
+        "fence_wait_ms": {
+          "description": "How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate)",
+          "type": "integer",
+          "minimum": 1,
+          "default": 10000
         }
       }
     },
