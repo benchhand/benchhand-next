@@ -320,7 +320,9 @@ _NOT_REGULAR: dict[str, Callable[[Path], None]] = {
 
 
 @pytest.mark.parametrize("entry", sorted(_NOT_REGULAR))
-def test_an_existing_flow_lock_that_is_not_a_regular_file_is_refused_and_kept(tmp_path: Path, entry: str) -> None:
+def test_an_existing_flow_lock_that_is_not_a_regular_file_is_refused_and_kept(
+    tmp_path: Path, entry: str
+) -> None:
     """FR-063, FR-070: `make_flow_lock` checks a name it finds with the walk's no-follow regular-file open, so a
     link, a folder or a FIFO at `.lock` gives `storage.path_refused`, as `hold` would, and stays as it was: the
     link still points where it did, and its target is untouched."""

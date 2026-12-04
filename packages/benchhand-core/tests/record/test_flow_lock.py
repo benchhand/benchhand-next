@@ -224,7 +224,9 @@ def _fence_finding(root: Path, fence: FenceName) -> Finding:
 
 @pytest.mark.usefixtures("jumping_clock")
 @pytest.mark.parametrize(
-    ("held", "fence"), [(FLOW, FenceName.flow), (FLOW / ".lock", FenceName.flow_lock)], ids=["flow", "flow_lock"]
+    ("held", "fence"),
+    [(FLOW, FenceName.flow), (FLOW / ".lock", FenceName.flow_lock)],
+    ids=["flow", "flow_lock"],
 )
 def test_a_save_whose_flow_fence_stays_busy_raises_fence_busy_naming_the_fence(
     tmp_path: Path, held: Path, fence: FenceName
