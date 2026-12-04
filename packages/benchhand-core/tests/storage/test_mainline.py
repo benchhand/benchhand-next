@@ -51,6 +51,15 @@ def _git(cwd: Path, *args: str) -> None:
     )
 
 
+def _git_branch(cwd: Path) -> str:
+    """The current branch as git itself reads it, the oracle for the framing tests."""
+    env = {**os.environ, **_GIT_ENV}
+    done = subprocess.run(
+        ["git", "symbolic-ref", "--short", "HEAD"], cwd=cwd, env=env, check=True, capture_output=True
+    )
+    return done.stdout.decode("utf-8").removesuffix("\n")
+
+
 def _repository(path: Path) -> Path:
     path.mkdir()
     _git(path, "init", "-q", "-b", "main")
@@ -576,6 +585,226 @@ def test_an_unreadable_git_folder_is_refused_not_outside_git(repo: Path, base: P
 
     _refused(check, base)
     assert "(EACCES)" in check.findings[0].message
+
+
+# --- byte framing, as git frames each file (round 2, finding 1) ---------------------------------------------
+
+_NBSP = "\u00a0"
+
+
+@pytest.mark.parametrize(
+    ("current", "recorded", "allowed"),
+    [
+        ("trunk", f"trunk{_NBSP}", False),
+        (f"trunk{_NBSP}", "trunk", False),
+        (f"trunk{_NBSP}", f"trunk{_NBSP}", True),
+    ],
+    ids=["recorded-only", "head-only", "both"],
+)
+def test_a_branch_ending_in_a_no_break_space_is_compared_unchanged(
+    repo: Path, current: str, recorded: str, *, allowed: bool
+) -> None:
+    """git trims only its ASCII spaces from `HEAD`, so a trailing U+00A0, which the contract pattern of
+    `storage.main_line` allows, is part of the branch name."""
+    _git(repo, "switch", "-q", "-c", current)
+    assert _git_branch(repo) == current
+
+    check = _check(repo, recorded)
+
+    assert check.allowed is allowed
+    assert _codes(check) == ([] if allowed else [NOT_MAIN_LINE])
+
+
+def test_a_head_with_git_spaces_after_ref_and_at_the_end_is_read(repo: Path) -> None:
+    """`parse_loose_ref_contents` skips spaces and tabs after `ref:`, and `strbuf_rtrim` drops trailing ones."""
+    (repo / ".git" / "HEAD").write_bytes(b"ref:\t refs/heads/main \t\r\n")
+
+    assert _check(repo, "main").allowed
+
+
+def test_a_gitdir_pointer_whose_target_ends_in_a_space_is_followed_to_that_exact_name(
+    worktree: Path, repo: Path
+) -> None:
+    """`read_gitfile_raw` drops only trailing LF and CR, so the space is part of the target's name."""
+    admin = repo / ".git" / "worktrees" / "wt"
+    spaced = admin.with_name("wt ")
+    admin.rename(spaced)
+    (worktree / ".git").write_bytes(f"gitdir: {spaced}\n".encode())
+    assert _git_branch(worktree) == "wt"
+
+    assert _check(worktree, "wt").allowed
+
+
+def test_a_commondir_ending_in_a_space_is_walked_with_it(worktree: Path, repo: Path, base: Path) -> None:
+    """`get_common_dir_noenv` drops only trailing LF and CR, so `../.. ` names a folder `.. `, which is
+    absent."""
+    (repo / ".git" / "worktrees" / "wt" / "commondir").write_bytes(b"../.. \n")
+
+    check = _check(worktree, "wt")
+
+    _refused(check, base)
+    assert "(ENOENT)" in check.findings[0].message
+
+
+# --- a linked worktree of a submodule (round 2, finding 2) --------------------------------------------------
+
+
+@pytest.fixture
+def submodule_worktree(submodule: Path, base: Path) -> Path:
+    """A linked worktree of the submodule `sub` on the branch `subwt`; its admin folder is
+    `super/.git/modules/sub/worktrees/subwt`."""
+    _git(submodule, "worktree", "add", "-q", "-b", "subwt", str(base / "subwt"))
+    return base / "subwt"
+
+
+def _submodule_admin(base: Path, name: str) -> Path:
+    return base / "super" / ".git" / "modules" / "sub" / "worktrees" / name
+
+
+def test_a_linked_worktree_of_a_submodule_resolves_its_own_branch(
+    submodule_worktree: Path, base: Path
+) -> None:
+    assert (_submodule_admin(base, "subwt") / "commondir").is_file()
+
+    assert _check(submodule_worktree, "subwt").allowed
+    assert _codes(_check(submodule_worktree, "subline")) == [NOT_MAIN_LINE]
+
+
+def test_a_submodule_worktree_whose_back_reference_names_another_worktree_is_unsupported(
+    submodule_worktree: Path, submodule: Path, base: Path
+) -> None:
+    _git(submodule, "worktree", "add", "-q", "-b", "other", str(base / "other"))
+    (_submodule_admin(base, "subwt") / "gitdir").write_text(f"{base / 'other' / '.git'}\n")
+
+    assert _codes(_check(submodule_worktree, "subwt")) == [GIT_UNSUPPORTED]
+
+
+def test_a_submodule_worktree_with_a_malformed_commondir_is_unreadable(
+    submodule_worktree: Path, base: Path
+) -> None:
+    (_submodule_admin(base, "subwt") / "commondir").write_bytes(b"../..\x01\n")
+
+    check = _check(submodule_worktree, "subwt")
+
+    _refused(check, base)
+    assert check.findings[0].code == GIT_UNREADABLE
+    assert _MALFORMED in check.findings[0].message
+
+
+# --- git's repository signature (round 2, finding 3) --------------------------------------------------------
+
+
+@pytest.mark.parametrize("enclosing", ["feature-x", "main"])
+def test_a_nested_git_folder_holding_only_head_refuses_and_masks_nothing(
+    repo: Path, base: Path, enclosing: str
+) -> None:
+    """git rejects the incomplete `.git` and goes on to the enclosing repository; the check refuses there
+    rather than go on, whichever branch the enclosing repository is on."""
+    if enclosing != "main":
+        _git(repo, "switch", "-q", "-c", enclosing)
+    project = repo / "designs" / "bracket"
+    (project / ".git").mkdir(parents=True)
+    (project / ".git" / "HEAD").write_bytes(_HEAD_MAIN)
+
+    check = _check(project, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert "not a complete git folder" in check.findings[0].message
+    assert check.findings[0].path == ".git"
+
+
+def test_a_complete_nested_repository_is_read_inside_one_on_another_branch(repo: Path) -> None:
+    _git(repo, "switch", "-q", "-c", "feature-x")
+    nested = _repository(repo / "nested")
+
+    assert _check(nested, "main").allowed
+    assert _codes(_check(nested, "feature-x")) == [NOT_MAIN_LINE]
+
+
+@pytest.mark.parametrize("missing", ["objects", "refs"])
+def test_a_submodule_folder_without_objects_or_refs_is_unreadable(
+    submodule: Path, base: Path, missing: str
+) -> None:
+    folder = base / "super" / ".git" / "modules" / "sub" / missing
+    folder.rename(folder.with_name(f"{missing}-aside"))
+
+    check = _check(submodule, "subline")
+
+    _refused(check, base)
+    assert "not a complete git folder" in check.findings[0].message
+
+
+def test_a_worktree_whose_common_folder_lacks_refs_is_unreadable(
+    worktree: Path, repo: Path, base: Path
+) -> None:
+    (repo / ".git" / "refs").rename(repo / ".git" / "refs-aside")
+
+    _refused(_check(worktree, "wt"), base)
+
+
+@pytest.mark.parametrize("fixture", ["repo", "submodule"])
+def test_a_stray_commondir_in_an_ordinary_git_folder_is_unreadable(
+    fixture: str, request: pytest.FixtureRequest, base: Path
+) -> None:
+    project: Path = request.getfixturevalue(fixture)
+    recorded = {"repo": "main", "submodule": "subline"}[fixture]
+    folder = project / ".git" if fixture == "repo" else base / "super" / ".git" / "modules" / "sub"
+    (folder / "commondir").write_bytes(b".\n")
+
+    check = _check(project, recorded)
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert "commondir" in check.findings[0].message
+
+
+# --- the size is checked before the read (round 2, finding 4) -----------------------------------------------
+
+
+def test_a_file_over_the_limit_is_refused_before_any_read(
+    repo: Path, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".git" / "HEAD").write_bytes(_HEAD_MAIN.ljust(_SMALL_LIMIT + 1, b"\n"))
+    real_read = os.read
+    reads: list[int] = []
+
+    def reading(fd: int, size: int) -> bytes:
+        reads.append(fd)
+        return real_read(fd, size)
+
+    with ProjectAnchor.open(ProjectLayout(repo)) as anchor:
+        monkeypatch.setattr(os, "read", reading)
+        check = check_main_line(anchor, "main", max_git_file_bytes=_SMALL_LIMIT)
+
+    _refused(check, base)
+    assert "read limit" in check.findings[0].message
+    assert reads == []
+
+
+def test_a_file_that_grows_past_the_limit_after_its_size_was_checked_is_refused(
+    repo: Path, base: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`HEAD` is at the limit when its size is checked and grows by a byte before its first read."""
+    head = repo / ".git" / "HEAD"
+    head.write_bytes(_HEAD_MAIN.ljust(_SMALL_LIMIT, b"\n"))
+    inode = head.stat().st_ino
+    real_read = os.read
+    grown: list[int] = []
+
+    def reading(fd: int, size: int) -> bytes:
+        if not grown and os.fstat(fd).st_ino == inode:
+            with head.open("ab") as appending:
+                appending.write(b"\n")
+            grown.append(fd)
+        return real_read(fd, size)
+
+    monkeypatch.setattr(os, "read", reading)
+    check = _check(repo, limit=_SMALL_LIMIT)
+
+    assert grown
+    _refused(check, base)
+    assert "read limit" in check.findings[0].message
 
 
 # --- what the check opens and starts ------------------------------------------------------------------------

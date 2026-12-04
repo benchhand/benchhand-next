@@ -12,16 +12,37 @@ entry at the project folder or at a folder above it through `ProjectAnchor.find_
 root. A file `.git` is a `gitdir:` pointer: its target is walked one part at a time from a held folder
 (`GitChain.walk`), the file system's root for an absolute pointer, else the folder that holds the `.git` file,
 with no link followed and `..` taken as the physical parent of the held folder. Nothing is normalised or
-resolved by path before the walk. The read opens only these files, each a regular file of at most
-`storage.max_git_file_bytes` bytes (research R18): the `.git` file, the target's `HEAD`, and, for a linked
-worktree, the target's `gitdir` back-reference and `commondir`. A `gitdir:` target must be one of FR-023's two
-layouts, judged in this order:
+resolved by path before the walk. The read opens only these files, each a regular file whose size, by `fstat`
+on its held handle, is at most `storage.max_git_file_bytes` bytes before a byte is read, and which is read no
+further than one byte past it (research R18): the `.git` file, the target's `HEAD`, and, for a linked worktree,
+the target's `gitdir` back-reference and `commondir`. Other entries are only `stat`ed, without following a link,
+in a held folder.
 
-- a submodule's folder `<super>/.git/modules/<path>/`, where `<super>` is a folder above the one that holds the
-  `.git` file, compared by device and inode;
-- a linked worktree's admin folder `<common>/worktrees/<name>/`, whose `gitdir` file names, by the same walk,
-  the very `.git` file that was read (device and inode), and whose `commondir` leads, by the same walk, to the
-  held folder `<common>`.
+Each file is framed as bytes, by the rule git's own reader applies to it, and its payload is then decoded and
+validated unchanged; no Unicode whitespace is ever trimmed:
+
+- `.git`: `read_gitfile_raw` in setup.c (via `read_gitfile_gently`): it starts with `gitdir: `, and only
+  trailing LF and CR bytes are dropped;
+- `commondir`: `get_common_dir_noenv` in setup.c: only trailing LF and CR bytes are dropped;
+- the worktree's `gitdir` back-reference: `get_linked_worktree` in worktree.c: `strbuf_rtrim`, so trailing
+  tab, LF, CR and space bytes (git's `isspace`, ctype.c) are dropped;
+- `HEAD`: `read_ref_internal` and `parse_loose_ref_contents` in refs/files-backend.c: `strbuf_rtrim`, then a
+  symbolic ref after `ref:` and any of those spaces, else an object ID.
+
+A git folder must carry git's repository signature (setup.c, `is_git_directory`): a `HEAD`, and the folders
+`objects` and `refs` in its common folder. A `.git` folder, or a submodule's folder, must also be an ordinary
+git folder, holding no `commondir`, which only a linked worktree's admin folder may hold. A folder git would
+reject as incomplete refuses the seal with `version.git_unreadable`, and the search for a `.git` doesn't go on
+above it as git's does: refusing is stricter than git and can never authorize the wrong branch.
+
+A `gitdir:` target must be one of FR-023's two layouts, told apart by the target's own entries:
+
+- a linked worktree's admin folder `<common>/worktrees/<name>/`, which holds `commondir` and `gitdir`, whatever
+  its path, a submodule's worktree included: its `gitdir` file names, by the same walk, the very `.git` file
+  that was read (device and inode), and its `commondir` leads, by the same walk, to the held folder `<common>`;
+- any other target is a submodule's folder `<super>/.git/modules/<path>/`, where `<super>` is a folder above
+  the one that holds the `.git` file, compared by device and inode. A submodule whose path ends in
+  `worktrees/<name>` is one.
 
 Any other target gives `version.git_unsupported`, naming the target through `host_path`, with `~` for the home
 folder and its control and format characters escaped (FR-065), and nothing under it is read. A `.git` that is
@@ -39,18 +60,21 @@ pattern holds no control character, or None when it is absent (data-model.md nam
 fixed message with at most an errno's symbolic name. They never quote the current branch, a file's bytes or an
 OS error's text.
 
-What this module does not guard against (single-user threat model, FR-063):
+What this module does not guard against (single-user threat model, FR-063). Each case can only refuse a seal
+git would allow, or allow one on the branch git itself reads; none authorizes a branch other than git's:
 
 - The climb to the nearest `.git` crosses mount points and stops only at the file system's root; git's own
   ceilings (`GIT_CEILING_DIRECTORIES`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`) aren't read. A `.git` above a ceiling
   is still read, so the answer errs towards refusing.
-- The layout is judged by the names and identities the walk held. A submodule's folder isn't checked to be this
-  project's own submodule, as its `config` isn't read, and nothing in `<common>` is read.
-- A regular file is accepted by its type: a hard link to the `.git` file elsewhere has its device and inode, so a
-  back-reference that names the hard link is taken to name this `.git`.
+- A link git would follow (a `HEAD` link to `refs/`, an `objects` folder that is a link), a NUL byte git would
+  cut a path at, and a `HEAD` of the reftable ref format (`ref: refs/heads/.invalid`) all refuse the seal.
+- A submodule's folder isn't checked to be this project's own submodule, as its `config` isn't read, and a
+  hard link to the `.git` file elsewhere has its device and inode, so a back-reference that names the hard
+  link is taken to name this `.git`. Either way the branch read is the one git reads through this `.git` file.
 - The project folder's own path, resolved, is used only to show a relative target in `host_path`; a move of the
   project during the read can make that shown path stale, never the check.
-- The branch is taken from `HEAD` as written: whether the branch's ref exists isn't checked.
+- The branch is taken from `HEAD` as written: whether the branch's ref exists isn't checked, as git doesn't
+  for the current branch either.
 """
 
 from __future__ import annotations
@@ -96,16 +120,25 @@ _MAIN_LINE = (
     "#/properties/storage/properties/main_line"
 )
 _SUBJECT = "main line"
-_GITDIR_PREFIX = "gitdir: "
+_GITDIR_PREFIX = b"gitdir: "
+_REF_PREFIX = b"ref:"
 _BRANCH_PREFIX = "refs/heads/"
-_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# git's isspace(): the GIT_SPACE entries of ctype.c's sane_ctype, tab, LF, CR and space. No other byte, and no
+# Unicode whitespace, is ever trimmed.
+_GIT_SPACE = b"\t\n\r "
+_LINE_ENDS = b"\n\r"
+# parse_loose_ref_contents (refs/files-backend.c): an object ID ends the trimmed HEAD or is followed by a space.
+_OBJECT_ID = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})(?=[\t\n\r ]|\Z)")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 _GIT_ENTRY = "The .git entry"
 _TARGET = "The folder the .git file's gitdir: line names"
+_COMMON = "The folder the worktree's commondir file names"
 _MALFORMED = "is malformed"
 _OVERSIZED = "is larger than its read limit"
 _UNREADABLE = "can't be read"
+_INCOMPLETE = "is not a complete git folder, as it lacks an objects or refs folder"
+_STRAY = "is in a git folder that is not a linked worktree's admin folder"
 _LINKED = "is or passes through a symbolic link, or is not a regular file or folder"
 _UNSUPPORTED = (
     "The .git file's gitdir: line names a folder that is neither a linked worktree's admin folder that names "
@@ -194,8 +227,10 @@ def _entry_head(anchor: ProjectAnchor, entry: GitEntry, limit: int) -> _Head:
         raise _Refused(_unreadable(_GIT_ENTRY, _LINKED, in_project=in_project), opened.finding)
     if isinstance(opened, GitFile):
         return _through_gitdir(_pointed(anchor, entry, opened), opened, limit, in_project=in_project)
-    with opened, opened.root(in_project=in_project) as root:
-        return _head(root, limit)
+    with opened:
+        _check_ordinary(opened, _GIT_ENTRY, in_project=in_project)
+        with opened.root(in_project=in_project) as root:
+            return _head(root, limit)
 
 
 def _pointed(anchor: ProjectAnchor, entry: GitEntry, git_file: GitFile) -> _Pointed:
@@ -210,10 +245,10 @@ def _pointed(anchor: ProjectAnchor, entry: GitEntry, git_file: GitFile) -> _Poin
 def _through_gitdir(pointed: _Pointed, git_file: GitFile, limit: int, *, in_project: bool) -> _Head:
     """The `HEAD` of the supported folder that the `.git` file's `gitdir:` line names."""
     try:
-        text = _bounded(git_file.fd, limit, _GIT_ENTRY, in_project=in_project)
+        data = _bounded(git_file.fd, limit, _GIT_ENTRY, in_project=in_project)
     finally:
         git_file.close()
-    pointer = _pointer(text, _GIT_ENTRY, prefix=_GITDIR_PREFIX, in_project=in_project)
+    pointer = _gitdir_pointer(data, in_project=in_project)
     with _walk(pointed.holder, pointer, _TARGET) as target, target.root() as root:
         _check_layout(pointed, target, root, limit)
         return _head(root, limit)
@@ -231,15 +266,18 @@ def _walk(start: GitChain, pointer: str, what: str) -> GitChain:
 
 
 def _check_layout(pointed: _Pointed, target: GitChain, root: SafeRoot, limit: int) -> None:
-    """A refusal unless `target` is a submodule's folder in a repository above the `.git` file, or a linked
-    worktree's admin folder naming this `.git` file back (FR-023). The submodule layout is judged first, so a
-    submodule whose path ends in `worktrees/<name>` is one."""
-    if _is_submodule(pointed.holder, target):
-        return
-    if len(target.names) >= 2 and target.names[-2] == "worktrees":
+    """A refusal unless `target` is a linked worktree's admin folder naming this `.git` file back, or a
+    submodule's folder in a repository above the `.git` file (FR-023). The class is taken from the target's own
+    entries, by a no-follow `stat` in its held folder, before anything in it is opened: a target holding both
+    `commondir` and `gitdir` is a linked worktree's admin folder whatever its path, a submodule's included, and
+    both pointers are checked; any other target must be a submodule's folder and an ordinary git folder. So a
+    submodule whose path ends in `worktrees/<name>`, with neither file, is a submodule."""
+    if _holds(target, "commondir", _TARGET) and _holds(target, "gitdir", _TARGET):
         _check_worktree(pointed, target, root, limit)
-        return
-    raise _Refused(_unsupported(pointed, target))
+    elif _is_submodule(pointed.holder, target):
+        _check_ordinary(target, _TARGET)
+    else:
+        raise _Refused(_unsupported(pointed, target))
 
 
 def _is_submodule(holder: GitChain, target: GitChain) -> bool:
@@ -256,13 +294,53 @@ def _is_submodule(holder: GitChain, target: GitChain) -> bool:
 
 
 def _check_worktree(pointed: _Pointed, target: GitChain, root: SafeRoot, limit: int) -> None:
+    """A refusal unless `target` is `<common>/worktrees/<name>/`, its `gitdir` back-reference names this `.git`
+    file, and its `commondir` leads to the held `<common>`, which carries git's signature (`objects/`, `refs/`)
+    for the worktree."""
+    if len(target.names) < 2 or target.names[-2] != "worktrees":
+        raise _Refused(_unsupported(pointed, target))
     back = _git_file("gitdir")
-    if _named_back(target, _pointer(_read(root, "gitdir", limit), back), back) != pointed.git_file:
+    if _named_back(target, _back_reference(_read(root, "gitdir", limit)), back) != pointed.git_file:
         raise _Refused(_unsupported(pointed, target))
     common = _git_file("commondir")
-    with _walk(target, _pointer(_read(root, "commondir", limit), common), common) as led:
+    with _walk(target, _common_dir(_read(root, "commondir", limit)), common) as led:
         if _held_identity(led, common) != _held_identity(target, common, len(target.names) - 2):
             raise _Refused(_unsupported(pointed, target))
+        _check_signature(led, _COMMON)
+
+
+def _check_ordinary(chain: GitChain, what: str, *, in_project: bool = False) -> None:
+    """A refusal unless the last folder of `chain` is an ordinary git folder: it holds no `commondir`, which
+    only a linked worktree's admin folder may hold (git honours one in any git folder, `get_common_dir_noenv` in
+    setup.c), and it carries git's signature. Metadata only: nothing in it is opened here."""
+    if _holds(chain, "commondir", what, in_project=in_project):
+        raise _Refused(_unreadable(_git_file("commondir"), _STRAY, in_project=in_project))
+    _check_signature(chain, what, in_project=in_project)
+
+
+def _check_signature(chain: GitChain, what: str, *, in_project: bool = False) -> None:
+    """A refusal unless the last folder of `chain` holds the folders `objects` and `refs`, each by a no-follow
+    `stat`: the part of git's repository signature (setup.c, `is_git_directory`) that lives in the common
+    folder. The rest of it, `HEAD`, is checked when `HEAD` is read. A folder without them is one git rejects, so
+    the seal is refused, and the search for a `.git` never goes on above it."""
+    for name in ("objects", "refs"):
+        found = _entry(chain, name, what, in_project=in_project)
+        if found is None or not stat.S_ISDIR(found.st_mode):
+            raise _Refused(_unreadable(what, _INCOMPLETE, in_project=in_project))
+
+
+def _entry(chain: GitChain, name: str, what: str, *, in_project: bool = False) -> os.stat_result | None:
+    """The no-follow `stat` of `name` in the last folder of `chain`, None when it is absent."""
+    try:
+        return chain.entry(name)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise _Refused(_unreadable(what, _UNREADABLE, error, in_project=in_project)) from None
+
+
+def _holds(chain: GitChain, name: str, what: str, *, in_project: bool = False) -> bool:
+    return _entry(chain, name, what, in_project=in_project) is not None
 
 
 def _named_back(target: GitChain, pointer: str, what: str) -> _Identity | None:
@@ -272,13 +350,8 @@ def _named_back(target: GitChain, pointer: str, what: str) -> _Identity | None:
     if name in ("", ".", ".."):
         return None
     with _walk(target, folder or ("/" if pointer.startswith("/") else "."), what) as named:
-        try:
-            found = named.entry(name)
-        except FileNotFoundError:
-            return None
-        except OSError as error:
-            raise _Refused(_unreadable(what, _UNREADABLE, error)) from None
-    return _identity(found) if stat.S_ISREG(found.st_mode) else None
+        found = _entry(named, name, what)
+    return _identity(found) if found is not None and stat.S_ISREG(found.st_mode) else None
 
 
 def _held_identity(chain: GitChain, what: str, index: int = -1) -> _Identity:
@@ -289,13 +362,18 @@ def _held_identity(chain: GitChain, what: str, index: int = -1) -> _Identity:
 
 
 def _head(root: SafeRoot, limit: int) -> _Head:
-    """The branch the root's `HEAD` names, or a detached `HEAD`; a branch name the contract pattern of
-    `storage.main_line` refuses, or anything else, is malformed."""
+    """The branch the root's `HEAD` names, or a detached `HEAD`, framed as git frames a loose ref:
+    `read_ref_internal` (refs/files-backend.c) trims the bytes with `strbuf_rtrim` (git's ASCII spaces only),
+    then `parse_loose_ref_contents` takes a symbolic ref after `ref:` and any git spaces, else an object ID. The
+    name is then decoded and validated unchanged: one the contract pattern of `storage.main_line` refuses, or
+    anything else, is malformed."""
     what = _git_file("HEAD")
-    line = _line(_read(root, "HEAD", limit), what)
-    if _OBJECT_ID.fullmatch(line):
-        return _Head(None)
-    ref = line.removeprefix("ref:").lstrip() if line.startswith("ref:") else ""
+    data = _read(root, "HEAD", limit).rstrip(_GIT_SPACE)
+    if not data.startswith(_REF_PREFIX):
+        if _OBJECT_ID.match(data):
+            return _Head(None)
+        raise _Refused(_unreadable(what, _MALFORMED))
+    ref = _payload(data[len(_REF_PREFIX) :].lstrip(_GIT_SPACE), what)
     branch = ref.removeprefix(_BRANCH_PREFIX) if ref.startswith(_BRANCH_PREFIX) else ""
     if not branch or violations(_MAIN_LINE, branch):
         raise _Refused(_unreadable(what, _MALFORMED))
@@ -321,7 +399,15 @@ def _read(root: SafeRoot, name: str, limit: int) -> bytes:
 
 
 def _bounded(fd: int, limit: int, what: str, *, in_project: bool = False) -> bytes:
-    """The bytes of the file open at `fd`; one longer than `limit` is refused once `limit + 1` are read."""
+    """The bytes of the regular file open at `fd`. One whose size, by `fstat` on the held handle, is over
+    `limit` is refused before a byte is read; one that grows past `limit` after that is refused once `limit + 1`
+    bytes are read."""
+    try:
+        oversized = os.fstat(fd).st_size > limit
+    except OSError as error:
+        raise _Refused(_unreadable(what, _UNREADABLE, error, in_project=in_project)) from None
+    if oversized:
+        raise _Refused(_unreadable(what, _OVERSIZED, in_project=in_project))
     chunks: list[bytes] = []
     size = 0
     try:
@@ -338,26 +424,39 @@ def _bounded(fd: int, limit: int, what: str, *, in_project: bool = False) -> byt
     return b"".join(chunks)
 
 
-def _line(data: bytes, what: str, *, in_project: bool = False) -> str:
-    """The file's one line, trailing whitespace trimmed as git does; not UTF-8, empty, or holding an ASCII
-    control character (0x00 to 0x1F, 0x7F), a second line's newline included, it is malformed. Any other
-    character, a zero-width joiner say, is kept."""
+def _gitdir_pointer(data: bytes, *, in_project: bool) -> str:
+    """The path a `.git` file names, framed as git's `read_gitfile_raw` (setup.c, called by
+    `read_gitfile_gently`) frames it: the bytes start with `gitdir: `, and only trailing LF and CR bytes are
+    dropped, so a trailing space belongs to the path. The path is walked as written, never normalised."""
+    if not data.startswith(_GITDIR_PREFIX):
+        raise _Refused(_unreadable(_GIT_ENTRY, _MALFORMED, in_project=in_project))
+    payload = data.rstrip(_LINE_ENDS)[len(_GITDIR_PREFIX) :]
+    return _payload(payload, _GIT_ENTRY, in_project=in_project)
+
+
+def _common_dir(data: bytes) -> str:
+    """The path a worktree's `commondir` names, framed as git's `get_common_dir_noenv` (setup.c) frames it:
+    only trailing LF and CR bytes are dropped."""
+    return _payload(data.rstrip(_LINE_ENDS), _git_file("commondir"))
+
+
+def _back_reference(data: bytes) -> str:
+    """The path a worktree's `gitdir` back-reference names, framed as git's `get_linked_worktree` (worktree.c)
+    frames it: `strbuf_rtrim` drops trailing git spaces (tab, LF, CR, space)."""
+    return _payload(data.rstrip(_GIT_SPACE), _git_file("gitdir"))
+
+
+def _payload(raw: bytes, what: str, *, in_project: bool = False) -> str:
+    """The framed bytes `raw`, decoded and kept unchanged: not UTF-8, empty, or holding an ASCII control
+    character (0x00 to 0x1F, 0x7F), a second line's newline or a NUL included, they are malformed. Any other
+    character, a no-break space or a zero-width joiner say, is kept."""
     try:
-        line = data.decode("utf-8").rstrip()
+        text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        line = ""
-    if not line or _CONTROL.search(line):
+        text = ""
+    if not text or _CONTROL.search(text):
         raise _Refused(_unreadable(what, _MALFORMED, in_project=in_project))
-    return line
-
-
-def _pointer(data: bytes, what: str, *, prefix: str = "", in_project: bool = False) -> str:
-    """The path the file's line names after `prefix`, as written: it is walked, never normalised."""
-    line = _line(data, what, in_project=in_project)
-    value = line.removeprefix(prefix) if line.startswith(prefix) else ""
-    if not value:
-        raise _Refused(_unreadable(what, _MALFORMED, in_project=in_project))
-    return value
+    return text
 
 
 def _identity(found: os.stat_result) -> _Identity:
