@@ -5,9 +5,9 @@
 """The policy service: each gate's effective mode, the rigor, and policy changes (spec 001, FR-025 to FR-031,
 FR-033, FR-063, FR-074; research R3, R11).
 
-`PolicyService.load` reads hw/policy.yaml through the confined read, under `flow.max_file_bytes` before the
-record store's own bound, and takes the bytes a reader takes through the write boundary (`effective_from`), so a
-policy change that isn't in force yet isn't read. The bytes pass `file_bound` before they are parsed, and a file
+`PolicyService.load` holds the flow lock shared, so no flow write runs while it reads. It reads hw/policy.yaml
+through the confined read, under `flow.max_file_bytes` before the record store's own bound, and takes the bytes a
+reader takes through the write boundary (`effective_from`), so a policy change that isn't in force yet isn't read. The bytes pass `file_bound` before they are parsed, and a file
 over a bound gives its one `flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
 permission or an I/O failure, gives `flow.policy.unreadable` with a fixed message and is never read as absent.
 The record service then checks the bytes against `record/policy` 2.0.0, which refuses a mode or a default other
@@ -97,7 +97,7 @@ from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.formats import render_yaml
 from benchhand_core.record.model import Decision, Policy, as_json
-from benchhand_core.record.store import decoded_text, document_from_text
+from benchhand_core.record.store import decoded_text, document_from_text, flow_lock
 
 __all__ = [
     "KEY_GATES",
@@ -478,14 +478,19 @@ class PolicyService:
 
     def load(self) -> PolicyLoad:
         """The effective policy, from hw/policy.yaml as a reader takes it (FR-061), or the findings that refuse
-        the file or the override, at most `flow.max_issues` of them and then one with the count of the rest."""
+        the file or the override, at most `flow.max_issues` of them and then one with the count of the rest. It
+        holds the flow lock shared while it reads the bytes and the commit state, so no flow write runs between
+        them and a relaxation whose commit was superseded is never read."""
         declared = _declared(self.flow)
         refused = _override_refusals(self.mode_override, declared)
         try:
-            with project_anchor(self.boundary.root) as at:
+            with project_anchor(self.boundary.root) as at, flow_lock(at.fd, shared=True):
+                # Under the shared flock no flow write runs, so the bytes and the commit state are one snapshot.
                 raw = effective_from(at, POLICY, _policy_bytes(self.limits)(at, POLICY))
         except _READ_FAILURES as failure:
             return PolicyLoad(None, _capped((*_read_refusal(failure, self.limits), *refused), self.limits))
+        except RecordError as failure:  # the lock's walk met a link or a file at a folder of its path
+            return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits))
         policy, findings = _read(raw, declared, self.limits)
         if findings or refused:
             return PolicyLoad(None, _capped((*findings, *refused), self.limits))
@@ -518,8 +523,11 @@ class PolicyService:
                         return PolicyChangeOutcome(None, None, refused, recovery=recovery)
                     return self._commit(at, session, change, today, recovery)
             except SnapshotReadError as refusal:  # the session's read of the policy only, never its commit
+                recovered = refusal.recovery
+                if recovered is not None and recovered.findings:  # a recovery conflict is the primary result
+                    return PolicyChangeOutcome(None, None, recovered.findings, recovery=recovered)
                 findings = _capped(_read_refusal(refusal.failure, self.limits), self.limits)
-                return PolicyChangeOutcome(None, None, findings, recovery=refusal.recovery)
+                return PolicyChangeOutcome(None, None, findings, recovery=recovered)
 
     def _commit(
         self,

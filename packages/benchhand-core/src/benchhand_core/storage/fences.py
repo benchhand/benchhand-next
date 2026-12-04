@@ -29,8 +29,9 @@ class FenceNotRegularError(OSError):
 
 
 @contextlib.contextmanager
-def file_fence(folder_fd: int, name: str) -> Iterator[None]:
-    """Hold an exclusive `flock` on the regular file `name` in the folder `folder_fd`, waiting for it.
+def file_fence(folder_fd: int, name: str, *, shared: bool = False) -> Iterator[None]:
+    """Hold an exclusive `flock` on the regular file `name` in the folder `folder_fd`, waiting for it; with
+    `shared`, a shared one, which a reader holds so that no exclusive holder runs while it reads.
 
     The file is created, mode `FENCE_MODE`, when it is missing, and opened without following a link. A link
     or a file that isn't regular gives `FenceNotRegularError`. The file is never removed."""
@@ -39,7 +40,7 @@ def file_fence(folder_fd: int, name: str) -> Iterator[None]:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FenceNotRegularError("the fence is not a regular file")
         os.fchmod(fd, FENCE_MODE)
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
         try:
             yield
         finally:

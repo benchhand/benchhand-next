@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import fcntl
 import os
 import shutil
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +62,7 @@ from benchhand_core.record import store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.migrate import MigrationStatus, migrate
+from benchhand_core.storage import fences as fences_module
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
 
@@ -823,3 +826,121 @@ def test_on_equal_bounds_the_flow_byte_bound_wins(
 
     assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
     assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+
+
+# --- round 3: one snapshot for load, recovery conflicts first, unequal byte bounds ----------------------------
+
+
+def test_load_never_returns_a_relaxation_whose_commit_was_superseded(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-061: a relaxation is installed and its commit left unsettled. A reader reads its bytes; then a save
+    lands, recovery supersedes the relaxation's commit, and a newer commit finishes. The reader never returns the
+    superseded mode. Every step waits on an event; a writer blocked on the flock says so through a non-blocking
+    probe of the same lock, not a timer."""
+    with pytest.MonkeyPatch.context() as inner:
+        _fail_done_mark(inner)
+        with pytest.raises(OSError):
+            _service(lamp_arm, legacy).set(
+                GateModeChange("parts", Mode.auto, "Close parts.", decision="DR-003"), today=TODAY
+            )
+    assert yaml.safe_load((lamp_arm / POLICY).read_text())["gates"]["parts"]["mode"] == "auto"
+
+    read_done, resume, writer_settled = threading.Event(), threading.Event(), threading.Event()
+    real_read, real_flock = policy_module.read_confined, fences_module.fcntl.flock
+
+    def pausing_read(root: object, path: str, **options: Any) -> bytes | None:
+        data = real_read(root, path, **options)  # type: ignore[arg-type]
+        if threading.current_thread().name == "reader" and path == POLICY:
+            read_done.set()
+            assert resume.wait(60)
+        return data
+
+    def flock(fd: int, operation: int) -> None:
+        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
+            try:
+                return real_flock(fd, operation | fcntl.LOCK_NB)
+            except BlockingIOError:
+                writer_settled.set()  # the reader holds the flow lock: this writer waits for it
+        return real_flock(fd, operation)
+
+    monkeypatch.setattr(policy_module, "read_confined", pausing_read)
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    service = _service(lamp_arm, legacy)
+    loads: list[PolicyLoad] = []
+    changes: list[object] = []
+
+    def write() -> None:
+        _write_policy(lamp_arm, {"policy_version": 1})  # a save: the relaxation's commit is then superseded
+        changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY))
+        changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY))
+        writer_settled.set()
+
+    reader = threading.Thread(target=lambda: loads.append(service.load()), name="reader")
+    writer = threading.Thread(target=write, name="writer")
+    reader.start()
+    assert read_done.wait(60)
+    writer.start()
+    assert writer_settled.wait(60)
+    resume.set()
+    reader.join(60)
+    writer.join(60)
+
+    [load] = loads
+    assert load.policy is not None, load.findings
+    assert load.policy.mode("parts").mode is not Mode.auto
+    superseded, written = changes
+    assert [finding.code for finding in superseded.findings] == [CONFLICT]  # type: ignore[attr-defined]
+    assert written.decision_id is not None  # type: ignore[attr-defined]
+    monkeypatch.undo()
+    final = _loaded(lamp_arm, legacy)
+    assert (final.mode("parts").mode, final.rigor) == (Mode.ask, Rigor.regulated)
+
+
+def test_a_recovery_conflict_is_the_primary_result_over_a_bound_refusal(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recovery finds the policy saved after its commit, a save over the flow bound and under the record
+    store's: the call reports flow.write.conflict, not the bound."""
+    with pytest.MonkeyPatch.context() as inner:
+        _fail_done_mark(inner)
+        with pytest.raises(OSError):
+            _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
+    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
+
+    outcome = service.set(DefaultChange(Mode.ask, "Ask."), today=TODAY)
+
+    assert outcome.findings
+    assert {finding.code for finding in outcome.findings} == {CONFLICT}
+    assert outcome.recovery is not None
+    assert outcome.recovery.state is CommitState.superseded
+    assert outcome.decision_id is None
+
+
+def test_a_file_past_both_bounds_reports_the_flow_bound_when_it_is_the_larger(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-063: with the flow bound raised above the record store's, a file past both reports the flow bound."""
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
+    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
+    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=128))
+
+    [finding] = _refused(service.load())
+    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+
+
+def test_a_file_past_the_record_bound_alone_keeps_the_record_refusal(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
+    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 8)
+    assert 64 < (lamp_arm / POLICY).stat().st_size <= 128
+    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=128))
+
+    [finding] = _refused(service.load())
+
+    assert (finding.code, finding.path) == ("record.too_large", POLICY)

@@ -1007,13 +1007,14 @@ def _is_flow_effect_target(path: str) -> bool:
 
 
 @contextlib.contextmanager
-def flow_lock(root: Path | int) -> Iterator[None]:
+def flow_lock(root: Path | int, *, shared: bool = False) -> Iterator[None]:
     """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
     path or a handle to it already open. The file is reached without following a link and created when
-    missing; it names no owner and is never removed (spec 003, FR-070)."""
+    missing; it names no owner and is never removed (spec 003, FR-070). A reader passes `shared` to hold it
+    shared, so no flow write runs while it reads; every writer holds it exclusive."""
     with walk_to(root, FLOW_LOCK_PATH) as walk:
         os.fchmod(walk.folder, FLOW_FOLDER_MODE)
-        with file_fence(walk.folder, walk.name):
+        with file_fence(walk.folder, walk.name, shared=shared):
             yield
 
 
