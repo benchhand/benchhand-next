@@ -330,6 +330,19 @@ def test_a_worktree_admin_folder_whose_commondir_leads_elsewhere_is_unsupported(
     assert _codes(_check(worktree, "wt")) == [GIT_UNSUPPORTED]
 
 
+def test_a_worktree_admin_folder_outside_a_worktrees_folder_is_unsupported(
+    worktree: Path, repo: Path
+) -> None:
+    """Both pointers still name this `.git` and `<common>` back, but FR-023's layout is
+    `<common>/worktrees/<name>/`."""
+    moved = repo / ".git" / "elsewhere" / "wt"
+    moved.parent.mkdir()
+    (repo / ".git" / "worktrees" / "wt").rename(moved)
+    (worktree / ".git").write_text(f"gitdir: {moved}\n")
+
+    assert _codes(_check(worktree, "wt")) == [GIT_UNSUPPORTED]
+
+
 def test_any_other_target_with_valid_metadata_is_unsupported_and_named_with_the_home_folder(
     project: Path, base: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -799,6 +812,213 @@ def test_a_stray_commondir_in_an_ordinary_git_folder_is_unreadable(
     assert "commondir" in check.findings[0].message
 
 
+# --- positive shape only: each classification step refuses what it can't classify (bhn-ji8c r4) -------------
+
+_NOT_AS_ROOT = pytest.mark.skipif(
+    os.geteuid() == 0,
+    reason="root searches any folder whatever its mode, so search permission can't be withheld when run as root",
+)
+_NOT_FILES = "files ref backend"
+_UNCLASSIFIED = "neither a linked worktree's admin folder nor a plain git folder"
+
+
+def _make(path: Path, kind: str, target: Path | None = None) -> None:
+    """An entry of `kind` at `path`: a folder, a regular file, a FIFO, or a link to `target`."""
+    if kind == "folder":
+        path.mkdir()
+    elif kind == "file":
+        path.write_bytes(b"x\n")
+    elif kind == "fifo":
+        os.mkfifo(path)
+    else:
+        path.symlink_to(target or path.parent)
+
+
+@_NOT_AS_ROOT
+@pytest.mark.parametrize("folder", ["objects", "refs"])
+@pytest.mark.parametrize("fixture", ["repo", "worktree"])
+def test_a_signature_folder_without_search_permission_refuses(
+    fixture: str, request: pytest.FixtureRequest, base: Path, folder: str
+) -> None:
+    """`is_git_directory` (setup.c) asks `access(X_OK)` of the common folder's `objects` and `refs`; without it
+    git takes no repository there, so the check refuses rather than read `HEAD`."""
+    project: Path = request.getfixturevalue(fixture)
+    recorded = {"repo": "main", "worktree": "wt"}[fixture]
+    held = base / "repo" / ".git" / folder
+    held.chmod(0o600)
+    try:
+        assert _git_dir(project) is None
+        check = _check(project, recorded)
+    finally:
+        held.chmod(0o755)
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert "can't be searched" in check.findings[0].message
+
+
+@pytest.mark.parametrize(
+    ("padding", "allowed"), [(246, True), (247, False)], ids=["refs-ends-at-255", "past-255"]
+)
+def test_a_symbolic_head_is_taken_only_with_refs_within_its_first_255_bytes(
+    repo: Path, base: Path, padding: int, *, allowed: bool
+) -> None:
+    """`validate_headref` (setup.c) reads 255 bytes of `HEAD` and needs `ref:`, git spaces and `refs/` within
+    them; past that git takes no repository there, though its files backend would read the branch."""
+    (repo / ".git" / "HEAD").write_bytes(b"ref:" + b" " * padding + b"refs/heads/main\n")
+    assert (_git_dir(repo) == repo / ".git") is allowed
+
+    check = _check(repo, "main")
+
+    assert check.allowed is allowed
+    if not allowed:
+        _refused(check, base)
+        assert _codes(check) == [GIT_UNREADABLE]
+        assert "first 255 bytes" in check.findings[0].message
+
+
+def test_a_head_whose_ref_prefix_starts_after_byte_255_refuses(repo: Path, base: Path) -> None:
+    (repo / ".git" / "HEAD").write_bytes(b" " * 256 + _HEAD_MAIN)
+    assert _git_dir(repo) is None
+
+    check = _check(repo, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+
+
+def test_a_reftable_repository_refuses_even_with_the_recorded_branch_in_head(base: Path) -> None:
+    """git's reftable backend keeps a `HEAD` placeholder (`ref: refs/heads/.invalid`), a `reftable` folder and
+    a `refs/heads` file; the branch is in the reftable, which the check never reads."""
+    repo = base / "repo"
+    repo.mkdir()
+    try:
+        _git(repo, "init", "-q", "-b", "main", "--ref-format=reftable")
+    except subprocess.CalledProcessError:
+        pytest.skip("the installed git can't create a reftable repository (git 2.45 or later can)")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "start")
+    assert (repo / ".git" / "reftable").is_dir()
+    assert _git_branch(repo) == "main"
+    (repo / ".git" / "HEAD").write_bytes(_HEAD_MAIN)
+
+    check = _check(repo, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert _NOT_FILES in check.findings[0].message
+
+
+@pytest.mark.parametrize("kind", ["folder", "file", "fifo", "link"])
+def test_a_reftable_entry_of_any_type_in_a_files_repository_refuses(
+    repo: Path, base: Path, kind: str
+) -> None:
+    _make(repo / ".git" / "reftable", kind, repo / ".git" / "refs")
+
+    check = _check(repo, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert _NOT_FILES in check.findings[0].message
+
+
+@pytest.mark.parametrize("fixture", ["worktree", "submodule"])
+def test_a_reftable_entry_in_the_common_folder_of_a_worktree_or_submodule_refuses(
+    fixture: str, request: pytest.FixtureRequest, base: Path
+) -> None:
+    project: Path = request.getfixturevalue(fixture)
+    recorded = {"worktree": "wt", "submodule": "subline"}[fixture]
+    common = base / "repo" / ".git" if fixture == "worktree" else base / "super" / ".git" / "modules" / "sub"
+    (common / "reftable").mkdir()
+
+    check = _check(project, recorded)
+
+    _refused(check, base)
+    assert _NOT_FILES in check.findings[0].message
+
+
+@pytest.mark.parametrize("kind", ["file", "fifo", "link", "absent"])
+def test_a_refs_heads_that_is_no_folder_refuses(repo: Path, base: Path, kind: str) -> None:
+    """The reftable backend writes `refs/heads` as a file; the files backend has it as a folder."""
+    heads = repo / ".git" / "refs" / "heads"
+    aside = heads.rename(heads.with_name("heads-aside"))
+    if kind != "absent":
+        _make(heads, kind, aside)
+
+    check = _check(repo, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert _NOT_FILES in check.findings[0].message
+
+
+def test_a_git_entry_of_an_unknown_type_refuses(project: Path, base: Path) -> None:
+    os.mkfifo(project / ".git")
+
+    check = _check(project, "main")
+
+    _refused(check, base)
+    assert GIT_UNREADABLE in _codes(check)
+
+
+@pytest.mark.parametrize(
+    ("commondir", "gitdir"),
+    [("file", None), (None, "file"), ("folder", "file"), ("file", "link"), ("fifo", "file")],
+    ids=["commondir-only", "gitdir-only", "commondir-folder", "gitdir-link", "commondir-fifo"],
+)
+def test_a_worktree_admin_folder_of_an_unexpected_shape_is_unreadable(
+    worktree: Path, repo: Path, base: Path, commondir: str | None, gitdir: str | None
+) -> None:
+    admin = repo / ".git" / "worktrees" / "wt"
+    for name, kind in (("commondir", commondir), ("gitdir", gitdir)):
+        if kind != "file":
+            (admin / name).unlink()
+        if kind not in (None, "file"):
+            _make(admin / name, kind, worktree / ".git")
+
+    check = _check(worktree, "wt")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert _UNCLASSIFIED in check.findings[0].message
+
+
+@pytest.mark.parametrize("name", ["gitdir", "commondir"])
+def test_a_submodule_folder_holding_one_worktree_pointer_is_unreadable(
+    submodule: Path, base: Path, name: str
+) -> None:
+    """A submodule's folder holds neither pointer; one alone is a shape the check can't classify."""
+    (base / "super" / ".git" / "modules" / "sub" / name).write_bytes(f"{submodule / '.git'}\n".encode())
+
+    check = _check(submodule, "subline")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert _UNCLASSIFIED in check.findings[0].message
+
+
+@pytest.mark.parametrize("kind", ["file", "fifo", "link"])
+@pytest.mark.parametrize("folder", ["objects", "refs"])
+def test_a_signature_entry_of_another_type_refuses(repo: Path, base: Path, folder: str, kind: str) -> None:
+    entry = repo / ".git" / folder
+    aside = entry.rename(entry.with_name(f"{folder}-aside"))
+    _make(entry, kind, aside)
+
+    check = _check(repo, "main")
+
+    _refused(check, base)
+    assert _codes(check) == [GIT_UNREADABLE]
+    assert "not a complete git folder" in check.findings[0].message
+
+
+@pytest.mark.parametrize("kind", ["folder", "fifo", "link"])
+def test_a_head_of_another_type_refuses(repo: Path, base: Path, kind: str) -> None:
+    head = repo / ".git" / "HEAD"
+    aside = head.rename(head.with_name("HEAD-aside"))
+    _make(head, kind, aside)
+
+    _refused(_check(repo, "main"), base)
+
+
 # --- a bare git folder on the climb, and git's environment (lead ruling 2026-12-04, bhn-ji8c r2b) -----------
 
 
@@ -905,19 +1125,30 @@ def test_a_bare_git_folder_is_refused_with_nothing_opened_in_it(
     assert _files(opened) == []
 
 
-_OVERRIDES = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]
+_OVERRIDES = [
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_REFERENCE_BACKEND",
+]
 
 
+@pytest.mark.parametrize("value", ["set", "empty"])
 @pytest.mark.parametrize("name", _OVERRIDES)
 @pytest.mark.parametrize("fixture", ["repo", "project"])
-def test_a_git_environment_override_refuses_in_git_and_outside_it(
-    fixture: str, request: pytest.FixtureRequest, base: Path, name: str
+def test_a_git_environment_override_present_refuses_in_git_and_outside_it(
+    fixture: str, request: pytest.FixtureRequest, base: Path, name: str, value: str
 ) -> None:
-    """Each override moves what git reads away from the `.git` the check finds, so the check refuses before it
-    reads anything, outside git too."""
+    """Each override moves what git reads away from the `.git` the check finds, so its presence, empty included,
+    refuses before anything is read, outside git too (lead ruling 2026-12-04, bhn-ji8c r4)."""
     project: Path = request.getfixturevalue(fixture)
+    setting = {"set": str(base / "other" / ".git"), "empty": ""}[value]
+    if name == "GIT_REFERENCE_BACKEND" and value == "set":
+        setting = "reftable"
 
-    check = _check(project, "main", environ={name: str(base / "other" / ".git")})
+    check = _check(project, "main", environ={name: setting})
 
     _refused(check, base)
     assert _codes(check) == [GIT_UNREADABLE]
@@ -925,12 +1156,14 @@ def test_a_git_environment_override_refuses_in_git_and_outside_it(
     assert check.findings[0].path is None
 
 
-def test_an_empty_git_environment_override_is_ignored(repo: Path, project: Path) -> None:
-    empty = dict.fromkeys(_OVERRIDES, "")
+def test_a_git_variable_that_only_stops_discovery_is_no_override(repo: Path, project: Path) -> None:
+    """`GIT_CEILING_DIRECTORIES` and `GIT_DISCOVERY_ACROSS_FILESYSTEM` are fail-closed stated limits: they are
+    not read, so the check reads as it does without them."""
+    other = {"GIT_CEILING_DIRECTORIES": str(repo), "GIT_DISCOVERY_ACROSS_FILESYSTEM": "0"}
 
-    assert _check(repo, "main", environ=empty).allowed
-    assert _check(project, "main", environ=empty).allowed
-    assert _codes(_check(repo, "trunk-7q", environ=empty)) == [NOT_MAIN_LINE]
+    assert _check(repo, "main", environ=other).allowed
+    assert _check(project, "main", environ=other).allowed
+    assert _codes(_check(repo, "trunk-7q", environ=other)) == [NOT_MAIN_LINE]
 
 
 def test_the_environment_is_the_process_environment_by_default(

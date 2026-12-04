@@ -488,10 +488,9 @@ seal the same label, merge them, and validate.
   points outside those reads MUST refuse the seal with its own finding, and MUST NOT count as outside git.
   A bare git folder at or above the project folder MUST refuse the seal with `version.git_unreadable`, named
   relative to the project if it is the project folder, else "an enclosing folder" (lead ruling 2026-12-04,
-  bhn-ji8c r2b). Any of git's environment overrides `GIT_DIR`, `GIT_COMMON_DIR`,
-  `GIT_WORK_TREE`, `GIT_INDEX_FILE` or `GIT_OBJECT_DIRECTORY` set non-empty MUST refuse the seal with
-  `version.git_unreadable` and the fixed text "git environment overrides are set" (lead ruling 2026-12-04,
-  bhn-ji8c r2b).
+  bhn-ji8c r2b). Any of GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY or
+  GIT_REFERENCE_BACKEND present in the environment, empty included, MUST refuse the seal with
+  version.git_unreadable (lead ruling 2026-12-04, bhn-ji8c r4).
   (Source: owner decision, clarify 2026-11-28; lead decision 003-Q2; ADR-0023 Decision 11. Also constitution
   VI, plan-review S7 and analyze check S7.)
 - **FR-024**: When a merge brings two different seals of one label, validation MUST report the collision and
