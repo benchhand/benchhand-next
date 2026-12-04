@@ -3260,11 +3260,13 @@ capabilities:
     purpose: 'The one quantity type of every contract: a value or a
       closed interval in a unit of one closed list, each unit with one
       dimension and an exact conversion to the canonical unit of its
-      dimension. The record service converts and compares quantities
-      in the canonical unit, and reports a unit that is unknown, of the
-      wrong dimension, incomparable or not finite as a finding, never as
-      a pass. Modules: benchhand_contracts.quantity and
-      benchhand_core/record/units.py.'
+      dimension. On main, record/units.py converts and compares
+      quantities in the canonical unit and reports an incomparable or
+      overflowing one as a finding (record.unit_incomparable,
+      record.unit_overflow), never as a pass. Planned, under bhn-gi0j:
+      the validator findings record.unit_unknown and
+      record.unit_dimension_mismatch. Modules:
+      benchhand_contracts.quantity and benchhand_core/record/units.py.'
     layer: core
     container: containers.md:record
     phase: 2
@@ -3286,10 +3288,12 @@ capabilities:
       (specs/005-record-model-extensions/spec.md:621;
       specs/005-record-model-extensions/data-model.md:50) are planned:
       the validator keyword that gives them is bead bhn-gi0j, not built.
-      The design-parameter capability of spec 005 is a separate entry.'
+      The design-parameter capability of spec 005 is a separate entry.
+      The entry is named at specs/005-record-model-extensions/plan.md:288
+      and its phase at plan.md:32-35.'
     source:
       kind: plan
-      ref: docs/design-plan.md:685
+      ref: specs/005-record-model-extensions/plan.md:288
     owner:
       - packages/benchhand-contracts
       - packages/benchhand-core
