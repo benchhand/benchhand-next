@@ -807,6 +807,26 @@ def test_completeness_with_bom_csv_missing_or_unreadable_skips_only_the_bom_row_
     ] == [(UNUSED_PART, "LMP-0012")]
 
 
+@pytest.mark.parametrize("role", ["context", "tooling"])
+def test_bom_csv_missing_still_names_the_skip_when_every_occurrence_is_context_or_tooling(
+    lamp_arm: Path, role: str
+) -> None:
+    def only_unbilled(assembly: dict[str, Any]) -> None:
+        for occurrence in assembly["occurrences"]:
+            occurrence["role"] = role
+        for sub in assembly["subassemblies"]:
+            for pn in sub.pop("parts"):
+                ident = f"{role}-{pn.lower()}"
+                assembly["occurrences"].append({"id": ident, "PN": pn, "role": role})
+                sub.setdefault("occurrences", []).append(f"@{ident}")
+
+    edit(lamp_arm, "assembly.yaml", only_unbilled)
+    (lamp_arm / "hw/bom.csv").unlink()
+    findings = validate(lamp_arm)
+    assert completeness_skips(findings) == [("hw/bom.csv", BOM_ROW_CHECK)]
+    assert MISSING_PART not in {finding.code for finding in findings}
+
+
 def test_completeness_leaves_a_part_folder_whose_part_yaml_does_not_read_to_the_reader(
     lamp_arm: Path,
 ) -> None:

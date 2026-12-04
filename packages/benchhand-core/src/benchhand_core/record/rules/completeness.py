@@ -128,7 +128,9 @@ def _skips(read: RecordRead, placed: Inventory | None) -> list[Finding]:
         return []
     if BOM in read.refused_paths:
         return [_skipped(BOM_ROW_CHECK, BOM, BOM_REFUSED_REASON)]
-    if _placed_parts(read, placed):
+    # The skip follows BOM availability, not the roles: a context or tooling-only assembly still has a check that
+    # didn't run (FR-043), so any placed part number no other finding names counts.
+    if {occurrence.pn for occurrence in placed.occurrences.values()} - _covered(read, placed):
         return [_skipped(BOM_ROW_CHECK, BOM, f"{BOM} doesn't read")]
     return []
 
