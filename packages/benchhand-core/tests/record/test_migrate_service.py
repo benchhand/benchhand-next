@@ -17,9 +17,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
+from benchhand_core.flow.findings import CONTRACT, NOT_YAML
 from benchhand_core.record.migrate import MigrationStatus, migrate, recovery, service, undo
 from benchhand_core.record.migrate.inventory import LOCK_NAME, OWNER_NAME, TEMP_SUFFIX
 from benchhand_core.record.model import as_json
+from benchhand_core.record.rules import stage_documents
 from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
@@ -65,6 +68,55 @@ def test_a_reference_record_migrates_and_validates_with_no_findings(source: Path
     assert validate(root, stage_outputs=shipped_stage_outputs()) == []
     load_record(root)
     assert not (root / "hw" / LOCK_NAME).exists()
+
+
+def _flow_with(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str | None) -> None:
+    """Point the packaged-flow source at a temporary file holding `text`, or at none."""
+    flow = tmp_path / "packaged-flow.yaml"
+    if text is not None:
+        flow.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(stage_documents, "_packaged_flow_text", lambda: flow.read_text(encoding="utf-8"))
+
+
+def _shipped_text_with_null_layout_outputs() -> str:
+    text = stage_documents._packaged_flow_text()
+    flow = yaml.safe_load(text)
+    flow["stages"]["layout"]["outputs"] = None
+    return yaml.safe_dump(flow)
+
+
+UNREADABLE_FLOWS = {
+    "missing": (None, CONTRACT),
+    "not_yaml": ("stages: [unclosed\n  - : :\n", NOT_YAML),
+    "schema_invalid": ("stages: {}\n", CONTRACT),
+    "explicit_null_outputs": (_shipped_text_with_null_layout_outputs(), CONTRACT),
+}
+
+
+@pytest.mark.parametrize(("text", "code"), UNREADABLE_FLOWS.values(), ids=UNREADABLE_FLOWS.keys())
+@pytest.mark.parametrize("apply", [False, True], ids=["dry-run", "apply"])
+def test_a_packaged_flow_that_does_not_read_refuses_with_a_named_finding_and_writes_nothing(
+    text: str | None, code: str, apply: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    before = _tree(root / "hw")
+    _flow_with(monkeypatch, tmp_path, text)
+    result = migrate(root, apply=apply)
+    assert result.status == MigrationStatus.refused
+    assert [(f.code, f.message) for f in result.findings] == [(code, "the packaged flow does not read")]
+    assert str(tmp_path) not in repr(result)  # FR-040: no host path
+    assert _tree(root / "hw") == before
+    assert _backups(root) == []
+
+
+def test_a_packaged_flow_that_does_not_read_refuses_a_current_record_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    assert migrate(root, apply=True).status == MigrationStatus.applied
+    _flow_with(monkeypatch, tmp_path, None)
+    result = migrate(root)
+    assert (result.status, _codes(result.findings)) == (MigrationStatus.refused, [CONTRACT])
 
 
 def test_a_prototype_part_without_a_render_default_or_a_designation_needs_no_migrate_rule(

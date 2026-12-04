@@ -40,7 +40,11 @@ from benchhand_core.record.migrate import recovery
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.recovery import Entry, Preimage
 from benchhand_core.record.migrate.rules import rewrite, rules_for
-from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
+from benchhand_core.record.rules.stage_documents import (
+    FlowUnreadableError,
+    StageOutputs,
+    shipped_stage_outputs,
+)
 from benchhand_core.record.validate import validate
 
 
@@ -235,7 +239,9 @@ def _plan(root: Path, from_version: int, product: Any) -> _Plan:
     return _Plan(Migration(status, from_version, tuple(changes), tuple(findings)), inventory)
 
 
-def _validate_copy(root: Path, plan: _Plan) -> tuple[tuple[Finding, ...], list[Finding]]:
+def _validate_copy(
+    root: Path, plan: _Plan, outputs: StageOutputs
+) -> tuple[tuple[Finding, ...], list[Finding]]:
     """The validation findings of a real copy of the migrated record, and any refusal or cleanup warning
     about the copy itself."""
     directory = Path(tempfile.mkdtemp(prefix="benchhand-migrate-"))
@@ -248,7 +254,7 @@ def _validate_copy(root: Path, plan: _Plan) -> tuple[tuple[Finding, ...], list[F
         incomplete = scanning.copy_complete(plan.inventory, copy)
         if incomplete is not None:
             return (), [incomplete]
-        return tuple(validate(copy, stage_outputs=shipped_stage_outputs())), notes
+        return tuple(validate(copy, stage_outputs=outputs)), notes
     except ScanError as failure:
         return (), [failure.finding()]
     finally:
@@ -258,12 +264,12 @@ def _validate_copy(root: Path, plan: _Plan) -> tuple[tuple[Finding, ...], list[F
             notes.append(recovery.cleanup_failed(documents.HW, failure, f"Delete {directory} by hand."))
 
 
-def _checked(root: Path, from_version: int, product: Any) -> _Plan:
+def _checked(root: Path, from_version: int, product: Any, outputs: StageOutputs) -> _Plan:
     """The plan, with the validation of its migrated copy in `remaining`."""
     plan = _plan(root, from_version, product)
     if plan.migration.status == MigrationStatus.refused:
         return plan
-    remaining, notes = _validate_copy(root, plan)
+    remaining, notes = _validate_copy(root, plan, outputs)
     findings = (*plan.migration.findings, *notes)
     refused = _blocking(remaining) or _blocking(notes)
     status = MigrationStatus.refused if refused else MigrationStatus.ready
@@ -364,7 +370,7 @@ def _write_one(run: _Run, change: FileChange) -> Finding | None:
     return None
 
 
-def _write_all(run: _Run, migration: Migration) -> Migration:
+def _write_all(run: _Run, migration: Migration, outputs: StageOutputs) -> Migration:
     for change in _write_order(migration.changes):
         refusal = _write_one(run, change)
         if refusal is not None:
@@ -373,7 +379,7 @@ def _write_all(run: _Run, migration: Migration) -> Migration:
         recovery.sync_parents(run.root, run.targets)
     except OSError as failure:
         return _stopped(run, migration, _not_durable(documents.HW, failure, run.recover()))
-    remaining = tuple(validate(run.root, stage_outputs=shipped_stage_outputs()))
+    remaining = tuple(validate(run.root, stage_outputs=outputs))
     if _blocking(remaining):
         note = error(
             "migrate.invalid_result",
@@ -425,9 +431,9 @@ def _backup_note(run: _Run) -> Finding:
     )
 
 
-def _fresh(run: _Run, from_version: int, product: Any) -> Migration:
+def _fresh(run: _Run, from_version: int, product: Any, outputs: StageOutputs) -> Migration:
     """Plan, back up the preimages, then write."""
-    plan = _checked(run.root, from_version, product)
+    plan = _checked(run.root, from_version, product, outputs)
     if plan.migration.status == MigrationStatus.refused:
         return plan.migration
     run.targets = [change.path for change in plan.migration.changes]
@@ -444,7 +450,7 @@ def _fresh(run: _Run, from_version: int, product: Any) -> Migration:
     meanwhile = _same_files(run, plan)
     if meanwhile is not None:
         return _stopped(run, migration, meanwhile)
-    return _write_all(run, migration)
+    return _write_all(run, migration, outputs)
 
 
 def _resume_check(run: _Run, changes: tuple[FileChange, ...], entries: list[Entry]) -> Finding | None:
@@ -469,7 +475,7 @@ def _resume_check(run: _Run, changes: tuple[FileChange, ...], entries: list[Entr
     return None
 
 
-def _resumed(run: _Run, from_version: int, product: Any) -> Migration:
+def _resumed(run: _Run, from_version: int, product: Any, outputs: StageOutputs) -> Migration:
     """Finish the apply that left the lock, from its COMPLETE backup."""
     entries = recovery.read_manifest(run.backup)
     if isinstance(entries, str):
@@ -485,15 +491,15 @@ def _resumed(run: _Run, from_version: int, product: Any) -> Migration:
         found = _resume_check(run, (), entries)
         if found is not None:
             return _stopped(run, resumed, found)
-        return _write_all(run, replace(resumed, backup=run.backup))
-    plan = _checked(run.root, from_version, product)
+        return _write_all(run, replace(resumed, backup=run.backup), outputs)
+    plan = _checked(run.root, from_version, product, outputs)
     migration = replace(plan.migration, recovery=resumed.recovery, backup=run.backup)
     if plan.migration.status == MigrationStatus.refused:
         return replace(migration, status=MigrationStatus.failed)
     found = _resume_check(run, plan.migration.changes, entries) or _same_files(run, plan)
     if found is not None:
         return _stopped(run, migration, found)
-    return _write_all(run, migration)
+    return _write_all(run, migration, outputs)
 
 
 def _backup_path(backup: Path) -> str:
@@ -616,18 +622,24 @@ def _run_for(root: Path, from_version: int, resume: bool) -> tuple[_Run | None, 
     return _abandon_and_start(root, held)
 
 
-def _owned_apply(root: Path, from_version: int, product: Any, resume: bool) -> Migration:
+def _owned_apply(
+    root: Path, from_version: int, product: Any, resume: bool, outputs: StageOutputs
+) -> Migration:
     started = _run_for(root, from_version, resume)
     if isinstance(started, Finding):
         return _refused(from_version, started)
     run, note = started
     if run is None:  # nothing was written before the backup was COMPLETE; the record was already v3
         cleared = recovery.clear_lock(root)
-        current = _current(root)
+        current = _current(root, outputs)
         found = (note, *current.findings, cleared)
         return replace(current, findings=tuple(finding for finding in found if finding is not None))
     try:
-        result = _resumed(run, from_version, product) if run.complete else _fresh(run, from_version, product)
+        result = (
+            _resumed(run, from_version, product, outputs)
+            if run.complete
+            else _fresh(run, from_version, product, outputs)
+        )
     except BaseException:
         if not run.complete:
             recovery.clear_lock(root)
@@ -661,7 +673,7 @@ def _held(root: Path) -> Finding | None:
     return recovery.owner_refusal(root) or (None if held is None else recovery.locked(root, held))
 
 
-def _current(root: Path) -> Migration:
+def _current(root: Path, outputs: StageOutputs) -> Migration:
     """A record_version 3 record: nothing to migrate, once no stopped migration holds it and it validates."""
     held = recovery.read_lock(root)
     if held is not None:
@@ -672,7 +684,7 @@ def _current(root: Path) -> Migration:
         f"the record is already record_version {RECORD_VERSION}; nothing to migrate",
         pointer="/record_version",
     )
-    remaining = tuple(validate(root, stage_outputs=shipped_stage_outputs()))
+    remaining = tuple(validate(root, stage_outputs=outputs))
     return Migration(MigrationStatus.current, RECORD_VERSION, findings=(note,), remaining=remaining)
 
 
@@ -689,17 +701,21 @@ def migrate(root: Path, *, apply: bool = False, resume: bool = False) -> Migrati
     found, product, refusals = source_version(root)
     if refusals or found is None:
         return _refused(found, *refusals)
+    try:  # loaded once, before any write, so a flow that doesn't read refuses the apply untouched (FR-026)
+        outputs = shipped_stage_outputs()
+    except FlowUnreadableError as failure:
+        return _refused(found, failure.finding())
     if apply and (found != RECORD_VERSION or resume):
         stale = _lock_state(root, resume)  # checked again once the run owns the record
         if isinstance(stale, Finding):
             return _refused(found, stale)
-        return _owned(root, lambda: _owned_apply(root, found, product, resume))
+        return _owned(root, lambda: _owned_apply(root, found, product, resume, outputs))
     held = _held(root)
     if held is not None:
         return _refused(found, held)
     if found == RECORD_VERSION:
-        return _current(root)
-    return _checked(root, found, product).migration
+        return _current(root, outputs)
+    return _checked(root, found, product, outputs).migration
 
 
 # --- undoing --------------------------------------------------------------------------------------------

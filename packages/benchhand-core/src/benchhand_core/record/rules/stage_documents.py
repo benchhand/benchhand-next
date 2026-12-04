@@ -15,14 +15,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from importlib.resources import files
 
-import yaml
+from benchhand_contracts import violations
 from benchhand_contracts.models.flow.flow_schema import FlowStage
 from benchhand_contracts.models.record.common_schema import Stage
+from pydantic import ValidationError
 
 from benchhand_core.flow.definition import Flow
+from benchhand_core.flow.findings import CONTRACT, NOT_YAML
+from benchhand_core.flow.loader import FLOW_FILE, FLOW_SCHEMA
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error, info
+from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.store import RecordRead
 
 StageOutputs = Mapping[str, Stage]
@@ -44,14 +48,44 @@ def stage_outputs(flow: Flow) -> StageOutputs:
     }
 
 
+class FlowUnreadableError(Exception):
+    """The packaged flow doesn't read; `code` is spec 001's flow-load code for why."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+    def finding(self) -> Finding:
+        """The refusal, which names no host path and carries no parser text (FR-040)."""
+        return error(self.code, FLOW_FILE, "the packaged flow does not read")
+
+
+def _packaged_flow_text() -> str:
+    return (files("benchhand_core.flow") / "data" / FLOW_FILE).read_text(encoding="utf-8")
+
+
 def shipped_stage_outputs() -> StageOutputs:
     """The stage-output map of the shipped flow, `flow/data/flow.yaml`.
 
-    The shipped file is validated against the generated flow model, not run through `load_flow`, which needs the
-    CEL host and the rule lists of spec 002 (`bhn-fl87`, `bhn-6dy`); a test shows the loader gives the same map."""
+    The shipped file is parsed and checked against the published flow schema, then built into the generated
+    flow model; it isn't run through `load_flow`, which needs the CEL host and the rule lists of spec 002
+    (`bhn-fl87`, `bhn-6dy`). A test shows the loader gives the same map. FlowUnreadableError when it is missing,
+    isn't YAML (`flow.load.not_yaml`), or breaks the schema or the model (`flow.load.contract`)."""
     # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 and bhn-6dy land.
-    source = (files("benchhand_core.flow") / "data" / "flow.yaml").read_text(encoding="utf-8")
-    return stage_outputs(Flow.model_validate(yaml.safe_load(source)))
+    try:
+        source = _packaged_flow_text()
+    except (OSError, UnicodeDecodeError) as failure:
+        raise FlowUnreadableError(CONTRACT) from failure
+    try:
+        data = parse_yaml(source)
+    except FormatError as failure:
+        raise FlowUnreadableError(NOT_YAML) from failure
+    if violations(FLOW_SCHEMA, data):
+        raise FlowUnreadableError(CONTRACT)
+    try:
+        return stage_outputs(Flow.model_validate(data))
+    except ValidationError as failure:
+        raise FlowUnreadableError(CONTRACT) from failure
 
 
 def _reached(stage: Stage, producer: Stage) -> bool:
@@ -99,8 +133,10 @@ def _stage_unknown(read: RecordRead) -> list[Finding]:
 
 
 def check(read: RecordRead, stage_outputs: StageOutputs | None) -> list[Finding]:
-    """The findings of every error `read` met that holds at the record's stage, then `record.no_parts`. With no
-    map, every error is a finding at every stage and part records are needed from layout on."""
+    """The findings of every error `read` met that holds at the record's stage, then `record.no_parts` (FR-014,
+    FR-015). With a map, a record whose product.yaml doesn't read has no known stage: only product.yaml's own
+    findings and `record.check_skipped` are given. With no map, every error is a finding at every stage and part
+    records are needed from layout on."""
     if stage_outputs is not None and read.product is None:
         return _stage_unknown(read)
     stage = read.product.flow.stage if read.product is not None else None

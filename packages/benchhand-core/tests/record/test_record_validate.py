@@ -225,6 +225,23 @@ def test_a_contract_valid_flow_gives_the_data_model_stage_outputs_and_they_reach
     assert found(validate(at_stage(template, Stage.layout), stage_outputs=outputs)) == {NO_PARTS}
 
 
+def test_a_flow_that_moves_a_document_to_another_stage_moves_it_in_the_stage_outputs() -> None:
+    example = flow_example()
+    stages = example["stages"]
+    source = next(name for name, stage in stages.items() if stage.get("outputs"))
+    target = next(name for name in stages if name != source)
+    moved = stages[source]["outputs"].pop(0)
+    if not stages[source]["outputs"]:
+        stages[source].pop("outputs")  # the schema wants a stage's outputs non-empty, or absent
+    stages[target]["outputs"] = [*(stages[target].get("outputs") or []), moved]
+    validate_contract(FLOW_ID, example)
+    assert DATA_MODEL_STAGE_OUTPUTS[moved] != target
+    assert stage_outputs(FlowDefinition.model_validate(example)) == {
+        **DATA_MODEL_STAGE_OUTPUTS,
+        moved: target,
+    }
+
+
 def test_with_no_stage_output_map_every_missing_document_is_reported_at_every_stage(template: Path) -> None:
     assert found(validate(at_stage(template, Stage.ground))) == {NO_PARTS}
     (template / "hw/assembly.yaml").unlink()
