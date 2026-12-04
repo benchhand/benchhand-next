@@ -96,6 +96,22 @@ with flow_lock(Path(sys.argv[1])):
 """
 """A flow write boundary stand-in: it holds only spec 001's flow lock until its input closes."""
 
+_BOUNDARY = """
+import json, sys
+from pathlib import Path
+
+from benchhand_core.record.store import flow_lock
+
+root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
+with flow_lock(root):
+    print("held", flush=True)
+    sys.stdin.readline()
+    (root / plan["path"]).write_text(plan["text"], encoding="utf-8")
+print("written", flush=True)
+"""
+"""A flow write boundary stand-in that publishes a decision (spec 001, FR-061): under the flow lock alone, it writes
+the decision file `plan` names once it reads a line."""
+
 
 # --- helpers ------------------------------------------------------------------------------------------------
 
@@ -345,6 +361,45 @@ def test_a_decision_id_is_allocated_under_the_flow_lock_so_two_writers_never_sha
     assert child == NEXT_FREE and mine == "DR-012"
     names = sorted(path.name for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[12]-*.md"))
     assert names == ["DR-011-child-decision.md", "DR-012-this-one.md"]
+
+
+def test_an_allocation_waits_for_a_boundary_writer_that_holds_only_the_flow_lock(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lead ruling 1 (bhn-6rao, spec 012 FR-005): spec 001's write boundary publishes a decision under the flow
+    lock alone. A transaction that allocates an id takes that lock first, so it waits while the boundary holds it
+    and then allocates past the boundary's decision; it never takes the same id."""
+    source = store.read_decision(lamp_arm, SOURCE_DECISION)
+    front = source.front.model_copy(update={"id": NEXT_FREE})
+    path, text = store.render_new_decision(dataclasses.replace(source, slug="boundary-decision", front=front))
+    waiting_or_done = wait_flagged(monkeypatch, "allocator")
+    results: list[Any] = []
+
+    def allocate() -> str:
+        try:
+            with store.RecordTransaction(lamp_arm, allocates=True) as transaction:
+                found = transaction.allocate_decision_id()
+                mine = dataclasses.replace(
+                    source, slug="this-one", front=source.front.model_copy(update={"id": found})
+                )
+                transaction.write(*store.render_new_decision(mine))
+            return found
+        finally:
+            waiting_or_done.set()
+
+    with writer(lamp_arm, {"path": path, "text": text}, _BOUNDARY) as process:
+        assert _line(process) == "held\n"
+        thread = run_in_thread("allocator", allocate, results)
+        assert waiting_or_done.wait(WAIT)
+        assert process.stdin is not None
+        process.stdin.write("publish\n")
+        process.stdin.flush()
+        assert finish(process) == "written\n"
+        thread.join(WAIT)
+
+    assert not thread.is_alive() and results == ["DR-012"]
+    names = sorted(path.name for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[12]-*.md"))
+    assert names == ["DR-011-boundary-decision.md", "DR-012-this-one.md"]
 
 
 def test_the_flow_lock_is_taken_before_the_record_transaction_lock(
