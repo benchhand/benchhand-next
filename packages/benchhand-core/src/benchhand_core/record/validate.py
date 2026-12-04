@@ -40,6 +40,7 @@ from benchhand_core.record.rules.completeness import (
     BOM_ROW_CHECK,
     UNUSED_CHECK,
     resolution,
+    unread_parts,
 )
 from benchhand_core.record.rules.completeness import check as completeness_check
 from benchhand_core.record.rules.margins import check as margins_check
@@ -83,7 +84,7 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     placed, findings = _placement(read)
     resolved = resolution(read, placed)
     if resolved is not None and read.assembly is not None:
-        findings.extend(role_checks.check(read.assembly, resolved))
+        findings.extend(role_checks.check(read.assembly, resolved, unread_parts(read, resolved)))
     if read.interfaces is not None and placed is not None:
         findings.extend(interfaces.check(read.interfaces, placed))
     findings.extend(retention_check(read, placed))

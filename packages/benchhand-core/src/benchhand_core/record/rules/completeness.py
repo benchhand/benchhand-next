@@ -78,6 +78,17 @@ def _covered(read: RecordRead, placed: Inventory) -> frozenset[str]:
     )
 
 
+def unread_parts(read: RecordRead, resolved: Mapping[str, roles.ResolvedOccurrence]) -> frozenset[str]:
+    """The placed part numbers whose part.yaml exists but didn't read: each has no part record, and the reader's
+    finding names its path. Such a part is refused, never absent (FR-026)."""
+    unread = {error.path for error in read.errors}
+    return frozenset(
+        found.pn
+        for found in resolved.values()
+        if found.pn not in read.parts and documents.part(found.pn).path in unread
+    )
+
+
 def _placed_parts(
     read: RecordRead, placed: Inventory, resolved: Mapping[str, roles.ResolvedOccurrence]
 ) -> frozenset[str]:

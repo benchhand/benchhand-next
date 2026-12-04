@@ -318,22 +318,32 @@ def _quantities(
     has it: rules/completeness.py reports it, or names its check as skipped."""
     findings: list[Finding] = []
     quantities = totals(rows)
+    candidates = dict.fromkeys(
+        occurrence.pn
+        for occurrence in placed.occurrences.values()
+        if occurrence.explicit and occurrence.pn in quantities
+    )
     counted = [
         occurrence
         for ident, occurrence in placed.occurrences.items()
         if resolved is None or (ident in resolved and resolved[ident].role in BOM_ROLES)
     ]
-    explicit_pns = dict.fromkeys(occurrence.pn for occurrence in counted if occurrence.explicit)
-    for pn in explicit_pns:
+    for pn in candidates:
         occurrences = [occurrence for occurrence in counted if occurrence.pn == pn]
-        quantity = quantities.get(pn)
-        if quantity is None or quantity == len(occurrences):
+        quantity = quantities[pn]
+        if quantity == len(occurrences):
             continue
         refs = ", ".join(occurrence.ref for occurrence in occurrences)
         message = f"BOM quantity of {pn} is {quantity}, but assembly.yaml places it {len(occurrences)} times"
         first = next(index for index, row in enumerate(rows) if row.pn == pn)
         findings.append(
-            error("bom.quantity", BOM, f"{message} ({refs})", pointer=pointer(first, "qty"), subject=pn)
+            error(
+                "bom.quantity",
+                BOM,
+                message + (f" ({refs})" if refs else ""),
+                pointer=pointer(first, "qty"),
+                subject=pn,
+            )
         )
     return findings
 

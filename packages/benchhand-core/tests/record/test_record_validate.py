@@ -24,6 +24,7 @@ from benchhand_contracts.models.flow.flow_schema import (
 )
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.record import documents
 from benchhand_core.record.errors import (
     RecordColumnError,
     RecordError,
@@ -2078,3 +2079,70 @@ def test_with_a_refused_inventory_no_role_rule_runs_and_the_bom_quantity_counts_
     assert not {finding.code for finding in findings} & ROLE_CODES
     # the tooling occurrence still counts, as it did before roles: three occurrences, a BOM row of three
     assert bom_quantity_subjects(lamp_arm) == []
+
+
+def test_a_bom_quantity_with_every_occurrence_resolving_to_tooling_is_a_finding(lamp_arm: Path) -> None:
+    def retool(assembly: dict[str, Any]) -> None:
+        for occurrence in assembly["occurrences"]:
+            if occurrence["PN"] == "LMP-0011":
+                occurrence["role"] = "tooling"
+
+    edit(lamp_arm, "assembly.yaml", retool)
+    assert bom_quantity_subjects(lamp_arm) == ["LMP-0011"]
+
+
+UNKNOWN_PN = "LMP-0099"
+
+
+def place_unrecorded(root: Path) -> None:
+    def place(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": "ghost", "PN": UNKNOWN_PN})
+        assembly["subassemblies"][1]["occurrences"].append("@ghost")
+
+    edit(root, "assembly.yaml", place)
+
+
+def test_an_explicit_occurrence_of_a_part_with_no_record_is_unknown_and_not_categorised(
+    lamp_arm: Path,
+) -> None:
+    place_unrecorded(lamp_arm)
+    codes = [finding.code for finding in validate(lamp_arm)]
+    assert codes == ["assembly.unknown_part"]
+
+
+def test_the_template_placeholder_is_covered_by_no_parts_from_the_parts_stage_on(template: Path) -> None:
+    parts_stage = SHIPPED_OUTPUTS["parts/"]
+    order = list(Stage)
+    for stage in order:
+        findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
+        expected = ["record.no_parts"] if order.index(stage) >= order.index(parts_stage) else []
+        assert [finding.code for finding in findings] == expected
+
+
+PART_BREAKS = {
+    "unreadable": lambda part: "PN: [\n",
+    "invalid": lambda part: yaml.safe_dump({**part, "make_buy": "nonsense"}, sort_keys=False),
+}
+
+
+@pytest.mark.parametrize("how", list(PART_BREAKS))
+def test_a_placed_part_whose_part_yaml_is_refused_gives_the_readers_error_and_no_category(
+    lamp_arm: Path, how: str
+) -> None:
+    path = lamp_arm / documents.part("LMP-0004").path
+    part = yaml.safe_load(path.read_text(encoding="utf-8"))
+    path.write_text(PART_BREAKS[how](part), encoding="utf-8")
+    findings = validate(lamp_arm)
+    refusals = [finding for finding in findings if finding.path == documents.part("LMP-0004").path]
+    assert refusals
+    assert {finding.severity for finding in refusals} == {Severity.error}
+    assert "assembly.category_ambiguous" not in {finding.code for finding in findings}
+
+
+def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:
+    place_existing(lamp_arm, "LMP-0017", "extra", role="product", context_group="mounting")
+    edit(lamp_arm, "assembly.yaml", lambda a: a["occurrences"][0].update(context_group="neighbours"))
+    findings = [f for f in validate(lamp_arm) if f.code in ROLE_CODES]
+    assert len(findings) >= 3
+    assert all("LMP-" not in f.message and "extra" not in f.message for f in findings)
+    assert all(f.subject is not None for f in findings)

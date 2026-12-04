@@ -685,10 +685,8 @@ def test_an_existing_part_with_role_product_or_kit_is_a_role_conflict(role: str)
     assert [(f.severity.value, f.pointer, f.subject) for f in findings] == [
         ("error", "/occurrences/0/role", f"{EXISTING}@a")
     ]
-    assert (
-        findings[0].message
-        == f"occurrence {EXISTING}@a is an existing part, which has no role product or kit"
-    )
+    assert EXISTING not in findings[0].message
+    assert findings[0].message == "an existing part has no role product or kit"
 
 
 @pytest.mark.parametrize("role", ["context", "tooling"])
@@ -802,7 +800,7 @@ def test_a_resolution_with_no_category_is_ambiguous() -> None:
     assert [(f.code, f.severity.value, f.pointer, f.subject) for f in findings] == [
         ("assembly.category_ambiguous", "error", "/occurrences/0", f"{EXISTING}@a")
     ]
-    assert "0" in findings[0].message
+    assert EXISTING not in findings[0].message
 
 
 def test_a_context_resolution_with_no_group_is_ambiguous() -> None:
@@ -819,7 +817,8 @@ def test_a_resolution_that_two_rows_match_is_ambiguous() -> None:
     )
     findings = ambiguous(found, rows=overlapping)
     assert [f.code for f in findings] == ["assembly.category_ambiguous"]
-    assert "2" in findings[0].message
+    assert [f.subject for f in findings] == [f"{MADE}@a"]
+    assert MADE not in findings[0].message
     assert ambiguous(found) == []
 
 
@@ -827,6 +826,14 @@ def test_an_occurrence_of_a_part_with_no_record_is_not_judged_for_its_category()
     found = resolved_one(FILLER)
     assert found["a"].category is None
     assert ambiguous(found) == []
+    assert ambiguous(found, unread={FILLER}) == []
+
+
+def test_an_occurrence_of_an_unread_part_is_not_judged_for_its_category_either() -> None:
+    """Its part record exists but didn't read: no default sourcing stands in for it, and the reader's finding blocks."""
+    found = resolved_one(MADE)
+    unset = {"a": dataclasses.replace(found["a"], sourcing=None)}
+    assert ambiguous(unset, unread={MADE}) == []
 
 
 def test_the_resolvers_category_is_the_sole_row_the_table_gives() -> None:

@@ -10,7 +10,7 @@ a record location and an occurrence's identity, never a value from the record.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 
 from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 from benchhand_contracts.models.record.part_schema import MakeBuy
@@ -49,46 +49,56 @@ def _is_existing(found: ResolvedOccurrence) -> bool:
     return found.sourcing is MakeBuy.existing
 
 
-def check(assembly: Assembly, resolved: Mapping[str, ResolvedOccurrence]) -> list[Finding]:
+def check(
+    assembly: Assembly,
+    resolved: Mapping[str, ResolvedOccurrence],
+    unread: Collection[str] = frozenset(),
+) -> list[Finding]:
     """Role conflicts, context groups stated off a context occurrence, customer-furnished equipment in a scene
-    group, and occurrences with no single filter category, in the order of `resolved`."""
+    group, and occurrences with no single filter category, in the order of `resolved`. `unread` holds the part
+    numbers whose part.yaml exists but didn't read."""
     indexes = _indexes(assembly)
     stated = {raw.id: raw.context_group for raw in reversed(assembly.occurrences or [])}
     findings: list[Finding] = []
     for ident, found in resolved.items():
         index = indexes.get(ident)
         if _is_existing(found) and found.role in (Role.product, Role.kit):
-            message = f"occurrence {found.identity} is an existing part, which has no role product or kit"
+            message = "an existing part has no role product or kit"
             findings.append(_finding(ROLE_CONFLICT, message, found, index, "role"))
         if stated.get(ident) is not None and found.role is not Role.context:
-            message = f"occurrence {found.identity} states a context group but its role isn't context"
+            message = "an occurrence states a context group but its role isn't context"
             findings.append(_finding(CONTEXT_GROUP_WITHOUT_CONTEXT, message, found, index, "context_group"))
         if _is_existing(found) and found.context_group in CUSTOMER_FORBIDDEN_GROUPS:
-            message = (
-                f"occurrence {found.identity} is customer-furnished equipment, which is existing or reference"
-            )
+            message = "customer-furnished equipment is existing or reference, and has no scene group"
             findings.append(_finding(CUSTOMER_GROUP, message, found, index))
-    findings.extend(category_findings(assembly, resolved))
+    findings.extend(category_findings(assembly, resolved, unread))
     return findings
 
 
 def category_findings(
     assembly: Assembly,
     resolved: Mapping[str, ResolvedOccurrence],
+    unread: Collection[str] = frozenset(),
     rows: Iterable[CategoryRow] = CATEGORY_ROWS,
 ) -> list[Finding]:
     """`assembly.category_ambiguous` for each occurrence that maps to no category of `rows` or to more than one
-    (FR-051). An occurrence whose part has no record yet is not judged: its sourcing is unknown, so its category
-    is open until the part record exists (the template's placeholder part number has none), and an explicit
-    occurrence of it has `assembly.unknown_part`."""
+    (FR-051). An occurrence whose part's sourcing is unknown is not categorised, and two faults leave it so:
+
+    - the part number has no part record yet. An explicit occurrence has `assembly.unknown_part`; the template's
+      implicit placeholder is covered by `record.no_parts` from the parts stage on.
+    - the part record exists but didn't read (its part number is in `unread`). No default stands in for a refused
+      document, so this rule can't judge it, and the reader's finding on that part.yaml blocks.
+    """
     indexes = _indexes(assembly)
     kept = tuple(rows)
     findings: list[Finding] = []
     for ident, found in resolved.items():
+        if found.pn in unread:
+            continue  # the reader's finding on its part.yaml blocks; no default stands in for it
         if found.sourcing is None:
-            continue
+            continue  # no part record: assembly.unknown_part or record.no_parts names the fault
         count = len(categories(found.role, found.context_group, found.sourcing, kept))
         if count != 1:
-            message = f"occurrence {found.identity} maps to {count} filter categories, not one"
+            message = "an occurrence maps to no filter category or to more than one"
             findings.append(_finding(CATEGORY_AMBIGUOUS, message, found, indexes.get(ident)))
     return findings
