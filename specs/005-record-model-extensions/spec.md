@@ -658,9 +658,10 @@ values to findings and depends on the type defined here.
   and when a listed unit lacks a dimension or a factor. (Source: owner decision, 2026-11-28; the oracle's
   `test_units_enum_and_module_units_are_one_list`.)
 - **FR-060**: The units rules MUST NOT reject a quantity that validates now, unless its unit has the wrong dimension
-  for its field. Such a quantity MUST give the finding of FR-053. This is the one exception to FR-046. It is a minor
-  change because such a value was already wrong in meaning, and no release tag yet exists to hold a reader to it
-  (research R7). (Source: FR-046; RULE-08; critique C1.)
+  for its field. Such a quantity MUST give the finding of FR-053. This is one of FR-046's two exceptions; the other is
+  a line break in a decision `title` or `people` item (FR-044). The units exception is a minor change because such a
+  value was already wrong in meaning, and no release tag yet exists to hold a reader to it (research R7). (Source:
+  FR-046; RULE-08; critique C1.)
 - **FR-061**: The quantity and its unit list MUST be defined once, in a new shared `common/quantity` contract. The
   `quantity` and `units` definitions of `record/common` MUST stay as aliases that refer to it. The move itself (block
   B1) MUST change no record's validity, and every reference to the aliases MUST still resolve. The dimension rule
@@ -897,8 +898,9 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **SC-009**: 100% of the records, examples and fixtures that validate before the change validate after it, with 0
   migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1
   `record.unit_dimension_mismatch` (FR-060).
-- **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, and each changed contract
-  shows one minor version bump.
+- **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, apart from the rules that
+  the 2.0.0 majors of `record/manufacturing-capabilities` and `record/decision` announce (FR-044). Every other changed
+  contract shows one minor version bump.
 - **SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the
   table differ in 0 units. For a fixed vector of finite values per unit, including 0 and a near-zero `deg_C` value,
   converting to the canonical unit and back gives the value within `1e-12 + 1e-12 × |value|`, in the unit stated.
