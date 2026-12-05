@@ -7,6 +7,7 @@ IR-085's no-traceback part: no command prints a traceback, and none exits 2 exce
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Callable
 from dataclasses import replace
@@ -401,3 +402,63 @@ def test_a_refused_setting_outside_the_record_table_leaves_the_command_running(
     assert status == OK, err
     assert out.startswith("0."), out
     assert "settings.invalid_value" in err
+
+
+def _config_file(isolated_host: Path, layer: str) -> Path:
+    """Where the edge looks for the ``layer``'s ``benchhand.toml`` on this host."""
+    folder = user_config_path(edge_module.APP_NAME) if layer == "user" else isolated_host
+    return folder / edge_module.CONFIG_FILE
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_an_unreadable_config_file_refuses_the_command_and_never_takes_the_defaults(
+    layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spec 009, FR-063 and FR-065: a file that can't be read at all is the stronger case of one that doesn't
+    parse, and only a missing file gives the defaults. A file the user lowered a limit in, then made unreadable,
+    would otherwise run at the default: the edge refuses the command with the loader's own finding, which names
+    the file alone (FR-064: exit 2, stderr only)."""
+    _write_config(isolated_host, **{layer: "[flow]\nmax_issues = 37\n"})
+    file = _config_file(isolated_host, layer)
+    file.chmod(0o000)
+    try:
+        status, out, err = _run_main_split(["version"], capsys)
+    finally:
+        file.chmod(0o600)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert "  settings.unreadable: " in err
+    assert "(EACCES)" in err
+    assert "max_issues" not in err and "37" not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_an_unreadable_config_file_leaves_the_config_reporter_running(isolated_host: Path) -> None:
+    """``doctor`` reports each configuration finding itself, so the refusal never stops it: it is the one command
+    that reads a file the others refuse (FR-063)."""
+    _write_config(isolated_host, project="[flow]\nmax_issues = 37\n")
+    file = _config_file(isolated_host, "project")
+    file.chmod(0o000)
+    try:
+        edge = edge_module.build_edge(None, Host.current())
+    finally:
+        file.chmod(0o600)
+    edge_module.require_readable_settings(edge, ["doctor"])
+    with pytest.raises(edge_module.EdgeFailed):
+        edge_module.require_readable_settings(edge, ["version"])
+
+
+def test_a_missing_config_file_still_gives_the_defaults(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only a missing file gives the defaults, with no finding (FR-061)."""
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert out.startswith("0."), out
+    assert "settings." not in err
