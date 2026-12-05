@@ -437,6 +437,30 @@ def test_an_unreadable_config_file_refuses_the_command_and_never_takes_the_defau
     assert "Traceback" not in err
 
 
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_a_dangling_config_link_inside_its_folder_refuses_the_command_and_never_takes_the_defaults(
+    layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #184 review r4, P1, fail closed (spec 009, FR-061, FR-063): the layer's benchhand.toml is a dangling link
+    to a file inside its own folder. It passes the containment check and its open finds no file, yet the entry is
+    there, so it is no missing file: the edge refuses the command with settings.unreadable and the errno's name,
+    naming the file alone and never the link's target (FR-064: exit 2, stderr only)."""
+    file = _config_file(isolated_host, layer)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.symlink_to("gone-settings.toml")
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert "  settings.unreadable: " in err
+    assert "(ENOENT)" in err
+    assert "gone-settings" not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 def test_an_unreadable_config_file_leaves_the_config_reporter_running(isolated_host: Path) -> None:
     """``doctor`` reports each configuration finding itself, so the refusal never stops it: it is the one command

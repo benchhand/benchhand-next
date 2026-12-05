@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tomllib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -268,8 +269,9 @@ def _host_path(file: Path, home: Path | None, *, folder: bool = False) -> str:
 
 
 def _read_source(source: _Source) -> tuple[bytes | None, FileIdentity | None, list[Finding]]:
-    """The bytes of one file, read once, and its identity as ``_read_whole`` gives it; None for a missing file, or
-    with a finding for one that can't be read or that resolves outside the folder that holds it."""
+    """The bytes of one file, read once, and its identity as ``_read_whole`` gives it; None for a file whose entry
+    ``lstat`` proves absent (``_entry_absent``), or with a finding for one that can't be read, a dangling link
+    included, or that resolves outside the folder that holds it."""
     if not _inside_its_folder(source.file):
         # ``_finding``, not ``described()``: a filesystem refusal, not a contract violation, whose fixed text
         # names the file and its folder by their display labels and quotes no path, link target or OS text.
@@ -279,12 +281,39 @@ def _read_source(source: _Source) -> tuple[bytes | None, FileIdentity | None, li
         return None, None, [with_fix]
     try:
         return *_read_whole(source.file), []
-    except FileNotFoundError:
-        return None, None, []
+    except FileNotFoundError as error:
+        if _entry_absent(source.file):
+            return None, None, []
+        # A present entry whose target is missing, such as a dangling link, isn't absent (PR #184 review r4, P1).
+        what = f"can't be read ({errno_name(error)})"
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
     except OSError as error:
         # The OS's message can quote the path, so only the errno name is kept (FR-065).
         what = f"can't be read ({errno_name(error)})"
         return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
+
+
+def _entry_absent(file: Path) -> bool:
+    """Whether ``file`` has no directory entry at all, which ``lstat`` proves: the file's own entry is missing, and
+    the folder that would hold it is a folder, or is itself absent by the same proof. A present entry whose target
+    is missing, a dangling link at the file or at a folder above it, is not absent, and nor is an entry the system
+    refuses to show; only a proven absence gives the defaults (spec 009, FR-061, FR-063)."""
+    try:
+        os.lstat(file)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    else:
+        return False
+    if file.parent == file:
+        return True
+    try:
+        return stat.S_ISDIR(os.stat(file.parent).st_mode)
+    except FileNotFoundError:
+        return _entry_absent(file.parent)
+    except OSError:
+        return False
 
 
 def _read_whole(file: Path) -> tuple[bytes, FileIdentity | None]:

@@ -587,3 +587,55 @@ def test_a_config_link_inside_its_folder_is_read(tmp_path: Path) -> None:
     assert loaded.reads == (
         ConfigRead(paths.user_file, in_project=False, sha256=_sha256(b"hook_timeout_s = 600\n")),
     )
+
+
+# --- PR #184 round 4: only an entry lstat proves absent is a missing file ---------------------------------------
+
+IN_ROOT_DANGLING = {
+    "user file": ("user", "file"),
+    "project file": ("project", "file"),
+    "user folder": ("user", "folder"),
+}
+
+
+@pytest.mark.parametrize("link", IN_ROOT_DANGLING.values(), ids=IN_ROOT_DANGLING.keys())
+def test_a_dangling_link_inside_its_folder_is_unreadable_never_a_missing_file(
+    tmp_path: Path, link: tuple[str, str]
+) -> None:
+    """PR #184 review r4, P1, fail closed (spec 009, FR-061, FR-063): a dangling link whose target would lie inside
+    the folder that holds it passes the containment check, then its open finds no file. That is no missing file:
+    the entry is there, so the loader refuses it with settings.unreadable and the errno's name, naming the file by
+    its display label alone, and never quotes the link's target. `folder` is the user's configuration folder as a
+    dangling link, so the file's own entry can't be found and the folder's link is what is there."""
+    which, at = link
+    paths = _paths(tmp_path, user="long_hook_timeout_s = 7200\n" if which == "project" else None)
+    file = paths.user_file if which == "user" else paths.project_file
+    assert file is not None
+    if at == "file":
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.symlink_to("gone-settings.toml")
+    else:
+        file.parent.parent.mkdir(parents=True, exist_ok=True)
+        file.parent.symlink_to("gone-folder", target_is_directory=True)
+
+    loaded = _load(paths)
+
+    display = OUTSIDE_WORDING[which][0]
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.message) == (SETTINGS_UNREADABLE, f"{display}: can't be read (ENOENT)")
+    assert "gone-" not in finding.model_dump_json()
+    assert str(tmp_path) not in finding.model_dump_json()
+    assert [read.in_project for read in loaded.reads] == ([False] if which == "project" else [])
+
+
+def test_a_file_whose_folders_are_missing_is_a_missing_file_with_no_finding(tmp_path: Path) -> None:
+    """The proof of absence walks up: neither the user's configuration folder nor the project folder exists, so
+    each file's entry is proven absent, and both give the defaults with no finding."""
+    paths = _paths(tmp_path)
+    assert paths.user_file is not None and paths.project_file is not None
+    assert not paths.user_file.parent.parent.exists() and not paths.project_file.parent.exists()
+
+    loaded = _load(paths)
+
+    assert loaded.findings == () and loaded.reads == ()
+    assert loaded.config.hook_timeout_s == 300
