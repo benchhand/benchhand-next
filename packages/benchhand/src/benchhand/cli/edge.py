@@ -534,8 +534,9 @@ def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` when the user's or the project's file sets a registered limit to a value that can't be
     applied, by the one rule every reader of a limit refuses by (``config.limit_refusals``; spec 009, FR-073, owner
     ruling REFUSE of 2026-12-05; spec 005, FR-081): a value of the wrong type, one the contract check pruned, or one
-    out of its range. The edge resolves every registered limit for every command, so each command reads each limit
-    and any such value refuses it, journal bounds included. The findings are the loader's or the resolver's own,
+    out of its range. Today every command reads every limit, through ``require_default_limits``, so any such value
+    refuses it, journal bounds included; when ``config get`` / ``config set`` land (bhn-4fhw), they pass only the
+    limits they read to ``limit_refusals`` (FR-075). The findings are the loader's or the resolver's own,
     each naming the file and the key and never the value, so no run takes the layer below for a limit a file set.
     The config reporter, ``doctor``, is exempt: it reports each finding itself and goes on. A file that exists and
     gave the loader no layer is refused earlier, by ``require_readable_settings``."""
