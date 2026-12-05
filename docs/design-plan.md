@@ -531,10 +531,10 @@ Code is reused only where it is already clean and fits the new boundaries (secti
 
 ## Steps (phased)
 
-Every phase ends at a review gate. When a phase's work is done:
-1. Write a phase summary in `docs/phases/phase-N.md (phases 0 and 1 share `phase-0-1.md`)`: what was built, what was left out and why, the open items, and how it was verified.
-2. Verify it by running it, not only through the test suite. Run the built services or CLI against a real project record (a copy of `benchhand-test-project`), and record the commands and their output in the summary.
-3. Stop. Send the summary to the owner and wait for approval before starting the next phase. Work for the next phase may sit on an unmerged branch, but it isn't merged and the phase box isn't ticked until the owner approves.
+Every phase ends at a review gate, and each gate is a release candidate ([docs/release/candidates.md](release/candidates.md)): the candidate `rc/vX.Y.Z-rc.N` is cut when the gate's work is done, and the owner approves it from its installed wheels. A phase may hold more than one gate. When a gate's work is done:
+1. Write a phase summary in `docs/phases/phase-N.md (phases 0 and 1 share `phase-0-1.md`)`: what was built, what was left out and why, the open items, and how it was verified. The release gate refuses the candidate's tag until the summary is merged.
+2. Verify it by running it, not only through the test suite. Install the candidate's wheels from its GitHub prerelease, run them against a real project record (a copy of `benchhand-test-project`), and record the commands and their output in the summary. The candidate's acceptance tests (`pytest -m rcN`) run the same components in CI.
+3. Stop. Send the summary and the candidate to the owner and wait for approval before starting the next phase. Work for the next phase may sit on an unmerged branch, but it isn't merged and the phase box isn't ticked until the owner approves. The approval closes the candidate's cut bead ("Cut X.Y.Z-rc.N") and is recorded for the release gate, which refuses the next candidate's tag without it.
 
 - [ ] **Phase 0: repo and contracts.**
   - Create the temporary `benchhand/benchhand-next` repo: uv workspace, pnpm `ui/`, CI, the complexity ratchet and the slopvac prose check. Keep the repo name in one place, `release.toml` (ADR-0015).
