@@ -12,6 +12,7 @@ import shutil
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 import typer.main
@@ -25,6 +26,7 @@ from benchhand.flags import RECORD_MIGRATION
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.config.limits import (
+    REGISTRY,
     SETTINGS_LIMIT_NOT_APPLIED,
     SETTINGS_LIMIT_OUT_OF_RANGE,
     SETTINGS_LIMIT_PROJECT_RAISE,
@@ -365,18 +367,33 @@ REPORTED_BAD_VALUES = {
 """Each bad limit value of the refusal matrix, and two of a record journal bound, which shares the gate."""
 
 
-def _stand_in_reporter(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+class Reported(NamedTuple):
+    """What the stand-in reporter was handed: each error finding's code, and each limit in force at a value that
+    isn't its default, by name, as its value and the source that set it."""
+
+    codes: tuple[str, ...]
+    changed: dict[str, tuple[int, str]]
+
+
+def _stand_in_reporter(monkeypatch: pytest.MonkeyPatch) -> list[Reported]:
     """Swap the CLI app for one whose ``doctor`` is a stand-in reporter: it records the code of each error finding
-    about the configuration that the edge hands it and returns, so ``main`` exits 0. ``doctor``'s own ``config``
-    check is bhn-95yf; this pins only what the edge gives it. A second command keeps the app a group."""
+    about the configuration that the edge hands it, and each limit's value in force that isn't its default, with
+    the source that set it, and returns, so ``main`` exits 0. ``doctor``'s own ``config`` check is bhn-95yf; this
+    pins only what the edge gives it. A second command keeps the app a group."""
     stand_in = typer.Typer()
-    seen: list[tuple[str, ...]] = []
+    seen: list[Reported] = []
+    defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
 
     def report(ctx: typer.Context) -> None:
         edge = ctx.find_object(Edge)
         assert edge is not None
         found = (*edge.loaded.findings, *edge.limits.findings)
-        seen.append(tuple(finding.code for finding in found if finding.severity.value == "error"))
+        changed = {
+            name: (value.value, value.source.value)
+            for name, value in edge.limits.values.items()
+            if value.value != defaults[name]
+        }
+        seen.append(Reported(tuple(f.code for f in found if f.severity.value == "error"), changed))
 
     stand_in.command("doctor")(report)
     stand_in.command("version")(lambda: typer.echo("stand-in"))
@@ -403,8 +420,50 @@ def test_a_bad_limit_value_leaves_the_config_reporter_running_with_its_finding(
     status, out, err = _run_main_split(["doctor"], capsys)
 
     assert status == OK, err
-    assert seen == [(code,)]
+    assert seen == [Reported((code,), {})]
     assert out == "" and err == ""
+
+
+MIXED_LAYERS = {
+    # A bad value in one layer and a valid lowered value of the same limit, flow.max_issues (default 100), in the
+    # other: the layer that holds the bad value, its text, the finding code, and the valid layer's text.
+    "user-valid-project-bad": ("project", '[flow]\nmax_issues = "37"\n', "settings.invalid_value", "user"),
+    "project-valid-user-bad": (
+        "user",
+        "[flow]\nmax_issues = 987654\n",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        "project",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", MIXED_LAYERS.values(), ids=MIXED_LAYERS.keys())
+def test_a_bad_limit_value_over_a_valid_lowered_one_leaves_the_config_reporter_running_with_both(
+    case: tuple[str, str, str, str],
+    isolated_host: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #210 review r1, P1 (spec 009, FR-073 and FR-076): one layer sets flow.max_issues to a bad value and the
+    other lowers it to a valid 37, so the value in force isn't the default. ``doctor`` still reaches dispatch, and
+    the edge hands it both the bad value's finding and the valid layer's value with its source; the default-only
+    guard of bhn-ut5o never stops the reporter. Every other command is still refused before dispatch."""
+    bad_layer, bad_text, code, valid_layer = case
+    seen = _stand_in_reporter(monkeypatch)
+    _write_config(isolated_host, **{bad_layer: bad_text, valid_layer: "[flow]\nmax_issues = 37\n"})
+
+    status, out, err = _run_main_split(["doctor"], capsys)
+
+    assert status == OK, err
+    assert seen == [Reported((code,), {"flow.max_issues": (37, valid_layer)})]
+    assert out == "" and err == ""
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == "" and "stand-in" not in err
+    assert f"  {code}: " in err
+    assert len(seen) == 1
 
 
 def test_a_refused_setting_outside_every_limit_table_leaves_the_command_running(

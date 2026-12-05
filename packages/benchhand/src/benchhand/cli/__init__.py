@@ -36,7 +36,7 @@ def main(args: Sequence[str] | None = None) -> None:
         require_readable_settings(edge, argv)
         require_known_limits(edge, argv)
         print_config_findings(edge, argv)
-        require_default_limits(edge)
+        require_default_limits(edge, argv)
     except EdgeFailed as failed:
         # An edge failure before dispatch: the finding on stderr and exit 2 (FR-064).
         typer.echo(f"error {failed}", err=True)

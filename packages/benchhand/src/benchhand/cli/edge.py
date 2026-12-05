@@ -98,8 +98,10 @@ REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
 CONFIG_REPORTERS = frozenset({"doctor"})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076). Every
-other command is refused when a file that exists gave no layer (``require_readable_settings``) or sets a limit to a
-value that can't be applied (``require_known_limits``), and prints any other finding on stderr and goes on."""
+other command is refused when a file that exists gave no layer (``require_readable_settings``), sets a limit to a
+value that can't be applied (``require_known_limits``) or has a limit in force at a value other than its default
+(``require_default_limits``, ``STUB(bhn-ut5o)``), and prints any other finding on stderr and goes on. Each check
+tells a reporter by ``reports_config``, the one rule."""
 
 ProjectOption = Annotated[
     Path | None,
@@ -452,13 +454,19 @@ def command_word(argv: Sequence[str]) -> str | None:
     return next((word for word in argv if not word.startswith("-")), None)
 
 
+def reports_config(argv: Sequence[str]) -> bool:
+    """Whether the command of ``argv`` is a config reporter (``CONFIG_REPORTERS``), which reports each configuration
+    finding and each limit's value in force itself and goes on, so no settings check of the edge refuses it."""
+    return command_word(argv) in CONFIG_REPORTERS
+
+
 def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
     """Print each configuration finding on stderr, unless the command reports it itself (FR-063), then each limit
     value the registry ignored (FR-074); the command goes on with the value in force. A limit value the loader or
     the registry refused never gets here: ``require_known_limits`` refuses the command first (FR-073). The line
     is fixed text with the finding's code and which file it is in: never a host path, a value or an error string
     from the system (FR-065)."""
-    if command_word(argv) in CONFIG_REPORTERS:
+    if reports_config(argv):
         return
     _print_load_findings(edge.loaded.findings)
     _print_limit_findings(edge.limits.findings)
@@ -509,7 +517,7 @@ def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
     the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). It is the same
     rule the record store refuses a save on. The finding names the file alone, never its
     text. The config reporter, ``doctor``, is exempt: it reports each finding itself."""
-    if command_word(argv) in CONFIG_REPORTERS:
+    if reports_config(argv):
         return
     unusable = edge.loaded.unusable
     if unusable:
@@ -531,18 +539,23 @@ def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
     each naming the file and the key and never the value, so no run takes the layer below for a limit a file set.
     The config reporter, ``doctor``, is exempt: it reports each finding itself and goes on. A file that exists and
     gave the loader no layer is refused earlier, by ``require_readable_settings``."""
-    if command_word(argv) in CONFIG_REPORTERS:
+    if reports_config(argv):
         return
     refusals = limit_refusals(edge.loaded.layers, edge.limits, edge.limits.values)
     if refusals:
         raise EdgeFailed(refusals, LIMIT_SETTINGS_MESSAGE)
 
 
-def require_default_limits(edge: Edge) -> None:
+def require_default_limits(edge: Edge, argv: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` when a limit's value in force isn't its entry's default, with one
-    ``settings.limit_not_applied`` finding per such limit, naming only the limit."""
+    ``settings.limit_not_applied`` finding per such limit, naming only the limit. The config reporter, ``doctor``,
+    is exempt, by the same rule as every other settings check (``reports_config``): it shows each limit's value in
+    force and each layer's finding and goes on (spec 009, FR-073, FR-076; PR #210 review r1, P1)."""
     # STUB(bhn-ut5o): each consumer reads its entry's default, not its resolved value, so a run that sets a limit
     # is refused rather than run with a value it would silently ignore. This check goes when the consumers read it.
+    # The reporter runs no consumer today; doctor's own probes must read their resolved doctor.* limits when they land.
+    if reports_config(argv):
+        return
     defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
     changed = sorted(name for name, value in edge.limits.values.items() if value.value != defaults[name])
     if changed:
