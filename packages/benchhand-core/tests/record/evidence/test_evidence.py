@@ -1282,7 +1282,7 @@ MOVED = ("translation_mm: [0, 0, 21.495]", "translation_mm: [5, 0, 21.495]")
 
 def move_ring_base(root: Path) -> None:
     """Move one placed occurrence (ring-base of LMP-0011) 5 mm along x, touching no part or interface."""
-    assembly = root / "hw/assembly.yaml"
+    assembly = root / "design/assembly.yaml"
     text = assembly.read_text(encoding="utf-8")
     assert MOVED[0] in text
     assembly.write_text(text.replace(*MOVED), encoding="utf-8")
@@ -1336,7 +1336,7 @@ def test_moving_a_product_occurrence_stales_the_product_exports(built: tuple[Pat
 
 def edit_assembly(root: Path, edit: Any) -> None:
     """Load hw/assembly.yaml, apply `edit` to the parsed data and write it back."""
-    path = root / "hw/assembly.yaml"
+    path = root / "design/assembly.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     edit(data)
     write_yaml(path, data)

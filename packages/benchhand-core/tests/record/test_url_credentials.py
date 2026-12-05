@@ -26,10 +26,10 @@ from benchhand_core.record.validate import validate
 
 SECRET_URL = "https://user:seeded-secret@example.com/sheet.pdf"  # gitleaks:allow (seeded test credential)
 REFUSED_URL = "https://user:seeded-secret@[not-ipv6/x"  # gitleaks:allow (seeded test credential)
-CAPABILITIES = "hw/manufacturing/capabilities.yaml"
-REQUIREMENTS = "hw/requirements.yaml"
-INTERFACES = "hw/interfaces.yaml"
-INSERT = "hw/parts/LMP-0008/part.yaml"
+CAPABILITIES = "design/manufacturing/capabilities.yaml"
+REQUIREMENTS = "design/requirements.yaml"
+INTERFACES = "design/interfaces.yaml"
+INSERT = "design/parts/LMP-0008/part.yaml"
 CALIBRATION_URL = "/profiles/0/calibrations/0/source/url"
 PREFERENCE_URL = "/preferences/0/source/url"
 # a route step's keys below its index are named only by the branch of its kind, so its public pointer masks them
@@ -273,12 +273,12 @@ def test_a_shared_source_definition_reached_through_a_purchase_and_a_preference_
 
 # --- each document that can hold a Common.source URL, through validate() ------------------------------------------
 
-PRODUCT = "hw/product.yaml"
-ASSEMBLY = "hw/assembly.yaml"
-MATERIALS = "hw/manufacturing/materials.yaml"
-SELECTION = "hw/manufacturing/selection.yaml"
-EVIDENCE = "hw/manufacturing/evidence.yaml"
-GUIDELINE = "hw/manufacturing/guidelines/fdm.yaml"
+PRODUCT = "design/product.yaml"
+ASSEMBLY = "design/assembly.yaml"
+MATERIALS = "design/manufacturing/materials.yaml"
+SELECTION = "design/manufacturing/selection.yaml"
+EVIDENCE = "design/manufacturing/evidence.yaml"
+GUIDELINE = "design/manufacturing/guidelines/fdm.yaml"
 FACT_SOURCE = "/*/0/*"  # below a fact: its sources and url, which only the known branch names, masked
 
 

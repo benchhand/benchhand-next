@@ -1957,7 +1957,7 @@ EXISTING_PN, TOOLING_PN, KIT_PN = "LMP-0013", "LMP-0014", "LMP-0016"
 
 def add_existing_part(root: Path, pn: str) -> None:
     """A part folder `pn` holding an existing part: a dimension range with its basis and sources, nothing else."""
-    folder = root / "hw/parts" / pn
+    folder = root / "design/parts" / pn
     folder.mkdir()
     part = {
         "PN": pn,
@@ -2033,7 +2033,7 @@ def test_us1_an_existing_occurrence_with_role_product_or_kit_is_a_role_conflict(
 
 
 def yaml_occurrences(root: Path) -> list[Any]:
-    return yaml.safe_load((root / "hw/assembly.yaml").read_text(encoding="utf-8"))["occurrences"]
+    return yaml.safe_load((root / "design/assembly.yaml").read_text(encoding="utf-8"))["occurrences"]
 
 
 def test_us1_a_context_group_on_a_product_occurrence_is_a_finding_without_the_value(lamp_arm: Path) -> None:

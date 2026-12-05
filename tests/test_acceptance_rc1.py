@@ -117,7 +117,9 @@ def test_the_installed_cli_reports_the_wheel_version(venv: Path, tmp_path: Path)
     assert _ok(tmp_path, venv / "bin" / "benchhand", "version").strip() == built.strip()
 
 
-def test_the_installed_wheels_dry_run_the_reference_record_and_refuse_apply(venv: Path, tmp_path: Path) -> None:
+def test_the_installed_wheels_dry_run_the_reference_record_and_refuse_apply(
+    venv: Path, tmp_path: Path
+) -> None:
     project = tmp_path / "lamp-arm"
     shutil.copytree(LAMP_ARM_HW, project / "hw")
     assert _ok(tmp_path, venv / "bin" / "python", "-c", MIGRATE_AND_VALIDATE, ROOT, project).strip() == "ok"
