@@ -51,11 +51,16 @@ LINGERER = textwrap.dedent("""
     time.sleep(600)
 """)
 
-# A command that leaves a grandchild behind and ends at once.
+# A command that leaves a grandchild behind and ends at once. It writes the pid the way the other
+# scripts do (a temp file, then os.replace), so a reader sees the file whole or not at all. The optional
+# second argument is a delay between opening the temp file and filling it: a test's injected slowness.
 LEAVER = textwrap.dedent("""
-    import subprocess, sys
+    import os, subprocess, sys, time
     grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    open(sys.argv[1], "w").write(str(grandchild.pid))
+    with open(sys.argv[1] + ".tmp", "w") as out:
+        time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)
+        out.write(str(grandchild.pid))
+    os.replace(sys.argv[1] + ".tmp", sys.argv[1])
 """)
 
 

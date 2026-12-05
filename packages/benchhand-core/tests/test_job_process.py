@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from benchhand_core.jobs.process import SupervisedProcess
 from conftest import Pids
-from job_support import FAMILY, LEAVER, LINGERER, python, running, wait_until
+from job_support import FAMILY, LEAVER, LINGERER, STARTUP_SECONDS, python, running, wait_until
 
 
 def spawn(argv: list[str], tmp_path: Path, grace_seconds: float = 0.5) -> SupervisedProcess:
@@ -53,12 +53,14 @@ def test_a_group_that_outlives_its_supervisor_is_killed(tmp_path: Path, pids: Pi
     pids.assert_gone(child, grandchild)
 
 
+@pytest.mark.parametrize("write_delay", ["0", "1.5"])
 def test_a_process_left_by_a_command_that_ended_dies_without_the_owner_doing_anything(
-    tmp_path: Path, pids: Pids
+    tmp_path: Path, pids: Pids, write_delay: str
 ) -> None:
     marker = tmp_path / "grandchild"
-    spawn(python(LEAVER, str(marker)), tmp_path)  # nobody polls, reaps or terminates it
-    assert wait_until(marker.exists, 30)
+    # nobody polls, reaps or terminates it; the delay is the command writing its pid slowly, as on a loaded host
+    spawn(python(LEAVER, str(marker), write_delay), tmp_path)
+    assert wait_until(marker.exists, STARTUP_SECONDS), f"the command never left its pid in {marker}"
     grandchild = int(marker.read_text())
     pids.known.append(grandchild)
     pids.assert_gone(grandchild)
