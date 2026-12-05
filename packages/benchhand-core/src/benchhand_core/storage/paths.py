@@ -205,6 +205,7 @@ class _Breach(Exception):
         self.errno_name = errno_name
         self.recovery = recovery
         self.cleanup = cleanup
+        self.position: str | None = None  # the folder's fixed-form place from the state directory (FR-065)
 
 
 def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
@@ -227,7 +228,29 @@ def _message(breach: _Breach, in_project: bool) -> str:
     if not breach.recovery:
         return f"A storage path {breach.why}, so it wasn't used{suffix}."
     where = "" if in_project else " of the state directory"
-    return f"A storage path{where} {breach.why}, so it wasn't used{suffix}.{_RECOVERY}"
+    return f"A storage path{where} {breach.why}, so it wasn't used{suffix}.{_folder_named(breach, in_project)}{_RECOVERY}"
+
+
+def _folder_named(breach: _Breach, in_project: bool) -> str:
+    """The sentence that names the folder a recovery is about, by a fixed form: inside the project, its escaped
+    root-relative component (FR-065); outside it, its position from the configured state directory, never a host
+    path (`_state_position`). Empty when the breach has no component to name."""
+    if in_project:
+        shown = _escaped("/".join(breach.parts))
+        return f" The folder is `{shown}`." if shown else ""
+    if breach.position:
+        return f" The folder is {breach.position}."
+    return " The folder is the state directory's project folder." if breach.parts else ""
+
+
+def _state_position(levels: int) -> str:
+    """A folder `levels` above the state directory, by position only: the state directory itself, its parent, or the
+    ancestor that many levels up."""
+    if levels <= 0:
+        return "the state directory itself"
+    if levels == 1:
+        return "the state directory's parent"
+    return f"the state directory's ancestor, {levels} levels up"
 
 
 def _cleanup_failed(name: str | None) -> Finding | None:
@@ -1165,16 +1188,19 @@ class StateAnchor(_Anchor):
         recovery. A folder that can't be made raises its `OSError`."""
         try:
             existing, missing = _absent_parts(state_dir)
-            fd = _open_state_anchor(existing)
+            fd = _open_state_anchor(existing, len(missing))
         except _Breach as breach:
             return _refusal(breach, in_project=False)
+        levels = len(missing)
         try:
             for name in reversed(missing):
+                levels -= 1
                 child = _enter(fd, name, (), _Create(_PRIVATE_FOLDER, exact=True))
                 os.close(fd)
                 fd = child
         except _Breach as breach:
             _close(fd)
+            breach.position = _state_position(levels)
             return _refusal(breach, in_project=False)
         except BaseException:
             _close(fd)
@@ -1195,27 +1221,46 @@ def _absent_parts(state_dir: Path) -> tuple[Path, list[str]]:
     """The last folder of `state_dir` that exists, and the names below it that don't, the deepest first."""
     existing = state_dir
     missing: list[str] = []
-    while not _exists(existing):
+    while not _exists(existing, len(missing)):
         missing.append(existing.name)
         existing = existing.parent
     return existing, missing
 
 
-def _open_state_anchor(path: Path) -> int:
-    """The folder `path` opened by its path, the user's choice; one this process can't open is a breach."""
+def _open_state_anchor(path: Path, levels: int) -> int:
+    """The folder `path`, `levels` above the state directory, opened by its path, the user's choice; one this process
+    can't open is a breach."""
     try:
         return os.open(path, _ANCHOR_FLAGS)
     except PermissionError as error:
-        raise _Breach((), _UNOPENABLE, errno.errorcode.get(error.errno or 0), recovery=True) from None
+        raise _unopenable(error, _state_position(levels)) from None
 
 
-def _exists(path: Path) -> bool:
-    """Whether `path` exists, not following a link at its last part; a folder above it this process can't search is
-    a breach."""
+def _unopenable(error: OSError, position: str) -> _Breach:
+    breach = _Breach((), _UNOPENABLE, errno.errorcode.get(error.errno or 0), recovery=True)
+    breach.position = position
+    return breach
+
+
+def _exists(path: Path, levels: int) -> bool:
+    """Whether `path`, `levels` above the state directory, exists, not following a link at its last part; a folder
+    above it this process can't search is a breach, named by its position."""
     try:
         os.stat(path, follow_symlinks=False)
     except FileNotFoundError:
         return False
     except PermissionError as error:
-        raise _Breach((), _UNOPENABLE, errno.errorcode.get(error.errno or 0), recovery=True) from None
+        raise _unopenable(error, _state_position(_blocker_levels(path, levels))) from None
     return True
+
+
+def _blocker_levels(path: Path, levels: int) -> int:
+    """How many levels above the state directory the folder is that stops a `stat` of `path`, `levels` above it: the
+    folder above the first part of the path, from the top, that can't itself be `stat`ed."""
+    lineage = [path, *path.parents]
+    for index in range(len(lineage) - 1, -1, -1):
+        try:
+            os.stat(lineage[index], follow_symlinks=False)
+        except OSError:
+            return levels + index + 1
+    return levels + 1

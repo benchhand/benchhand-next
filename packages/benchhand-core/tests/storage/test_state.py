@@ -431,6 +431,41 @@ _RECOVERY = "remove that empty folder, then retry."
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+@pytest.mark.parametrize(
+    ("depth", "component"),
+    [
+        (0, "the state directory's parent"),
+        (1, "the state directory's ancestor, 2 levels up"),
+    ],
+)
+def test_a_retry_over_an_external_leftover_names_the_folder_by_its_position_not_its_host_path(
+    project: Path, opened: list[StateOpening], depth: int, component: str
+) -> None:
+    """Round 11, medium (`paths.py:1213,1224`): the retry finding for a folder above an external state directory names
+    it by its position from that directory, in fixed text, and the host path appears nowhere in it."""
+    blocked = project.parent / "outer"
+    state_dir = blocked / "state" if depth == 0 else blocked / "mid" / "state"
+    previous = os.umask(0o700)
+    try:
+        _open(opened, project, state_dir)
+    finally:
+        os.umask(previous)
+    try:
+        retried = _open(opened, project, state_dir)
+        _refusal(retried, StateUnavailableReason.path_refused)
+        (finding,) = retried.findings
+        assert finding.code == "storage.path_refused"
+        assert "(EACCES)" in finding.message
+        assert f"The folder is {component}." in finding.message
+        assert finding.message.endswith(_RECOVERY)
+        assert str(project.parent) not in finding.message
+        assert "outer" not in finding.message
+        assert finding.path is None
+    finally:
+        blocked.chmod(0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
 def test_a_retry_over_a_state_folder_a_refused_creation_left_is_refused_and_removing_it_recovers(
     project: Path, opened: list[StateOpening]
 ) -> None:

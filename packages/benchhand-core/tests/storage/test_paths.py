@@ -676,6 +676,14 @@ def test_a_retry_over_a_folder_a_refused_creation_left_is_refused_naming_it_and_
         retried = _refused(_make_by_route(anchor, tmp_path, route), tmp_path, shown)
         assert retried.finding.message.endswith(_RECOVERY)
         assert ("of the state directory" in retried.finding.message) is route.startswith("state-")
+        if shown is not None:
+            assert f"The folder is `{shown}`." in retried.finding.message
+        else:
+            assert " The folder is the state directory" in retried.finding.message
+        if shown is not None:
+            assert f"The folder is `{shown}`." in retried.finding.message
+        else:
+            assert " The folder is the state directory" in retried.finding.message
         assert os.listdir(parent) == [name]
         (parent / name).rmdir()  # the recovery the finding gives: the empty folder left is removed
         made = _make_by_route(anchor, tmp_path, route)
@@ -685,6 +693,24 @@ def test_a_retry_over_a_folder_a_refused_creation_left_is_refused_naming_it_and_
             (parent / name).chmod(0o700)
     assert not isinstance(made, PathRefusal), made
     assert stat.S_IMODE((parent / name).stat().st_mode) == 0o700
+
+
+def test_a_retry_names_a_folder_with_a_newline_in_its_name_escaped_and_without_the_host_path(
+    anchor: ProjectAnchor, tmp_path: Path
+) -> None:
+    """Round 11 (FR-065): the existing name that blocks a retry is named by its root-relative component, a newline in
+    it written `%0A`, so the message holds no raw control character and no host path."""
+    with _root(anchor, RootName.staging) as staging, _folder(staging) as held:
+        first = held.make_private_child("a\nb")
+        assert isinstance(first, Folder), first
+        first.close()
+        retried = held.make_private_child("a\nb")
+    assert isinstance(retried, PathRefusal), retried
+    message = retried.finding.message
+    assert "The folder is `.benchhand/staging/a%0Ab`." in message
+    assert "\n" not in message
+    assert message.endswith(_RECOVERY)
+    assert str(tmp_path) not in message
 
 
 def _swap(parent: Path, name: str) -> os.stat_result:
