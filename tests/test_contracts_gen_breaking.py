@@ -960,8 +960,14 @@ def test_a_non_regular_allow_path_is_an_error(
         (lambda allow: (allow / WIDGET_FILE).write_text("allow = []\n"), "malformed"),
         (lambda allow: (allow / WIDGET_FILE).write_text("[[allow]\n"), "malformed: not valid TOML"),
         (lambda allow: (allow / "record-widget.tml").write_text(""), "not an allowance file"),
-        (lambda allow: _allow(allow, REQUIRED_ADDED, REQUIRED_ADDED), "allow.1: repeats an earlier allowance"),
-        (lambda allow: _allow(allow, REQUIRED_ADDED, name="record-widget.toml"), "allow.0.contract: belongs in"),
+        (
+            lambda allow: _allow(allow, REQUIRED_ADDED, REQUIRED_ADDED),
+            "allow.1: repeats an earlier allowance",
+        ),
+        (
+            lambda allow: _allow(allow, REQUIRED_ADDED, name="record-widget.toml"),
+            "allow.0.contract: belongs in",
+        ),
     ],
     ids=["no-entries", "not-toml", "other-suffix", "duplicate", "unencoded-name"],
 )
@@ -1067,7 +1073,9 @@ def _ruled(err: str) -> dict[str, str]:
 def _write_lib(repo: Path, defs: dict[str, Any]) -> None:
     path = repo / SCHEMAS_OUT / LIB
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"$id": "https://example.invalid/lib.schema.json", "x-version": "1.0.0", "$defs": defs}))
+    path.write_text(
+        json.dumps({"$id": "https://example.invalid/lib.schema.json", "x-version": "1.0.0", "$defs": defs})
+    )
 
 
 REF_NAME = {"$ref": "#/$defs/Name", "minLength": 1}
@@ -1082,7 +1090,9 @@ def _redirect_to_new(repo: Path, label: dict[str, Any]) -> None:
 
 def _redirect_nested(repo: Path, label: dict[str, Any]) -> None:
     """The change is under a ``$ref`` under a ``$ref``: Label refers to Text, and Text is tightened."""
-    defs: dict[str, Any] = {"$defs": {"Name": {"type": "string"}, "Label": {"$ref": "#/$defs/Text"}, "Text": label}}
+    defs: dict[str, Any] = {
+        "$defs": {"Name": {"type": "string"}, "Label": {"$ref": "#/$defs/Text"}, "Text": label}
+    }
     _released_change(repo, properties__name={"$ref": "#/$defs/Label", "minLength": 1}, **defs)
 
 
@@ -1093,7 +1103,9 @@ def _redirect_cross_file(repo: Path, label: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    "redirect", [_redirect_to_new, _redirect_nested, _redirect_cross_file], ids=["new-target", "nested", "cross-file"]
+    "redirect",
+    [_redirect_to_new, _redirect_nested, _redirect_cross_file],
+    ids=["new-target", "nested", "cross-file"],
 )
 def test_tightening_the_target_of_a_ruled_ref_in_the_same_step_voids_the_allowance(
     released_repo: Path, capsys: pytest.CaptureFixture[str], redirect: Any
@@ -1126,7 +1138,12 @@ TEXT = {"type": "string"}
     ("new", "after"),
     [
         (
-            {WIDGET: {"properties": {"name": {"$ref": "#/$defs/A"}}, "$defs": {"A": {"$ref": "#/$defs/B"}, "B": TEXT}}},
+            {
+                WIDGET: {
+                    "properties": {"name": {"$ref": "#/$defs/A"}},
+                    "$defs": {"A": {"$ref": "#/$defs/B"}, "B": TEXT},
+                }
+            },
             _resolved("#/$defs/A", _resolved("#/$defs/B", TEXT)),
         ),
         (
@@ -1137,7 +1154,12 @@ TEXT = {"type": "string"}
             _resolved(f"../{LIB}#/$defs/L", _resolved("#/$defs/M", TEXT)),
         ),
         (
-            {WIDGET: {"properties": {"name": {"$ref": "#/$defs/A"}}, "$defs": {"A": {"items": {"$ref": "#/$defs/A"}}}}},
+            {
+                WIDGET: {
+                    "properties": {"name": {"$ref": "#/$defs/A"}},
+                    "$defs": {"A": {"items": {"$ref": "#/$defs/A"}}},
+                }
+            },
             _resolved(
                 "#/$defs/A",
                 {"items": {"$ref": {"$ref": "#/$defs/A", "$cycle": f"{WIDGET}#/$defs/A"}}},
@@ -1234,12 +1256,18 @@ def test_a_resolved_change_past_a_bound_fails_closed(
 
     assert code == 1
     assert "allowed by" not in out
-    assert f"no allowance can apply to this change: its fingerprint can't be computed: the resolved change is over the {text}" in err
+    assert (
+        f"no allowance can apply to this change: its fingerprint can't be computed: the resolved change is over the {text}"
+        in err
+    )
     assert "fingerprint = " not in err
 
 
 def test_the_resolved_form_bounds_have_their_documented_defaults() -> None:
-    assert (breaking_fingerprint.MAX_RESOLVED_NODES, breaking_fingerprint.MAX_RESOLVED_DEPTH) == (100_000, 128)
+    assert (breaking_fingerprint.MAX_RESOLVED_NODES, breaking_fingerprint.MAX_RESOLVED_DEPTH) == (
+        100_000,
+        128,
+    )
 
 
 def test_a_copied_hint_for_a_non_bmp_pointer_is_valid_toml_and_matches(
@@ -1266,7 +1294,10 @@ def test_a_copied_hint_for_a_non_bmp_pointer_is_valid_toml_and_matches(
 @pytest.mark.parametrize(
     ("content", "start"),
     [
-        (_table(contract=json.dumps(f"record/{SECRET}.schema.json")), "allow.0.contract: belongs in the file"),
+        (
+            _table(contract=json.dumps(f"record/{SECRET}.schema.json")),
+            "allow.0.contract: belongs in the file",
+        ),
         (_table(pointer=json.dumps(f"/{SECRET}")) * 2, "allow.1: repeats an earlier allowance"),
         (_table(pointer=json.dumps(f"/{SECRET}")), "allow.0: matches no change reported since v1.0.0"),
     ],

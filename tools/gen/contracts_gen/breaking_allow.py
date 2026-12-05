@@ -346,8 +346,7 @@ def _parse_file(name: str, content: bytes) -> list[Entry]:
     for index, allowance in enumerate(parsed.allow):
         if allow_file_name(allowance.contract) != name:
             raise AllowlistError(
-                f"{label}: allow.{index}.contract: belongs in the file named after its contract, "
-                "not this one"
+                f"{label}: allow.{index}.contract: belongs in the file named after its contract, not this one"
             )
     return [Entry(name, index, allowance) for index, allowance in enumerate(parsed.allow)]
 
@@ -438,7 +437,9 @@ def _hint(comparison: Comparison, report: ContractReport, change: BreakingChange
     values = (report.rel_path, change.pointer, change.rule, report.old_version, report.new_version, printed)
     strings = [_toml_string(value or "") for value in values]
     if None in strings:
-        return "    no allowance can apply to this change: its pointer holds a lone surrogate, which TOML can't"
+        return (
+            "    no allowance can apply to this change: its pointer holds a lone surrogate, which TOML can't"
+        )
     text = ", ".join(f"{name} = {string}" for name, string in zip(names, strings, strict=True))
     return f"    allowance keys for {ALLOW_DIR}/{allow_file_name(report.rel_path)}: {text}"
 
