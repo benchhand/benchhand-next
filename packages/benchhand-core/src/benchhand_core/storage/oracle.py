@@ -39,7 +39,18 @@ any mode but 100644, with an index tag but `H` (assume-unchanged or skip-worktre
 than `GIT_OUTPUT_LIMIT` or that can't be read refuses the view (`Unjudged`): the check refuses what it can't copy
 as git reads it. So do more `.gitattributes` files than `ATTRIBUTE_FILE_LIMIT`, or more bytes of them together
 than `ATTRIBUTE_BYTES_LIMIT`, from the disk, the index and `HEAD` (each blob read once), counted before any view
-is written (round 6, finding 8). At most six views are written, so the folder holds at most six times that.
+is written (round 6, finding 8). Every copy is charged too (bhn-gqey.2, invariant 4): each file any view, route
+probe view or origin probe writes, one per path per view however many share a blob, is counted and summed
+against the same two limits before it is written, so the folder never holds more than they allow.
+
+**The effective source (bhn-gqey.2, invariant 5).** `origins` names, for each attribute a finding reports, the
+source whose line git's lookup picked in the view that gave it, in gitattributes(5)'s order for git 2.39
+(`$GIT_DIR/info/attributes`, then the `.gitattributes` of the path's folder and of each folder above it, the
+nearest first, then the user's file, then the system's). Git decides: a line that gives every attribute a probe
+value is placed just below one source at a time (the end of the path's own folder's `.gitattributes`, below
+`info/attributes`; the start of each `.gitattributes`; the start of a copy of the user's file, read through
+`storage.plain`), and the first source above which the probe doesn't come back is the one git used. A user's
+file that can't be read so names no source but refuses all the same.
 
 **The oracle, in each view.** Git keeps the bytes when, at checkin, `git hash-object -w --path=<path> --stdin`
 equals `git hash-object --no-filters --stdin` of them, and, at checkout, `git cat-file --filters --path=<path>
@@ -89,8 +100,8 @@ entry for them yet; that task swaps each constant for its registry entry, as for
 | Bound | Constant | Default | Ceiling |
 |---|---|---|---|
 | paths one check runs the oracle on | `ORACLE_PATH_LIMIT` | 10000 | 100000 |
-| `.gitattributes` files one check reads | `ATTRIBUTE_FILE_LIMIT` | 1000 | 16000 |
-| bytes of those files, together | `ATTRIBUTE_BYTES_LIMIT` | 16 MiB | 256 MiB |
+| `.gitattributes` files one check reads, and copies it writes | `ATTRIBUTE_FILE_LIMIT` | 1000 | 16000 |
+| bytes of those files, together, and of those copies | `ATTRIBUTE_BYTES_LIMIT` | 16 MiB | 256 MiB |
 """
 
 from __future__ import annotations
@@ -167,7 +178,8 @@ FORWARDED = (
 # has no entry for it yet (ADR-0024).
 ORACLE_PATH_LIMIT = 10_000
 # STUB(bhn-mol-9jv.9): the `.gitattributes` files one check reads, from the disk, the index and the committed tree
-# together, each blob once; default 1000, ceiling 16000. Spec 009's registry has no entry for it yet (ADR-0024).
+# together, each blob once, and the copies it writes, each one; default 1000, ceiling 16000. Spec 009's registry
+# has no entry for it yet (ADR-0024).
 ATTRIBUTE_FILE_LIMIT = 1_000
 # STUB(bhn-mol-9jv.9): the bytes of those files, together; default 16 MiB, ceiling 256 MiB. As above.
 ATTRIBUTE_BYTES_LIMIT = 16 * 1024 * 1024

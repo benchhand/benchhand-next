@@ -615,8 +615,10 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   | `storage.oracle_max_paths` | 10,000 | 100,000: ten times, as each path costs several git calls in each view | no | FR-071; `storage/oracle.py` `ORACLE_PATH_LIMIT` |
   | `storage.attribute_max_files` | 1,000 | 16,000 | no | FR-071, CWE-400; `storage/oracle.py` `ATTRIBUTE_FILE_LIMIT` |
   | `storage.attribute_max_bytes` | 16 MiB | 256 MiB | no | FR-071, CWE-400; `storage/oracle.py` `ATTRIBUTE_BYTES_LIMIT` |
+  | `storage.git_plain_file_max_bytes` | 16 MiB | 256 MiB | no | FR-063, FR-071, CWE-400; `storage/plain.py` `PLAIN_FILE_LIMIT` (bhn-gqey.2) |
 
-  The last six bound the tracking check (bhn-mol-9jv.8). Each is a constant marked `# STUB(bhn-mol-9jv.9)`,
+  The last seven bound the tracking check (bhn-mol-9jv.8, bhn-gqey.2). Each is a constant marked
+  `# STUB(bhn-mol-9jv.9)`,
   the git-runner bounds task, until spec 009's registry takes it.
 
 - **Not tunable**: an LFS pointer's 1 KiB, which the Git LFS pointer format fixes (R10). The fence hold times

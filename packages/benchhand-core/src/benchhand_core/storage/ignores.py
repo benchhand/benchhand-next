@@ -71,17 +71,32 @@ git's precedence (gitignore(5), gitattributes(5)).
   (`extensions.partialClone`, any `remote.<name>.promisor` or `remote.<name>.partialCloneFilter`, an
   `objects/info/promisor` or a `*.promisor` pack), a shallow clone (a `shallow` file), or any replace ref, replace
   setting or variable, or ref storage the check can't read (`storage.repository.replaced`). Each is read from the
-  configuration, the environment or the file system alone.
+  configuration, the environment or the file system alone, and every plain file through `storage.plain`
+  (bhn-gqey.2, invariant 3): a FIFO, a link, another kind of entry or one past `PLAIN_FILE_LIMIT` refuses.
+- `ignores.shadowed` when the tree git stages from isn't proven to be the project folder (bhn-gqey.2, invariant
+  1; `storage.repository.repository`): a `core.bare` that isn't false, a relative or empty `core.worktree`, or a
+  top of the working tree plus prefix, or a `core.worktree`, whose folder isn't the project's own by `st_dev`
+  and `st_ino`. `git add` would otherwise stage another folder's bytes at the record paths.
 - `ignores.shadowed` for an index entry below `.benchhand/` (in any case) marked assume-unchanged or
   skip-worktree (`git ls-files -v`), or a `core.ignoreStat`, `core.fsmonitor` or `index.sparse` that isn't false
   in any configuration file (round 6, finding 5): `git add` could then keep the index's old bytes in place of a
   record file's.
+- `ignores.shadowed` when git's stat data could take a changed record file for clean (bhn-gqey.2, invariant 2):
+  a `core.trustCtime` that isn't true, a `core.checkStat` that isn't `default`, a `core.untrackedCache` that
+  isn't false or `keep`, or a true `feature.manyFiles` (which turns that cache on), in any configuration file
+  (git-config(1), git 2.39). And last, once every other check passed: a tracked file below `.benchhand/` whose
+  index blob isn't the blob of its bytes on disk (for the managed LFS route, nor an LFS pointer to them) while
+  `git diff-files` takes its stat data for clean. A git built without `USE_NSEC` compares whole seconds of the
+  ctime, so a rewrite in the second the file was staged looks clean under git's defaults too.
+- Once any of the checks above refuses, no attribute view is written (bhn-gqey.2, invariant 4); every copy of a
+  `.gitattributes` any view writes is charged to the oracle's budget before it is written.
 - `ignores.converted`, decided by observing git, never by predicting it (lead rulings, round-3 re-plan, rounds
   4 to 6; `storage.oracle`). Each attribute view (checkin; the checkout of the index and of `HEAD`, each read
   as git reads it; a fresh checkout of `HEAD`; and the prospective index and `HEAD` with the managed file) is
   judged on its own, in isolation, with the user's conversion settings passed in. Attributes come first, from
   `git check-attr` in each view (`text`, `eol`, `crlf`, `working-tree-encoding`, `ident`, `filter`, `diff`,
-  `merge`), which runs no driver:
+  `merge`), which runs no driver. Each finding names the source whose line git's lookup picked for the
+  attribute in the view that gave it (`storage.oracle.origins`; bhn-gqey.2, invariant 5):
   - No configured code runs. A path whose `filter`, `diff` or `merge` is anything but `unspecified` or `unset`
     in any view names a driver git would run, so it is refused and no oracle runs on any path, save the managed
     LFS route. A configured filter, diff or merge driver named `unset` or `unspecified`, which `git check-attr`
