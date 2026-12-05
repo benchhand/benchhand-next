@@ -1121,6 +1121,17 @@ def test_the_managed_lfs_route_with_text_set_is_refused(project: Path) -> None:
 
 
 @pytest.mark.usefixtures("own_home")
+def test_text_auto_only_the_checkin_oracle_sees_is_refused(project: Path) -> None:
+    # `text=auto` normalises CRLF at checkin, and on checkout leaves a blob that holds CRLF as it is.
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** text=auto\n")
+    assert _attributes(project) == {"text"}
+    record, _ = _crlf_record(project)  # the failure this prevents
+    assert _git(project, "add", "--", record).returncode == 0
+    assert _stored(project, record) == b"a\nb\n"
+
+
+@pytest.mark.usefixtures("own_home")
 def test_an_encoding_only_the_checkout_oracle_sees_is_refused(project: Path) -> None:
     # `git hash-object` keeps bytes it can't read as UTF-16 (it warns), so only the checkout oracle shows the
     # change: git's checkout writes them as UTF-16. `git add` itself refuses them.

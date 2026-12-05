@@ -47,8 +47,8 @@ record files, in the real working tree with the managed files in place (FR-071; 
 round-1 rulings H1 and H2, bhn-mol-9jv.8). Setup MUST restore the managed files first, then call it, then write
 anything else; every seal MUST call it before it writes anything. Either MUST refuse on any error finding, and
 setup then removes the managed files its restore created (`remove_created`). It never re-implements git's
-matching: git matches and decides, and this module only sorts git's answer, using git's precedence
-(gitignore(5), gitattributes(5)).
+matching or conversion: git matches, converts and decides, and this module only sorts git's answer, using
+git's precedence (gitignore(5), gitattributes(5)).
 
 - The managed files must hold their managed content first. A managed file that is absent or differs is an
   error finding and nothing is asked of git: the rest of the check reads git's answer on the premise that the
@@ -59,34 +59,50 @@ matching: git matches and decides, and this module only sorts git's answer, usin
   `.benchhand/` and for every path below. The managed file outranks every other rule for the paths below it, so a
   parent `*.step` is no finding (R10). Any `.gitignore` below `.benchhand/` other than the managed one outranks
   it, and `git ls-files --cached --others` finds each such file wherever it is, whatever it holds.
-- `ignores.converted`, from `git check-attr --stdin -z` for `text`, `eol`, `working-tree-encoding`, `ident`,
-  `filter` and `crlf`, in the real tree: every `.gitattributes`, the managed one included, and every macro git
-  knows, as git applies them at checkin and checkout. What the managed file switches off can only come back from
-  a source that outranks it: `$GIT_DIR/info/attributes`, or a `.gitattributes` below `.benchhand/` (found as for
-  `.gitignore`). Any value but `unspecified` or `unset` is a finding, except the `filter=lfs` the managed file
-  itself gives a generated binary under the `lfs` choice. An `unspecified` `text` is a finding too whenever git's
-  effective `core.autocrlf` or `core.eol` is set, read with `git config --get`: git converts only then. An `unset`
-  `text` (the managed `-text`) passes whatever they hold.
+- `ignores.converted`, decided by observing git, never by predicting it (lead ruling, round-3 re-plan;
+  `storage.oracle`). Three checks decide, and `git check-attr` (`text`, `eol`, `crlf`, `working-tree-encoding`,
+  `ident`, `filter`) only words their findings, naming each attribute git gives a value:
+  - No filter runs. A path whose `filter` is anything but `unspecified` or `unset` in any view is refused and
+    no oracle runs on it, save the managed LFS route: under the `lfs` choice, on a path the managed LFS lines
+    match by this module's own list (`BINARY_EXTENSIONS`), never by git's answer, with every view giving
+    `filter=lfs` and `-text`. A configured filter driver named `unset` or `unspecified`, which `git
+    check-attr` can't tell from no filter, is refused, and every oracle call switches off the `lfs`, `unset`
+    and `unspecified` drivers.
+  - The attribute views agree: the working tree's, the index's and, when `HEAD` exists, the committed tree's,
+    the last two read with the managed `.gitattributes` at its managed content, as it will be committed. A
+    difference refuses, so a checkout can't apply other rules than the checkin did.
+  - The byte oracle keeps the bytes: at checkin `git hash-object --path` equals `git hash-object
+    --no-filters`, and at checkout `git cat-file --filters --path` of that blob gives the bytes back. It runs
+    on a fixed probe (both line endings, both `$Id$` forms) for every path, and on each existing record file's
+    own bytes, read from a descriptor opened without following a link. A record path that holds a link or
+    anything but a regular file is refused. The blob is written into a throwaway object folder, never into
+    the repository.
+  What the managed file switches off can only come back from a source that outranks it:
+  `$GIT_DIR/info/attributes`, a macro, or a `.gitattributes` below `.benchhand/` (found as for `.gitignore`).
+  `core.autocrlf` and `core.eol` are read with `git config --get`, only to word a line-ending finding.
+- `ignores.shadowed` for a repository boundary: a `.git` entry (file or folder) anywhere below `.benchhand/`,
+  found by the walk, or a gitlink (mode 160000) at or below it in the index, from `git ls-files
+  --format=%(objectmode)`. `git add` would stage a submodule there in place of the record files.
 - What is asked: fixed probes in each tracked zone (sealed text of each tracked extension and record snapshot
   files with each FR-032 and text extension, none and a folder), the two managed files, and the real files. With
   `paths=None` (setup) those are every entry below `.benchhand/` that isn't a folder, listed by a walk that opens
   each folder from the one above it without following a link and refuses past `MACHINE_WALK_LIMIT` entries.
-  With `paths` (a seal) they are the seal's complete planned file list. Only the managed files and `sealed/`
-  are asked about attributes: the managed `/*` ignores the rest of `.benchhand/`, so its attributes never reach
-  a commit.
+  With `paths` (a seal) they are the seal's complete planned file list; `.benchhand/` is still walked, for a
+  `.git` entry. Only the managed files and `sealed/` are asked about attributes: the managed `/*` ignores the
+  rest of `.benchhand/`, so its attributes never reach a commit. More than `ORACLE_PATH_LIMIT` of them is
+  refused.
 - A runner failure (git missing, a timeout, too much output, an unexpected exit or an answer that can't be
   read or classified) is an error finding of the stage that asked, never an empty result. So is a match from a
-  source this module can't name, and a walk that can't finish.
-
-The check refuses more than git would convert, by the lead's fail-closed ruling: a `crlf` value is refused although
-git reads `crlf` only while `text` is unspecified.
+  source this module can't name, and a walk that can't finish. Git exiting with an error on the bytes the
+  oracle feeds it is a change of those bytes.
 
 The bounds (ADR-0024). STUB(bhn-mol-9jv.9): spec 009's limit registry has no entry for the walk yet; that task
-swaps the constant for its registry entry, as for `storage.git`'s bounds.
+swaps the constant for its registry entry, as for `storage.git`'s bounds. `storage.oracle` holds
+`ORACLE_PATH_LIMIT`.
 
 | Bound | Constant | Default | Ceiling |
 |---|---|---|---|
-| entries below `.benchhand/` the setup check lists | `MACHINE_WALK_LIMIT` | 100000 | 1000000 |
+| entries below `.benchhand/` the check walks | `MACHINE_WALK_LIMIT` | 100000 | 1000000 |
 """
 
 from __future__ import annotations

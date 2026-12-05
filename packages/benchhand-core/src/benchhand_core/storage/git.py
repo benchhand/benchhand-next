@@ -153,9 +153,13 @@ class GitStore:
 
 
 class _Sink(Protocol):
-    def room(self) -> int: ...
+    def room(self) -> int:
+        """How many more bytes it takes before it refuses: its limit plus one, less what it holds."""
+        raise NotImplementedError
 
-    def add(self, chunk: bytes) -> None: ...
+    def add(self, chunk: bytes) -> None:
+        """Take `chunk`; `too_long` once past the limit."""
+        raise NotImplementedError
 
 
 class _Buffer:

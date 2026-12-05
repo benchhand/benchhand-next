@@ -144,9 +144,9 @@ class Scratch:
         self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None
     ) -> None:
         try:
-            shutil.rmtree(self.folder, ignore_errors=True)
-        except OSError:  # ignore_errors already swallows them; the folder is temporary
-            pass
+            shutil.rmtree(self.folder)
+        except OSError:
+            return  # a temporary folder left behind is no refusal
 
     def made(self) -> Path:
         """A new empty folder inside, for one object folder or index."""
