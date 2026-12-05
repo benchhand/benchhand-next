@@ -109,7 +109,7 @@ CASES: dict[str, Case] = {
     "anthropic-admin-api-key": tok("sk-ant-admin01-", WORD, 32),
     "anthropic-api-key": tok("sk-ant-api03-", WORD, 34),
     "artifactory-api-key": tok("AKCp", ALNUM, 60),
-    "artifactory-reference-token": tok(lead("reftkn"), ALNUM, 50),
+    "artifactory-reference-token": tok(lead("ref"), ALNUM, 50),
     "asana-client-id": kv("asana", 16, DIGITS, clean=V - 1),
     "asana-client-secret": kv("asana", 32, clean=V - 1),
     "atlassian-api-token": kv("jira"),
@@ -432,6 +432,11 @@ CASES: dict[str, Case] = {
 FORMS: dict[str, Case] = {
     "atlassian-prefix": tok("ATATT", WORD, 60),
     "aws-temporary": tok("ASIA", UPPER, 16),
+    "aws-a3t": tok("A3T", UPPER, 16),
+    "facebook-percent-encoded": parts(
+        fill(DIGITS, 15), "%7C", fill(WORD, 24), clean=f"{fill(DIGITS, 14)}%7C{fill(WORD, 24)}"
+    ),
+    "bintray": kv("bintray"),
     "flyio-machine": tok("fm2_", B64, 40),
     "netlify-prefix": tok("nfp_", ALNUM, 36),
     "notion-legacy": tok("secret_", ALNUM, 40),
@@ -480,6 +485,11 @@ FORMS: dict[str, Case] = {
         f"{_pem('BEGIN ENCRYPTED PRIVATE KEY')}\n{fill(B64, 20)}\n{_pem('END ENCRYPTED PRIVATE KEY')}",
         (fill(B64, 20),),
         f"{_pem('BEGIN CERTIFICATE')}\n{fill(B64, 20)}\n{_pem('END CERTIFICATE')}",
+    ),
+    "private-key-cut-header": Case(
+        f"{'-' * 5}BEGIN EC PRIVATE KEY {fill(B64, 20)}",
+        (fill(B64, 20),),
+        f"{'-' * 5}BEGIN EC PARAMETERS {fill(B64, 20)}",
     ),
     "private-key-pgp": Case(
         f"{_pem('BEGIN PGP PRIVATE KEY BLOCK')}{fill(B64, 20)}{_pem('END PGP PRIVATE KEY BLOCK')}",

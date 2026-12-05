@@ -88,7 +88,7 @@ VALUE = _class(_ALNUM_CHARS + "_-.=+/~:%")
 encoded one holds; never a space, quote or `@`."""
 ASSIGNED = _class(_ALNUM_CHARS + "_-.=+/")
 """A `key=value` value: a word, a token or a base64 text."""
-VALUE_START = _class(_ALNUM_CHARS + "_-.")
+VALUE_START = _class(_ALNUM_CHARS + "_-.=")
 """What a `key=value` value starts with, so a path, a URL's `//` or a `+`/`/` that only base64 holds is no value."""
 KEY_NAME = _class(_ALNUM_CHARS + "_-. \t")
 """The rest of a key after its needle: `_ACCESS_KEY` in `AWS_SECRET_ACCESS_KEY`, or the words of a phrase."""
@@ -101,11 +101,14 @@ SPACE = _class(_WHITESPACE)
 NONSPACE = _class(_WHITESPACE, negated=True)
 PEM_LABEL = _class(_ALNUM_CHARS + " _-")
 """An RFC 7468 label: letters, digits, spaces and single hyphens, `_` among them for a vendor's own label."""
+_PEM_WINDOW = 100
+"""How far after `-----BEGIN` a private key's label may name `PRIVATE KEY`: longer than any label RFC 7468 or
+RFC 4880 defines, and a bound, so reading the labels is linear."""
 _DASH = _class("-")
 _WORD_CHARS = frozenset(_ALNUM_CHARS + "_")
 _KEY_TAIL = 32
 """The most name characters a key may hold after its needle."""
-_GAP = 4
+_GAP = 5
 """The most quotes, brackets or blanks between a key and its operator, or between the operator and the value."""
 _CLOSERS = frozenset("\"'`])" + _WHITESPACE)
 """What may close a key: its quote, the bracket or parenthesis of `env["KEY"]` or `getenv("KEY")`, a blank."""
@@ -363,23 +366,25 @@ class Authorization:
 class PrivateKey:
     """A private key's body: after its `-----BEGIN <label>-----` line, whose label holds `PRIVATE KEY` (RFC 7468's
     `PRIVATE KEY`, `RSA PRIVATE KEY`, `ENCRYPTED PRIVATE KEY`, ...; RFC 4880's `PGP PRIVATE KEY BLOCK`), up to
-    its `-----END`, or to the end of the text when it has none. Each label runs to the next `-----`, so no two
-    overlap and reading them is linear."""
+    its `-----END`, or to the end of the text when it has none. A header cut short of its closing dashes still
+    counts. The label is read within `_PEM_WINDOW`, so reading the labels is linear."""
 
     ids: tuple[str, ...]
-    needles: tuple[str, ...] = ("-----begin", "-----", "private key", "-----end")
+    needles: tuple[str, ...] = ("-----begin", "private key", "-----end")
 
     def spans(self, scan: Scan) -> Iterator[Span]:
-        begin, dashes, label, footer = self.needles
+        begin, label, footer = self.needles
         for at in scan.occurrences(begin, True):
             start = at + len(begin)
-            close = scan.next(dashes, start, False)
-            if close < 0 or scan.run_end(PEM_LABEL, start) < close:
-                continue  # no closing dashes, or a label that isn't one
-            scan.work += close - start
-            if scan.folded.find(label, start, close) < 0:
-                continue
-            body = scan.run_end(_DASH, close)
+            window = min(scan.run_end(PEM_LABEL, start), start + _PEM_WINDOW + len(label))
+            scan.work += window - start
+            found = scan.folded.find(label, start, window)
+            if found < 0:
+                continue  # no label, or one that names no private key
+            rest = found + len(label)
+            if scan.folded.startswith(" block", rest):
+                rest += len(" block")
+            body = scan.run_end(_DASH, rest)
             stop = scan.next(footer, body, True)
             stop = len(scan.text) if stop < 0 else stop
             if stop > body:
@@ -520,6 +525,9 @@ _CLOUD: tuple[Rule, ...] = (
     # AWS IAM unique-ID prefixes for access keys (AKIA long-term, ASIA temporary, ABIA STS bearer, ACCA
     # context-specific) + 16 upper-case base32.
     _prefixed("aws-access-token", ("AKIA", "ASIA", "ABIA", "ACCA"), _r(UPPER_ALNUM, 16)),
+    # An early AWS access key ID: `A3T` + upper-case base32. AWS documents no such prefix; the row stays so the
+    # table redacts no less than before (the stricter outcome, recorded in the PR).
+    _prefixed("aws-access-token", ("A3T",), _r(UPPER_ALNUM, 16)),
     # Amazon Bedrock long-term API key: `ABSK` + base64; floor 64.
     _prefixed("aws-amazon-bedrock-api-key-long-lived", ("ABSK",), _r(B64, 64)),
     # Amazon Bedrock short-term API key: `bedrock-api-key-` + a base64 presigned URL of the service's host.
@@ -644,8 +652,9 @@ _CODE: tuple[Rule, ...] = (
     _prefixed("clojars-api-token", ("clojars_",), _r(ALNUM, 40), word=False, fold=True),
     # JFrog Artifactory API key: `AKCp` + base62; floor 60.
     _prefixed("artifactory-api-key", ("AKCp",), _r(ALNUM, 60)),
-    # JFrog reference token: base64 of `reftkn:...`; floor 50 after its lead.
-    _prefixed("artifactory-reference-token", (_b64_lead("reftkn"),), _r(ALNUM, 50)),
+    # JFrog reference token: base64 of `reftkn:...`, read from the base64 of its first three bytes, `ref`;
+    # floor 50 after them.
+    _prefixed("artifactory-reference-token", (_b64_lead("ref"),), _r(ALNUM, 50)),
     # Atlassian API token: `ATATT` + base64url; floor 60.
     _prefixed("atlassian-api-token", ("ATATT",), _r(B64URL, 60)),
     # Sourcegraph access token: `sgp_` + hex (with a `_`-joined instance id in the new format); floor 40.
@@ -765,8 +774,9 @@ _MESSAGING: tuple[Rule, ...] = (
     _prefixed("sendgrid-api-token", ("SG.",), _r(TOKEN_EQ, 50)),
     # Meta (Facebook) access token: `EAA` + base62; floor 100.
     _prefixed("facebook-page-access-token", ("EAA",), _r(ALNUM, 100)),
-    # Meta (Facebook) app access token: `<app id>|<app secret>`, the `|` also as `%7C`; floors 15 and 24.
-    Around(("facebook-access-token",), ("|", "%7c"), _r(DIGITS, 15), _r(WORD, 24), fold=True),
+    # Meta (Facebook) app access token: `<app id>|<app secret>`, the `|` also percent-encoded (`%7C`, so any
+    # `%`); floors 15 and 24.
+    Around(("facebook-access-token",), ("|", "%"), _r(DIGITS, 15), _r(WORD, 24)),
     # Sidekiq Enterprise and Pro gem source URL: `<user>:<secret>@gems.contribsys.com` or
     # `@enterprise.contribsys.com`, each 8 hex.
     Around(
@@ -850,7 +860,7 @@ _VENDORS: tuple[Rule, ...] = (
     _vendor("heroku-api-key", "heroku"),
     _vendor("hubspot-api-key", "hub spot"),
     _vendor("intercom-api-key", "intercom"),
-    _vendor("jfrog-api-key jfrog-identity-token", "jfrog", "artifactory", "xray"),
+    _vendor("jfrog-api-key jfrog-identity-token", "jfrog", "artifactory", "bintray", "xray"),
     _vendor("kucoin-access-token kucoin-secret-key", "kucoin"),
     _vendor("launchdarkly-access-token", "launch darkly"),
     _vendor("linear-client-secret", "linear"),
