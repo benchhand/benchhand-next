@@ -14,6 +14,7 @@ copy of the migrated lamp-arm record in tmp_path."""
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ from benchhand_core.config.load import LoadedConfig
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 
-from .test_record_transaction import PRODUCT, changed_pair, interrupted, record_files, tree
+from .test_record_transaction import PRODUCT, SOURCE_DECISION, changed_pair, interrupted, record_files, tree
 
 LOWERED = "4321"
 """The journal bound each broken file lowers, which no refusal may quote."""
@@ -244,3 +245,167 @@ def test_a_save_and_a_recovery_under_a_settings_file_edited_while_it_is_read_are
         _assert_refused(on_recovery, "settings.unreadable", tmp_path)
     assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == left
     assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+
+
+# --- PR #210 review r2, P1 (b): every limit the store reads, a work bound as much as a journal bound ---------
+
+CHANGED_BOM = ("Base plate", "Base plate revised")
+"""A title in the lamp-arm BOM, and what a valid new BOM text renames it to."""
+
+
+def _whole(root: Path) -> dict[str, bytes | None]:
+    """Every entry under `root`, a folder as None and a file by its bytes: the project folder, the record, the
+    settings file and any transaction state, which a refused save leaves as they were."""
+    return {
+        path.relative_to(root).as_posix(): None if path.is_dir() else path.read_bytes()
+        for path in sorted(root.rglob("*"))
+    }
+
+
+def _bom_texts(root: Path) -> dict[str, str]:
+    """Two BOM texts a save is given: a valid one that renames a part, and one that breaks the row contract, so a
+    save that checked it before the limit gate would give the contract's finding instead."""
+    old, new = CHANGED_BOM
+    current = (root / documents.BOM.path).read_text(encoding="utf-8")
+    assert old in current and new not in current
+    return {"valid": current.replace(old, new, 1), "breaks-its-contract": "not,a,bom\n1,2,3\n"}
+
+
+def _bad_file(tmp_path: Path, root: Path, layer: str, text: str) -> ConfigPaths:
+    paths = _paths(tmp_path, root)
+    file = paths.user_file if layer == "user" else paths.project_file
+    assert file is not None
+    file.write_text(text, encoding="utf-8")
+    return paths
+
+
+def _limit_findings(paths: ConfigPaths) -> list[str]:
+    """The loader's and the resolver's codes for the two files: proof that a case's value is a bad one."""
+    loaded = _loaded(paths)
+    ranged = [finding for found in resolve_limits(loaded.layers).by_limit.values() for finding in found]
+    return [finding.code for finding in (*loaded.findings, *ranged)]
+
+
+def _limit_choices(paths: ConfigPaths, layer: str) -> list[Callable[[], store.JournalLimits | None]]:
+    """How a save gets its limits: from a caller that holds both files, and, when the project's file is the bad
+    one, also from the store's own read of it."""
+    choices: list[Callable[[], store.JournalLimits | None]] = [lambda: _caller_limits(paths)]
+    if layer == "project":
+        choices.append(lambda: None)
+    return choices
+
+
+BAD_BOM_ROW_BOUNDS = {
+    "quoted": ('[record]\nmax_bom_rows = "4321"\n', "settings.invalid_value"),
+    "below-minimum": ("[record]\nmax_bom_rows = -4321\n", "settings.limit_out_of_range"),
+}
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("case", BAD_BOM_ROW_BOUNDS.values(), ids=BAD_BOM_ROW_BOUNDS.keys())
+@pytest.mark.parametrize("bom", ["valid", "breaks-its-contract"])
+def test_a_bom_save_under_a_bad_bom_row_bound_is_refused_with_its_finding_before_anything_is_checked_or_made(
+    lamp_arm: Path, tmp_path: Path, layer: str, case: tuple[str, str], bom: str
+) -> None:
+    """PR #210 review r2, P1 (b) (spec 009, FR-073, owner ruling REFUSE of 2026-12-05; spec 005, FR-041): the
+    layer's file sets `record.max_bom_rows`, which the store reads, to a value the loader or the resolver refuses.
+    A direct `save_document_text` of the BOM is refused with that finding, quoting no value and no host path,
+    before the text is checked, so a BOM that breaks its contract gets the same refusal; the target, the journal
+    and the project folder are left exactly as they were."""
+    text, code = case
+    paths = _bad_file(tmp_path, lamp_arm, layer, text)
+    assert code in _limit_findings(paths), "the case's value is a bad one"
+    new_bom = _bom_texts(lamp_arm)[bom]
+    before = _whole(lamp_arm)
+
+    for limits in _limit_choices(paths, layer):
+        with pytest.raises(RecordError) as on_save:
+            store.save_document_text(lamp_arm, documents.BOM, new_bom, limits=limits())
+        _assert_refused(on_save, code, tmp_path)
+        assert _whole(lamp_arm) == before
+
+
+BAD_WORK_BOUNDS = {
+    "matrix-bytes-quoted": ('[record]\nmax_matrix_bytes = "4321"\n', "settings.invalid_value"),
+    "bom-bytes-below-minimum": ("[record]\nmax_bom_bytes = -4321\n", "settings.limit_out_of_range"),
+    "document-depth-above-ceiling": (
+        "[record]\nmax_document_depth = 4321000\n",
+        "settings.limit_out_of_range",
+    ),
+    "yaml-aliases-below-minimum": ("[evidence]\nyaml_aliases = -4321\n", "settings.limit_out_of_range"),
+    "part-folders-not-an-integer": ("[record]\nmax_part_folders = 4321.5\n", "settings.invalid_value"),
+}
+"""Each other work bound the store reads, set to a value that can't be applied: the file's text and the code."""
+
+Save = Callable[[store.JournalLimits | None], object]
+
+
+def _store_saves(root: Path) -> dict[str, Save]:
+    """One call of each save of the store and of `recover`, each given a valid change or the record as it is. The
+    record save comes first, so the saves after it leave their changes in place."""
+    product = store.document_from_text(documents.PRODUCT, changed_pair(root)[PRODUCT])
+    record = store.load_record(root)
+    decision = store.read_decision(root, SOURCE_DECISION)
+    bom = _bom_texts(root)["valid"]
+    return {
+        "save_record": lambda limits: store.save_record(root, record, limits=limits),
+        "save_decision": lambda limits: store.save_decision(root, decision, limits=limits),
+        "save_document": lambda limits: store.save_document(root, documents.PRODUCT, product, limits=limits),
+        "save_document_text": lambda limits: store.save_document_text(root, documents.BOM, bom, limits=limits),
+        "recover": lambda limits: store.recover(root, limits=limits),
+    }
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("case", BAD_WORK_BOUNDS.values(), ids=BAD_WORK_BOUNDS.keys())
+def test_every_save_and_a_recovery_under_a_bad_work_bound_are_refused_with_its_finding_and_write_nothing(
+    lamp_arm: Path, tmp_path: Path, layer: str, case: tuple[str, str]
+) -> None:
+    """PR #210 review r2, P1 (b): the layer's file sets another work bound the store reads to a value the loader
+    or the resolver refuses. `save_document`, `save_document_text`, `save_record`, `save_decision` and `recover`
+    are each refused with that finding and leave the project folder as it was; so is the recovery of a killed
+    writer's journal, which stays for the next writer."""
+    text, code = case
+    saves = _store_saves(lamp_arm)
+    paths = _bad_file(tmp_path, lamp_arm, layer, text)
+    assert code in _limit_findings(paths), "the case's value is a bad one"
+    before = _whole(lamp_arm)
+
+    for name, save in saves.items():
+        for limits in _limit_choices(paths, layer):
+            with pytest.raises(RecordError) as on_save:
+                save(limits())
+            _assert_refused(on_save, code, tmp_path)
+            assert _whole(lamp_arm) == before, name
+    _assert_save_and_recovery_refused(lamp_arm, tmp_path, layer, text, code)
+
+
+NOT_READ_BY_THE_STORE = {
+    "flow-limit-quoted": ('[flow]\nmax_issues = "4321"\n', "settings.invalid_value"),
+    "provider-limit-below-minimum": ("[providers]\nhook_timeout_s = -4321\n", "settings.limit_out_of_range"),
+    "record-quote-limit-below-minimum": (
+        "[record]\nquote_max_chars = -4321\n",
+        "settings.limit_out_of_range",
+    ),
+}
+"""A bad value of a registered limit no save reads, the last one in the store's own `[record]` table."""
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("case", NOT_READ_BY_THE_STORE.values(), ids=NOT_READ_BY_THE_STORE.keys())
+def test_a_bad_value_of_a_limit_the_store_doesnt_read_never_refuses_a_save(
+    lamp_arm: Path, tmp_path: Path, layer: str, case: tuple[str, str]
+) -> None:
+    """The pin that keeps the one rule narrow (spec 009, FR-073; PR #210 review r1, medium): the store refuses
+    only for the limits it reads, never for every limit in a table, so a bad `flow.*`, `providers.*` or
+    `record.quote_max_chars` value leaves every save and a recovery running, and the BOM save writes its text."""
+    text, code = case
+    new_bom = _bom_texts(lamp_arm)["valid"]
+    saves = _store_saves(lamp_arm)
+    paths = _bad_file(tmp_path, lamp_arm, layer, text)
+    assert code in _limit_findings(paths), "the case's value is a bad one"
+
+    for limits in _limit_choices(paths, layer):
+        for save in saves.values():
+            save(limits())
+    assert (lamp_arm / documents.BOM.path).read_text(encoding="utf-8") == new_bom

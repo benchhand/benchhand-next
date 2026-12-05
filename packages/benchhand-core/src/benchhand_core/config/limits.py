@@ -336,7 +336,8 @@ def limit_refusals(
 ) -> tuple[Finding, ...]:
     """The one rule for a registered limit that a file which was read sets to a value that can't be applied, for
     every reader alike: the CLI edge, which reads every limit, and the record store, which reads the journal
-    bounds (spec 009, FR-073, owner ruling REFUSE of 2026-12-05; spec 005, FR-081). ``reads`` names the limits the
+    bounds and its work bounds (`record/store.py` `_STORE_READS`) (spec 009, FR-073, owner ruling REFUSE of
+    2026-12-05; spec 005, FR-081). ``reads`` names the limits the
     reader reads. Each refusal is the loader's or the resolver's own finding, which names the file and the key and
     never quotes the value:
 

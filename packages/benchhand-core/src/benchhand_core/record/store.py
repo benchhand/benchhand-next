@@ -59,7 +59,10 @@ files through one. The decisions this module takes where the spec leaves them op
   force. A caller that resolved them, from the user's and the project's files, passes `JournalLimits.resolved`;
   without one, every transaction, recovery included, and the boundary's settle of a journal take them from the
   project's own benchhand.toml (`journal_limits`, through `config.resolve_limits`, where a project may lower them
-  and never raise them), and refuse when that file can't be read. The entry bound is checked before any earlier
+  and never raise them), and refuse when that file can't be read. Every save and `recover` resolves them first,
+  before it checks what it was given or makes anything, and is refused when a settings file sets any limit the
+  store reads, a work bound as much as a journal bound, to a value that can't be applied (`_STORE_READS`,
+  `_store_limits`; spec 009, FR-073). The entry bound is checked before any earlier
   bytes are read, and the bytes left of the byte bound before each target is read, by the size of its no-follow
   handle. Recovery reads a journal within the same bounds.
 - **Decision ids.** `next_decision_id` is the project's one allocator, which spec 001's write boundary and
@@ -166,8 +169,15 @@ DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name sta
 # FR-041's work bounds on the reads below, each the default of its registry entry (`record/limits.py`). Each
 # default is an estimate well above the lamp-arm record.
 
+_STORE_READS: list[str] = []
+"""Every registered limit the store reads, the record journal's two bounds included: each `_work_limit` adds its
+own name as it is made, so a new bound can't be left out. A save and a recovery are refused, before anything is
+checked or made, when a settings file sets one of them to a value that can't be applied (`_store_limits`).
+STUB(bhn-ut5o): each work bound still takes its entry's default; only the journal's two take a file's value."""
+
 
 def _work_limit(name: str, unit: str) -> WorkLimit:
+    _STORE_READS.append(name)
     return WorkLimit(name, ENTRIES[name].default, unit)
 
 
@@ -1037,6 +1047,7 @@ def save_document(
     that breaks its contract creates nothing. The document is then rendered under the transaction's locks, because
     rendering reads the live file: the save creates the project folder, and the locks their lock files, when
     missing."""
+    limits = _store_limits(root, limits)
     _checked(spec, document)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
@@ -1059,6 +1070,7 @@ def save_document_text(
     or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
     read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`. The file it
     replaces is checked against the work bounds first, under the transaction's locks."""
+    limits = _store_limits(root, limits)
     _plain_parts(spec.path)
     _check_publishable(spec.path, text)
     document_from_text(spec, text)
@@ -1369,7 +1381,8 @@ def save_decision(root: Path, decision: Decision, *, limits: JournalLimits | Non
     """Write one decision record file as one `RecordTransaction`, and give what its start recovered. Its file
     name, front matter and id are checked first, which creates nothing; then, under the transaction's locks, the
     flow lock first, that no other file holds its id, and the write. `limits` are the journal's effective bounds
-    (`JournalLimits`), the registry defaults when not given."""
+    (`JournalLimits`), the project's own when not given (`_store_limits`)."""
+    limits = _store_limits(root, limits)
     key = str(as_json(decision.front).get("id", ""))
     target, _ = _checked_decision(key, decision)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
@@ -1388,6 +1401,7 @@ def save_record(root: Path, record: Record, *, limits: JournalLimits | None = No
     decision's id, and that the next read of each new text would accept it) run under the transaction's locks,
     the flow lock first, before its first write. A failure in any write restores every earlier byte and removes
     every file the save created (FR-006). Every folder it creates is linked durably (`_enter_folder`)."""
+    limits = _store_limits(root, limits)
     _check_record(record)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=_record_paths(record), limits=limits) as transaction:
@@ -1514,7 +1528,7 @@ def recover(root: Path, *, limits: JournalLimits | None = None) -> list[Finding]
     """Open the store for writing and write nothing: settle what an interrupted transaction left, as every write
     does first, and give `record.transaction_recovered` when it restored one. It refuses, as every write then
     does, with `record.transaction_unrecoverable` when the journal can't be restored."""
-    with RecordTransaction(root, limits=limits) as transaction:
+    with RecordTransaction(root, limits=_store_limits(root, limits)) as transaction:
         pass
     return transaction.recovered
 
@@ -1576,11 +1590,12 @@ class JournalLimits:
     def resolved(cls, loaded: LoadedConfig[Any], limits: ResolvedLimits) -> JournalLimits:
         """The effective bounds of `limits`, the values `resolve_limits` gave from the default, the layers of
         `loaded` and the command line. It fails closed, for the store and every caller that holds the user's file
-        alike: a file of `loaded` that exists and gave no layer, or a journal bound that can't be applied
-        (`config.limit_refusals`, the one rule every reader of a limit refuses by), refuses with the loader's or the
-        resolver's own finding, naming only the file and the key, so no bound a file may have lowered is taken as
-        its default (PR #184 review r5, P1; spec 009, FR-073)."""
-        refusals = loaded.unusable or limit_refusals(loaded.layers, limits, _JOURNAL_BOUNDS)
+        alike: a file of `loaded` that exists and gave no layer, or any limit the store reads (`_STORE_READS`: the
+        journal's two bounds and every work bound) that can't be applied (`config.limit_refusals`, the one rule
+        every reader of a limit refuses by), refuses with the loader's or the resolver's own finding, naming only
+        the file and the key, so no bound a file may have set is taken as its default (PR #184 review r5, P1; spec
+        009, FR-073; PR #210 review r2, P1)."""
+        refusals = loaded.unusable or limit_refusals(loaded.layers, limits, _STORE_READS)
         if refusals:
             raise RecordError(CONFIG_FILE, refusals[0].message, code=refusals[0].code)
         entries, total = (
@@ -1596,16 +1611,19 @@ def journal_limits(root: Path) -> JournalLimits:
     """The journal's bounds in force for the project at `root` when a caller gives none: the registry defaults,
     lowered by the project's own benchhand.toml (`config.resolve_limits`; a project may lower each and never raise
     it, spec 009, FR-072 to FR-074). It fails closed through `JournalLimits.resolved`: a project file that exists
-    and can't be read, parsed or checked, or a journal bound there that can't be applied, refuses the write with the
-    loader's or the resolver's own finding, naming only the file, since a bound the project may have lowered is
-    never taken as the default. A caller that also has the user's file, such as the CLI edge, loads both and passes
-    `JournalLimits.resolved` of that load instead."""
+    and can't be read, parsed or checked, or any limit the store reads that can't be applied there, refuses the
+    write with the loader's or the resolver's own finding, naming only the file, since a bound the project may have
+    set is never taken as the default. A caller that also has the user's file, such as the CLI edge, loads both and
+    passes `JournalLimits.resolved` of that load instead."""
     loaded = load_config(ConfigPaths(None, root / CONFIG_FILE), limit_paths=REGISTRY.key_paths())
     return JournalLimits.resolved(loaded, resolve_limits(loaded.layers))
 
 
-_JOURNAL_BOUNDS = frozenset({MAX_JOURNAL_ENTRIES.name, MAX_JOURNAL_BYTES.name})
-"""The limits the store reads from the settings files: the record journal's two bounds."""
+def _store_limits(root: Path, limits: JournalLimits | None) -> JournalLimits:
+    """The store's limit gate, which every save and `recover` passes first, before it checks what it was given and
+    before it makes anything: a caller's `limits`, which `JournalLimits.resolved` already gated, or the project's
+    own (`journal_limits`), which refuses for a bad value of any limit the store reads (spec 009, FR-073)."""
+    return limits if limits is not None else journal_limits(root)
 
 
 class RecordTransaction:
