@@ -465,12 +465,6 @@ def decision_files(root: Root) -> tuple[str, ...]:
     return tuple(documents.decision_path(name) for name in names)
 
 
-def highest_decision(root: Root) -> int:
-    """The highest decision id a decision file is named with, 0 when there is none."""
-    found = (DECISION_FILE.fullmatch(name) for name in _names(root, documents.DECISIONS_DIR))
-    return max((number(match["id"]) for match in found if match), default=0)
-
-
 def _names(root: Root, folder: str) -> list[str]:
     """The entries of the project folder `folder`, reached without following a link; none when it's absent."""
     try:

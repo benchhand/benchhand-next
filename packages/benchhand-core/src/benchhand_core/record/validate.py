@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordMissingError
+from benchhand_core.record.errors import RecordMissingError, RecordTransactionError
 from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.model import Requirements, as_json
 from benchhand_core.record.rules import (
@@ -140,6 +140,9 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     if not (root / documents.DESIGN).is_dir():
         return RecordMissingError(documents.DESIGN, "the project has no design/ directory").findings()
     read = read_record(root)
+    unsettled = [found for found in read.errors if isinstance(found, RecordTransactionError)]
+    if unsettled:  # an open, interrupted or changing transaction: the record is not judged, and never valid
+        return [finding for found in unsettled for finding in found.findings()]
     findings = stage_documents.check(read, stage_outputs)
     findings.extend(decisions.check(read))
     findings.extend(urls.check(read))

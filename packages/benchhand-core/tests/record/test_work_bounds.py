@@ -926,12 +926,21 @@ def test_an_oversize_trials_file_refuses_the_save_before_an_earlier_file_is_repl
     assert {path: path.read_bytes() for path in (lamp_arm / "design").rglob("*") if path.is_file()} == before
 
 
-def test_a_write_only_matrix_is_replaced_by_an_in_bounds_text_save(lamp_arm: Path) -> None:
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_write_only_matrix_is_refused_since_its_earlier_bytes_cant_be_journalled(lamp_arm: Path) -> None:
+    """A save is one record transaction, which journals each target's earlier bytes before its first write (005
+    FR-081): a file this user may not read can't be put back, so it is refused, unchanged."""
     target = lamp_arm / MATRIX
+    before = target.read_bytes()
     text = target.read_text(encoding="utf-8") + "REQ-001,T,x,planned,\n"
     target.chmod(0o200)
     try:
-        store.save_document_text(lamp_arm, documents.VERIFICATION, text)
+        with pytest.raises(RecordError) as caught:
+            store.save_document_text(lamp_arm, documents.VERIFICATION, text)
     finally:
         target.chmod(0o644)
-    assert target.read_text(encoding="utf-8") == text
+    assert (caught.value.path, caught.value.message) == (
+        MATRIX,
+        "cannot be read: the system refused it (EACCES)",
+    )
+    assert target.read_bytes() == before

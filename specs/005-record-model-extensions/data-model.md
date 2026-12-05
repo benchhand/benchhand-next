@@ -344,7 +344,7 @@ A store-level unit of several file writes (FR-006, FR-080, FR-081). It is a func
 
 | Step | Rule |
 | --- | --- |
-| lock | take the writer lock `.benchhand/record-txn/lock`; a held lock refuses with `record.busy` |
+| lock | take spec 001's `.benchhand/flow/.lock` first when the transaction writes a flow-effect target or allocates a decision id (`bhn-6rao`, 012 FR-005). Then take the writer lock `.benchhand/record-txn/lock`, never the reverse. A held writer lock refuses with `record.busy` |
 | allocate | a new decision id is chosen under the lock, the next free `DR-###` |
 | resolve | each target resolves under the record root with no symlink component and is a regular file or absent, else `record.path_refused` and nothing is written |
 | journal | write each target's earlier bytes, or its absence, to `.benchhand/record-txn/journal/` and flush it; then bump the generation |
@@ -382,6 +382,16 @@ writes it through a temporary file and a rename.
   one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
   `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
+- **Journal bounds** (FR-081, ADR-0024): the registry limits `record.max_journal_entries` (10 000 files) and
+  `record.max_journal_bytes` (64 MiB) bound a transaction's journal. A write past one gives `record.too_large`.
+  Recovery past one gives `record.transaction_unrecoverable`. A project's `benchhand.toml` may lower each bound.
+  Each case below refuses a write or a recovery with its `settings.*` finding, not the default:
+  - The loader gets no bytes or no TOML from the file.
+  - The file sets a value that fails its contract at a journal bound or anywhere in `[record]`: quoted,
+    wrong-typed or not a table.
+  - The file sets a bound out of its range.
+
+  The CLI edge stops a run when the user's file sets a value that fails its contract there, or a bound out of range.
 - **Safe text** (FR-082): a finding names a JSON Pointer, a code and safe labels (a PN, an id), and never the
   rejected value, a free-text answer, a URL or a host path. The rule `record/rules/urls.py` gives
   `record.url_credentials` (warning) for a `Common.url` value that carries userinfo, naming its pointer only.

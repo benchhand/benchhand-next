@@ -135,6 +135,8 @@ The record table of benchhand.toml. Each field is a limit in spec 009's limit re
 | `max_document_bytes` | `integer` | no | The largest other record file, in bytes (spec 007, FR-041) |
 | `max_document_depth` | `integer` | no | How many levels a record file may nest (spec 007, FR-041) |
 | `max_part_folders` | `integer` | no | The most part folders a record may hold (spec 007, FR-041) |
+| `max_journal_entries` | `integer` | no | The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081) |
+| `max_journal_bytes` | `integer` | no | The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081) |
 | `quote_max_chars` | `integer` | no | The most characters of a quote a finding shows (spec 007, FR-040) |
 
 ### `EvidenceSettings`
