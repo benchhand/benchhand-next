@@ -609,6 +609,15 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   | `storage.max_git_file_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | no | FR-066, R8 |
   | `storage.lease_heartbeat_s` | 5, minimum 1 | 10, so that the expiry stays at least 3 heartbeats | no | R12 |
   | `storage.lease_stale_s` | 30, minimum 30 | 480 | no | R12 |
+  | `storage.git_output_max_bytes` | 4 MiB | 64 MiB | no | FR-063, FR-071; `storage/git.py` `GIT_OUTPUT_LIMIT` |
+  | `storage.git_timeout_s` | 30 | 300: ten times, as a hung git holds a seal for the whole wait | no | FR-063, FR-071; `storage/git.py` `GIT_TIMEOUT_SECONDS` |
+  | `storage.tracking_walk_max_entries` | 100,000 | 1,000,000: ten times, as every entry is opened and asked about | no | FR-071; `storage/ignores.py` `MACHINE_WALK_LIMIT` |
+  | `storage.oracle_max_paths` | 10,000 | 100,000: ten times, as each path costs several git calls in each view | no | FR-071; `storage/oracle.py` `ORACLE_PATH_LIMIT` |
+  | `storage.attribute_max_files` | 1,000 | 16,000 | no | FR-071, CWE-400; `storage/oracle.py` `ATTRIBUTE_FILE_LIMIT` |
+  | `storage.attribute_max_bytes` | 16 MiB | 256 MiB | no | FR-071, CWE-400; `storage/oracle.py` `ATTRIBUTE_BYTES_LIMIT` |
+
+  The last six bound the tracking check (bhn-mol-9jv.8). Each is a constant marked `# STUB(bhn-mol-9jv.9)`,
+  the git-runner bounds task, until spec 009's registry takes it.
 
 - **Not tunable**: an LFS pointer's 1 KiB, which the Git LFS pointer format fixes (R10). The fence hold times
   and SQLite's `busy_timeout` have no number yet. Each becomes an entry when the task that sets it lands.

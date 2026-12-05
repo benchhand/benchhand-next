@@ -1399,6 +1399,32 @@ def test_a_different_managed_attributes_file_in_the_index_or_the_commit_is_judge
 
 
 @pytest.mark.usefixtures("own_home")
+def test_a_different_managed_file_in_the_index_is_judged_without_the_working_trees_files(
+    project: Path, tmp_path: Path
+) -> None:
+    # Round 6, finding 1: the prospective view reads the index's files alone, as a fresh checkout of the commit
+    # the seal makes does, with no working-tree fallback. Only the untracked top-level `* -text` keeps the bytes in
+    # every view this working tree reads; overlaying the index's own managed file (round 4's mutation) hid that.
+    _set_up(project, SealedBinaries.git)
+    _staged_attributes(project, b"sealed/** eol=crlf\n")
+    (project / _MACHINE / GITATTRIBUTES).unlink()
+    _restore(project, SealedBinaries.git)  # the working tree holds the managed content again
+    (project / GITATTRIBUTES).write_bytes(b"* -text\n")  # never staged
+    record = f"{_RECORD}/model.py"
+    assert _only(project, None, "differ between the working tree, the index") == (IGNORES_CONVERTED,)
+    assert _only(project, (record,), "differ between the working tree, the index") == (IGNORES_CONVERTED,)
+    _plant(project, record, b"a\nb\n")  # the failure this prevents: a clone of that commit writes CRLF
+    assert _git(project, "add", "-f", "--", record).returncode == 0
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    assert _git(project, *identity, "commit", "-q", "-m", "seal").returncode == 0
+    assert _stored(project, record) == b"a\nb\n"
+    clone = tmp_path / "clone"
+    cloned = subprocess.run(["git", "clone", "-q", str(project), str(clone)], env=_GIT_ENV, check=False)
+    assert cloned.returncode == 0
+    assert (clone / record).read_bytes() == b"a\r\nb\r\n"
+
+
+@pytest.mark.usefixtures("own_home")
 @pytest.mark.parametrize("where", ["index", "commit"])
 @pytest.mark.parametrize(
     "data", [_MANAGED_GIT + b"\n", _MANAGED_GIT.replace(b"\n", b"\r\n")], ids=["trailing newline", "CRLF"]

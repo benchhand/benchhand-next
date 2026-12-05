@@ -63,15 +63,25 @@ git's precedence (gitignore(5), gitattributes(5)).
   must be tracked (a seal's planned file, a probe, a managed file) that any rule ignores, the managed file's
   own rules included, is refused: git would leave it out (lead ruling 3, round 4). Setup's other paths keep the
   managed file's intentional exclusions (see `check_tracking`).
-- Before any git command that can read an object, a repository that could fetch one refuses (lead ruling 2,
-  round 5; `storage.repository`): a partial clone or a promisor remote (`extensions.partialClone`, any
-  `remote.<name>.promisor` or `remote.<name>.partialCloneFilter`, an `objects/info/promisor` or a `*.promisor`
-  pack), or a shallow clone (a `shallow` file). Each is read from the configuration or the file system alone.
+- Before any git call, benchhand's own environment refuses (round 6, `storage.oracle.environment`):
+  `GIT_ATTR_SOURCE`, and a relative or empty `HOME` or `XDG_CONFIG_HOME`. The check judges only that environment:
+  a shell the user runs later, with other variables, is outside what any check can see.
+- Before any git command that can read an object, a repository that could fetch one, or replace one, refuses
+  (lead ruling 2, round 5; round 6, finding 2; `storage.repository`): a partial clone or a promisor remote
+  (`extensions.partialClone`, any `remote.<name>.promisor` or `remote.<name>.partialCloneFilter`, an
+  `objects/info/promisor` or a `*.promisor` pack), a shallow clone (a `shallow` file), or any replace ref, replace
+  setting or variable, or ref storage the check can't read (`storage.repository.replaced`). Each is read from the
+  configuration, the environment or the file system alone.
+- `ignores.shadowed` for an index entry below `.benchhand/` (in any case) marked assume-unchanged or
+  skip-worktree (`git ls-files -v`), or a `core.ignoreStat`, `core.fsmonitor` or `index.sparse` that isn't false
+  in any configuration file (round 6, finding 5): `git add` could then keep the index's old bytes in place of a
+  record file's.
 - `ignores.converted`, decided by observing git, never by predicting it (lead rulings, round-3 re-plan, rounds
-  4 and 5; `storage.oracle`). Each attribute view (the working tree, the index and, when `HEAD` names a
-  commit, the committed tree) is judged on its own, in isolation, with the user's conversion settings passed
-  in. Attributes come first, from `git check-attr` in each view (`text`, `eol`, `crlf`,
-  `working-tree-encoding`, `ident`, `filter`, `diff`, `merge`), which runs no driver:
+  4 to 6; `storage.oracle`). Each attribute view (checkin; the checkout of the index and of `HEAD`, each read
+  as git reads it; a fresh checkout of `HEAD`; and the prospective index and `HEAD` with the managed file) is
+  judged on its own, in isolation, with the user's conversion settings passed in. Attributes come first, from
+  `git check-attr` in each view (`text`, `eol`, `crlf`, `working-tree-encoding`, `ident`, `filter`, `diff`,
+  `merge`), which runs no driver:
   - No configured code runs. A path whose `filter`, `diff` or `merge` is anything but `unspecified` or `unset`
     in any view names a driver git would run, so it is refused and no oracle runs on any path, save the managed
     LFS route. A configured filter, diff or merge driver named `unset` or `unspecified`, which `git check-attr`
@@ -86,14 +96,17 @@ git's precedence (gitignore(5), gitattributes(5)).
     view gives `filter=lfs diff=lfs merge=lfs -text` and the `sealed/**` line's `-eol -working-tree-encoding
     -ident`. The same values from any other source, or on any other path, refuse (lead clarification, round
     4). A path on the route never enters the oracle; it must only be a regular file.
-  - The byte oracle keeps the bytes in every view (lead ruling 1, round 5): at checkin `git hash-object
-    --path` equals `git hash-object --no-filters`, and at checkout `git cat-file --filters --path` of that
-    blob gives the bytes back. It runs on a fixed probe (both line endings, both `$Id$` forms, non-ASCII UTF-8)
-    for every path, and on each existing record file's own bytes, read from a descriptor opened without
-    following a link. A record path that holds a link or anything but a regular file is refused. The blob is
-    written into a throwaway object folder, never into the repository. `check-attr`'s text never decides a
-    conversion: it prints `unset` for `-text` and `text=unset` alike. A change only the index's or the
-    committed view makes is worded as views that differ.
+  - The byte oracle keeps the bytes in every view that judges the path (lead ruling 1, round 5): at checkin
+    `git hash-object -w --path` equals `git hash-object --no-filters`, and at checkout `git cat-file --filters
+    --path` of that blob gives the bytes back. It runs on a fixed probe (both line endings, both `$Id$` forms,
+    non-ASCII UTF-8) for every path, and on each existing record file's own bytes, read from a descriptor opened
+    without following a link. A record path that holds a link or anything but a regular file is refused. The
+    blob is written into a throwaway object folder, never into the repository. `check-attr`'s text never decides
+    a conversion: it prints `unset` for `-text` and `text=unset` alike. A change only a view other than checkin
+    makes is worded as views that differ.
+  - A `working-tree-encoding` any view sets refuses unless the oracle ran on the exact bytes git will be given
+    (round 6, finding 4): setup's walked files and the managed files. A seal's planned files are judged before
+    they are written, and no probe stands in for their bytes.
   What the managed file switches off can only come back from a source that outranks it:
   `$GIT_DIR/info/attributes`, a macro, or a `.gitattributes` below `.benchhand/` (found as for `.gitignore`).
   `core.autocrlf` and `core.eol` are read with the forwarded settings, only to word a line-ending finding. A

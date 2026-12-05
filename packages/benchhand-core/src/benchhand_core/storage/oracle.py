@@ -4,19 +4,29 @@
 
 """The byte oracle behind `storage.ignores.check_tracking`: git itself shows what it would do to a record file's
 bytes in each attribute view, and no configured code ever runs (spec 003, FR-071; lead rulings 2026-12-04 and
-2026-12-05, rounds 4 and 5, bhn-mol-9jv.8; CWE-78, CWE-400, CWE-693).
+2026-12-05, rounds 4 to 6, bhn-mol-9jv.8; CWE-78, CWE-400, CWE-693).
 
-**The views (lead ruling, round 5).** Git takes a path's attributes from the `.gitattributes` files of the folders
-above it, and which copy it reads depends on the command: `git add` reads the working tree's and, where the
-working tree holds none, the index's; a checkout reads the index's, which then holds the commit's. So each view is
-judged on its own, three times:
+**The views (lead ruling, round 5; round 6, finding 1).** Git takes a path's attributes from the `.gitattributes`
+files of the folders above it, and which copy it reads depends on the direction (attr.c `read_attr`, git 2.39):
+at checkin it reads the working tree's file and, where the disk holds none, the index's; at checkout
+(`unpack_trees`: `git reset --hard`, `git read-tree -u`, `git checkout <commit>`, a clone) it reads the index
+being checked out first and, file by file where that holds none, the working tree's. `git checkout -- <path>` and
+`git restore` read as checkin does. Each view reproduces one of these lookups exactly, with no file git wouldn't
+read:
 
-- the working tree, as `git add` reads it: each such file as it is on disk, or the index's where the disk holds
-  none;
-- the index, and, when `HEAD` names a commit, the committed tree (`git read-tree HEAD` into a throwaway index),
-  each with the managed `.benchhand/.gitattributes` added at its managed content where that view holds none, as
-  it will be once committed with the record files (lead ruling 2, round 4). An entry there that differs is read
-  as git holds it.
+- checkin: the working tree's files, the index's where the disk holds none;
+- checkout of the index: the index's files, the working tree's where the index holds none;
+- checkout of `HEAD` into this working tree, when `HEAD` names a commit (`git read-tree HEAD` into a throwaway
+  index): `HEAD`'s files, the working tree's where `HEAD` holds none;
+- a fresh checkout of `HEAD` (a clone, `git worktree add`), only when `HEAD` holds no managed
+  `.benchhand/.gitattributes`: `HEAD`'s files alone. It judges only the paths `HEAD` holds, as it writes no
+  others.
+
+The prospective views come on top, each a separate view (round 6): the index's files, and `HEAD`'s, each with the
+managed `.gitattributes` added at its managed content where that source holds none (lead ruling 2, round 4), and
+no working-tree fallback, as a fresh checkout of the commit the seal makes reads them. A source whose managed file
+differs is read as git holds it. Views that hold the same files are judged once; the checkin view is always the
+first. Every view must keep the bytes, and any difference refuses.
 
 A view is a throwaway working tree (`Scratch`) holding exactly that view's copy of each `.gitattributes` file on a
 queried path's folders, written byte for byte, and an index that doesn't exist. Git runs in it with
@@ -25,20 +35,26 @@ nothing else of the working tree or the index, and still `$GIT_DIR/info/attribut
 the system's, as the user's git does. `git hash-object` and `git cat-file --filters` never read the index's
 `.gitattributes` (git 2.39 and later load no index for them), so no question about a view can be asked of the
 repository as it stands. A `.gitattributes` git would read through a link, in conflict (a stage other than 0), at
-any mode but 100644, larger than `GIT_OUTPUT_LIMIT` or that can't be read refuses the view (`Unjudged`): the
-check refuses what it can't copy as git reads it.
+any mode but 100644, with an index tag but `H` (assume-unchanged or skip-worktree, git-ls-files(1) `-v`), larger
+than `GIT_OUTPUT_LIMIT` or that can't be read refuses the view (`Unjudged`): the check refuses what it can't copy
+as git reads it. So do more `.gitattributes` files than `ATTRIBUTE_FILE_LIMIT`, or more bytes of them together
+than `ATTRIBUTE_BYTES_LIMIT`, from the disk, the index and `HEAD` (each blob read once), counted before any view
+is written (round 6, finding 8). At most six views are written, so the folder holds at most six times that.
 
-**The oracle, in each view.** Git keeps the bytes when, at checkin, `git hash-object --path=<path> --stdin` equals
-`git hash-object --no-filters --stdin` of them, and, at checkout, `git cat-file --filters --path=<path> <blob>`
-of their blob gives them back, by size and sha256. The blob is written with `git hash-object -w --no-filters
---stdin` into a throwaway object folder, set as `GIT_OBJECT_DIRECTORY` for that call alone and with no alternate,
-so git can neither write into nor freshen the repository's objects; the read that follows sees it as an
-alternate. Each oracle runs on `PROBE` (both line endings, both `$Id$` forms, and two- and four-byte UTF-8, so
-every newline, `ident` and encoding conversion changes it) and on a record file's own bytes when it exists, fed
-from a descriptor the caller opened without following a link. Git never opens a record path itself. Any byte
-difference in any view refuses. `git check-attr` never decides a conversion: its text prints `unset` for `-text`
-and for `text=unset` alike. The caller uses it, in each view, only to find drivers to refuse first and to read
-the managed LFS route.
+**The oracle, in each view.** Git keeps the bytes when, at checkin, `git hash-object -w --path=<path> --stdin`
+equals `git hash-object --no-filters --stdin` of them, and, at checkout, `git cat-file --filters --path=<path>
+<blob>` of their blob gives them back, by size and sha256. Checkin writes its object as `git add` does, so git
+dies where `git add` dies (convert.c applies `CONV_WRITE_OBJECT`, and with it a failed `working-tree-encoding`
+and `core.safecrlf`, only to a write; round 6, finding 4). The blob is written with `git hash-object -w
+--no-filters --stdin` into a throwaway object folder, set as `GIT_OBJECT_DIRECTORY` for those calls alone, so git
+can neither write into nor freshen the repository's objects, and every read of it names that folder as its only
+object folder: no call sets an alternate (round 6, finding 10). Each oracle runs on `PROBE` (both line endings,
+both `$Id$` forms, and two- and four-byte UTF-8, so every newline, `ident` and encoding conversion changes it)
+and on a record file's own bytes when it exists, fed from a descriptor the caller opened without following a
+link. Git never opens a record path itself. Any byte difference in any view refuses. `git check-attr` never
+decides a conversion: its text prints `unset` for `-text` and for `text=unset` alike. The caller uses it, in each
+view, only to find drivers to refuse first, to read the managed LFS route and to refuse a `working-tree-encoding`
+on bytes the oracle can't see.
 
 **Isolation (lead ruling 1, round 4; round 5).** Every call in a view, and every call that builds an index or
 reads an object, reads neither the system nor the user's configuration (`GIT_CONFIG_NOSYSTEM=1`,
@@ -50,7 +66,10 @@ tells a key with no value from an empty one) and passes exactly those as `-c` to
 `core.attributesFile` that names a relative path is read from wherever git runs, a sparse checkout
 (`core.sparseCheckout`) skips the index's `.gitattributes` outside it, and `attr.tree` (git 2.46 and later)
 reads every attribute from a tree in place of any `.gitattributes` file, so each refuses (`Unjudged`), from any
-configuration file. The repository's own configuration is read as it stands.
+configuration file. The repository's own configuration is read as it stands. `environment` refuses, before any
+git call, what in benchhand's own environment would make a git it starts read other attributes (round 6):
+`GIT_ATTR_SOURCE` (git 2.41 and later read every attribute from that tree, as for `attr.tree`), and a `HOME` or
+`XDG_CONFIG_HOME` that is relative, or set and empty, which git resolves from the folder it runs in.
 
 No configured code runs: the caller refuses, before any oracle, every path whose `filter`, `diff` or `merge` is
 anything but `unspecified` or `unset` in any view, save the managed LFS route, which never enters the oracle.
@@ -58,18 +77,20 @@ anything but `unspecified` or `unset` in any view, save the managed LFS route, w
 can't tell from none. `--no-filters` runs no filter, and every oracle call also switches off the `lfs`, `unset`
 and `unspecified` filter drivers (`-c filter.<name>.clean=` and its `smudge`, `process` and `required`), as a
 second wall. An empty command runs nothing (gitattributes(5), Filter). No object is read before
-`storage.repository` has ruled out a repository that could fetch one.
+`storage.repository` has ruled out a repository that could fetch one, or replace one.
 
 `Scratch` is the throwaway folder: private (`tempfile.mkdtemp`, mode 0700) below the system temporary folder,
 holding the views, the throwaway indexes, the probe's blob and, one at a time, a record file's blob, each removed
 as soon as its read is done; the whole folder is removed on exit.
 
-The bound (ADR-0024). STUB(bhn-mol-9jv.9): spec 009's registry has no entry for it yet; that task swaps the
-constant for its registry entry, as for `storage.git`'s bounds.
+The bounds (ADR-0024; spec 003's limits table, research R18). STUB(bhn-mol-9jv.9): spec 009's registry has no
+entry for them yet; that task swaps each constant for its registry entry, as for `storage.git`'s bounds.
 
 | Bound | Constant | Default | Ceiling |
 |---|---|---|---|
 | paths one check runs the oracle on | `ORACLE_PATH_LIMIT` | 10000 | 100000 |
+| `.gitattributes` files one check reads | `ATTRIBUTE_FILE_LIMIT` | 1000 | 16000 |
+| bytes of those files, together | `ATTRIBUTE_BYTES_LIMIT` | 16 MiB | 256 MiB |
 """
 
 from __future__ import annotations
