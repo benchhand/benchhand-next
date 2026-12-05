@@ -2743,7 +2743,9 @@ def test_the_stale_verdict_matches_git(
     found = _track(project)
     assert all(code == IGNORES_SHADOWED and _STALE in message for code, message in found), found
     assert _track(project, (record,)) == found
-    assert _git(project, "add", "--all").returncode == 0
+    # As the user runs it: the global case's setting is in `own_home`, which `_git` (GIT_CONFIG_GLOBAL=/dev/null)
+    # never reads.
+    assert _user_git(project, own_home, "add", "--all").returncode == 0
     kept = _stored(project, record) == b"old bytes\n"
     if kept:
         assert found  # the failure this prevents
