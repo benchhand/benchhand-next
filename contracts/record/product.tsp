@@ -579,9 +579,16 @@ model use_case {
       };
 }
 
+// A use-case load holds several quantities, each declaring its own dimension, so the item takes any.
+@extension("x-inline", true)
+@extension("x-dimension", "any")
+union ProductUseCaseLoadsItem {
+  Common.load,
+}
+
 @extension("x-inline", true)
 @minItems(1)
-model ProductUseCaseLoads0 is Common.load[];
+model ProductUseCaseLoads0 is ProductUseCaseLoadsItem[];
 
 @extension("x-inline", true)
 @minItems(1)

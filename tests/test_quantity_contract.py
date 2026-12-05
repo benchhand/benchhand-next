@@ -169,7 +169,7 @@ UNSWEPT = frozenset({"if", "then", "else", "not", "dependentSchemas", "examples"
 QUANTITY_PROPERTIES = {
     "record/common.schema.json": 5,
     "record/part.schema.json": 10,
-    "record/product.schema.json": 6,
+    "record/product.schema.json": 7,
     "record/manufacturing-capabilities.schema.json": 20,
     "record/assembly.schema.json": 7,
     "record/interfaces.schema.json": 10,
@@ -178,7 +178,11 @@ QUANTITY_PROPERTIES = {
     "record/manufacturing-selection.schema.json": 3,
     "record/requirements.schema.json": 1,
 }
-"""The ten record contracts that hold a quantity, and how many quantity properties each declares."""
+"""The ten record contracts that hold a quantity, and how many quantity properties each declares, a list of
+quantities or of loads counted once, on its items."""
+
+LOAD = "record/common.schema.json#/$defs/load"
+"""record/common's load: several quantities, each declaring its own dimension."""
 
 
 def _target(ref: str, file: str) -> str:
@@ -256,15 +260,36 @@ def _swept_keyword(key: str, value: Any, pointer: str, file: str) -> Iterator[tu
         yield from _swept(value, f"{pointer}/{key}", file)
 
 
+def _holds_quantity_or_load(schema: Any, file: str) -> bool:
+    if isinstance(schema, dict) and "$ref" in schema and _target(schema["$ref"], file) == LOAD:
+        return True
+    return _holds_quantity(schema, file)
+
+
+def _lists(schema: Any) -> Iterator[tuple[str, Any]]:
+    """(pointer suffix, items) of the list `schema` is, and of each list among its `oneOf` or `anyOf` branches,
+    as `use_case.loads`, a list of loads or an open fact, is."""
+    if not isinstance(schema, dict):
+        return
+    if isinstance(schema.get("items"), dict):
+        yield "/items", schema["items"]
+    for key in ("oneOf", "anyOf"):
+        for index, branch in enumerate(schema.get(key, [])):
+            if isinstance(branch, dict) and isinstance(branch.get("items"), dict):
+                yield f"/{key}/{index}/items", branch["items"]
+
+
 def _quantity_properties(file: str) -> list[tuple[str, Any]]:
-    """Each property of `file` that holds a quantity, or a list of them, with its declared `x-dimension` (None
-    when it declares none). A list declares it on its items."""
+    """Each property of `file` that holds a quantity or a load, or a list of them, with its declared
+    `x-dimension` (None when it declares none). A list declares it on its items."""
     found = []
     for pointer, schema in _swept(PUBLISHED[file], "", file):
-        if _holds_quantity(schema, file):
+        if _holds_quantity_or_load(schema, file):
             found.append((pointer, schema.get("x-dimension")))
-        elif isinstance(schema, dict) and _holds_quantity(schema.get("items"), file):
-            found.append((f"{pointer}/items", schema["items"].get("x-dimension")))
+            continue
+        for suffix, items in _lists(schema):
+            if _holds_quantity_or_load(items, file):
+                found.append((f"{pointer}{suffix}", items.get("x-dimension")))
     return found
 
 
@@ -343,6 +368,44 @@ def test_x_dimension_holds_the_dimension_of_each_unit_a_property_pins() -> None:
                 assert dimensions <= set([value] if isinstance(value, str) else value), (file, pointer, value)
                 checked.append(pointer)
     assert len(checked) == 14
+
+
+def _declared(file: str, pointer: str) -> set[str]:
+    value = _resolve(f"{file}#{pointer}")["x-dimension"]
+    return {value} if isinstance(value, str) else set(value)
+
+
+WIDER_THAN_A_LENGTH = {
+    # A shrinkage allowance (part.tsp purpose shrinkage) is commonly a fraction of the dimension.
+    "shrinkage-allowance-in-percent": (
+        "record/part.schema.json",
+        "/$defs/allowance/properties/amount",
+        {"value": 0.5, "units": "percent"},
+    ),
+    # A bed-contact calibration (the oracle's min_bed_contact_area, in mm2) is scoped by an area.
+    "calibration-scope-size-in-mm2": (
+        "record/manufacturing-capabilities.schema.json",
+        "/$defs/calibration/properties/scope/properties/size",
+        {"value": 20, "units": "mm2"},
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("file", "pointer", "quantity"), WIDER_THAN_A_LENGTH.values(), ids=WIDER_THAN_A_LENGTH.keys()
+)
+def test_x_dimension_allows_a_quantity_that_validates_today(file: str, pointer: str, quantity: Any) -> None:
+    """A ratio allowance and an area scope validate as quantities, so the declaration lists their dimension and
+    the record service's validator (bead bhn-gi0j) won't refuse them; a length still fits."""
+    assert violations(f"{RECORD_COMMON_ID}#/$defs/quantity", quantity) == []
+    assert {X_UNITS["units"][quantity["units"]]["dimension"], "length"} <= _declared(file, pointer)
+
+
+def test_x_dimension_sweep_fails_on_a_list_of_loads_without_items_x_dimension() -> None:
+    """use_case.loads, a list of record/common loads, declares x-dimension on its items like a list of
+    quantities does."""
+    found = dict(_quantity_properties("record/product.schema.json"))
+    assert found["/$defs/use_case/properties/loads/oneOf/0/items"] == "any"
 
 
 UNIT_SUFFIX = re.compile(r"_(mm|mm3|um|deg|rad|n|pct)$")
@@ -550,6 +613,26 @@ def test_x_dimension_sweep_finds_no_new_or_changed_unit_suffixed_field() -> None
         f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
     }
     assert not {pointer for pointer in declared if UNIT_SUFFIX.search(pointer.rsplit("/", 1)[1])}
+
+
+UNIT_NAME = re.compile(
+    "_(?:" + "|".join(sorted(map(re.escape, X_UNITS["units"]), key=len, reverse=True)) + ")$", re.IGNORECASE
+)
+"""A name ending in `_<unit>` for any unit spelling of common/quantity's units list, such as `_kg`."""
+
+
+def test_no_new_property_of_the_ten_record_contracts_ends_in_a_unit_spelling() -> None:
+    """SC-013: beyond FR-058's suffixes, a property named for any unit of the closed list, a new `mass_kg` say,
+    is a bare number in a unit's clothes; only the 34 pinned names may end in one."""
+    pinned = {pointer.rsplit("/", 1)[1] for pointer in UNIT_SUFFIXED_FIELDS}
+    assert len(pinned) == 34
+    found = {
+        f"{file}#{pointer}"
+        for file in QUANTITY_PROPERTIES
+        for pointer, _ in _swept(PUBLISHED[file], "", file)
+        if UNIT_NAME.search(pointer.rsplit("/", 1)[1]) and pointer.rsplit("/", 1)[1] not in pinned
+    }
+    assert found == set()
 
 
 @pytest.mark.skipif(

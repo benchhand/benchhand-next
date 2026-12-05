@@ -2004,7 +2004,10 @@
           "$ref": "common.schema.json#/$defs/semantic_id"
         },
         "amount": {
-          "x-dimension": "length",
+          "x-dimension": [
+            "length",
+            "ratio"
+          ],
           "$ref": "common.schema.json#/$defs/quantity"
         },
         "purpose": {
