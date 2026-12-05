@@ -39,8 +39,8 @@ doc_corrections:
       FR-001, which includes `record migrate` behind the
       `record-migration` flag.
     settled_by:
-      - specs/009-cli-setup-doctor/spec.md:324
-      - specs/009-cli-setup-doctor/spec.md:333
+      - specs/009-cli-setup-doctor/spec.md:329
+      - specs/009-cli-setup-doctor/spec.md:338
 
 open_questions:
   - id: cancel-tool
@@ -4974,7 +4974,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:443
+      ref: specs/009-cli-setup-doctor/spec.md:448
     note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
       registers with the provider environments. The entry claims no
       descriptor until the registry has it.
@@ -4996,7 +4996,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:742
+      ref: specs/009-cli-setup-doctor/spec.md:753
   - name: config get
     capability: cli-app
     status: planned
@@ -5005,7 +5005,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:742
+      ref: specs/009-cli-setup-doctor/spec.md:753
   - name: config set
     capability: cli-app
     status: planned
@@ -5014,7 +5014,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:742
+      ref: specs/009-cli-setup-doctor/spec.md:753
   - name: provider trust
     capability: provider-host
     status: planned
@@ -5023,7 +5023,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:601
+      ref: specs/009-cli-setup-doctor/spec.md:606
   - name: policy get
     capability: gate-policy
     status: planned

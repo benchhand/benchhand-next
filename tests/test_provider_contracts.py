@@ -115,7 +115,9 @@ REFUSED = {
         "/select/1",
         f"{CONTRACTS}provider/manifest.schema.json#/$defs/ProviderName/pattern",
     ),
-    "select-of-a-string": Refused({"select": "solver-casadi"}, "/select", f"{SETTINGS}#/properties/select/type"),
+    "select-of-a-string": Refused(
+        {"select": "solver-casadi"}, "/select", f"{SETTINGS}#/properties/select/type"
+    ),
 }
 
 DUPLICATE_SELECT = {"select": ["solver-casadi", "kernel-local", "solver-casadi"]}

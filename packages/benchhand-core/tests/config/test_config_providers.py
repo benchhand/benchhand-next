@@ -647,18 +647,24 @@ WHOLE_SELECT_REFUSED = {
 }
 
 
-@pytest.mark.parametrize(("project", "pointer"), WHOLE_SELECT_REFUSED.values(), ids=WHOLE_SELECT_REFUSED.keys())
+@pytest.mark.parametrize(
+    ("project", "pointer"), WHOLE_SELECT_REFUSED.values(), ids=WHOLE_SELECT_REFUSED.keys()
+)
 def test_a_select_refused_as_a_whole_selects_none(tmp_path: Path, project: str, pointer: str) -> None:
     loaded = load_config(_paths(tmp_path, user=_select("solver-casadi", "kernel-local"), project=project))
 
     assert loaded.providers.selected == frozenset()
     assert _selected_in_config(loaded) == []
-    assert [(finding.code, finding.pointer) for finding in loaded.findings] == [(SETTINGS_INVALID_VALUE, pointer)]
+    assert [(finding.code, finding.pointer) for finding in loaded.findings] == [
+        (SETTINGS_INVALID_VALUE, pointer)
+    ]
     _assert_no_location_quoted(loaded, "kernel-local")
 
 
 def test_a_project_file_that_gives_no_layer_selects_none(tmp_path: Path) -> None:
-    loaded = load_config(_paths(tmp_path, user=_select("solver-casadi"), project='[providers\nselect = ["x"]\n'))
+    loaded = load_config(
+        _paths(tmp_path, user=_select("solver-casadi"), project='[providers\nselect = ["x"]\n')
+    )
 
     assert [finding.code for finding in loaded.unusable] == ["settings.parse_error"]
     assert loaded.providers.selected == frozenset()
