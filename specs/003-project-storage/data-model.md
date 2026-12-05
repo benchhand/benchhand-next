@@ -251,7 +251,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `bundle.exists` | error | a publish of a non-version bundle onto any entry at its target; also a check of a sealed version whose bundle already stands | FR-008, FR-067 |
 | `staging.build_gone` | error | a staged result for a build whose folder is gone; names the build | FR-055 |
 | `staging.build_taken` | error | a staged result that would land after a seal took its build; next action a check of the sealed version | FR-061 |
-| `storage.path_refused` | error | a path or manifest key outside its root, with `..`, an absolute or empty part, a link at any part, or a non-regular file | FR-063 |
+| `storage.path_refused` | error | a path or manifest key outside its root, with `..`, an absolute or empty part, a link at any part, or a non-regular file; an occupied fixed assembly name; an inaccessible state directory left by a refused or interrupted creation, with its recovery (remove that empty folder, then retry) | FR-063, FR-065 |
 | `storage.budget_exceeded` | error | a manifest or tree walk past its byte, entry or depth budget; names the budget | FR-064 |
 | `storage.disk_full`, `storage.cancelled` | error | a publish, `put` or seal stopped by `ENOSPC` or a cancellation before its commit point; nothing published | FR-064 |
 | `storage.publish_unsupported` | error | a publish on a file system without a no-replace rename; names the file system | FR-008 |
