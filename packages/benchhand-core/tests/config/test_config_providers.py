@@ -10,18 +10,29 @@ spec 010, FR-074; security S1). These tests stop at the loader's handoff; the la
 from __future__ import annotations
 
 import os
+import tomllib
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts.models.provider.settings_schema import PinnedManifest
+from benchhand_contracts import violations
+from benchhand_contracts.models.provider.settings_schema import (
+    BenchhandProviderSettingsProvisional,
+    PinnedManifest,
+)
 from benchhand_core.config import (
+    BENCHHAND_CONFIG_SCHEMA_ID,
     SETTINGS_INVALID_VALUE,
+    SETTINGS_OUTSIDE_ROOTS,
+    SETTINGS_PARSE_ERROR,
     SETTINGS_PROVIDER_OUTSIDE_ROOT,
     SETTINGS_PROVIDER_PIN_CONFLICT,
     SETTINGS_PROVIDER_UNAUTHORIZED,
     SETTINGS_PROVIDER_UNRESOLVED,
+    SETTINGS_UNKNOWN_KEY,
+    SETTINGS_UNREADABLE,
     AuthorizedLocation,
     ConfigLayer,
     ConfigPaths,
@@ -32,6 +43,7 @@ from benchhand_core.config import (
     load_config,
 )
 from benchhand_core.config.lines import Position
+from benchhand_core.config.load import PROVIDER_SETTINGS_SCHEMA_ID
 from benchhand_core.config.providers import layer_selection
 from benchhand_core.record.finding import Severity
 
@@ -668,6 +680,7 @@ def test_a_project_file_that_gives_no_layer_selects_none(tmp_path: Path) -> None
 
     assert [finding.code for finding in loaded.unusable] == ["settings.parse_error"]
     assert loaded.providers.selected == frozenset()
+    assert _selected_in_config(loaded) == []
 
 
 def test_a_layer_that_wrote_select_but_lost_it_selects_none(tmp_path: Path) -> None:
@@ -678,3 +691,203 @@ def test_a_layer_that_wrote_select_but_lost_it_selects_none(tmp_path: Path) -> N
 
     assert layer_selection(layer) == frozenset()
     assert layer_selection(replace(layer, positions={("providers",): Position(1, 1)})) is None
+
+
+# --- PR #213 review r1: a refused selection never widens the merged config either (P1), the standalone provider
+# settings contract gets no key it doesn't have (P2), and what the loader hands on passes the contract ---
+
+USERS_SELECT = _select("solver-casadi", "kernel-local")
+CONFIG = "benchhand.toml"
+SELECTS = b'[providers]\nselect = ["kernel-local"]\n'
+CONFIG_ONLY_REFUSALS = {
+    "an-item": '[providers]\nselect = ["Not_A_Name"]\n',
+    "the-whole-key": '[providers]\nselect = "kernel-local"\n',
+    "the-whole-file": '[providers\nselect = ["kernel-local"]\n',
+}
+
+
+@pytest.mark.parametrize("project", CONFIG_ONLY_REFUSALS.values(), ids=CONFIG_ONLY_REFUSALS.keys())
+def test_the_merged_config_alone_shows_a_refused_select_as_selecting_none(
+    tmp_path: Path, project: str
+) -> None:
+    """Lead pin: a reader of ``LoadedConfig.config`` alone, never the handoff, sees ``providers.select == []``
+    for a refused item, key or file: never the user's wider list and never an absent key (every provider)."""
+    config = load_config(_paths(tmp_path, user=USERS_SELECT, project=project)).config
+
+    assert config.providers is not None
+    assert config.providers.select == []
+
+
+def _dotted_header(depth: int) -> str:
+    return "[" + ".".join(["a"] * depth) + "]\n"
+
+
+def _too_deep_to_check() -> bytes:
+    """A header a few frames under the deepest tomllib reads, so the loader parses it and its checks can't."""
+    low, high = 1, 5000
+    while low < high:
+        middle = (low + high + 1) // 2
+        try:
+            tomllib.loads(_dotted_header(middle))
+            low = middle
+        except RecursionError:
+            high = middle - 1
+    return _dotted_header(low - 5).encode()
+
+
+def _write(content: bytes) -> Callable[[Path, pytest.MonkeyPatch], None]:
+    def make(file: Path, _monkeypatch: pytest.MonkeyPatch) -> None:
+        file.write_bytes(content)
+
+    return make
+
+
+def _a_folder(file: Path, _monkeypatch: pytest.MonkeyPatch) -> None:
+    file.mkdir()
+
+
+def _a_dangling_link(file: Path, _monkeypatch: pytest.MonkeyPatch) -> None:
+    file.symlink_to("gone-settings.toml")
+
+
+def _a_link_out_of_its_folder(file: Path, _monkeypatch: pytest.MonkeyPatch) -> None:
+    target = file.parent.parent / f"outside-{file.parent.name}" / CONFIG
+    target.parent.mkdir()
+    target.write_text('[providers]\nselect = ["kernel-local"]\n', encoding="utf-8")
+    file.symlink_to(target)
+
+
+def _changed_while_read(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    file.write_text('[providers]\nselect = ["kernel-local"]\n', encoding="utf-8")
+    real_fstat = os.fstat
+    inode = file.stat().st_ino
+    calls: list[int] = []
+
+    def fstat_after_a_write(fd: int) -> os.stat_result:
+        status = real_fstat(fd)
+        if status.st_ino != inode:
+            return status
+        calls.append(fd)
+        if len(calls) == 2:
+            with file.open("ab") as writer:
+                writer.write(b"# appended\n")
+        return real_fstat(fd)
+
+    monkeypatch.setattr(os, "fstat", fstat_after_a_write)
+
+
+UNUSABLE_KINDS: dict[str, tuple[Callable[[Path, pytest.MonkeyPatch], None], str]] = {
+    "unreadable": (_a_folder, SETTINGS_UNREADABLE),
+    "a-dangling-link": (_a_dangling_link, SETTINGS_UNREADABLE),
+    "changed-while-read": (_changed_while_read, SETTINGS_UNREADABLE),
+    "outside-its-root": (_a_link_out_of_its_folder, SETTINGS_OUTSIDE_ROOTS),
+    "not-utf8": (_write(SELECTS + b'name = "\xff"\n'), SETTINGS_UNREADABLE),
+    "not-toml": (_write(b'[providers\nselect = ["kernel-local"]\n'), SETTINGS_PARSE_ERROR),
+    "a-duplicate-key": (_write(SELECTS + b'select = ["solver-casadi"]\n'), SETTINGS_PARSE_ERROR),
+    "too-large-to-parse": (
+        _write(SELECTS + b"hook_timeout_s = " + b"1" * 5000 + b"\n"),
+        SETTINGS_PARSE_ERROR,
+    ),
+    "too-deep-to-parse": (_write(b"a = " + b"[" * 5000 + b"]" * 5000 + b"\n"), SETTINGS_PARSE_ERROR),
+    "too-large-to-check": (_write(SELECTS + b"manifests = 0x" + b"f" * 5000 + b"\n"), SETTINGS_INVALID_VALUE),
+    "too-deep-to-check": (_write(_too_deep_to_check()), SETTINGS_INVALID_VALUE),
+}
+
+
+@pytest.mark.parametrize("in_project", [True, False], ids=["project-file", "user-file"])
+@pytest.mark.parametrize(("make", "code"), UNUSABLE_KINDS.values(), ids=UNUSABLE_KINDS.keys())
+def test_every_unusable_file_selects_none_in_both_outputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make: Callable[[Path, pytest.MonkeyPatch], None],
+    code: str,
+    in_project: bool,  # noqa: FBT001
+) -> None:
+    """PR #213 review r1, P1: a file that exists and gives no layer may have set the selection, whichever file
+    it is, so the merged config and the handoff both select none, while the other file selects a list."""
+    other = USERS_SELECT
+    paths = _paths(tmp_path, user=other if in_project else None, project=None if in_project else other)
+    unusable = _project_file(tmp_path) if in_project else _user_file(tmp_path)
+    make(unusable, monkeypatch)
+
+    loaded = load_config(paths)
+
+    assert [finding.code for finding in loaded.unusable] == [code]
+    assert loaded.providers.selected == frozenset()
+    assert _selected_in_config(loaded) == []
+
+
+STANDALONE_UNKNOWN_PROVIDERS = {
+    "a-providers-table": '[providers]\nselect = "kernel-local"\n',
+    "a-providers-value": "providers = 1\n",
+}
+
+
+@pytest.mark.parametrize(
+    "project", STANDALONE_UNKNOWN_PROVIDERS.values(), ids=STANDALONE_UNKNOWN_PROVIDERS.keys()
+)
+def test_the_standalone_settings_contract_gets_no_refused_providers_key_back(
+    tmp_path: Path, project: str
+) -> None:
+    """PR #213 review r1, P2: under the standalone ``provider/settings`` contract a ``providers`` key is unknown.
+    The loader refuses it and never puts it back as a closed selection, so the closed model loads without it."""
+    paths = _paths(tmp_path, user='select = ["kernel-local"]\n', project=project)
+
+    loaded = load_config(
+        paths, schema_id=PROVIDER_SETTINGS_SCHEMA_ID, model=BenchhandProviderSettingsProvisional
+    )
+
+    assert [(finding.code, finding.pointer) for finding in loaded.findings] == [
+        (SETTINGS_UNKNOWN_KEY, "/providers")
+    ]
+    assert "providers" not in loaded.config.model_dump()
+    assert loaded.config.select == ["kernel-local"]
+    assert loaded.providers.selected == {"kernel-local"}
+
+
+STANDALONE_REFUSED_SELECT = {
+    "the-whole-key": 'select = "kernel-local"\n',
+    "the-whole-file": 'select = ["kernel-local"\n',
+}
+
+
+@pytest.mark.parametrize("project", STANDALONE_REFUSED_SELECT.values(), ids=STANDALONE_REFUSED_SELECT.keys())
+def test_a_refused_select_of_the_standalone_settings_contract_selects_none(
+    tmp_path: Path, project: str
+) -> None:
+    """Found in review round 1: the standalone contract holds the selection at its root, where a refusal must not
+    let the user's list show through either."""
+    paths = _paths(tmp_path, user='select = ["solver-casadi", "kernel-local"]\n', project=project)
+
+    loaded = load_config(
+        paths, schema_id=PROVIDER_SETTINGS_SCHEMA_ID, model=BenchhandProviderSettingsProvisional
+    )
+
+    assert loaded.config.select == []
+    assert loaded.providers.selected == frozenset()
+
+
+HANDED_ON = {
+    "valid": USERS_SELECT,
+    "empty": _select(),
+    "an-item-refused": '[providers]\nselect = ["Not_A_Name", "kernel-local", "solver-casadi"]\n',
+    "a-name-twice": _select("kernel-local", "solver-casadi", "kernel-local"),
+    "a-bad-name-and-a-name-twice": _select("Bad_Name", "kernel-local", "kernel-local"),
+    "a-number-item": '[providers]\nselect = ["kernel-local", 3]\n',
+    "the-whole-key": '[providers]\nselect = "kernel-local"\n',
+    "the-whole-file": '[providers\nselect = ["kernel-local"]\n',
+}
+
+
+@pytest.mark.parametrize("project", HANDED_ON.values(), ids=HANDED_ON.keys())
+def test_what_the_loader_hands_on_passes_the_published_schema(tmp_path: Path, project: str) -> None:
+    """The generated model doesn't hold ``uniqueItems``, so the loader must: whatever a file wrote, the merged
+    config it hands on passes the published contract, and the handoff's names are the merged config's."""
+    loaded = load_config(_paths(tmp_path, user=USERS_SELECT, project=project))
+
+    handed_on = loaded.config.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert violations(BENCHHAND_CONFIG_SCHEMA_ID, handed_on) == []
+    select = _selected_in_config(loaded)
+    assert select is not None
+    assert len(select) == len(set(select))
+    assert loaded.providers.selected == frozenset(select)
