@@ -603,13 +603,6 @@ def _getxattr_on(monkeypatch: pytest.MonkeyPatch, folder: Path, answer: Callable
     monkeypatch.setattr(ancestry.os, "getxattr", getxattr)
 
 
-def _raises(code: int) -> Callable[[str], bytes]:
-    def answer(_name: str) -> bytes:
-        raise OSError(code, os.strerror(code))
-
-    return answer
-
-
 @linux
 @pytest.mark.parametrize("code", [errno.EIO, errno.EBADF], ids=["EIO", "EBADF"])
 def test_a_failed_acl_query_refuses_and_is_never_taken_as_no_acl(
