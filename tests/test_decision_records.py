@@ -67,7 +67,9 @@ def _in_prototype_location(path: str) -> bool:
 
 
 def _valid_examples() -> list[dict[str, Any]]:
-    index = json.loads(files("benchhand_contracts").joinpath("examples/record/decision.examples.json").read_text())
+    index = json.loads(
+        files("benchhand_contracts").joinpath("examples/record/decision.examples.json").read_text()
+    )
     return [example for case in index["cases"] if case["schema_id"] == DECISION for example in case["valid"]]
 
 
