@@ -81,7 +81,9 @@ def test_a_valid_example_reads_through_the_store(index: int) -> None:
 
 
 @pytest.mark.parametrize("tree", ["lamp-arm", "template"])
-def test_a_converted_reference_record_reads_its_capabilities(tree: str, migrated_trees: dict[str, Path]) -> None:
+def test_a_converted_reference_record_reads_its_capabilities(
+    tree: str, migrated_trees: dict[str, Path]
+) -> None:
     """The reference records as a test project holds them, under design/ at record_version 3."""
     root = migrated_trees[tree].parent
     assert (root / SPEC.path).is_file()

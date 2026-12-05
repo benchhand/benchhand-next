@@ -747,7 +747,9 @@ def test_a_pinned_unit_spelling_under_an_unrelated_object_is_flagged() -> None:
             }
         ],
     }
-    assert _unit_named_fields(document, _pinned_at(file)) == {"/$defs/bracket/allOf/0/then/properties/rod_length_mm"}
+    assert _unit_named_fields(document, _pinned_at(file)) == {
+        "/$defs/bracket/allOf/0/then/properties/rod_length_mm"
+    }
 
 
 @pytest.mark.skipif(
