@@ -40,14 +40,16 @@ the repository at `root`, its system file and the user's own configuration, as t
 adds and checks out the files.
 
 The one exception is a `GitStore` the caller passes for one call: the runner itself then sets
-`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_INDEX_FILE` to the throwaway folders it
-names, so the byte oracle of `storage.ignores` writes its objects and indexes there and never into the
-repository. The alternate path is always C-quoted, so a `:` in the temporary folder's path can't split it. A
-store with `user_config=False` also sets `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`, so git reads
-neither the system nor the user's configuration, only the repository's own and the command line: the oracle's
-index-building calls (`read-tree`, `update-index`) use it, since nothing they do should depend on the user's
-configuration. Every other call reads both, as the user's git does (lead ruling H3: `core.autocrlf` and
-`core.attributesFile` in `~/.gitconfig` must be seen).
+`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_INDEX_FILE`, `GIT_DIR` and `GIT_WORK_TREE` to
+the folders it names, so the byte oracle of `storage.oracle` writes its objects and indexes there, never into
+the repository, and asks git about a throwaway working tree that holds one attribute view. The alternate path
+is always C-quoted, so a `:` in the temporary folder's path can't split it. A store with `user_config=False`
+also sets `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_NO_REPLACE_OBJECTS=1`, so git reads
+neither the system nor the user's configuration, only the repository's own and the command line, and honours
+no replace ref: every call in a view, and every call that builds an index or reads an object, uses it (lead
+ruling 1, rounds 4 and 5). The user's conversion settings reach those calls only as `-c` settings that
+`storage.oracle.isolation` reads from the real configuration first (lead ruling H3). Every other call reads
+both, as the user's git does.
 
 The bounds (ADR-0024). STUB(bhn-mol-9jv.9): spec 009's limit registry has no entry for either yet; that task
 swaps each constant for its registry entry. Until then each is a fixed estimate:

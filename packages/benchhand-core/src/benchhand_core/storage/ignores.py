@@ -58,12 +58,19 @@ git's precedence (gitignore(5), gitattributes(5)).
   `.benchhand/`, or `*`), so every sealed file stays ignored. Git reports such a rule for `.benchhand` and
   `.benchhand/` and for every path below. The managed file outranks every other rule for the paths below it, so a
   parent `*.step` is no finding (R10). Any `.gitignore` below `.benchhand/` other than the managed one outranks
-  it, and `git ls-files --cached --others` finds each such file wherever it is, whatever it holds. A path that
+  it, and the index (in any case) and the walk find each such file wherever it is, whatever it holds, under
+  any spelling whose alias key (`storage.aliases`) is its name's. A path that
   must be tracked (a seal's planned file, a probe, a managed file) that any rule ignores, the managed file's
   own rules included, is refused: git would leave it out (lead ruling 3, round 4). Setup's other paths keep the
   managed file's intentional exclusions (see `check_tracking`).
-- `ignores.converted`, decided by observing git, never by predicting it (lead rulings, round-3 re-plan and round
-  4; `storage.oracle`). Attributes come first, from `git check-attr` (`text`, `eol`, `crlf`,
+- Before any git command that can read an object, a repository that could fetch one refuses (lead ruling 2,
+  round 5; `storage.repository`): a partial clone or a promisor remote (`extensions.partialClone`, any
+  `remote.<name>.promisor` or `remote.<name>.partialCloneFilter`, an `objects/info/promisor` or a `*.promisor`
+  pack), or a shallow clone (a `shallow` file). Each is read from the configuration or the file system alone.
+- `ignores.converted`, decided by observing git, never by predicting it (lead rulings, round-3 re-plan, rounds
+  4 and 5; `storage.oracle`). Each attribute view (the working tree, the index and, when `HEAD` names a
+  commit, the committed tree) is judged on its own, in isolation, with the user's conversion settings passed
+  in. Attributes come first, from `git check-attr` in each view (`text`, `eol`, `crlf`,
   `working-tree-encoding`, `ident`, `filter`, `diff`, `merge`), which runs no driver:
   - No configured code runs. A path whose `filter`, `diff` or `merge` is anything but `unspecified` or `unset`
     in any view names a driver git would run, so it is refused and no oracle runs on any path, save the managed
@@ -71,31 +78,34 @@ git's precedence (gitignore(5), gitattributes(5)).
     can't tell from none, is refused. Every other driver name a path resolves to is refused already by its
     attribute, so no driver setting (`filter.<x>.process`, `clean`, `smudge`, `diff.<x>.textconv`,
     `merge.<x>.driver`) can run in the check.
-  - The managed LFS route: under the `lfs` choice, a path the managed LFS lines match by this module's own list
+  - The managed LFS route: under the `lfs` choice, and only when every view holds the managed LFS attributes
+    byte for byte (lead ruling 4, round 5), a path the managed LFS lines match by this module's own list
     (`BINARY_EXTENSIONS`), never by git's answer, whose values come from the managed line itself: a route probe
-    (`storage.oracle.route_view`, the index with the managed file's LFS lines giving every attribute a probe
-    value) gives that value back for every attribute, so no rule outranks the line, and every view gives
-    `filter=lfs diff=lfs merge=lfs -text` and the `sealed/**` line's `-eol -working-tree-encoding -ident`.
-    The same values from any other source, or on any other path, refuse (lead clarification, round 4). A path
-    on the route never enters the oracle; it must only be a regular file.
-  - The attribute views agree: the working tree's, the index's and, when `HEAD` exists, the committed tree's,
-    the last two with the managed `.gitattributes` added at its managed content only where they hold none (lead
-    ruling 2, round 4). An entry there that differs is read as git holds it. A difference refuses, so a
-    checkout can't apply other rules than the checkin did.
-  - The byte oracle keeps the bytes: at checkin `git hash-object --path` equals `git hash-object
-    --no-filters`, and at checkout `git cat-file --filters --path` of that blob gives the bytes back. It runs
-    on a fixed probe (both line endings, both `$Id$` forms) for every path, and on each existing record file's
-    own bytes, read from a descriptor opened without following a link. A record path that holds a link or
-    anything but a regular file is refused. The blob is written into a throwaway object folder, never into
-    the repository.
+    (`storage.oracle.probed`, each view with the managed file's LFS lines giving every attribute a probe
+    value) gives that value back for every attribute in every view, so no rule outranks the line, and every
+    view gives `filter=lfs diff=lfs merge=lfs -text` and the `sealed/**` line's `-eol -working-tree-encoding
+    -ident`. The same values from any other source, or on any other path, refuse (lead clarification, round
+    4). A path on the route never enters the oracle; it must only be a regular file.
+  - The byte oracle keeps the bytes in every view (lead ruling 1, round 5): at checkin `git hash-object
+    --path` equals `git hash-object --no-filters`, and at checkout `git cat-file --filters --path` of that
+    blob gives the bytes back. It runs on a fixed probe (both line endings, both `$Id$` forms, non-ASCII UTF-8)
+    for every path, and on each existing record file's own bytes, read from a descriptor opened without
+    following a link. A record path that holds a link or anything but a regular file is refused. The blob is
+    written into a throwaway object folder, never into the repository. `check-attr`'s text never decides a
+    conversion: it prints `unset` for `-text` and `text=unset` alike. A change only the index's or the
+    committed view makes is worded as views that differ.
   What the managed file switches off can only come back from a source that outranks it:
   `$GIT_DIR/info/attributes`, a macro, or a `.gitattributes` below `.benchhand/` (found as for `.gitignore`).
-  `core.autocrlf` and `core.eol` are read with `git config --get`, only to word a line-ending finding.
-- `ignores.shadowed` for a repository boundary: a name git takes for `.git` (`_dotgit`: any case, and the NTFS
-  and HFS+ spellings git's reserved-name check refuses) as a component of a planned path or as an entry (file
-  or folder) the walk finds anywhere below `.benchhand/`, or a gitlink (mode 160000) at or below it in the
-  index, from `git ls-files --format=%(objectmode)`. `git add` would stage a submodule there in place of the
-  record files, or refuse the path (lead ruling 4, round 4).
+  `core.autocrlf` and `core.eol` are read with the forwarded settings, only to word a line-ending finding.
+- `ignores.shadowed` for names that alias (lead ruling 3, round 5): two record file names, or a record file and
+  an entry the index (in any case) or the disk holds below `.benchhand/sealed/`, that differ but share an alias
+  key (`storage.aliases.alias_key`: NFC, then casefold, per component) for some leading run of components. A
+  file system that folds case or normalises Unicode keeps one entry for both.
+- `ignores.shadowed` for a repository boundary: a name git takes for `.git` (`_dotgit`: any case by the alias
+  key, and the NTFS and HFS+ spellings git's reserved-name check refuses) as a component of a planned path or
+  as an entry (file or folder) the walk finds anywhere below `.benchhand/`, or a gitlink (mode 160000) at or
+  below it, in any case, in the index, from `git ls-files -s`. `git add` would stage a submodule there in place
+  of the record files, or refuse the path (lead ruling 4, round 4).
 - What is asked: fixed probes in each tracked zone (sealed text of each tracked extension and record snapshot
   files with each FR-032 and text extension, none and a folder), the two managed files, and the real files. With
   `paths=None` (setup) those are every entry below `.benchhand/` that isn't a folder, listed by a walk that opens
@@ -728,7 +738,8 @@ def _compared(planned: Sequence[str], indexed: _Indexed, walk: _Walk) -> list[st
 
 def _routed_to_lfs(path: str) -> bool:
     """Whether the managed `lfs` attributes route `path` to LFS: a generated binary under `sealed/` that is no
-    record snapshot file (FR-029). Matched case for case; git matching another case is a finding."""
+    record snapshot file (FR-029). Matched case for case: a route path in another case is no route path, so its
+    `filter=lfs` refuses."""
     parts = path.split("/")
     record = len(parts) > 5 and parts[2] == "versions" and parts[4] == "record"
     return path.startswith(_SEALED) and not record and parts[-1].endswith(_LFS_SUFFIXES)

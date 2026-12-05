@@ -267,6 +267,25 @@ def test_a_git_that_closes_its_output_and_hangs_is_stopped_at_the_timeout_and_ki
     _assert_killed_and_reaped(beat, started)
 
 
+def test_the_timeout_window_opens_once_git_has_started(
+    fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Round 5: the window runs from git's start to its exit, so time spent before git runs isn't charged to it.
+    # Starting git here returns only once git has exited, past the window, so a window that opened before the
+    # start would already be closed. An event (the exit), not a delay, orders the two.
+    monkeypatch.setattr(git_module, "GIT_TIMEOUT_SECONDS", 0.3)
+    fake_git("sleep 0.5; echo done")
+    real = subprocess.Popen
+
+    def exited(*args: Any, **kwargs: Any) -> Any:
+        process = real(*args, **kwargs)
+        process.wait()  # its five bytes of output wait in the pipe
+        return process
+
+    monkeypatch.setattr(git_module.subprocess, "Popen", exited)
+    assert run_git(tmp_path, ["ls-files"]) == b"done\n"
+
+
 def test_an_unexpected_exit_is_refused_and_an_accepted_one_is_not(fake_git: FakeGit, tmp_path: Path) -> None:
     fake_git("echo some output; exit 3")
     with pytest.raises(GitRunError) as raised:
