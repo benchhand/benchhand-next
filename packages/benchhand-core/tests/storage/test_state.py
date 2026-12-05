@@ -427,6 +427,9 @@ def test_a_umask_that_leaves_a_state_folder_unopenable_is_refused_and_the_folder
     assert os.listdir(outer) == []
 
 
+_RECOVERY = "remove that empty folder, then retry."
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
 def test_a_retry_over_a_state_folder_a_refused_creation_left_is_refused_and_removing_it_recovers(
     project: Path, opened: list[StateOpening]
@@ -444,6 +447,11 @@ def test_a_retry_over_a_state_folder_a_refused_creation_left_is_refused_and_remo
         retried = _open(opened, project, outer / "state")
         _refusal(retried, StateUnavailableReason.path_refused)
         assert _codes(retried) == [("storage.path_refused", "error")]
+        (finding,) = retried.findings
+        assert finding.message.endswith(_RECOVERY)
+        assert finding.message.startswith("A storage path of the state directory ")
+        assert "link" not in finding.message
+        assert str(outer) not in finding.message
         outer.rmdir()  # the recovery the finding gives: the empty folder left is removed
     finally:
         if outer.exists():

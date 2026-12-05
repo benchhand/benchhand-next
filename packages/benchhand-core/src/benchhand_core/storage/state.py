@@ -714,7 +714,7 @@ def _walk(location: _Location) -> int:
     with _guard(location, location.shown()):
         root = _state_root(location)
     if isinstance(root, PathRefusal):
-        raise _path_refused(location, "/".join(root.parts) or location.shown())
+        raise _Refusal(StateUnavailableReason.path_refused, root.finding)
     try:
         fd = os.dup(root.fd)
     finally:
