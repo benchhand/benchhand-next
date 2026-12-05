@@ -390,6 +390,41 @@ def test_the_state_database_below_a_shared_folder_is_unavailable_and_nothing_is_
     assert list(shared.iterdir()) == []
 
 
+def test_a_state_directory_through_a_link_in_a_shared_folder_refuses_and_opens_nothing(
+    project: Path, tmp_path: Path
+) -> None:
+    """Round 1, finding 2: the override is walked as given, not resolved first, so the shared folder that holds the
+    link is checked and refused; the protected folder the link names gets no database."""
+    real = tmp_path / "real-state"
+    real.mkdir(mode=0o700)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "state").symlink_to(real)
+    shared.chmod(0o775)
+    opening = storage_registry().open(ProjectLayout(project), shared / "state")
+    assert isinstance(opening.state, StateUnavailable)
+    assert opening.state.reason is StateUnavailableReason.path_refused
+    assert [finding.code for finding in opening.findings] == [UNPROTECTED]
+    assert str(tmp_path) not in opening.findings[0].model_dump_json()
+    assert list(real.iterdir()) == []
+
+
+def test_sqlite_opens_the_checked_chain_s_own_path_not_the_link_given(project: Path, tmp_path: Path) -> None:
+    """Through a link in a protected folder the open works, and SQLite's main file is the physical path the
+    walk held, so no link is followed by SQLite after the check."""
+    real = tmp_path / "real-state"
+    real.mkdir(mode=0o700)
+    (tmp_path / "state-link").symlink_to(real)
+    opening = storage_registry().open(ProjectLayout(project), tmp_path / "state-link")
+    database = opening.state
+    assert not isinstance(database, StateUnavailable), opening.findings
+    try:
+        [main] = [file for _, name, file in database.connection.execute("PRAGMA database_list") if name == "main"]
+    finally:
+        database.connection.close()
+    assert Path(main).parent.parent == real.resolve()
+
+
 def test_the_state_database_in_an_opened_up_machine_folder_is_unavailable(project: Path) -> None:
     (project / ".benchhand").mkdir(mode=0o755)
     (project / ".benchhand").chmod(0o775)
@@ -550,8 +585,21 @@ def test_a_failed_acl_query_refuses_and_is_never_taken_as_no_acl(
 @linux
 @pytest.mark.parametrize(
     "value",
-    [struct.pack("<I", 3) + struct.pack("<HHI", _USER_OBJ, 7, _UNDEFINED), _acl((0x40, 0, 0)), b"\x02\x00"],
-    ids=["version-3", "unknown-tag", "short"],
+    [
+        struct.pack("<I", 3) + struct.pack("<HHI", _USER_OBJ, 7, _UNDEFINED),
+        _acl((0x40, 0, 0)),
+        b"\x02\x00",
+        struct.pack("<I", 2),
+        _acl((_USER_OBJ, 7, _UNDEFINED), (_GROUP_OBJ, 5, _UNDEFINED)),
+        _acl((_USER_OBJ, 7, _UNDEFINED), (_USER, 5, 0), (_GROUP_OBJ, 5, _UNDEFINED), (_OTHER, 5, _UNDEFINED)),
+        _acl(
+            (_USER_OBJ, 7, _UNDEFINED),
+            (_USER_OBJ, 7, _UNDEFINED),
+            (_GROUP_OBJ, 5, _UNDEFINED),
+            (_OTHER, 5, _UNDEFINED),
+        ),
+    ],
+    ids=["version-3", "unknown-tag", "short", "header-only", "no-other", "named-without-mask", "owner-twice"],
 )
 def test_an_acl_that_does_not_parse_refuses(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: bytes
@@ -563,6 +611,39 @@ def test_an_acl_that_does_not_parse_refuses(
 
     _getxattr_on(monkeypatch, project, answer)
     _unprotected(_write(project), tmp_path, ancestry.ACL_UNREADABLE)
+
+
+@linux
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.EOPNOTSUPP], ids=["ENOTSUP", "EOPNOTSUPP"])
+def test_a_posix_acl_query_that_is_unsupported_refuses_and_is_never_taken_as_no_acl(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """Round 1, finding 6: `ENOTSUP` for a POSIX ACL name (ACLs off at mount) is an unavailable query, not
+    absence (lead ruling, 2026-12-05)."""
+
+    def answer(name: str) -> bytes:
+        if name == "system.posix_acl_access":
+            raise OSError(code, os.strerror(code))
+        raise OSError(errno.ENODATA, "no data")
+
+    _getxattr_on(monkeypatch, project, answer)
+    refused = _unprotected(_write(project), tmp_path, ancestry.ACL_UNCHECKED)
+    assert f"({errno.errorcode[code]})" in refused.finding.message
+    assert list(project.iterdir()) == []
+
+
+@linux
+def test_an_nfs4_name_unsupported_on_a_listed_file_system_is_proven_absent(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The NFSv4 name has no handler on a listed file system, as the real XFS and tmpfs answer `ENOTSUP`."""
+
+    def answer(name: str) -> bytes:
+        code = errno.EOPNOTSUPP if name == "system.nfs4_acl" else errno.ENODATA
+        raise OSError(code, os.strerror(code))
+
+    _getxattr_on(monkeypatch, project, answer)
+    assert isinstance(_write(project), int)
 
 
 @linux
@@ -777,6 +858,14 @@ def test_macos_an_unlisted_or_remote_file_system_refuses(
 ) -> None:
     macos.fs_name, macos.fs_flags = name, flags
     _unprotected(_write(project), tmp_path, "file system that isn't listed")
+
+
+def test_macos_a_volume_mounted_noowners_refuses(macos: _FakeLibSystem, project: Path, tmp_path: Path) -> None:
+    """Round 1, finding 1: on a local APFS volume mounted `noowners` (`MNT_IGNORE_OWNERSHIP`) every account sees
+    itself as the owner, so an owner-only mode keeps no one out."""
+    macos.fs_flags = 0x1000 | 0x00200000
+    _unprotected(_write(project), tmp_path, ancestry.OWNERS_IGNORED)
+    assert list(project.iterdir()) == []
 
 
 def test_macos_without_libsystem_refuses(

@@ -33,10 +33,14 @@ The ACL check refuses wherever absence can't be established:
 - Linux: the file-system type comes from `fstatfs`; only ext2/3/4, XFS, Btrfs and tmpfs are listed, local file
   systems whose only ACL model is POSIX ACLs, checked by the kernel. Any other type (NFS, SMB, FUSE, 9p, Ceph,
   ZFS, overlayfs, vfat, an unknown one) refuses. `system.posix_acl_access` and `system.posix_acl_default` are
-  parsed; an entry for a named user other than the folder's owner, the owning group, a named group or others that
-  carries the write bit refuses, as does a value that doesn't parse. `system.nfs4_acl` present refuses, unparsed.
-  `ENODATA`, or `ENOTSUP` on a listed file system, means absent; any other errno refuses with its name.
-- macOS: the file system must be local APFS or HFS+. `acl_get_fd_np` with `ENOENT` means no ACL; any other
+  parsed as whole ACLs (version 2; the owner, owning-group and other entries once each; a mask with any named
+  entry; a header with no entries refuses); an entry for a named user other than the folder's owner, the owning
+  group, a named group or others that carries the write bit refuses, as does a value that doesn't parse.
+  `system.nfs4_acl` present refuses, unparsed. A POSIX ACL name is absent only on `ENODATA`; `ENOTSUP` or
+  `EOPNOTSUPP` there (ACLs off at mount) refuses. The NFSv4 name has no handler on a listed file system, so its
+  `ENOTSUP` proves that namespace absent. Any other errno refuses with its name.
+- macOS: the file system must be local APFS or HFS+, not mounted `noowners` (`MNT_IGNORE_OWNERSHIP`, which shows
+  every account as the owner). `acl_get_fd_np` with `ENOENT` means no ACL; any other
   failure refuses. Each entry's tag, permission set and qualifier must read; an allow entry that grants a
   write-like right to anyone but the folder's owner refuses, and a deny entry, which only takes rights away, is
   accepted (lead ruling 1, 2026-12-05). Inherited entries are checked as direct ones.
@@ -102,6 +106,10 @@ FS_UNLISTED = (
     "is on a file system that isn't listed (an unlisted file system, overlayfs included), so the absence of an "
     "access-control list can't be established; use a folder on a local ext4, XFS, Btrfs, tmpfs, APFS or HFS+ "
     "file system"
+)
+OWNERS_IGNORED = (
+    "is on a file system mounted to ignore ownership, so every account counts as its owner; mount it without "
+    "noowners, or use a folder on another volume"
 )
 
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -414,11 +422,16 @@ class _Walk:
 _LINUX_LISTED = frozenset({0xEF53, 0x58465342, 0x9123683E, 0x01021994})
 _POSIX_ACLS = ("system.posix_acl_access", "system.posix_acl_default")
 _NFS4_ACL = "system.nfs4_acl"
-_ABSENT = frozenset({errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP})
+# Proven absence, per name. A POSIX ACL name is absent only on `ENODATA`: `ENOTSUP` or `EOPNOTSUPP` there means
+# the query is unavailable (ACLs off at mount, a kernel without them), which refuses. The NFSv4 name has no
+# handler on a listed file system, whose only ACL model is POSIX ACLs, so `ENOTSUP` proves its namespace absent.
+_POSIX_ABSENT = frozenset({errno.ENODATA})
+_NFS4_ABSENT = frozenset({errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP})
 _STATFS_BYTES = 512  # more than any `struct statfs`; `f_type` is its first field, a `long`
 _ACL_VERSION = 2
 _USER_OBJ, _USER, _GROUP_OBJ, _GROUP, _MASK, _OTHER = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 _TAGS = frozenset({_USER_OBJ, _USER, _GROUP_OBJ, _GROUP, _MASK, _OTHER})
+_ONCE = (_USER_OBJ, _GROUP_OBJ, _OTHER)  # a valid POSIX ACL holds each exactly once
 _ACL_WRITE = 0x02
 
 
@@ -454,7 +467,7 @@ def _linux_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
         try:
             value = os.getxattr(fd, name)
         except OSError as error:
-            if error.errno in _ABSENT:
+            if error.errno in (_NFS4_ABSENT if name == _NFS4_ACL else _POSIX_ABSENT):
                 continue
             return (ACL_UNCHECKED, _errno_name(error.errno))
         why = ACL_UNREADABLE if name == _NFS4_ACL else _posix_acl(value, found.st_uid)
@@ -464,24 +477,41 @@ def _linux_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
 
 
 def _posix_acl(value: bytes, owner: int) -> str | None:
-    """Why the POSIX ACL xattr `value` refuses: it doesn't parse, or an entry other than the owner's grants
-    write. The mask isn't trusted to cancel a grant."""
-    if len(value) < 4 or (len(value) - 4) % 8:
+    """Why the POSIX ACL xattr `value` refuses: it doesn't parse as a whole ACL (`_posix_shape`), or an entry other
+    than the owner's grants write. The mask isn't trusted to cancel a grant."""
+    entries = _posix_shape(value)
+    if entries is None:
         return ACL_UNREADABLE
-    if struct.unpack_from("<I", value)[0] != _ACL_VERSION:
-        return ACL_UNREADABLE
-    for tag, perm, ident in struct.iter_unpack("<HHI", value[4:]):
-        if tag not in _TAGS:
-            return ACL_UNREADABLE
+    for tag, perm, ident in entries:
         if perm & _ACL_WRITE and tag not in (_USER_OBJ, _MASK) and not (tag == _USER and ident == owner):
             return ACL_GRANTS
     return None
+
+
+def _posix_shape(value: bytes) -> list[tuple[int, int, int]] | None:
+    """The entries of `value`, None unless it is a whole POSIX ACL as the kernel stores one: version 2, known
+    tags, the owner, owning-group and other entries exactly once each, at most one mask, and a mask whenever a
+    named user or group entry is present. A header with no entries is no ACL the kernel writes, so it refuses."""
+    if len(value) < 4 or (len(value) - 4) % 8:
+        return None
+    if struct.unpack_from("<I", value)[0] != _ACL_VERSION:
+        return None
+    entries = list(struct.iter_unpack("<HHI", value[4:]))
+    tags = [tag for tag, _perm, _ident in entries]
+    if any(tag not in _TAGS for tag in tags) or any(tags.count(tag) != 1 for tag in _ONCE):
+        return None
+    named = _USER in tags or _GROUP in tags
+    if tags.count(_MASK) > 1 or (named and _MASK not in tags):
+        return None
+    return entries
 
 
 # --- macOS: libSystem's ACL calls, through ctypes -------------------------------------------------------------
 
 _DARWIN_LISTED = frozenset({b"apfs", b"hfs"})
 _MNT_LOCAL = 0x00001000
+# `noowners`: every file shows the effective user as its owner, so owner-only modes keep no other account out.
+_MNT_IGNORE_OWNERSHIP = 0x00200000
 _ACL_TYPE_EXTENDED = 0x00000100
 _ACL_FIRST_ENTRY, _ACL_NEXT_ENTRY = 0, -1
 _ACL_EXTENDED_ALLOW, _ACL_EXTENDED_DENY = 1, 2
@@ -595,6 +625,8 @@ def _darwin_unlisted(library: _LibSystem, fd: int) -> tuple[str, str | None] | N
         return (ACL_UNCHECKED, _errno_name(ctypes.get_errno()) or "EIO")
     if info.f_fstypename not in _DARWIN_LISTED or not info.f_flags & _MNT_LOCAL:
         return (FS_UNLISTED, None)
+    if info.f_flags & _MNT_IGNORE_OWNERSHIP:
+        return (OWNERS_IGNORED, None)
     return None
 
 
