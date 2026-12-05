@@ -1411,28 +1411,30 @@ def _make_folder(root: Path, path: str) -> None:
 
 
 def _make_project_folder(root: Path) -> None:
-    """Make the project folder `root`, and every missing folder above it, as the save that needs it starts. Each
-    folder whose entry `lstat` proves missing is made through `_enter_folder`, which flushes the folder it is made
-    in before anything is made inside it, so no power loss keeps a record or a journal written in the project and
-    loses the project folder's own entry (PR #184 review r5, sweep (a) a16). A flush that fails refuses the save
-    before anything is made inside. STUB(bhn-cisl): the nearest folder that exists is opened by its path,
-    following a link, as `Path.mkdir` did."""
+    """Make the project folder `root`, and every missing folder above it, as the save that needs it starts, then
+    flush the chain from the folder that holds the nearest folder that existed down to `root`, whether or not any
+    folder was made (`_flush_chain`), before anything is made inside. Each folder whose entry `lstat` proves missing
+    is made through `_enter_folder`, which flushes the folder it is made in before it goes on. A folder found
+    present may be one an earlier save made and failed to flush, or one another writer made and hasn't flushed
+    yet: the chain flush links it durably, so no power loss keeps a record or a journal written in the project and
+    loses the project folder's own entry (PR #184 review r5, sweep (a) a16; r6). A flush that fails refuses the
+    save before anything is made inside. STUB(bhn-cisl): the nearest folder that exists, and the one that holds
+    it, are opened by their paths, following a link, as `Path.mkdir` did."""
     missing: list[str] = []
     top = root
     try:
         while top.parent != top and _entry_missing(top):
             missing.append(top.name)
             top = top.parent
-        if not missing:
-            return
-        fd = os.open(top, _ROOT)
+        fds = [os.open(top.parent, _ROOT)]
         try:
+            fds.append(os.open(top, _ROOT))
             for name in reversed(missing):
-                made = _enter_folder(fd, name, documents.DESIGN, "the project folder")
-                os.close(fd)
-                fd = made
+                fds.append(_enter_folder(fds[-1], name, documents.DESIGN, "the project folder"))
+            _flush_chain(fds)
         finally:
-            os.close(fd)
+            for fd in fds:
+                os.close(fd)
     except OSError as failure:
         raise RecordError(documents.DESIGN, _write_failure(failure)) from None
 

@@ -520,6 +520,61 @@ def test_a_save_whose_new_project_folder_cant_be_flushed_into_its_parent_is_refu
     assert os.listdir(root) == []
 
 
+def _parent_flushed_before_first_use(log: NamespaceLog, parent: Ident, root: Ident) -> bool:
+    """Whether `parent`, the folder that holds the project folder `root`, was flushed before the first change made
+    inside `root`, of which there is one."""
+    first = next(index for index, event in enumerate(log.events) if event[0] != "fsync" and event[1] == root)
+    return ("fsync", parent) in log.events[:first]
+
+
+@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
+def test_a_save_retried_after_its_project_folder_s_flush_failed_flushes_that_folder_into_its_parent_first(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
+) -> None:
+    """PR #184 review r6, F3, sweep (a) a16: the first save makes the project folder and the flush of the folder it
+    is made in fails, so the save is refused and the folder stays, its entry not on disk. The retry finds it there
+    and makes nothing at its level, yet it flushes the folder above it before it makes anything inside it."""
+    saves = _new_root_saves(lamp_arm)
+    root = tmp_path / "project"
+    parent = _ident(tmp_path)
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        if _folder_of(fd, None) == parent:
+            raise OSError(errno.EIO, "the flush failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    with pytest.raises(RecordError):
+        saves[save](root)
+    assert os.listdir(root) == []
+    monkeypatch.setattr(os, "fsync", real_fsync)
+    log = namespace_log(monkeypatch)
+
+    saves[save](root)
+
+    assert _parent_flushed_before_first_use(log, parent, _ident(root))
+    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
+
+
+@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
+def test_a_save_that_finds_a_project_folder_another_writer_made_and_hasnt_flushed_flushes_it_into_its_parent_first(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
+) -> None:
+    """PR #184 review r6, F3, sweep (a) a16: another writer has made the project folder and not yet flushed the
+    folder above it (an mkdir with no flush). The save finds the folder there, yet it flushes the folder above it
+    before it makes anything inside it."""
+    saves = _new_root_saves(lamp_arm)
+    root = tmp_path / "project"
+    os.mkdir(root)
+    log = namespace_log(monkeypatch)
+
+    saves[save](root)
+
+    assert _parent_flushed_before_first_use(log, _ident(tmp_path), _ident(root))
+    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
+
+
 # --- sweep (b): a dangling link on a journal, bound or recovery read is never an absence -------------------------
 
 
