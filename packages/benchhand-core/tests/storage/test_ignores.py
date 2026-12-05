@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2937,8 +2938,11 @@ def test_the_plain_file_limit_default_is_pinned() -> None:
     assert plain_module.PLAIN_FILE_LIMIT == 16 * 1024 * 1024
 
 
-_GATE_MODULES = ("repository.py", "oracle.py", "ignores.py")
+_GATE_MODULES = ("repository.py", "oracle.py", "ignores.py", "index.py", "git.py")
 _READERS = frozenset({"open", "fdopen", "read_bytes", "read_text"})
+# bhn-gqey.4, invariant 5: the only `os.read` calls past `storage.plain`: the runner's pipes from git, and the
+# record file `_measured` hashes from a descriptor the check opened without following a link.
+_PIPE_READERS = {"git.py": {"_read", "_rest"}, "oracle.py": {"_measured"}}
 
 
 def _flag_text(tree: ast.Module, source: str, flags: ast.expr) -> str:
@@ -2952,12 +2956,30 @@ def _flag_text(tree: ast.Module, source: str, flags: ast.expr) -> str:
     return ast.get_source_segment(source, flags) or ""
 
 
-def _direct_reads(source: str) -> list[str]:
-    """Each direct read of a file in `source`, past `storage.plain`: `open`, `.open`, `fdopen`, `read_bytes` or
-    `read_text`, and any `os.open` whose flags name no folder (`O_DIRECTORY`) and aren't the non-blocking,
-    link-refusing flags the record files open with. `ProjectAnchor.open` holds a folder."""
+def _os_reads(source: str, allowed: frozenset[str]) -> list[str]:
+    """Each `os.read` in `source` outside the functions named `allowed`."""
     tree = ast.parse(source)
-    found: list[str] = []
+    inside: dict[int, str] = {}
+    for function in ast.walk(tree):
+        if isinstance(function, ast.FunctionDef):
+            for node in ast.walk(function):
+                inside.setdefault(id(node), function.name)
+    return [
+        f"{node.lineno}: os.read"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.get_source_segment(source, node.func) == "os.read"
+        and inside.get(id(node)) not in allowed
+    ]
+
+
+def _direct_reads(source: str, allowed: frozenset[str] = frozenset()) -> list[str]:
+    """Each direct read of a file in `source`, past `storage.plain`: `open`, `.open`, `fdopen`, `read_bytes` or
+    `read_text`, any `os.open` whose flags name no folder (`O_DIRECTORY`) and aren't the non-blocking,
+    link-refusing flags the record files open with, and any `os.read` outside the functions `allowed`.
+    `ProjectAnchor.open` holds a folder."""
+    tree = ast.parse(source)
+    found: list[str] = _os_reads(source, allowed)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -2976,10 +2998,29 @@ def _direct_reads(source: str) -> list[str]:
 
 def test_the_gate_reads_no_plain_file_past_the_one_reader() -> None:
     # bhn-gqey.2, invariant 3: every plain file the check reads itself goes through `storage.plain.read_plain`.
+    # bhn-gqey.4, invariant 5: the managed files' preflight read them with `os.read`; it now goes through it too.
     folder = Path(ignores_module.__file__).parent
-    assert {name: _direct_reads((folder / name).read_text()) for name in _GATE_MODULES} == dict.fromkeys(
-        _GATE_MODULES, []
-    )
+    found = {
+        name: _direct_reads((folder / name).read_text(), frozenset(_PIPE_READERS.get(name, ())))
+        for name in _GATE_MODULES
+    }
+    assert found == dict.fromkeys(_GATE_MODULES, [])
+
+
+def test_a_planted_os_read_is_found_outside_the_pipe_readers() -> None:
+    source = "import os\n\ndef _read(fd):\n    return os.read(fd, 1)\n\ndef other(fd):\n    return os.read(fd, 1)\n"
+    assert _direct_reads(source, frozenset({"_read"})) == ["7: os.read"]
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
+def test_a_fifo_at_a_managed_path_is_refused(project: Path, name: str) -> None:
+    # Invariant 5: a FIFO at a managed path is refused before a byte is read, and nothing blocks.
+    _set_up(project, SealedBinaries.git)
+    (project / _MACHINE / name).unlink()
+    os.mkfifo(project / _MACHINE / name)
+    found = _bounded_track(project)
+    assert found and all(code == PATH_REFUSED for code, _ in found), found
 
 
 @pytest.mark.parametrize(
@@ -3041,6 +3082,28 @@ def test_no_view_is_built_once_a_refusal_exists(project: Path, monkeypatch: pyte
     assert _git(project, "config", "core.ignoreStat", "true").returncode == 0
     monkeypatch.setattr(oracle_module, "ATTRIBUTE_FILE_LIMIT", 0)
     assert _only(project, None, _MASKED) == (IGNORES_SHADOWED,)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_attribution_charges_every_byte_it_writes(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # bhn-gqey.4, invariant 5 (oracle.py:800): an attribution's probe was charged, its put-back wasn't. With the
+    # bytes cap one below what the check writes into its scratch folder, it must refuse on the budget.
+    _set_up(project, SealedBinaries.git)
+    (project / GITATTRIBUTES).write_bytes(b"* crlf\n" + b"# padding\n" * 200)
+    _converting_info(project)
+    written: list[int] = []
+    real_write = Path.write_bytes
+
+    def counted(self: Path, data: Any) -> int:
+        if "benchhand-git-" in str(self):
+            written.append(len(data))
+        return real_write(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", counted)
+    assert _crlf_findings(project)  # the attribution ran, and named the parent file
+    total = sum(written)
+    monkeypatch.setattr(oracle_module, "ATTRIBUTE_BYTES_LIMIT", total - 1)
+    assert _only(project, None, _BUDGET) == (IGNORES_CONVERTED,)
 
 
 # The kinds of source a finding can name (data-model.md, `ignores.converted`).
@@ -3134,6 +3197,239 @@ def test_a_bom_prefixed_attributes_file_is_named_as_the_source(
     assert found
     for message in found:
         assert f"in {_SOURCE_NAMES[source]}," in message, message
+
+
+# --- bhn-gqey.4: read-only by construction ------------------------------------------------------------------
+
+_OLD_SECONDS = 1_000_000_000  # 2001: any file git rewrites gets a newer mtime
+
+
+def _backdated(project: Path) -> dict[str, tuple[bytes | None, int]]:
+    """Every entry of the git folder backdated to 2001, then its bytes (None for a folder or a link) and mtime."""
+    for path in sorted((project / ".git").rglob("*"), reverse=True):
+        os.utime(path, (_OLD_SECONDS, _OLD_SECONDS), follow_symlinks=False)
+    return _git_folder(project)
+
+
+def _git_folder(project: Path) -> dict[str, tuple[bytes | None, int]]:
+    """Every entry of the git folder: its bytes (None for a folder or a link) and its mtime in nanoseconds."""
+    found: dict[str, tuple[bytes | None, int]] = {}
+    for path in sorted((project / ".git").rglob("*")):
+        held = path.lstat()
+        data = path.read_bytes() if stat.S_ISREG(held.st_mode) else None
+        found[path.relative_to(project).as_posix()] = (data, held.st_mtime_ns)
+    return found
+
+
+_SPLIT = "Git keeps this repository's index split in two"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_split_index_is_refused_and_left_untouched(project: Path) -> None:
+    # bhn-gqey.4, invariant 2 (ignores.py:834): `ls-files` on a split index refreshed the shared part's mtime, and
+    # the check passed. The index is read as a file now; its `link` extension refuses, and nothing is followed.
+    _set_up(project, SealedBinaries.git)
+    _commit(project, *_TRACKED_TEXT[:2])
+    assert _git(project, "config", "core.splitIndex", "true").returncode == 0
+    assert _git(project, "update-index", "--split-index").returncode == 0
+    assert list((project / ".git").glob("sharedindex.*"))
+    before = _backdated(project)
+    assert _only(project, None, _SPLIT) == (IGNORES_SHADOWED,)
+    assert _only(project, (f"{_RECORD}/model.py",), _SPLIT) == (IGNORES_SHADOWED,)
+    assert _git_folder(project) == before
+    assert _git(project, "ls-files").returncode == 0  # the proof: git's own read freshens the shared part
+    assert _git_folder(project) != before
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_shared_index_left_behind_is_never_read_and_passes(project: Path) -> None:
+    # Ruling 2: git keeps old `sharedindex.*` files after `--no-split-index` for splitIndex.sharedIndexExpire.
+    # No command of the check reads them, so they don't refuse.
+    _set_up(project, SealedBinaries.git)
+    _commit(project, *_TRACKED_TEXT[:2])
+    assert _git(project, "update-index", "--split-index").returncode == 0
+    assert _git(project, "update-index", "--no-split-index").returncode == 0
+    assert list((project / ".git").glob("sharedindex.*"))
+    before = _backdated(project)
+    assert _track(project) == []
+    assert _track(project, (f"{_RECORD}/model.py",)) == []
+    assert _git_folder(project) == before
+
+
+def test_the_check_runs_no_filter_on_a_racily_clean_private_file(
+    project: Path, tmp_path: Path, own_home: Path
+) -> None:
+    # bhn-gqey.4, invariant 1 (ignores.py:1378): `git diff-files` compared the index's stat data with the disk's
+    # and hashed a racily clean file through its clean filter. Here a tracked private file below .benchhand/ has
+    # the user's marking filter and a racily clean entry, and a record file was rewritten at another size.
+    markers = tmp_path / "markers"
+    markers.mkdir()
+    (own_home / ".gitconfig").write_text(f'[filter "private"]\n\tclean = touch "{markers}/clean"; cat\n')
+    _set_up(project, SealedBinaries.git)
+    private = f"{_MACHINE}/private.txt"
+    _plant(project, private, b"private\n")
+    (project / ".gitattributes").write_bytes(f"/{private} filter=private\n".encode())
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"old bytes\n")
+    assert _user_git(project, own_home, "add", "-f", "--", private, ".gitattributes", record).returncode == 0
+    assert _user_git(project, own_home, "add", "--", *_TRACKED_TEXT[:2]).returncode == 0
+    assert _user_git(project, own_home, "commit", "-q", "-m", "c").returncode == 0
+    for marker in markers.iterdir():
+        marker.unlink()
+    (project / record).write_bytes(b"new, longer bytes\n")
+    os.utime(project / ".git" / "index", (_OLD_SECONDS, _OLD_SECONDS))  # every entry is now racily clean
+    assert _track(project) == []
+    assert _track(project, (record,)) == []
+    assert list(markers.iterdir()) == []
+    found = _user_git(project, own_home, "--no-optional-locks", "diff-files", "--name-only", "--", _MACHINE)
+    assert found.returncode == 0  # the proof: the command the check ran before runs the filter
+    assert [path.name for path in markers.iterdir()] == ["clean"]
+
+
+_MANY_FILES = {
+    "global manyFiles": ("global", ("feature.manyFiles",)),
+    "global untrackedCache": ("global", ("core.untrackedCache",)),
+    "repo both": ("repository", ("feature.manyFiles", "core.untrackedCache")),
+}
+
+
+@pytest.mark.parametrize("case", list(_MANY_FILES))
+def test_many_files_and_the_untracked_cache_pass(project: Path, own_home: Path, case: str) -> None:
+    # bhn-gqey.4, invariant 6 and ruling 3: global feature.manyFiles and core.untrackedCache refused (`_WEAK_STAT`).
+    # The index they write (version 4, an `UNTR` extension, a zero trailer from git 2.40) is read, and setup and
+    # seal pass with the git folder untouched; `git add` then stores the bytes.
+    where, keys = _MANY_FILES[case]
+    for key in keys:
+        target = ["--file", str(own_home / ".gitconfig")] if where == "global" else []
+        assert _user_git(project, own_home, "config", *target, key, "true").returncode == 0
+    _set_up(project, SealedBinaries.git)
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"record bytes\n")
+    assert _user_git(project, own_home, "add", "--", *_TRACKED_TEXT[:2], record).returncode == 0
+    assert _user_git(project, own_home, "commit", "-q", "-m", "c").returncode == 0
+    assert _user_git(project, own_home, "status", "--porcelain").returncode == 0  # writes the untracked cache
+    data = (project / ".git" / "index").read_bytes()
+    assert b"UNTR" in data
+    if "feature.manyFiles" in keys:
+        assert data[4:8] == b"\0\0\0\x04"
+    before = _backdated(project)
+    assert _track(project) == []
+    assert _track(project, (record,)) == []
+    assert _git_folder(project) == before
+    (project / record).write_bytes(b"new record bytes\n")
+    assert _user_git(project, own_home, "add", "--all").returncode == 0
+    assert _stored(project, record) == b"new record bytes\n"
+
+
+def _hostile(project: Path, tmp_path: Path, home: Path) -> Path:
+    """Every hook, a repository `core.fsmonitor` command, marking filter, diff and merge drivers on a path the
+    check doesn't judge, the untracked cache and `feature.manyFiles`, each leaving a marker where it runs."""
+    markers = tmp_path / "hostile-markers"
+    markers.mkdir()
+    _marking_hooks(project / ".git" / "hooks", markers)
+    hook = tmp_path / "fsmonitor-hook"
+    hook.write_text(f"#!/bin/sh\ntouch '{markers}/fsmonitor'\nprintf '/\\0'\n")
+    hook.chmod(0o755)
+    (home / ".gitconfig").write_text(
+        f'[filter "mark"]\n\tclean = touch "{markers}/clean"; cat\n\tsmudge = touch "{markers}/smudge"; cat\n'
+        f'[diff "mark"]\n\ttextconv = touch "{markers}/diff"; cat\n'
+        f'[merge "mark"]\n\tdriver = touch "{markers}/merge"; false\n[feature]\n\tmanyFiles = true\n'
+    )
+    for key, value in (("core.fsmonitor", str(hook)), ("core.untrackedCache", "true")):
+        assert _git(project, "config", key, value).returncode == 0
+    (project / ".gitattributes").write_bytes(b"/docs/** filter=mark diff=mark merge=mark\n")
+    _plant(project, "docs/guide.md", b"guide\n")
+    return markers
+
+
+def test_a_hostile_repository_passes_and_is_left_byte_for_byte(
+    project: Path, tmp_path: Path, own_home: Path
+) -> None:
+    # bhn-gqey.4, invariant 1: the gate only reads and judges, whoever set the configuration. Its git folder,
+    # backdated, keeps every byte and every mtime, and no hook, monitor or driver runs.
+    _set_up(project, SealedBinaries.git)
+    markers = _hostile(project, tmp_path, own_home)
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"record bytes\n")
+    paths = (".gitattributes", "docs/guide.md", *_TRACKED_TEXT[:2], record)
+    assert _user_git(project, own_home, "add", "--", *paths).returncode == 0
+    assert _user_git(project, own_home, "commit", "-q", "--no-verify", "-m", "c").returncode == 0
+    for marker in markers.iterdir():
+        marker.unlink()
+    before = _backdated(project)
+    assert _track(project) == []
+    assert _track(project, (record,)) == []
+    assert _git_folder(project) == before
+    assert list(markers.iterdir()) == []
+    assert _user_git(project, own_home, "status", "--porcelain").returncode == 0  # the proof: git runs them
+    assert list(markers.iterdir()) != []
+
+
+def _fake_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+    """A `git` first on `PATH` that answers `git version` with `version` and runs the real git for the rest."""
+    real = shutil.which("git")
+    assert real is not None
+    folder = tmp_path / "versioned-bin"
+    folder.mkdir()
+    (folder / "git").write_text(
+        '#!/bin/sh\nfor word in "$@"; do last="$word"; done\n'
+        f'if [ "$last" = version ]; then echo "git version {version}"; exit 0; fi\nexec \'{real}\' "$@"\n'
+    )
+    (folder / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(("version", "refused"), [("2.33.8", True), ("2.34.0", False), ("3.0.0", False)])
+def test_a_git_below_the_floor_is_refused_by_name(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, refused: bool
+) -> None:
+    # Ruling 6: the commands are proven against git 2.34's source; an older git is refused before it reads.
+    _set_up(project, SealedBinaries.git)
+    _fake_version(tmp_path, monkeypatch, version)
+    if refused:
+        assert _only(project, None, "older than 2.34") == (IGNORES_SHADOWED,)
+    else:
+        assert _track(project) == []
+
+
+@pytest.mark.parametrize(("version", "refused"), [("2.44.2", True), ("2.45.0", False)])
+def test_a_partial_clone_is_refused_where_git_cant_be_stopped_from_fetching(
+    tmp_path: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch, version: str, refused: bool
+) -> None:
+    # Ruling 9: GIT_NO_LAZY_FETCH came in git 2.45 (RelNotes 2.45.0); the version decides, before any object read.
+    if not _git_at_least(2, 45):
+        pytest.skip("the real git under the version must honour GIT_NO_LAZY_FETCH for the passing case")
+    clone = _cloned(tmp_path, "--filter=blob:none")
+    fetched = _upload_marker(clone, tmp_path)
+    _restore(clone, SealedBinaries.git)
+    _fake_version(tmp_path, monkeypatch, version)
+    assert _track(clone) == ([(IGNORES_SHADOWED, _PARTIAL_MESSAGE)] if refused else [])
+    assert not fetched.exists()
+
+
+@pytest.mark.usefixtures("own_home")
+def test_dubious_ownership_is_its_own_finding_and_safe_directory_is_never_set(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Rulings 5 and 10: git's refusal of a repository owned by another user reached the user as "Git couldn't
+    # say ..."; it is a fixed finding naming safe.directory now, and no call of the check sets safe.directory.
+    if not _git_at_least(2, 36):
+        pytest.skip("GIT_TEST_ASSUME_DIFFERENT_OWNER came in git 2.36")
+    _set_up(project, SealedBinaries.git)
+    log = _logged_git(tmp_path, monkeypatch)
+    real = shutil.which("git")
+    assert real is not None
+    folder = tmp_path / "owner-bin"
+    folder.mkdir()
+    (folder / "git").write_text(f"#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec '{real}' \"$@\"\n")
+    (folder / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    assert _track(project) == [(IGNORES_SHADOWED, _cause(GitFailure.ownership))]
+    assert "safe.directory" in (
+        ignores_module._unanswered(IGNORES_SHADOWED, GitFailure.ownership).action or ""
+    )
+    assert not log.exists() or all("safe.directory" not in " ".join(call) for call in _calls(log))
 
 
 # --- setup's cleanup after a refused check (ruling H1) ----------------------------------------------------

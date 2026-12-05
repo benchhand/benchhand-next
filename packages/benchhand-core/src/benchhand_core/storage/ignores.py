@@ -67,42 +67,52 @@ git's precedence (gitignore(5), gitattributes(5)).
   `GIT_ATTR_SOURCE`, and a relative or empty `HOME` or `XDG_CONFIG_HOME`. The check judges only that environment:
   a shell the user runs later, with other variables, is outside what any check can see.
 - Before any git command that can read an object, a repository that could fetch one, or replace one, refuses
-  (lead ruling 2, round 5; round 6, finding 2; `storage.repository`): a partial clone or a promisor remote
-  (`extensions.partialClone`, any `remote.<name>.promisor` or `remote.<name>.partialCloneFilter`, an
-  `objects/info/promisor` or a `*.promisor` pack), a shallow clone (a `shallow` file), or any replace ref, replace
-  setting or variable, or ref storage the check can't read (`storage.repository.replaced`). Each is read from the
-  configuration, the environment or the file system alone, and every plain file through `storage.plain`
-  (bhn-gqey.2, invariant 3): a FIFO, a link, another kind of entry or one past `PLAIN_FILE_LIMIT` refuses.
+  (lead ruling 2, round 5; round 6, finding 2; `storage.repository`): a git older than 2.34, the version every
+  command the check runs is proven against (bhn-gqey.4, ruling 6); under a git older than 2.45, which has no
+  `GIT_NO_LAZY_FETCH`, a partial clone or a promisor remote (`extensions.partialClone`, any
+  `remote.<name>.promisor` or `remote.<name>.partialCloneFilter`, an `objects/info/promisor` or a `*.promisor`
+  pack; ruling 9); or any replace ref, replace setting or variable, or ref storage the check can't read
+  (`storage.repository.replaced`). A shallow clone, and a partial clone under git 2.45 and later, are judged like
+  any other (ruling 8): an object the check must read that git can't is `oracle.MissingObject`, a fixed finding.
+  Each is read from the configuration, the environment or the file system alone, and every plain file through
+  `storage.plain` (bhn-gqey.2, invariant 3): a FIFO, a link, another kind of entry or one past `PLAIN_FILE_LIMIT`
+  refuses.
+- The real index is read once, as a file, by `storage.index` (bhn-gqey.4): no git command of the check reads it,
+  so none can refresh, rewrite or follow it, run its fsmonitor or hash a racily clean file through a filter.
+  An index git can't read refuses with a fix of its own; so does a split index (its `link` extension; ruling
+  2), whose shared part is never opened. Leftover `sharedindex.*` files are never read.
 - `ignores.shadowed` when the tree git stages from isn't proven to be the project folder (bhn-gqey.2, invariant
   1; `storage.repository.repository`): a `core.bare` that isn't false, a relative or empty `core.worktree`, or a
   top of the working tree plus prefix, or a `core.worktree`, whose folder isn't the project's own by `st_dev`
   and `st_ino`. `git add` would otherwise stage another folder's bytes at the record paths.
 - `ignores.shadowed` for an index entry below `.benchhand/` (in any case) marked assume-unchanged or
-  skip-worktree (`git ls-files -v`), or a `core.ignoreStat`, `core.fsmonitor` or `index.sparse` that isn't false
-  in any configuration file (round 6, finding 5): `git add` could then keep the index's old bytes in place of a
-  record file's.
-- `ignores.shadowed` when git's stat data could take a changed record file for clean (bhn-gqey.2, invariant 2):
-  a `core.trustCtime` that isn't true, a `core.checkStat` that isn't `default`, a `core.untrackedCache` that
-  isn't false or `keep`, or a true `feature.manyFiles` (which turns that cache on), in any configuration file
-  (git-config(1), git 2.39). And last, once every other check passed: a tracked file below `.benchhand/` whose
-  index blob isn't the blob of its bytes on disk (for the managed LFS route, nor an LFS pointer to them) while
-  `git diff-files` takes its stat data for clean. A git built without `USE_NSEC` compares whole seconds of the
-  ctime, so a rewrite in the second the file was staged looks clean under git's defaults too.
+  skip-worktree, or a `core.ignoreStat` or `index.sparse` that isn't false in any configuration file (round 6,
+  finding 5): `git add` could then keep the index's old bytes in place of a record file's. A sparse checkout is
+  judged per path (ruling 7): a skip-worktree entry refuses only where the check needs the path.
+  `core.fsmonitor` no longer refuses (ruling 4): the runner passes `core.fsmonitor=false` to every command.
+- `ignores.shadowed` when a tracked file below `.benchhand/` has an index blob that isn't the blob of its bytes
+  on disk (for the managed LFS route, nor the one canonical LFS pointer to them) and git isn't sure to see it
+  changed (bhn-gqey.2, invariant 2; bhn-gqey.4). The verdict is the check's own, from the parsed index entry and
+  an `fstat` of the descriptor the bytes were read from: git is sure only when the size or the mtime differs in
+  the 32 bits it keeps, when the entry is intent-to-add, or when the ctime differs and `core.trustCtime` is true
+  and `core.checkStat` isn't `minimal` (read-cache.c `ce_match_stat_basic`, git 2.34). A git built without
+  `USE_NSEC` compares whole seconds, so nanoseconds never count. `feature.manyFiles` and `core.untrackedCache`
+  no longer refuse (ruling 3): the version 4 index and the untracked cache they write are read as any other.
 - Once any of the checks above refuses, no attribute view is written (bhn-gqey.2, invariant 4); every copy of a
   `.gitattributes` any view writes is charged to the oracle's budget before it is written.
 - `ignores.converted`, decided by observing git, never by predicting it (lead rulings, round-3 re-plan, rounds
   4 to 6; `storage.oracle`). Each attribute view (checkin; the checkout of the index and of `HEAD`, each read
   as git reads it; a fresh checkout of `HEAD`; and the prospective index and `HEAD` with the managed file) is
   judged on its own, in isolation, with the user's conversion settings passed in. Attributes come first, from
-  `git check-attr` in each view (`text`, `eol`, `crlf`, `working-tree-encoding`, `ident`, `filter`, `diff`,
-  `merge`), which runs no driver. Each finding names the source whose line git's lookup picked for the
+  `git check-attr` in each view (`text`, `eol`, `crlf`, `working-tree-encoding`, `ident`, `filter`), which runs
+  no driver. Each finding names the source whose line git's lookup picked for the
   attribute in the view that gave it (`storage.oracle.origins`; bhn-gqey.2, invariant 5):
-  - No configured code runs. A path whose `filter`, `diff` or `merge` is anything but `unspecified` or `unset`
-    in any view names a driver git would run, so it is refused and no oracle runs on any path, save the managed
-    LFS route. A configured filter, diff or merge driver named `unset` or `unspecified`, which `git check-attr`
-    can't tell from none, is refused. Every other driver name a path resolves to is refused already by its
-    attribute, so no driver setting (`filter.<x>.process`, `clean`, `smudge`, `diff.<x>.textconv`,
-    `merge.<x>.driver`) can run in the check.
+  - No configured code runs. A path whose `filter` is anything but `unspecified` or `unset` in any view names a
+    driver git would run, so it is refused and no oracle runs on any path, save the managed LFS route. A
+    configured filter driver named `unset` or `unspecified`, which `git check-attr` can't tell from none, is
+    refused. `diff` and `merge` are never asked (bhn-gqey.4, ruling 1): no command of the check runs a diff or
+    merge driver, and neither changes the bytes `git add` stores. So no driver setting (`filter.<x>.process`,
+    `clean`, `smudge`, `diff.<x>.textconv`, `merge.<x>.driver`) can run in the check.
   - The managed LFS route: under the `lfs` choice, and only when every view holds the managed LFS attributes
     byte for byte (lead ruling 4, round 5), a path the managed LFS lines match by this module's own list
     (`BINARY_EXTENSIONS`), never by git's answer, whose values come from the managed line itself: a route probe
@@ -125,8 +135,9 @@ git's precedence (gitignore(5), gitattributes(5)).
   What the managed file switches off can only come back from a source that outranks it:
   `$GIT_DIR/info/attributes`, a macro, or a `.gitattributes` below `.benchhand/` (found as for `.gitignore`).
   `core.autocrlf` and `core.eol` are read with the forwarded settings, only to word a line-ending finding. A
-  `core.attributesFile` that names a relative path, a sparse checkout and `attr.tree` (git 2.46 and later read
-  every attribute from that tree) refuse, from any configuration file: no view can show what git then reads.
+  `core.attributesFile` that names a relative path and `attr.tree` (git 2.46 and later read every attribute from
+  that tree) refuse, from any configuration file: no view can show what git then reads. A sparse checkout's
+  skipped `.gitattributes` refuses per path (ruling 7).
 - `ignores.shadowed` for names that alias (lead ruling 3, round 5): two record file names, or a record file and
   an entry the index (in any case) or the disk holds below `.benchhand/sealed/`, that differ but share an alias
   key (`storage.aliases.alias_key`: NFC, then casefold, per component) for some leading run of components. A
@@ -134,7 +145,7 @@ git's precedence (gitignore(5), gitattributes(5)).
 - `ignores.shadowed` for a repository boundary: a name git takes for `.git` (`_dotgit`: any case by the alias
   key, and the NTFS and HFS+ spellings git's reserved-name check refuses) as a component of a planned path or
   as an entry (file or folder) the walk finds anywhere below `.benchhand/`, or a gitlink (mode 160000) at or
-  below it, in any case, in the index, from `git ls-files -s`. `git add` would stage a submodule there in place
+  below it, in any case, in the parsed index. `git add` would stage a submodule there in place
   of the record files, or refuse the path (lead ruling 4, round 4).
 - What is asked: fixed probes in each tracked zone (sealed text of each tracked extension and record snapshot
   files with each FR-032 and text extension, none and a folder), the two managed files, and the real files. With
@@ -144,8 +155,9 @@ git's precedence (gitignore(5), gitattributes(5)).
   `.git` entry. Only the managed files and `sealed/` are asked about attributes: the managed `/*` ignores the
   rest of `.benchhand/`, so its attributes never reach a commit. More than `ORACLE_PATH_LIMIT` of them is
   refused.
-- A runner failure (git missing, a timeout, too much output, an unexpected exit or an answer that can't be
-  read or classified) is an error finding of the stage that asked, never an empty result. So is a match from a
+- A runner failure (git missing, a timeout, too much output, an unexpected exit, a repository git refuses as
+  another user's, or an answer that can't be read or classified) is an error finding of the stage that asked,
+  with a fixed text and fix per cause (bhn-gqey.4, ruling 5), never an empty result. So is a match from a
   source this module can't name, and a walk that can't finish. Git exiting with an error on the bytes the
   oracle feeds it is a change of those bytes.
 

@@ -293,8 +293,8 @@ def parse_index(data: bytes, hash_size: int) -> Index:
     for _ in range(count):
         entries.append(_entry(reader, version, previous))
         previous = entries[-1].name
+    _extensions(reader)  # first: a split index's own entries need not be ordered
     _ordered(entries)
-    _extensions(reader)
     return Index(version, tuple(entries))
 
 

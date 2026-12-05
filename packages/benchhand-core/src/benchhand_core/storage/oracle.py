@@ -16,8 +16,8 @@ read:
 
 - checkin: the working tree's files, the index's where the disk holds none;
 - checkout of the index: the index's files, the working tree's where the index holds none;
-- checkout of `HEAD` into this working tree, when `HEAD` names a commit (`git read-tree HEAD` into a throwaway
-  index): `HEAD`'s files, the working tree's where `HEAD` holds none;
+- checkout of `HEAD` into this working tree, when `HEAD` names a commit (`git ls-tree -z --full-tree` of `HEAD`'s
+  tree; bhn-gqey.4, no index is built): `HEAD`'s files, the working tree's where `HEAD` holds none;
 - a fresh checkout of `HEAD` (a clone, `git worktree add`), only when `HEAD` holds no managed
   `.benchhand/.gitattributes`: `HEAD`'s files alone. It judges only the paths `HEAD` holds, as it writes no
   others.
@@ -34,21 +34,25 @@ queried path's folders, written byte for byte, and an index that doesn't exist. 
 nothing else of the working tree or the index, and still `$GIT_DIR/info/attributes`, the user's attributes file and
 the system's, as the user's git does. `git hash-object` and `git cat-file --filters` never read the index's
 `.gitattributes` (git 2.39 and later load no index for them), so no question about a view can be asked of the
-repository as it stands. A `.gitattributes` git would read through a link, in conflict (a stage other than 0), at
-any mode but 100644, with an index tag but `H` (assume-unchanged or skip-worktree, git-ls-files(1) `-v`), larger
+repository as it stands. The index's `.gitattributes` entries come from the real index as `storage.index` parses
+it, once, with no git command reading it (bhn-gqey.4). A `.gitattributes` git would read through a link, in
+conflict (a stage other than 0), at any mode but 100644, marked assume-unchanged, skip-worktree or intent-to-add,
+larger
 than `GIT_OUTPUT_LIMIT` or that can't be read refuses the view (`Unjudged`): the check refuses what it can't copy
 as git reads it. So do more `.gitattributes` files than `ATTRIBUTE_FILE_LIMIT`, or more bytes of them together
 than `ATTRIBUTE_BYTES_LIMIT`, from the disk, the index and `HEAD` (each blob read once), counted before any view
 is written (round 6, finding 8). Every copy is charged too (bhn-gqey.2, invariant 4): each file any view, route
 probe view or origin probe writes, one per path per view however many share a blob, is counted and summed
-against the same two limits before it is written, so the folder never holds more than they allow.
+against the same two limits before it is written, so the folder never holds more than they allow; an origin
+probe's put-back of the view's own file is charged as well (bhn-gqey.4, invariant 5).
 
 **The effective source (bhn-gqey.2, invariant 5).** `origins` names, for each attribute a finding reports, the
 source whose line git's lookup picked in the view that gave it, in gitattributes(5)'s order for git 2.39
 (`$GIT_DIR/info/attributes`, then the `.gitattributes` of the path's folder and of each folder above it, the
 nearest first, then the user's file, then the system's). Git decides: a line that gives every attribute a probe
 value is placed just below one source at a time (the end of the path's own folder's `.gitattributes`, below
-`info/attributes`; the start of each `.gitattributes`; the start of a copy of the user's file, read through
+`info/attributes`; the start of each `.gitattributes`, after a leading UTF-8 BOM, which git strips from the first
+line alone; the start of a copy of the user's file, read through
 `storage.plain`), and the first source above which the probe doesn't come back is the one git used. A user's
 file that can't be read so names no source but refuses all the same.
 
@@ -67,31 +71,34 @@ decides a conversion: its text prints `unset` for `-text` and for `text=unset` a
 view, only to find drivers to refuse first, to read the managed LFS route and to refuse a `working-tree-encoding`
 on bytes the oracle can't see.
 
-**Isolation (lead ruling 1, round 4; round 5).** Every call in a view, and every call that builds an index or
-reads an object, reads neither the system nor the user's configuration (`GIT_CONFIG_NOSYSTEM=1`,
+**Isolation (lead ruling 1, round 4; round 5).** Every call in a view, and every call that reads a tree or an
+object, reads neither the system nor the user's configuration (`GIT_CONFIG_NOSYSTEM=1`,
 `GIT_CONFIG_GLOBAL=/dev/null`, `GitStore(user_config=False)`), honours no replace ref (`GIT_NO_REPLACE_OBJECTS`),
 and, as every call of the runner, runs with `core.hooksPath` at an empty private folder and
 `core.fsmonitor=false`. The user's conversion settings still reach it (lead ruling H3): `isolation` first reads the
 effective value of each key of `FORWARDED` from the real configuration (`git config -z --get-regexp`, which
 tells a key with no value from an empty one) and passes exactly those as `-c` to every call in a view. A
-`core.attributesFile` that names a relative path is read from wherever git runs, a sparse checkout
-(`core.sparseCheckout`) skips the index's `.gitattributes` outside it, and `attr.tree` (git 2.46 and later)
-reads every attribute from a tree in place of any `.gitattributes` file, so each refuses (`Unjudged`), from any
-configuration file. The repository's own configuration is read as it stands. `environment` refuses, before any
+`core.attributesFile` that names a relative path is read from wherever git runs, and `attr.tree` (git 2.46 and
+later) reads every attribute from a tree in place of any `.gitattributes` file, so each refuses (`Unjudged`), from
+any configuration file. A sparse checkout is judged per path (bhn-gqey.4, ruling 7): a skip-worktree
+`.gitattributes` refuses. The repository's own configuration is read as it stands. `environment` refuses, before
+any
 git call, what in benchhand's own environment would make a git it starts read other attributes (round 6):
 `GIT_ATTR_SOURCE` (git 2.41 and later read every attribute from that tree, as for `attr.tree`), and a `HOME` or
 `XDG_CONFIG_HOME` that is relative, or set and empty, which git resolves from the folder it runs in.
 
-No configured code runs: the caller refuses, before any oracle, every path whose `filter`, `diff` or `merge` is
-anything but `unspecified` or `unset` in any view, save the managed LFS route, which never enters the oracle.
-`state_drivers` reports a driver configured under the names `unset` or `unspecified`, which `git check-attr`
+No configured code runs: the caller refuses, before any oracle, every path whose `filter` is anything but
+`unspecified` or `unset` in any view, save the managed LFS route, which never enters the oracle. `diff` and `merge`
+are never asked (bhn-gqey.4, ruling 1): no command here runs either driver.
+`state_drivers` reports a filter driver configured under the names `unset` or `unspecified`, which `git check-attr`
 can't tell from none. `--no-filters` runs no filter, and every oracle call also switches off the `lfs`, `unset`
 and `unspecified` filter drivers (`-c filter.<name>.clean=` and its `smudge`, `process` and `required`), as a
 second wall. An empty command runs nothing (gitattributes(5), Filter). No object is read before
-`storage.repository` has ruled out a repository that could fetch one, or replace one.
+`storage.repository` has ruled out a repository that could replace one, or, under a git older than 2.45, fetch
+one; every object read runs with `GIT_NO_LAZY_FETCH=1`, and one git can't read is `MissingObject`.
 
 `Scratch` is the throwaway folder: private (`tempfile.mkdtemp`, mode 0700) below the system temporary folder,
-holding the views, the throwaway indexes, the probe's blob and, one at a time, a record file's blob, each removed
+holding the views, the probe's blob and, one at a time, a record file's blob, each removed
 as soon as its read is done; the whole folder is removed on exit.
 
 The bounds (ADR-0024; spec 003's limits table, research R18). STUB(bhn-mol-9jv.9): spec 009's registry has no
