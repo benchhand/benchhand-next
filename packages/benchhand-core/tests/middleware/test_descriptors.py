@@ -211,7 +211,9 @@ def test_a_descriptor_from_another_copy_of_the_models_is_checked_by_value(
 TOOLS = files("benchhand_contracts") / "tools"
 MOUNT_TABLE = REPO_ROOT / "specs/010-provider-runtime/data-model.md"
 MOUNT_TOOLS = ("provider.cli", "provider.cli_admin")
-CLI_RUN_RESULT = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult"
+CLI_RUN_RESULT = (
+    "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult"
+)
 
 
 def _registry_entry(name: str) -> dict[str, Any]:
@@ -246,9 +248,16 @@ def test_the_mount_descriptors_pass_the_descriptor_check() -> None:
         entry = _registry_entry(name)
         schema = json.loads((TOOLS / entry["input_schema"]).read_text())
         descriptor = BenchhandToolDescriptorProvisional.model_validate(entry["descriptor"])
-        tools.append(DeclaredTool(descriptor, entry["input_schema"], list(schema["properties"]), entry["payload"]["id"]))
+        tools.append(
+            DeclaredTool(
+                descriptor, entry["input_schema"], list(schema["properties"]), entry["payload"]["id"]
+            )
+        )
 
-    assert check_descriptors(tools, defined_flags(REPO_ROOT / "packages/benchhand/src/benchhand/flags.yaml")) == []
+    assert (
+        check_descriptors(tools, defined_flags(REPO_ROOT / "packages/benchhand/src/benchhand/flags.yaml"))
+        == []
+    )
 
 
 @pytest.mark.parametrize("name", MOUNT_TOOLS)
@@ -264,5 +273,10 @@ def test_a_mount_descriptor_has_the_values_of_data_model_md(name: str) -> None:
     assert str(descriptor["phase"]) == spec["phase"]
     assert (spec["idempotency_key"], spec["flag"]) == ("none", "none")
     assert {"idempotency_key", "flag"}.isdisjoint(descriptor)
-    assert entry["input"]["id"].endswith("/provider/cli.schema.json#/$defs/" + spec["input contract"].strip("`"))
-    assert (spec["payload contract"], entry["payload"]["id"]) == ("`Provider.Protocol.CliRunResult`", CLI_RUN_RESULT)
+    assert entry["input"]["id"].endswith(
+        "/provider/cli.schema.json#/$defs/" + spec["input contract"].strip("`")
+    )
+    assert (spec["payload contract"], entry["payload"]["id"]) == (
+        "`Provider.Protocol.CliRunResult`",
+        CLI_RUN_RESULT,
+    )
