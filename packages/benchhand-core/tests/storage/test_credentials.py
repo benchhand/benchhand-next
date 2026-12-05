@@ -720,6 +720,8 @@ WHOLE: dict[str, Case] = {
     "tabs-after-colon": planted(f"api_key:{chr(9) * 9}{_VALUE}", _VALUE),
     "blanks-before-the-operator": planted(f"auth_token{' ' * 40}= {_VALUE}", _VALUE),
     "make-assign-wide-gap": planted(f"API_TOKEN :={' ' * 7}{_VALUE}", _VALUE),
+    "blanks-around-a-quoted-key": _whole(f'"api_key"{" " * 8}:{" " * 8}"{_PHRASE}"'),
+    "blanks-before-a-call-argument": planted(f'setenv("API_TOKEN",{" " * 8}{_VALUE})', _VALUE),
     "double-quoted-phrase": _whole(f'api_key = "{_PHRASE}"'),
     "single-quoted-punctuation": _whole(f"token: '{_SECRET_PIECE}!;,&{_X_PIECE}'"),
     "backtick-quoted-phrase": _whole(f"secret_value=`{_PHRASE}`"),
@@ -816,6 +818,22 @@ def test_a_state_directory_finding_shows_no_piece_of_a_whole_value(
     finding = _state_finding(project, home, case.line)
     assert finding.host_path is None or REDACTED in finding.host_path, finding
     assert _shown_pieces(case, str(finding.host_path), repr(finding), finding.model_dump_json()) == []
+
+
+HEADERS = ("digest-parameters", "proxy-digest", "digest-in-json", "short-bearer", "short-bearer-in-prose")
+"""The finding-2 cases, which the header rows alone must remove: the key rows find an `Authorization` value too."""
+
+
+@pytest.mark.parametrize("case_id", HEADERS)
+def test_the_header_rows_alone_remove_the_whole_credential(case_id: str) -> None:
+    case = WHOLE[case_id]
+    headers = tuple(rule for rule in rules.RULES if isinstance(rule, rules.Authorization | rules.Token))
+    kept, done = [], 0
+    for start, end in rules.find(case.line, headers).spans():
+        kept.append(case.line[done:start])
+        done = end
+    kept.append(case.line[done:])
+    assert _shown_pieces(case, " ".join(kept)) == []
 
 
 # Review r1 finding 5: a secret word inside an ordinary word names no secret, so its value is shown whole.
