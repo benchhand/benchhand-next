@@ -799,7 +799,7 @@ def test_a_new_folder_is_flushed_into_its_parent_before_the_first_replace_and_th
 ) -> None:
     """FR-081's durability (PR #184 review r1, P1): on a project with no .benchhand/, a transaction writes a file
     into a part folder it creates. Every flush and rename is noted. The project, .benchhand/'s parent, and
-    .benchhand/, record-txn/'s parent, are flushed before the first target is replaced; hw/parts/, the new part
+    .benchhand/, record-txn/'s parent, are flushed before the first target is replaced; design/parts/, the new part
     folder's parent, before the journal is deleted."""
     part = documents.part("LMP-0099").path
     text = (lamp_arm / documents.part("LMP-0001").path).read_text(encoding="utf-8")
@@ -868,12 +868,12 @@ def test_a_save_that_meets_a_live_flow_transaction_is_refused_with_one_record_bu
 
     with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": PRODUCT}) as process:
         assert _line(process) == "stopped\n"
-        before = tree(lamp_arm, documents.HW) | tree(lamp_arm, store.TXN_FOLDER)
+        before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
         thread = threading.Thread(target=save, name="saver")
         thread.start()
         assert blocked_or_done.wait(WAIT)
         answered = list(results)  # empty when the save waits for a lock instead
-        after = tree(lamp_arm, documents.HW) | tree(lamp_arm, store.TXN_FOLDER)
+        after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
         assert finish(process).startswith("committed")
         thread.join(WAIT)
 
@@ -904,7 +904,7 @@ def record_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     real = store.bounded_read
 
     def bounded_read(stream: Any, path: str, limit: WorkLimit | None) -> bytes:
-        if path.startswith(f"{documents.HW}/"):
+        if path.startswith(f"{documents.DESIGN}/"):
             reads.append(path)
         return real(stream, path, limit)
 
