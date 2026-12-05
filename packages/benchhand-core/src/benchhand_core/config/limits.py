@@ -18,7 +18,7 @@ import importlib
 import re
 import threading
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
@@ -145,6 +145,9 @@ class ResolvedLimits:
 
     values: Mapping[str, LimitValue]
     findings: tuple[Finding, ...]
+    by_limit: Mapping[str, tuple[Finding, ...]] = field(default_factory=dict)
+    """The findings of ``findings`` about each registered limit, by its name, so a consumer can tell a refused
+    value of one limit by name, never by a finding's text."""
 
 
 class LimitRegistry:
@@ -230,6 +233,7 @@ def resolve_limits(
     project = [layer for layer in layers if layer.in_project]
     values: dict[str, LimitValue] = {}
     findings: list[Finding] = []
+    by_limit: dict[str, tuple[Finding, ...]] = {}
     entries = registry.entries()
     for entry in entries:
         walk = _Walk(entry)
@@ -239,9 +243,10 @@ def resolve_limits(
             walk.cli(cli[entry.name])
         values[entry.name] = walk.current
         findings.extend(walk.findings)
+        by_limit[entry.name] = tuple(walk.findings)
     known = {entry.name for entry in entries}
     findings.extend(_unknown(name) for name in cli if name not in known)
-    return ResolvedLimits(values=values, findings=tuple(findings))
+    return ResolvedLimits(values=values, findings=tuple(findings), by_limit=by_limit)
 
 
 class _Walk:

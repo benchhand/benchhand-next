@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tomllib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -34,6 +35,9 @@ from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.record.finding import Severity
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
+
+CONFIG_FILE = "benchhand.toml"
+"""The name of the user's configuration file in its folder, and of the project's in the project folder (FR-061)."""
 
 SETTINGS_PARSE_ERROR = "settings.parse_error"
 """A file that isn't valid TOML, or that the parser can't hold, such as one nested too deep."""
@@ -105,6 +109,11 @@ class LoadedConfig[ModelT: ContractModel]:
     under its root, and the read-only list of those the loader didn't authorize (FR-061; spec 010, FR-074).
     Discovery reads this, never ``config.providers.manifests``."""
     reads: tuple[ConfigRead, ...] = ()
+    unusable: tuple[Finding, ...] = ()
+    """The loader's finding for each file that exists and gave no layer: it couldn't be read, was refused before
+    its read, isn't UTF-8 text, isn't valid TOML or can't be checked. Every setting such a file may set is unknown,
+    so no consumer runs on the defaults in its place: only a file whose entry ``lstat`` proves missing gives them
+    (spec 009, FR-061, FR-063; PR #184 review r5, P1). A value refused inside a file that gave a layer isn't here."""
 
 
 @dataclass(frozen=True)
@@ -139,6 +148,10 @@ class ConfigLayer:
     kept: dict[KeyPath, tuple[int, ...]] = field(default_factory=dict)
     """For each array the contract check removed an item from, by its path as written: the original index of
     each item left in ``values``, so a finding about an item points at its own line."""
+    refusals: tuple[tuple[KeyPath, Finding], ...] = ()
+    """Each value or key of this file the loader refused, by its key path as written, with the loader's own
+    finding about it, so a consumer can tell which settings a refusal leaves unknown by key path, never by a
+    finding's text: the user's file has no pointer in its findings (FR-065)."""
 
     def written_path(self, parts: KeyPath) -> KeyPath:
         """``parts`` into ``values`` as the path the file wrote, each array index mapped back through ``kept``."""
@@ -209,9 +222,10 @@ def load_config(
 ) -> LoadedConfig[Any]:
     """Load the user's file, then the project's over it per key within a table (FR-061). A missing file adds
     nothing; settings no file sets take the defaults of the generated ``model``. Never raises on bad input: a
-    file or value that is refused gives a finding and adds nothing. A file whose path, links followed, leaves
-    the folder that holds it is refused that way before it is read, so its settings take their defaults with a
-    finding, never silently.
+    file or value that is refused gives a finding and adds nothing. A file that exists and gives no layer, one
+    that can't be read, parsed or checked, or whose path, links followed, leaves the folder that holds it (refused
+    before it is read), also has its finding in ``unusable``, which a consumer refuses on rather than run on the
+    defaults (FR-063).
 
     ``limit_paths`` are the key paths of the registered limits. A value there that breaks only its minimum
     gets no finding here: it stays in its layer, and the registry refuses it with the allowed range (FR-073)."""
@@ -219,9 +233,11 @@ def load_config(
     findings: list[Finding] = []
     layers: list[ConfigLayer] = []
     reads: list[ConfigRead] = []
+    unusable: list[Finding] = []
     for source in _sources(paths):
         raw, identity, unread = _read_source(source)
         findings.extend(unread)
+        unusable.extend(unread)
         if raw is None:
             continue
         read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest(), identity)
@@ -231,6 +247,8 @@ def load_config(
         merged = _merge(merged, without_project_manifests(data, in_project=source.in_project))
         if layer is not None:
             layers.append(layer)
+        else:
+            unusable.extend(found)
     handoff, refused = provider_locations(layers)
     findings.extend(refused)
     return LoadedConfig(
@@ -239,6 +257,7 @@ def load_config(
         layers=tuple(layers),
         providers=handoff,
         reads=tuple(reads),
+        unusable=tuple(unusable),
     )
 
 
@@ -261,8 +280,9 @@ def _host_path(file: Path, home: Path | None, *, folder: bool = False) -> str:
 
 
 def _read_source(source: _Source) -> tuple[bytes | None, FileIdentity | None, list[Finding]]:
-    """The bytes of one file, read once, and its identity as ``_read_whole`` gives it; None for a missing file, or
-    with a finding for one that can't be read or that resolves outside the folder that holds it."""
+    """The bytes of one file, read once, and its identity as ``_read_whole`` gives it; None for a file whose entry
+    ``lstat`` proves absent (``_entry_absent``), or with a finding for one that can't be read, a dangling link
+    included, or that resolves outside the folder that holds it."""
     if not _inside_its_folder(source.file):
         # ``_finding``, not ``described()``: a filesystem refusal, not a contract violation, whose fixed text
         # names the file and its folder by their display labels and quotes no path, link target or OS text.
@@ -272,12 +292,39 @@ def _read_source(source: _Source) -> tuple[bytes | None, FileIdentity | None, li
         return None, None, [with_fix]
     try:
         return *_read_whole(source.file), []
-    except FileNotFoundError:
-        return None, None, []
+    except FileNotFoundError as error:
+        if _entry_absent(source.file):
+            return None, None, []
+        # A present entry whose target is missing, such as a dangling link, isn't absent (PR #184 review r4, P1).
+        what = f"can't be read ({errno_name(error)})"
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
     except OSError as error:
         # The OS's message can quote the path, so only the errno name is kept (FR-065).
         what = f"can't be read ({errno_name(error)})"
         return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
+
+
+def _entry_absent(file: Path) -> bool:
+    """Whether ``file`` has no directory entry at all, which ``lstat`` proves: the file's own entry is missing, and
+    the folder that would hold it is a folder, or is itself absent by the same proof. A present entry whose target
+    is missing, a dangling link at the file or at a folder above it, is not absent, and nor is an entry the system
+    refuses to show; only a proven absence gives the defaults (spec 009, FR-061, FR-063)."""
+    try:
+        os.lstat(file)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    else:
+        return False
+    if file.parent == file:
+        return True
+    try:
+        return stat.S_ISDIR(os.stat(file.parent).st_mode)
+    except FileNotFoundError:
+        return _entry_absent(file.parent)
+    except OSError:
+        return False
 
 
 def _read_whole(file: Path) -> tuple[bytes, FileIdentity | None]:
@@ -334,7 +381,7 @@ def _load_source(
             None,
         )
     values, reported = _layer_values(data, parsed, problems, limit_paths)
-    found = [_problem_finding(source, problem, positions) for problem in reported]
+    refusals = tuple((problem.parts, _problem_finding(source, problem, positions)) for problem in reported)
     layer = ConfigLayer(
         source.file,
         source.in_project,
@@ -343,7 +390,9 @@ def _load_source(
         positions,
         sha256,
         {parts: tuple(indices) for parts, indices in pruner.kept.items()},
+        refusals,
     )
+    found = [finding for _, finding in refusals]
     return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0)), layer
 
 
