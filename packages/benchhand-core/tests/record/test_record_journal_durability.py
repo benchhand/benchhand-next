@@ -400,6 +400,12 @@ def test_a_dangling_link_where_a_journal_or_bound_read_meets_absence_is_refused_
     read = store.read_record(lamp_arm)
     if at.startswith(".benchhand/"):
         assert read.errors and read.product is None
+        fd = os.open(lamp_arm, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(RecordError):  # the write boundary's settle, under its flow lock
+                store.settle_journal(fd, lamp_arm)
+        finally:
+            os.close(fd)
     assert link.is_symlink() and not (link.parent / f"gone-{link.name}").exists()
 
 
