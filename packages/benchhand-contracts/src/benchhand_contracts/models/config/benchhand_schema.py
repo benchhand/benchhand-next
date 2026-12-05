@@ -137,6 +137,26 @@ class StorageSettings(ContractModel):
     """
     The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
     """
+    max_manifest_bytes: Annotated[int, Field(ge=1)] = 16777216
+    """
+    The most bytes a manifest parse reads before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+    """
+    max_manifest_entries: Annotated[int, Field(ge=1)] = 100000
+    """
+    The most entries one manifest may hold before its parse stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+    """
+    max_walk_depth: Annotated[int, Field(ge=1)] = 64
+    """
+    How many levels of folders a tree walk may descend before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+    """
+    max_walk_entries: Annotated[int, Field(ge=1)] = 200000
+    """
+    The most entries a tree walk may meet before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+    """
+    fence_wait_ms: Annotated[int, Field(ge=1)] = 10000
+    """
+    How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). A limit in the registry; nothing reads it yet
+    """
 
 
 class AssemblySettings(ContractModel):

@@ -714,7 +714,10 @@ seal the same label, merge them, and validate.
 - **FR-063**: Every storage read and write MUST start from one project anchor, the project folder opened once
   by its path, and MUST reach each allowed root from that anchor one part at a time without following a link.
   A link at `.benchhand/`, at a root, or at any part between the anchor and a root MUST be refused. The
-  project folder's own path is the user's choice and isn't checked. The allowed roots, with their access, are:
+  project folder's own path is the user's choice and isn't checked. These checks protect the project from
+  other users and from a process that crashes or stops part-way; a process running as the same user counts
+  as the user, and a change it makes to the project folder while benchhand runs is outside this guarantee.
+  The allowed roots, with their access, are:
   - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066), and spec 001's flow
     write boundary writes its effect targets, `product.yaml`, `policy.yaml` and `decisions/`, by the swap
     of FR-070;
@@ -762,7 +765,13 @@ seal the same label, merge them, and validate.
   artifact, and MUST give a named refusal. After a seal's commit point, FR-060 applies. The seal's result MUST
   report the bytes that staging still holds. (Source: plan-review S4; analyze check S4; CWE-400, CWE-703.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R18 lists the entries.
 - **FR-065**: The state subfolder, its `project` file and the database MUST be private to the user: folders
-  mode 0700 and files 0600, and so MUST `.benchhand/logs/` when this spec creates it. A storage finding MUST
+  mode 0700 and files 0600, and so MUST `.benchhand/logs/` when this spec creates it. Storage MUST make each of
+  these folders with mode 0700, open it without following links, check that the descriptor's inode and owner
+  match the folder it made, and then set its exact mode through that descriptor, whatever the umask; it MUST
+  NEVER read or change the process umask. On an identity mismatch it MUST close the descriptor and refuse. If the
+  mode can't be set, it MUST refuse, and it MUST remove only an assembly folder it just made and verified; it MUST
+  NEVER remove a folder it didn't make, and a finding MUST say when a folder was left.
+  A storage finding MUST
   name a host path relative to the project, or with `~` for the home folder through spec 008's `host_path`. It
   MUST escape control characters in a path or label, and MUST carry no credential-bearing value, such as a
   remote URL with a token. This spec's log writer MUST create each log file mode 0600, whatever the umask, and
