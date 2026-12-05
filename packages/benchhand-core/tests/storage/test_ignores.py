@@ -1863,6 +1863,24 @@ _PARTIAL_MESSAGE = (
 _MISSING = "Git couldn't read an object the check must read"
 
 
+def _index_without_blobs(clone: Path) -> None:
+    """HEAD's tree as the index, from the trees alone: git 2.34's `read-tree HEAD` fetches blobs a partial clone
+    lacks (2.39 and later don't), so the index is fed from `ls-tree`, which reads no blob."""
+    listing = _git(clone, "ls-tree", "-r", "HEAD")
+    assert listing.returncode == 0
+    fed = subprocess.run(
+        ["git", "-C", str(clone), "update-index", "--index-info"],
+        input=listing.stdout,
+        capture_output=True,
+        text=True,
+        env=_GIT_ENV,
+        check=False,
+    )
+    assert fed.returncode == 0
+    missing = _git(clone, "rev-list", "--objects", "--missing=print", "HEAD")
+    assert any(line.startswith("?") for line in missing.stdout.splitlines())  # nothing was fetched
+
+
 def _only_marker(clone: Path, marker: str) -> None:
     """The partial clone with every promisor marker gone but `marker` (a filtered clone of git 2.39 sets
     `extensions.partialClone`; a later git names the promisor remote alone)."""
@@ -1889,7 +1907,7 @@ def test_a_partial_clone_never_fetches_and_lacking_an_object_is_refused(
     # GIT_NO_LAZY_FETCH, which the runner sets, so there the clone is judged, and the blob it lacks refuses; an
     # older git is refused before any object is read.
     clone = _cloned(tmp_path, "--filter=blob:none", "--no-checkout")
-    assert _git(clone, "read-tree", "HEAD").returncode == 0  # the index names blobs the clone lacks
+    _index_without_blobs(clone)  # the index names blobs the clone lacks
     fetched = _upload_marker(clone, tmp_path)
     _only_marker(clone, marker)
     _restore(clone, SealedBinaries.git)
