@@ -10,26 +10,16 @@ CWE-117, CWE-532).
   it.
 - `home_relative`: a host path outside the project shown with `~` for the home folder, for spec 008's
   `host_path`; a path outside the home folder has no display, and its finding names none.
-- `redacted`: each URL in a text written only in a known shape, by a positive-shape rule:
-  1. A candidate is a run of text that only whitespace, a control character, a quote (`"`, `'`, `` ` ``) or an
-     angle bracket (`<`, `>`) ends. No `@`, `?`, `#`, `/`, `=` or `:` ends one, so a candidate fails towards
-     the larger one.
-  2. A scheme URL starts at a scheme, any case, whose `:` a `/` or a `\\` follows, or at one of WHATWG's
-     special schemes (`http`, `https`, `ws`, `wss`, `ftp`, `file`), any case, with or without a slash, as a
-     browser reads `https:host?query`; it runs to its candidate's end. It is split by `urllib.parse.urlsplit`
-     and rebuilt as `scheme://host[:port]` and its path, with no userinfo, query or fragment. The rebuilt
-     string is written only when the URL holds only RFC 3986 unreserved, reserved and pct-encoded characters,
-     every `%` with two hex digits after it; its host is non-empty, `file:` excepted, and is a name or a
-     bracketed literal, with a port of digits only; its port is read without an error; its path holds no `@`,
-     as another URL's userinfo, an SCP-like one or a password a `/` cut would; and splitting the rebuilt
-     string again gives the same scheme, host and port. Anything else, the whole URL is the placeholder
-     `[credential removed]`. Over-redaction fails closed.
-  3. The text of a candidate before its scheme URL, or a whole candidate with none, that holds an `@`, such as
-     an SCP-like `[userinfo@]host:path` (git's `user:token@host:path` or `token@host:path`), loses everything
-     before its last `@` to the placeholder, back to the last whitespace or control character before it, so a
-     userinfo a quote or an angle bracket cut is removed whole, but for the quotes or angle brackets that open
-     it, and not before what a URL or a removal before it left.
-  A `file:` URI takes rule 2 too; the path it keeps then has the home folder shown as `~` (`scrubbed`).
+- `redacted`: whitespace and controls delimit tokens; quotes and brackets do not. All drops refer to the
+  original log line. If it contains `scheme://` and then an `@`, drop everything after that first `://`
+  through the last `@`, even across whitespace. Independently, drop every URL's original query or fragment
+  through the next whitespace. Where drops overlap, neither can restore characters dropped by the other.
+  Before the first URL, or in a line with no `scheme://`, e-mail and SCP-like userinfo is replaced through
+  the last `@` of its token, leaving the `@` as a display marker.
+  Write only the scheme, lower-case host (without a trailing dot) and path of a URL. A valid DNS-style name
+  or IP literal is required, except for a hostless `file:` URI. Discard the port. Retain surrounding quotes
+  and brackets only on successful validation and only if not already dropped. Malformed or ambiguous URL
+  tokens become `[credential removed]`. A `file:` path then takes the same home masking as other paths.
 - `home_spellings`, `canonical_home`: the home folder as it is given and as it resolves, so a home reached by a
   link is shown as `~` by either spelling.
 - `scrubbed`: a log line by the same rules as a finding: redacted, the home folder shown as `~` in either
@@ -49,7 +39,11 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from collections.abc import Iterator
+from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
+from string import ascii_letters, digits
 from urllib.parse import quote, urlsplit
 
 __all__ = [
@@ -65,17 +59,17 @@ __all__ = [
 REDACTED = "[credential removed]"
 """The fixed placeholder: what replaces an SCP-like form's userinfo, or a whole URL not in a known shape."""
 
-# A candidate (rule 1): a run of text with no whitespace, control character, quote, `<` or `>` in it.
-_CANDIDATE = re.compile(r"[^\s\x00-\x1f\x7f-\x9f\"'`<>]+")
-# The boundaries a userinfo may hold, which the walk back from its `@` crosses.
-_MARKS = frozenset("\"'`<>")
-# A scheme URL's start (rule 2): a scheme, any case, whose `:` a slash or a backslash follows, or a special scheme
-# a browser reads a host after with no slash.
-_SCHEME_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:(?=[/\\])|(?<![A-Za-z0-9+.\-])(?i:https?|wss?|ftp|file):")
-# RFC 3986's characters: unreserved, reserved, and `%` with two hex digits.
+_WORD = re.compile(r"\S+")
+_TOKEN = re.compile(r"[^\s\x00-\x1f\x7f-\x9f]+")
+_QUERY_OR_FRAGMENT = re.compile(r"[?#]")
+_MALFORMED_ESCAPE = re.compile(r"\\|%(?![0-9A-Fa-f]{2})")
+_OPENERS = "\"'`<([{"
+_CLOSERS = "'\")]>}"
+_SCHEME_CHARS = frozenset(ascii_letters + digits + "+.-")
+_SPECIAL_SCHEMES = frozenset(("http", "https", "ws", "wss", "ftp", "file"))
 _RFC_3986 = re.compile(r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})*")
-# A host, a name or a bracketed literal, with an optional port of digits.
-_HOST_PORT = re.compile(r"(?:[A-Za-z0-9\-._~]*|\[[A-Za-z0-9\-._~:%]+\])(?::[0-9]*)?")
+_AUTHORITY = re.compile(r"(?:[A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?")
+_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 # Where a home folder's path may start: a `file:` URI's path start, as `file:`, `file://` or `file://<host>`,
 # any case, or after a character no path part holds, the line's start, whitespace, a quote and `=` among them.
 _FILE_URI_PATH = r"(?P<uri>[Ff][Ii][Ll][Ee]:(?://[^/]*)?)"
@@ -124,60 +118,166 @@ def home_relative(path: Path, home: Path | None) -> str | None:
     return escaped("~" if below == "." else f"~/{below}")
 
 
+@dataclass(frozen=True, slots=True)
+class _Scheme:
+    start: int
+    end: int
+    absolute: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Token:
+    start: int
+    end: int
+    kept_end: int
+    scheme: _Scheme | None
+    nested: bool = False
+
+
+def _scheme_char(char: str) -> bool:
+    return char in _SCHEME_CHARS
+
+
+def _schemes(text: str, start: int, end: int) -> Iterator[_Scheme]:
+    """Scan each scheme-character run once; never retry a suffix of a run."""
+    run = start
+    for index in range(start, end):
+        char = text[index]
+        if _scheme_char(char):
+            continue
+        if char == ":" and run < index and text[run] in ascii_letters:
+            after = index + 1
+            absolute = text.startswith("//", after, end)
+            if (
+                absolute
+                or text[after : after + 1] in ("/", "\\")
+                or text[run:index].lower() in _SPECIAL_SCHEMES
+            ):
+                yield _Scheme(run, after + 2 if absolute else after, absolute)
+        run = index + 1
+
+
+def _tokens(text: str) -> Iterator[_Token]:
+    for word in _WORD.finditer(text):
+        for token in _TOKEN.finditer(text, *word.span()):
+            start, end = token.span()
+            schemes = _schemes(text, start, end)
+            scheme = next(schemes, None)
+            if scheme is None:
+                yield _Token(start, end, end, None)
+                continue
+            query = _QUERY_OR_FRAGMENT.search(text, scheme.end, word.end())
+            kept_end = end if query is None else min(end, query.start())
+            later = next(schemes, None)
+            yield _Token(
+                start,
+                end if query is None else word.end(),
+                kept_end,
+                scheme,
+                later is not None and later.start < kept_end,
+            )
+            if query is not None:
+                break
+
+
 def redacted(text: str) -> str:
-    """`text` with each URL in it written in its known shape or as the placeholder, and the userinfo of each
-    other candidate holding an `@` removed, by the module's positive-shape rule."""
+    """Project URL and userinfo displays from the original line, with overlapping drops taking precedence."""
+    # A legacy slash/backslash or browser-special prefix can also precede split userinfo.
+    # Consume the same envelope, but never promote its post-@ text to a valid URL.
+    first = next(_schemes(text, 0, len(text)), None)
+    last_at = -1 if first is None else text.rfind("@", first.end)
+    tokens = _tokens(text)
     pieces: list[str] = []
-    done = floor = 0
-    for found in _CANDIDATE.finditer(text):
-        start, end = found.span()
-        url = _SCHEME_URL.search(text, start, end)
-        stop = end if url is None else url.start()
-        if (at := text.rfind("@", start, stop)) >= 0:
-            begin = _userinfo_start(text, start, floor)
-            pieces += [text[done:begin], REDACTED]
-            done, floor = at, at + 1
-        if url is not None:
-            pieces += [text[done : url.start()], _shown(text[url.start() : end])]
-            done = floor = end
+    done = 0
+    for token in tokens:
+        pieces.append(text[done : token.start])
+        if first is not None and last_at >= first.end and token.start <= first.start < token.end:
+            tail = token if last_at < token.end else next(item for item in tokens if last_at < item.end)
+            pieces.append(_joined_url(text, token, first, tail, last_at))
+            done = tail.end
+        else:
+            pieces.append(_ordinary_token(text, token))
+            done = token.end
     pieces.append(text[done:])
     return "".join(pieces)
 
 
-def _userinfo_start(text: str, start: int, floor: int) -> int:
-    """Where the userinfo of the candidate at `start` begins: back across the quotes, angle brackets and text a
-    password may hold, to the last whitespace or control character, not before `floor`, then past the quotes
-    and angle brackets that open it."""
-    begin = start
-    while begin > floor and (text[begin - 1] in _MARKS or _CANDIDATE.match(text, begin - 1)):
-        begin -= 1
-    while begin < start and text[begin] in _MARKS:
-        begin += 1
-    return begin
+def _masked_prefix(text: str, start: int, end: int) -> str:
+    at = text.rfind("@", start, end)
+    if at < 0:
+        return text[start:end]
+    prefix = text[start:at]
+    return prefix[: len(prefix) - len(prefix.lstrip(_OPENERS))] + REDACTED + text[at:end]
 
 
-def _shown(url: str) -> str:
-    """The scheme URL `url` as `scheme://host[:port]` and its path when it is in a known shape; the placeholder
-    otherwise."""
-    rebuilt = _rebuilt(url) if _RFC_3986.fullmatch(url) else None
-    return REDACTED if rebuilt is None else rebuilt
+def _ordinary_token(text: str, token: _Token) -> str:
+    scheme = token.scheme
+    if scheme is None:
+        return _masked_prefix(text, token.start, token.kept_end)
+    if token.nested:
+        return REDACTED
+    shown = _shown(text[scheme.start : token.kept_end])
+    return REDACTED if shown is None else _masked_prefix(text, token.start, scheme.start) + shown
+
+
+def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
+    # All indices still refer to original text: keep the original scheme prefix and intersect the
+    # post-@ suffix with what survived the original query/fragment cut. Never retry a dropped suffix.
+    can_join = first.absolute and token.scheme == first and first.end <= token.kept_end
+    if not can_join or last_at >= tail.kept_end - 1:
+        return REDACTED
+    start = last_at + 1
+    query = _QUERY_OR_FRAGMENT.search(text, start, tail.kept_end)
+    end = tail.kept_end if query is None else query.start()
+    if start == end or text[start] == "/" or _MALFORMED_ESCAPE.search(text, first.end, last_at):
+        return REDACTED
+    if next(_schemes(text, start, end), None) is not None:
+        return REDACTED
+    shown = _shown(text[first.start : first.end] + text[start:end])
+    return REDACTED if shown is None else _masked_prefix(text, token.start, first.start) + shown
+
+
+def _shown(url: str) -> str | None:
+    body = url.rstrip(_CLOSERS)
+    # The first closing bracket of an IPv6 authority is URL syntax, not an external wrapper.
+    if url[len(body) :].startswith("]") and body.partition("://")[2].startswith("["):
+        body += "]"
+    rebuilt = _rebuilt(body) if _RFC_3986.fullmatch(body) else None
+    return None if rebuilt is None else rebuilt + url[len(body) :]
 
 
 def _rebuilt(url: str) -> str | None:
-    """`url` as its scheme, in the case it is written in, `://`, its host and port, and its path, when its host,
-    port and path are in a known shape and the rebuilt string splits again to the same scheme, host and port;
-    None otherwise."""
     try:
         parts = urlsplit(url)
-        host_port = parts.netloc.rpartition("@")[2]
-        rebuilt = f"{url[: len(parts.scheme)]}://{host_port}{parts.path}"
+        if not parts.scheme or not _AUTHORITY.fullmatch(parts.netloc) or "@" in parts.path:
+            return None
+        _ = parts.port  # Reject an invalid port even though no port is displayed.
+        host = _shown_host(parts.hostname or "", parts.netloc, parts.scheme)
+        if host is None:
+            return None
+        rebuilt = f"{url[: len(parts.scheme)]}://{host}{parts.path}"
         again = urlsplit(rebuilt)
-        same = (again.scheme, again.hostname, again.port) == (parts.scheme, parts.hostname, parts.port)
+        original_host = (parts.hostname or "").removesuffix(".")
+        if (again.scheme, again.hostname or "") == (parts.scheme, original_host):
+            return rebuilt
     except ValueError:
-        return None  # urllib refused the URL or its port; the error is never shown
-    hosted = parts.hostname is not None or parts.scheme == "file"
-    known = hosted and _HOST_PORT.fullmatch(host_port) is not None and "@" not in parts.path
-    return rebuilt if same and known else None
+        pass  # urllib or ipaddress refused the URL; the error is never shown
+    return None
+
+
+def _shown_host(host: str, authority: str, scheme: str) -> str | None:
+    if not host:
+        return "" if scheme == "file" and not authority else None
+    if authority.startswith("["):
+        IPv6Address(host)
+        return f"[{host}]"
+    host = host.removesuffix(".")
+    labels = host.split(".")
+    if not all(_LABEL.fullmatch(label) for label in labels):
+        return None
+    if len(labels) == 4 and all(label.isdigit() for label in labels):
+        IPv4Address(host)
+    return host
 
 
 def _home_texts(home: Path | None) -> list[str]:

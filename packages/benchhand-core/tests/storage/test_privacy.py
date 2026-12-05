@@ -16,11 +16,13 @@ from urllib.parse import quote
 
 import pytest
 from benchhand_contracts import Finding
-from benchhand_core.storage import ProjectLayout, StateOpening, storage_registry
+from benchhand_core.storage import ProjectLayout, StateOpening, privacy, storage_registry
 from benchhand_core.storage.logs import StorageLog, create_log
 from benchhand_core.storage.paths import PATH_REFUSED, PathRefusal, ProjectAnchor, RootName, SafeRoot
 from benchhand_core.storage.privacy import REDACTED, escaped, home_relative, redacted
 from benchhand_core.storage.state import StateDatabase, StateUnavailable, StateUnavailableReason
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 # An obviously fake credential, planted where a remote URL's token would be.
 _TOKEN = "planted-not-a-real-credential"
@@ -217,7 +219,7 @@ _ENCODED = _TOKEN.replace("-", "%2D")
         (f"'someone:{_TOKEN}@git.example.invalid:o/r'", f"'{REDACTED}@git.example.invalid:o/r'"),
         (f"https://some%40one:{_ENCODED}@git.example.invalid/x", "https://git.example.invalid/x"),
         (f"https://{_TOKEN}@git.example.invalid/x", "https://git.example.invalid/x"),
-        (f"HTTPS://someone:{_TOKEN}@GIT.EXAMPLE.INVALID/x", "HTTPS://GIT.EXAMPLE.INVALID/x"),
+        (f"HTTPS://someone:{_TOKEN}@GIT.EXAMPLE.INVALID/x", "HTTPS://git.example.invalid/x"),
         (f"https://git.example.invalid/x?access_token={_TOKEN}", "https://git.example.invalid/x"),
         (f"HTTPS://git.example.invalid/x#{_TOKEN} done", "HTTPS://git.example.invalid/x done"),
         (f"https://u:{_TOKEN}@git.example.invalid/x?t={_TOKEN}", "https://git.example.invalid/x"),
@@ -250,6 +252,115 @@ def _logged(anchor: ProjectAnchor, project: Path, home: Path, line: str) -> str:
     with _log(anchor, "storage.log", home) as log:
         log.write(line)
     return (project / ".benchhand" / "logs" / "storage.log").read_text()
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("https://u:1234 x@example.invalid", "https://example.invalid"),
+        ("https://u:12 34@example.invalid", "https://example.invalid"),
+        ("https://u:SECRETMARK x@h.example.invalid/p", "https://h.example.invalid/p"),
+        ("https://a/SECRETMARK b@h.example.invalid/p", "https://h.example.invalid/p"),
+        ("https://u:12/SECRETMARK x@h.example.invalid", "https://h.example.invalid"),
+        ("https://u:SECRETMARK'x@example.invalid/p", "https://example.invalid/p"),
+        ("https://example.invalid/p?q='SECRETMARK", "https://example.invalid/p"),
+        ("https://example.invalid/p#'SECRETMARK", "https://example.invalid/p"),
+        ("'https://example.invalid:12/p'", "'https://example.invalid/p'"),
+        ('"https://example.invalid:12/p"', '"https://example.invalid/p"'),
+        ("(https://example.invalid:12/p)", "(https://example.invalid/p)"),
+        ("<https://example.invalid:12/p>", "<https://example.invalid/p>"),
+        ("'https://u:SECRETMARK@example.invalid/p'.", "'https://example.invalid/p'."),
+        ("https://Host.example/a/b?q=1#f", "https://host.example/a/b"),
+        ("https://example.invalid./p", "https://example.invalid/p"),
+        ("https://-example.invalid/SECRETMARK", REDACTED),
+        ("https://a@b@example.invalid/p", "https://example.invalid/p"),
+        ("https://example.invalid/https://u:SECRETMARK x@example.invalid/p", "https://example.invalid/p"),
+        ("https://example.invalid/p?q=@example.invalid/SECRETMARK", REDACTED),
+        ("https://u@h.example.invalid/p#frag@x", REDACTED),
+        ("https://example.invalid/p#SECRETMARK x@example.invalid/p", "https://example.invalid/p"),
+        ("https://example.invalid/SECRETMARK https://u@h.example.invalid/p", "https://h.example.invalid/p"),
+        ("https://example.invalid/p?q=\x00SECRETMARK", "https://example.invalid/p"),
+        ("https:/u: SECRETMARK x@example.invalid/p", REDACTED),
+        ("file:u: SECRETMARK x@example.invalid/p", REDACTED),
+        ("https://example.invalid/u'user?q=SECRETMARK", "https://example.invalid/u'user"),
+        (
+            "SECRETMARK@example.invalid https://example.invalid/p",
+            f"{REDACTED}@example.invalid https://example.invalid/p",
+        ),
+    ],
+    ids=[
+        "split-port",
+        "split-digits",
+        "split-userinfo",
+        "split-path",
+        "split-slash",
+        "apostrophe-userinfo",
+        "apostrophe-query",
+        "apostrophe-fragment",
+        "single-quote",
+        "double-quote",
+        "parentheses",
+        "angles",
+        "quote-then-dot",
+        "lowercase-host",
+        "trailing-dot-host",
+        "invalid-host-label",
+        "multiple-at",
+        "nested-split-userinfo",
+        "query-union-no-promotion",
+        "fragment-union-no-promotion",
+        "fragment-before-at",
+        "two-standard-urls",
+        "query-spans-control",
+        "split-malformed-url",
+        "split-legacy-file-url",
+        "apostrophe-in-kept-path",
+        "at-before-first-url",
+    ],
+)
+def test_line_redaction_uses_original_offsets(
+    line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    written = _logged(anchor, project, home, line)
+    assert "SECRETMARK" not in written
+    assert written == f"{expected}\n"
+
+
+def test_generated_secrets_do_not_reach_the_log(anchor: ProjectAnchor, project: Path, home: Path) -> None:
+    punctuation = st.text(alphabet=":/?#[]@!$&'()*+,;=%.u", max_size=12)
+
+    @settings(max_examples=160, derandomize=True, database=None)
+    @given(before=punctuation, after=punctuation, spaces=st.integers(0, 3))
+    def write_variations(before: str, after: str, spaces: int) -> None:
+        value = f"{before}SECRETMARK{after}"
+        log.write(f"https://u:{' ' * spaces}{value}@example.invalid/p")
+        log.write(f"https://example.invalid/p{' ' * spaces}{value} x@example.invalid/p")
+        log.write(f"https://example.invalid/p?q={value}")
+        log.write(f"https://example.invalid/p#{value}")
+        log.write(f"{value}@example.invalid")
+        assert b"SECRETMARK" not in persisted.read()
+
+    path = project / ".benchhand" / "logs" / "storage.log"
+    with _log(anchor, "storage.log", home) as log, path.open("rb") as persisted:
+        write_variations()
+
+
+@pytest.mark.parametrize("size", [1024, 2048, 4096])
+def test_scheme_scan_has_linear_work(
+    size: int, monkeypatch: pytest.MonkeyPatch, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    original = privacy._scheme_char
+    examined = 0
+
+    def count(char: str) -> bool:
+        nonlocal examined
+        examined += 1
+        return original(char)
+
+    monkeypatch.setattr(privacy, "_scheme_char", count)
+    line = f"{'u' * size}'u@h.example.invalid https://example.invalid/p"
+    assert _logged(anchor, project, home, line) == f"{REDACTED}@h.example.invalid https://example.invalid/p\n"
+    assert len(line) <= examined <= 3 * len(line)
 
 
 _HIDDEN = f"{REDACTED}@git.example.invalid"
@@ -294,28 +405,28 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
     [
         (
             f"fetched https://someone:{_TOKEN}@a.example.invalid/x and someone:{_TOKEN}@b.example.invalid:o/r",
-            f"fetched https://a.example.invalid/x and {REDACTED}@b.example.invalid:o/r",
+            f"fetched {REDACTED}",
         ),
         (
             f'"https://a.example.invalid/x","https://someone:{_TOKEN}@b.example.invalid/y"',
-            '"https://a.example.invalid/x","https://b.example.invalid/y"',
+            '"https://b.example.invalid/y"',
         ),
         (f"https://someone:{_TOKEN}==@git.example.invalid/x", "https://git.example.invalid/x"),
-        (f"https://someone:{_TOKEN}'x@git.example.invalid/x", f"{REDACTED}'{_HIDDEN}/x"),
-        (f"https://someone:{_TOKEN}\tx@git.example.invalid/x", f"{REDACTED}\t{_HIDDEN}/x"),
-        (f"https:/\t/{_TOKEN}@git.example.invalid/x", f"{REDACTED}\t{_HIDDEN}/x"),
+        (f"https://someone:{_TOKEN}'x@git.example.invalid/x", "https://git.example.invalid/x"),
+        (f"https://someone:{_TOKEN}\tx@git.example.invalid/x", "https://git.example.invalid/x"),
+        (f"https:/\t/{_TOKEN}@git.example.invalid/x", REDACTED),
         (f"someone:{_TOKEN}=@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (f"https:someone:{_TOKEN}@git.example.invalid/x", REDACTED),
         (f"remote\t//{_TOKEN}@git.example.invalid/x", f"remote\t{_HIDDEN}/x"),
         (f"url:\thttps://{_TOKEN}@git.example.invalid/x", "url:\thttps://git.example.invalid/x"),
         (f"https://git.example.invalid/x;a=b?access_token={_TOKEN}", "https://git.example.invalid/x;a=b"),
-        (f'url="https://git.example.invalid/x?t={_TOKEN}" done', 'url="https://git.example.invalid/x" done'),
-        (f"https://git.example.invalid/x?next=https://someone:{_TOKEN}@h/y", "https://git.example.invalid/x"),
+        (f'url="https://git.example.invalid/x?t={_TOKEN}" done', 'url="https://git.example.invalid/x done'),
+        (f"https://git.example.invalid/x?next=https://someone:{_TOKEN}@h/y", REDACTED),
         ("mailed ann@example.invalid at 10:00", f"mailed {REDACTED}@example.invalid at 10:00"),
-        ("https://git.example.invalid/a@b", REDACTED),
+        ("https://git.example.invalid/a@b", "https://b"),
         (f"https://someone:{_TOKEN}?x@git.example.invalid/y?t=1", REDACTED),
         (f"https://someone:{_TOKEN}#x@git.example.invalid/y", REDACTED),
-        (f"https://someone:{_TOKEN}/x@git.example.invalid/y", REDACTED),
+        (f"https://someone:{_TOKEN}/x@git.example.invalid/y", "https://git.example.invalid/y"),
         (f"someone:{_TOKEN}?x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (f"someone:{_TOKEN}/x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (f"someone:{_TOKEN}'x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
@@ -365,8 +476,8 @@ _REBUILT = "https://git.example.invalid"
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        (f"https://git.example.invalid?x=@{_TOKEN}", _REBUILT),
-        (f"https://git.example.invalid#@{_TOKEN}", _REBUILT),
+        (f"https://git.example.invalid?x=@{_TOKEN}", REDACTED),
+        (f"https://git.example.invalid#@{_TOKEN}", REDACTED),
         (f"https://git.example.invalid?{_TOKEN}", _REBUILT),
         (f"https:git.example.invalid?{_TOKEN}", REDACTED),
         (f"HTTPS:git.example.invalid?{_TOKEN}", REDACTED),
@@ -381,8 +492,11 @@ _REBUILT = "https://git.example.invalid"
             f"https://b.example.invalid#{_TOKEN} done",
             "fetched https://a.example.invalid and https://b.example.invalid done",
         ),
-        (f"https://a.example.invalid/x,https://someone:{_TOKEN}@b.example.invalid/y", REDACTED),
-        (f"https://someone:1234/{_TOKEN}@git.example.invalid/y", REDACTED),
+        (
+            f"https://a.example.invalid/x,https://someone:{_TOKEN}@b.example.invalid/y",
+            "https://b.example.invalid/y",
+        ),
+        (f"https://someone:1234/{_TOKEN}@git.example.invalid/y", "https://git.example.invalid/y"),
         (f"https://someone@[::1]@[{_TOKEN}]/x", REDACTED),
         (f"https://{_TOKEN}%40git.example.invalid/x", REDACTED),
         (f"file://someone:{_TOKEN}@localhost/srv/x?t={_TOKEN}", "file://localhost/srv/x"),
@@ -412,7 +526,7 @@ _REBUILT = "https://git.example.invalid"
 def test_a_logged_url_is_written_in_its_known_shape_or_as_the_placeholder(
     line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
-    """The positive-shape rule: a URL is rebuilt as `scheme://host[:port]` and its path only when it re-parses
+    """The positive-shape rule: a URL is rebuilt as `scheme://host` and its path only when it re-parses
     the same, with only RFC 3986 characters; anything else is the placeholder, whole (CWE-532)."""
     written = _logged(anchor, project, home, line)
     assert written == f"{escaped(expected)}\n"
@@ -420,19 +534,19 @@ def test_a_logged_url_is_written_in_its_known_shape_or_as_the_placeholder(
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "shown"),
     [
-        "https://git.example.invalid:8443/owner/repo.git",
-        "ssh://git.example.invalid:22/o/r.git",
-        "http://[2001:db8::1]:8080/a/b;c=d",
-        "https://git.example.invalid",
-        "file:///srv/x",
+        ("https://git.example.invalid:8443/owner/repo.git", "https://git.example.invalid/owner/repo.git"),
+        ("ssh://git.example.invalid:22/o/r.git", "ssh://git.example.invalid/o/r.git"),
+        ("http://[2001:db8::1]:8080/a/b;c=d", "http://[2001:db8::1]/a/b;c=d"),
+        ("https://git.example.invalid", "https://git.example.invalid"),
+        ("file:///srv/x", "file:///srv/x"),
     ],
 )
-def test_a_well_formed_url_keeps_its_scheme_host_port_and_path_exactly(
-    url: str, anchor: ProjectAnchor, project: Path, home: Path
+def test_a_well_formed_url_keeps_its_scheme_host_and_path_but_no_port(
+    url: str, shown: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
-    assert _logged(anchor, project, home, f"fetched {url} done") == f"fetched {url} done\n"
+    assert _logged(anchor, project, home, f"fetched {url} done") == f"fetched {shown} done\n"
 
 
 def test_a_log_line_shows_the_home_folder_as_a_tilde(
@@ -655,7 +769,7 @@ def test_a_file_name_with_a_newline_is_escaped_for_a_finding_path() -> None:
         (f'"{_REMOTE}"', '"https://git.example.invalid/owner/repo.git"'),
         (f"https:\\\\someone:{_TOKEN}@host/x", REDACTED),
         ("https://git.example.invalid/owner/repo.git", "https://git.example.invalid/owner/repo.git"),
-        ("https://host/a@b", REDACTED),
+        ("https://host/a@b", "https://b"),
         ("at 10:00 by ann@example.invalid", f"at 10:00 by {REDACTED}@example.invalid"),
     ],
 )
