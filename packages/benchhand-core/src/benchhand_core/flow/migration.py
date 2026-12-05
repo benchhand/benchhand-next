@@ -73,7 +73,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from pathlib import Path
@@ -136,10 +136,12 @@ __all__ = [
     "MigrationFacts",
     "MigrationOutcome",
     "MigrationPreview",
+    "PreviewCheck",
     "PreviewStatus",
     "Unavailable",
     "migrate",
     "preview",
+    "refused_preview",
 ]
 
 # The shipped hybrid profile and its revision, as data/hybrid.yaml's header names them.
@@ -288,6 +290,9 @@ class MigrationOutcome:
     write: WriteOutcome | None
     findings: tuple[Finding, ...] = ()
     recovery: Recovery | None = None
+    records: tuple[Finding, ...] = ()
+    """What the write session's settle of a record journal found, `record.transaction_recovered` when it restored
+    one (spec 005, FR-081), reported apart from the call's own findings as the recovery is."""
 
     @property
     def written(self) -> bool:
@@ -307,6 +312,17 @@ def _closed(status: PreviewStatus, findings: Iterable[Finding] = ()) -> Migratio
         (),
         tuple(findings),
     )
+
+
+def refused_preview(findings: Iterable[Finding]) -> MigrationPreview:
+    """A refused preview with no section, carrying `findings`: what a call that couldn't judge the record shows."""
+    return _closed(PreviewStatus.refused, findings)
+
+
+PreviewCheck = Callable[[MigrationPreview], tuple[Finding, ...]]
+"""How `migrate` tells whether the preview it judged under the flock, after the record journal settled, is the one
+its caller showed: the findings that refuse it, none when it is. The surface passes one that compares the digest the
+user passed back (spec 001, FR-075), so the preview it binds is judged after the settle, never before it."""
 
 
 def _gate_kinds(flow: Flow) -> dict[str, CommitmentKind]:
@@ -691,8 +707,13 @@ def _decision(today: datetime.date) -> Decision:
 class _Apply:
     flow: Flow
     facts: MigrationFacts
-    previewed: MigrationPreview
+    check: PreviewCheck
     today: datetime.date
+
+
+def _same_as(previewed: MigrationPreview) -> PreviewCheck:
+    """The check of a caller that holds the preview it showed, `previewed`: `_refused_by` against it."""
+    return lambda judged: _refused_by(judged, previewed)
 
 
 def _refused_by(judged: MigrationPreview, previewed: MigrationPreview) -> tuple[Finding, ...]:
@@ -738,7 +759,7 @@ def _apply(
         return MigrationOutcome(
             judged, None, (error(CONFLICT, documents.DECISIONS_DIR, _FILES_CHANGED),), recovery
         )
-    refused = _refused_by(judged, call.previewed)
+    refused = call.check(judged)
     if refused or judged.status is not PreviewStatus.ready:
         return MigrationOutcome(judged, None, refused, recovery)
     invalid = _record_refusals(at)  # the whole record, as the preview judged it, under this call's anchor
@@ -755,27 +776,31 @@ def migrate(
     boundary: WriteBoundary,
     flow: Flow,
     facts: MigrationFacts,
-    previewed: MigrationPreview,
+    previewed: MigrationPreview | PreviewCheck,
     *,
     today: datetime.date,
 ) -> MigrationOutcome:
     """Move the project to `flow`, the loaded hybrid profile, through `boundary` in one commit, dated `today`.
 
     It opens the project once and does every read through that folder. In one write session, under the flock, it
-    settles any unsettled commit, reads product.yaml and every decision file, and judges the preview again from
-    those bytes. A recovery that finds a conflict stops the call before its commit. It refuses, writing nothing,
-    unless that preview is `previewed`, the one its caller showed of this same project, every section is
-    available, and the whole record still meets its contracts. A record that already runs under the hybrid
-    profile gives no write and no finding. Every outcome carries the recovery the call did (FR-061), and its
-    write is the session's own commit, so it says whether the call wrote. A record journal settle that refuses,
-    `record.busy` or the recovery's own refusal, is the call's one result, with a refused preview, before any
-    file is read or judged."""
-    call = _Apply(flow, facts, previewed, today)
+    settles a record journal, then lists the decision files, settles any unsettled commit, reads product.yaml and
+    every decision file, and judges the preview again from those bytes. A recovery that finds a conflict stops the
+    call before its commit. It refuses, writing nothing, unless that preview is `previewed`, the one its caller
+    showed of this same project, or passes `previewed` when it is a `PreviewCheck`, every section is available, and
+    the whole record still meets its contracts. A record that already runs under the hybrid profile
+    gives no write and no finding. Every outcome carries the recovery the call did (FR-061) and what the record
+    journal settle found (`records`), and its write is the session's own commit, so it says whether the call
+    wrote. A record journal settle that refuses, `record.busy` or the recovery's own refusal, is the call's one
+    result, with a refused preview, before any decision file is listed, any file is read or the preview is judged
+    (PR #184 review r4, P1)."""
+    check = _same_as(previewed) if isinstance(previewed, MigrationPreview) else previewed
+    call = _Apply(flow, facts, check, today)
     with project_anchor(boundary.root) as at:
         bound = dataclasses.replace(boundary, root=at)
         try:
-            with bound.write(_record_paths(at)) as session:
-                return _apply(at, session, _session_files(at, session.state), call)
-        except JournalRefusedError as refusal:  # before any read or judgment: the call's one result
+            with bound.write(_record_paths) as session:
+                outcome = _apply(at, session, _session_files(at, session.state), call)
+                return dataclasses.replace(outcome, records=session.state.records)
+        except JournalRefusedError as refusal:  # before any listing, read or judgment: the call's one result
             refused = tuple(refusal.findings())
             return MigrationOutcome(_closed(PreviewStatus.refused, refused), None, refused)

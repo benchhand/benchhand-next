@@ -372,11 +372,18 @@ class WriteBoundary:
     journal_limits: JournalLimits | None = None
 
     @contextlib.contextmanager
-    def write(self, paths: Iterable[str], *, read: FileReader | None = None) -> Iterator[WriteSession]:
+    def write(
+        self,
+        paths: Iterable[str] | Callable[[ProjectAnchor], Iterable[str]],
+        *,
+        read: FileReader | None = None,
+    ) -> Iterator[WriteSession]:
         """Take the flock, recover, and read the bytes of each project file of `paths`, the parent and the
         highest decision id; hold the flock until the session's commit is done and the block ends. A path
         outside the project, a link, a file that isn't regular or one past its work bound gives
-        `FlowFileError` or `RecordTooLargeError`.
+        `FlowFileError` or `RecordTooLargeError`. A caller whose paths come from a listing of the project passes
+        the listing instead, called with the session's anchor once the record journal is settled, so the listing
+        never runs, or refuses, before that settle (PR #184 review r4, P1).
 
         A caller that passes `read` reads each file with it instead of `read_confined`, and gets any exception
         of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061).
@@ -386,12 +393,13 @@ class WriteBoundary:
         with project_anchor(self.root) as at, flow_lock(at.fd):
             bound = dataclasses.replace(self, root=at)
             records = _settle_records(at, self.journal_limits)
+            listed = tuple(paths(at) if callable(paths) else paths)
             recovery = bound._recover()
             if read is None:
-                files = {path: read_confined(at, path) for path in paths}
+                files = {path: read_confined(at, path) for path in listed}
             else:
                 try:
-                    files = {path: read(at, path) for path in paths}
+                    files = {path: read(at, path) for path in listed}
                 except Exception as failure:
                     raise SnapshotReadError(failure, recovery, records) from failure
             parent = last_settled(commit_states(at))
