@@ -53,6 +53,12 @@ _OS_MUTATIONS = frozenset(
         "mkfifo",
         "mknod",
         "utime",
+        "write",
+        "pwrite",
+        "writev",
+        "pwritev",
+        "ftruncate",
+        "posix_fallocate",
     }
 )
 _OPEN_WRITES = frozenset({"O_CREAT", "O_WRONLY", "O_RDWR", "O_TRUNC", "O_APPEND"})
@@ -67,6 +73,17 @@ _MODULE_MUTATIONS = {
 _PATH_MUTATIONS = frozenset(
     {"mkdir", "write_text", "write_bytes", "touch", "unlink", "rmdir", "chmod", "symlink_to", "hardlink_to"}
 )
+# `Path.rename(target)` and `Path.replace(target)`: one positional argument and no keyword, which tells them from
+# `str.replace(old, new)` and storage's own `SafeRoot.rename(name, new, into=...)`.
+_PATH_MOVES = frozenset({"rename", "replace"})
+# The SQL a state open runs (WAL, the version stamp, the schema write, the integrity check) changes the file and
+# makes its sidecars: in these functions of these modules, a statement counts as a mutation. `None` is the whole
+# module. The journal's own row writes run later on the connection the checked open gave.
+_SQL_SCANNED: dict[str, frozenset[str] | None] = {
+    "state.py": None,
+    "journal.py": frozenset({"_prepare", "_jobs_statements"}),
+}
+_SQL_CALLS = frozenset({"execute", "executemany", "executescript"})
 
 # The helpers that mutate and are only ever called under `ancestry.mutating`: the second half of the proof
 # checks each call of each of them.
@@ -85,17 +102,24 @@ _GUARDED_HELPERS = {
     ),
     "bounds.py": frozenset({"_remove"}),
     "store.py": frozenset({"_enter_folder", "_replace_through", "_create_temporary", "_write_private"}),
-    "commits.py": frozenset({"_remove_tree"}),
+    "journal.py": frozenset({"_prepare", "_jobs_statements"}),
     "state.py": frozenset(
         {
             "_prove_writable",
             "_connect",
+            "_confirm",
+            "_main_file",
             "_existing_file",
             "_write_marker",
             "_database_file",
             "_remove_database",
             "_claim_subfolder",
             "_check_sidecars",
+            "_prepared",
+            "_prepare",
+            "_quick_check",
+            "_check_rows",
+            "_settle_schema",
         }
     ),
 }
@@ -108,6 +132,7 @@ class _Scan(ast.NodeVisitor):
     `NAME = expression` assignments, so an `os.open` flag held in one is read through it."""
 
     helpers: frozenset[str]
+    sql: frozenset[str] | None = frozenset()  # the functions whose SQL counts; None for every one
     constants: dict[str, ast.expr] = field(default_factory=dict)
     found: list[str] = field(default_factory=list)
     defined: set[str] = field(default_factory=set)
@@ -141,14 +166,22 @@ class _Scan(ast.NodeVisitor):
         self._guarded -= guards
 
     def visit_Call(self, node: ast.Call) -> None:
-        what = _mutation(node, self.constants) or (
-            _name(node.func) if _name(node.func) in self.helpers else None
-        )
         inside = self._function[-1] if self._function else "<module>"
+        what = (
+            _mutation(node, self.constants)
+            or self._sql(node, inside)
+            or (_name(node.func) if _name(node.func) in self.helpers else None)
+        )
         unguarded = self.every or not self._guarded
         if what is not None and unguarded and inside not in self.helpers:
             self.found.append(f"{inside}:{node.lineno} {what}")
         self.generic_visit(node)
+
+    def _sql(self, node: ast.Call, inside: str) -> str | None:
+        func = node.func
+        if not isinstance(func, ast.Attribute) or func.attr not in _SQL_CALLS:
+            return None
+        return f".{func.attr} (SQL)" if self.sql is None or inside in self.sql else None
 
     def found_in(self, path: Path) -> bool:
         """Whether `path` holds any mutating call at all, guarded or not."""
@@ -187,6 +220,8 @@ def _mutation(node: ast.Call, constants: dict[str, ast.expr]) -> str | None:
         return None
     if owner in _MODULE_MUTATIONS:
         return f"{owner}.{func.attr}" if func.attr in _MODULE_MUTATIONS[owner] else None
+    if func.attr in _PATH_MOVES and len(node.args) == 1 and not node.keywords:
+        return f".{func.attr}"
     return f".{func.attr}" if func.attr in _PATH_MUTATIONS else None
 
 
@@ -201,11 +236,14 @@ def _bare(name: str, node: ast.Call) -> str | None:
 
 
 def _writes(node: ast.Call, constants: dict[str, ast.expr]) -> bool:
-    """An `os.open` whose flags, read through the module's constants, create or write. Flags the scan can't read
-    (a parameter, say) count as writing."""
-    flags = node.args[1] if len(node.args) > 1 else None
+    """An `os.open` whose flags, positional or `flags=`, read through the module's constants, create or write.
+    Flags the scan can't read (a parameter, `*args`, `**kwargs`, none found at all) count as writing."""
+    flags = node.args[1] if len(node.args) > 1 and not isinstance(node.args[1], ast.Starred) else None
+    for keyword in node.keywords:
+        if keyword.arg == "flags":
+            flags = keyword.value
     if flags is None:
-        return False
+        return True
     return _flag_writes(flags, constants, 0)
 
 
@@ -223,7 +261,7 @@ def _flag_writes(expr: ast.expr, constants: dict[str, ast.expr], depth: int) -> 
 
 
 def _scan(path: Path) -> _Scan:
-    scan = _Scan(_GUARDED_HELPERS.get(path.name, frozenset()))
+    scan = _Scan(_GUARDED_HELPERS.get(path.name, frozenset()), _SQL_SCANNED.get(path.name, frozenset()))
     scan.visit(ast.parse(path.read_text(encoding="utf-8")))
     return scan
 
@@ -252,7 +290,9 @@ _OUTSIDE_THE_SCAN = frozenset(
     {
         "jobs/service.py",
         "jobs/store.py",
+        "jobs/supervisor.py",  # `os.write` to the status pipe it is handed, no name
         "middleware/audit.py",
+        "middleware/chain_log.py",  # `os.write` to the log descriptor it is handed
         "middleware/containment.py",
         "middleware/logs_zone.py",
         "record/migrate/inventory.py",
@@ -289,6 +329,13 @@ def test_the_scan_finds_a_mutation_outside_the_choke_point() -> None:
         "sqlite3.connect('x')",
         "Path('x').write_text('y')",
         "_enter(fd, 'a', (), create)",
+        "os.write(fd, b'x')",
+        "os.ftruncate(fd, 0)",
+        "os.open('a', flags=os.O_WRONLY, dir_fd=fd)",
+        "os.open('a', *spec)",
+        "Path('x').rename('y')",
+        "Path('x').replace('y')",
+        "connection.execute('PRAGMA journal_mode=WAL')",
     )
     for call in calls:
         outside = f"def f():\n    {call}\n"
@@ -296,9 +343,11 @@ def test_the_scan_finds_a_mutation_outside_the_choke_point() -> None:
         assert _found(outside) != [], call
         assert _found(inside) == [], call
     assert _found("def f():\n    os.open('a', os.O_RDONLY, dir_fd=fd)\n") == []
+    assert _found("def f():\n    os.open('a', flags=os.O_RDONLY, dir_fd=fd)\n") == []
+    assert _found("def f():\n    name.replace('a', 'b')\n") == []
 
 
 def _found(source: str) -> list[str]:
-    scan = _Scan(frozenset({"_enter"}))
+    scan = _Scan(frozenset({"_enter"}), None)
     scan.visit(ast.parse(source))
     return scan.found

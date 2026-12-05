@@ -249,6 +249,7 @@ class LocalStateDatabase:
         try:
             held = replace(location, held=root.held)
             connection, _ = _shared_open(held, root.fd, StateLimits(busy_timeout_s=wait_ms / 1000))
+            _prepare_checked(held.chain, connection)
         except _Refusal as refusal:
             raise _refused_open(refusal.reason) from None
         except ancestry.Breach:  # a folder another local user could change (spec 003, FR-063)
@@ -257,12 +258,18 @@ class LocalStateDatabase:
             raise JournalUnavailable(JournalOffReason.torn) from None
         finally:
             root.close()
-        try:
-            _prepare(connection)
-        except BaseException:
-            connection.close()
-            raise
         return connection
+
+
+def _prepare_checked(chain: ancestry.Held, connection: sqlite3.Connection) -> None:
+    """`_prepare` under the choke point, while the walked chain is still held: WAL and the table's create change
+    the file and make its sidecars (spec 003, FR-063). The connection is closed on any failure."""
+    try:
+        with ancestry.mutating(chain):
+            _prepare(connection)
+    except BaseException:
+        connection.close()
+        raise
 
 
 def _make_private_folder(folder: Path) -> None:

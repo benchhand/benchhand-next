@@ -304,19 +304,28 @@ def user_folders(state_dir: Path | None = None, cache_dir: Path | None = None) -
 
 @dataclass(frozen=True)
 class _Location:
-    anchor: Path  # the folder opened by its path: the project, or the state directory; the user's choice
+    anchor: Path  # the project, or the state directory resolved: only for containment and the subfolder's name
     folder: tuple[str, ...]  # the parts walked from the anchor to the database's folder, no link followed
     name: str  # the database file in that folder
     project_file: str | None  # in a state subfolder, the file that records the project path
     project: bytes  # the resolved project path, as the project file holds it
     # every folder from `/` down to the database's folder, once walked, for `ancestry.mutating`
     held: ancestry.Held | None = field(default=None, compare=False)
+    # the path the walk starts from: the state directory as the user gave it, made absolute but never resolved,
+    # so a link in a shared folder on the way is met, and refused, by the walk (FR-063)
+    opened: Path | None = None
 
     @property
     def chain(self) -> ancestry.Held:
         if self.held is None:
             raise RuntimeError("the database's folder hasn't been walked")
         return self.held
+
+    @property
+    def physical(self) -> Path:
+        """The database's folder by the names of the checked chain from `/`: no link on it, every folder on it
+        protected, so the path SQLite opens is the folder the walk held."""
+        return Path("/", *self.chain.names)
 
     @property
     def in_project(self) -> bool:
@@ -349,7 +358,8 @@ def _location(layout: ProjectLayout, state_dir: Path | None) -> _Location:
     database = resolved.moved_state_database(anchor)
     folder = database.parent.relative_to(anchor).parts
     project_file = resolved.state_project_file(anchor).name
-    return _Location(anchor, folder, database.name, project_file, os.fsencode(root) + b"\n")
+    opened = Path(os.path.join(os.getcwd(), os.fspath(state_dir)))
+    return _Location(anchor, folder, database.name, project_file, os.fsencode(root) + b"\n", opened=opened)
 
 
 @dataclass(frozen=True)
@@ -560,11 +570,17 @@ def _attempt(
     """A checked open, then its preparation; it raises `_Reset` only on affirmative damage (FR-041)."""
     connection, file_id = _shared_open(location, folder_fd, limits)
     try:
-        notes = _prepared(location, connection, tables, limits)
+        # WAL, the version stamp and the schema write change the file and make its sidecars: a mutation like any
+        # other, so the chain is checked again before it (FR-063).
+        with ancestry.mutating(location.chain):
+            notes = _prepared(location, connection, tables, limits)
     except _Reset as reset:
         if reset.reason is _ResetReason.integrity:
             _confirm_damage(location, folder_fd, file_id, limits)
         raise _Reset(reset.reason, file_id) from None
+    except ancestry.Breach:  # refused before `_prepared` took the connection: close it here
+        connection.close()
+        raise
     return connection, notes
 
 
@@ -582,7 +598,7 @@ def _shared_open(
         file_id = _database_file(location, folder_fd)
         _check_sidecars(location, folder_fd)
         _prove_writable(location, folder_fd, file_id)
-        folder = location.anchor.joinpath(*location.folder)
+        folder = location.physical  # the checked chain's own names, never the path as given (FR-063)
         checked = _Checked(folder_fd, folder, _identity(os.fstat(folder_fd)), file_id)
         try:
             connection = _connect(location, checked, limits)
@@ -655,7 +671,8 @@ def _confirm_damage(
     try:
         if again != file_id:
             raise _path_refused(location, shown, _CHANGED)
-        rows = _check_rows(connection, limits)
+        with ancestry.mutating(location.chain):
+            rows = _check_rows(connection, limits)
     except sqlite3.Error as exc:
         outcome = _sqlite_outcome(location, exc)
         if isinstance(outcome, _Reset):
@@ -750,7 +767,7 @@ def _state_root(location: _Location) -> SafeRoot | PathRefusal:
     if location.in_project:
         with ProjectAnchor.open(ProjectLayout(location.anchor)) as project:
             return project.root(RootName.state, create=True)
-    anchor = StateAnchor.open(location.anchor)
+    anchor = StateAnchor.open(location.opened or location.anchor)
     if isinstance(anchor, PathRefusal):
         return anchor
     with anchor:
