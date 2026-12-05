@@ -620,17 +620,107 @@ UNIT_NAME = re.compile(
 )
 """A name ending in `_<unit>` for any unit spelling of common/quantity's units list, such as `_kg`."""
 
+DATA_KEYWORDS = frozenset({"examples", "default", "const", "enum"})
+"""Keywords that hold data, not schemas."""
+SAME_OBJECT = frozenset({"allOf", "anyOf", "oneOf", "if", "then", "else", "not"})
+"""Keywords whose subschemas apply to the object that holds them."""
+CONDITIONAL = frozenset({"if", "then", "else", "not", "dependentSchemas"})
+"""Keywords whose subschemas narrow a property declared elsewhere."""
+SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas"})
+"""Keywords that map a name to a subschema."""
+
+
+def _declared_properties(
+    node: Any, pointer: str, siblings: frozenset[str] = frozenset(), conditional: bool = False
+) -> Iterator[tuple[str, bool]]:
+    """(pointer, constraint) of every property declared below `node`, in every subschema: conditionals and
+    combinators, items, `$defs` and the quantity definitions too. A declaration under a conditional is a
+    constraint when an ordinary `properties` of the object that holds the conditional declares the same name;
+    any other declaration names a field."""
+    if isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from _declared_properties(item, f"{pointer}/{index}", siblings, conditional)
+    elif isinstance(node, dict):
+        if not conditional and isinstance(node.get("properties"), dict):
+            siblings = frozenset(node["properties"])
+        for key, value in node.items():
+            if key not in DATA_KEYWORDS and not key.startswith("x-"):
+                yield from _declared_under(key, value, f"{pointer}/{key}", siblings, conditional)
+
+
+def _declared_under(
+    key: str, value: Any, pointer: str, siblings: frozenset[str], conditional: bool
+) -> Iterator[tuple[str, bool]]:
+    inner = conditional or key in CONDITIONAL
+    if key == "properties" and isinstance(value, dict):
+        for name in value:
+            yield f"{pointer}/{name}", conditional and name in siblings
+    if key in SCHEMA_MAPS and isinstance(value, dict):
+        kept = siblings if key == "dependentSchemas" else frozenset()
+        for name, schema in value.items():
+            yield from _declared_properties(schema, f"{pointer}/{name}", kept, inner)
+    else:
+        yield from _declared_properties(
+            value, pointer, siblings if key in SAME_OBJECT else frozenset(), inner
+        )
+
+
+def _unit_named_fields(document: Any, pinned: set[str]) -> set[str]:
+    """The pointer of each field `document` declares, outside the `pinned` names, that ends in a unit spelling.
+    A constraint under a conditional names no field: the ordinary declaration it narrows is checked instead."""
+    return {
+        pointer
+        for pointer, constraint in _declared_properties(document, "")
+        if not constraint
+        and UNIT_NAME.search(pointer.rsplit("/", 1)[1])
+        and pointer.rsplit("/", 1)[1] not in pinned
+    }
+
+
+CONDITIONAL_FIELDS = {
+    "type": "object",
+    "properties": {"kind": {"type": "string"}, "length_mm": {"type": "number"}},
+    "allOf": [
+        {
+            "if": {"properties": {"kind": {"const": "coupon"}}},
+            "then": {"properties": {"mass_kg": {"type": "number"}, "length_mm": {"maximum": 10}}},
+            "else": {"anyOf": [{"properties": {"load_n": {"type": "number"}}}]},
+        }
+    ],
+    "dependentSchemas": {"kind": {"properties": {"kind": {"minLength": 1}, "span_m": {"type": "number"}}}},
+    "$defs": {"plate": {"not": {"properties": {"plate_g": {"type": "number"}}}}},
+}
+"""A schema whose conditionals constrain two existing fields and declare four new unit-spelled ones."""
+
+
+def test_the_unit_spelling_guard_finds_a_field_declared_only_under_a_conditional() -> None:
+    """SC-013: a new `mass_kg` under `then` is a field; `kind` and `length_mm` under a conditional only narrow
+    the fields the object declares."""
+    assert _unit_named_fields(CONDITIONAL_FIELDS, {"length_mm"}) == {
+        "/allOf/0/then/properties/mass_kg",
+        "/allOf/0/else/anyOf/0/properties/load_n",
+        "/dependentSchemas/kind/properties/span_m",
+        "/$defs/plate/not/properties/plate_g",
+    }
+    constraints = {
+        pointer for pointer, constraint in _declared_properties(CONDITIONAL_FIELDS, "") if constraint
+    }
+    assert constraints == {
+        "/allOf/0/if/properties/kind",
+        "/allOf/0/then/properties/length_mm",
+        "/dependentSchemas/kind/properties/kind",
+    }
+
 
 def test_no_new_property_of_the_ten_record_contracts_ends_in_a_unit_spelling() -> None:
     """SC-013: beyond FR-058's suffixes, a property named for any unit of the closed list, a new `mass_kg` say,
-    is a bare number in a unit's clothes; only the 34 pinned names may end in one."""
+    is a bare number in a unit's clothes; only the 34 pinned names may end in one, in any subschema."""
     pinned = {pointer.rsplit("/", 1)[1] for pointer in UNIT_SUFFIXED_FIELDS}
     assert len(pinned) == 34
     found = {
         f"{file}#{pointer}"
         for file in QUANTITY_PROPERTIES
-        for pointer, _ in _swept(PUBLISHED[file], "", file)
-        if UNIT_NAME.search(pointer.rsplit("/", 1)[1]) and pointer.rsplit("/", 1)[1] not in pinned
+        for pointer in _unit_named_fields(PUBLISHED[file], pinned)
     }
     assert found == set()
 
