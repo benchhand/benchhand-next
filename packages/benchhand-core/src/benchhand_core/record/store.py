@@ -1039,7 +1039,7 @@ def save_document(
     rendering reads the live file: the save creates the project folder, and the locks their lock files, when
     missing."""
     _checked(spec, document)
-    root.mkdir(parents=True, exist_ok=True)  # STUB(bhn-cisl): follows a link
+    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
         text = _render(root, spec, document)
         if text is not None:
@@ -1373,7 +1373,7 @@ def save_decision(root: Path, decision: Decision, *, limits: JournalLimits | Non
     (`JournalLimits`), the registry defaults when not given."""
     key = str(as_json(decision.front).get("id", ""))
     target, _ = _checked_decision(key, decision)
-    root.mkdir(parents=True, exist_ok=True)  # STUB(bhn-cisl): follows a link
+    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=[target], limits=limits) as transaction:
         path, text = _render_decision(root, key, decision)
         if text is not None:
@@ -1390,7 +1390,7 @@ def save_record(root: Path, record: Record, *, limits: JournalLimits | None = No
     the flow lock first, before its first write. A failure in any write restores every earlier byte and removes
     every file the save created (FR-006). Every folder it creates is linked durably (`_enter_folder`)."""
     _check_record(record)
-    root.mkdir(parents=True, exist_ok=True)  # STUB(bhn-cisl): follows a link
+    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=_record_paths(record), limits=limits) as transaction:
         files = _record_files(root, record)
         _make_folder(root, documents.PARTS_DIR)
@@ -1408,6 +1408,42 @@ def _make_folder(root: Path, path: str) -> None:
             os.close(_enter_folder(walk.folder, walk.name, path, path))
     except OSError as failure:
         raise RecordError(path, _write_failure(failure)) from None
+
+
+def _make_project_folder(root: Path) -> None:
+    """Make the project folder `root`, and every missing folder above it, as the save that needs it starts. Each
+    folder whose entry `lstat` proves missing is made through `_enter_folder`, which flushes the folder it is made
+    in before anything is made inside it, so no power loss keeps a record or a journal written in the project and
+    loses the project folder's own entry (PR #184 review r5, sweep (a) a16). A flush that fails refuses the save
+    before anything is made inside. STUB(bhn-cisl): the nearest folder that exists is opened by its path,
+    following a link, as `Path.mkdir` did."""
+    missing: list[str] = []
+    top = root
+    try:
+        while top.parent != top and _entry_missing(top):
+            missing.append(top.name)
+            top = top.parent
+        if not missing:
+            return
+        fd = os.open(top, _ROOT)
+        try:
+            for name in reversed(missing):
+                made = _enter_folder(fd, name, documents.DESIGN, "the project folder")
+                os.close(fd)
+                fd = made
+        finally:
+            os.close(fd)
+    except OSError as failure:
+        raise RecordError(documents.DESIGN, _write_failure(failure)) from None
+
+
+def _entry_missing(path: Path) -> bool:
+    """Whether `path` has no directory entry, which only `lstat`'s ENOENT proves."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return True
+    return False
 
 
 def recover(root: Path, *, limits: JournalLimits | None = None) -> list[Finding]:

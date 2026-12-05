@@ -27,7 +27,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -458,6 +458,66 @@ def test_a_restore_flushes_the_journals_folder_chain_before_its_first_rename_whe
     assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
     assert record_files(lamp_arm) == before
     assert leftovers(lamp_arm) == [] and not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- sweep (a), a16: a save that makes the project folder itself ---------------------------------------------
+
+
+def _new_root_saves(source: Path) -> dict[str, Callable[[Path], object]]:
+    """Each save that makes its project folder when it is missing, of the lamp-arm record at `source`."""
+    record = store.load_record(source)
+    product = store.read_document(source, documents.PRODUCT)
+    decision = store.read_decision(source, sorted(os.listdir(source / documents.DECISIONS_DIR))[0])
+    return {
+        "save_record": lambda root: store.save_record(root, record),
+        "save_document": lambda root: store.save_document(root, documents.PRODUCT, product),
+        "save_decision": lambda root: store.save_decision(root, decision),
+    }
+
+
+@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
+def test_a_save_that_makes_its_project_folder_flushes_each_new_folder_into_its_parent_before_it_is_used(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
+) -> None:
+    """PR #184 review r5, sweep (a) a16: a save whose project folder, and the folder above it, don't exist makes
+    them. Each new folder is flushed into the folder it was made in before anything is made inside it, so no power
+    loss keeps the record or the journal written there and loses the project folder's own entry."""
+    saves = _new_root_saves(lamp_arm)
+    root = tmp_path / "new" / "project"
+    log = namespace_log(monkeypatch)
+
+    saves[save](root)
+
+    made = [event[2] for event in log.events if event[0] == "mkdir" and event[2] in ("new", "project")]
+    assert made == ["new", "project"]
+    assert unflushed(log, _ident(_txn(root))) == []
+    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
+
+
+@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
+def test_a_save_whose_new_project_folder_cant_be_flushed_into_its_parent_is_refused_and_makes_nothing_inside_it(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
+) -> None:
+    """Sweep (a) a16, by a fault between the mkdir and its flush: the flush of the folder the new project folder was
+    made in fails. The save is refused with a fixed message and the errno's name, and nothing is made inside the
+    project folder: no record folder, no journal and no lock."""
+    saves = _new_root_saves(lamp_arm)
+    root = tmp_path / "project"
+    parent = _ident(tmp_path)
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        if _folder_of(fd, None) == parent:
+            raise OSError(errno.EIO, "the flush failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+
+    with pytest.raises(RecordError) as caught:
+        saves[save](root)
+
+    assert "(EIO)" in str(caught.value) and str(tmp_path) not in str(caught.value)
+    assert os.listdir(root) == []
 
 
 # --- sweep (b): a dangling link on a journal, bound or recovery read is never an absence -------------------------
