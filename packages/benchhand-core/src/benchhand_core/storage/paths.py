@@ -29,7 +29,7 @@ A path is a relative POSIX path with no `..`, `.`, empty or absolute part and no
 by the same rule before use. Only regular files and folders are accepted. A breach gives a `PathRefusal`, whose
 finding is `storage.path_refused`: it is returned, never raised, and nothing falls back to another path. Its
 message is fixed and holds at most an errno's symbolic name; its `path` names the part where the walk was
-refused, relative to the project, with its control characters escaped (FR-065), and only for a part below the
+refused, relative to the project, redacted and with its control characters escaped (FR-065), and only for a part below the
 project anchor. An error that is no breach, an absent file, a refused permission, a read-only or full disk, is
 raised as the `OSError` of the call.
 
@@ -67,7 +67,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.privacy import escaped as _escaped
+from benchhand_core.storage.privacy import scrubbed as _scrubbed
 
 __all__ = [
     "PATH_REFUSED",
@@ -169,7 +169,7 @@ def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
         "subject": _SUBJECT,
         "message": f"A storage path {breach.why}, so it wasn't used{suffix}.",
     }
-    shown = _escaped("/".join(breach.parts))
+    shown = _scrubbed("/".join(breach.parts))
     if in_project and shown and not violations(_PROJECT_PATH, shown):
         fields["path"] = shown
     return PathRefusal(Finding.model_validate(fields), breach.parts)

@@ -24,15 +24,17 @@ CWE-117, CWE-532).
   surrounding quotes and brackets only on successful validation and only if not already dropped. Malformed
   or ambiguous URL tokens become `[credential removed]`, from the URL start on: the token's text before it is
   kept, with the `@` rule above applied to it. A `file:` path then takes the same home masking as
-  other paths.
+  other paths. On top of the URL rules, each credential span `storage.credentials` finds in the original line
+  (a provider's token, a `key=value` secret, an `Authorization` or bearer header, a private key's body) is
+  `[credential removed]`; a URL that holds one shows as the placeholder.
 - `home_spellings`, `canonical_home`: the home folder as it is given and as it resolves, so a home reached by a
   link is shown as `~` by either spelling.
 - `scrubbed`: a log line by the same rules as a finding: redacted, the home folder shown as `~` in either
-  spelling, percent-encoded too, wherever a path starts, a `file:` URI's path included, then escaped.
+  spelling, percent-encoded too, wherever a path starts, a `file:` URI's path included, then escaped. Each name
+  and path a storage finding renders takes it too (`storage.paths`, `storage.state`); a host path takes
+  `redacted` before `home_relative` shows it under `~` and escapes it.
 
 What this module doesn't do:
-
-STUB(bhn-mol-9jv.10): non-URL credentials (bare keys, bearer headers, key=value secrets) in log lines and findings
 
 It doesn't find a host path other than one under the home folder it is given. Storage's findings name only
 project-relative paths and the state subfolder, and storage reads no `.git/config`, so neither reaches a
@@ -51,6 +53,8 @@ from pathlib import Path
 from string import ascii_letters, digits
 from urllib.parse import quote, urlsplit
 
+from benchhand_core.storage import credentials
+
 __all__ = [
     "REDACTED",
     "canonical_home",
@@ -62,7 +66,13 @@ __all__ = [
 ]
 
 REDACTED = "[credential removed]"
-"""The fixed placeholder: what replaces an SCP-like form's userinfo, or a whole URL not in a known shape."""
+"""The fixed placeholder: what replaces an SCP-like form's userinfo, a whole URL not in a known shape, or a
+credential."""
+
+_MASK = "\ue000"
+"""What a credential's characters are while the URL rules run: no URL holds it, and no rule decides by it. Each run
+of it is written as `REDACTED`, one in the line as given too."""
+_MASKED_RUN = re.compile(f"{_MASK}+")
 
 _WHITESPACE = " "
 """The one whitespace character: it alone ends a word, and so a dropped query or fragment. A control character,
@@ -193,7 +203,11 @@ def _token(text: str, start: int, end: int, kept_end: int) -> _Token:
 
 
 def redacted(text: str) -> str:
-    """Project URL and userinfo displays from the original line, with overlapping drops taking precedence."""
+    """Project URL and userinfo displays from the original line, with overlapping drops taking precedence; then
+    every credential span `credentials.find` finds in the original line, on top of them."""
+    # The URL rules decide on `text`; what they show they take from `shown`, where each credential character
+    # but `@` is the mask, so a URL holding one fails its re-parse and becomes the placeholder.
+    shown = _masked(text)
     # A legacy slash/backslash or browser-special prefix can also precede split userinfo.
     # Consume the same envelope, but never promote its post-@ text to a valid URL.
     first = next(_schemes(text, 0, len(text)), None)
@@ -202,14 +216,36 @@ def redacted(text: str) -> str:
     pieces: list[str] = []
     done = 0
     for token in tokens:
-        pieces.append(text[done : token.start])
+        pieces.append(shown[done : token.start])
         if first is not None and last_at >= first.end and token.start <= first.start < token.end:
             tail = token if last_at < token.end else next(item for item in tokens if last_at < item.end)
-            pieces.append(_joined_url(text, token, first, tail, last_at))
+            pieces.append(_joined_url(_Line(text, shown), token, first, tail, last_at))
             done = tail.end
         else:
-            pieces.append(_ordinary_token(text, token))
+            pieces.append(_ordinary_token(shown, token))
             done = token.end
+    pieces.append(shown[done:])
+    return _MASKED_RUN.sub(REDACTED, "".join(pieces))
+
+
+@dataclass(frozen=True, slots=True)
+class _Line:
+    text: str  # the original line, which every decision reads
+    shown: str  # the line with its credentials masked, which every display takes from
+
+
+def _masked(text: str) -> str:
+    """`text` with each character of a credential span, but `@`, written as the mask. `@` stays, so the userinfo
+    rules, which look for the last `@`, drop the same text."""
+    spans = credentials.find(text).spans()
+    if not spans:
+        return text
+    pieces: list[str] = []
+    done = 0
+    for start, end in spans:
+        pieces.append(text[done:start])
+        pieces.append("".join(char if char == "@" else _MASK for char in text[start:end]))
+        done = end
     pieces.append(text[done:])
     return "".join(pieces)
 
@@ -227,23 +263,24 @@ def _placeholder_after(text: str, start: int, url_start: int) -> str:
     return _masked_prefix(text, start, url_start) + REDACTED
 
 
-def _ordinary_token(text: str, token: _Token) -> str:
+def _ordinary_token(shown: str, token: _Token) -> str:
     scheme = token.scheme
     if scheme is None:
-        return _masked_prefix(text, token.start, token.kept_end)
+        return _masked_prefix(shown, token.start, token.kept_end)
     if token.nested:
-        return _placeholder_after(text, token.start, scheme.start)
-    shown = _shown(text[scheme.start : token.kept_end])
-    if shown is None:
-        return _placeholder_after(text, token.start, scheme.start)
-    return _masked_prefix(text, token.start, scheme.start) + shown
+        return _placeholder_after(shown, token.start, scheme.start)
+    url = _shown(shown[scheme.start : token.kept_end])
+    if url is None:
+        return _placeholder_after(shown, token.start, scheme.start)
+    return _masked_prefix(shown, token.start, scheme.start) + url
 
 
-def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
+def _joined_url(line: _Line, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
     # All indices still refer to original text: keep the original scheme prefix and the post-@ suffix that
     # survived the query and fragment drop, which already ends `tail.kept_end`. Never retry a dropped suffix.
     # Each fallback keeps the token's text before the first URL start, D5-masked.
-    fallback = _placeholder_after(text, token.start, first.start)
+    text, shown = line.text, line.shown
+    fallback = _placeholder_after(shown, token.start, first.start)
     if not first.valid_absolute or token.scheme != first or last_at >= tail.kept_end - 1:
         return fallback
     start, end = last_at + 1, tail.kept_end
@@ -251,8 +288,8 @@ def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at:
         return fallback
     if next(_schemes(text, start, end), None) is not None:
         return fallback
-    shown = _shown(text[first.start : first.end] + text[start:end])
-    return fallback if shown is None else _masked_prefix(text, token.start, first.start) + shown
+    url = _shown(shown[first.start : first.end] + shown[start:end])
+    return fallback if url is None else _masked_prefix(shown, token.start, first.start) + url
 
 
 def _shown(url: str) -> str | None:

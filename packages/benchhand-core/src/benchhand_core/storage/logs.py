@@ -28,8 +28,9 @@ asks 0700 of `logs/` alone. A folder that exists keeps its mode. A link or any o
 file at the log's own name is refused with `storage.path_refused`.
 
 What this module doesn't do: it doesn't append to a log file that exists, which gives `FileExistsError`; each
-log is a new file. It writes no rotation and no bound on a log's size. Non-URL credentials are
-`storage.privacy`'s STUB(bhn-mol-9jv.10). The audit log is spec 011's, with its own rules.
+log is a new file. It writes no rotation and no bound on a log's size. Non-URL credentials, a provider's token,
+a `key=value` secret, an `Authorization` or bearer header and a private key's body, go by `storage.credentials`'
+rows, inside `scrubbed`. The audit log is spec 011's, with its own rules.
 """
 
 from __future__ import annotations
