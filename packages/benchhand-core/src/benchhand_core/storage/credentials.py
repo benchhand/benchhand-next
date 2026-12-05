@@ -941,9 +941,8 @@ _KEY_VALUES: tuple[Rule, ...] = (
     Assign(("sidekiq-secret",), ("contribsys__com",), 17),
     # Telegram Bot API token, under its vendor's name: `<bot id>:<35 base64url>`.
     _vendor("telegram-bot-api-token", "telegram"),
-    # Telegram Bot API token, bare (Telegram's Bot API manual: `123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11`): a
-    # bot id of digits, `:` (or `%3A` in a URL), then base64url; floors 5 and 34, the manual's sample's lengths
-    # or less.
+    # Telegram Bot API token, bare (Telegram's Bot API manual: the bot's id, `:`, then its secret): digits, `:`
+    # (or `%3A` in a URL), then base64url; floors 5 and 34, the lengths of the manual's sample token or less.
     Around(("telegram-bot-api-token",), (":", "%3a"), _r(DIGITS, 5), _r(WORD, 34), fold=True),
     # Telegram Bot API request path (`https://api.telegram.org/bot<token>/METHOD_NAME`): after `/bot`, a bot id
     # of digits and the rest of the path segment, however the token's `:` is written; floor 5.
