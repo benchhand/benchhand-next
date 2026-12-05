@@ -196,6 +196,26 @@ export interface StorageSettings {
    * The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
    */
   max_path_bytes?: number;
+  /**
+   * The most bytes a manifest parse reads before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+   */
+  max_manifest_bytes?: number;
+  /**
+   * The most entries one manifest may hold before its parse stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+   */
+  max_manifest_entries?: number;
+  /**
+   * How many levels of folders a tree walk may descend before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+   */
+  max_walk_depth?: number;
+  /**
+   * The most entries a tree walk may meet before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+   */
+  max_walk_entries?: number;
+  /**
+   * How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). A limit in the registry; nothing reads it yet
+   */
+  fence_wait_ms?: number;
 }
 /**
  * The jobs table, spec 004's job settings (spec 004, research R21)
@@ -435,6 +455,26 @@ export interface StorageSettings1 {
    * The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
    */
   max_path_bytes?: number;
+  /**
+   * The most bytes a manifest parse reads before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+   */
+  max_manifest_bytes?: number;
+  /**
+   * The most entries one manifest may hold before its parse stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+   */
+  max_manifest_entries?: number;
+  /**
+   * How many levels of folders a tree walk may descend before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+   */
+  max_walk_depth?: number;
+  /**
+   * The most entries a tree walk may meet before it stops with storage.budget_exceeded (spec 003, FR-064, research R17)
+   */
+  max_walk_entries?: number;
+  /**
+   * How many milliseconds a step waits for its fence before it refuses with storage.fence_busy (spec 003, FR-069, an estimate). A limit in the registry; nothing reads it yet
+   */
+  fence_wait_ms?: number;
 }
 /**
  * The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)
