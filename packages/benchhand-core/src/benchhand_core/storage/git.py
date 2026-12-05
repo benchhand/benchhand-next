@@ -6,14 +6,18 @@
 allowlisted environment (spec 003, FR-063, FR-065; CWE-78, CWE-400; lead ruling 2026-12-04, bhn-mol-9jv.8).
 
 `run_git(root, args)` runs `git -C <root> -c core.fsmonitor=false <args>` as an argument list, never a string, so
-no shell sees a path. It feeds `stdin` from a temporary file, reads at most `GIT_OUTPUT_LIMIT` bytes plus one
-from git's standard output and discards its standard error, unread. It returns the output when git exits with an
-accepted status. Every other outcome raises `GitRunError`, whose `reason` is one fixed `GitFailure`: the input
-can't be prepared, git can't be started, its output can't be read, it runs past `GIT_TIMEOUT_SECONDS`, it writes
-more than the limit, or it exits with another status. Every `OSError` of preparing the input, starting git and
-reading its output is one of those reasons, never an `OSError` of its own. A caller turns that into a
-fail-closed refusal; no git text reaches a finding. `core.fsmonitor=false` keeps a repository's configured
-monitor command from running.
+no shell sees a path. Its `stdin` is either bytes, fed from a temporary file, or a descriptor the caller opened,
+which git reads as it stands. Git's standard output is read through a poll selector (no descriptor ceiling,
+unlike `select.select`), at most `GIT_OUTPUT_LIMIT` bytes plus one, and its standard error is discarded,
+unread. It returns the output when git exits with an accepted status. `digest_git` is the same run, but it keeps
+only the size and the sha256 of the output, up to a limit the caller gives, so a file's checkout bytes are
+compared without holding them. Every other outcome raises `GitRunError`, whose `reason` is one fixed
+`GitFailure`: the input can't be prepared, git can't be started, its output can't be read, it runs past
+`GIT_TIMEOUT_SECONDS`, it writes more than the limit, or it exits with another status. Every `OSError` and
+`ValueError` of preparing the input, starting git, polling and reading its output is one of those reasons, never
+an error of its own; on any of them git is killed and reaped. A caller turns that into a fail-closed refusal; no
+git text reaches a finding. `core.fsmonitor=false` keeps a repository's configured monitor command from
+running.
 
 The child's environment is built from an allowlist, never from the caller's environment minus a list (round 1,
 finding 3): a removal list misses the next variable git learns to read, as `GIT_LITERAL_PATHSPECS` showed. Only
@@ -25,12 +29,17 @@ these reach git, each only when the caller has it set:
   ruling 3);
 - `TMPDIR`, where git and its helpers put their temporary files.
 
-`LANG` and `LC_ALL` are always `C`, so git's output is in one locale and parses. No `GIT_*` variable reaches
-git: none that points it at another repository, index or object store, none that adds or replaces
-configuration (`GIT_CONFIG_*`, `GIT_CONFIG_PARAMETERS`), and none that changes how a pathspec matches
+`LANG` and `LC_ALL` are always `C`, so git's output is in one locale and parses. No `GIT_*` variable of the
+caller reaches git: none that points it at another repository, index or object store, none that adds or
+replaces configuration (`GIT_CONFIG_*`, `GIT_CONFIG_PARAMETERS`), and none that changes how a pathspec matches
 (`GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS`). Git then reads
 the repository at `root`, its system file and the user's own configuration, as the user's git does when it later
 adds and checks out the files.
+
+The one exception is a `GitStore` the caller passes for one call: the runner itself then sets
+`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_INDEX_FILE` to the throwaway folders it
+names, so the byte oracle of `storage.ignores` writes its objects and indexes there and never into the
+repository. The alternate path is always C-quoted, so a `:` in the temporary folder's path can't split it.
 
 The bounds (ADR-0024). STUB(bhn-mol-9jv.9): spec 009's limit registry has no entry for either yet; that task
 swaps each constant for its registry entry. Until then each is a fixed estimate:
@@ -47,14 +56,16 @@ caller's `PATH`, and the user's own configuration files are read as they stand.
 from __future__ import annotations
 
 import enum
+import hashlib
 import os
-import select
+import selectors
 import subprocess
 import tempfile
 import time
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, Protocol
 
 __all__ = [
     "GIT_OUTPUT_LIMIT",
@@ -62,6 +73,8 @@ __all__ = [
     "PASSED_VARIABLES",
     "GitFailure",
     "GitRunError",
+    "GitStore",
+    "digest_git",
     "git_environment",
     "run_git",
 ]
@@ -104,25 +117,116 @@ def git_environment(source: Mapping[str, str]) -> dict[str, str]:
     return {**{name: source[name] for name in PASSED_VARIABLES if name in source}, **_LOCALE}
 
 
-def _collect(fd: int, deadline: float) -> bytes:
-    """Git's standard output up to its end: at most `GIT_OUTPUT_LIMIT` bytes plus one are ever read."""
-    chunks: list[bytes] = []
-    size = 0
-    while True:
-        remaining = deadline - time.monotonic()
-        try:
-            ready = remaining > 0 and select.select([fd], [], [], remaining)[0]
-            chunk = os.read(fd, min(_CHUNK, GIT_OUTPUT_LIMIT + 1 - size)) if ready else None
-        except OSError:
-            raise GitRunError(GitFailure.unreadable) from None
-        if chunk is None:
-            raise GitRunError(GitFailure.timeout)
-        if not chunk:
-            return b"".join(chunks)
-        chunks.append(chunk)
-        size += len(chunk)
-        if size > GIT_OUTPUT_LIMIT:
+def _quoted(path: str) -> str:
+    """`path` C-quoted, as git reads an entry of `GIT_ALTERNATE_OBJECT_DIRECTORIES` that starts with `"`."""
+    escaped = "".join(
+        f"\\{char}"
+        if char in '"\\'
+        else f"\\{ord(char):03o}"
+        if ord(char) < 0x20 or ord(char) == 0x7F
+        else char
+        for char in path
+    )
+    return f'"{escaped}"'
+
+
+@dataclass(frozen=True)
+class GitStore:
+    """Throwaway folders for one git call, in place of the repository's own: `objects` as its object folder,
+    `alternates` as one more object folder it may read, `index` as its index file. `None` keeps the
+    repository's."""
+
+    objects: Path | None = None
+    alternates: Path | None = None
+    index: Path | None = None
+
+    def environment(self) -> dict[str, str]:
+        """The variables the runner sets for the call, each only for a folder given."""
+        found: dict[str, str] = {}
+        if self.objects is not None:
+            found["GIT_OBJECT_DIRECTORY"] = str(self.objects)
+        if self.alternates is not None:
+            found["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = _quoted(str(self.alternates))
+        if self.index is not None:
+            found["GIT_INDEX_FILE"] = str(self.index)
+        return found
+
+
+class _Sink(Protocol):
+    def room(self) -> int: ...
+
+    def add(self, chunk: bytes) -> None: ...
+
+
+class _Buffer:
+    """Git's output, kept whole up to `limit` bytes; one byte more is `too_long`."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._chunks: list[bytes] = []
+        self._size = 0
+
+    def room(self) -> int:
+        return self._limit + 1 - self._size
+
+    def add(self, chunk: bytes) -> None:
+        self._chunks.append(chunk)
+        self._size += len(chunk)
+        if self._size > self._limit:
             raise GitRunError(GitFailure.too_long)
+
+    def value(self) -> bytes:
+        return b"".join(self._chunks)
+
+
+class _Digest:
+    """The size and sha256 of git's output, up to `limit` bytes; one byte more is `too_long`."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._hash = hashlib.sha256()
+        self._size = 0
+
+    def room(self) -> int:
+        return self._limit + 1 - self._size
+
+    def add(self, chunk: bytes) -> None:
+        self._hash.update(chunk)
+        self._size += len(chunk)
+        if self._size > self._limit:
+            raise GitRunError(GitFailure.too_long)
+
+    def value(self) -> tuple[int, bytes]:
+        return self._size, self._hash.digest()
+
+
+def _chunk(fd: int, selector: selectors.BaseSelector, deadline: float, room: int) -> bytes:
+    """The next chunk of git's output, at most `room` bytes; `b""` at its end."""
+    remaining = deadline - time.monotonic()
+    try:
+        ready = remaining > 0 and selector.select(remaining)
+        chunk = os.read(fd, min(_CHUNK, room)) if ready else None
+    except (OSError, ValueError):
+        raise GitRunError(GitFailure.unreadable) from None
+    if chunk is None:
+        raise GitRunError(GitFailure.timeout)
+    return chunk
+
+
+def _collect(fd: int, deadline: float, sink: _Sink) -> None:
+    """Git's standard output up to its end, into `sink`, which refuses more than its limit. A poll selector
+    waits, so a descriptor past `select.select`'s ceiling is read like any other."""
+    try:
+        selector = selectors.DefaultSelector()
+    except (OSError, ValueError):
+        raise GitRunError(GitFailure.unreadable) from None
+    with selector:
+        try:
+            selector.register(fd, selectors.EVENT_READ)
+        except (OSError, ValueError):
+            raise GitRunError(GitFailure.unreadable) from None
+        while chunk := _chunk(fd, selector, deadline, sink.room()):
+            sink.add(chunk)
 
 
 def _feed(stdin: bytes) -> IO[bytes]:
@@ -140,19 +244,26 @@ def _feed(stdin: bytes) -> IO[bytes]:
     return feed
 
 
-def _start(argv: list[str], stdin: bytes) -> subprocess.Popen[bytes]:
+def _spawn(argv: list[str], stdin: IO[bytes] | int, environment: dict[str, str]) -> subprocess.Popen[bytes]:
+    try:
+        return subprocess.Popen(
+            argv,
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=environment,
+            close_fds=True,
+        )
+    except (OSError, ValueError):
+        raise GitRunError(GitFailure.unavailable) from None
+
+
+def _start(argv: list[str], stdin: bytes | int, environment: dict[str, str]) -> subprocess.Popen[bytes]:
+    """Git started on `stdin`: a descriptor as it stands, or bytes through a temporary file."""
+    if isinstance(stdin, int):
+        return _spawn(argv, stdin, environment)
     with _feed(stdin) as feed:
-        try:
-            return subprocess.Popen(
-                argv,
-                stdin=feed,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                env=git_environment(os.environ),
-                close_fds=True,
-            )
-        except OSError:
-            raise GitRunError(GitFailure.unavailable) from None
+        return _spawn(argv, feed, environment)
 
 
 def _wait(process: subprocess.Popen[bytes], deadline: float) -> int:
@@ -162,15 +273,21 @@ def _wait(process: subprocess.Popen[bytes], deadline: float) -> int:
         raise GitRunError(GitFailure.timeout) from None
 
 
-def run_git(root: Path, args: Sequence[str], *, stdin: bytes = b"", accept: Collection[int] = (0,)) -> bytes:
-    """Git's standard output for `git -C <root> <args>`, when it exits with a status in `accept`; otherwise
-    `GitRunError`. `stdin` is fed to git whole."""
+@dataclass(frozen=True)
+class _Call:
+    stdin: bytes | int
+    accept: Collection[int]
+    store: GitStore | None
+
+
+def _run(root: Path, args: Sequence[str], sink: _Sink, call: _Call) -> None:
     argv = ["git", "-C", str(root), *_HARDENING, *args]
+    environment = {**git_environment(os.environ), **(call.store.environment() if call.store else {})}
     deadline = time.monotonic() + GIT_TIMEOUT_SECONDS
-    process = _start(argv, stdin)
+    process = _start(argv, call.stdin, environment)
     try:
         assert process.stdout is not None  # stdout=PIPE
-        output = _collect(process.stdout.fileno(), deadline)
+        _collect(process.stdout.fileno(), deadline, sink)
         status = _wait(process, deadline)
     finally:
         if process.poll() is None:
@@ -178,6 +295,35 @@ def run_git(root: Path, args: Sequence[str], *, stdin: bytes = b"", accept: Coll
             process.wait()
         if process.stdout is not None:
             process.stdout.close()
-    if status not in accept:
+    if status not in call.accept:
         raise GitRunError(GitFailure.exit)
-    return output
+
+
+def run_git(
+    root: Path,
+    args: Sequence[str],
+    *,
+    stdin: bytes | int = b"",
+    accept: Collection[int] = (0,),
+    store: GitStore | None = None,
+) -> bytes:
+    """Git's standard output for `git -C <root> <args>`, when it exits with a status in `accept`; otherwise
+    `GitRunError`. `stdin` is fed to git whole: bytes, or a descriptor read from where it stands. `store` names
+    the throwaway folders this one call uses."""
+    sink = _Buffer(GIT_OUTPUT_LIMIT)
+    _run(root, args, sink, _Call(stdin, accept, store))
+    return sink.value()
+
+
+def digest_git(
+    root: Path,
+    args: Sequence[str],
+    *,
+    limit: int,
+    stdin: bytes | int = b"",
+    store: GitStore | None = None,
+) -> tuple[int, bytes]:
+    """The size and sha256 of git's standard output, as for `run_git`; more than `limit` bytes is `too_long`."""
+    sink = _Digest(limit)
+    _run(root, args, sink, _Call(stdin, (0,), store))
+    return sink.value()

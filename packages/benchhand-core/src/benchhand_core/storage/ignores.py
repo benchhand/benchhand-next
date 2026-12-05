@@ -93,6 +93,7 @@ from __future__ import annotations
 
 import enum
 import os
+import stat
 import unicodedata
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -104,6 +105,19 @@ from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.storage.git import GitFailure, GitRunError, run_git
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.oracle import (
+    ATTRIBUTES,
+    ORACLE_PATH_LIMIT,
+    Answers,
+    Scratch,
+    attribute_views,
+    batches,
+    decoded,
+    fed,
+    kept,
+    records,
+    state_drivers,
+)
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
 
 __all__ = [
@@ -317,7 +331,6 @@ def remove_created(
 # STUB(bhn-mol-9jv.9): the entries below `.benchhand/` that setup's check lists before it refuses; default
 # 100000, ceiling 1000000. Spec 009's registry has no entry for it yet (ADR-0024), as for `storage.git`'s bounds.
 MACHINE_WALK_LIMIT = 100_000
-_BATCH = 1000  # paths per git call, so that each call's answer stays far below `GIT_OUTPUT_LIMIT`
 
 _MACHINE = ".benchhand"
 _SEALED = f"{_MACHINE}/sealed/"
@@ -331,12 +344,16 @@ _SEALED_PROBES = (
     f"{_PROBE_VERSION}/record/folder/probe",
     *(f"{_PROBE_VERSION}/record/probe.{extension}" for extension in (*_TEXT_EXTENSIONS, *BINARY_EXTENSIONS)),
 )
-# gitattributes(5): every attribute that changes bytes at checkin or checkout. `crlf` is the old name of `text`,
-# which git still reads when `text` is unspecified.
-_CONVERSIONS = ("text", "eol", "working-tree-encoding", "ident", "filter", "crlf")
-_UNCONVERTED = frozenset({"unspecified", "unset"})
-# git-config(1): what changes the line endings of a file whose `text` attribute decides nothing.
+# What `git check-attr` prints for an attribute that changes nothing: no value, or switched off. It prints the
+# same for the string values `unset` and `unspecified`, so these decide nothing about bytes: the oracle does.
+_QUIET = frozenset({"unspecified", "unset"})
+_TEXT = ATTRIBUTES.index("text")
+_FILTER = ATTRIBUTES.index("filter")
+# git-config(1): what changes the line endings of a file whose `text` attribute decides nothing; read only to
+# word a finding.
 _LINE_ENDINGS = ("core.autocrlf", "core.eol")
+_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+_REPOSITORY = ".git"
 _LFS_SUFFIXES = tuple(f".{extension}" for extension in BINARY_EXTENSIONS)
 _RULE_FILES = (f":(glob){_MACHINE}/**/{GITIGNORE}", f":(glob){_MACHINE}/**/{GITATTRIBUTES}")
 _RENDERINGS = {GITIGNORE: render_gitignore, GITATTRIBUTES: render_gitattributes}
@@ -445,25 +462,45 @@ _LINE_ENDINGS_FINDING = _finding(
     "on a record file, so git would change its line endings.",
     _LINE_ENDING_ACTION,
 )
-
-
-def _decoded(field: bytes) -> str:
-    return field.decode("utf-8", "surrogateescape")
-
-
-def _records(output: bytes, width: int, count: int) -> list[tuple[str, ...]]:
-    """Git's `-z` answer as `count` records of `width` fields; any other shape can't be read."""
-    fields = output.split(b"\0")
-    if fields.pop() != b"" or len(fields) != width * count:
-        raise GitRunError(GitFailure.unreadable)
-    return [
-        tuple(_decoded(field) for field in fields[at : at + width]) for at in range(0, len(fields), width)
-    ]
+_CHANGED = _finding(
+    IGNORES_CONVERTED,
+    "Git would change a record file's bytes at checkin or checkout, by a rule or setting outside the managed "
+    "files.",
+    "Remove the git attributes and settings that convert files below .benchhand/sealed/, then try again.",
+)
+_DIVERGENT = _finding(
+    IGNORES_CONVERTED,
+    "The git attributes of a record file differ between the working tree, the index and the last commit, so a "
+    "checkout could change bytes that checkin kept.",
+    "Commit or undo the changes to .gitattributes files and their macros, then try again.",
+)
+_STATE_DRIVER = _finding(
+    IGNORES_CONVERTED,
+    "A git filter driver named `unset` or `unspecified` is configured, so git can't tell a record file's filter "
+    "from none.",
+    "Remove the filter.unset or filter.unspecified settings from your git configuration, then try again.",
+)
+_TOO_MANY_PATHS = _finding(
+    IGNORES_CONVERTED,
+    "The record holds more files than the check compares byte for byte. Nothing may be tracked until it can.",
+    "Seal fewer files in one version, then try again.",
+)
+_NOT_A_FILE = _finding(
+    IGNORES_CONVERTED,
+    "A record file is a link or not a regular file, so git wouldn't store its bytes.",
+    "Replace it with a regular file, then try again.",
+)
+_BOUNDARY = _finding(
+    IGNORES_SHADOWED,
+    "A git repository boundary below .benchhand/, a .git entry or a submodule in the index, would keep record "
+    "files out of this repository's commits.",
+    "Remove the nested repository or the submodule from .benchhand/, then try again.",
+)
 
 
 def _prefix(root: Path) -> str:
     """The project's folder relative to the top of its repository, `""` or ending in `/`, as git names it."""
-    output = _decoded(run_git(root, ["rev-parse", "--show-prefix"]))
+    output = decoded(run_git(root, ["rev-parse", "--show-prefix"]))
     prefix = output.removesuffix("\n")
     if output == prefix or (prefix and not prefix.endswith("/")):
         raise GitRunError(GitFailure.unreadable)
@@ -498,19 +535,12 @@ def _shadows(source: _Source | None, pattern: str, folder: bool) -> bool:
     return folder
 
 
-def _batches(paths: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
-    for start in range(0, len(paths), _BATCH):
-        yield paths[start : start + _BATCH]
-
-
 def _shadowing(root: Path, prefix: str, paths: tuple[str, ...]) -> list[Finding]:
     args = ["check-ignore", "--no-index", "--verbose", "--non-matching", "--stdin", "-z"]
     findings: list[Finding] = []
-    for batch in _batches(paths):
-        output = run_git(root, args, stdin=_fed(batch), accept=(0, 1))
-        for path, (source, _line, pattern, echoed) in zip(
-            batch, _records(output, 4, len(batch)), strict=True
-        ):
+    for batch in batches(paths):
+        output = run_git(root, args, stdin=fed(batch), accept=(0, 1))
+        for path, (source, _line, pattern, echoed) in zip(batch, records(output, 4, len(batch)), strict=True):
             if echoed != path:
                 raise GitRunError(GitFailure.unreadable)
             kind = _source(source, prefix)
@@ -519,11 +549,11 @@ def _shadowing(root: Path, prefix: str, paths: tuple[str, ...]) -> list[Finding]
     return findings
 
 
-def _rule_files(root: Path, records: tuple[str, ...]) -> list[Finding]:
+def _rule_files(root: Path, listed: tuple[str, ...]) -> list[Finding]:
     """A finding for each kind of git rule file below `.benchhand/` other than the two managed files, on disk,
-    in the index or among `records`: each outranks the managed file of its kind wherever it is."""
+    in the index or among `listed`: each outranks the managed file of its kind wherever it is."""
     output = run_git(root, ["ls-files", "-z", "--cached", "--others", "--", *_RULE_FILES])
-    found = {_decoded(name) for name in output.split(b"\0") if name}.union(records) - set(_MANAGED_PATHS)
+    found = {decoded(name) for name in output.split(b"\0") if name}.union(listed) - set(_MANAGED_PATHS)
     findings: list[Finding] = []
     if any(name.endswith(f"/{GITIGNORE}") for name in found):
         findings.append(_finding(IGNORES_SHADOWED, _BELOW_IGNORE, _RULE_FILE_ACTION))
@@ -548,35 +578,119 @@ def _routed_to_lfs(path: str) -> bool:
     return path.startswith(_SEALED) and not record and parts[-1].endswith(_LFS_SUFFIXES)
 
 
-def _judged(path: str, attribute: str, value: str, *, lfs: bool, line_endings: bool) -> Finding | None:
-    """The finding for git's `value` of `attribute` on `path`, None when git keeps the bytes."""
-    if value in _UNCONVERTED:
-        return (
-            _LINE_ENDINGS_FINDING if attribute == "text" and value == "unspecified" and line_endings else None
-        )
-    if attribute == "filter" and value == "lfs" and lfs and _routed_to_lfs(path):
-        return None  # the managed file's own LFS route
-    return _converted(attribute)
+def _explained(path: str, values: tuple[str, ...], *, lfs: bool, line_endings: bool) -> list[Finding]:
+    """The wording of a refusal on `path`: each attribute git gives a value, save the managed LFS route; a
+    line-ending setting; or a plain change. It words a refusal and never decides one."""
+    route = lfs and _routed_to_lfs(path)
+    named = [
+        name
+        for name, value in zip(ATTRIBUTES, values, strict=True)
+        if value not in _QUIET and not (name == "filter" and route and value == "lfs")
+    ]
+    if named:
+        return [_converted(name) for name in named]
+    return [_LINE_ENDINGS_FINDING if line_endings else _CHANGED]
 
 
-def _conversions(root: Path, paths: tuple[str, ...], lfs: bool) -> list[Finding]:
+def _filtered(path: str, values: list[tuple[str, ...]], lfs: bool) -> bool:
+    """Whether a filter keeps the oracle off `path`: any `filter` but none, in any view, save the managed LFS
+    route. That is exempt only under the `lfs` choice, on a path the managed LFS lines match by this module's
+    own list (not by git's answer), with every view giving `filter=lfs` and `-text`."""
+    if all(view[_FILTER] in _QUIET for view in values):
+        return False
+    exempt = lfs and _routed_to_lfs(path)
+    return not (exempt and all(view[_FILTER] == "lfs" and view[_TEXT] == "unset" for view in values))
+
+
+class _NotAFile(Exception):
+    """A record path holds a link, a folder or another entry that isn't a regular file."""
+
+
+def _regular(fd: int) -> int:
+    try:
+        regular = stat.S_ISREG(os.fstat(fd).st_mode)
+    except OSError:
+        regular = False
+    if not regular:
+        os.close(fd)
+        raise _NotAFile
+    return fd
+
+
+def _opened(root: Path, path: str) -> int | None:
+    """The record file at `path`, opened from `.benchhand` down without following a link; None when absent."""
+    parts = tuple(path.split("/"))
+    try:
+        top = os.open(root / parts[0], _FOLDER_FLAGS)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise _NotAFile from None
+    try:
+        folder = _open_folder(top, parts[1:-1])
+        try:
+            fd = os.open(parts[-1], _FILE_FLAGS, dir_fd=folder)
+        finally:
+            os.close(folder)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise _NotAFile from None
+    finally:
+        os.close(top)
+    return _regular(fd)
+
+
+@dataclass(frozen=True)
+class _Oracle:
+    root: Path
+    prefix: str
+    lfs: bool
+    line_endings: bool
+    scratch: Scratch
+
+    def judged(self, path: str, values: list[tuple[str, ...]]) -> list[Finding]:
+        """The findings for `path`: none when git keeps `PROBE` and the file's own bytes both ways."""
+        wording = {"lfs": self.lfs, "line_endings": self.line_endings}
+        if _filtered(path, values, self.lfs):
+            return _explained(path, values[0], **wording)  # no oracle: it would run the filter
+        try:
+            fd = _opened(self.root, path)
+        except _NotAFile:
+            return [_NOT_A_FILE]
+        try:
+            same = kept(self.root, self.prefix, path, None, self.scratch) and (
+                fd is None or kept(self.root, self.prefix, path, fd, self.scratch)
+            )
+        finally:
+            if fd is not None:
+                os.close(fd)
+        return [] if same else _explained(path, values[0], **wording)
+
+
+def _conversions(root: Path, prefix: str, paths: tuple[str, ...], lfs: bool, managed: bytes) -> list[Finding]:
+    if len(paths) > ORACLE_PATH_LIMIT:
+        return [_TOO_MANY_PATHS]
+    if state_drivers(root):
+        return [_STATE_DRIVER]
     line_endings = any(_configured(root, key) for key in _LINE_ENDINGS)
-    args = ["check-attr", "--stdin", "-z", *_CONVERSIONS]
-    width = len(_CONVERSIONS)
-    findings: list[Finding] = []
-    for batch in _batches(paths):
-        output = run_git(root, args, stdin=_fed(batch))
-        for index, (path, attribute, value) in enumerate(_records(output, 3, len(batch) * width)):
-            if (path, attribute) != (batch[index // width], _CONVERSIONS[index % width]):
-                raise GitRunError(GitFailure.unreadable)
-            finding = _judged(path, attribute, value, lfs=lfs, line_endings=line_endings)
-            if finding is not None:
-                findings.append(finding)
+    with Scratch() as scratch:
+        views: list[Answers] = attribute_views(root, prefix, paths, managed, scratch)
+        findings = [_DIVERGENT] if any(view != views[0] for view in views[1:]) else []
+        oracle = _Oracle(root, prefix, lfs, line_endings, scratch)
+        for path in paths:
+            findings += oracle.judged(path, [view[path] for view in views])
     return findings
 
 
-def _fed(paths: tuple[str, ...]) -> bytes:
-    return b"".join(path.encode("utf-8", "surrogateescape") + b"\0" for path in paths)
+def _boundaries(root: Path, nested: bool) -> list[Finding]:
+    """A finding when the walk found a `.git` below `.benchhand/` (`nested`), or the index holds a gitlink
+    (mode 160000) at or below it: `git add` would stage a submodule there instead of the files."""
+    output = run_git(root, ["ls-files", "-z", "--format=%(objectmode)", "--", f":(literal){_MACHINE}"])
+    modes = output.split(b"\0")
+    if modes.pop() != b"":
+        raise GitRunError(GitFailure.unreadable)
+    return [_BOUNDARY] if nested or b"160000" in modes else []
 
 
 def _checked(paths: Sequence[str]) -> tuple[str, ...]:
@@ -612,18 +726,26 @@ def _entries(top: int, parts: tuple[str, ...]) -> Iterator[tuple[str, bool]]:
         os.close(fd)
 
 
-def _walked(root: Path) -> tuple[str, ...]:
-    """Every entry below `.benchhand/` that isn't a folder, as a project path. No link is followed, and more
-    than `MACHINE_WALK_LIMIT` entries, or a folder that can't be opened that way, is `_Unlisted`."""
+@dataclass(frozen=True)
+class _Walk:
+    files: tuple[str, ...]
+    nested: bool  # a `.git` entry somewhere below `.benchhand/`
+
+
+def _walked(root: Path) -> _Walk:
+    """Every entry below `.benchhand/` that isn't a folder, as a project path, and whether a `.git` entry is
+    among them (not walked into). No link is followed, and more than `MACHINE_WALK_LIMIT` entries, or a folder
+    that can't be opened that way, is `_Unlisted`."""
     try:
         top = os.open(root / _MACHINE, _FOLDER_FLAGS)
     except FileNotFoundError:
-        return ()
+        return _Walk((), nested=False)
     except OSError:
         raise _Unlisted(_UNOPENED) from None
     files: list[str] = []
     pending: list[tuple[str, ...]] = [()]
     count = 0
+    nested = False
     try:
         while pending:
             parts = pending.pop()
@@ -631,7 +753,9 @@ def _walked(root: Path) -> tuple[str, ...]:
                 count += 1
                 if count > MACHINE_WALK_LIMIT:
                     raise _Unlisted(_TOO_MANY)
-                if folder:
+                if name == _REPOSITORY:
+                    nested = True
+                elif folder:
                     pending.append((*parts, name))
                 else:
                     files.append("/".join((_MACHINE, *parts, name)))
@@ -639,7 +763,7 @@ def _walked(root: Path) -> tuple[str, ...]:
         raise _Unlisted(_UNOPENED) from None
     finally:
         os.close(top)
-    return tuple(files)
+    return _Walk(tuple(files), nested)
 
 
 def _read_managed(root: SafeRoot) -> dict[str, bytes | None] | PathRefusal:
@@ -673,18 +797,19 @@ def _managed_contents(project: ProjectLayout) -> dict[str, bytes | None] | PathR
             return _read_managed(root)
 
 
-def _in_place(project: ProjectLayout) -> tuple[list[Finding], bool]:
-    """A finding for each managed file that doesn't hold managed content, and whether the managed attributes
-    route the generated binaries to LFS."""
+def _in_place(project: ProjectLayout) -> tuple[list[Finding], bool, bytes]:
+    """A finding for each managed file that doesn't hold managed content, whether the managed attributes
+    record the `lfs` choice (and so route the generated binaries to LFS), and the managed attributes' bytes."""
     contents = _managed_contents(project)
     if isinstance(contents, PathRefusal):
-        return [contents.finding], False
+        return [contents.finding], False, b""
     findings = [
         _not_managed(name)
         for name, render in _RENDERINGS.items()
         if contents[name] not in {render(choice) for choice in SealedBinaries}
     ]
-    return findings, contents[GITATTRIBUTES] == render_gitattributes(SealedBinaries.lfs)
+    attributes = contents[GITATTRIBUTES] or b""
+    return findings, attributes == render_gitattributes(SealedBinaries.lfs), attributes
 
 
 def check_tracking(project: ProjectLayout, paths: Sequence[str] | None = None) -> tuple[Finding, ...]:
@@ -699,22 +824,24 @@ def check_tracking(project: ProjectLayout, paths: Sequence[str] | None = None) -
     its restore created with `remove_created`; the ones that existed stay. With `paths=None` every entry below
     `.benchhand/` is asked about; a seal passes `paths`, its complete planned file list below
     `.benchhand/sealed/`, before it writes anything, and refuses on any finding. The fixed probes and the managed
-    files are asked about either way."""
+    files are asked about either way, and `.benchhand/` is walked either way for a nested repository."""
     planned = None if paths is None else _checked(paths)
-    findings, lfs = _in_place(project)
+    findings, lfs, managed = _in_place(project)
     if findings:
         return tuple(findings)
     root = project.root
     stage = IGNORES_SHADOWED
     try:
-        real = _walked(root) if planned is None else planned
+        walk = _walked(root)
+        real = walk.files if planned is None else planned
         tracked = (*_MANAGED_PATHS, *_SEALED_PROBES)
         prefix = _prefix(root)
+        findings += _boundaries(root, walk.nested)
         findings += _shadowing(root, prefix, tuple(dict.fromkeys((*_FOLDER_PROBES, *tracked, *real))))
         findings += _rule_files(root, real)
         stage = IGNORES_CONVERTED
         sealed = (path for path in real if path.startswith(_SEALED))
-        findings += _conversions(root, tuple(dict.fromkeys((*tracked, *sealed))), lfs)
+        findings += _conversions(root, prefix, tuple(dict.fromkeys((*tracked, *sealed))), lfs, managed)
     except _Unlisted as error:
         findings.append(_unlisted(error.reason))
     except GitRunError as error:

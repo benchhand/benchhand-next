@@ -8,7 +8,10 @@ bound, the timeout and each failure, against a stand-in `git` first on `PATH` or
 
 from __future__ import annotations
 
+import hashlib
 import os
+import resource
+import selectors
 import stat
 import subprocess
 import tempfile
@@ -18,7 +21,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.storage import git as git_module
-from benchhand_core.storage.git import GitFailure, GitRunError, git_environment, run_git
+from benchhand_core.storage.git import GitFailure, GitRunError, GitStore, digest_git, git_environment, run_git
 
 # What the parent may hold that the child must never see: every kind of `GIT_*` variable, and an ordinary one.
 _DROPPED = [
@@ -291,5 +294,159 @@ def test_output_that_cant_be_waited_on_is_refused(
     fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_git("exec cat")
-    monkeypatch.setattr(git_module.select, "select", _raise_os_error)
+    monkeypatch.setattr(git_module.selectors, "DefaultSelector", _broken_selector("select", OSError(4, "x")))
     assert _failure(tmp_path) is GitFailure.unreadable
+
+
+# --- descriptors (round-2 finding P2) ---------------------------------------------------------------------
+
+
+def _broken_selector(where: str, error: Exception) -> type[selectors.BaseSelector]:
+    """The platform's selector, failing with `error` when it is made, given git's output, or polled."""
+    real = selectors.DefaultSelector
+
+    class Broken(real):  # type: ignore[valid-type,misc]
+        def __init__(self) -> None:
+            if where == "make":
+                raise error
+            super().__init__()
+
+        def register(self, *args: Any, **kwargs: Any) -> Any:
+            if where == "register":
+                raise error
+            return super().register(*args, **kwargs)
+
+        def select(self, timeout: float | None = None) -> Any:
+            if where == "select":
+                raise error
+            return super().select(timeout)
+
+    return Broken
+
+
+@pytest.mark.parametrize("where", ["make", "register", "select"])
+@pytest.mark.parametrize(
+    "error",
+    [OSError(24, "Too many open files"), ValueError("filedescriptor out of range")],
+    ids=["os", "value"],
+)
+def test_a_poll_that_fails_is_refused_and_git_is_reaped(
+    fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, error: Exception
+) -> None:
+    fake_git("exec sleep 60")
+    started: list[Any] = []
+    real = subprocess.Popen
+
+    def tracked(*args: Any, **kwargs: Any) -> Any:
+        started.append(real(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(git_module.subprocess, "Popen", tracked)
+    monkeypatch.setattr(git_module.selectors, "DefaultSelector", _broken_selector(where, error))
+    assert _failure(tmp_path) is GitFailure.unreadable
+    assert [process.returncode is not None for process in started] == [True]  # killed and waited on
+
+
+def test_starting_git_without_a_free_descriptor_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def exhausted(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(git_module.subprocess, "Popen", exhausted)
+    assert _failure(tmp_path) is GitFailure.unavailable
+
+
+def _descriptor_limit(wanted: int) -> tuple[int, int]:
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard < wanted:
+        pytest.skip("the hard descriptor limit is below what the test needs")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, wanted), hard))
+    return soft, hard
+
+
+def test_output_on_a_descriptor_past_selects_ceiling_is_read(fake_git: FakeGit, tmp_path: Path) -> None:
+    # Round 2, P2: `select.select` raises ValueError for a descriptor at or past FD_SETSIZE (1024 on Linux).
+    fake_git("exec cat")
+    limit = _descriptor_limit(2048)
+    held: list[int] = []
+    try:
+        while not held or held[-1] < 1100:
+            held.append(os.open(os.devnull, os.O_RDONLY))
+        assert run_git(tmp_path, ["ls-files"], stdin=b"past the ceiling\0") == b"past the ceiling\0"
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, limit)
+
+
+def test_real_descriptor_exhaustion_is_refused(fake_git: FakeGit, tmp_path: Path) -> None:
+    fake_git("exec cat")
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    highest = max(int(name) for name in os.listdir("/proc/self/fd"))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (highest + 32, hard))
+    held: list[int] = []
+    try:
+        with pytest.raises(OSError):
+            while True:
+                held.append(os.open(os.devnull, os.O_RDONLY))
+        with pytest.raises(GitRunError):
+            run_git(tmp_path, ["ls-files"], stdin=b"a\0")
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+# --- a descriptor as input, the digest and the throwaway store (round 3) ------------------------------------
+
+
+def test_a_descriptor_is_fed_from_where_it_stands(fake_git: FakeGit, tmp_path: Path) -> None:
+    fake_git("exec cat")
+    source = tmp_path / "source"
+    source.write_bytes(b"skipped|kept")
+    fd = os.open(source, os.O_RDONLY)
+    try:
+        os.lseek(fd, len(b"skipped|"), os.SEEK_SET)
+        assert run_git(tmp_path, ["hash-object"], stdin=fd) == b"kept"
+    finally:
+        os.close(fd)
+
+
+def test_the_digest_is_the_outputs_size_and_sha256_up_to_its_limit(fake_git: FakeGit, tmp_path: Path) -> None:
+    fake_git("printf 'abc'")
+    assert digest_git(tmp_path, ["cat-file"], limit=3) == (3, hashlib.sha256(b"abc").digest())
+    with pytest.raises(GitRunError) as raised:
+        digest_git(tmp_path, ["cat-file"], limit=2)
+    assert raised.value.reason is GitFailure.too_long
+
+
+def test_a_store_sets_only_its_own_folders_for_the_call(
+    fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "the callers index"))
+    fake_git("exec env")
+    assert not {"GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE"} & set(_variables(run_git(tmp_path, ["status"])))
+    store = GitStore(objects=tmp_path / "o", alternates=tmp_path / 'a:b"c', index=tmp_path / "i")
+    seen = _variables(run_git(tmp_path, ["status"], store=store))
+    assert seen["GIT_OBJECT_DIRECTORY"] == str(tmp_path / "o")
+    assert seen["GIT_ALTERNATE_OBJECT_DIRECTORIES"] == '"' + str(tmp_path) + '/a:b\\"c"'
+    assert seen["GIT_INDEX_FILE"] == str(tmp_path / "i")
+
+
+def test_real_git_writes_into_and_reads_from_a_store_whose_path_holds_a_colon(
+    probe_repo: Path, tmp_path: Path
+) -> None:
+    objects = tmp_path / 'throw:away"objects'
+    objects.mkdir()
+    before = sorted(path.relative_to(probe_repo) for path in (probe_repo / ".git").rglob("*"))
+    written = run_git(
+        probe_repo, ["hash-object", "-w", "--stdin"], stdin=b"only here\n", store=GitStore(objects)
+    )
+    blob = written.decode().strip()
+    with pytest.raises(GitRunError):
+        run_git(probe_repo, ["cat-file", "blob", blob])  # the repository itself doesn't hold it
+    assert (
+        run_git(probe_repo, ["cat-file", "blob", blob], store=GitStore(alternates=objects)) == b"only here\n"
+    )
+    assert sorted(path.relative_to(probe_repo) for path in (probe_repo / ".git").rglob("*")) == before
