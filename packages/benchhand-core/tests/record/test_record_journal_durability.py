@@ -626,8 +626,10 @@ def test_a_dangling_generation_is_refused_at_the_first_bump_before_any_target_is
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #184 review r5, sweep (b) b6: `_bump_generation` reads the generation without following a link, and a
-    missing one counts as 0. A dangling link there is refused with record.path_refused by the transaction's first
-    bump, before any target is written: never a later refusal, and never a counter written through the link."""
+    missing one counts as 0. A dangling link there is refused with record.path_refused at that read, in the
+    transaction's first bump: no replacement of the generation is even started (`_replace_through`, whose own
+    mode check would refuse the link one step later), no target is written, and no counter is written through the
+    link."""
     _write(lamp_arm, {documents.ASSEMBLY.path: (lamp_arm / documents.ASSEMBLY.path).read_text() + "\n"})
     generation = lamp_arm / store.TXN_GENERATION
     generation.unlink()
@@ -644,21 +646,26 @@ def test_a_dangling_generation_is_refused_at_the_first_bump_before_any_target_is
         bumps.append("bumped")
 
     written: list[str] = []
-    real_write_target = store._write_target
+    real_write_target, real_replace = store._write_target, store._replace_through
 
     def write_target(root: Path, path: str, text: str | bytes) -> None:
         written.append(path)
         real_write_target(root, path, text)
 
+    def replace_through(fds: list[int], folders: list[str], name: str, path: str, text: str | bytes) -> None:
+        written.append(path)
+        real_replace(fds, folders, name, path, text)
+
     monkeypatch.setattr(store, "_bump_generation", bump)
     monkeypatch.setattr(store, "_write_target", write_target)
+    monkeypatch.setattr(store, "_replace_through", replace_through)
     before = record_files(lamp_arm)
 
     with pytest.raises(RecordError):
         _write(lamp_arm, changed_pair(lamp_arm))
 
     assert bumps[0] == "record.path_refused", "the first bump refuses"
-    assert written == [], "no target is written after it"
+    assert written == [], "the read refused it: no generation replacement was started and no target written"
     assert record_files(lamp_arm) == before
     assert generation.is_symlink() and not (generation.parent / f"gone-{generation.name}").exists()
 
