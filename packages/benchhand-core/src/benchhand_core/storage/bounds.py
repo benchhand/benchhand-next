@@ -39,10 +39,10 @@ digits from `secrets.token_hex(16)`, so no other process can name it in advance.
 staging handle and opened from that same handle without following a link (`Folder.make_private_child`); its
 owner, mode, emptiness, device and inode are all taken from `fstat` on the handle opened, never from a later
 lookup of its name, and it is taken as this call's own only if it is then empty, owned by `os.geteuid()` and
-exactly 0700. Anything else is refused and nothing in it is used or removed; a umask that takes an owner bit
-off 0700 is refused before the `mkdir` with a fixed finding that names the fix, a umask of 077 or less
-restrictive, and one changed after that check gets the same finding once the empty folder just made is removed
-again (`Folder.make_private_child`). The build gets
+exactly 0700. Anything else is refused and nothing in it is used or removed. `Folder.make_private_child` sets
+that exact mode through the handle of the folder it made, never reading or changing the umask, and refuses,
+without adopting it, any other folder found at the name; one whose mode can't be set is refused and the empty
+folder removed again, or the finding says it was left (FR-065). The build gets
 the folder as an `Assembly`, whose `create` and `make_folder` refuse, before anything is made, an entry that
 would put the folder past the walk's depth, entry or path budget, and whose `make_folder` refuses a path it made
 as a file. An `ENOSPC` or `EDQUOT` while the folder is made or the build runs gives `storage.disk_full`, an
@@ -52,8 +52,10 @@ folder's handle, a link with `unlinkat` as the link itself, never followed, and 
 following a link, within the walk's budgets, which an `Assembly` never lets the folder pass. Before anything is
 removed, and again before the folder itself goes, its name in the held staging folder must still point at the
 folder this call holds; a folder found in its place is refused and nothing more is removed. The folder is
-renamed to a random name beside it, checked again there, and only then removed. A cleanup that stops gives its
-finding beside the primary refusal, which stays the result.
+renamed to a random name beside it, checked again there, and only then removed. A cleanup that stops, on a
+changed entry, a budget, a full disk or any other `OSError` such as `EIO`, gives its finding beside the primary
+refusal, which stays the result: the cleanup's error is never raised in its place, and its finding holds a fixed
+message and the errno's name only.
 
 A finding here holds a fixed message, the budget's name and at most an errno's symbolic name: never a record
 value, a host path or an operating system's error text. A path refused on the way is `storage.paths`'
@@ -70,7 +72,7 @@ What this module does not guard against (single-user threat model, FR-063):
 - An entry a build makes in its folder by any route but its `Assembly`, by an `os` call or another walk of the
   root, isn't counted against the budgets. A cleanup that meets such entries past a budget, or an entry moved or
   replaced while it ran, stops there and reports it beside the primary refusal; what it hadn't removed stays for
-  spec 004's start-time cleanup. Any other `OSError` during the cleanup, apart from a full disk, is raised.
+  spec 004's start-time cleanup.
 - The folder itself is removed by its random aside name, after a check by device and inode; an empty folder
   swapped in at that name between the check and the `rmdir` is removed in its place. `rmdir` removes only an
   empty folder, so no file goes with it. Only this user can put a folder there, as the staging folder is this
@@ -113,6 +115,7 @@ __all__ = [
     "ASSEMBLY_PREFIX",
     "BUDGET_EXCEEDED",
     "CANCELLED",
+    "CLEANUP_FAILED",
     "DISK_FULL",
     "MANIFEST_UNREADABLE",
     "Assembly",
@@ -130,6 +133,7 @@ __all__ = [
 BUDGET_EXCEEDED = "storage.budget_exceeded"
 DISK_FULL = "storage.disk_full"
 CANCELLED = "storage.cancelled"
+CLEANUP_FAILED = "storage.cleanup_failed"
 MANIFEST_UNREADABLE = "objects.manifest_unreadable"
 
 MAX_MANIFEST_BYTES = "storage.max_manifest_bytes"
@@ -661,16 +665,27 @@ def _with_cleanup(
 
 
 def _cleanup(owned: _Owned, budgets: Budgets) -> Finding | None:
-    """`owned.remove`, with an entry changed under it or a full disk given as its finding."""
+    """`owned.remove`, with an entry changed under it, a full disk or any other `OSError` given as its finding, never
+    raised, so the primary refusal stays the result."""
     try:
         return owned.remove(budgets)
     except OSError as error:
         if error.errno in _CHANGED_ERRNOS:
             return _changed()
         full = disk_full(error)
-        if full is None:
-            raise
-        return full.finding
+        return full.finding if full is not None else _cleanup_failed(error)
+
+
+def _cleanup_failed(error: OSError) -> Finding:
+    """`storage.cleanup_failed` for a cleanup stopped by `error`: a fixed message and at most the errno's name."""
+    name = errno.errorcode.get(error.errno) if error.errno is not None else None
+    suffix = f" ({name})" if name else ""
+    return Finding(
+        code=CLEANUP_FAILED,
+        severity=Severity.warning,
+        subject=_SUBJECT,
+        message=f"The assembly folder's cleanup stopped on an error, so what it hadn't removed was left{suffix}.",
+    )
 
 
 def _identity(found: os.stat_result) -> tuple[int, int]:
