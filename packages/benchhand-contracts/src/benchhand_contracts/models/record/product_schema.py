@@ -48,7 +48,7 @@ class Identity(ContractModel):
     title: Annotated[
         str | None,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ] = None
     """
@@ -57,7 +57,7 @@ class Identity(ContractModel):
     maker: Annotated[
         str | None,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ] = None
     """
@@ -66,7 +66,7 @@ class Identity(ContractModel):
     contact: Annotated[
         str | None,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ] = None
     """
@@ -75,7 +75,7 @@ class Identity(ContractModel):
     licensor: Annotated[
         str | None,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ] = None
     """

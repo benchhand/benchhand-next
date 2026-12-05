@@ -179,11 +179,11 @@ Constraints: `minLength: 1`, `pattern: "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\
 
 ### `line`
 
-One line of text with at least one character that isn't whitespace: no line feed, and not blank. The pattern is the one of Records.Decision.title (contracts/record/decision.tsp), copied here so other records share it (spec 005, FR-025)
+One line of text with at least one character that isn't whitespace: no line break of any kind (LF, VT, FF, CR, U+001C to U+001E, NEL, LS or PS: the set str.splitlines splits on), and not blank. The pattern and a not-pattern both refuse the set. Records.Decision.title (contracts/record/decision.tsp) shares this break set (spec 005, FR-025)
 
 Type: string
 
-Constraints: `pattern: "^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"`
+Constraints: `pattern: "^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"`, `not: {"pattern": "[\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]"}`
 
 ### `texts`
 
