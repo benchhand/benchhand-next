@@ -739,6 +739,37 @@ def test_a_folder_swapped_in_before_the_first_stat_is_never_removed(
         (parent / name).chmod(0o700)
 
 
+@pytest.mark.parametrize("route", _ALL_PRIVATE_ROUTES)
+def test_a_folder_holding_an_entry_swapped_in_before_the_first_stat_is_refused_untouched(
+    anchor: ProjectAnchor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """CWE-367: before the `stat` that takes the new folder's identity, a folder of this user's, mode 0500 and holding
+    a file, is put at its name. A folder this call just made is empty, so it is refused as a replacement: it isn't
+    chmodded, its file is kept, nothing is removed, and the folder made stays where it was moved."""
+    parent, name, shown = _private_route(tmp_path, route)
+    parent.chmod(0o700)
+    real_mkdir = os.mkdir
+
+    def mkdir_then_swap(path: str, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        real_mkdir(path, mode, dir_fd=dir_fd)
+        if path == name:
+            (parent / name).rename(parent / f"{name}.old")
+            (parent / name).mkdir()
+            (parent / name / "theirs").write_bytes(b"theirs")
+            (parent / name).chmod(0o500)
+
+    monkeypatch.setattr(os, "mkdir", mkdir_then_swap)
+    made = _make_by_route(anchor, tmp_path, route)
+    monkeypatch.undo()
+    try:
+        assert _REPLACED in _refused(made, tmp_path, shown).finding.message
+        assert stat.S_IMODE((parent / name).stat().st_mode) == 0o500
+        assert (parent / name / "theirs").read_bytes() == b"theirs"
+        assert sorted(os.listdir(parent)) == sorted([name, f"{name}.old"])
+    finally:
+        (parent / name).chmod(0o700)
+
+
 def _failing_fchmod(monkeypatch: pytest.MonkeyPatch, name: str, code: int | None) -> list[int]:
     """`os.open` records each descriptor opened at `name`; `os.fchmod` on one of them fails with `code`, or, with
     None, returns without changing the mode. The recorded descriptors."""
@@ -770,8 +801,10 @@ def test_a_mode_that_cant_be_set_is_refused_and_only_the_assembly_child_is_remov
     """FR-065: an `fchmod` that fails, or one after which the last `fstat` doesn't show 0700 (under umask 277 the
     folder made is 0500), refuses the call. The assembly child, checked through its handle, is removed again from
     this user's 0700 staging folder and the finding says so; on the staging, logs/ and state routes nothing is
-    removed and the finding says the folder was left. The handle is closed either way."""
+    removed and the finding says the folder was left, even in a parent that is this user's and exactly 0700. The
+    handle is closed either way."""
     parent, name, shown = _private_route(tmp_path, route)
+    parent.chmod(0o700)
     previous = os.umask(0o277)
     try:
         opened = _failing_fchmod(monkeypatch, name, code)
@@ -1144,11 +1177,11 @@ def test_a_gitdir_target_walks_the_same_way(outside: Path, tmp_path: Path) -> No
     _unchanged(outside)
 
 
-def test_a_state_anchor_makes_its_folders_private_under_a_umask_that_keeps_the_owner_bits(
+def test_a_state_anchor_makes_its_folders_private_under_a_narrow_umask(
     tmp_path: Path,
 ) -> None:
     state_dir = tmp_path / "state" / "benchhand"
-    previous = os.umask(0o077)  # a umask that strips an owner's bit is refused before anything is made
+    previous = os.umask(0o077)
     try:
         anchor = StateAnchor.open(state_dir)
         assert isinstance(anchor, StateAnchor)

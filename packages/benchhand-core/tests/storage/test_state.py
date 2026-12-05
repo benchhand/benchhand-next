@@ -377,7 +377,7 @@ def test_a_state_subfolder_and_its_files_are_private(project: Path, opened: list
 
 @pytest.fixture
 def narrow_umask(project: Path) -> Iterator[None]:
-    """A umask that strips every group and other bit but keeps the owner's, the narrowest the state folder takes.
+    """A umask that strips every group and other bit.
 
     It follows `project`, so the project folder is made before it applies."""
     previous = os.umask(0o077)
