@@ -35,6 +35,9 @@ from benchhand_core.record.finding import Severity
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
 
+CONFIG_FILE = "benchhand.toml"
+"""The name of the user's configuration file in its folder, and of the project's in the project folder (FR-061)."""
+
 SETTINGS_PARSE_ERROR = "settings.parse_error"
 """A file that isn't valid TOML, or that the parser can't hold, such as one nested too deep."""
 SETTINGS_UNREADABLE = "settings.unreadable"

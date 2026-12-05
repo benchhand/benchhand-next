@@ -45,7 +45,7 @@ from benchhand_core.config.limits import (
     ResolvedLimits,
     resolve_limits,
 )
-from benchhand_core.config.load import ConfigPaths, ConfigRead, LoadedConfig, load_config
+from benchhand_core.config.load import CONFIG_FILE, ConfigPaths, ConfigRead, LoadedConfig, load_config
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -77,7 +77,6 @@ if TYPE_CHECKING:
     from typer._click.core import Command, Context
 
 APP_NAME = "benchhand"
-CONFIG_FILE = "benchhand.toml"
 RECORD_FOLDER = ProjectLayout(Path()).design.as_posix()
 """The record folder that marks a project, ``design/`` (spec 003, FR-001)."""
 PROJECT_OPTION = "--project"

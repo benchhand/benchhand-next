@@ -104,6 +104,7 @@ from benchhand_core.record.model import Decision
 from benchhand_core.record.store import (
     DECISION_FILE,
     FLOW_EFFECT_DOCUMENTS,
+    JournalLimits,
     flow_lock,
     next_decision_id,
     settle_journal,
@@ -183,23 +184,26 @@ None when it is absent."""
 
 class SnapshotReadError(Exception):
     """The read of a write session's files, by its caller's `FileReader`, raised `failure` after the session's
-    recovery ran: `recovery` is what that recovery did, for the caller to report apart from its refusal
-    (FR-061). Nothing is written once the read fails."""
+    recovery ran: `recovery` is what that recovery did, and `records` what the settle of a record journal did
+    before it, for the caller to report apart from its refusal (FR-061). Nothing is written once the read fails."""
 
-    def __init__(self, failure: Exception, recovery: Recovery | None) -> None:
+    def __init__(
+        self, failure: Exception, recovery: Recovery | None, records: tuple[Finding, ...] = ()
+    ) -> None:
         super().__init__("the write session's read of its files failed")
         self.failure = failure
         self.recovery = recovery
+        self.records = records
 
 
 def _conflicts(paths: Iterable[str], message: str) -> tuple[Finding, ...]:
     return tuple(error(CONFLICT, safe_path(path), message) for path in paths)
 
 
-def _settle_records(at: ProjectAnchor) -> tuple[Finding, ...]:
+def _settle_records(at: ProjectAnchor, limits: JournalLimits | None) -> tuple[Finding, ...]:
     """Settle a record journal under the held flock: what it restored, or the findings that refuse the commit."""
     try:
-        return tuple(settle_journal(at.fd))
+        return tuple(settle_journal(at.fd, at.path, limits))
     except RecordError as refusal:
         return tuple(refusal.findings())
 
@@ -348,10 +352,13 @@ class WriteSession:
 @dataclass(frozen=True)
 class WriteBoundary:
     """The one write boundary of the project at `root`, rendering decisions through `writer`. Inside a
-    transaction `root` is the project's anchor."""
+    transaction `root` is the project's anchor. `journal_limits` are the record journal's bounds in force, which
+    the command or service that builds the boundary resolved; when None, the settle of a record journal takes
+    them from the project's benchhand.toml (`record.store.journal_limits`), and refuses when it can't."""
 
     root: Root
     writer: DecisionWriter
+    journal_limits: JournalLimits | None = None
 
     @contextlib.contextmanager
     def write(self, paths: Iterable[str], *, read: FileReader | None = None) -> Iterator[WriteSession]:
@@ -364,7 +371,7 @@ class WriteBoundary:
         of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061)."""
         with project_anchor(self.root) as at, flow_lock(at.fd):
             bound = dataclasses.replace(self, root=at)
-            records = _settle_records(at)
+            records = _settle_records(at, self.journal_limits)
             refused = any(finding.severity is Severity.error for finding in records)
             recovery = None if refused else bound._recover()
             if read is None:
@@ -373,7 +380,7 @@ class WriteBoundary:
                 try:
                     files = {path: read(at, path) for path in paths}
                 except Exception as failure:
-                    raise SnapshotReadError(failure, recovery) from failure
+                    raise SnapshotReadError(failure, recovery, records) from failure
             parent = last_settled(commit_states(at))
             state = ReadState(files, parent, next_decision_id(at.fd), recovery, records)
             session = WriteSession(bound, state)
@@ -387,7 +394,7 @@ class WriteBoundary:
         report the commit's. A record journal that can't be restored raises its `RecordTransactionError`, and
         the commit is left as it is."""
         with project_anchor(self.root) as at, flow_lock(at.fd):
-            settle_journal(at.fd)
+            settle_journal(at.fd, at.path, self.journal_limits)
             return dataclasses.replace(self, root=at)._recover()
 
     def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:

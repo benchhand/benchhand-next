@@ -29,9 +29,9 @@ files through one. The decisions this module takes where the spec leaves them op
   another writer holds, is `record.busy` before it waits for anything. A journal it then finds, with that lock
   its own, no live writer holds: since restoring it may replace a flow effect target, it releases the lock and
   takes both again, the flow lock first, and never nests the flow lock inside the other. Spec 001's write
-  boundary, holding the flow lock, settles a journal first (`settle_journal`): it waits for the record
-  transaction lock, which a holder releases without waiting for the flow lock, restores, and refuses its
-  publication when the journal can't be restored.
+  boundary, holding the flow lock, settles a journal first (`settle_journal`): it takes the record transaction
+  lock without waiting too, so a live writer that holds it gives the boundary `record.busy` at once and nothing
+  is published; with the lock free it restores, and refuses its publication when the journal can't be restored.
 - **The next store open.** The store has no open object, so a write is the open: each transaction, under its
   locks and before its own work, settles what an earlier one left. It restores a journal's earlier bytes and
   reports `record.transaction_recovered` (info) in its `recovered` findings, which every save returns; `recover`
@@ -51,16 +51,24 @@ files through one. The decisions this module takes where the spec leaves them op
   leftovers are cleared by the next writer. `.benchhand/record-txn/` is recovery state, never a cache (plan M17).
 - **Targets** are record files under design/. A folder a transaction created stays when it rolls back; every file it
   created is removed. Every folder a write creates, on the journal's side or a target's, has its parent flushed
-  as it is made (`_enter_folder`), so before the first target is replaced the journal's folders are linked on
-  disk, and before the journal is deleted so is every new folder a target was renamed into.
+  as it is made (`_enter_folder`). A folder a killed writer made may not be on disk even though the next writer
+  finds it, so every transaction also flushes the journal's whole folder chain, the project folder, `.benchhand/`
+  and `record-txn/`, before the first target is replaced, and each target's chain above its own folder, which its
+  replace flushes, before the journal is deleted (`_flush_chain`).
 - **Journal bounds.** `JournalLimits` carries `record.max_journal_entries` and `record.max_journal_bytes` in
-  force (`JournalLimits.resolved`, from `config.resolve_limits`, where a project may lower them and never raise
-  them); without one, the registry defaults. The entry bound is checked before any earlier bytes are read, and the
-  bytes left of the byte bound before each target is read, by the size of its no-follow handle. Recovery reads a
-  journal within the same bounds.
+  force. A caller that resolved them, from the user's and the project's files, passes `JournalLimits.resolved`;
+  without one, every transaction, recovery included, and the boundary's settle of a journal take them from the
+  project's own benchhand.toml (`journal_limits`, through `config.resolve_limits`, where a project may lower them
+  and never raise them), and refuse when that file can't be read. The entry bound is checked before any earlier
+  bytes are read, and the bytes left of the byte bound before each target is read, by the size of its no-follow
+  handle. Recovery reads a journal within the same bounds.
 - **Decision ids.** `next_decision_id` is the project's one allocator, which spec 001's write boundary and
   `allocate_decision_id` both call under the flow lock: the next free `DR-###` past every id a decision file
   starts with and every commit of the write boundary, so neither writer reuses an id the other published.
+- **Stated limit.** The guarantees above hold between cooperating benchhand writers, which take these locks.
+  A direct edit of a record file, or another process of the same user that replaces a folder of a target's or
+  the journal's path while a transaction holds it, is outside them: such a process is outside the single-user
+  threat model of spec 003's FR-063, and the no-follow walk and its re-checks narrow that gap without closing it.
 """
 
 from __future__ import annotations
@@ -84,7 +92,16 @@ import pydantic
 from benchhand_contracts import ContractViolation
 from benchhand_contracts.base import ContractModel
 
-from benchhand_core.config.limits import ResolvedLimits
+from benchhand_core.config.limits import REGISTRY, SETTINGS_LIMIT_OUT_OF_RANGE, ResolvedLimits, resolve_limits
+from benchhand_core.config.load import (
+    CONFIG_FILE,
+    SETTINGS_OUTSIDE_ROOTS,
+    SETTINGS_PARSE_ERROR,
+    SETTINGS_UNREADABLE,
+    ConfigPaths,
+    LoadedConfig,
+    load_config,
+)
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.documents import DocumentSpec
 from benchhand_core.record.errors import (
@@ -101,7 +118,7 @@ from benchhand_core.record.errors import (
     ValueFreeViolation,
     WorkLimit,
 )
-from benchhand_core.record.finding import Finding, info
+from benchhand_core.record.finding import Finding, Severity, info
 from benchhand_core.record.formats import (
     FormatError,
     KeyedCsv,
@@ -1463,6 +1480,47 @@ class JournalLimits:
         )
 
 
+# the loader's codes for a settings file it couldn't read at all, so the journal bounds it may lower are unknown
+_SETTINGS_UNREAD = frozenset({SETTINGS_UNREADABLE, SETTINGS_PARSE_ERROR, SETTINGS_OUTSIDE_ROOTS})
+
+
+def journal_limits(root: Path) -> JournalLimits:
+    """The journal's bounds in force for the project at `root` when a caller gives none: the registry defaults,
+    lowered by the project's own benchhand.toml (`config.resolve_limits`; a project may lower each and never raise
+    it, spec 009, FR-072 to FR-074). It fails closed: a project file the loader couldn't read, or a journal bound
+    there out of its range, refuses the write with the loader's or the resolver's own finding, naming only the
+    file, since a bound the project may have lowered is never taken as the default. A caller that also has the
+    user's file, such as the CLI edge, resolves both and passes `JournalLimits.resolved` instead."""
+    loaded = load_config(ConfigPaths(None, root / CONFIG_FILE), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+    refusal = _settings_refusal(loaded, resolved)
+    if refusal is not None:
+        raise RecordError(CONFIG_FILE, refusal.message, code=refusal.code)
+    return JournalLimits.resolved(resolved)
+
+
+def _settings_refusal(loaded: LoadedConfig[Any], resolved: ResolvedLimits) -> Finding | None:
+    """The first finding that leaves a journal bound unknown: a file the loader couldn't read or dropped whole, or
+    a journal bound out of its range."""
+    dropped = len(loaded.reads) > len(loaded.layers)
+    for finding in loaded.findings:
+        if finding.code in _SETTINGS_UNREAD or (dropped and finding.severity is Severity.error):
+            return finding
+    pointers = {
+        "/" + "/".join(entry.key_path)
+        for entry in REGISTRY.entries()
+        if entry.name in (MAX_JOURNAL_ENTRIES.name, MAX_JOURNAL_BYTES.name)
+    }
+    return next(
+        (
+            finding
+            for finding in resolved.findings
+            if finding.code == SETTINGS_LIMIT_OUT_OF_RANGE and finding.pointer in pointers
+        ),
+        None,
+    )
+
+
 class RecordTransaction:
     """Several record file writes as one (spec 005, FR-006, FR-081; data-model.md, Record transaction).
 
@@ -1475,8 +1533,9 @@ class RecordTransaction:
     needs and stages each
     file with `write`. A body that raises writes nothing. On a clean exit every staged target is resolved under
     the root without following a link and found a regular file or absent (`record.path_refused` otherwise), its
-    earlier bytes or absence are journalled and flushed, within `limits` (`JournalLimits`, the registry defaults
-    when not given), the generation is bumped, each target is replaced whole
+    earlier bytes or absence are journalled and flushed, within `limits` (`JournalLimits`; when not given, the
+    project's own bounds, `journal_limits`, read when the transaction is made), the generation is bumped, each
+    target is replaced whole
     through a temporary file and a rename, and then the generation is bumped, the journal deleted and the locks
     released. A failure in a write restores every earlier byte, removes every created file and deletes the
     journal before it is raised."""
@@ -1492,7 +1551,7 @@ class RecordTransaction:
         self.root = root
         self.allocates = allocates
         self.flow = allocates or any(_is_flow_effect_target(path) for path in targets)
-        self.limits = limits or JournalLimits.default()
+        self.limits = limits if limits is not None else journal_limits(root)
         self.recovered: list[Finding] = []
         self._writes: dict[str, str] = {}
         self._allocated: set[str] = set()
@@ -1680,16 +1739,19 @@ def _transaction_folder(root: Path) -> Iterator[FolderWalk]:
         yield walk
 
 
-def settle_journal(root: int, limits: JournalLimits | None = None) -> list[Finding]:
+def settle_journal(root: int, project: Path, limits: JournalLimits | None = None) -> list[Finding]:
     """For spec 001's write boundary, which holds the flow lock: settle what an interrupted record transaction
     left before the boundary reads its snapshot, as a transaction's start does, and give
-    `record.transaction_recovered` when it restored one. `root` is the boundary's handle to the project folder.
+    `record.transaction_recovered` when it restored one. `root` is the boundary's handle to the project folder,
+    `project` its path, whose benchhand.toml gives the journal's bounds (`journal_limits`) when `limits` is None;
+    it is read only when a journal is there to restore.
 
-    It waits for `.benchhand/record-txn/lock`, the flow lock already held, so in the one lock order: a writer
-    that holds the record transaction lock never waits for the flow lock (`RecordTransaction`), so the wait ends.
-    It releases the lock again before it returns. A project without `.benchhand/record-txn/` has no journal, and
-    nothing is created. A journal that can't be restored refuses with `record.transaction_unrecoverable`, which
-    the boundary then refuses its publication with; it never proceeds as if there were no journal."""
+    It takes `.benchhand/record-txn/lock` without waiting, the flow lock already held: a held lock is a live
+    writer that holds no flow lock, and gives `record.busy` at once, so the boundary never waits on a record
+    lock while it holds the flow lock (bhn-6rao). It releases the lock again before it returns. A project
+    without `.benchhand/record-txn/` has no journal, and nothing is created. A journal that can't be restored, or
+    one past the bounds in force, refuses with `record.transaction_unrecoverable`, which the boundary then
+    refuses its publication with; it never proceeds as if there were no journal."""
     with contextlib.ExitStack() as stack:
         try:
             walk = stack.enter_context(walk_to(root, TXN_LOCK, create=False))
@@ -1697,8 +1759,10 @@ def settle_journal(root: int, limits: JournalLimits | None = None) -> list[Findi
             return []
         except OSError as failure:
             raise RecordError(TXN_LOCK, _write_failure(failure)) from None
-        _hold(stack, file_fence(walk.folder, _LOCK_NAME), TXN_LOCK)
-        return _recover(root, walk, True, limits or JournalLimits.default())
+        _hold(stack, file_fence(walk.folder, _LOCK_NAME, wait=False), TXN_LOCK)
+        if limits is None:  # no journal: no bound is read, and `_recover` only clears leftovers
+            limits = journal_limits(project) if _exists(walk.folder, _JOURNAL_NAME) else JournalLimits.default()
+        return _recover(root, walk, True, limits)
 
 
 def _hold[T](stack: contextlib.ExitStack, manager: contextlib.AbstractContextManager[T], path: str) -> T:
@@ -1734,6 +1798,7 @@ def _apply(root: Path, walk: FolderWalk, writes: dict[str, str], limits: Journal
     _write_journal(walk.folder, entries, limits)
     attempted = 0
     try:
+        _flush_journal_chain(walk)
         _bump_generation(walk)
         for path, text in writes.items():
             attempted += 1
@@ -1769,12 +1834,33 @@ def _earlier(root: Path, path: str, remaining: int, limit: WorkLimit) -> bytes |
 
 
 def _write_target(root: Path, path: str, text: str | bytes) -> None:
-    """Replace the target at `path` whole, resolved again under the root without following a link."""
+    """Replace the target at `path` whole, resolved again under the root without following a link, then flush
+    every folder above its own (`_flush_chain`), before the journal that lists it can be deleted."""
     try:
         with walk_to(root, path) as walk:
             _replace_through(list(walk.fds), list(walk.folders), walk.name, path, text)
+            _flush_chain(walk.fds[:-1])
     except OSError as failure:
         raise RecordError(path, _write_failure(failure)) from None
+
+
+def _flush_chain(fds: Iterable[int]) -> None:
+    """Flush each folder of `fds`, so every entry from the project folder down is on disk, whoever made it. A
+    writer killed between a folder's mkdir and its parent's flush leaves a folder the next writer finds and so
+    doesn't make (`_enter_folder`): only this flush, on every transaction, links it durably (PR #184 review
+    r2)."""
+    for fd in fds:
+        os.fsync(fd)
+
+
+def _flush_journal_chain(walk: FolderWalk) -> None:
+    """Flush the journal's folder chain, the project folder, `.benchhand/` and `record-txn/`, once the journal is
+    named and before the first target is replaced, so no power loss keeps a replaced target and loses the
+    journal that restores it."""
+    try:
+        _flush_chain(walk.fds)
+    except OSError as failure:
+        raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
 
 
 def _write_journal(folder: int, entries: list[Earlier], limits: JournalLimits) -> None:
@@ -1894,6 +1980,7 @@ def _restore(root: Path | int, path: str, earlier: bytes | None) -> None:
                 if _read_regular(walk.folder, walk.name, path, byte_limit(path)) == earlier:
                     return
             _replace_through(list(walk.fds), list(walk.folders), walk.name, path, earlier)
+            _flush_chain(walk.fds[:-1])
         return
     try:
         with walk_to(root, path, create=False) as walk:

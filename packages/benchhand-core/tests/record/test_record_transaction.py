@@ -596,44 +596,34 @@ def test_the_journal_bounds_have_their_defaults() -> None:
     )
 
 
-@pytest.mark.parametrize("bound", ["MAX_JOURNAL_ENTRIES", "MAX_JOURNAL_BYTES"])
-def test_a_transaction_past_a_journal_bound_is_refused_before_any_write(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, bound: str
-) -> None:
-    """A transaction whose journal would pass its entry or byte bound is refused with record.too_large before the
-    journal or any target is written."""
-    limit = getattr(store, bound)
-    monkeypatch.setattr(
-        store, bound, WorkLimit(limit.name, 1 if bound == "MAX_JOURNAL_ENTRIES" else 100, "x")
-    )
+@pytest.mark.parametrize("bound", ["max_journal_entries", "max_journal_bytes"])
+def test_a_transaction_past_a_journal_bound_is_refused_before_any_write(lamp_arm: Path, bound: str) -> None:
+    """A transaction whose journal would pass its entry or byte bound, as the project's benchhand.toml lowers it,
+    is refused with record.too_large before the journal or any target is written."""
+    project_lowers(lamp_arm, **{bound: 1 if bound == "max_journal_entries" else 100})
     before = record_files(lamp_arm)
 
     with pytest.raises(RecordTooLargeError) as caught:
         commit(lamp_arm, changed_pair(lamp_arm))
 
-    assert (caught.value.path, caught.value.limit.name) == (store.TXN_JOURNAL, limit.name)
+    assert (caught.value.path, caught.value.limit.name) == (store.TXN_JOURNAL, f"record.{bound}")
     assert record_files(lamp_arm) == before
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
-@pytest.mark.parametrize("bound", ["MAX_JOURNAL_ENTRIES", "MAX_JOURNAL_BYTES"])
-def test_a_journal_past_a_bound_is_not_restored_and_refuses_writes(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, bound: str
-) -> None:
-    """Recovery reads a journal within the same bounds: one past its entries or bytes is refused as unrecoverable
-    before any entry is read, and nothing is restored."""
+@pytest.mark.parametrize("bound", ["max_journal_entries", "max_journal_bytes"])
+def test_a_journal_past_a_bound_is_not_restored_and_refuses_writes(lamp_arm: Path, bound: str) -> None:
+    """Recovery reads a journal within the same bounds, as the project's benchhand.toml lowers them: one past its
+    entries or bytes is refused as unrecoverable before any entry is read, and nothing is restored."""
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
     left = record_files(lamp_arm)
-    limit = getattr(store, bound)
-    monkeypatch.setattr(
-        store, bound, WorkLimit(limit.name, 1 if bound == "MAX_JOURNAL_ENTRIES" else 100, "x")
-    )
+    project_lowers(lamp_arm, **{bound: 1 if bound == "max_journal_entries" else 100})
 
     with pytest.raises(RecordTransactionError) as caught:
         store.recover(lamp_arm)
 
     assert caught.value.code == "record.transaction_unrecoverable"
-    assert limit.name in caught.value.message
+    assert f"record.{bound}" in caught.value.message
     assert record_files(lamp_arm) == left
 
 
@@ -1057,3 +1047,302 @@ def test_the_boundary_and_a_record_transaction_share_one_decision_id_allocator(
     assert sorted(commit_states(lamp_arm)) == [
         ids[turn] for turn, name in enumerate(order) if name == "boundary"
     ]
+
+
+# --- round 2: the folder chains are flushed on every transaction ---------------------------------------------
+
+
+def flush_and_rename_events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """Every `os.fsync`, by the device and inode of the folder or file flushed, and every `os.rename`, by its new
+    name, in order."""
+    events: list[tuple[str, Any]] = []
+    real_fsync, real_rename = os.fsync, os.rename
+
+    def fsync(fd: int) -> None:
+        status = os.fstat(fd)
+        events.append(("fsync", (status.st_dev, status.st_ino)))
+        real_fsync(fd)
+
+    def rename(
+        source: str, target: str, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
+    ) -> None:
+        events.append(("rename", target))
+        real_rename(source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "rename", rename)
+    return events
+
+
+def test_folders_an_interrupted_writer_made_are_flushed_before_the_first_replace_and_the_journal_delete(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-081's durability (PR #184 review r2, P1): a writer killed after its mkdir and before its parent's flush
+    leaves .benchhand/record-txn/ and a part folder that may not be on disk. The next transaction finds them and
+    creates no folder, yet flushes the journal's folder chain, the project, .benchhand/ and record-txn/, once the
+    journal is named and before the first target is replaced, and the target's chain, the project, design/ and
+    design/parts/, before the journal is deleted."""
+    part = documents.part("LMP-0099").path
+    text = (lamp_arm / documents.part("LMP-0001").path).read_text(encoding="utf-8")
+    (lamp_arm / store.TXN_FOLDER).mkdir(parents=True)  # no flush of any parent, as a killed writer leaves it
+    (lamp_arm / part).parent.mkdir()
+    events = flush_and_rename_events(monkeypatch)
+
+    commit(lamp_arm, {part: text})
+
+    def flushes(path: Path) -> list[int]:
+        status = path.stat()
+        return [index for index, event in enumerate(events) if event == ("fsync", (status.st_dev, status.st_ino))]
+
+    named = events.index(("rename", "journal"))
+    first_replace = events.index(("rename", Path(part).name))
+    [deleted] = [
+        index
+        for index, (kind, name) in enumerate(events)
+        if kind == "rename" and str(name).startswith(store._DISCARD_PREFIX)
+    ]
+    for folder in (lamp_arm, lamp_arm / ".benchhand", lamp_arm / store.TXN_FOLDER):
+        assert any(named < index < first_replace for index in flushes(folder)), folder.name
+    for folder in (lamp_arm, lamp_arm / documents.DESIGN, lamp_arm / documents.PARTS_DIR):
+        assert any(index < deleted for index in flushes(folder)), folder.name
+    assert first_replace < deleted
+    assert (lamp_arm / part).read_text(encoding="utf-8") == text
+
+
+# --- round 2: the boundary never waits for a live record writer ----------------------------------------------
+
+
+def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_one_record_busy(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r2, medium (bhn-6rao): a child holds a record transaction of assembly.yaml, no flow effect
+    target, mid-way, with the record transaction lock and its journal. A publication through the real write
+    boundary in a thread here holds the flow lock, and is refused with exactly one record.busy before it waits for
+    the record transaction lock; it publishes nothing and changes no file. The child then commits."""
+    assert not store._is_flow_effect_target(ASSEMBLY)
+    writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
+    blocked_or_done = wait_flagged(monkeypatch, "boundary")
+    results: list[Any] = []
+
+    def publish() -> tuple[WriteOutcome, dict[str, bytes | None], list[str]]:
+        try:
+            return boundary_write(lamp_arm, (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n")
+        finally:
+            blocked_or_done.set()
+
+    with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": ASSEMBLY}) as process:
+        assert _line(process) == "stopped\n"
+        before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+        thread = run_in_thread("boundary", publish, results)
+        assert blocked_or_done.wait(WAIT)
+        answered = list(results)  # empty when the boundary waits for the record transaction lock instead
+        after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+        published = commit_states(lamp_arm)
+        assert finish(process).startswith("committed")
+        thread.join(WAIT)
+
+    assert not thread.is_alive()
+    assert len(answered) == 1 and isinstance(answered[0], tuple), answered
+    outcome, _, settled = answered[0]
+    assert not outcome.written
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.busy", store.TXN_LOCK)]
+    assert settled == ["record.busy"]
+    assert after == before
+    assert published == {}
+    assert (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") == writes[ASSEMBLY]
+
+
+# --- round 2: the project's journal bounds reach every save and recovery without a caller passing them -------
+
+
+def project_lowers(root: Path, **values: int) -> None:
+    """Write the project's own benchhand.toml, setting `values` in its [record] table."""
+    lines = "".join(f"{key} = {value}\n" for key, value in values.items())
+    (root / "benchhand.toml").write_text("[record]\n" + lines, encoding="utf-8")
+
+
+def test_a_transaction_in_a_project_that_lowers_the_entry_bound_reads_no_earlier_bytes(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CWE-400 (PR #184 review r2, medium): the project's benchhand.toml lowers record.max_journal_entries to 1. A
+    transaction of two files, given no bounds, is refused with record.too_large at the project's bound before it
+    reads either file's earlier bytes."""
+    project_lowers(lamp_arm, max_journal_entries=1)
+    texts = changed_pair(lamp_arm)
+    reads = record_reads(monkeypatch)
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordTooLargeError) as caught:
+        commit(lamp_arm, texts)
+
+    assert caught.value.path == store.TXN_JOURNAL
+    assert (caught.value.limit.name, caught.value.limit.value) == ("record.max_journal_entries", 1)
+    assert reads == []
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_save_in_a_project_that_lowers_the_byte_bound_is_refused_before_it_reads_the_file(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CWE-400 (PR #184 review r2, medium): the project's benchhand.toml lowers record.max_journal_bytes below
+    product.yaml's size. `save_document_text` of product.yaml is refused with record.too_large at the project's
+    bound, by the file's size, before its earlier bytes are read."""
+    bound = (lamp_arm / PRODUCT).stat().st_size - 1
+    project_lowers(lamp_arm, max_journal_bytes=bound)
+    earlier = store._earlier
+    preimages: list[bytes | None] = []
+
+    def noted(root: Path, path: str, remaining: int, limit: WorkLimit) -> bytes | None:
+        preimages.append(earlier(root, path, remaining, limit))
+        return preimages[-1]
+
+    monkeypatch.setattr(store, "_earlier", noted)
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordTooLargeError) as caught:
+        store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
+
+    assert caught.value.path == store.TXN_JOURNAL
+    assert (caught.value.limit.name, caught.value.limit.value) == ("record.max_journal_bytes", bound)
+    assert preimages == []  # the one call was refused before it gave any bytes
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+@pytest.mark.parametrize("lowered_to", [{"max_journal_entries": 1}, {"max_journal_bytes": 64}])
+def test_the_boundary_recovers_a_journal_within_the_projects_lowered_bounds_only(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, lowered_to: dict[str, int]
+) -> None:
+    """CWE-400 (PR #184 review r2, medium): a record writer is killed after its first write, leaving a journal of
+    two files. The project's benchhand.toml then lowers a journal bound below that journal. A publication through
+    the real write boundary, given no bounds, refuses with record.transaction_unrecoverable, reads no journalled
+    bytes, publishes nothing and keeps the journal. With the project's file gone, the next publication restores
+    the journal and publishes."""
+    before = record_files(lamp_arm)
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    left = record_files(lamp_arm)
+    project_lowers(lamp_arm, **lowered_to)
+    entry_bytes = store._entry_bytes
+    read_entries: list[int] = []
+
+    def noted(fd: int, index: int, size: int | None, digest: str | None) -> bytes | None:
+        read_entries.append(index)
+        return entry_bytes(fd, index, size, digest)
+
+    monkeypatch.setattr(store, "_entry_bytes", noted)
+    flow_text = before[PRODUCT].decode() + "# moved by the flow\n"
+
+    refused, _, settled = boundary_write(lamp_arm, flow_text)
+
+    assert not refused.written
+    assert [(finding.code, finding.path) for finding in refused.findings] == [
+        ("record.transaction_unrecoverable", store.TXN_JOURNAL)
+    ]
+    assert settled == ["record.transaction_unrecoverable"]
+    assert read_entries == []
+    assert commit_states(lamp_arm) == {}
+    assert record_files(lamp_arm) == left
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+
+    (lamp_arm / "benchhand.toml").unlink()
+    outcome, read, settled = boundary_write(lamp_arm, flow_text)
+
+    assert settled == ["record.transaction_recovered"]
+    assert read[PRODUCT] == before[PRODUCT]
+    assert outcome.written
+
+
+def test_a_save_in_a_project_whose_settings_cant_be_read_is_refused_and_writes_nothing(lamp_arm: Path) -> None:
+    """Failing closed (PR #184 review r2, medium): the project's benchhand.toml isn't valid TOML, so the journal
+    bounds it may lower can't be known. A save is refused with the loader's settings.parse_error, naming only the
+    file, and no record file or transaction state is written."""
+    (lamp_arm / "benchhand.toml").write_text("[record\nmax_journal_entries = 1\n", encoding="utf-8")
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
+
+    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+        ("settings.parse_error", "benchhand.toml")
+    ]
+    assert str(lamp_arm) not in str(caught.value)
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_FOLDER).exists()
+
+
+# --- round 2: the shared allocator under real contention ----------------------------------------------------
+
+_CONTENDER = r"""
+import dataclasses, json, os, sys
+from pathlib import Path
+
+from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow.decisions import RecordStoreDecisionWriter
+from benchhand_core.record import documents, store
+
+root, plan, go = Path(sys.argv[1]), json.loads(sys.argv[2]), int(sys.argv[3])
+source = store.read_decision(root, plan["source"])
+product = documents.PRODUCT.path
+print("ready", flush=True)
+while os.read(go, 1):  # the start: the parent closes the pipe's one write end once every contender is ready
+    pass
+found = []
+for turn in range(plan["turns"]):
+    slug = f"{plan['kind']}-{turn}"
+    if plan["kind"] == "record":
+        with store.RecordTransaction(root, allocates=True) as transaction:
+            key = transaction.allocate_decision_id()
+            mine = dataclasses.replace(source, slug=slug, front=source.front.model_copy(update={"id": key}))
+            transaction.write(*store.render_new_decision(mine))
+        found.append(key)
+    else:
+        with WriteBoundary(root, RecordStoreDecisionWriter()).write([product]) as session:
+            text = session.state.files[product].decode() + f"# {slug}\n"
+            outcome = session.commit(source, {product: text})
+        if outcome.findings:
+            sys.exit("refused: " + " ".join(finding.code for finding in outcome.findings))
+        found.append(outcome.decision_id)
+print(json.dumps(found), flush=True)
+"""
+"""A contender: it says `ready`, waits until the start pipe reaches its end, then makes `plan["turns"]` new
+decisions, through a record transaction that allocates or through the real write boundary, and gives their ids."""
+
+
+@pytest.mark.parametrize("first", ["record", "boundary"])
+def test_a_record_writer_and_the_boundary_started_at_once_never_share_a_decision_id(
+    lamp_arm: Path, first: str
+) -> None:
+    """PR #184 review r2, P2 (spec 001 FR-061, spec 012 FR-005): a record writer and the real write boundary, each
+    in its own process, started in either order, both block on one start pipe and are released at once, when its
+    one write end closes. Each makes three decisions while the other runs. Every decision gets its own id, the
+    next ones after the record's, each held by one file, and the boundary's each by one commit."""
+    turns = 3
+    second = "boundary" if first == "record" else "record"
+    start_read, start_write = os.pipe()
+    with contextlib.ExitStack() as stack:
+        processes = {}
+        for kind in (first, second):
+            plan = {"kind": kind, "turns": turns, "source": SOURCE_DECISION}
+            command = [sys.executable, "-c", _CONTENDER, str(lamp_arm), json.dumps(plan), str(start_read)]
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, text=True, pass_fds=(start_read,)
+            )
+            stack.callback(process.wait, WAIT)
+            stack.callback(lambda process=process: process.poll() is None and process.kill())
+            processes[kind] = process
+        os.close(start_read)
+        for process in processes.values():
+            assert _line(process) == "ready\n"
+        os.close(start_write)  # the start: both contenders read the pipe's end at once
+        found = {kind: json.loads(_line(process)) for kind, process in processes.items()}
+        for process in processes.values():
+            assert process.wait(WAIT) == 0
+
+    ids = found["record"] + found["boundary"]
+    assert len(ids) == len(set(ids)) == 2 * turns
+    assert sorted(ids) == [f"DR-{number:03d}" for number in range(11, 11 + 2 * turns)]
+    held = sorted(path.name[:6] for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[1-9]-*.md"))
+    assert held == sorted(ids)
+    assert sorted(commit_states(lamp_arm)) == sorted(found["boundary"])
+    assert store.read_record(lamp_arm).errors == []
