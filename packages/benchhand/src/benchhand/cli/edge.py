@@ -43,6 +43,7 @@ from benchhand_core.config.limits import (
     REGISTRY,
     SETTINGS_LIMIT_NOT_APPLIED,
     ResolvedLimits,
+    limit_refusals,
     resolve_limits,
 )
 from benchhand_core.config.load import (
@@ -68,7 +69,6 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
-from benchhand_core.record.store import journal_bound_refusal
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
@@ -97,9 +97,9 @@ CONFIG_CHANGED_MESSAGE = "a configuration file changed while the command ran; ru
 REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
 CONFIG_REPORTERS = frozenset({"doctor"})
-"""The commands that report a configuration finding themselves, as a failed check (FR-063); every other command
-prints it on stderr and goes on with the defaults of a value that was refused, and is refused when a file that
-exists gave no layer (``require_readable_settings``)."""
+"""The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076). Every
+other command is refused when a file that exists gave no layer (``require_readable_settings``) or sets a limit to a
+value that can't be applied (``require_known_limits``), and prints any other finding on stderr and goes on."""
 
 ProjectOption = Annotated[
     Path | None,
@@ -454,7 +454,8 @@ def command_word(argv: Sequence[str]) -> str | None:
 
 def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
     """Print each configuration finding on stderr, unless the command reports it itself (FR-063), then each limit
-    value the registry refused or ignored (FR-073, FR-074); the command goes on with the value in force. The line
+    value the registry ignored (FR-074); the command goes on with the value in force. A limit value the loader or
+    the registry refused never gets here: ``require_known_limits`` refuses the command first (FR-073). The line
     is fixed text with the finding's code and which file it is in: never a host path, a value or an error string
     from the system (FR-065)."""
     if command_word(argv) in CONFIG_REPORTERS:
@@ -479,9 +480,9 @@ def _print_load_findings(findings: Sequence[Finding]) -> None:
 
 
 def _print_limit_findings(findings: Sequence[Finding]) -> None:
-    """Print each limit finding with the resolver's own message: the file's label and line, the limit's name, its
-    allowed range (FR-073) or the value in force and its source (FR-074). It never quotes the refused value, and
-    names a file only by its label, ``~/…``, ``<user-config>/…`` or ``benchhand.toml`` (FR-065)."""
+    """Print each limit finding with the resolver's own message: the file's label and line, the limit's name and
+    the value in force and its source (FR-074). It never quotes the refused value, and names a file only by its
+    label, ``~/…``, ``<user-config>/…`` or ``benchhand.toml`` (FR-065)."""
     for finding in findings:
         typer.echo(f"{finding.severity.value} {finding.code}: {finding.message}", err=True)
 
@@ -506,7 +507,7 @@ def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
     TOML (``settings.parse_error``), or it can't be checked as a whole (``settings.invalid_value``). Each leaves
     every setting the file may set unknown, a limit the user lowered there included, so only a missing file gives
     the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). It is the same
-    rule the store's ``journal_settings_refusal`` refuses a save on. The finding names the file alone, never its
+    rule the record store refuses a save on. The finding names the file alone, never its
     text. The config reporter, ``doctor``, is exempt: it reports each finding itself."""
     if command_word(argv) in CONFIG_REPORTERS:
         return
@@ -515,20 +516,26 @@ def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
         raise EdgeFailed(unusable[:1], UNREADABLE_SETTINGS_MESSAGE)
 
 
-JOURNAL_SETTINGS_MESSAGE = "the record journal's bounds in force can't be known"
-"""Fixed text of the refusal of a run whose settings leave a record journal bound unknown."""
+LIMIT_SETTINGS_MESSAGE = (
+    "a benchhand.toml sets a limit to a value benchhand refuses, so the limits in force can't be known"
+)
+"""Fixed text of the refusal of a run whose settings set a limit it reads to a value that can't be applied."""
 
 
-def require_known_journal_bounds(edge: Edge) -> None:
-    """Raise ``EdgeFailed`` when the user's or the project's file sets a record journal bound that can't be
-    applied, by the store's own rule (``journal_bound_refusal``; spec 005, FR-081): a refused value at a journal
-    bound or in the ``[record]`` table, quoted, wrong-typed or malformed, or a journal bound out of its range. The
-    one finding is the loader's or the resolver's own, naming only the file, so no run takes the default for a
-    bound a file set (PR #184 review r3). A file that exists and gave the loader no layer is refused earlier, by
-    ``require_readable_settings``; the two together are the store's ``journal_settings_refusal``."""
-    refusal = journal_bound_refusal(edge.loaded.layers, edge.limits)
-    if refusal is not None:
-        raise EdgeFailed([refusal], JOURNAL_SETTINGS_MESSAGE)
+def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
+    """Raise ``EdgeFailed`` when the user's or the project's file sets a registered limit to a value that can't be
+    applied, by the one rule every reader of a limit refuses by (``config.limit_refusals``; spec 009, FR-073, owner
+    ruling REFUSE of 2026-12-05; spec 005, FR-081): a value of the wrong type, one the contract check pruned, or one
+    out of its range. The edge resolves every registered limit for every command, so each command reads each limit
+    and any such value refuses it, journal bounds included. The findings are the loader's or the resolver's own,
+    each naming the file and the key and never the value, so no run takes the layer below for a limit a file set.
+    The config reporter, ``doctor``, is exempt: it reports each finding itself and goes on. A file that exists and
+    gave the loader no layer is refused earlier, by ``require_readable_settings``."""
+    if command_word(argv) in CONFIG_REPORTERS:
+        return
+    refusals = limit_refusals(edge.loaded.layers, edge.limits, edge.limits.values)
+    if refusals:
+        raise EdgeFailed(refusals, LIMIT_SETTINGS_MESSAGE)
 
 
 def require_default_limits(edge: Edge) -> None:

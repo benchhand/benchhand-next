@@ -92,10 +92,9 @@ import pydantic
 from benchhand_contracts import ContractViolation
 from benchhand_contracts.base import ContractModel
 
-from benchhand_core.config.limits import REGISTRY, ResolvedLimits, resolve_limits
+from benchhand_core.config.limits import REGISTRY, ResolvedLimits, limit_refusals, resolve_limits
 from benchhand_core.config.load import (
     CONFIG_FILE,
-    ConfigLayer,
     ConfigPaths,
     LoadedConfig,
     load_config,
@@ -116,7 +115,7 @@ from benchhand_core.record.errors import (
     ValueFreeViolation,
     WorkLimit,
 )
-from benchhand_core.record.finding import Finding, Severity, info
+from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.formats import (
     FormatError,
     KeyedCsv,
@@ -1578,11 +1577,12 @@ class JournalLimits:
         """The effective bounds of `limits`, the values `resolve_limits` gave from the default, the layers of
         `loaded` and the command line. It fails closed, for the store and every caller that holds the user's file
         alike: a file of `loaded` that exists and gave no layer, or a journal bound that can't be applied
-        (`journal_settings_refusal`), refuses with the loader's or the resolver's own finding, naming only the file,
-        so no bound a file may have lowered is taken as its default (PR #184 review r5, P1)."""
-        refusal = journal_settings_refusal(loaded, limits)
-        if refusal is not None:
-            raise RecordError(CONFIG_FILE, refusal.message, code=refusal.code)
+        (`config.limit_refusals`, the one rule every reader of a limit refuses by), refuses with the loader's or the
+        resolver's own finding, naming only the file and the key, so no bound a file may have lowered is taken as
+        its default (PR #184 review r5, P1; spec 009, FR-073)."""
+        refusals = loaded.unusable or limit_refusals(loaded.layers, limits, _JOURNAL_BOUNDS)
+        if refusals:
+            raise RecordError(CONFIG_FILE, refusals[0].message, code=refusals[0].code)
         entries, total = (
             limits.values[limit.name].value for limit in (MAX_JOURNAL_ENTRIES, MAX_JOURNAL_BYTES)
         )
@@ -1604,42 +1604,8 @@ def journal_limits(root: Path) -> JournalLimits:
     return JournalLimits.resolved(loaded, resolve_limits(loaded.layers))
 
 
-def journal_settings_refusal(loaded: LoadedConfig[Any], resolved: ResolvedLimits) -> Finding | None:
-    """Whether the journal bounds in force are known (spec 005, FR-081; spec 009, FR-063, FR-072 to FR-074): the
-    first finding that leaves a journal bound unknown, or None. That is the loader's finding for a file that exists
-    and gave no layer (`LoadedConfig.unusable`, the rule the CLI edge refuses a command on too), or a refused
-    journal bound by `journal_bound_refusal`."""
-    if loaded.unusable:
-        return loaded.unusable[0]
-    return journal_bound_refusal(loaded.layers, resolved)
-
-
-def journal_bound_refusal(layers: Iterable[ConfigLayer], resolved: ResolvedLimits) -> Finding | None:
-    """The one rule for a journal bound a file that was read sets but that can't be applied, for the store and the
-    CLI edge alike: a value or key the loader refused at a journal bound, at a table or document that holds one,
-    or anywhere in the `[record]` table, quoted, wrong-typed or malformed (PR #184 review r3); or a journal bound
-    the registry refused as out of its range. Each is matched by its key path or limit name, never by a finding's
-    text, and given as the loader's or the resolver's own finding. A refusal elsewhere in the file leaves the
-    journal bounds as they resolve."""
-    entries = [entry for entry in REGISTRY.entries() if entry.name in _JOURNAL_BOUNDS]
-    for layer in layers:
-        for parts, finding in layer.refusals:
-            if any(_within_journal_settings(parts, entry.key_path) for entry in entries):
-                return finding
-    for entry in entries:
-        for finding in resolved.by_limit.get(entry.name, ()):
-            if finding.severity is Severity.error:
-                return finding
-    return None
-
-
 _JOURNAL_BOUNDS = frozenset({MAX_JOURNAL_ENTRIES.name, MAX_JOURNAL_BYTES.name})
-
-
-def _within_journal_settings(parts: tuple[str | int, ...], key_path: tuple[str, str]) -> bool:
-    """Whether a refused value at `parts` is the journal bound at `key_path`, the document or table that holds
-    it, or anything in that table."""
-    return key_path[: len(parts)] == parts or parts[: len(key_path) - 1] == key_path[:-1]
+"""The limits the store reads from the settings files: the record journal's two bounds."""
 
 
 class RecordTransaction:
