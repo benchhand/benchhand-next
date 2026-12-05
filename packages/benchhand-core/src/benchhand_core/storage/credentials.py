@@ -29,7 +29,11 @@ The one invariant for a labelled value (`_labelled`):
 2. Drop. From the start of the value (after the separator and its whitespace) through the end of the logical
    line, and every following line indented deeper than the label's line (a YAML block scalar, a header's
    continuation line, a wrapped parameter list); a line that ends with a backslash goes on into the next.
-   Quoting, escapes, comments and attribute order don't matter: the span is positional. No floor on its length.
+   Quoting, escapes, comments and attribute order don't shorten it: the span is positional. It only grows: a
+   value that opens a quote (one character or three) and leaves it open goes on through the block of the line that
+   holds its close (`Scan.open_quote_end`), so a triple-quoted or multi-line flow string goes whole at any
+   indentation. No floor on its length. A command-line option that names a secret (`--api-key <value>`) takes
+   its value after blanks; a key's subscript (`api_keys[0]`) is part of its name.
 3. Attribute pairs. A key attribute (`_KEY_ATTRIBUTES`: `key="ClearTextPassword"`, `name: DB_PASSWORD`) whose
    value names a secret drops its block from the first separator on: its own line, or the block of the line it
    continues, so a value attribute before it goes too.
@@ -50,7 +54,8 @@ Linear time: no row is a regular expression. Each row finds its fixed needles wi
 of one character class by a lookup in a table built once per class and text, from one pass of a single-class
 pattern, which can't backtrack. A drop's end is a lookup in the text's line table (`_Lines`), built in one pass
 with a stack; a separator is read on at most `_SEPARATOR_CHARS` characters; the `@` and the `://` before an
-offset, and the next separator after one, are lookups in tables built in one pass. Every other step reads a
+offset, and the next separator after one, are lookups in tables built in one pass, as are the count of a quote
+before an offset and its next one after. Every other step reads a
 bounded number of characters, and the two searches ahead (a PEM footer, a vendor's name) reuse their last answer
 while it still holds. So a row's work is linear in the text, whatever it holds: `Found.work` counts it, and the
 tests bound it.
