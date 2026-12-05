@@ -764,7 +764,11 @@ IDENTITY_REFUSED = {
         "/identity/maker",
         (LINE_PATTERN, LINE_NOT),
     ),
-    "maker-with-a-final-newline": ({**IDENTITY, "maker": "TST Works\n"}, "/identity/maker", (LINE_PATTERN, LINE_NOT)),
+    "maker-with-a-final-newline": (
+        {**IDENTITY, "maker": "TST Works\n"},
+        "/identity/maker",
+        (LINE_PATTERN, LINE_NOT),
+    ),
     "unknown-key": (
         {**IDENTITY, "website": "https://example.invalid"},
         "/identity",
@@ -800,7 +804,9 @@ LINE_KEPT = {
 
 
 def test_the_product_line_break_set_is_the_one_str_splitlines_splits_on() -> None:
-    assert {chr(code) for code in range(0x110000) if len(f"a{chr(code)}a".splitlines()) == 2} == set(LINE_BREAKS)
+    assert {chr(code) for code in range(0x110000) if len(f"a{chr(code)}a".splitlines()) == 2} == set(
+        LINE_BREAKS
+    )
 
 
 def _line_break_class(pattern: str) -> set[str]:
@@ -840,6 +846,7 @@ def test_a_product_identity_field_of_one_line_validates(value: str) -> None:
     product = _product(**{**IDENTITY, "maker": value})
     assert _product_violations(product) == []
     assert _product_schema_findings(product) == []
+
 
 def test_a_product_profile_without_storage_results_in_git_validates() -> None:
     """FR-087: recording no longer writes the boolean, so a profile without it is a valid profile."""
