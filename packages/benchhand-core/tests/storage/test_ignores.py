@@ -1076,15 +1076,29 @@ def test_a_set_filter_is_refused_and_never_run(project: Path, tmp_path: Path) ->
 
 
 @pytest.mark.usefixtures("own_home")
-def test_a_filter_driver_named_unset_is_refused_and_never_run(project: Path, tmp_path: Path) -> None:
-    # `filter=unset` prints as `unset`, as `-filter` does, yet git runs the driver of that name.
+@pytest.mark.parametrize("kind", ["filter", "diff", "merge"])
+@pytest.mark.parametrize("name", ["unset", "unspecified"])
+def test_a_driver_named_unset_or_unspecified_is_refused_and_never_run(
+    project: Path, tmp_path: Path, kind: str, name: str
+) -> None:
+    # `filter=unset` prints as `unset`, as `-filter` does, yet git runs the driver of that name; so for `diff`
+    # and `merge` (round 4).
     _set_up(project, SealedBinaries.git)
-    markers = _marking_driver(project, tmp_path, "unset")
-    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/** filter=unset\n")
-    assert _attr(project, f"{_RECORD}/model.py", "filter") == "unset"
-    assert _only(project, None, "filter driver named `unset` or `unspecified`") == (IGNORES_CONVERTED,)
+    if kind == "filter":
+        markers = _marking_driver(project, tmp_path, name)
+    else:
+        markers = tmp_path / f"markers-{name}"
+        markers.mkdir()
+        key = "textconv" if kind == "diff" else "driver"
+        assert (
+            _git(project, "config", f"{kind}.{name}.{key}", f"touch '{markers}/{key}'; cat").returncode == 0
+        )
+    (project / ".git" / "info" / "attributes").write_bytes(f".benchhand/** {kind}={name}\n".encode())
+    assert _attr(project, f"{_RECORD}/model.py", kind) == name
+    assert _only(project, None, "driver named `unset` or `unspecified`") == (IGNORES_CONVERTED,)
     assert list(markers.iterdir()) == []
-    _runs_both_ways(project, f"{_RECORD}/model.py", markers)
+    if kind == "filter":
+        _runs_both_ways(project, f"{_RECORD}/model.py", markers)
 
 
 @pytest.mark.usefixtures("own_home")
@@ -1172,7 +1186,11 @@ def test_the_oracle_writes_nothing_into_the_repository_and_removes_its_folder(
     before = _listing(project / ".git")
     assert _track(project) == []
     assert _listing(project / ".git") == before
-    assert [folder.parent for folder in made] == [scratch]  # one private folder, below the temporary folder
+    # One private scratch folder for the check, and one empty hooks folder for each git call (round 4), each
+    # below the temporary folder and each gone.
+    assert {folder.parent for folder in made} == {scratch}
+    assert [folder.name.startswith("benchhand-git-") for folder in made].count(True) == 1
+    assert all(folder.name.startswith(("benchhand-git-", "benchhand-hooks-")) for folder in made)
     assert list(scratch.iterdir()) == []
 
 
@@ -1197,6 +1215,312 @@ def test_more_paths_than_the_oracle_compares_are_refused(
     assert _track(project, paths) == []
     monkeypatch.setattr(ignores_module, "ORACLE_PATH_LIMIT", queried - 1)
     assert _only(project, paths, "more files than the check compares") == (IGNORES_CONVERTED,)
+
+
+# --- round 4: no configured code, the overlay, planned ignores, every .git spelling, the LFS route ----------
+
+
+def _user_git(project: Path, home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Git as the user runs it, with `home`'s configuration: the proof that what the check keeps off would run."""
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    environment |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "GIT_CONFIG_NOSYSTEM": "1"}
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    return subprocess.run(
+        ["git", "-C", str(project), *identity, *args],
+        capture_output=True,
+        text=True,
+        env=environment,
+        check=False,
+    )
+
+
+def _marking_hooks(folder: Path, markers: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for hook in ("post-index-change", "pre-commit"):
+        (folder / hook).write_text(f"#!/bin/sh\ntouch '{markers}/{hook}'\n")
+        (folder / hook).chmod(0o755)
+
+
+@pytest.mark.parametrize("where", ["repository", "core.hooksPath"])
+def test_no_hook_runs_while_the_check_builds_its_throwaway_indexes(
+    project: Path, tmp_path: Path, own_home: Path, where: str
+) -> None:
+    # Round 3, P1 at git.py:92: git 2.39's `write_locked_index` runs `post-index-change` for a throwaway index too.
+    _set_up(project, SealedBinaries.git)
+    _commit(project, *_TRACKED_TEXT[:2])  # so `read-tree HEAD` builds the committed view
+    markers = tmp_path / "hook-markers"
+    markers.mkdir()
+    if where == "repository":
+        _marking_hooks(project / ".git" / "hooks", markers)
+    else:
+        _marking_hooks(tmp_path / "user-hooks", markers)
+        (own_home / ".gitconfig").write_text(f"[core]\n\thooksPath = {tmp_path / 'user-hooks'}\n")
+    assert _track(project) == []
+    assert _track(project, (f"{_RECORD}/model.py",)) == []
+    assert list(markers.iterdir()) == []
+    assert _user_git(project, own_home, "add", "--", f"{_RECORD}/model.py").returncode == 0  # the proof
+    assert [path.name for path in markers.iterdir()] == ["post-index-change"]
+
+
+def _traced(home: Path, tmp_path: Path, extra: str = "") -> Path:
+    """The user's configuration traces every git command it reaches (trace2, git-config(1)) into the file returned."""
+    trace = tmp_path / "trace"
+    (home / ".gitconfig").write_text(f"[trace2]\n\tnormalTarget = {trace}\n{extra}")
+    return trace
+
+
+def _commands(trace: Path) -> list[str]:
+    """The command lines trace2 recorded, each from `git` on."""
+    return [line.split(" start ", 1)[1] for line in trace.read_text().splitlines() if " start " in line]
+
+
+def test_the_index_building_calls_read_neither_the_users_nor_the_system_configuration(
+    project: Path, tmp_path: Path, own_home: Path
+) -> None:
+    _set_up(project, SealedBinaries.git)
+    _commit(project, *_TRACKED_TEXT[:2])
+    trace = _traced(own_home, tmp_path)
+    assert _track(project) == []
+    commands = _commands(trace)
+    assert any(" check-attr " in command for command in commands)  # the oracle reads it (lead ruling H3)
+    assert [command for command in commands if " read-tree " in command or " update-index " in command] == []
+
+
+_MARKING_DRIVERS = {
+    "filter": "[filter \"marker\"]\n\tclean = touch '{m}/clean'; cat\n\tsmudge = touch '{m}/smudge'; cat\n",
+    "diff": "[diff \"marker\"]\n\ttextconv = touch '{m}/textconv'; cat\n",
+    "merge": "[merge \"marker\"]\n\tdriver = touch '{m}/driver'; false\n",
+}
+
+
+@pytest.mark.parametrize("kind", list(_MARKING_DRIVERS))
+def test_a_driver_from_the_users_configuration_is_refused_and_never_run(
+    project: Path, tmp_path: Path, own_home: Path, kind: str
+) -> None:
+    markers = tmp_path / "markers"
+    markers.mkdir()
+    (own_home / ".gitconfig").write_text(_MARKING_DRIVERS[kind].format(m=markers))
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(f".benchhand/** {kind}=marker\n".encode())
+    assert _attributes(project) == {kind}
+    assert _attributes(project, (f"{_RECORD}/model.py",)) == {kind}
+    assert list(markers.iterdir()) == []
+    if kind != "merge":  # the proof: the user's own git runs it
+        record = f"{_RECORD}/model.py"
+        assert _user_git(project, own_home, "add", "--", record).returncode == 0
+        (project / record).write_bytes(b"changed\n")
+        assert _user_git(project, own_home, "diff", "--", record).returncode == 0
+        assert list(markers.iterdir()) != []
+
+
+def _staged_attributes(project: Path, data: bytes | None) -> None:
+    """`.benchhand/.gitattributes` staged as `data`, or as a link when None."""
+    managed = project / _MACHINE / GITATTRIBUTES
+    managed.unlink()
+    if data is None:
+        managed.symlink_to("elsewhere")
+    else:
+        managed.write_bytes(data)
+    assert _git(project, "add", "-f", "--", f"{_MACHINE}/{GITATTRIBUTES}").returncode == 0
+
+
+_MANAGED_GIT = render_gitattributes(SealedBinaries.git)
+_VARIANTS = {"a filter": _MANAGED_GIT + b"sealed/** filter=x\n", "a link": None}
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("where", ["index", "commit"])
+@pytest.mark.parametrize("variant", list(_VARIANTS))
+def test_a_different_managed_attributes_file_in_the_index_or_the_commit_is_judged(
+    project: Path, where: str, variant: str
+) -> None:
+    # Round 3, P1 at oracle.py:227: an unconditional overlay hid what the index or the commit holds there.
+    _set_up(project, SealedBinaries.git)
+    _staged_attributes(project, _VARIANTS[variant])
+    if where == "commit":
+        _commit(project, f"{_MACHINE}/{GITATTRIBUTES}")
+    (project / _MACHINE / GITATTRIBUTES).unlink()
+    _restore(project, SealedBinaries.git)  # the working tree holds the managed content again
+    if where == "commit":
+        assert _git(project, "add", "--", f"{_MACHINE}/{GITATTRIBUTES}").returncode == 0  # the index does too
+    assert IGNORES_CONVERTED in _codes(project)
+    assert IGNORES_CONVERTED in _codes(project, (f"{_RECORD}/model.py",))
+    if variant == "a filter":
+        assert any("`filter`" in message for _, message in _track(project))
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("where", ["index", "commit"])
+@pytest.mark.parametrize(
+    "data", [_MANAGED_GIT + b"\n", _MANAGED_GIT.replace(b"\n", b"\r\n")], ids=["trailing newline", "CRLF"]
+)
+def test_a_managed_attributes_file_with_other_bytes_but_the_same_rules_is_judged_as_git_reads_it(
+    project: Path, where: str, data: bytes
+) -> None:
+    # Not byte for byte the managed content, so git's own reading of it is judged; git reads the same rules from
+    # it (it drops a line's CR), so it passes. No overlay could tell this case apart: it guards that it passes.
+    _set_up(project, SealedBinaries.git)
+    _staged_attributes(project, data)
+    if where == "commit":
+        _commit(project, f"{_MACHINE}/{GITATTRIBUTES}")
+    _restore(project, SealedBinaries.git)
+    assert _track(project) == []
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("choice", _CHOICES)
+def test_a_managed_attributes_file_absent_from_or_identical_in_the_index_and_commit_passes(
+    project: Path, choice: SealedBinaries
+) -> None:
+    _set_up(project, choice)
+    assert _track(project) == []  # absent from both: added at its managed content
+    assert _git(project, "add", "--", *_TRACKED_TEXT[:2]).returncode == 0
+    assert _track(project) == []  # identical in the index
+    _commit(project, *_TRACKED_TEXT[:2])
+    assert _track(project) == []  # identical in both
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("choice", "planned"),
+    [
+        (SealedBinaries.ignored, f"{_V1}/outputs/part.step"),
+        (None, f"{_V1}/outputs/part.png"),
+        (SealedBinaries.git, f"{_V1}/blob.bin"),
+        (SealedBinaries.lfs, f"{_V1}/outputs/part.kicad_pcb"),
+    ],
+)
+def test_a_planned_file_the_managed_ignore_file_ignores_is_refused(
+    project: Path, choice: SealedBinaries | None, planned: str
+) -> None:
+    # Round 3, P1 at ignores.py:543: git would leave the planned file out of the commit after the check passed.
+    _set_up(project, choice)
+    _plant(project, planned)
+    assert _track(project) == []  # setup's walk: the managed file ignores it on purpose
+    assert _only(project, (planned,), "ignores a file the version must track") == (IGNORES_SHADOWED,)
+    assert _git(project, "add", "--", _MACHINE).returncode == 0  # the failure this prevents
+    assert planned not in _git(project, "ls-files", "--", _MACHINE).stdout.splitlines()
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("choice", [SealedBinaries.git, SealedBinaries.lfs])
+def test_a_planned_file_the_managed_ignore_file_tracks_passes(project: Path, choice: SealedBinaries) -> None:
+    _set_up(project, choice)
+    assert _track(project, (f"{_V1}/outputs/part.step", f"{_RECORD}/blob.bin", f"{_V1}/manifest.json")) == []
+
+
+_DOTGIT = [".GIT", ".Git", "git~1", "GIT~1", ".git.", ".git ", ".git. .", ".g\u200cit", "\ufeff.GIT"]
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("name", _DOTGIT)
+def test_a_planned_path_through_any_spelling_of_git_is_refused(project: Path, name: str) -> None:
+    # Round 3, P1 at ignores.py:712: planned paths skipped the boundary check.
+    _set_up(project, SealedBinaries.git)
+    assert _only(project, (f"{_RECORD}/{name}/config",), _BOUNDARY) == (IGNORES_SHADOWED,)
+    assert _only(project, (f"{_RECORD}/deep/{name}",), _BOUNDARY) == (IGNORES_SHADOWED,)
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("kind", ["folder", "file"])
+@pytest.mark.parametrize("name", _DOTGIT)
+def test_an_existing_entry_of_any_spelling_of_git_is_refused(project: Path, name: str, kind: str) -> None:
+    # Round 3, P1 at ignores.py:772: the walk compared `.git` case for case, unlike git's reserved-name check.
+    _set_up(project, SealedBinaries.git)
+    entry = project / _RECORD / name
+    if kind == "folder":
+        entry.mkdir()
+        (entry / "config").write_bytes(b"[core]\n")
+    else:
+        entry.write_text("gitdir: ../../../elsewhere\n")
+    assert _only(project, None, _BOUNDARY) == (IGNORES_SHADOWED,)
+    assert _only(project, (f"{_RECORD}/model.py",), _BOUNDARY) == (IGNORES_SHADOWED,)
+    if name == ".GIT" and kind == "folder":  # the failure this prevents: git refuses the path at `git add`
+        assert _git(project, "add", "--", f"{_RECORD}/{name}/config").returncode != 0
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("name", [".github", "git~2", "..git", "git", ".gitx", "x.git"])
+def test_a_name_git_doesnt_take_for_git_passes(project: Path, name: str) -> None:
+    _set_up(project, SealedBinaries.git)
+    _plant(project, f"{_RECORD}/{name}/part.json", b"{}\n")
+    assert _track(project) == []
+    assert _track(project, (f"{_RECORD}/{name}/part.json",)) == []
+
+
+_ROUTE = f"{_V1}/outputs/part.step"
+
+
+def test_the_managed_lfs_route_never_enters_the_oracle_and_runs_no_driver(
+    project: Path, tmp_path: Path, own_home: Path
+) -> None:
+    # Round 3, P2 at ignores.py:678: the exempt route entered the oracle, with its drivers switched off.
+    markers = tmp_path / "markers"
+    markers.mkdir()
+    drivers = f"[filter \"lfs\"]\n\tclean = touch '{markers}/clean'; cat\n\tsmudge = touch '{markers}/smudge'; cat\n"
+    trace = _traced(own_home, tmp_path, drivers + "\trequired = true\n")
+    _set_up(project, SealedBinaries.lfs)
+    routed = [f"--path={path}" for path in _GENERATED]
+    assert _track(project) == []
+    assert _track(project, (_ROUTE, f"{_RECORD}/model.py")) == []
+    assert list(markers.iterdir()) == []
+    commands = _commands(trace)
+    assert any(f"--path={_RECORD}/model.py" in command for command in commands)  # the oracle ran on the rest
+    assert [command for command in commands if any(path in command.split() for path in routed)] == []
+    assert _user_git(project, own_home, "add", "--", _ROUTE).returncode == 0  # the proof: git runs it
+    assert [path.name for path in markers.iterdir()] == ["clean"]
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("line", "named"),
+    [
+        (b"*.step filter=lfs diff=lfs merge=lfs -text\n", {"filter", "diff", "merge", "text"}),
+        (b"*.step merge=lfs\n", {"merge"}),
+        (b"*.step diff=lfs\n", {"diff"}),
+        (b"*.step -text\n", {"text"}),
+        (b"*.step text=unset\n", {"text"}),
+        (b"*.step lfsy\n", {"filter", "diff", "merge", "text"}),
+    ],
+)
+def test_the_lfs_values_from_any_other_source_on_the_route_are_refused(
+    project: Path, line: bytes, named: set[str]
+) -> None:
+    # Lead clarification, round 4: exempt only where the managed line itself gives them, byte for byte.
+    (project / ".gitattributes").write_bytes(b"[attr]lfsy filter=lfs diff=lfs merge=lfs -text\n")
+    assert _git(project, "add", "--", ".gitattributes").returncode == 0  # the macro, in every view
+    _set_up(project, SealedBinaries.lfs)
+    assert _track(project) == []
+    (project / ".git" / "info" / "attributes").write_bytes(line)
+    assert _attr(project, _ROUTE, "filter") == "lfs"  # git's answer is the managed line's
+    assert _attributes(project) == named
+    assert _attributes(project, (_ROUTE,)) == named
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("choice", _CHOICES)
+@pytest.mark.parametrize(
+    "relative", [f"{_RECORD}/mesh.stl", f"{_V1}/manifest.json", f"{_V1}/outputs/part.step"]
+)
+def test_the_lfs_diff_and_merge_values_off_the_route_are_refused(
+    project: Path, choice: SealedBinaries, relative: str
+) -> None:
+    _set_up(project, choice)
+    (project / ".git" / "info" / "attributes").write_bytes(f"/{relative} diff=lfs merge=lfs\n".encode())
+    # Off the route a driver refuses; on it (`lfs`, the last path) git's answer is the managed line's, and the
+    # route probe shows the rule that outranks it.
+    assert _attributes(project) == {"diff", "merge"}
+    assert _attributes(project, (relative,)) == {"diff", "merge"}
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_link_on_the_managed_lfs_route_is_refused(project: Path, tmp_path: Path) -> None:
+    target = tmp_path / "target.png"
+    target.write_bytes(b"png\n")
+    _set_up(project, SealedBinaries.lfs)
+    (project / _V1 / "outputs" / "linked.png").symlink_to(target)  # git would store the link, not the bytes
+    assert _only(project, None, "is a link or not a regular file") == (IGNORES_CONVERTED,)
+    assert _only(project, (f"{_V1}/outputs/linked.png",), "is a link") == (IGNORES_CONVERTED,)
 
 
 # --- setup's cleanup after a refused check (ruling H1) ----------------------------------------------------

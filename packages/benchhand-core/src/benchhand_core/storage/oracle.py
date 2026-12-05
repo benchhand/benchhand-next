@@ -3,18 +3,24 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The byte oracle behind `storage.ignores.check_tracking`: git itself shows what it would do to a record file's
-bytes, and no filter driver ever runs (spec 003, FR-071; lead ruling 2026-12-04 and its round-3 re-plan,
-bhn-mol-9jv.8; CWE-78, CWE-400, CWE-693).
+bytes, and no configured code ever runs (spec 003, FR-071; lead rulings 2026-12-04 and 2026-12-05, bhn-mol-9jv.8;
+CWE-78, CWE-400, CWE-693).
 
-Three things are asked of git, every one through `storage.git`'s runner (the allowlisted environment, a timeout
-and an output bound) and with the paths batched so each answer stays below that bound:
+Three things are asked of git, every one through `storage.git`'s runner (the allowlisted environment, a timeout,
+an output bound and an empty hooks folder of its own) and with the paths batched so each answer stays below that
+bound:
 
 - **The attribute views.** `git check-attr` of `ATTRIBUTES` for every queried path, three times: from the working
   tree, as `git add` reads it; from the index; and, when `HEAD` exists, from the committed tree. The index and
-  the committed tree are each read from a throwaway index in which the managed `.benchhand/.gitattributes`
-  stands at its managed content, as it will once it is committed with the record files (`git ls-files -s` of
-  every `.gitattributes` in the index, or `git read-tree HEAD`, then `git update-index --index-info`). Every
-  other `.gitattributes` and every macro is read as git holds it. The caller refuses any difference.
+  the committed tree are each read from a throwaway index (`git ls-files -s` of every `.gitattributes` in the
+  index, or `git read-tree HEAD`, then `git update-index --index-info`). The managed `.benchhand/.gitattributes`
+  is added to it at its managed content only where that view holds no entry at its path, as it will be once it
+  is committed with the record files (lead ruling 2, round 4): an entry there that differs (other bytes, another
+  mode, a link, a conflict) is read as git holds it, so any rule it sets is judged. An entry that is byte for
+  byte the managed blob at mode 100644 is the managed content already. Every other `.gitattributes` and every
+  macro is read as git holds it. The caller refuses any difference. `route_view` is one more `--cached` question
+  about the index, with the managed file replaced by a probe the caller renders, so the caller can see which
+  rules outrank a managed line.
 - **The checkin oracle.** `git hash-object --path=<path> --stdin` must equal `git hash-object --no-filters
   --stdin` of the same bytes: git keeps them as they are at `git add`.
 - **The checkout oracle.** `git cat-file --filters --path=<path> <blob>` of the blob of those bytes must give
@@ -27,12 +33,19 @@ Each oracle runs on `PROBE` (both line endings and both `$Id$` forms, so every n
 conversion changes it), and on a record file's own bytes when it exists, fed from a descriptor the caller
 opened without following a link. Git never opens a record path itself.
 
-No filter runs. `--no-filters` runs none, and the caller refuses, before any oracle, every path whose `filter`
-is anything but `unspecified` or `unset`, save the managed LFS route. `git check-attr` prints `unset` and
-`unspecified` for the string values `filter=unset` and `filter=unspecified` too, and git then looks for a driver
-of that name, so `state_drivers` reports any such driver configured, and every oracle call also switches off
-the `lfs`, `unset` and `unspecified` drivers (`-c filter.<name>.clean=` and its `smudge`, `process` and
-`required`). An empty command runs nothing (gitattributes(5), Filter).
+No configured code runs (lead ruling 1, round 4):
+
+- The index-building calls (`read-tree` and `update-index` into a throwaway index) read neither the system nor
+  the user's configuration (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, through
+  `GitStore(user_config=False)`), and, as every call of the runner, run with `core.hooksPath` at an empty
+  private folder and `core.fsmonitor=false`. `check-attr` and the oracle read the real configuration.
+- `git check-attr` runs no driver. The caller refuses, before any oracle, every path whose `filter`, `diff` or
+  `merge` is anything but `unspecified` or `unset`, save the managed LFS route, which never enters the oracle.
+  `git check-attr` prints `unset` and `unspecified` for the string values `filter=unset` and
+  `filter=unspecified` too (and so for `diff` and `merge`), and git then looks for a driver of that name, so
+  `state_drivers` reports any such driver configured. `--no-filters` runs no filter, and every oracle call also
+  switches off the `lfs`, `unset` and `unspecified` filter drivers (`-c filter.<name>.clean=` and its `smudge`,
+  `process` and `required`), as a second wall. An empty command runs nothing (gitattributes(5), Filter).
 
 `Scratch` is the throwaway folder: private (`tempfile.mkdtemp`, mode 0700) below the system temporary folder,
 holding the throwaway indexes, the probe's blob and, one at a time, a record file's blob, each removed as soon as
@@ -72,11 +85,13 @@ __all__ = [
     "fed",
     "kept",
     "records",
+    "route_view",
     "state_drivers",
 ]
 
-# gitattributes(5): every attribute that changes bytes at checkin or checkout. `crlf` is the old name of `text`.
-ATTRIBUTES = ("text", "eol", "crlf", "working-tree-encoding", "ident", "filter")
+# gitattributes(5): every attribute that changes bytes at checkin or checkout, and the two that name a driver git
+# runs on diff and merge. `crlf` is the old name of `text`.
+ATTRIBUTES = ("text", "eol", "crlf", "working-tree-encoding", "ident", "filter", "diff", "merge")
 # Both line endings, an `$Id$` to expand and an expanded one to collapse, and no lone CR or NUL, which would make
 # `text=auto` take it for binary.
 PROBE = b"benchhand probe\r\nline\n$Id$\n$Id: 0 $\n"
@@ -99,7 +114,7 @@ _NO_DRIVERS = tuple(
     for setting in ("clean=", "smudge=", "process=", "required=false")
     for part in ("-c", f"filter.{name}.{setting}")
 )
-_STATE_DRIVERS = r"^filter\.(unset|unspecified)\."
+_STATE_DRIVERS = r"^(filter|diff|merge)\.(unset|unspecified)\."
 _OBJECT_ID = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?\n")
 _READ_CHUNK = 65536
 
@@ -190,17 +205,30 @@ def _entry(blob: str, path: str) -> bytes:
     return f"100644 {blob} 0\t{path}".encode("utf-8", "surrogateescape") + b"\0"
 
 
+def _entries(listed: bytes) -> list[bytes]:
+    """`git ls-files -s -z` output as its entries, each `<mode> <id> <stage>\\t<path>`."""
+    entries = listed.split(b"\0")
+    if entries.pop() != b"" or any(b"\t" not in entry for entry in entries):
+        raise GitRunError(GitFailure.unreadable)
+    return entries
+
+
+def _holds(listed: bytes, path: str) -> bool:
+    """Whether `git ls-files -s -z` output holds an entry at `path`, at any mode or stage."""
+    wanted = path.encode("utf-8", "surrogateescape")
+    return any(entry.partition(b"\t")[2] == wanted for entry in _entries(listed))
+
+
 def _without(listed: bytes, path: str) -> bytes:
     """`git ls-files -s -z` entries, minus those of `path`, as `git update-index -z --index-info` input."""
-    entries = listed.split(b"\0")
-    if entries.pop() != b"":
-        raise GitRunError(GitFailure.unreadable)
-    kept_entries = [
-        entry for entry in entries if entry.partition(b"\t")[2] != path.encode("utf-8", "surrogateescape")
-    ]
-    if any(b"\t" not in entry for entry in kept_entries):
-        raise GitRunError(GitFailure.unreadable)
-    return b"".join(entry + b"\0" for entry in kept_entries)
+    wanted = path.encode("utf-8", "surrogateescape")
+    return b"".join(entry + b"\0" for entry in _entries(listed) if entry.partition(b"\t")[2] != wanted)
+
+
+def _attribute_files(root: Path, index: Path | None = None) -> bytes:
+    """`git ls-files -s -z` of every `.gitattributes` in the index, or in the throwaway `index`."""
+    store = None if index is None else GitStore(index=index)
+    return run_git(root, ["ls-files", "-s", "-z", "--full-name", "--", _ATTRIBUTE_FILES], store=store)
 
 
 def _head(root: Path) -> str | None:
@@ -209,40 +237,55 @@ def _head(root: Path) -> str | None:
     return _object_id(output) if output else None
 
 
+def _built(root: Path, args: Sequence[str], index: Path, objects: Path, stdin: bytes = b"") -> None:
+    """An index-building call into the throwaway `index`: no system or user configuration (lead ruling 1)."""
+    store = GitStore(alternates=objects, index=index, user_config=False)
+    run_git(root, [*_NO_SPLIT_INDEX, *args], stdin=stdin, store=store)
+
+
 def _overlaid(root: Path, index: Path, entries: bytes, objects: Path) -> GitStore:
     """`index` with `entries` added: the store a `--cached` question about it uses."""
-    store = GitStore(alternates=objects, index=index)
-    run_git(root, [*_NO_SPLIT_INDEX, "update-index", "-z", "--index-info"], stdin=entries, store=store)
-    return store
+    if entries:
+        _built(root, ["update-index", "-z", "--index-info"], index, objects, entries)
+    return GitStore(alternates=objects, index=index)
 
 
 def attribute_views(
     root: Path, prefix: str, paths: tuple[str, ...], managed: bytes, scratch: Scratch
 ) -> list[Answers]:
     """The answers of the working tree, the index and, when `HEAD` exists, the committed tree, the last two
-    with the managed `.gitattributes` at `managed`, its managed content."""
+    with the managed `.gitattributes` added at `managed`, its managed content, where they hold none."""
     views = [_answers(root, paths)]
     objects = scratch.made()
     top_managed = f"{prefix}{_MANAGED_ATTRIBUTES}"
     managed_entry = _entry(_written(root, managed, objects), top_managed)
-    listed = run_git(root, ["ls-files", "-s", "-z", "--full-name", "--", _ATTRIBUTE_FILES])
+    listed = _attribute_files(root)
+    added = b"" if _holds(listed, top_managed) else managed_entry
     index = scratch.made() / "index"
-    views.append(
-        _answers(
-            root, paths, store=_overlaid(root, index, _without(listed, top_managed) + managed_entry, objects)
-        )
-    )
+    views.append(_answers(root, paths, store=_overlaid(root, index, listed + added, objects)))
     tree = _head(root)
     if tree is not None:
         committed = scratch.made() / "index"
-        run_git(root, [*_NO_SPLIT_INDEX, "read-tree", tree], store=GitStore(index=committed))
-        views.append(_answers(root, paths, store=_overlaid(root, committed, managed_entry, objects)))
+        _built(root, ["read-tree", tree], committed, objects)
+        added = b"" if _holds(_attribute_files(root, committed), top_managed) else managed_entry
+        views.append(_answers(root, paths, store=_overlaid(root, committed, added, objects)))
     return views
 
 
+def route_view(root: Path, prefix: str, paths: tuple[str, ...], probe: bytes, scratch: Scratch) -> Answers:
+    """The answers of the index with `probe` in place of the managed `.gitattributes`, whatever the index holds
+    there: a question about which rules outrank the managed file's lines, never a view of what git will do."""
+    objects = scratch.made()
+    top_managed = f"{prefix}{_MANAGED_ATTRIBUTES}"
+    entries = _without(_attribute_files(root), top_managed) + _entry(
+        _written(root, probe, objects), top_managed
+    )
+    return _answers(root, paths, store=_overlaid(root, scratch.made() / "index", entries, objects))
+
+
 def state_drivers(root: Path) -> bool:
-    """Whether git's configuration names a filter driver `unset` or `unspecified`, which `git check-attr` can't
-    tell from no filter: `git config --get-regexp` exits 1 when it names none."""
+    """Whether git's configuration names a filter, diff or merge driver `unset` or `unspecified`, which `git
+    check-attr` can't tell from none: `git config --get-regexp` exits 1 when it names none."""
     args = ["config", "-z", "--name-only", "--get-regexp", _STATE_DRIVERS]
     return bool(run_git(root, args, accept=(0, 1)))
 

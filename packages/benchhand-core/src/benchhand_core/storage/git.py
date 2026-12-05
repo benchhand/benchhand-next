@@ -5,19 +5,22 @@
 """The storage layer's git runner: one fixed argument list, no shell, bounded output, a timeout and an
 allowlisted environment (spec 003, FR-063, FR-065; CWE-78, CWE-400; lead ruling 2026-12-04, bhn-mol-9jv.8).
 
-`run_git(root, args)` runs `git -C <root> -c core.fsmonitor=false <args>` as an argument list, never a string, so
-no shell sees a path. Its `stdin` is either bytes, fed from a temporary file, or a descriptor the caller opened,
-which git reads as it stands. Git's standard output is read through a poll selector (no descriptor ceiling,
-unlike `select.select`), at most `GIT_OUTPUT_LIMIT` bytes plus one, and its standard error is discarded,
-unread. It returns the output when git exits with an accepted status. `digest_git` is the same run, but it keeps
-only the size and the sha256 of the output, up to a limit the caller gives, so a file's checkout bytes are
-compared without holding them. Every other outcome raises `GitRunError`, whose `reason` is one fixed
-`GitFailure`: the input can't be prepared, git can't be started, its output can't be read, it runs past
-`GIT_TIMEOUT_SECONDS`, it writes more than the limit, or it exits with another status. Every `OSError` and
-`ValueError` of preparing the input, starting git, polling and reading its output is one of those reasons, never
-an error of its own; on any of them git is killed and reaped. A caller turns that into a fail-closed refusal; no
-git text reaches a finding. `core.fsmonitor=false` keeps a repository's configured monitor command from
-running.
+`run_git(root, args)` runs `git -C <root> -c core.hooksPath=<hooks> -c core.fsmonitor=false <args>` as an argument
+list, never a string, so no shell sees a path. `<hooks>` is an empty private folder (`tempfile.mkdtemp`, mode 0700)
+the call makes for itself and removes once git has exited, so no hook of the repository or of the user's
+configuration runs: git 2.39's `write_locked_index` runs `post-index-change` for any index it writes, a throwaway
+one too (round-3 finding, lead ruling 2026-12-05). Its `stdin` is either bytes, fed from a temporary file, or a
+descriptor the caller opened, which git reads as it stands. Git's standard output is read through a poll selector
+(no descriptor ceiling, unlike `select.select`), at most `GIT_OUTPUT_LIMIT` bytes plus one, and its standard
+error is discarded, unread. It returns the output when git exits with an accepted status. `digest_git` is the
+same run, but it keeps only the size and the sha256 of the output, up to a limit the caller gives, so a file's
+checkout bytes are compared without holding them. Every other outcome raises `GitRunError`, whose `reason` is one
+fixed `GitFailure`: the input or the hooks folder can't be prepared, git can't be started, its output can't be
+read, it runs past `GIT_TIMEOUT_SECONDS`, it writes more than the limit, or it exits with another status. Every
+`OSError` and `ValueError` of preparing the input, starting git, polling and reading its output is one of those
+reasons, never an error of its own; on any of them git is killed and reaped. A caller turns that into a
+fail-closed refusal; no git text reaches a finding. `core.fsmonitor=false` keeps a repository's configured
+monitor command from running.
 
 The child's environment is built from an allowlist, never from the caller's environment minus a list (round 1,
 finding 3): a removal list misses the next variable git learns to read, as `GIT_LITERAL_PATHSPECS` showed. Only
@@ -39,7 +42,12 @@ adds and checks out the files.
 The one exception is a `GitStore` the caller passes for one call: the runner itself then sets
 `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` and `GIT_INDEX_FILE` to the throwaway folders it
 names, so the byte oracle of `storage.ignores` writes its objects and indexes there and never into the
-repository. The alternate path is always C-quoted, so a `:` in the temporary folder's path can't split it.
+repository. The alternate path is always C-quoted, so a `:` in the temporary folder's path can't split it. A
+store with `user_config=False` also sets `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`, so git reads
+neither the system nor the user's configuration, only the repository's own and the command line: the oracle's
+index-building calls (`read-tree`, `update-index`) use it, since nothing they do should depend on the user's
+configuration. Every other call reads both, as the user's git does (lead ruling H3: `core.autocrlf` and
+`core.attributesFile` in `~/.gitconfig` must be seen).
 
 The bounds (ADR-0024). STUB(bhn-mol-9jv.9): spec 009's limit registry has no entry for either yet; that task
 swaps each constant for its registry entry. Until then each is a fixed estimate:
@@ -59,6 +67,7 @@ import enum
 import hashlib
 import os
 import selectors
+import shutil
 import subprocess
 import tempfile
 import time
@@ -89,7 +98,7 @@ GIT_TIMEOUT_SECONDS = 30.0
 PASSED_VARIABLES = ("PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR")
 _LOCALE = {"LANG": "C", "LC_ALL": "C"}
 
-_HARDENING = ("-c", "core.fsmonitor=false")
+_FSMONITOR = ("-c", "core.fsmonitor=false")
 _CHUNK = 65536
 
 
@@ -134,11 +143,12 @@ def _quoted(path: str) -> str:
 class GitStore:
     """Throwaway folders for one git call, in place of the repository's own: `objects` as its object folder,
     `alternates` as one more object folder it may read, `index` as its index file. `None` keeps the
-    repository's."""
+    repository's. `user_config=False` keeps the system and the user's configuration from git."""
 
     objects: Path | None = None
     alternates: Path | None = None
     index: Path | None = None
+    user_config: bool = True
 
     def environment(self) -> dict[str, str]:
         """The variables the runner sets for the call, each only for a folder given."""
@@ -149,6 +159,9 @@ class GitStore:
             found["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = _quoted(str(self.alternates))
         if self.index is not None:
             found["GIT_INDEX_FILE"] = str(self.index)
+        if not self.user_config:
+            found["GIT_CONFIG_NOSYSTEM"] = "1"
+            found["GIT_CONFIG_GLOBAL"] = os.devnull
         return found
 
 
@@ -284,8 +297,24 @@ class _Call:
     store: GitStore | None
 
 
+def _hooks() -> str:
+    """An empty private folder for `core.hooksPath`, made for one call."""
+    try:
+        return tempfile.mkdtemp(prefix="benchhand-hooks-")
+    except OSError:
+        raise GitRunError(GitFailure.no_input) from None
+
+
 def _run(root: Path, args: Sequence[str], sink: _Sink, call: _Call) -> None:
-    argv = ["git", "-C", str(root), *_HARDENING, *args]
+    hooks = _hooks()
+    try:
+        _run_with(root, ["-c", f"core.hooksPath={hooks}", *_FSMONITOR, *args], sink, call)
+    finally:
+        shutil.rmtree(hooks, ignore_errors=True)  # a temporary folder left behind is no refusal
+
+
+def _run_with(root: Path, args: Sequence[str], sink: _Sink, call: _Call) -> None:
+    argv = ["git", "-C", str(root), *args]
     environment = {**git_environment(os.environ), **(call.store.environment() if call.store else {})}
     deadline = time.monotonic() + GIT_TIMEOUT_SECONDS
     process = _start(argv, call.stdin, environment)

@@ -15,6 +15,7 @@ import selectors
 import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -153,11 +154,26 @@ def test_the_argument_list_reaches_git_whole_and_no_shell_runs(
     root.mkdir()
     fake_git("printf '%s\\0' \"$@\"")
     args = ["check-ignore", "--stdin", "a b", "$(touch pwned)"]
-    output = run_git(root, args)
-    assert output.split(b"\0")[:-1] == [
-        arg.encode() for arg in ["-C", str(root), "-c", "core.fsmonitor=false", *args]
+    output = run_git(root, args).split(b"\0")[:-1]
+    hooks = output[3].decode().removeprefix("core.hooksPath=")
+    assert output == [
+        arg.encode()
+        for arg in ["-C", str(root), "-c", f"core.hooksPath={hooks}", "-c", "core.fsmonitor=false", *args]
     ]
     assert list(tmp_path.rglob("pwned")) == []
+
+
+def test_each_call_runs_with_an_empty_private_hooks_folder_it_then_removes(
+    fake_git: FakeGit, tmp_path: Path
+) -> None:
+    # Round 3, P1 at git.py:92: git 2.39 runs `post-index-change` for any index it writes, a throwaway one too.
+    fake_git(
+        'hooks=${4#core.hooksPath=}; ls -A "$hooks" | wc -l; ls -ld "$hooks" | cut -c1-10; printf "%s" "$hooks"'
+    )
+    count, mode, hooks = run_git(tmp_path, ["status"]).decode().split("\n")
+    assert (int(count), mode) == (0, "drwx------")
+    assert not Path(hooks).exists()
+    assert hooks != run_git(tmp_path, ["status"]).decode().split("\n")[2]  # one of its own for each call
 
 
 def test_stdin_is_fed_whole(fake_git: FakeGit, tmp_path: Path) -> None:
@@ -174,34 +190,75 @@ def test_output_up_to_the_limit_is_returned(
     assert run_git(tmp_path, ["ls-files"]) == b"\0" * 70000
 
 
-def test_output_past_the_limit_is_refused(
+def test_output_past_the_limit_is_refused_and_git_is_killed_and_reaped(
     fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(git_module, "GIT_OUTPUT_LIMIT", 70000)
-    fake_git("head -c 70001 /dev/zero")
+    beat, started = _beating(fake_git, tmp_path, monkeypatch, "head -c 70001 /dev/zero")
     with pytest.raises(GitRunError) as raised:
         run_git(tmp_path, ["ls-files"])
     assert raised.value.reason is GitFailure.too_long
+    _assert_killed_and_reaped(beat, started)
 
 
-def test_a_git_that_hangs_is_stopped_at_the_timeout(
+def _beating(
+    fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> tuple[Path, list[Any]]:
+    """A git that runs `first`, then writes a heartbeat every 50 ms for about two seconds and marks its end; and
+    the list of every git the runner starts."""
+    beat = tmp_path / "beat"
+    fake_git(
+        f"{first}; i=0; while [ $i -lt 40 ]; do echo x >> '{beat}'; sleep 0.05; i=$((i+1)); done; "
+        f"echo end > '{beat}.end'"
+    )
+    started: list[Any] = []
+    real = subprocess.Popen
+
+    def tracked(*args: Any, **kwargs: Any) -> Any:
+        started.append(real(*args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(git_module.subprocess, "Popen", tracked)
+    return beat, started
+
+
+def _beats(beat: Path) -> int:
+    return beat.stat().st_size if beat.exists() else 0
+
+
+def _assert_killed_and_reaped(beat: Path, started: list[Any]) -> None:
+    """The git that `_beating` made was stopped before its end, writes nothing more, and is no zombie."""
+    assert not Path(f"{beat}.end").exists()  # stopped, not waited out
+    seen = _beats(beat)
+    time.sleep(0.4)
+    assert _beats(beat) == seen
+    assert not Path(f"{beat}.end").exists()
+    [process] = started
+    with pytest.raises(ChildProcessError):  # already reaped: no child of that pid is left to wait on
+        os.waitpid(process.pid, os.WNOHANG)
+
+
+def test_a_git_that_hangs_is_stopped_at_the_timeout_and_killed_and_reaped(
     fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(git_module, "GIT_TIMEOUT_SECONDS", 0.3)
-    fake_git("exec sleep 60")
+    beat, started = _beating(fake_git, tmp_path, monkeypatch, "true")
     with pytest.raises(GitRunError) as raised:
         run_git(tmp_path, ["ls-files"])
     assert raised.value.reason is GitFailure.timeout
+    assert _beats(beat) > 0  # it ran
+    _assert_killed_and_reaped(beat, started)
 
 
-def test_a_git_that_closes_its_output_and_hangs_is_stopped_at_the_timeout(
+def test_a_git_that_closes_its_output_and_hangs_is_stopped_at_the_timeout_and_killed_and_reaped(
     fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(git_module, "GIT_TIMEOUT_SECONDS", 0.3)
-    fake_git("exec sleep 60 >/dev/null")
+    beat, started = _beating(fake_git, tmp_path, monkeypatch, "exec >/dev/null")
     with pytest.raises(GitRunError) as raised:
         run_git(tmp_path, ["ls-files"])
     assert raised.value.reason is GitFailure.timeout
+    _assert_killed_and_reaped(beat, started)
 
 
 def test_an_unexpected_exit_is_refused_and_an_accepted_one_is_not(fake_git: FakeGit, tmp_path: Path) -> None:
@@ -380,10 +437,23 @@ def test_output_on_a_descriptor_past_selects_ceiling_is_read(fake_git: FakeGit, 
         resource.setrlimit(resource.RLIMIT_NOFILE, limit)
 
 
+def _highest_open_descriptor(ceiling: int) -> int:
+    """The highest descriptor this process holds below `ceiling`, probed with `os.fstat` (no `/proc`)."""
+    highest = -1
+    for fd in range(ceiling):
+        try:
+            os.fstat(fd)
+        except OSError:
+            continue
+        highest = fd
+    return highest
+
+
 def test_real_descriptor_exhaustion_is_refused(fake_git: FakeGit, tmp_path: Path) -> None:
     fake_git("exec cat")
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    highest = max(int(name) for name in os.listdir("/proc/self/fd"))
+    ceiling = soft if soft != resource.RLIM_INFINITY else 65536
+    highest = _highest_open_descriptor(min(ceiling, 65536))
     resource.setrlimit(resource.RLIMIT_NOFILE, (highest + 32, hard))
     held: list[int] = []
     try:
