@@ -47,6 +47,13 @@ class RecordReadError(RecordError):
     code = "record.unreadable"
 
 
+class AncestryUnprotectedError(RecordError):
+    """A write refused because a folder from `/` down to it is one another local user could change (spec 003,
+    FR-063; ADR-0025). Its message is the choke point's fixed one: no host path, at most an errno's name."""
+
+    code = "storage.ancestry_unprotected"
+
+
 class RecordTransactionError(RecordError):
     """The record transaction state stops a read or a write (spec 005, FR-081): a transaction that is open or was
     interrupted (`record.transaction_open`), a record that changed twice during a read (`record.read_inconsistent`),

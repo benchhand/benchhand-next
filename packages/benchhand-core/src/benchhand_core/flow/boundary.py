@@ -100,7 +100,7 @@ from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
 from benchhand_core.flow.records import safe_path
 from benchhand_core.flow.swap import CONFLICTING, has_sidecar, keep_aside, plan, resolve, settle
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordError, RecordTooLargeError
+from benchhand_core.record.errors import AncestryUnprotectedError, RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import (
@@ -121,12 +121,13 @@ _RECOVERED = "this file changed before the flow finished an earlier write, which
 _DAMAGED = "this flow commit doesn't match its manifest, so it is superseded"
 _MARKER = "this flow commit's marker name holds something else, so the commit isn't settled"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
-# a file the boundary may not read: a link, a file that isn't regular, or one past its work bound
-_REFUSED = (FlowFileError, RecordTooLargeError)
+# a file the boundary may not read or write: a link, a file that isn't regular, one past its work bound, or one
+# below a folder another local user could change (spec 003, FR-063)
+_REFUSED = (FlowFileError, RecordTooLargeError, AncestryUnprotectedError)
 _UNREADABLE = (CommitDamagedError, FlowFileError, RecordTooLargeError)
 
 
-def _refused(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...]:
+def _refused(failure: FlowFileError | RecordError) -> tuple[Finding, ...]:
     return (failure.finding(),) if isinstance(failure, FlowFileError) else tuple(failure.findings())
 
 
@@ -216,7 +217,7 @@ def _settle_records(at: ProjectAnchor, limits: JournalLimits | None) -> tuple[Fi
     """Settle a record journal under the held flock and give what it restored; a refusal raises
     `JournalRefusedError`."""
     try:
-        return tuple(settle_journal(at.fd, at.path, limits))
+        return tuple(settle_journal(at.held, at.path, limits))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
 
@@ -390,7 +391,7 @@ class WriteBoundary:
 
         A record journal settle that refuses raises `JournalRefusedError` first, before any file, the parent or a
         decision id is read and before the flow's own recovery."""
-        with project_anchor(self.root) as at, flow_lock(at.fd):
+        with project_anchor(self.root) as at, flow_lock(at.held):
             bound = dataclasses.replace(self, root=at)
             records = _settle_records(at, self.journal_limits)
             listed = tuple(paths(at) if callable(paths) else paths)
@@ -403,7 +404,7 @@ class WriteBoundary:
                 except Exception as failure:
                     raise SnapshotReadError(failure, recovery, records) from failure
             parent = last_settled(commit_states(at))
-            state = ReadState(files, parent, next_decision_id(at.fd), recovery, records)
+            state = ReadState(files, parent, next_decision_id(at.held), recovery, records)
             session = WriteSession(bound, state)
             try:
                 yield session
@@ -414,8 +415,8 @@ class WriteBoundary:
         """Settle a record journal and then the newest commit under the flock, as a write's recovery does, and
         report the commit's. A record journal that can't be restored raises its `RecordTransactionError`, and
         the commit is left as it is."""
-        with project_anchor(self.root) as at, flow_lock(at.fd):
-            settle_journal(at.fd, at.path, self.journal_limits)
+        with project_anchor(self.root) as at, flow_lock(at.held):
+            settle_journal(at.held, at.path, self.journal_limits)
             return dataclasses.replace(self, root=at)._recover()
 
     def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
@@ -475,26 +476,34 @@ class WriteBoundary:
             mark(self.root, commit.decision_id, CommitState.done)
         except MarkerConflictError as occupied:
             return self._supersede(commit, _conflicts([occupied.path], _MARKER))
+        except AncestryUnprotectedError as refused:
+            return self._supersede(commit, tuple(refused.findings()))
         self._keep_aside(commit)
         return CommitState.done, ()
 
     def _supersede(
         self, commit: Commit, findings: tuple[Finding, ...]
     ) -> tuple[CommitState, tuple[Finding, ...]]:
-        """Mark `commit` superseded and write nothing more; an occupied marker name leaves it conflicted."""
+        """Mark `commit` superseded and write nothing more; an occupied marker name leaves it conflicted, and a
+        commit folder the choke point refuses leaves it unsettled, its finding beside the others: recovery meets
+        the same refusal and reports it until the folder is protected again."""
         try:
             mark(self.root, commit.decision_id, CommitState.superseded)
         except MarkerConflictError as occupied:
             return CommitState.conflicted, (*findings, *_conflicts([occupied.path], _MARKER))
+        except AncestryUnprotectedError as refused:
+            return CommitState.unsettled, (*findings, *refused.findings())
         return CommitState.superseded, findings
 
     def _keep_aside(self, commit: Commit) -> None:
         """Move a done commit's set-aside files to `settled/`, then prune; a set-aside name that is a link
-        stays where it is."""
+        stays where it is, and so does anything below a folder the choke point refuses: the commit is done, and
+        the next recovery moves or prunes it once the folder is protected again."""
         for path in commit.targets:
-            with contextlib.suppress(FlowFileError):
+            with contextlib.suppress(FlowFileError, AncestryUnprotectedError):
                 keep_aside(self.root, commit, path)
-        prune(self.root)
+        with contextlib.suppress(AncestryUnprotectedError):
+            prune(self.root)
 
     def _recover(self) -> Recovery | None:
         """Settle the newest commit; only the newest can be unsettled. A done one's set-aside files a crash
@@ -525,8 +534,12 @@ class WriteBoundary:
             return None
         damaged = _conflicts([flow_path(self.root, "commits", key)], _DAMAGED)
         if state is CommitState.unsettled:
-            with contextlib.suppress(MarkerConflictError):
+            try:
                 mark(self.root, key, CommitState.superseded)
+            except MarkerConflictError:
+                pass
+            except AncestryUnprotectedError as refused:
+                return Recovery(key, CommitState.unsettled, (*damaged, *refused.findings()))
         return Recovery(key, state if state is CommitState.conflicted else CommitState.superseded, damaged)
 
     def _settle_unsettled(self, commit: Commit) -> Recovery:

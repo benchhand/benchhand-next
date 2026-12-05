@@ -33,7 +33,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from functools import partial
@@ -50,6 +50,7 @@ from benchhand_contracts.models.jobs.job_schema import (
 
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.layout import ProjectLayout
 
 # STUB(bhn-3hdo): the private names are spec 003's open path, reused by the stand-in for its no-link walk and its
@@ -242,38 +243,58 @@ class LocalStateDatabase:
         location = _location(self._layout, None)
         _make_private_folder(self._layout.machine)
         try:
-            folder_fd = _walk(location)
-        except _Refusal:
+            root = _walk(location)
+        except (_Refusal, ancestry.Breach):
             raise JournalUnavailable(JournalOffReason.folder_unavailable) from None
         try:
-            connection, _ = _shared_open(location, folder_fd, StateLimits(busy_timeout_s=wait_ms / 1000))
+            held = replace(location, held=root.held)
+            connection, _ = _shared_open(held, root.fd, StateLimits(busy_timeout_s=wait_ms / 1000))
+            _prepare_checked(held.chain, connection)
         except _Refusal as refusal:
             raise _refused_open(refusal.reason) from None
+        except ancestry.Breach:  # a folder another local user could change (spec 003, FR-063)
+            raise JournalUnavailable(JournalOffReason.folder_unavailable) from None
         except _Reset:
             raise JournalUnavailable(JournalOffReason.torn) from None
         finally:
-            os.close(folder_fd)
-        try:
-            _prepare(connection)
-        except BaseException:
-            connection.close()
-            raise
+            root.close()
         return connection
 
 
-def _make_private_folder(folder: Path) -> None:
-    """Create `folder` and set it to exactly 0700 through its handle, as `mkdir`'s mode passes through the umask.
-    A folder that exists keeps its mode; one that can't be made or opened is the walk's to name."""
+def _prepare_checked(chain: ancestry.Held, connection: sqlite3.Connection) -> None:
+    """`_prepare` under the choke point, while the walked chain is still held: WAL and the table's create change
+    the file and make its sidecars (spec 003, FR-063). The connection is closed on any failure."""
     try:
-        os.mkdir(folder, _PRIVATE_FOLDER)
+        with ancestry.mutating(chain):
+            _prepare(connection)
+    except BaseException:
+        connection.close()
+        raise
+
+
+def _make_private_folder(folder: Path) -> None:
+    """Create `folder` and set it to exactly 0700 through its handle, as `mkdir`'s mode passes through the umask,
+    from its parent reached from `/` and under the choke point (spec 003, FR-063): below a folder another local
+    user could change, nothing is made. A folder that exists keeps its mode; one that can't be made or opened,
+    or that the choke point refuses, is the walk's to name."""
+    try:
+        parent = ancestry.open_folder(folder.parent)
     except OSError:
         return
-    with suppress(OSError):
-        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            os.fchmod(descriptor, _PRIVATE_FOLDER)
-        finally:
-            os.close(descriptor)
+    try:
+        with ancestry.mutating(parent):
+            os.mkdir(folder.name, _PRIVATE_FOLDER, dir_fd=parent.fd)
+            descriptor = os.open(
+                folder.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent.fd
+            )
+            try:
+                os.fchmod(descriptor, _PRIVATE_FOLDER)
+            finally:
+                os.close(descriptor)
+    except (OSError, ancestry.Breach):
+        return
+    finally:
+        parent.close()
 
 
 def _refused_open(reason: StateUnavailableReason) -> JournalError:

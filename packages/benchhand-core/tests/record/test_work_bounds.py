@@ -16,6 +16,7 @@ import dataclasses
 import io
 import os
 import shutil
+import stat
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
@@ -393,7 +394,14 @@ def test_a_file_whose_size_is_reported_short_is_refused_one_byte_past_its_limit(
     """A file that grows after its size is taken: the read itself stops one byte past the limit and refuses."""
     (lamp_arm / path).write_bytes(b"#" * (2 * MAX_DOCUMENT_BYTES.value))
     opened = _count_reads(monkeypatch, lamp_arm / path)
-    monkeypatch.setattr(os, "fstat", lambda _fd: SimpleNamespace(st_size=0))
+    real_fstat = os.fstat
+
+    def fstat(fd: int) -> Any:
+        """A size of 0 for every regular file; a folder, which the walk from `/` checks, is real."""
+        found = real_fstat(fd)
+        return found if stat.S_ISDIR(found.st_mode) else SimpleNamespace(st_size=0)
+
+    monkeypatch.setattr(os, "fstat", fstat)
     findings = validate(lamp_arm)
     monkeypatch.undo()
     limit = {MATRIX: MAX_MATRIX_BYTES, BOM: MAX_BOM_BYTES}.get(path, MAX_DOCUMENT_BYTES)

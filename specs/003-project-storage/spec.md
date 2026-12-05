@@ -711,12 +711,23 @@ seal the same label, merge them, and validate.
   a row with no result, which credits nothing, and the seal's take never sees a result whose row is still to
   come. A lost table costs the checks a rerun, never a false credit. No audit entry is the source of that trust
   (FR-053). (Source: plan-review S2; analyze check S2; constitution V.)
-- **FR-063**: Every storage read and write MUST start from one project anchor, the project folder opened once
-  by its path, and MUST reach each allowed root from that anchor one part at a time without following a link.
-  A link at `.benchhand/`, at a root, or at any part between the anchor and a root MUST be refused. The
-  project folder's own path is the user's choice and isn't checked. These checks protect the project from
-  other users and from a process that crashes or stops part-way; a process running as the same user counts
-  as the user, and a change it makes to the project folder while benchhand runs is outside this guarantee.
+- **FR-063**: Every storage read and write MUST start from one project anchor, the project folder reached once
+  from the file-system root, one part at a time without following a link (links on the way are read and
+  resolved by the walk itself), and MUST reach each allowed root from that anchor one part at a time without
+  following a link. A link at `.benchhand/`, at a root, or at any part between the anchor and a root MUST be
+  refused. Storage refuses to create or write below a folder that another local user could rename or replace:
+  every folder from the file-system root down to the one written in must be owned by this user or by root, and
+  must not be writable by group or others unless it has the sticky bit and the next folder down is owned by
+  this user or root, and no folder may carry an access-control list that grants another user write access
+  (lead ruling 2026-12-05, bhn-mol-9jv.11). A folder whose access-control list can't be checked, on a platform
+  or file system where the query is unavailable or fails, MUST be refused as if it granted access. The refusal
+  is `storage.ancestry_unprotected`, covers every create, write, replace, removal, rename, link and mode change
+  (both folders of a rename or a link), and changes nothing (ADR-0025). A folder storage makes in the project
+  is 0755 before the umask, so a umask of 002 doesn't make storage refuse its own folders; a project folder
+  checked out 0775 under a umask of 002 is refused, with "remove group and other write from the project folder
+  and its parents" in the message, because group membership can't be established. These checks protect the
+  project from other users and from a process that crashes or stops part-way; a process running as the same user
+  counts as the user, and a change it makes to the project folder while benchhand runs is outside this guarantee.
   The allowed roots, with their access, are:
   - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066), and spec 001's flow
     write boundary writes its effect targets, `product.yaml`, `policy.yaml` and `decisions/`, by the swap
@@ -751,9 +762,10 @@ seal the same label, merge them, and validate.
   - SQLite opens the `-wal`, `-shm` and `-journal` sidecars itself, by path, inside that checked folder; they
     and `state.sqlite` are the only names allowed there.
 
-  What remains is a swap made by another process of the same user between the second check and SQLite's own
-  later opens. That is outside the constitution's single-user threat model, and this spec doesn't guard
-  against it. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part.
+  What remains is a swap made by another process of the same user, or by root, between the second check and
+  SQLite's own later opens; no other local user can make it, because every folder on the database's path is
+  protected. This spec doesn't guard against this user's own processes. A manifest key or path MUST be
+  relative, with no `..`, no empty part and no absolute part.
   Each part MUST be opened from its parent folder's handle without following a link, and only regular files
   and folders MUST be accepted, so that a path replaced during the work can't move a read, write, link or
   removal outside its root. A path that breaks the rule MUST give a named finding, never an exception. This

@@ -10,9 +10,11 @@ validation can report them all. `load_record` is strict: it raises the first err
 atomically. A saved file keeps the key order it had, and a file whose content is unchanged is not rewritten.
 `save_document_text` writes one document's checked text inside the root, following no link (FR-080).
 Its containment re-checks each held folder before the temporary file is created and again before the rename.
-FR-080 asks that containment hold "while they use the file"; a process of the same user that moves an
-already-open folder out of the root between those checks is outside the single-user threat model of spec
-003's FR-063. The checks are the cooperative bound: they narrow that gap and do not close it.
+FR-080 asks that containment hold "while they use the file"; a process of the same user, or root, that moves an
+already-open folder out of the root between those checks isn't refused. No other local user can: every write
+here, the folders a walk makes and the flow lock included, runs under `storage.ancestry`'s choke point, which
+refuses below any folder from `/` down that another local user could change (spec 003, FR-063; ADR-0025). The
+checks are the cooperative bound for this user's own processes: they narrow that gap and do not close it.
 
 Every store write is one `RecordTransaction` (spec 005, FR-006, FR-080, FR-081; data-model.md, Record transaction):
 `save_record`, `save_document`, `save_document_text` and `save_decision` each run their checks and write their
@@ -69,6 +71,8 @@ files through one. The decisions this module takes where the spec leaves them op
   A direct edit of a record file, or another process of the same user that replaces a folder of a target's or
   the journal's path while a transaction holds it, is outside them: such a process is outside the single-user
   threat model of spec 003's FR-063, and the no-follow walk and its re-checks narrow that gap without closing it.
+  Every journal and target write, and every folder a transaction makes, runs under `storage.ancestry`'s choke
+  point like the other writes here, so no other local user can make that change.
 """
 
 from __future__ import annotations
@@ -104,6 +108,7 @@ from benchhand_core.record import contracts, documents
 from benchhand_core.record.documents import DocumentSpec
 from benchhand_core.record.errors import (
     RECORD_VERSION,
+    AncestryUnprotectedError,
     RecordColumnError,
     RecordError,
     RecordMissingError,
@@ -152,6 +157,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.fences import (
     FenceNotRegularError,
     fd_fence,
@@ -1039,7 +1045,7 @@ def save_document(
     rendering reads the live file: the save creates the project folder, and the locks their lock files, when
     missing."""
     _checked(spec, document)
-    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
+    _make_project_folder(root)  # STUB(bhn-cisl): the nearest folder that exists is found by its path
     with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
         text = _render(root, spec, document)
         if text is not None:
@@ -1086,22 +1092,23 @@ def _is_flow_effect_target(path: str) -> bool:
 
 
 @contextlib.contextmanager
-def flow_lock(root: Path | int) -> Iterator[None]:
+def flow_lock(root: Path | ancestry.Held) -> Iterator[None]:
     """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
-    path or a handle to it already open. The file is reached without following a link and created when
-    missing; it names no owner and is never removed (spec 003, FR-070).
+    path or its chain from `/`, already held. The file is reached without following a link and created when
+    missing, under the choke point; it names no owner and is never removed (spec 003, FR-070).
 
     Before it waits for the lock, the writer holds its intent: an exclusive flock on its handle of the flow
     folder, kept until it releases the lock. A reader passes that fence before it takes the lock shared
     (`flow_read_lock`), so once a writer waits, no new reader joins the ones it waits for."""
     with walk_to(root, FLOW_LOCK_PATH) as walk:
-        os.fchmod(walk.folder, FLOW_FOLDER_MODE)
-        with fd_fence(walk.folder), file_fence(walk.folder, walk.name):
+        with ancestry.mutating(walk.held):
+            os.fchmod(walk.folder, FLOW_FOLDER_MODE)
+        with fd_fence(walk.folder), file_fence(walk.held, walk.name):
             yield
 
 
 @contextlib.contextmanager
-def flow_read_lock(root: Path | int) -> Iterator[bool]:
+def flow_read_lock(root: Path | ancestry.Held) -> Iterator[bool]:
     """Hold the flock on `.benchhand/flow/.lock` shared, waiting for it, and give True; give False, holding
     nothing, when the fence or a folder of its path is absent. A reader's lock: it creates nothing, changes no
     mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`.
@@ -1121,14 +1128,16 @@ def flow_read_lock(root: Path | int) -> Iterator[bool]:
 
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------
-# STUB(bhn-cisl): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay.
+# STUB(bhn-cisl): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay. The
+# ancestry part is enforced here already: the walk starts from `/` (`ancestry.open_folder`) and every folder it
+# makes, and every write through it, runs under `ancestry.mutating`.
 # Every folder is held open and is checked to be still linked by name from the root down; the module
 # docstring states the limit of that check.
 
 NEW_DOCUMENT_MODE = 0o644  # a record file is text the project shares, like a file git checks out
+_NEW_FOLDER = 0o755  # a folder the walk makes; not 0777, which a umask of 002 would leave group-writable
 _PRIVATE_MODE = 0o600  # the temporary file, whatever the umask, until it is renamed into place
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC  # the project folder itself, opened by the caller's path
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 # what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
@@ -1144,36 +1153,73 @@ class FolderWalk:
     folders: tuple[str, ...]
     name: str  # the file's name in the last folder
     path: str
+    above: ancestry.Above  # the folders from `/` down to the root's parent, held while the walk is
 
     @property
     def folder(self) -> int:
         return self.fds[-1]
+
+    @property
+    def held(self) -> ancestry.Held:
+        """Every folder from `/` down to the file's folder, for `ancestry.mutating`."""
+        return self.above.join(self.fds, self.folders)
 
     def check_still_placed(self) -> None:
         _check_still_placed(list(self.fds), list(self.folders), self.path)
 
 
 @contextlib.contextmanager
-def walk_to(root: Path | int, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
+def walk_to(root: Path | ancestry.Held, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
     """The folders of the project-relative `path` below `root`, opened one at a time without following a link.
-    `root` is the project folder's path, or a handle to it already open, which the walk duplicates and so
-    leaves open. A missing folder is created, or with `create` off gives `FileNotFoundError`. A link at any
-    folder gives `record.path_refused`. Every handle the walk opens is closed on exit."""
+    `root` is the project folder's path, reached from `/` (`ancestry.open_folder`), or its chain already held,
+    which the walk borrows and so leaves open. A missing folder is created, 0755 before the umask, under the
+    choke point, or with `create` off gives `FileNotFoundError`. A link at any folder gives `record.path_refused`,
+    and a folder another local user could change, met by the walk or by a write in its body under
+    `ancestry.mutating`, gives `storage.ancestry_unprotected`. Every handle the walk opens is closed on exit."""
     *folders, name = _plain_parts(path)
+    if isinstance(root, Path):
+        anchor: ancestry.Held | None = ancestry.open_folder(root)
+        start = anchor
+    else:
+        anchor, start = None, root
+    above = start.above()
     fds: list[int] = []
     try:
-        fds.append(os.dup(root) if isinstance(root, int) else os.open(root, _ROOT))
+        fds.append(os.dup(start.fd))
         for index, folder in enumerate(folders):
-            shown = "/".join(folders[: index + 1])
-            opened = _enter_folder if create else _open_folder
-            fd = opened(fds[-1], folder, path, shown)
-            if fd is None:
-                raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
-            fds.append(fd)
-        yield FolderWalk(tuple(fds), tuple(folders), name, path)
+            fds.append(_walk_into(above.join(tuple(fds), tuple(folders[:index])), folder, path, create))
+        yield FolderWalk(tuple(fds), tuple(folders), name, path, above)
+    except ancestry.Breach as breach:
+        raise _breach_error(path, breach) from None
     finally:
         for fd in fds:
             os.close(fd)
+        if anchor is not None:
+            anchor.close()
+
+
+def _breach_error(path: str, breach: ancestry.Breach) -> RecordError:
+    """The `RecordError` of a breach the choke point raised: `record.path_refused` for a held folder moved, else
+    its own code, `storage.ancestry_unprotected`, each with a fixed message that names no host path."""
+    if breach.code is not None:
+        return AncestryUnprotectedError(path, ancestry.describe(breach, "project folder"))
+    if breach.above:
+        shown = "a folder above the project folder"
+    else:
+        shown = "/".join(breach.parts) or "the project folder"
+    return _path_refused(path, f"{shown} {breach.why}")
+
+
+def _walk_into(held: ancestry.Held, folder: str, path: str, create: bool) -> int:
+    """The next folder of `walk_to`, below the chain `held`; made when missing with `create`."""
+    shown = "/".join((*held.names[held.anchor :], folder))
+    if create:
+        with ancestry.mutating(held):
+            return _enter_folder(held.fd, folder, path, shown)
+    fd = _open_folder(held.fd, folder, path, shown)
+    if fd is None:
+        raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
+    return fd
 
 
 def _write_failure(failure: OSError) -> str:
@@ -1215,8 +1261,8 @@ def _enter_folder(parent: int, name: str, path: str, shown: str) -> int:
     if fd is None:
         created = True
         try:
-            os.mkdir(name, dir_fd=parent)
-        except FileExistsError:  # another writer made it first, and links it
+            os.mkdir(name, _NEW_FOLDER, dir_fd=parent)
+        except FileExistsError:  # another writer made it first, and links it; it is opened next
             created = False
         if created:
             os.fsync(parent)
@@ -1361,7 +1407,7 @@ def _replace_through(fds: list[int], folders: list[str], name: str, path: str, t
 def _renamed(folder: int, source: str, destination: str) -> None:
     """Rename `source` to `destination` in `folder`, then flush `folder`: the one rename of the journal lifecycle,
     so a target, the generation, the journal or its discard is on disk under its new name before any step that
-    depends on it runs (PR #184 review r4, sweep (a))."""
+    depends on it runs (PR #184 review r4, sweep (a)). The caller holds `ancestry.mutating` for `folder`."""
     os.rename(source, destination, src_dir_fd=folder, dst_dir_fd=folder)
     os.fsync(folder)
 
@@ -1404,7 +1450,7 @@ def _make_folder(root: Path, path: str) -> None:
     """The folder at the project-relative `path` and every folder above it, created when missing without
     following a link, each new one linked durably (`_enter_folder`)."""
     try:
-        with walk_to(root, path) as walk:
+        with walk_to(root, path) as walk, ancestry.mutating(walk.held):
             os.close(_enter_folder(walk.folder, walk.name, path, path))
     except OSError as failure:
         raise RecordError(path, _write_failure(failure)) from None
@@ -1464,21 +1510,37 @@ def _make_project_folder(root: Path) -> None:
 
 def _open_project_chain(fds: list[int], top: Path, missing: list[str]) -> None:
     """Open into `fds` the chain `_make_project_folder` flushes: the folder that holds `top`, `top`, then each
-    folder of `missing` below it, made through `_enter_folder`. Only rule 2 leaves the first out: `top` is the
-    project folder, it already existed and isn't recorded as made by this process, and its parent can't be opened
-    with EACCES or EPERM."""
+    folder of `missing` below it, made through `_enter_folder` under the choke point. `top` and the folder that
+    holds it are reached from `/` (`ancestry.open_folder`), which holds and checks every folder on the way, a
+    search-only one included, and raises the `OSError` of one it can't reach (spec 003, FR-063; ADR-0025). Each
+    folder flushed is opened for reading through the walk's own handle (`_flushable`). Only rule 2 leaves the first
+    out: `top` is the project folder, it already existed and isn't recorded as made by this process, and that open
+    of its parent fails with EACCES or EPERM."""
+    chain = ancestry.open_folder(top)
     try:
-        fds.append(os.open(top.parent, _ROOT))
-    except OSError as failure:
-        if failure.errno not in _UNREADABLE_PARENT or missing:
-            raise
-        fds.append(os.open(top, _ROOT))
-        if _folder_identity(fds[0]) in _MADE_UNFLUSHED:
-            raise
-        return
-    fds.append(os.open(top, _ROOT))
-    for name in reversed(missing):
-        fds.append(_enter_folder(fds[-1], name, documents.DESIGN, "the project folder"))
+        try:
+            fds.append(_flushable(chain.fds[-2] if len(chain.fds) > 1 else chain.fd))
+        except OSError as failure:
+            if failure.errno not in _UNREADABLE_PARENT or missing:
+                raise
+            fds.append(_flushable(chain.fd))
+            if _folder_identity(fds[0]) in _MADE_UNFLUSHED:
+                raise
+            return
+        fds.append(_flushable(chain.fd))
+        made: list[str] = []
+        for name in reversed(missing):
+            with ancestry.mutating(chain.below(tuple(fds[2:]), tuple(made))):
+                fds.append(_enter_folder(fds[-1], name, documents.DESIGN, "the project folder"))
+            made.append(name)
+    finally:
+        chain.close()
+
+
+def _flushable(held: int) -> int:
+    """A handle for reading to the folder held as `held`, which the walk may hold search-only: `.` opened through
+    it, so it is that very folder."""
+    return os.open(".", _FOLDER, dir_fd=held)
 
 
 def _note_unflushed(fds: list[int], missing: list[str]) -> None:
@@ -1755,11 +1817,11 @@ def _is_record_path(path: str) -> bool:
     return path.startswith(f"{documents.DESIGN}/")
 
 
-def next_decision_id(root: Path | int, also_taken: Iterable[str] = ()) -> str:
+def next_decision_id(root: Path | ancestry.Held, also_taken: Iterable[str] = ()) -> str:
     """The project's one decision-id allocator (spec 001, FR-061; spec 005, FR-081; spec 012, FR-005), for a
     caller that holds the flow lock: spec 001's write boundary and every `RecordTransaction` that allocates. It
     gives one past every id a decision file starts with, every commit of the write boundary and `also_taken`, so
-    neither writer reuses an id the other published. `root` is the project folder's path or a handle to it."""
+    neither writer reuses an id the other published. `root` is the project folder's path or its chain from `/`."""
     taken = _taken_decision_ids(root) | set(also_taken)
     number = max((int(taken_id.removeprefix("DR-")) for taken_id in taken), default=0) + 1
     if number > _LAST_DECISION:
@@ -1768,7 +1830,7 @@ def next_decision_id(root: Path | int, also_taken: Iterable[str] = ()) -> str:
     return f"DR-{number:03d}"
 
 
-def _taken_decision_ids(root: Path | int) -> set[str]:
+def _taken_decision_ids(root: Path | ancestry.Held) -> set[str]:
     """Every id a decision file name starts with, and every commit of spec 001's write boundary (FR-061), each
     folder listed without following a link."""
     taken = {
@@ -1777,7 +1839,7 @@ def _taken_decision_ids(root: Path | int) -> set[str]:
     return taken | {name for name in _listing(root, FLOW_COMMITS) if _DECISION_ONLY.fullmatch(name)}
 
 
-def _listing(root: Path | int, path: str) -> list[str]:
+def _listing(root: Path | ancestry.Held, path: str) -> list[str]:
     """The names in the folder at `path`, reached without following a link; none when it is absent."""
     try:
         with walk_to(root, path, create=False) as walk:
@@ -1849,21 +1911,23 @@ def _writer_locks(root: Path, flow: bool) -> Iterator[FolderWalk]:
         if flow:
             _hold(stack, flow_lock(root), FLOW_LOCK_PATH)
         walk = _hold(stack, _transaction_folder(root), TXN_LOCK)
-        _hold(stack, file_fence(walk.folder, _LOCK_NAME, wait=False), TXN_LOCK)
+        _hold(stack, file_fence(walk.held, _LOCK_NAME, wait=False), TXN_LOCK)
         yield walk
 
 
 @contextlib.contextmanager
 def _transaction_folder(root: Path) -> Iterator[FolderWalk]:
     with walk_to(root, TXN_LOCK) as walk:
-        os.fchmod(walk.folder, TXN_FOLDER_MODE)
+        with ancestry.mutating(walk.held):
+            os.fchmod(walk.folder, TXN_FOLDER_MODE)
         yield walk
 
 
-def settle_journal(root: int, project: Path, limits: JournalLimits | None = None) -> list[Finding]:
+def settle_journal(root: ancestry.Held, project: Path, limits: JournalLimits | None = None) -> list[Finding]:
     """For spec 001's write boundary, which holds the flow lock: settle what an interrupted record transaction
     left before the boundary reads its snapshot, as a transaction's start does, and give
-    `record.transaction_recovered` when it restored one. `root` is the boundary's handle to the project folder,
+    `record.transaction_recovered` when it restored one. `root` is the boundary's chain from `/` to the project
+    folder,
     `project` its path, whose benchhand.toml gives the journal's bounds (`journal_limits`) when `limits` is None;
     it is read only when a journal is there to restore.
 
@@ -1880,7 +1944,7 @@ def settle_journal(root: int, project: Path, limits: JournalLimits | None = None
             return []
         except OSError as failure:
             raise RecordError(TXN_LOCK, _write_failure(failure)) from None
-        _hold(stack, file_fence(walk.folder, _LOCK_NAME, wait=False), TXN_LOCK)
+        _hold(stack, file_fence(walk.held, _LOCK_NAME, wait=False), TXN_LOCK)
         if limits is None:  # no journal: no bound is read, and `_recover` only clears leftovers
             limits = (
                 journal_limits(project) if _exists(walk.folder, _JOURNAL_NAME) else JournalLimits.default()
@@ -1918,7 +1982,7 @@ def _apply(root: Path, walk: FolderWalk, writes: dict[str, str], limits: Journal
         earlier = _earlier(root, path, remaining, limits.total_bytes)
         remaining -= 0 if earlier is None else len(earlier)
         entries.append((path, earlier))
-    _write_journal(walk.folder, entries, limits)
+    _write_journal(walk, entries, limits)
     attempted = 0
     try:
         _flush_journal_chain(walk)
@@ -1960,7 +2024,7 @@ def _write_target(root: Path, path: str, text: str | bytes) -> None:
     """Replace the target at `path` whole, resolved again under the root without following a link, then flush
     every folder above its own (`_flush_chain`), before the journal that lists it can be deleted."""
     try:
-        with walk_to(root, path) as walk:
+        with walk_to(root, path) as walk, ancestry.mutating(walk.held):
             _replace_through(list(walk.fds), list(walk.folders), walk.name, path, text)
             _flush_chain(walk.fds[:-1])
     except OSError as failure:
@@ -1986,9 +2050,10 @@ def _flush_journal_chain(walk: FolderWalk) -> None:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
 
 
-def _write_journal(folder: int, entries: list[Earlier], limits: JournalLimits) -> None:
-    """Journal `entries` in `folder`, `.benchhand/record-txn/`: within `limits`, each file flushed, then the whole
-    renamed to `journal` in one step and the folder flushed. A failure leaves no journal and nothing written."""
+def _write_journal(walk: FolderWalk, entries: list[Earlier], limits: JournalLimits) -> None:
+    """Journal `entries` in the walk's folder, `.benchhand/record-txn/`, under the choke point: within `limits`,
+    each file flushed, then the whole renamed to `journal` in one step and the folder flushed. A failure leaves no
+    journal and nothing written."""
     manifest = _manifest_bytes(entries)
     if (
         len(manifest) + sum(len(earlier) for _, earlier in entries if earlier is not None)
@@ -1996,19 +2061,22 @@ def _write_journal(folder: int, entries: list[Earlier], limits: JournalLimits) -
     ):
         raise RecordTooLargeError(TXN_JOURNAL, limits.total_bytes)
     staging = f"{_STAGING_PREFIX}{secrets.token_hex(8)}"
+    folder = walk.folder
     try:
-        os.mkdir(staging, TXN_FOLDER_MODE, dir_fd=folder)
-        try:
-            _fill_journal(folder, staging, entries, manifest)
-            _renamed(folder, staging, _JOURNAL_NAME)
-        except BaseException:
-            _remove_flat_folder(folder, staging)
-            raise
+        with ancestry.mutating(walk.held):
+            os.mkdir(staging, TXN_FOLDER_MODE, dir_fd=folder)
+            try:
+                _fill_journal(folder, staging, entries, manifest)
+                _renamed(folder, staging, _JOURNAL_NAME)
+            except BaseException:
+                _remove_flat_folder(folder, staging)
+                raise
     except OSError as failure:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
 
 
 def _fill_journal(folder: int, staging: str, entries: list[Earlier], manifest: bytes) -> None:
+    """The journal's files in the new folder `staging`; the caller holds `ancestry.mutating` for `folder`."""
     fd = os.open(staging, _FOLDER, dir_fd=folder)
     try:
         for index, (_, earlier) in enumerate(entries):
@@ -2033,7 +2101,7 @@ def _manifest_bytes(entries: list[Earlier]) -> bytes:
 
 
 def _write_new(folder: int, name: str, data: bytes) -> None:
-    """A new private file `name` in `folder` holding `data`, flushed to disk."""
+    """A new private file `name` in `folder` holding `data`, flushed to disk; the caller holds `ancestry.mutating`."""
     fd = os.open(name, _TEMPORARY, _PRIVATE_MODE, dir_fd=folder)
     try:
         _write_private(fd, data)
@@ -2051,7 +2119,8 @@ def _bump_generation(walk: FolderWalk) -> None:
             raise RecordTransactionError(TXN_GENERATION, message, code=TRANSACTION_UNRECOVERABLE)
         number = 0 if data is None else int(data)
         text = f"{number + 1}\n"
-        _replace_through(list(walk.fds), list(walk.folders), _GENERATION_NAME, TXN_GENERATION, text)
+        with ancestry.mutating(walk.held):
+            _replace_through(list(walk.fds), list(walk.folders), _GENERATION_NAME, TXN_GENERATION, text)
     except OSError as failure:
         raise RecordError(TXN_GENERATION, _write_failure(failure)) from None
 
@@ -2061,13 +2130,15 @@ def _settle(walk: FolderWalk) -> None:
     _bump_generation(walk)
     discard = f"{_DISCARD_PREFIX}{secrets.token_hex(8)}"
     try:
-        _renamed(walk.folder, _JOURNAL_NAME, discard)
+        with ancestry.mutating(walk.held):
+            _renamed(walk.folder, _JOURNAL_NAME, discard)
     except OSError as failure:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
-    _remove_flat_folder(walk.folder, discard)
+    with ancestry.mutating(walk.held):
+        _remove_flat_folder(walk.folder, discard)
 
 
-def _roll_back(root: Path | int, walk: FolderWalk, entries: list[Earlier]) -> None:
+def _roll_back(root: Path | ancestry.Held, walk: FolderWalk, entries: list[Earlier]) -> None:
     """Restore every earlier byte of the targets the transaction reached, `entries`, and remove every file it
     created, then settle; when that fails, the journal stays and `record.transaction_unrecoverable` refuses
     writes until a store open restores it."""
@@ -2078,7 +2149,7 @@ def _roll_back(root: Path | int, walk: FolderWalk, entries: list[Earlier]) -> No
         raise _unrecoverable("the rolled-back journal can't be deleted", refusal) from None
 
 
-def _restore_all(root: Path | int, entries: list[Earlier]) -> None:
+def _restore_all(root: Path | ancestry.Held, entries: list[Earlier]) -> None:
     for path, earlier in entries:
         try:
             _restore(root, path, earlier)
@@ -2089,7 +2160,7 @@ def _restore_all(root: Path | int, entries: list[Earlier]) -> None:
             raise _unrecoverable("a file of the journal can't be restored", cause) from None
 
 
-def _restore(root: Path | int, path: str, earlier: bytes | None) -> None:
+def _restore(root: Path | ancestry.Held, path: str, earlier: bytes | None) -> None:
     """Put the target at `path` back as it was: its earlier bytes, replaced whole unless it holds them already,
     or, for a target that was absent, no file. It is resolved again under the root without following a link; a
     link or a file that isn't regular is refused with `record.path_refused`, and nothing outside the root is read
@@ -2106,25 +2177,28 @@ def _restore(root: Path | int, path: str, earlier: bytes | None) -> None:
                 if _read_regular(walk.folder, walk.name, path, byte_limit(path)) == earlier:
                     _flush_chain(walk.fds)
                     return
-            _replace_through(list(walk.fds), list(walk.folders), walk.name, path, earlier)
+            with ancestry.mutating(walk.held):
+                _replace_through(list(walk.fds), list(walk.folders), walk.name, path, earlier)
             _flush_chain(walk.fds[:-1])
         return
     try:
         with walk_to(root, path, create=False) as walk:
             if _target_mode(walk.folder, walk.name, path) is not None:
                 walk.check_still_placed()
-                os.unlink(walk.name, dir_fd=walk.folder)
+                with ancestry.mutating(walk.held):
+                    os.unlink(walk.name, dir_fd=walk.folder)
             _flush_chain(walk.fds)
     except FileNotFoundError:  # a folder of the path is gone: flush the part of the chain that is there
         _flush_present_chain(root, path)
 
 
-def _flush_present_chain(root: Path | int, path: str) -> None:
+def _flush_present_chain(root: Path | ancestry.Held, path: str) -> None:
     """Flush the folders of `path`'s chain from the root down to the last one that exists, each opened without
     following a link, so a folder removed since the journal was written is durably gone, and with it the target,
-    before the journal is deleted."""
+    before the journal is deleted. A root given by its path is reached from `/` (`ancestry.open_folder`)."""
     *folders, _ = _plain_parts(path)
-    fds = [os.dup(root) if isinstance(root, int) else os.open(root, _ROOT)]
+    anchor = ancestry.open_folder(root) if isinstance(root, Path) else None
+    fds = [os.dup((anchor or root).fd)]  # type: ignore[union-attr]
     try:
         for index, folder in enumerate(folders):
             fd = _open_folder(fds[-1], folder, path, "/".join(folders[: index + 1]))
@@ -2135,6 +2209,8 @@ def _flush_present_chain(root: Path | int, path: str) -> None:
     finally:
         for fd in fds:
             os.close(fd)
+        if anchor is not None:
+            anchor.close()
 
 
 def _unrecoverable(message: str, cause: RecordError | None = None) -> RecordTransactionError:
@@ -2144,7 +2220,8 @@ def _unrecoverable(message: str, cause: RecordError | None = None) -> RecordTran
 
 def _remove_flat_folder(folder: int, name: str) -> None:
     """Remove the folder `name` in `folder` and the files in it, without following a link; a journal holds only
-    files. A folder that can't be removed stays, and the next writer tries again."""
+    files. A folder that can't be removed stays, and the next writer tries again. The caller holds
+    `ancestry.mutating` for `folder`."""
     try:
         fd = os.open(name, _FOLDER, dir_fd=folder)
         try:
@@ -2160,7 +2237,9 @@ def _remove_flat_folder(folder: int, name: str) -> None:
 # --- recovery: the next store open
 
 
-def _recover(root: Path | int, walk: FolderWalk, flow: bool, limits: JournalLimits) -> list[Finding]:
+def _recover(
+    root: Path | ancestry.Held, walk: FolderWalk, flow: bool, limits: JournalLimits
+) -> list[Finding]:
     """Under a writer's locks, before its own work: clear what an interrupted journal write or delete left, then
     restore a journal's earlier bytes and report it. A journal that can't be read or restored, or one past
     `limits`, is never treated as absent: it refuses with `record.transaction_unrecoverable`."""
@@ -2196,7 +2275,8 @@ def _clear_leftovers(walk: FolderWalk) -> None:
     folder = walk.folder
     leftovers = [name for name in os.listdir(folder) if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX))]
     for name in leftovers:
-        _remove_flat_folder(folder, name)
+        with ancestry.mutating(walk.held):
+            _remove_flat_folder(folder, name)
 
 
 def _read_journal(folder: int, limits: JournalLimits) -> list[Earlier]:

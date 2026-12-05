@@ -488,7 +488,7 @@ def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
     nothing, and reads the commit state, the bytes, then the commit state again. A changed state, or a fence
     that appeared, raises `_ChangedWhileRead`."""
     read = _policy_bytes(limits)
-    with flow_read_lock(at.fd) as held:
+    with flow_read_lock(at.held) as held:
         if held:
             return effective_from(at, POLICY, read(at, POLICY))
     before = commit_states(at)

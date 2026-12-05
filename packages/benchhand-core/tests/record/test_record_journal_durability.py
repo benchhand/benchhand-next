@@ -35,6 +35,7 @@ from typing import Any
 import pytest
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
+from benchhand_core.storage import ancestry
 
 from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
 
@@ -88,6 +89,20 @@ def _entry(dir_fd: int | None, path: Any) -> Ident:
 def _ident(path: Path) -> Ident:
     found = path.stat()
     return found.st_dev, found.st_ino
+
+
+def _search_only(flags: int) -> bool:
+    """Whether an open with `flags` is the ancestry walk's search-only hold of a folder, not an open for reading."""
+    search = ancestry._SEARCH_ONLY
+    return bool(search) and flags & search == search
+
+
+def _opened(dir_fd: int | None, path: Any) -> Ident | None:
+    """The entry an open of `path`, relative to `dir_fd` when given, would open; None if there is none yet."""
+    try:
+        return _entry(dir_fd, path)
+    except OSError:
+        return None
 
 
 @dataclass
@@ -609,6 +624,10 @@ def _refused_unwritable(caught: pytest.ExceptionInfo[RecordError], errno_name: s
 
 
 @_not_as_root
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="macOS reads an ACL only through a handle for reading, so a search-only parent refuses (PR #207 r3)",
+)
 @pytest.mark.usefixtures("fresh_made")
 @pytest.mark.parametrize("save", ["save_record", "save_document"])
 def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(
@@ -662,7 +681,8 @@ def test_a_save_into_an_existing_project_whose_parent_fails_otherwise_is_refused
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
     """Ruling D rule 2 skips only EACCES or EPERM from opening the parent: EIO from that open, or from its flush,
-    refuses the save with the fixed finding before anything is made inside."""
+    refuses the save with the fixed finding before anything is made inside. The open that fails is the flush's own
+    open of the parent for reading, not the walk's search-only hold of it (PR #207, round 3)."""
     saves = _new_root_saves(lamp_arm)
     root = tmp_path / "project"
     root.mkdir()
@@ -670,7 +690,7 @@ def test_a_save_into_an_existing_project_whose_parent_fails_otherwise_is_refused
     real_open, real_fsync = os.open, os.fsync
 
     def open_(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
-        if failing == "open" and dir_fd is None and Path(path) == tmp_path:
+        if failing == "open" and not _search_only(flags) and _opened(dir_fd, path) == parent:
             raise OSError(errno.EIO, "the open failed")
         return real_open(path, flags, mode, dir_fd=dir_fd)
 
@@ -782,12 +802,12 @@ def test_a_dangling_link_where_a_journal_or_bound_read_meets_absence_is_refused_
     read = store.read_record(lamp_arm)
     if at.startswith(".benchhand/"):
         assert read.errors and read.product is None
-        fd = os.open(lamp_arm, os.O_RDONLY | os.O_DIRECTORY)
+        held = ancestry.open_folder(lamp_arm)
         try:
             with pytest.raises(RecordError):  # the write boundary's settle, under its flow lock
-                store.settle_journal(fd, lamp_arm)
+                store.settle_journal(held, lamp_arm)
         finally:
-            os.close(fd)
+            held.close()
     assert link.is_symlink() and not (link.parent / f"gone-{link.name}").exists()
 
 

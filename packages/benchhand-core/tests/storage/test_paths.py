@@ -464,8 +464,9 @@ def test_the_logs_folder_is_made_private_whatever_the_umask(project: Path, umask
         os.umask(previous)
     machine_folder = project / ".benchhand"
     assert stat.S_IMODE((machine_folder / "logs").stat().st_mode) == 0o700
-    assert stat.S_IMODE((machine_folder / "sealed").stat().st_mode) == 0o777 & ~umask
-    assert stat.S_IMODE(machine_folder.stat().st_mode) == 0o777 & ~umask
+    # storage makes a project folder 0755 before the umask, never 0777 (ADR-0025)
+    assert stat.S_IMODE((machine_folder / "sealed").stat().st_mode) == 0o755 & ~umask
+    assert stat.S_IMODE(machine_folder.stat().st_mode) == 0o755 & ~umask
 
 
 @pytest.mark.parametrize("umask", [0o022, 0o077], ids=["umask-022", "umask-077"])
