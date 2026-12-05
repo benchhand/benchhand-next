@@ -58,7 +58,7 @@ export type GateDecision = {
   commits?: CommitmentScope;
 };
 /**
- * One line of text
+ * One line of text: at least one character that isn't whitespace, and no line break of any kind
  */
 export type Title = string;
 /**

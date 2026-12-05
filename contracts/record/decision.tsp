@@ -24,8 +24,12 @@ model Decision {
   ...Record<unknown>;
 }
 
-/** One line of text */
-@pattern("^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$")
+/** The characters str.splitlines breaks a line at: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS. The title pattern's padding classes and its not name this one set */
+const lineBreaks = "\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029";
+
+/** One line of text: at least one character that isn't whitespace, and no line break of any kind */
+@pattern("^[^${lineBreaks}]*[^${lineBreaks}\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^${lineBreaks}]*$")
+@extension("not", #{ pattern: "[${lineBreaks}]" })
 scalar title extends string;
 
 @minItems(1)
