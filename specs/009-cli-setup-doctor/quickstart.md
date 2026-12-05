@@ -48,7 +48,8 @@ Expected: all pass, and `just check` reports no lint, type or drift errors.
    because a project may lower a limit; `cel.max_source_bytes` keeps its default with one
    `settings.limit_project_raise` warning that names the project file and the key.
 2. Set `[jobs] result_max_bytes = 999999999999` in the project file. Expected: `settings.limit_out_of_range`
-   names the project file, its line, the key and the range, and the value stays the user file's. Set it to
+   names the project file, its line, the key and the range, and a command that reads the limit refuses with
+   it. Set it to
    `33554432` instead, within the ceiling. Expected: `settings.limit_project_raise`, and the value stays the
    user file's.
 3. Run `uv run benchhand config list --project "$SCRATCH/project" --json`. Expected: one envelope whose
