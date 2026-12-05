@@ -32,7 +32,10 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
 from benchhand_core.config.oserror import errno_name
 from benchhand_core.config.providers import (
+    SELECT,
+    SETTINGS_SELECT,
     ProviderLocations,
+    closed_selection,
     provider_locations,
     with_closed_selection,
     without_project_manifests,
@@ -41,6 +44,15 @@ from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.record.finding import Severity
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
+PROVIDER_SETTINGS_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
+
+_SELECT_AT: dict[str, KeyPath] = {
+    BENCHHAND_CONFIG_SCHEMA_ID: SELECT,
+    PROVIDER_SETTINGS_SCHEMA_ID: SETTINGS_SELECT,
+}
+"""Where each root contract the loader knows holds the provider selection. The loader closes a refused selection
+in the merged config only there: another contract's shape it doesn't know, so it adds no key to it (PR #213
+review r1, P2)."""
 
 CONFIG_FILE = "benchhand.toml"
 """The name of the user's configuration file in its folder, and of the project's in the project folder (FR-061)."""
@@ -234,7 +246,8 @@ def load_config(
     file or value that is refused gives a finding and adds nothing. A file that exists and gives no layer, one
     that can't be read, parsed or checked, or whose path, links followed, leaves the folder that holds it (refused
     before it is read), also has its finding in ``unusable``, which a consumer refuses on rather than run on the
-    defaults (FR-063).
+    defaults (FR-063). Such a file may have set the selection, so the merged config selects none, as the handoff
+    does: a refusal never widens the selection in either output (PR #213 review r1, P1).
 
     ``limit_paths`` are the key paths of the registered limits. A value there that breaks only its minimum
     gets no finding here: it stays in its layer, and the registry refuses it with the allowed range (FR-073)."""
@@ -243,6 +256,7 @@ def load_config(
     layers: list[ConfigLayer] = []
     reads: list[ConfigRead] = []
     unusable: list[Finding] = []
+    select_at = _SELECT_AT.get(schema_id)
     for source in _sources(paths):
         raw, identity, unread = _read_source(source)
         findings.extend(unread)
@@ -253,13 +267,17 @@ def load_config(
         reads.append(read)
         data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
-        own = with_closed_selection(without_project_manifests(data, in_project=source.in_project), layer)
+        own = with_closed_selection(
+            without_project_manifests(data, in_project=source.in_project), layer, at=select_at
+        )
         merged = _merge(merged, own)
         if layer is not None:
             layers.append(layer)
         else:
             unusable.extend(found)
-    handoff, refused = provider_locations(layers, unusable=bool(unusable))
+    if unusable and select_at is not None:
+        merged = closed_selection(merged, select_at)
+    handoff, refused = provider_locations(layers, unusable=bool(unusable), select_at=select_at or SELECT)
     findings.extend(refused)
     return LoadedConfig(
         config=model.model_validate(merged),

@@ -22,7 +22,12 @@ discovery applies the selection after precedence, by the registered manifest's n
 selection only narrows and never authorizes: a project location stays unauthorized even when ``select`` names
 its provider. It fails closed: a refused item is dropped and the key still counts as set in its file, a refusal
 of the key as a whole, or of a table that holds it, selects none, and a file that exists but gave no layer
-selects none, so a refusal never lets the layer below widen the selection (lead ruling, 2026-12-06)."""
+selects none, so a refusal never lets the layer below widen the selection (lead ruling, 2026-12-06). The merged
+config's ``providers.select`` agrees with the handoff: a refused selection, or a file that gave no layer, stands
+there as an empty list, never as the user's list or an absent key (PR #213 review r1, P1). ``uniqueItems`` holds
+for what the loader hands on, since the TOML path refuses a repeated name as a refusal of the whole key and the
+Ajv validators refuse it too, but a ``ProviderSettings`` built directly can keep a repeated name, a route no
+consumer takes."""
 
 from __future__ import annotations
 
@@ -49,6 +54,8 @@ MANIFESTS: KeyPath = (_TABLE, _KEY)
 _SELECT_KEY = "select"
 SELECT: KeyPath = (_TABLE, _SELECT_KEY)
 """Where ``benchhand.toml`` narrows the providers by name: ``providers.select``."""
+SETTINGS_SELECT: KeyPath = (_SELECT_KEY,)
+"""Where a document of the standalone ``provider/settings`` contract narrows the providers: its own ``select``."""
 
 SETTINGS_PROVIDER_UNAUTHORIZED = "settings.provider_unauthorized"
 """A manifest location that only the project's file names, so it stays unstarted until the user's file names it."""
@@ -156,44 +163,66 @@ def without_project_manifests(data: dict[str, Any], *, in_project: bool) -> dict
     return {**data, _TABLE: kept}
 
 
-def layer_selection(layer: ConfigLayer) -> frozenset[str] | None:
-    """The provider names ``layer``'s file selects, or ``None`` when it doesn't set ``providers.select``. The
+def layer_selection(layer: ConfigLayer, at: KeyPath = SELECT) -> frozenset[str] | None:
+    """The provider names ``layer``'s file selects at ``at``, or ``None`` when it doesn't set that key. The
     contract check dropped each refused item, so what is left is selected. A file that wrote the key, or a table
     holding it, but has no list left there, because the contract refused it as a whole, selects none: a refusal
     is never absent (fail closed)."""
-    table = layer.values.get(_TABLE)
-    items = table.get(_SELECT_KEY) if isinstance(table, dict) else None
+    items = _value_at(layer.values, at)
     if isinstance(items, list):
         return frozenset(item for item in items if isinstance(item, str))
-    refused = any(_on_select(parts) for parts, _ in layer.refusals)
-    written = any(parts[: len(SELECT)] == SELECT for parts in layer.positions)
+    refused = any(_on_select(parts, at) for parts, _ in layer.refusals)
+    written = any(parts[: len(at)] == at for parts in layer.positions)
     return frozenset() if refused or written else None
 
 
-def with_closed_selection(data: dict[str, Any], layer: ConfigLayer | None) -> dict[str, Any]:
-    """``data`` for the merge with a refused ``providers.select`` standing as an empty list, so the merged config
-    never shows the layer below's wider list in its place, as the handoff never does."""
-    table = data.get(_TABLE)
-    has_list = isinstance(table, dict) and _SELECT_KEY in table
-    if layer is None or has_list or layer_selection(layer) is None:
+def with_closed_selection(
+    data: dict[str, Any], layer: ConfigLayer | None, *, at: KeyPath | None
+) -> dict[str, Any]:
+    """``data`` for the merge with a refused selection at ``at`` standing as an empty list, so the merged config
+    never shows the layer below's wider list in its place, as the handoff never does. ``at`` is None for a
+    contract whose shape the loader doesn't know, which it leaves as it is."""
+    if (
+        at is None
+        or layer is None
+        or isinstance(_value_at(data, at), list)
+        or layer_selection(layer, at) is None
+    ):
         return data
-    kept = table if isinstance(table, dict) else {}
-    return {**data, _TABLE: {**kept, _SELECT_KEY: []}}
+    return closed_selection(data, at)
 
 
-def _on_select(parts: KeyPath) -> bool:
-    """Whether a refusal at ``parts`` is of ``providers.select``, an item of it, or a table that holds it."""
-    return parts[: len(SELECT)] == SELECT[: len(parts)]
+def closed_selection(data: dict[str, Any], at: KeyPath) -> dict[str, Any]:
+    """``data`` with an empty list at ``at``, which selects none, keeping each table on the way or adding it: the
+    merged config of a load with a file that gave no layer, which may have set the selection (fail closed)."""
+    head, rest = str(at[0]), at[1:]
+    if not rest:
+        return {**data, head: []}
+    below = data.get(head)
+    return {**data, head: closed_selection(below if isinstance(below, dict) else {}, rest)}
 
 
-def _selection(layers: Sequence[ConfigLayer], *, unusable: bool) -> frozenset[str] | None:
-    """The selection of the last layer that sets ``providers.select``, the project's over the user's. A file that
+def _value_at(data: Any, parts: KeyPath) -> Any:
+    for part in parts:
+        if not isinstance(data, dict) or part not in data:
+            return None
+        data = data[part]
+    return data
+
+
+def _on_select(parts: KeyPath, at: KeyPath) -> bool:
+    """Whether a refusal at ``parts`` is of the selection at ``at``, an item of it, or a table that holds it."""
+    return parts[: len(at)] == at[: len(parts)]
+
+
+def _selection(layers: Sequence[ConfigLayer], *, unusable: bool, at: KeyPath) -> frozenset[str] | None:
+    """The selection of the last layer that sets the key at ``at``, the project's over the user's. A file that
     exists but gave no layer may have set it, so then nothing is selected (fail closed)."""
     if unusable:
         return frozenset()
     selected: frozenset[str] | None = None
     for layer in layers:
-        chosen = layer_selection(layer)
+        chosen = layer_selection(layer, at)
         selected = selected if chosen is None else chosen
     return selected
 
@@ -222,11 +251,12 @@ class _Named:
 
 
 def provider_locations(
-    layers: Sequence[ConfigLayer], *, unusable: bool = False
+    layers: Sequence[ConfigLayer], *, unusable: bool = False, select_at: KeyPath = SELECT
 ) -> tuple[ProviderLocations, list[Finding]]:
-    """The handoff from each layer's valid ``providers.manifests`` and ``providers.select``, and a finding for each
-    refused location. The user's layers authorize; a project location is handed over only as the user's location
-    it resolves to. ``unusable`` says a file exists that gave no layer, so its selection is unknown."""
+    """The handoff from each layer's valid ``providers.manifests`` and the selection at ``select_at``, and a
+    finding for each refused location. The user's layers authorize; a project location is handed over only as the
+    user's location it resolves to. ``unusable`` says a file exists that gave no layer, so its selection is
+    unknown."""
     handoff = _Handoff()
     for layer in (layer for layer in layers if not layer.in_project):
         for entry in _entries(layer):
@@ -241,7 +271,7 @@ def provider_locations(
         for entry in _entries(layer):
             _select(handoff, layer, entry)
     found = tuple(location for location in authorized if location is not None)
-    selected = _selection(layers, unusable=unusable)
+    selected = _selection(layers, unusable=unusable, at=select_at)
     return ProviderLocations(found, tuple(handoff.unauthorized), selected), handoff.findings
 
 
