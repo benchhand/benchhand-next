@@ -558,8 +558,9 @@ def test_a_misspelt_key_or_a_bad_provider_limit_in_a_limit_table_refuses_the_com
     assert str(isolated_host.parent) not in err
 
 
-PATH_LIKE_KEY = "/home/someone/private/solver/solve"
-"""A key the user chose that holds a host path, which no finding may quote, in whole or in part."""
+PATH_LIKE_KEY = "/srv/someone/private/solver/solve"
+"""A key the user chose that holds a host path, which no finding may quote, in whole or in part. The path is
+synthetic, outside every user's home root."""
 
 
 @pytest.mark.parametrize("layer", ["user", "project"])
@@ -579,7 +580,7 @@ def test_a_refusal_for_a_key_the_user_named_names_its_parent_and_line_and_never_
         f"  settings.unknown_key: {LAYER_LABELS[layer]} line 2: a key in providers is not a setting\n" in err
     ), err
     for shown in (out, err):
-        assert "/home/" not in shown and "someone" not in shown and "private" not in shown
+        assert "/srv/" not in shown and "someone" not in shown and "private" not in shown
         assert "4321" not in shown
 
 
