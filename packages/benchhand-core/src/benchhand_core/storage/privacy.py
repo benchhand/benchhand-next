@@ -11,11 +11,13 @@ CWE-117, CWE-532).
 - `home_relative`: a host path outside the project shown with `~` for the home folder, for spec 008's
   `host_path`; a path outside the home folder has no display, and its finding names none.
 - `redacted`: whitespace and controls delimit tokens; quotes and brackets do not. All drops refer to the
-  original log line. If it contains `scheme://` and then an `@`, drop everything after that first `://`
-  through the last `@`, even across whitespace. Independently, drop every URL's original query or fragment
-  through the next whitespace. Where drops overlap, neither can restore characters dropped by the other.
-  Before the first URL, or in a line with no `scheme://`, e-mail and SCP-like userinfo is replaced through
-  the last `@` of its token, leaving the `@` as a display marker.
+  original log line. Every `://` starts a URL. Its scheme is the longest suffix of the preceding run of
+  RFC 3986 scheme characters starting with an ASCII letter. Any earlier prefix is plain text. Without a
+  valid suffix, the URL still triggers the drops but is shown as the fixed placeholder. Drop everything
+  after the first `://` through the last later `@`, even across whitespace. Independently, drop every URL's
+  original query or fragment through the next whitespace. Where drops overlap, neither can restore
+  characters dropped by the other. Before the first URL, or in a line with no `://`, e-mail and SCP-like
+  userinfo is replaced through the last `@` of its token, leaving the `@` as a display marker.
   Write only the scheme, lower-case host (without a trailing dot) and path of a URL. A valid DNS-style name
   or IP literal is required, except for a hostless `file:` URI. Discard the port. Retain surrounding quotes
   and brackets only on successful validation and only if not already dropped. Malformed or ambiguous URL
@@ -122,7 +124,7 @@ def home_relative(path: Path, home: Path | None) -> str | None:
 class _Scheme:
     start: int
     end: int
-    absolute: bool
+    valid_absolute: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,27 +140,33 @@ def _scheme_char(char: str) -> bool:
     return char in _SCHEME_CHARS
 
 
+def _legacy_scheme(text: str, start: int, colon: int) -> bool:
+    return text[colon + 1 : colon + 2] in ("/", "\\") or text[start:colon].lower() in _SPECIAL_SCHEMES
+
+
 def _schemes(text: str, start: int, end: int) -> Iterator[_Scheme]:
-    """Scan each scheme-character run once; never retry a suffix of a run."""
+    """Find the earliest letter in each run, without rescanning suffixes."""
     run = start
+    suffix = None
     for index in range(start, end):
         char = text[index]
         if _scheme_char(char):
+            if suffix is None and char in ascii_letters:
+                suffix = index
             continue
-        if char == ":" and run < index and text[run] in ascii_letters:
-            after = index + 1
-            absolute = text.startswith("//", after, end)
-            if (
-                absolute
-                or text[after : after + 1] in ("/", "\\")
-                or text[run:index].lower() in _SPECIAL_SCHEMES
-            ):
-                yield _Scheme(run, after + 2 if absolute else after, absolute)
+        if char == ":":
+            if text.startswith("://", index, end):
+                # Even a missing scheme owns the separator and triggers the drops.
+                yield _Scheme(index if suffix is None else suffix, index + 3, suffix is not None)
+            elif suffix == run and _legacy_scheme(text, run, index):
+                yield _Scheme(run, index + 1, False)
         run = index + 1
+        suffix = None
 
 
 def _tokens(text: str) -> Iterator[_Token]:
     for word in _WORD.finditer(text):
+        query_checked = False
         for token in _TOKEN.finditer(text, *word.span()):
             start, end = token.span()
             schemes = _schemes(text, start, end)
@@ -166,7 +174,9 @@ def _tokens(text: str) -> Iterator[_Token]:
             if scheme is None:
                 yield _Token(start, end, end, None)
                 continue
-            query = _QUERY_OR_FRAGMENT.search(text, scheme.end, word.end())
+            # A hit consumes the rest of the word; a miss also covers all later tokens in it.
+            query = None if query_checked else _QUERY_OR_FRAGMENT.search(text, scheme.end, word.end())
+            query_checked = True
             kept_end = end if query is None else min(end, query.start())
             later = next(schemes, None)
             yield _Token(
@@ -223,7 +233,7 @@ def _ordinary_token(text: str, token: _Token) -> str:
 def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
     # All indices still refer to original text: keep the original scheme prefix and intersect the
     # post-@ suffix with what survived the original query/fragment cut. Never retry a dropped suffix.
-    can_join = first.absolute and token.scheme == first and first.end <= token.kept_end
+    can_join = first.valid_absolute and token.scheme == first and first.end <= token.kept_end
     if not can_join or last_at >= tail.kept_end - 1:
         return REDACTED
     start = last_at + 1

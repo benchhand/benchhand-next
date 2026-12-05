@@ -12,7 +12,7 @@ it points (FR-063). `logs/` is made exactly 0700 when absent (FR-065). The file 
 never through a link, and made exactly 0600 by its handle, whatever the umask (FR-065).
 
 `StorageLog.write` writes one line by the rules of a finding (`storage.privacy.scrubbed`): each URL written as
-its scheme, host, port and path only, when it re-parses in a known shape, and as the placeholder otherwise; an
+its scheme, host and path only, when it re-parses in a known shape, and as the placeholder otherwise; an
 SCP-like form's userinfo removed, whatever whitespace, quote, `<`, `>` or `=` sets it apart; the home folder
 shown as `~` by its given and its resolved spelling wherever a path starts, a `file:` URI's path included; and
 control characters, the newline included, escaped, so one call is one line.

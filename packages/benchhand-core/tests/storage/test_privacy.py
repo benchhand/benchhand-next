@@ -9,6 +9,7 @@ writer."""
 from __future__ import annotations
 
 import os
+import re
 import stat
 from collections.abc import Iterator
 from pathlib import Path
@@ -345,21 +346,95 @@ def test_generated_secrets_do_not_reach_the_log(anchor: ProjectAnchor, project: 
         write_variations()
 
 
-@pytest.mark.parametrize("size", [1024, 2048, 4096])
-def test_scheme_scan_has_linear_work(
-    size: int, monkeypatch: pytest.MonkeyPatch, anchor: ProjectAnchor, project: Path, home: Path
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("1https://example.invalid/p?q=SECRETMARK", "1https://example.invalid/p", id="digit"),
+        pytest.param("-https://example.invalid/p?q=SECRETMARK", "-https://example.invalid/p", id="hyphen"),
+        pytest.param(
+            "500-https://example.invalid/p?q=SECRETMARK", "500-https://example.invalid/p", id="label"
+        ),
+        pytest.param("2https://example.invalid/p#SECRETMARK", "2https://example.invalid/p", id="fragment"),
+        pytest.param("-https://u:SECRETMARK x@example.invalid/p", "-https://example.invalid/p", id="last-at"),
+        pytest.param(
+            "+.https://example.invalid/p?q=SECRETMARK", "+.https://example.invalid/p", id="plus-dot"
+        ),
+        pytest.param("://u:SECRETMARK@example.invalid", REDACTED, id="empty-scheme"),
+        pytest.param("9://example.invalid/p#SECRETMARK", REDACTED, id="no-letter"),
+        pytest.param("://u:SECRETMARK x@example.invalid", REDACTED, id="no-scheme-last-at"),
+        pytest.param(
+            "https://example.invalid 1https://example.invalid/p?q=SECRETMARK",
+            "https://example.invalid 1https://example.invalid/p",
+            id="second-url",
+        ),
+    ],
+)
+def test_every_url_separator_starts_redaction(
+    line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
-    original = privacy._scheme_char
+    written = _logged(anchor, project, home, line)
+    assert "SECRETMARK" not in written
+    assert written == f"{expected}\n"
+
+
+def test_generated_scheme_prefixes_do_not_leak(anchor: ProjectAnchor, project: Path, home: Path) -> None:
+    prefixes = st.text(alphabet="uU09+-.!:/?#[]@'()=", max_size=12)
+
+    @settings(max_examples=160, derandomize=True, database=None)
+    @given(prefix=prefixes)
+    def write_variations(prefix: str) -> None:
+        log.write(f"{prefix}://u:SECRETMARK@example.invalid/p")
+        log.write(f"{prefix}://example.invalid/p?q=SECRETMARK")
+        log.write(f"{prefix}://example.invalid/p#SECRETMARK")
+        log.write(f"{prefix}://example.invalid/p SECRETMARK u@example.invalid/p")
+        assert b"SECRETMARK" not in persisted.read()
+
+    path = project / ".benchhand" / "logs" / "storage.log"
+    with _log(anchor, "storage.log", home) as log, path.open("rb") as persisted:
+        write_variations()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param((size, split), id=f"{kind}-{size}")
+        for kind, split in (("scheme-run", False), ("control-split", True))
+        for size in (1024, 2048, 4096)
+    ],
+)
+def test_url_scan_has_linear_work(
+    case: tuple[int, bool],
+    monkeypatch: pytest.MonkeyPatch,
+    anchor: ProjectAnchor,
+    project: Path,
+    home: Path,
+) -> None:
+    scheme_char = privacy._scheme_char
+    query_pattern = privacy._QUERY_OR_FRAGMENT
     examined = 0
 
     def count(char: str) -> bool:
         nonlocal examined
         examined += 1
-        return original(char)
+        return scheme_char(char)
+
+    class CountQuery:
+        def search(self, text: str, start: int, end: int) -> re.Match[str] | None:
+            nonlocal examined
+            match = query_pattern.search(text, start, end)
+            examined += (end if match is None else match.end()) - start
+            return match
 
     monkeypatch.setattr(privacy, "_scheme_char", count)
-    line = f"{'u' * size}'u@h.example.invalid https://example.invalid/p"
-    assert _logged(anchor, project, home, line) == f"{REDACTED}@h.example.invalid https://example.invalid/p\n"
+    monkeypatch.setattr(privacy, "_QUERY_OR_FRAGMENT", CountQuery())
+    size, control_split = case
+    if control_split:
+        line = "https://example.invalid/\x01" * size
+        expected = "https://example.invalid/%01" * size
+    else:
+        line = f"{'u' * size}'u@h.example.invalid https://example.invalid/p"
+        expected = f"{REDACTED}@h.example.invalid https://example.invalid/p"
+    assert _logged(anchor, project, home, line) == f"{expected}\n"
     assert len(line) <= examined <= 3 * len(line)
 
 
