@@ -534,10 +534,10 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R16. Path safety
 
-- **Decision**: `benchhand_core.storage.paths` holds one `ProjectAnchor`, the project folder opened once by
-  its path with `O_DIRECTORY`, and one `SafeRoot` per allowed root of FR-063, each reached from the anchor one
-  part at a time with `dir_fd` and `O_NOFOLLOW`, so `.benchhand` or `design` replaced by a link is refused
-  like any deeper part. The roots and their access are FR-063's list: `design/` (read, and the setup's write
+- **Decision**: `benchhand_core.storage.paths` holds one `ProjectAnchor`, the project folder reached once from
+  `/` by `storage.ancestry`'s walk (ADR-0025), and one `SafeRoot` per allowed root of FR-063, each reached from
+  the anchor one part at a time with `dir_fd` and `O_NOFOLLOW`, so `.benchhand` or `design` replaced by a link
+  is refused like any deeper part. The roots and their access are FR-063's list: `design/` (read, and the setup's write
   of `design/product.yaml`, and spec 001's swap of its effect targets), `sealed/`, `staging/` and `objects/`
   under `.benchhand/` (read and write), `.benchhand/flow/` for spec 001 (FR-070), `.benchhand/jobs/` for
   spec 004, `.benchhand/logs/`, the two managed files, `.benchhand/` itself (create the folders only), and
@@ -560,15 +560,33 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   checked by the same rule before it is used as a path (FR-063). Each consumer's own test shows that it uses
   its root: setup, the managed files, logs, the git read and the state folder each refuse a link at an
   ancestor part.
+
+  **Protected ancestry (ADR-0025).** `benchhand_core.storage.ancestry` walks from `/` to each anchor: `/`
+  opened `O_DIRECTORY | O_NOFOLLOW`, each part opened from the folder before it without following a link, a
+  link read by `readlink` relative to its held folder and resolved by the walk, at most 40 hops, so the
+  anchor's identity is the `fstat` of the descriptor the walk produced, never a later lookup by name. The
+  folders above the anchor stay held with it. Every mutation runs inside `ancestry.mutating(*chains)`, which
+  checks each folder of each chain, from `/` down: its `fstat` owner and mode (this user's or root's, no
+  group or other write unless sticky with the next folder this user's or root's), its ACL, and that the next
+  folder's name in it still gives the held folder. A rename or a link passes both chains. The ACL probe is
+  per platform and fails closed: on Linux, `fstatfs` must give ext2/3/4, XFS, Btrfs or tmpfs, the POSIX ACL
+  xattrs are parsed and refused on a write bit in any entry but the owner's and the mask, and a
+  `system.nfs4_acl` refuses; on macOS, through `ctypes`, the file system must be local APFS or HFS+, a deny
+  entry passes, and an allow entry that grants a write-like right to anyone but the owner, or one that can't
+  be read, refuses; any other platform, and any query that is unavailable or fails, refuses. A refusal is
+  `storage.ancestry_unprotected`. `tests/storage/test_ancestry_choke.py` proves, over the source, that every
+  mutating call in the storage modules and `record/store.py` is inside the choke point.
 - **Rationale**: plan-review S1 found that the no-link rule covered only the way to a bundle. A path that is
   checked and then opened by name can be swapped for a link between the two steps (CWE-367). Walking from an
   open folder handle without following links means a swapped part fails the open instead of leaving the root.
   The analyze check (S1) then found that the list left out the git metadata, the managed files, the logs and
   the state folder, and that opening a root with `O_NOFOLLOW` on its last part alone left its ancestors
   open. The anchor closes both. The database's boundary is narrower: a swap by another process of the same
-  user between the second check and SQLite's own later opens isn't caught. That is outside the
-  constitution's single-user threat model, and the second check catches any swap made before the open
-  returns (re-check of `e1dfc952`, lead ruling 1).
+  user, or by root, between the second check and SQLite's own later opens isn't caught. No other local user
+  can make it, because every folder on the path is protected (ADR-0025), and the second check catches any
+  swap made before the open returns (re-check of `e1dfc952`, lead ruling 1). The review of PR #194 at
+  `4016dd0a` found that a placement check alone proves where a folder was, not that nobody else can move it:
+  the protected-ancestry check closes that gap for every other local user.
   Spec 011's FR-065 applies the same walk to the files a tool reports; whether one module serves both is a
   `needs-011` item in analyze.md.
 - **Alternatives**: `os.path.realpath` followed by a prefix check. Rejected: it is the check-then-use race.
