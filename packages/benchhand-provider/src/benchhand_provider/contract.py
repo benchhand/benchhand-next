@@ -16,17 +16,14 @@ import copy
 import re
 from functools import cache
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any
 
 from benchhand_contracts import ContractViolation, UnknownSchemaError, schema_at, violations
+from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.provider import protocol_schema
 
 PROTOCOL_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json"
 ADDITIONAL_PROPERTIES = "/additionalProperties"
-
-
-class _Model(Protocol):
-    def model_dump(self, **options: Any) -> Any: ...
 
 
 def schema_id(definition: str) -> str:
@@ -79,7 +76,7 @@ def _at_pointer(value: Any, pointer: str) -> Any:
     return value
 
 
-def to_wire(model: _Model) -> Any:
+def to_wire(model: ContractModel) -> Any:
     """A generated model as its JSON value: field aliases, and absent optional fields left out."""
     return model.model_dump(mode="json", by_alias=True, exclude_none=True)
 
