@@ -9,8 +9,9 @@ makes or writes anything inside it, and makes a missing folder in place. Only af
 prove, does it write the proof `.benchhand/anchored` into the project folder. A folder the user can search but not
 read is skipped only when that proof is there. Faults are injected at exact calls (an `os.fsync` that raises, or
 that kills a child process with `os._exit`), threads meet at events, and nothing waits on time. The mount table is
-faked through one seam, `store._MOUNTINFO`, since a real bind mount needs privileges. Every test runs on a copy of
-the migrated lamp-arm record in tmp_path."""
+faked through one seam, `store._MOUNTINFO`, since a real bind mount needs privileges, and macOS through another,
+`store._PLATFORM` with `store._FIRMLINKS` and `store._DATA_ROOT`, so its branch runs anywhere. Every test runs on
+a copy of the migrated lamp-arm record in tmp_path."""
 
 from __future__ import annotations
 
@@ -855,10 +856,10 @@ def fake_mount(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **fields: bytes)
 @pytest.mark.parametrize(
     "case",
     [
-        (b"/home", b"rw,ssd,subvolid=257,subvol=/home", True),
-        (b"/my\\040home", b"rw,subvolid=258,subvol=/my\\040home", True),
-        (b"/home/sub", b"rw,ssd,subvolid=257,subvol=/home", False),
-        (b"/home", b"rw,ssd,subvolid=257", False),
+        (b"/vol", b"rw,ssd,subvolid=257,subvol=/vol", True),
+        (b"/my\\040vol", b"rw,subvolid=258,subvol=/my\\040vol", True),
+        (b"/vol/sub", b"rw,ssd,subvolid=257,subvol=/vol", False),
+        (b"/vol", b"rw,ssd,subvolid=257", False),
     ],
     ids=["subvolume", "escaped-subvolume", "bind-of-a-subfolder", "no-subvol"],
 )

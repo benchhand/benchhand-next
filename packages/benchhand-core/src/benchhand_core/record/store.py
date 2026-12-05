@@ -56,10 +56,14 @@ files through one. The decisions this module takes where the spec leaves them op
   and `record-txn/`, before the first target is replaced, and each target's chain above its own folder, which its
   replace flushes, before the journal is deleted (`_flush_chain`).
 - **The project folder.** Before its transaction, every save flushes each folder from the top of the project's file
-  system down to the project folder, and makes any that is missing in place (`_anchor_project`). Only then is the
-  proof `.benchhand/anchored` written, from a top it can prove: a mount that shows its file system from its root
-  on Linux (`/proc/self/mountinfo`), the highest folder on the same device on macOS. A folder the user can search
-  but not read is skipped only when the project folder holds that proof (PR #184 review r7, ruling D; ruling B).
+  system down to the project folder, and makes any that is missing in place (`_anchor_project`). The proof
+  `.benchhand/anchored` records the proven ancestry, each folder's device and inode from that top down, and is
+  written under the record transaction lock, which also clears a dead writer's temporaries, once the transaction
+  has checked the project folder is still the one the walk proved. The top is one it can prove: a mount that shows
+  its file system from its root, or a btrfs subvolume from its own (`subvol=`), on Linux (`/proc/self/mountinfo`);
+  on macOS, the Data volume's root for a folder a firmlink leads to (`/usr/share/firmlinks`), else the highest
+  folder on the same device. A folder the user can search but not read is skipped only when the project folder
+  holds a proof whose ancestry is the chain found now (PR #184 review r7, ruling D; ruling B; bhn-9qao r2 review).
 - **Journal bounds.** `JournalLimits` carries `record.max_journal_entries` and `record.max_journal_bytes` in
   force. A caller that resolved them, from the user's and the project's files, passes `JournalLimits.resolved`;
   without one, every transaction, recovery included, and the boundary's settle of a journal take them from the
@@ -2023,7 +2027,9 @@ class RecordTransaction:
     target is replaced whole
     through a temporary file and a rename, and then the generation is bumped, the journal deleted and the locks
     released. A failure in a write restores every earlier byte, removes every created file and deletes the
-    journal before it is raised."""
+    journal before it is raised. A save passes the `anchor` its walk proved (`_anchor_project`): entering then
+    refuses a project folder that is no longer that one, before and under the locks, and writes the proof under
+    them (`_settle_anchor`)."""
 
     def __init__(
         self,
