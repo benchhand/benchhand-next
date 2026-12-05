@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -2694,6 +2695,18 @@ def _stale_record(project: Path, data: bytes = b"new bytes\n") -> str:
     return record
 
 
+def _rewrite_in_a_later_ctime_second(path: Path, data: bytes) -> None:
+    """`data` rewritten in place, the mtime restored, until the file's ctime seconds pass the ones it had (so they
+    pass the index entry's too): with size and mtime equal, only the ctime tells git the file changed."""
+    before = path.stat().st_ctime_ns // 10**9
+    deadline = time.monotonic() + 5
+    while path.stat().st_ctime_ns // 10**9 <= before:
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+        path.write_bytes(data)
+        os.utime(path, ns=(_OLD_NS, _OLD_NS))
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -2701,10 +2714,11 @@ def _stale_record(project: Path, data: bytes = b"new bytes\n") -> str:
         (("core.trustCtime=false",), b"new bytes\n", None),
         (("core.checkStat=minimal",), b"new bytes\n", None),
         (("core.trustCtime=false",), b"new, longer bytes\n", None),
+        (((), b"new bytes\n", "ctime")),
         (("core.trustCtime=false",), b"new bytes\n", "mtime"),
         (("core.trustCtime=false",), b"new bytes\n", "ita"),
     ],
-    ids=["defaults", "trustCtime=false", "checkStat=minimal", "size", "mtime", "ita"],
+    ids=["defaults", "trustCtime=false", "checkStat=minimal", "size", "ctime", "mtime", "ita"],
 )
 @pytest.mark.parametrize("where", ["repository", "global"])
 def test_the_stale_verdict_matches_git(
@@ -2721,6 +2735,8 @@ def test_the_stale_verdict_matches_git(
         assert _git(project, "config", *target, *setting.split("=", 1)).returncode == 0
     if flag == "mtime":
         os.utime(project / record, ns=(_OLD_NS + 10**9, _OLD_NS + 10**9))
+    if flag == "ctime":
+        _rewrite_in_a_later_ctime_second(project / record, data)
     if flag == "ita":
         assert _git(project, "rm", "-q", "--cached", "--", record).returncode == 0
         assert _git(project, "add", "-N", "--", record).returncode == 0
@@ -3444,10 +3460,24 @@ def test_dubious_ownership_is_its_own_finding_and_safe_directory_is_never_set(
     (folder / "git").chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     assert _track(project) == [(IGNORES_SHADOWED, _cause(GitFailure.ownership))]
-    assert "safe.directory" in (
+    assert "`git config --global --add safe.directory <project>`" in (
         ignores_module._unanswered(IGNORES_SHADOWED, GitFailure.ownership).action or ""
     )
     assert not log.exists() or all("safe.directory" not in " ".join(call) for call in _calls(log))
+
+
+def test_no_source_of_benchhand_sets_safe_directory() -> None:
+    # Ruling 10: benchhand never sets `safe.directory`, in any configuration file or `-c`. A string that is the key
+    # alone, or a `key=value` setting of it, anywhere in benchhand-core's source would be one.
+    package = Path(ignores_module.__file__).parents[1]
+    setting = []
+    for source in sorted(package.rglob("*.py")):
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                value = node.value.strip().lower()
+                if value == "safe.directory" or "safe.directory=" in value.replace(" ", ""):
+                    setting.append(source.name)
+    assert setting == []
 
 
 # --- setup's cleanup after a refused check (ruling H1) ----------------------------------------------------

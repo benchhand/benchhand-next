@@ -639,8 +639,8 @@ _UNANSWERED = {
     GitFailure.ownership: (
         "Git refused this repository as owned by another user (safe.directory), and benchhand never overrides "
         "that.",
-        "Run benchhand as the repository's owner, or add the folder to safe.directory in your git configuration "
-        "yourself, then try again.",
+        "Run benchhand as the repository's owner, or, if you trust the folder, run `git config --global --add "
+        "safe.directory <project>` yourself, then try again.",
     ),
 }
 
