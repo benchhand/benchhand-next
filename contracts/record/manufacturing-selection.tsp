@@ -13,7 +13,7 @@ namespace Records.ManufacturingSelection;
 /** Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records */
 @summary("benchhand material, process and architecture selection (design/manufacturing/selection.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-selection.schema.json")
-@extension("x-version", "1.0.1")
+@extension("x-version", "1.1.0")
 @extension(
   "allOf",
   #[
@@ -89,10 +89,14 @@ model candidate {
   };
 
   /** the quantity cost and lead time are stated at */
+  @extension("x-dimension", "count")
   quantity?: Common.quantity_fact;
 
   cost?: Common.money_fact;
+
+  @extension("x-dimension", "time")
   lead_time?: Common.quantity_fact;
+
   maintenance?: Common.text_fact;
   evidence_confidence?: Common.text;
 
@@ -130,6 +134,7 @@ model ManufacturingSelectionCandidateEvaluationsItem {
   criterion?: Common.criterion;
 
   @oneOf
+  @extension("x-dimension", "any")
   value?: Common.quantity_alias | Common.text;
 
   uncertainty?: Common.text;
