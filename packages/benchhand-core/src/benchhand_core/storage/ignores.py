@@ -714,15 +714,15 @@ _PARTIAL_CLONE = _finding(
     IGNORES_SHADOWED,
     "This repository is a partial clone or names a promisor remote, and this git is older than 2.45, so reading an "
     "object it lacks would start a fetch. The check reads no object here, so nothing may be tracked.",
-    "Use git 2.45 or later, which the check stops from fetching, or a full clone with no promisor remote, then try "
-    "again.",
+    "Fetch the missing blobs, or clone without --filter; with git 2.45 or later the check stops git from "
+    "fetching and judges the clone. Then try again.",
 )
 _MISSING_OBJECT = _finding(
     IGNORES_SHADOWED,
     "Git couldn't read an object the check must read (the last commit's tree or a .gitattributes blob), which a "
     "shallow or partial clone can lack, so the check can't tell what git will stage.",
-    "Fetch the missing objects (`git fetch --unshallow`, or `git checkout` with the network on for a partial "
-    "clone), then try again.",
+    "Fetch the missing objects (`git fetch --unshallow` for a shallow clone), or re-clone without --filter, then "
+    "try again.",
 )
 _OLD_GIT = _finding(
     IGNORES_SHADOWED,

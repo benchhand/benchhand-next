@@ -3439,6 +3439,9 @@ def test_a_partial_clone_is_refused_where_git_cant_be_stopped_from_fetching(
     _restore(clone, SealedBinaries.git)
     _fake_version(tmp_path, monkeypatch, version)
     assert _track(clone) == ([(IGNORES_SHADOWED, _PARTIAL_MESSAGE)] if refused else [])
+    if refused:  # the owner's fix (ruling 9): fetch the missing blobs, or clone without --filter
+        (action,) = [finding.action or "" for finding in check_tracking(ProjectLayout(clone), None)]
+        assert "Fetch the missing blobs, or clone without --filter" in action
     assert not fetched.exists()
 
 
