@@ -251,7 +251,9 @@ def _bounded_change() -> tuple[dict[str, Any], str]:
     """A change whose resolved after side holds a resolved, a cyclic and a raw ``$ref``, and its text."""
     defs = {"A": {"items": {"$ref": "#/$defs/A"}, "x": {"$ref": 7}}}
     cycle = {"$ref": "#/$defs/A", "$cycle": f"{WIDGET}#/$defs/A"}
-    after = {"$ref": {"$ref": "#/$defs/A", "$resolved": {"items": {"$ref": cycle}, "x": {"$ref": {"$raw": 7}}}}}
+    after = {
+        "$ref": {"$ref": "#/$defs/A", "$resolved": {"items": {"$ref": cycle}, "x": {"$ref": {"$raw": 7}}}}
+    }
     return {WIDGET: _widget({"$ref": "#/$defs/A"}, **defs)}, _canonical(after)
 
 
@@ -401,7 +403,9 @@ def test_redirecting_to_another_defs_entry_with_the_same_content_changes_the_fin
     old = {WIDGET: _widget({"$ref": "#/$defs/T"}, T=target, U=target)}
     new = {WIDGET: _widget({"$ref": "#/$defs/U"}, T=target, U=target)}
 
-    assert fingerprint(old, new, WIDGET, "/properties/name") != fingerprint(old, old, WIDGET, "/properties/name")
+    assert fingerprint(old, new, WIDGET, "/properties/name") != fingerprint(
+        old, old, WIDGET, "/properties/name"
+    )
 
 
 def _pointers(value: Any, prefix: str = "") -> list[str]:

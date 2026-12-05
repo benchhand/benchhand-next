@@ -870,7 +870,10 @@ LONG_DIGITS = "7" * 5000
 @pytest.mark.parametrize(
     ("content", "text"),
     [
-        (_table(rule=LONG_DIGITS), "malformed: not valid TOML, or a value past what the TOML parser can read"),
+        (
+            _table(rule=LONG_DIGITS),
+            "malformed: not valid TOML, or a value past what the TOML parser can read",
+        ),
         (
             f"a = {'[' * 5000}{']' * 5000}\n",
             "malformed: not valid TOML, or a value past what the TOML parser can read",
