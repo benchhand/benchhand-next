@@ -1634,13 +1634,13 @@ capabilities:
     contracts:
       - provider/manifest.schema.json
       - provider/protocol.schema.json#/$defs/CliRunParams
+      - provider/cli.schema.json
     depends_on:
       - provider-runtime
       - provider-host
     adrs:
       - 1
       - 13
-    no_tool_reason: A CLI extension point.
   - id: freecad-runtime
     title: FreeCAD provider and supported versions
     purpose: Find FreeCAD (FREECADCMD, which never falls back, then
@@ -3839,6 +3839,21 @@ tools:
       ref: docs/design-plan.md:258
     replaces:
       - preflight.py
+  - name: provider.cli
+    capability: provider-cli
+    access: read
+    input: provider/cli.schema.json#/$defs/ProviderCliReadInput
+    output: provider/protocol.schema.json#/$defs/CliRunResult
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/provider/cli.tsp:22
+    note: Runs a provider's `cli` entry of access read, which `benchhand
+      <provider> <cmd>` mounts (spec 010, FR-051 to FR-053). The contract
+      is provisional at 0.1.0. The body is a stub until spec 010 builds it.
   - name: jobs.start
     capability: job-service
     access: write
@@ -5068,6 +5083,7 @@ cli:
       ref: docs/design-plan.md:252
     note: Calls any tool through the same code path as MCP.
   - name: <provider> <cmd>
+    descriptor: provider.cli_admin
     capability: provider-cli
     status: planned
     phase: 4
