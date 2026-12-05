@@ -624,7 +624,11 @@ def test_a_journal_past_a_bound_is_not_restored_and_refuses_writes(lamp_arm: Pat
         store.recover(lamp_arm)
 
     assert caught.value.code == "record.transaction_unrecoverable"
-    assert f"record.{bound}" in caught.value.message
+    # PR #184 review r4, low: the bound is named, and its value in force, which the project set, never quoted
+    assert caught.value.message == (
+        f"the journal is past its bound record.{bound}, so writes are refused until the journal is restored or "
+        "removed by hand"
+    )
     assert record_files(lamp_arm) == left
 
 
@@ -1285,7 +1289,7 @@ def test_a_save_in_a_project_whose_settings_cant_be_read_is_refused_and_writes_n
 # --- rounds 2 and 3: the shared allocator under real contention, each lock order forced ----------------------
 
 _CONTENDER = r"""
-import dataclasses, json, sys
+import dataclasses, fcntl, json, sys
 from pathlib import Path
 
 from benchhand_core.flow.boundary import WriteBoundary
@@ -1295,6 +1299,18 @@ from benchhand_core.record import documents, store
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
 source = store.read_decision(root, plan["source"])
 product = documents.PRODUCT.path
+real_flock = fcntl.flock
+
+def flock(fd, operation):
+    # a lock another writer holds: say `blocked` before this writer waits for it, so the parent knows it contends
+    if operation == fcntl.LOCK_EX:
+        try:
+            return real_flock(fd, operation | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("blocked", flush=True)
+    return real_flock(fd, operation)
+
+fcntl.flock = flock
 turn = 0
 while sys.stdin.readline() == "go\n":  # one turn per line; the parent closes the input at the end
     slug = f"{plan['kind']}-{turn}"
@@ -1302,12 +1318,14 @@ while sys.stdin.readline() == "go\n":  # one turn per line; the parent closes th
     if plan["kind"] == "record":
         with store.RecordTransaction(root, allocates=True) as transaction:
             print("held", flush=True)
+            assert sys.stdin.readline() == "proceed\n"
             key = transaction.allocate_decision_id()
             mine = dataclasses.replace(source, slug=slug, front=source.front.model_copy(update={"id": key}))
             transaction.write(*store.render_new_decision(mine))
     else:
         with WriteBoundary(root, RecordStoreDecisionWriter()).write([product]) as session:
             print("held", flush=True)
+            assert sys.stdin.readline() == "proceed\n"
             text = session.state.files[product].decode() + f"# {slug}\n"
             outcome = session.commit(source, {product: text})
         if outcome.findings:
@@ -1317,27 +1335,33 @@ while sys.stdin.readline() == "go\n":  # one turn per line; the parent closes th
     print("done " + json.dumps(key), flush=True)
 """
 """A contender: for each `go` line it reads, it makes one new decision, through a record transaction that
-allocates or through the real write boundary. It says `held` once it holds the flow lock, its allocator's lock,
-and `done` with the id once its locks are released."""
+allocates or through the real write boundary. It says `blocked` when the flow lock is held by another writer and
+it is about to wait for it, `held` once it holds the flow lock, its allocator's lock, then waits for `proceed`
+before it allocates, and says `done` with the id once its locks are released."""
+
+
+def _send(process: subprocess.Popen[str], line: str) -> None:
+    assert process.stdin is not None
+    process.stdin.write(line)
+    process.stdin.flush()
 
 
 def _release_turn(process: subprocess.Popen[str]) -> None:
-    """Release `process` for one turn: it then waits for the flow lock, and says `held` once it holds it."""
-    assert process.stdin is not None
-    process.stdin.write("go\n")
-    process.stdin.flush()
+    """Release `process` for one turn: it then takes the flow lock, or says `blocked` and waits for it."""
+    _send(process, "go\n")
 
 
 @pytest.mark.parametrize("first", ["record", "boundary"])
 def test_a_record_writer_and_the_boundary_in_either_forced_lock_order_never_share_a_decision_id(
     lamp_arm: Path, first: str
 ) -> None:
-    """PR #184 review r2, P2, and r3 (spec 001 FR-061, spec 012 FR-005): a record writer and the real write
+    """PR #184 review r2, P2, r3 and r4 (spec 001 FR-061, spec 012 FR-005): a record writer and the real write
     boundary, each in its own process, take the flow lock in turns, `first` first, four decisions in all. Each
-    order is forced, not left to start-up: the next writer is released only once the one before it says it holds
-    the lock, so it waits on that lock, and takes it only after it. So the boundary allocates both with a flow
-    parent older than the record writer's id and, `first` the record, with none. Every decision gets the next
-    id, held by one file, the boundary's each by one commit, and none is reused."""
+    order and each overlap is forced, not left to start-up or timing: a writer that holds the lock allocates only
+    once the next one says it is `blocked` on that lock, so the two always contend and the next takes the lock
+    only after the holder released it. So the boundary allocates both with a flow parent older than the record
+    writer's id and, `first` the record, with none. Every decision gets the next id, held by one file, the
+    boundary's each by one commit, and none is reused."""
     second = "boundary" if first == "record" else "record"
     order = [first, second, first, second]
     with contextlib.ExitStack() as stack:
@@ -1355,7 +1379,9 @@ def test_a_record_writer_and_the_boundary_in_either_forced_lock_order_never_shar
         for turn, kind in enumerate(order):
             following = order[turn + 1] if turn + 1 < len(order) else None
             if following is not None:
-                _release_turn(processes[following])  # it waits on the lock `kind` holds now
+                _release_turn(processes[following])
+                assert _line(processes[following]) == "blocked\n", (turn + 1, following)  # on `kind`'s lock
+            _send(processes[kind], "proceed\n")
             line = _line(processes[kind])
             assert line.startswith("done "), (turn, kind, line)
             ids.append(json.loads(line.removeprefix("done ")))
@@ -1520,6 +1546,42 @@ def test_a_project_without_benchhand_toml_keeps_the_default_journal_bounds_with_
     )
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
     assert [finding.code for finding in store.recover(lamp_arm)] == ["record.transaction_recovered"]
+
+
+def test_a_save_and_a_recovery_under_a_dangling_benchhand_toml_link_are_refused_and_write_nothing(
+    lamp_arm: Path,
+) -> None:
+    """PR #184 review r4, P1, failing closed (spec 005 FR-081, spec 009 FR-063): the project's benchhand.toml is a
+    dangling link inside the project. Its open finds no file, yet the entry is there, so it is no missing file and
+    the journal bounds it may lower aren't known. A real save, and a real recovery of a killed writer's journal,
+    are each refused with settings.unreadable and the errno's name, naming only the file and never the link's
+    target; neither writes a record file or any transaction state."""
+    link = lamp_arm / "benchhand.toml"
+    link.symlink_to("gone-settings.toml")
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordError) as on_save:
+        store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
+
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_FOLDER).exists()
+
+    link.unlink()
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    link.symlink_to("gone-settings.toml")
+    left = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+
+    with pytest.raises(RecordError) as on_recovery:
+        store.recover(lamp_arm)
+
+    for caught in (on_save, on_recovery):
+        assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+            ("settings.unreadable", "benchhand.toml")
+        ]
+        assert "(ENOENT)" in str(caught.value)
+        assert "gone-settings" not in str(caught.value) and str(lamp_arm) not in str(caught.value)
+    assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == left
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
 
 
 @pytest.mark.parametrize(
