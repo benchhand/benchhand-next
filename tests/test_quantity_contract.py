@@ -7,6 +7,7 @@ FR-049 to FR-051, FR-059, FR-061; SC-010, SC-014)."""
 
 from __future__ import annotations
 
+import copy
 import json
 import posixpath
 import re
@@ -666,15 +667,20 @@ def _declared_under(
 
 
 def _unit_named_fields(document: Any, pinned: set[str]) -> set[str]:
-    """The pointer of each field `document` declares, outside the `pinned` names, that ends in a unit spelling.
+    """The pointer of each field `document` declares, outside the `pinned` pointers, that ends in a unit spelling.
+    A pinned name is exempt only at its published location, so the same spelling anywhere else is a field.
     A constraint under a conditional names no field: the ordinary declaration it narrows is checked instead."""
     return {
         pointer
         for pointer, constraint in _declared_properties(document, "")
-        if not constraint
-        and UNIT_NAME.search(pointer.rsplit("/", 1)[1])
-        and pointer.rsplit("/", 1)[1] not in pinned
+        if not constraint and UNIT_NAME.search(pointer.rsplit("/", 1)[1]) and pointer not in pinned
     }
+
+
+def _pinned_at(file: str) -> set[str]:
+    """The pointers of the pinned unit-suffixed fields in the published `file`, such as `record/part.schema.json`."""
+    name = file.removeprefix("record/")
+    return {pointer for key in UNIT_SUFFIXED_FIELDS for at, _, pointer in [key.partition("#")] if at == name}
 
 
 CONDITIONAL_FIELDS = {
@@ -696,7 +702,7 @@ CONDITIONAL_FIELDS = {
 def test_the_unit_spelling_guard_finds_a_field_declared_only_under_a_conditional() -> None:
     """SC-013: a new `mass_kg` under `then` is a field; `kind` and `length_mm` under a conditional only narrow
     the fields the object declares."""
-    assert _unit_named_fields(CONDITIONAL_FIELDS, {"length_mm"}) == {
+    assert _unit_named_fields(CONDITIONAL_FIELDS, {"/properties/length_mm"}) == {
         "/allOf/0/then/properties/mass_kg",
         "/allOf/0/else/anyOf/0/properties/load_n",
         "/dependentSchemas/kind/properties/span_m",
@@ -714,15 +720,34 @@ def test_the_unit_spelling_guard_finds_a_field_declared_only_under_a_conditional
 
 def test_no_new_property_of_the_ten_record_contracts_ends_in_a_unit_spelling() -> None:
     """SC-013: beyond FR-058's suffixes, a property named for any unit of the closed list, a new `mass_kg` say,
-    is a bare number in a unit's clothes; only the 34 pinned names may end in one, in any subschema."""
+    is a bare number in a unit's clothes; only the 34 pinned names may end in one, each at its published place."""
     pinned = {pointer.rsplit("/", 1)[1] for pointer in UNIT_SUFFIXED_FIELDS}
     assert len(pinned) == 34
     found = {
         f"{file}#{pointer}"
         for file in QUANTITY_PROPERTIES
-        for pointer in _unit_named_fields(PUBLISHED[file], pinned)
+        for pointer in _unit_named_fields(PUBLISHED[file], _pinned_at(file))
     }
     assert found == set()
+
+
+def test_a_pinned_unit_spelling_under_an_unrelated_object_is_flagged() -> None:
+    """SC-013: the exemption is keyed by file and pointer. A new `rod_length_mm`, a pinned spelling, declared
+    under an unrelated object's `then.properties` is a new field, not the pinned mechanism one."""
+    file = "record/assembly.schema.json"
+    assert "/$defs/mechanism/properties/rod_length_mm" in _pinned_at(file)
+    document = copy.deepcopy(PUBLISHED[file])
+    document["$defs"]["bracket"] = {
+        "type": "object",
+        "properties": {"kind": {"type": "string"}},
+        "allOf": [
+            {
+                "if": {"properties": {"kind": {"const": "rod"}}},
+                "then": {"properties": {"rod_length_mm": {"type": "number"}}},
+            }
+        ],
+    }
+    assert _unit_named_fields(document, _pinned_at(file)) == {"/$defs/bracket/allOf/0/then/properties/rod_length_mm"}
 
 
 @pytest.mark.skipif(
