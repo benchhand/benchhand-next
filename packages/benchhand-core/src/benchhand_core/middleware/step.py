@@ -26,6 +26,9 @@ from benchhand_contracts import Envelope, violations
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 from pydantic import BaseModel
 
+from benchhand_core.envelope.warm import (
+    NO_PROVIDER_RAN as NO_PROVIDER_RAN,  # spec 008 owns it; steps import it here
+)
 from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.middleware.containment import (
     ContainedFile,
@@ -39,9 +42,6 @@ from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
     from collections.abc import Buffer
-
-NO_PROVIDER_RAN = "no provider ran"
-"""The ``warm_reason`` of a result whose work ran in no provider, which carries ``warm`` true (spec 008, FR-003)."""
 
 JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
