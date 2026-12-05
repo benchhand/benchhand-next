@@ -65,8 +65,12 @@ What this module does not guard against (single-user threat model, FR-063):
 - The manifest's entry count counts a key given twice each time it is given, so a manifest whose parse would
   keep fewer entries can be refused: the count never falls below the parse's. Once the count passes, the
   generated model parses the bounded bytes and holds what it parses.
-- Within FR-063's single-user threat model, only this user can write into a 0700 folder this user owns, so no
-  other user can swap an entry in the staging folder.
+- Within FR-063's threat model, other local users, every folder from `/` down to the assembly folder is checked
+  out of their reach before the assembly folder is made, before each entry an `Assembly` makes, and before its
+  cleanup removes anything (`Folder.protected`): owned by this user or root, and writable by group or others
+  only with the sticky bit over a folder this user or root owns. A breach gives `storage.path_refused` and
+  nothing is made or removed. So no other user can move the staging folder out of `.benchhand` or swap an entry
+  in it; a move by this user's own processes is outside the model.
 - An entry a build makes in its folder by any route but its `Assembly`, by an `os` call or another walk of the
   root, isn't counted against the budgets. A cleanup that meets such entries past a budget, or an entry moved or
   replaced while it ran, stops there and reports it beside the primary refusal; what it hadn't removed stays for
@@ -78,6 +82,7 @@ What this module does not guard against (single-user threat model, FR-063):
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import itertools
 import json
@@ -281,6 +286,16 @@ def _unreadable() -> BoundsRefusal:
     )
 
 
+def _unread(error: OSError) -> BoundsRefusal:
+    """`objects.manifest_unreadable` for a read or a close that failed, naming at most the errno: the error's own
+    text may hold a host path."""
+    name = errno.errorcode.get(error.errno or 0)
+    suffix = f" ({name})" if name else ""
+    return BoundsRefusal(
+        _finding(MANIFEST_UNREADABLE, f"A bundle manifest couldn't be read, so it wasn't used{suffix}.")
+    )
+
+
 def disk_full(error: OSError) -> BoundsRefusal | None:
     """`storage.disk_full` for an `ENOSPC` or `EDQUOT`, naming the errno; None for any other error."""
     if error.errno not in _FULL_ERRNOS:
@@ -305,15 +320,16 @@ def read_manifest(
     every member of `files`, `inputs` and `parts` and every item of `binaries`, is refused before it is parsed.
     One the generated model can't parse, for any reason its parse gives (malformed JSON, bytes that aren't UTF-8,
     a document that isn't an object, a break of its contract), gives `objects.manifest_unreadable` with a fixed
-    message; the parse's error, which quotes the input, is dropped, never raised or chained. An absent manifest
-    raises `FileNotFoundError`."""
+    message; the parse's error, which quotes the input, is dropped, never raised or chained. An `OSError` while
+    the manifest is read or closed gives `objects.manifest_unreadable` too, naming at most its errno. An absent
+    manifest raises `FileNotFoundError`."""
     fd = folder.open(name)
     if isinstance(fd, PathRefusal):
         return fd
     try:
-        raw = _read_at_most(fd, budgets.max_manifest_bytes + 1)
-    finally:
-        os.close(fd)
+        raw = _read_and_close(fd, budgets.max_manifest_bytes + 1)
+    except OSError as error:
+        return _unread(error)
     if len(raw) > budgets.max_manifest_bytes:
         return _exceeded(MAX_MANIFEST_BYTES, "manifest")
     if _more_than(_entry_starts(raw), budgets.max_manifest_entries):
@@ -323,6 +339,18 @@ def read_manifest(
     except ValueError:  # a `ValidationError`, a JSON or a UTF-8 decode error: each one quotes the input
         return _unreadable()
     return manifest
+
+
+def _read_and_close(fd: int, limit: int) -> bytes:
+    """`_read_at_most` of `fd`, then its close; a read error closes it too and is the one raised."""
+    try:
+        raw = _read_at_most(fd, limit)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
+    os.close(fd)
+    return raw
 
 
 def _read_at_most(fd: int, limit: int) -> bytes:
@@ -794,7 +822,11 @@ class _Owned:
         """Remove the folder and everything in it, from its held handle, within the walk's budgets. Its name is
         checked to point at this folder before anything is removed and again before it is renamed aside; the
         aside name, random, is checked again before the folder is removed. A check that fails removes nothing
-        more and gives its finding, as does a budget the removal goes past."""
+        more and gives its finding, as does a budget the removal goes past, and so does protected ancestry that no
+        longer holds (FR-063): then nothing is removed."""
+        exposed = self.folder.protected()
+        if exposed is not None:
+            return exposed.finding
         changed = self.placed(self.name)
         if changed is not None:
             return changed

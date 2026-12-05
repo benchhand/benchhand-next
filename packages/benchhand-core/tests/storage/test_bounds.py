@@ -348,6 +348,80 @@ def test_a_manifest_behind_a_link_is_refused_unread(staging: SafeRoot, project: 
     assert result.finding.code == "storage.path_refused"
 
 
+_OS_TEXT = "disk said no at /secret/host/path"
+
+
+@pytest.mark.parametrize("failing", ["read", "close"])
+def test_a_manifest_read_or_close_error_is_unreadable_and_quotes_none_of_it(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """An `OSError` while the manifest is read, or while it is closed, gives `objects.manifest_unreadable` with a
+    fixed message naming at most the errno: neither the error's own text nor a byte of the manifest leaves."""
+    (project / ".benchhand" / "staging" / "manifest.json").write_bytes(_manifest_text(1) + _MARKER.encode())
+    real_close = os.close
+
+    def fail(*args: object) -> bytes:
+        raise OSError(errno.EIO, _OS_TEXT)
+
+    def close_then_fail(fd: int) -> None:
+        real_close(fd)
+        raise OSError(errno.EIO, _OS_TEXT)
+
+    with _folder(staging) as held:
+        if failing == "read":
+            monkeypatch.setattr(os, "read", fail)
+        else:
+            monkeypatch.setattr(os, "close", close_then_fail)
+        result = read_manifest(held, "manifest.json", Budgets.from_registry())
+        monkeypatch.undo()
+
+    refusal = _stopped(result, MANIFEST_UNREADABLE, None, tmp_path)
+    shown = refusal.finding.model_dump_json()
+    assert "EIO" in refusal.finding.message
+    assert _OS_TEXT not in shown and "secret" not in shown and _MARKER not in shown
+    assert refusal.finding.path is None
+
+
+def test_a_manifest_read_error_closes_the_manifest(
+    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".benchhand" / "staging" / "manifest.json").write_bytes(_manifest_text(1))
+    closed: list[int] = []
+    real_close = os.close
+
+    def fail(*args: object) -> bytes:
+        raise OSError(errno.EIO, _OS_TEXT)
+
+    def close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    with _folder(staging) as held:
+        monkeypatch.setattr(os, "read", fail)
+        monkeypatch.setattr(os, "close", close)
+        result = read_manifest(held, "manifest.json", Budgets.from_registry())
+        monkeypatch.undo()
+
+    assert isinstance(result, BoundsRefusal) and result.finding.code == MANIFEST_UNREADABLE
+    assert len(closed) == 1
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(closed[0])
+
+
+def test_a_memory_error_while_a_manifest_is_read_is_raised(
+    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / ".benchhand" / "staging" / "manifest.json").write_bytes(_manifest_text(1))
+
+    def fail(*args: object) -> bytes:
+        raise MemoryError
+
+    with _folder(staging) as held:
+        monkeypatch.setattr(os, "read", fail)
+        with pytest.raises(MemoryError):
+            read_manifest(held, "manifest.json", Budgets.from_registry())
+
+
 # --- the manifest's entry count: one pass, a fixed state -------------------------------------------------
 
 _MIB = 1 << 20
@@ -1230,6 +1304,129 @@ def test_a_staging_handle_whose_fstat_is_not_this_users_private_folder_is_refuse
     assert result.finding.code == PATH_REFUSED
     assert built == []
     _nothing_made(project)
+
+
+def _exposed(result: object, tmp_path: Path) -> None:
+    """`result` is the fixed protected-ancestry refusal of FR-063, naming no path."""
+    assert isinstance(result, (PathRefusal, BoundsRefusal)), result
+    assert result.finding.code == PATH_REFUSED
+    assert "another local user" in result.finding.message
+    assert result.finding.path is None and str(tmp_path) not in result.finding.model_dump_json()
+
+
+def _staged_below(tmp_path: Path) -> tuple[Path, Path]:
+    """A project with its staging folder, this user's and 0700, under `tmp_path/above/`: the folder above it and
+    the project."""
+    above = tmp_path / "above"
+    staging = above / "project" / ".benchhand" / "staging"
+    staging.mkdir(parents=True)
+    staging.chmod(0o700)
+    return above, above / "project"
+
+
+def _assemble_in(project: Path, build: Callable[[Assembly, Budgets], object]) -> object:
+    """`assemble` in the project's existing staging folder, its root walked without making anything."""
+    with ProjectAnchor.open(ProjectLayout(project)) as anchor:
+        root = anchor.root(RootName.staging)
+        assert isinstance(root, SafeRoot), root
+        with root:
+            return assemble(root, Budgets.from_registry(), build)
+
+
+@pytest.mark.parametrize(
+    ("where", "mode"),
+    [("above", 0o770), ("above", 0o757), ("project", 0o775), ("benchhand", 0o770)],
+    ids=[
+        "above-group-writable",
+        "above-others-writable",
+        "project-group-writable",
+        "benchhand-group-writable",
+    ],
+)
+def test_an_assembly_below_a_folder_another_user_could_write_is_refused_and_nothing_is_made(
+    tmp_path: Path, where: str, mode: int
+) -> None:
+    """FR-063 (lead ruling 2026-12-04): the staging folder is this user's and 0700, but a folder above it that
+    group or others may write, with no sticky bit, lets another local user move it, so no assembly folder is made
+    in it."""
+    above, project = _staged_below(tmp_path)
+    folder = {"above": above, "project": project, "benchhand": project / ".benchhand"}[where]
+    built: list[str] = []
+    folder.chmod(mode)
+    try:
+        result = _assemble_in(project, lambda held, b: built.append("x"))
+    finally:
+        folder.chmod(0o755)
+
+    _exposed(result, tmp_path)
+    assert built == []
+    _nothing_made(project)
+
+
+def test_an_assembly_below_a_folder_another_user_owns_is_refused_and_nothing_is_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner of a folder above the project is `fstat`ed on the folder the walk from `/` opened: reported as
+    another user's, it is refused."""
+    above, project = _staged_below(tmp_path)
+    target = os.stat(above)
+    real = os.fstat
+
+    def fstat(fd: int) -> os.stat_result:
+        found = real(fd)
+        if (found.st_dev, found.st_ino) != (target.st_dev, target.st_ino):
+            return found
+        values = list(found)
+        values[stat.ST_UID] = os.geteuid() + 1
+        return os.stat_result(values)
+
+    built: list[str] = []
+    monkeypatch.setattr(os, "fstat", fstat)
+    result = _assemble_in(project, lambda held, b: built.append("x"))
+    monkeypatch.undo()
+
+    _exposed(result, tmp_path)
+    assert built == []
+    _nothing_made(project)
+
+
+def test_an_assembly_below_a_sticky_folder_over_this_users_folder_runs(tmp_path: Path) -> None:
+    """A world-writable folder with the sticky bit, as `/tmp`, over a folder this user owns passes."""
+    above, project = _staged_below(tmp_path)
+    above.chmod(0o1777)
+    try:
+        result = _assemble_in(project, lambda held, b: held.path)
+    finally:
+        above.chmod(0o755)
+
+    assert isinstance(result, str) and result.startswith(ASSEMBLY_PREFIX), result
+    assert os.listdir(project / ".benchhand" / "staging") == [result]
+
+
+@pytest.mark.parametrize("make", ["create", "make_folder"])
+def test_an_entry_made_once_an_ancestor_turns_group_writable_is_refused_and_nothing_is_removed(
+    tmp_path: Path, make: str
+) -> None:
+    """The chain from `/` is checked again before each entry an `Assembly` makes and before its cleanup removes
+    anything: once a folder above turns group-writable, the entry isn't made and the cleanup stops, the folder
+    left for spec 004's start-time cleanup."""
+    above, project = _staged_below(tmp_path)
+
+    def build(held: Assembly, budgets: Budgets) -> object:
+        assert held.make_folder("kept") is None
+        above.chmod(0o770)
+        return held.create("late") if make == "create" else held.make_folder("late")
+
+    try:
+        result = _assemble_in(project, build)
+    finally:
+        above.chmod(0o755)
+
+    assert isinstance(result, BoundsRefusal), result
+    _exposed(result, tmp_path)
+    assert result.cleanup is not None and "another local user" in result.cleanup.message
+    (folder,) = os.listdir(project / ".benchhand" / "staging")
+    assert os.listdir(project / ".benchhand" / "staging" / folder) == ["kept"]
 
 
 def test_the_assembly_folder_is_made_directly_in_the_staging_folder(staging: SafeRoot, project: Path) -> None:
