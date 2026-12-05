@@ -21,6 +21,7 @@ left unflushed. Every test runs on a copy of the migrated lamp-arm record in tmp
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -91,10 +92,11 @@ def _ident(path: Path) -> Ident:
 
 @dataclass
 class NamespaceLog:
-    """Every flush, `("fsync", folder)`, and every namespace change, `(kind, folder, name, exempt, made)`, in order.
-    A change is `exempt` when no later step depends on it: a writer's own temporary, the making of a staging folder,
-    or a file or folder of a staging folder or a discard. `made` is the folder an mkdir made. `transient` are the
-    staging folders and discards."""
+    """Every flush, `("fsync", what)`, and every namespace change, `(kind, folder, name, exempt, made, entry)`, in
+    order. A flush names the folder or file it flushed. A change is `exempt` when no later step depends on it: a
+    writer's own temporary, the making of a staging folder, or a file or folder of a staging folder or a discard.
+    `made` is the folder an mkdir made. `entry` is the file or folder a rename named, or a removal removed, by its
+    device and inode. `transient` are the staging folders and discards."""
 
     events: list[tuple[Any, ...]] = field(default_factory=list)
     transient: set[Ident] = field(default_factory=set)
@@ -115,18 +117,19 @@ def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = 
     ) -> None:
         folder = _folder_of(dst_dir_fd, target)
         real["rename"](source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
-        name = os.path.basename(str(target))
+        name, entry = os.path.basename(str(target)), _entry(dst_dir_fd, target)
         if name.startswith(_LEFTOVER):
-            log.transient.add(_entry(dst_dir_fd, target))
-        log.events.append(("rename", folder, name, False, None))
+            log.transient.add(entry)
+        log.events.append(("rename", folder, name, False, None, entry))
 
     def removal(kind: str) -> Any:
         def removed(path: Any, *, dir_fd: int | None = None) -> None:
             folder = _folder_of(dir_fd, path)
             name = os.path.basename(str(path))
             exempt = folder in log.transient or name.endswith(".tmp") or name.startswith(_LEFTOVER)
+            entry = _entry(dir_fd, path)
             real[kind](path, dir_fd=dir_fd)
-            log.events.append((kind, folder, name, exempt, None))
+            log.events.append((kind, folder, name, exempt, None, entry))
 
         return removed
 
@@ -139,7 +142,7 @@ def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = 
         )  # named only by the rename to `journal`, which is flushed
         if staging:
             log.transient.add(made)
-        log.events.append(("mkdir", folder, name, staging, made))
+        log.events.append(("mkdir", folder, name, staging, made, made))
 
     monkeypatch.setattr(os, "fsync", fsync)
     monkeypatch.setattr(os, "rename", rename)
@@ -161,7 +164,7 @@ def unflushed(log: NamespaceLog, txn: Ident, pending: Iterable[Ident] = ()) -> l
             waiting.discard(event[1])
             made = {new: parent for new, parent in made.items() if parent != event[1]}
             continue
-        kind, folder, name, exempt, new = event
+        kind, folder, name, exempt, new, _ = event
         if txn in waiting and folder != txn:
             found.append(f"{kind} of {name} before the flush of record-txn/")
         if folder in made and not exempt:
@@ -213,6 +216,32 @@ def renamed(log: NamespaceLog) -> list[str]:
     return [event[2] for event in log.events if event[0] == "rename"]
 
 
+def data_unflushed(log: NamespaceLog, names: Iterable[str]) -> list[str]:
+    """Sweep (a) a2: each rename onto one of `names` whose file's own data wasn't flushed, by an `os.fsync` of that
+    file, before the rename named it (`_replace_through`), so no power loss names a file whose bytes were lost."""
+    wanted = set(names)
+    return [
+        f"{event[2]} renamed before its data was flushed"
+        for index, event in enumerate(log.events)
+        if event[0] == "rename" and event[2] in wanted and ("fsync", event[5]) not in log.events[:index]
+    ]
+
+
+def journal_flush_order(log: NamespaceLog) -> list[int]:
+    """Sweep (a) a6: the positions in the log of the first flush of each file of the journal, then of the staging
+    folder's flush, then of the rename that names it `journal` (`_fill_journal`, `_write_new`). The files are those
+    removed from the journal's own folder once it was retired."""
+    named = next(i for i, event in enumerate(log.events) if event[0] == "rename" and event[2] == "journal")
+    journal = log.events[named][5]
+    files = [event[5] for event in log.events if event[0] == "unlink" and event[1] == journal]
+    assert files, "the journal's files were removed with it"
+    flushes = [
+        log.events.index(("fsync", entry)) if ("fsync", entry) in log.events else -1 for entry in files
+    ]
+    folder = log.events.index(("fsync", journal)) if ("fsync", journal) in log.events else -1
+    return [*sorted(flushes), folder, named]
+
+
 # --- a writer that isn't killed -------------------------------------------------------------------------------
 
 
@@ -232,6 +261,11 @@ def test_a_commit_flushes_each_namespace_change_before_the_step_that_depends_on_
     assert unflushed(log, _ident(_txn(lamp_arm))) == []
     names = renamed(log)
     targets = [Path(path).name for path in writes]
+    assert data_unflushed(log, [*targets, "generation"]) == []
+    order = journal_flush_order(log)
+    assert -1 not in order and order == sorted(order), "each journal file, then staging, then the rename"
+    # three files (two targets' earlier bytes and the manifest), then staging's flush, then the rename
+    assert len(order) == 3 + 2
     assert names[0] == "journal" and names[-1].startswith(store._DISCARD_PREFIX)
     assert [name for name in names if name in targets] == targets
     assert record_files(lamp_arm) == before | {path: text.encode() for path, text in writes.items()}
@@ -263,6 +297,7 @@ def test_a_roll_back_flushes_each_restore_before_the_journal_is_retired(
 
     assert unflushed(log, _ident(_txn(lamp_arm))) == []
     names = renamed(log)
+    assert data_unflushed(log, [Path(PRODUCT).name, Path(REQUIREMENTS).name, "generation"]) == []
     assert names.count(Path(PRODUCT).name) == 2 and names.count(Path(REQUIREMENTS).name) == 2
     assert any(event[0] == "unlink" and event[2].endswith(".tmp") for event in log.events)
     assert record_files(lamp_arm) == before
@@ -507,3 +542,105 @@ def test_a_dangling_decision_folder_is_refused_by_the_allocator_never_listed_as_
         store.next_decision_id(lamp_arm)
 
     assert [finding.code for finding in caught.value.findings()] == ["record.path_refused"]
+
+
+def test_a_dangling_commits_folder_is_refused_by_the_allocator_never_listed_as_no_commits(
+    lamp_arm: Path,
+) -> None:
+    """PR #184 review r5, sweep (b) b11: the allocator also lists the write boundary's commits (spec 001, FR-061),
+    where an absent folder means no commit. A dangling link at .benchhand/flow/commits/ is refused, so no id a
+    commit there holds is given again."""
+    assert store.next_decision_id(lamp_arm) == "DR-011"  # past the record's own decisions
+    commits = lamp_arm / store.FLOW_COMMITS
+    assert not os.path.lexists(commits)
+    _dangle(commits)
+
+    with pytest.raises(RecordError) as caught:
+        store.next_decision_id(lamp_arm)
+
+    assert [finding.code for finding in caught.value.findings()] == ["record.path_refused"]
+    assert commits.is_symlink() and not (commits.parent / f"gone-{commits.name}").exists()
+
+
+def test_a_dangling_generation_is_refused_at_the_first_bump_before_any_target_is_written(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r5, sweep (b) b6: `_bump_generation` reads the generation without following a link, and a
+    missing one counts as 0. A dangling link there is refused with record.path_refused by the transaction's first
+    bump, before any target is written: never a later refusal, and never a counter written through the link."""
+    _write(lamp_arm, {documents.ASSEMBLY.path: (lamp_arm / documents.ASSEMBLY.path).read_text() + "\n"})
+    generation = lamp_arm / store.TXN_GENERATION
+    generation.unlink()
+    _dangle(generation)
+    bumps: list[str] = []
+    real_bump = store._bump_generation
+
+    def bump(walk: Any) -> None:
+        try:
+            real_bump(walk)
+        except RecordError as refusal:
+            bumps.extend(finding.code for finding in refusal.findings())
+            raise
+        bumps.append("bumped")
+
+    written: list[str] = []
+    real_write_target = store._write_target
+
+    def write_target(root: Path, path: str, text: str | bytes) -> None:
+        written.append(path)
+        real_write_target(root, path, text)
+
+    monkeypatch.setattr(store, "_bump_generation", bump)
+    monkeypatch.setattr(store, "_write_target", write_target)
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordError):
+        _write(lamp_arm, changed_pair(lamp_arm))
+
+    assert bumps[0] == "record.path_refused", "the first bump refuses"
+    assert written == [], "no target is written after it"
+    assert record_files(lamp_arm) == before
+    assert generation.is_symlink() and not (generation.parent / f"gone-{generation.name}").exists()
+
+
+@pytest.mark.parametrize(
+    "target", [PRODUCT, documents.part("LMP-0099").path], ids=["existing-file", "new-file"]
+)
+def test_a_target_swapped_for_a_dangling_link_just_before_its_late_mode_check_is_refused_and_never_replaced(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """PR #184 review r5, sweep (b) b9: `_replace_through` checks the target's mode again, without following a
+    link, just before the rename, where a missing target means a new file. The target is swapped for a dangling
+    link right before that late check. It is refused with record.path_refused there, and nothing replaces the link
+    or bumps the generation from then on: the rename never lands on the link and its target is never created."""
+    writes = _writes(lamp_arm)
+    name = Path(target).name
+    link = lamp_arm / target
+    real_mode, real_unlink = store._target_mode, os.unlink
+    seen: list[str] = []
+    marker: list[int] = []
+
+    def target_mode(folder: int, entry: str, path: str) -> int | None:
+        if entry == name:
+            seen.append("check")
+            if len(seen) == 2:  # the late check, in the same `_replace_through`
+                with contextlib.suppress(FileNotFoundError):
+                    real_unlink(entry, dir_fd=folder)
+                os.symlink(f"gone-{name}", entry, dir_fd=folder)
+                marker.append(len(log.events))
+        try:
+            return real_mode(folder, entry, path)
+        except RecordError as refusal:
+            seen.extend(finding.code for finding in refusal.findings())
+            raise
+
+    monkeypatch.setattr(store, "_target_mode", target_mode)
+    log = namespace_log(monkeypatch)
+
+    with pytest.raises(RecordError):
+        _write(lamp_arm, writes)
+
+    assert seen[:3] == ["check", "check", "record.path_refused"], "the late check refuses the link"
+    after = log.events[marker[0] :]
+    assert [event[2] for event in after if event[0] == "rename" and event[2] in (name, "generation")] == []
+    assert link.is_symlink() and not (link.parent / f"gone-{name}").exists()
