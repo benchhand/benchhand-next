@@ -32,7 +32,15 @@ these reach git, each only when the caller has it set:
   ruling 3);
 - `TMPDIR`, where git and its helpers put their temporary files.
 
-`LANG` and `LC_ALL` are always `C`, so git's output is in one locale and parses. No `GIT_*` variable of the
+`LANG` and `LC_ALL` are always `C`, so git's output is in one locale and parses. `GIT_TRACE2`, `GIT_TRACE2_PERF`
+and `GIT_TRACE2_EVENT` are always `0`, so no Trace2 target writes a file while the check runs, inside the
+repository or anywhere else (round 6, finding 7). Trace2 reads its targets from these variables first and only
+then from `trace2.normalTarget`, `trace2.perfTarget` and `trace2.eventTarget`, and git 2.39's
+`Documentation/config/trace2.txt` says each "may be overridden by" its variable and that "Trace2 config settings
+are only read from the system and global config files; repository local and worktree config files and `-c`
+command line arguments are not respected". Its `git.txt` (`GIT_TRACE2`) says a value of "0" disables the
+target. So the variables switch every target off whatever any configuration file holds. No other `GIT_*`
+variable of the
 caller reaches git: none that points it at another repository, index or object store, none that adds or
 replaces configuration (`GIT_CONFIG_*`, `GIT_CONFIG_PARAMETERS`), and none that changes how a pathspec matches
 (`GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS`). Git then reads
@@ -40,10 +48,11 @@ the repository at `root`, its system file and the user's own configuration, as t
 adds and checks out the files.
 
 The one exception is a `GitStore` the caller passes for one call: the runner itself then sets
-`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_INDEX_FILE`, `GIT_DIR` and `GIT_WORK_TREE` to
-the folders it names, so the byte oracle of `storage.oracle` writes its objects and indexes there, never into
-the repository, and asks git about a throwaway working tree that holds one attribute view. The alternate path
-is always C-quoted, so a `:` in the temporary folder's path can't split it. A store with `user_config=False`
+`GIT_OBJECT_DIRECTORY`, `GIT_INDEX_FILE`, `GIT_DIR` and `GIT_WORK_TREE` to the folders it names, so the byte
+oracle of `storage.oracle` writes its objects and indexes there, never into the repository, and asks git about
+a throwaway working tree that holds one attribute view. No call ever sets `GIT_ALTERNATE_OBJECT_DIRECTORIES` or
+writes an `objects/info/alternates` file (round 6, finding 10): a call that reads a throwaway blob names its
+throwaway object folder as the only one. A store with `user_config=False`
 also sets `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_NO_REPLACE_OBJECTS=1`, so git reads
 neither the system nor the user's configuration, only the repository's own and the command line, and honours
 no replace ref: every call in a view, and every call that builds an index or reads an object, uses it (lead
@@ -99,6 +108,8 @@ GIT_TIMEOUT_SECONDS = 30.0
 # The only variables of the caller's environment git sees; the module docstring says why each is kept.
 PASSED_VARIABLES = ("PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR")
 _LOCALE = {"LANG": "C", "LC_ALL": "C"}
+# Every Trace2 target off (round 6, finding 7); the module docstring says why the variables win over any file.
+_NO_TRACE = {"GIT_TRACE2": "0", "GIT_TRACE2_PERF": "0", "GIT_TRACE2_EVENT": "0"}
 
 _FSMONITOR = ("-c", "core.fsmonitor=false")
 _CHUNK = 65536
@@ -124,32 +135,18 @@ class GitRunError(Exception):
 
 
 def git_environment(source: Mapping[str, str]) -> dict[str, str]:
-    """The child's environment: the `PASSED_VARIABLES` that `source` sets, and the `C` locale."""
-    return {**{name: source[name] for name in PASSED_VARIABLES if name in source}, **_LOCALE}
-
-
-def _quoted(path: str) -> str:
-    """`path` C-quoted, as git reads an entry of `GIT_ALTERNATE_OBJECT_DIRECTORIES` that starts with `"`."""
-    escaped = "".join(
-        f"\\{char}"
-        if char in '"\\'
-        else f"\\{ord(char):03o}"
-        if ord(char) < 0x20 or ord(char) == 0x7F
-        else char
-        for char in path
-    )
-    return f'"{escaped}"'
+    """The child's environment: the `PASSED_VARIABLES` that `source` sets, the `C` locale and no Trace2 target."""
+    return {**{name: source[name] for name in PASSED_VARIABLES if name in source}, **_LOCALE, **_NO_TRACE}
 
 
 @dataclass(frozen=True)
 class GitStore:
-    """Throwaway folders for one git call, in place of the repository's own: `objects` as its object folder,
-    `alternates` as one more object folder it may read, `index` as its index file, `work_tree` as its working
-    tree, with `git_dir` the repository's own git folder named outright. `None` keeps the repository's.
-    `user_config=False` keeps the system and the user's configuration, and every replace ref, from git."""
+    """Throwaway folders for one git call, in place of the repository's own: `objects` as its only object
+    folder, `index` as its index file, `work_tree` as its working tree, with `git_dir` the repository's own git
+    folder named outright. `None` keeps the repository's. `user_config=False` keeps the system and the user's
+    configuration, and every replace ref, from git."""
 
     objects: Path | None = None
-    alternates: Path | None = None
     index: Path | None = None
     user_config: bool = True
     git_dir: Path | None = None
@@ -160,8 +157,6 @@ class GitStore:
         found: dict[str, str] = {}
         if self.objects is not None:
             found["GIT_OBJECT_DIRECTORY"] = str(self.objects)
-        if self.alternates is not None:
-            found["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = _quoted(str(self.alternates))
         if self.index is not None:
             found["GIT_INDEX_FILE"] = str(self.index)
         if self.git_dir is not None:

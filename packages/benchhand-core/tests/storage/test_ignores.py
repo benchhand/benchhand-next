@@ -22,6 +22,7 @@ from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage import git as git_module
 from benchhand_core.storage import ignores as ignores_module
+from benchhand_core.storage import oracle as oracle_module
 from benchhand_core.storage.git import GitFailure
 from benchhand_core.storage.ignores import (
     BINARY_EXTENSIONS,
@@ -1263,28 +1264,19 @@ def test_no_hook_runs_while_the_check_builds_its_throwaway_indexes(
     assert [path.name for path in markers.iterdir()] == ["post-index-change"]
 
 
-def _traced(home: Path, tmp_path: Path, extra: str = "") -> Path:
-    """The user's configuration traces every git command it reaches (trace2, git-config(1)) into the file returned."""
-    trace = tmp_path / "trace"
-    (home / ".gitconfig").write_text(f"[trace2]\n\tnormalTarget = {trace}\n{extra}")
-    return trace
-
-
-def _commands(trace: Path) -> list[str]:
-    """The command lines trace2 recorded, each from `git` on."""
-    return [line.split(" start ", 1)[1] for line in trace.read_text().splitlines() if " start " in line]
-
-
 def _logged_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A `git` first on `PATH` that logs each call's arguments, one call a line, then runs the real git; the file
-    it logs to. It sees every call the runner makes, whatever configuration that call reads."""
+    """A `git` first on `PATH` that logs each call, one call a line, then runs the real git; the file it logs to.
+    Each line starts with `@G=<GIT_CONFIG_GLOBAL>` and `@A=<set when GIT_ALTERNATE_OBJECT_DIRECTORIES is>`, then
+    the arguments. It sees every call the runner makes, whatever configuration that call reads."""
     real = shutil.which("git")
     assert real is not None
     folder = tmp_path / "logged-bin"
     folder.mkdir()
     log = tmp_path / "git-calls"
     (folder / "git").write_text(
-        f"#!/bin/sh\nprintf '%s ' \"$@\" >> '{log}'\necho >> '{log}'\nexec '{real}' \"$@\"\n"
+        "#!/bin/sh\n"
+        f'printf \'%s \' "@G=${{GIT_CONFIG_GLOBAL-}}" "@A=${{GIT_ALTERNATE_OBJECT_DIRECTORIES+set}}" "$@" >> \'{log}\'\n'
+        f"echo >> '{log}'\nexec '{real}' \"$@\"\n"
     )
     (folder / "git").chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
@@ -1298,23 +1290,49 @@ def _calls(log: Path) -> list[list[str]]:
 _VIEW_COMMANDS = ("check-attr", "hash-object", "cat-file", "read-tree")
 
 
+def _command(call: list[str]) -> str:
+    """The git command of a logged runner call: the first word after the runner's own and the forwarded `-c`
+    settings."""
+    rest = call[call.index("core.fsmonitor=false") + 1 :]
+    while rest[:1] == ["-c"]:
+        rest = rest[2:]
+    return rest[0] if rest else ""
+
+
 def test_every_call_in_a_view_reads_neither_the_users_nor_the_system_configuration(
     project: Path, tmp_path: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Round 4, ruling 1; round 5, ruling 1: each view's oracle gets the index build's isolated environment.
+    # Round 4, ruling 1; round 5, ruling 1: each view's oracle gets the index build's isolated environment. Round
+    # 6 switches Trace2 off, which this test used to watch, so the logging `git` reads the variable itself.
     _set_up(project, SealedBinaries.git)
     _commit(project, *_TRACKED_TEXT[:2])
-    trace = _traced(own_home, tmp_path)
     log = _logged_git(tmp_path, monkeypatch)
     assert _track(project) == []
-    ran = {
-        call[call.index("core.fsmonitor=false") + 1] for call in _calls(log) if "core.fsmonitor=false" in call
-    }
-    assert set(_VIEW_COMMANDS) <= {name for call in _calls(log) for name in call}  # they all ran
-    assert {"check-ignore", "config"} <= ran
-    traced = _commands(trace)
-    assert any(" check-ignore " in command for command in traced)  # the trace sees what reads the user's file
-    assert [command for command in traced if any(f" {name} " in command for name in _VIEW_COMMANDS)] == []
+    calls = [call for call in _calls(log) if "core.fsmonitor=false" in call]
+    assert set(_VIEW_COMMANDS) <= {_command(call) for call in calls}  # they all ran
+    assert {"check-ignore", "config"} <= {_command(call) for call in calls}
+    isolated = [call for call in calls if _command(call) in _VIEW_COMMANDS]
+    assert isolated and all(call[0] == f"@G={os.devnull}" for call in isolated)
+    real = [call for call in calls if _command(call) in ("check-ignore", "config")]
+    assert real and all(
+        call[0] == "@G=" for call in real
+    )  # these read the user's file, as the user's git does
+
+
+@pytest.mark.parametrize("target", ["normalTarget", "perfTarget", "eventTarget"])
+def test_no_trace2_target_writes_while_the_check_runs(
+    project: Path, tmp_path: Path, own_home: Path, target: str
+) -> None:
+    # Round 6, finding 7 (git.py:328): a global Trace2 target wrote inside the repository during `rev-parse`.
+    _set_up(project, SealedBinaries.git)
+    _commit(project, *_TRACKED_TEXT[:2])
+    trace = project / "trace-output"
+    (own_home / ".gitconfig").write_text(f"[trace2]\n\t{target} = {trace}\n")
+    assert _track(project) == []
+    assert _track(project, (f"{_RECORD}/model.py",)) == []
+    assert not trace.exists()
+    assert _user_git(project, own_home, "rev-parse", "--show-toplevel").returncode == 0  # the proof
+    assert trace.exists()
 
 
 _MARKING_DRIVERS = {
@@ -1625,12 +1643,18 @@ def test_the_users_line_ending_setting_reaches_every_isolated_call(
 
 @pytest.mark.usefixtures("own_home")
 def test_an_encoding_that_keeps_ascii_is_refused_for_a_planned_file(project: Path) -> None:
-    # A planned file isn't on disk yet, so only the probe is judged: it holds non-ASCII UTF-8, which an encoding
-    # that keeps ASCII (ISO-8859-1) still changes.
+    # A planned file isn't on disk yet, so the gate must refuse before the seal writes it (round 6, finding 9): an
+    # encoding that keeps ASCII (ISO-8859-1) still changes non-ASCII UTF-8, and no sentinel stands in for the
+    # planned bytes (finding 4).
     _set_up(project, SealedBinaries.git)
     (project / ".git" / "info" / "attributes").write_bytes(b"*.txt working-tree-encoding=ISO-8859-1\n")
     planned = f"{_RECORD}/notes.txt"
-    assert _attributes(project, (planned,)) == {"working-tree-encoding"}
+    assert not (project / planned).exists()
+    refused = check_tracking(ProjectLayout(project), (planned,))  # the gate, as the seal calls it
+    assert [(finding.code, "`working-tree-encoding`" in finding.message) for finding in refused] == [
+        (IGNORES_CONVERTED, True)
+    ]
+    assert not (project / planned).exists()
     data = "r\u00e9sum\u00e9\n".encode()  # the failure this prevents: git stores other bytes
     _plant(project, planned, data)
     assert _git(project, "add", "--", planned).returncode == 0
@@ -1654,7 +1678,9 @@ def test_an_encoding_only_another_views_checkout_applies_is_refused(project: Pat
     if where == "commit":
         assert _git(project, "add", "--", ".gitattributes").returncode == 0  # only HEAD encodes
     (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** encodeme\n")
-    assert _only(project, (f"{_RECORD}/new.json",), "differ between") == (IGNORES_CONVERTED,)
+    # Round 6: a planned file isn't on disk, so the encoding that view sets refuses outright (no sentinel stands
+    # in for its bytes); before, the other view's checkout oracle refused it as views that differ.
+    assert _only(project, (f"{_RECORD}/new.json",), "`working-tree-encoding`") == (IGNORES_CONVERTED,)
 
 
 def _upload_marker(clone: Path, tmp_path: Path) -> Path:
@@ -1853,7 +1879,7 @@ def test_a_linked_attributes_file_above_the_machine_folder_is_refused(project: P
     elsewhere.write_bytes(b"* text eol=crlf\n")
     _set_up(project, SealedBinaries.git)
     (project / ".gitattributes").symlink_to(elsewhere)
-    assert _only(project, None, "is a link, in conflict, too large or unreadable") == (IGNORES_CONVERTED,)
+    assert _only(project, None, "is a link, in conflict, marked") == (IGNORES_CONVERTED,)
 
 
 @pytest.mark.usefixtures("own_home")
@@ -1881,29 +1907,33 @@ def _git_at_least(major: int, minor: int) -> bool:
 _ATTRIBUTE_TREE = "attr.tree names a tree git reads attributes from"
 
 
+def _plumbing(project: Path, *args: str, stdin: str = "", **extra: str) -> str:
+    """Real git's answer to a plumbing command, with `stdin` fed to it and `extra` in its environment."""
+    found = subprocess.run(
+        ["git", "-C", str(project), *args],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        env={**_GIT_ENV, **extra},
+        check=True,
+    )
+    return found.stdout.strip()
+
+
+def _converting_tree(project: Path) -> str:
+    """A tree whose only file is a top-level `.gitattributes` holding `* text eol=crlf`, written into the
+    repository's objects."""
+    blob = _plumbing(project, "hash-object", "-w", "--stdin", stdin="* text eol=crlf\n")
+    return _plumbing(project, "mktree", stdin=f"100644 blob {blob}\t.gitattributes\n")
+
+
 @pytest.mark.parametrize("where", ["user", "repository"])
 def test_an_attribute_tree_setting_is_refused(project: Path, own_home: Path, where: str) -> None:
     # Git 2.46 and later read every attribute from the tree `attr.tree` names in place of the working tree's and
     # the index's `.gitattributes`, the managed one included; git 2.39 ignores it. A view holds files, so it can't
     # show that, and the user's setting never reached a view at all: the stricter side refuses it on any git.
     _set_up(project, SealedBinaries.git)
-    blob = subprocess.run(
-        ["git", "-C", str(project), "hash-object", "-w", "--stdin"],
-        input="* text eol=crlf\n",
-        capture_output=True,
-        text=True,
-        env=_GIT_ENV,
-        check=True,
-    )
-    listed = subprocess.run(
-        ["git", "-C", str(project), "mktree"],
-        input=f"100644 blob {blob.stdout.strip()}\t.gitattributes\n",
-        capture_output=True,
-        text=True,
-        env=_GIT_ENV,
-        check=True,
-    )
-    tree = listed.stdout.strip()
+    tree = _converting_tree(project)
     record, _ = _crlf_record(project)
     assert _track(project) == []  # no setting yet: git keeps the bytes
     if where == "user":
@@ -1946,6 +1976,344 @@ def test_first_setup_then_a_seal_on_a_fresh_repository_passes(
     _commit(fresh, _MACHINE)  # and git keeps every byte
     assert {relative: _stored(fresh, relative) for relative in planned} == planned
     assert check_tracking(ProjectLayout(fresh), tuple(planned)) == ()  # the next seal, once committed
+
+
+# --- round 6: git's lookup order per view, replacements, the config home, unproven encodings, masking flags --
+
+_DIVERGENT_VIEWS = "differ between the working tree, the index and the last commit"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_checkout_reads_the_index_first_and_the_working_tree_where_the_index_holds_none(
+    project: Path,
+) -> None:
+    # Round 6, finding 1 (oracle.py:483-509): git's checkout reads the index's `.gitattributes` first and, file by
+    # file, the working tree's where the index holds none (attr.c `read_attr`, `GIT_ATTR_CHECKOUT`). The index's
+    # managed file applies a macro that only the working tree's untracked top-level file defines.
+    _set_up(project, SealedBinaries.git)
+    _staged_attributes(project, _MANAGED_GIT + b"sealed/** convertme\n")
+    _restore(project, SealedBinaries.git)  # the working tree holds the managed content again
+    (project / GITATTRIBUTES).write_bytes(b"[attr]convertme text eol=crlf\n")  # never staged
+    record = f"{_RECORD}/model.py"
+    assert _only(project, None, _DIVERGENT_VIEWS) == (IGNORES_CONVERTED,)
+    assert _only(project, (record,), _DIVERGENT_VIEWS) == (IGNORES_CONVERTED,)
+    _plant(project, record, b"a\nb\n")  # the failure this prevents: checkin keeps LF, a checkout writes CRLF
+    _commit(project, record)
+    assert _stored(project, record) == b"a\nb\n"
+    (project / record).unlink()
+    assert _git(project, "reset", "-q", "--hard").returncode == 0
+    assert (project / record).read_bytes() == b"a\r\nb\r\n"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_commit_without_the_managed_file_is_judged_as_a_fresh_checkout_of_it_reads_it(
+    project: Path, tmp_path: Path
+) -> None:
+    # Round 6, finding 1: the managed file overlaid on `HEAD` hid what a clone of a commit that lacks it writes.
+    # The overlay is now a view of its own, and `HEAD` alone judges the files it holds.
+    (project / GITATTRIBUTES).write_bytes(b"* text eol=crlf\n")
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"a\nb\n")
+    assert _git(project, "add", "-f", "--", GITATTRIBUTES, record).returncode == 0
+    _commit(project, GITATTRIBUTES)
+    _restore(project, SealedBinaries.git)  # setup's restore: the managed files, not yet committed
+    assert _only(project, None, _DIVERGENT_VIEWS) == (IGNORES_CONVERTED,)
+    assert _only(project, (record,), _DIVERGENT_VIEWS) == (IGNORES_CONVERTED,)
+    assert _track(project, (f"{_RECORD}/new.json",)) == []  # a checkout of that commit writes no such file
+    clone = tmp_path / "clone"  # the failure this prevents
+    cloned = subprocess.run(["git", "clone", "-q", str(project), str(clone)], env=_GIT_ENV, check=False)
+    assert cloned.returncode == 0
+    assert (clone / record).read_bytes() == b"a\r\nb\r\n"
+
+
+_REPLACED = "Git could replace objects in this repository"
+
+
+def _replaced_head(project: Path) -> str:
+    """`HEAD` committed with a top-level macro that keeps the record's bytes, which `info/attributes` applies, and
+    replaced (`git replace`) by a commit whose macro converts them. Returns the record path."""
+    _set_up(project, SealedBinaries.git)
+    (project / GITATTRIBUTES).write_bytes(b"[attr]convertme -text\n")
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"a\nb\n")
+    _commit(project, GITATTRIBUTES, *_TRACKED_TEXT[:2], record)
+    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** convertme\n")
+    index = str(project.parent / "replacement-index")
+    blob = _plumbing(project, "hash-object", "-w", "--stdin", stdin="[attr]convertme text eol=crlf\n")
+    _plumbing(project, "read-tree", "HEAD", GIT_INDEX_FILE=index)
+    _plumbing(project, "update-index", "--cacheinfo", f"100644,{blob},{GITATTRIBUTES}", GIT_INDEX_FILE=index)
+    tree = _plumbing(project, "write-tree", GIT_INDEX_FILE=index)
+    other = _plumbing(project, "commit-tree", tree, "-m", "replacement", **_IDENTITY)
+    _plumbing(project, "replace", "HEAD", other)
+    return record
+
+
+_IDENTITY = {
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@example.invalid",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@example.invalid",
+}
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("where", ["loose", "packed", "linked worktree"])
+def test_a_replace_ref_is_refused_before_any_view(project: Path, tmp_path: Path, where: str) -> None:
+    # Round 6, finding 2 (git.py:174): the isolated calls honour no replace ref, so a replaced `HEAD`'s macro went
+    # unseen, and a real checkout of that `HEAD` in a linked worktree converted the record.
+    record = _replaced_head(project)
+    linked = tmp_path / "linked"
+    assert _git(project, "worktree", "add", "-q", "--detach", str(linked), "HEAD").returncode == 0
+    assert (linked / record).read_bytes() == b"a\r\nb\r\n"  # the failure this prevents
+    if where == "packed":
+        assert _git(project, "pack-refs", "--all").returncode == 0
+        assert not list((project / ".git" / "refs" / "replace").rglob("*"))  # in `packed-refs` alone
+    checked = linked if where == "linked worktree" else project
+    _restore(checked, SealedBinaries.git)
+    assert _only(checked, None, _REPLACED) == (IGNORES_CONVERTED,)
+    assert _only(checked, (record,), _REPLACED) == (IGNORES_CONVERTED,)
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("core.useReplaceRefs", "false"),
+        ("GIT_REPLACE_REF_BASE", "refs/other/"),
+        ("GIT_NO_REPLACE_OBJECTS", "1"),
+    ],
+)
+def test_a_replace_setting_or_variable_is_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    # Round 6, finding 2: each changes which replace refs the user's git honours from what the check reads.
+    _set_up(project, SealedBinaries.git)
+    assert _track(project) == []
+    if name.startswith("GIT_"):
+        monkeypatch.setenv(name, value)
+    else:
+        assert _git(project, "config", name, value).returncode == 0
+    assert _only(project, None, _REPLACED) == (IGNORES_CONVERTED,)
+    assert _only(project, (f"{_RECORD}/model.py",), _REPLACED) == (IGNORES_CONVERTED,)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_reftable_repository_is_refused(tmp_path: Path) -> None:
+    # Round 6, finding 2: reftable (git 2.45 and later) keeps refs where no plain read lists a replace ref.
+    if not _git_at_least(2, 45):
+        pytest.skip("reftable needs git 2.45")
+    fresh = tmp_path / "reftable"
+    fresh.mkdir()
+    assert _git(fresh, "init", "-q", "--ref-format=reftable").returncode == 0
+    _restore(fresh, SealedBinaries.git)
+    assert _only(fresh, None, _REPLACED) == (IGNORES_CONVERTED,)
+
+
+_CONFIG_HOME = "HOME or XDG_CONFIG_HOME is a relative path, or set and empty"
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("XDG_CONFIG_HOME", "relative-config"),
+        ("XDG_CONFIG_HOME", ""),
+        ("HOME", "relative-home"),
+        ("HOME", ""),
+    ],
+)
+def test_a_relative_or_empty_config_home_is_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    _set_up(project, SealedBinaries.git)
+    assert _track(project) == []
+    monkeypatch.setenv(name, value)
+    assert _only(project, None, _CONFIG_HOME) == (IGNORES_CONVERTED,)
+    assert _only(project, (f"{_RECORD}/model.py",), _CONFIG_HOME) == (IGNORES_CONVERTED,)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_user_macro_under_a_relative_config_home_is_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Round 6, finding 3 (git.py:100, oracle.py:521): git resolves a relative `XDG_CONFIG_HOME` from the folder it
+    # runs in, so the scratch views found no user attributes file while the user's `git add` applied its macro.
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** usermacro\n")
+    user = project / "relative-config" / "git"
+    user.mkdir(parents=True)
+    (user / "attributes").write_bytes(b"[attr]usermacro text\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "relative-config")
+    assert _only(project, None, _CONFIG_HOME) == (IGNORES_CONVERTED,)
+    record, _ = _crlf_record(project)  # the failure this prevents, from the project folder
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    added = subprocess.run(
+        ["git", "-C", str(project), "add", "--", record],
+        env={**environment, "GIT_CONFIG_NOSYSTEM": "1"},
+        check=False,
+    )
+    assert added.returncode == 0
+    assert _stored(project, record) == b"a\nb\n"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_an_encoding_is_judged_only_on_the_exact_bytes_git_will_be_given(project: Path) -> None:
+    # Round 6, finding 4 (ignores.py:859): the probe, valid UTF-8, passed `working-tree-encoding=UTF-8//IGNORE`,
+    # and `git add` then refused the planned file, which isn't UTF-8. No sentinel stands in for planned bytes.
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(b"*.txt working-tree-encoding=UTF-8//IGNORE\n")
+    planned = f"{_RECORD}/notes.txt"
+    assert not (project / planned).exists()
+    assert _only(project, (planned,), "`working-tree-encoding`") == (IGNORES_CONVERTED,)  # before it exists
+    data = b"caf\xe9\n"  # the failure this prevents
+    _plant(project, planned, data)
+    added = _git(project, "add", "--", planned)
+    assert added.returncode != 0 or _stored(project, planned) != data
+    # A seal never proves its planned bytes, even with a file there; setup judges the file's own bytes.
+    assert _only(project, (planned,), "`working-tree-encoding`") == (IGNORES_CONVERTED,)
+    assert _only(project, None, "`working-tree-encoding`") == (IGNORES_CONVERTED,)
+    (project / planned).write_bytes(b"plain\n")
+    assert _track(project) == []  # these bytes round-trip in every view
+
+
+_MASKED = "is marked assume-unchanged or skip-worktree, or git is set to trust the index"
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_a_masking_index_flag_is_refused(project: Path, flag: str) -> None:
+    # Round 6, finding 5 (ignores.py:709): with the flag set, `git add --all` keeps the index's old bytes.
+    _set_up(project, SealedBinaries.git)
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"old\n")
+    _commit(project, record, *_TRACKED_TEXT[:2])
+    assert _track(project) == []
+    assert _git(project, "update-index", flag, "--", record).returncode == 0
+    assert _only(project, None, _MASKED) == (IGNORES_SHADOWED,)
+    assert _only(project, (record,), _MASKED) == (IGNORES_SHADOWED,)
+    (project / record).write_bytes(b"new\n")  # the failure this prevents
+    assert _git(project, "add", "--all").returncode == 0
+    assert _stored(project, record) == b"old\n"
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("key", ["core.ignoreStat", "core.fsmonitor", "index.sparse"])
+def test_a_setting_that_trusts_the_index_over_the_files_is_refused(project: Path, key: str) -> None:
+    _set_up(project, SealedBinaries.git)
+    record = f"{_RECORD}/model.py"
+    assert _track(project) == []
+    assert _git(project, "config", key, "true").returncode == 0
+    assert _only(project, None, _MASKED) == (IGNORES_SHADOWED,)
+    assert _only(project, (record,), _MASKED) == (IGNORES_SHADOWED,)
+    if key == "core.ignoreStat":  # the failure this prevents: git marks what it adds assume-unchanged
+        _plant(project, record, b"old\n")
+        _commit(project, record, *_TRACKED_TEXT[:2])
+        (project / record).write_bytes(b"new\n")
+        assert _git(project, "add", "--all").returncode == 0
+        assert _stored(project, record) == b"old\n"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_flagged_attributes_file_in_the_index_is_refused(project: Path) -> None:
+    _set_up(project, SealedBinaries.git)
+    (project / GITATTRIBUTES).write_bytes(b"# no rules\n")
+    _commit(project, GITATTRIBUTES)
+    assert _track(project) == []
+    assert _git(project, "update-index", "--skip-worktree", "--", GITATTRIBUTES).returncode == 0
+    assert _only(project, None, "marked assume-unchanged or skip-worktree") == (IGNORES_CONVERTED,)
+
+
+_ATTRIBUTE_SOURCE = "GIT_ATTR_SOURCE is set"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_git_attr_source_in_benchhands_environment_is_refused(
+    project: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Lead ruling, round 6: git 2.41 and later read every attribute from the tree `GIT_ATTR_SOURCE` names, as for
+    # `attr.tree`. Only benchhand's own environment is judged; a shell the user runs later is outside the boundary.
+    _set_up(project, SealedBinaries.git)
+    tree = _converting_tree(project)
+    record, _ = _crlf_record(project)
+    assert _track(project) == []
+    monkeypatch.setenv("GIT_ATTR_SOURCE", tree)
+    assert _only(project, None, _ATTRIBUTE_SOURCE) == (IGNORES_CONVERTED,)
+    assert _only(project, (record,), _ATTRIBUTE_SOURCE) == (IGNORES_CONVERTED,)
+    if _git_at_least(2, 41):  # the failure this prevents: the tree's `* text eol=crlf` normalises the record
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        added = subprocess.run(
+            ["git", "-C", str(project), "add", "--", record],
+            env={**environment, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_SOURCE": tree},
+            check=False,
+        )
+        assert added.returncode == 0
+        assert _stored(project, record) == b"a\nb\n"
+
+
+_BUDGET = "more, or larger together, than the check reads"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_attribute_files_past_the_byte_budget_are_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Round 6, finding 8 (oracle.py:393; CWE-400): the files are counted and summed before any view is written.
+    parent = b"# parent rules\n"
+    (project / GITATTRIBUTES).write_bytes(parent)
+    _set_up(project, SealedBinaries.git)
+    total = len(parent) + len(_MANAGED_GIT)  # the two on disk; the index and `HEAD` hold none
+    monkeypatch.setattr(oracle_module, "ATTRIBUTE_BYTES_LIMIT", total, raising=False)
+    assert _track(project) == []
+    monkeypatch.setattr(oracle_module, "ATTRIBUTE_BYTES_LIMIT", total - 1, raising=False)
+    assert _only(project, None, _BUDGET) == (IGNORES_CONVERTED,)
+    assert _only(project, (f"{_RECORD}/model.py",), _BUDGET) == (IGNORES_CONVERTED,)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_more_attribute_files_than_the_budget_are_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / GITATTRIBUTES).write_bytes(b"# parent rules\n")
+    _set_up(project, SealedBinaries.git)
+    _commit(project, GITATTRIBUTES)  # the same blob in the index and `HEAD` is read once
+    monkeypatch.setattr(oracle_module, "ATTRIBUTE_FILE_LIMIT", 3, raising=False)  # two on disk, one blob
+    assert _track(project) == []
+    monkeypatch.setattr(oracle_module, "ATTRIBUTE_FILE_LIMIT", 2, raising=False)
+    assert _only(project, None, _BUDGET) == (IGNORES_CONVERTED,)
+
+
+def test_the_attribute_budget_defaults_are_pinned() -> None:
+    # ADR-0024: spec 003's limits table (research R18) names these defaults; the registry swap moves them.
+    assert (oracle_module.ATTRIBUTE_FILE_LIMIT, oracle_module.ATTRIBUTE_BYTES_LIMIT) == (
+        1000,
+        16 * 1024 * 1024,
+    )
+
+
+def test_no_call_names_an_alternate_and_no_alternates_file_is_written(
+    project: Path, tmp_path: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Round 6, finding 10: the scratch runs used an alternate; each now names its throwaway objects as its only
+    # object folder, and nothing is written to the repository's object folder or index.
+    _set_up(project, SealedBinaries.git)
+    _commit(project, _MACHINE)  # so the committed view is read
+    _plant(project, f"{_RECORD}/new.json", b'{"not": "committed"}\n')  # a blob only the scratch folder holds
+    log = _logged_git(tmp_path, monkeypatch)
+    written: list[Path] = []
+    real = shutil.rmtree
+
+    def watched(path: Any, *args: Any, **kwargs: Any) -> None:
+        written.extend(Path(path).rglob("alternates"))
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", watched)
+    assert _track(project) == []
+    assert _track(project, (f"{_RECORD}/new.json",)) == []
+    calls = [call for call in _calls(log) if "core.fsmonitor=false" in call]
+    assert any(_command(call) == "cat-file" and "--filters" in call for call in calls)  # the reads ran
+    assert [call for call in calls if call[1] != "@A="] == []
+    assert written == []
+    assert not (project / ".git" / "objects" / "info" / "alternates").exists()
 
 
 # --- setup's cleanup after a refused check (ruling H1) ----------------------------------------------------

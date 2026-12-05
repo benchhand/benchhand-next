@@ -19,21 +19,36 @@ or the object folder marks the repository as one (any is enough): `extensions.pa
 common one: a shallow clone lacks history, and the check refuses rather than reason about which command needs it.
 The configuration is read with `git config`, the markers with plain file reads; neither reads an object. A marker
 that can't be read is taken as present.
+
+`replaced` says whether git could replace an object the check reads (round 6, finding 2). The check's isolated
+calls honour no replace ref (`GIT_NO_REPLACE_OBJECTS=1`), while the user's git does, so a replaced `HEAD` or blob
+could hold attributes no view shows. Any of these is enough: a ref below `refs/replace/` in the common git folder
+or the git folder (a loose ref, any entry that isn't a folder, or a `refs/replace/` line in `packed-refs`); a
+`reftable` folder or an `extensions.refStorage` setting, whose refs no plain read can list (reftable came in git
+2.45, past the floor); `core.useReplaceRefs` set to any value (git-config(1), git 2.39); or `GIT_REPLACE_REF_BASE`
+or `GIT_NO_REPLACE_OBJECTS` set in benchhand's own environment (git 2.39 `environment.c`, git-replace(1)), which
+move or switch off the replace refs of every git it starts. Read as the promisor markers are.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_core.storage.git import GitFailure, GitRunError, run_git
 
-__all__ = ["Repository", "partial", "repository", "shallow"]
+__all__ = ["Repository", "partial", "replaced", "repository", "shallow"]
 
 # git-config(1), git 2.39: what marks a promisor remote or a partial clone. Names are matched in git's canonical
 # form (section and key in lower case), a remote's name as it stands.
 _PARTIAL = r"^(extensions\.partialclone|remote\..*\.promisor|remote\..*\.partialclonefilter)$"
+# What changes which replace refs git honours, or keeps them where no plain read finds them.
+_REPLACING = r"^(core\.usereplacerefs|extensions\.refstorage)$"
+_REPLACING_VARIABLES = ("GIT_REPLACE_REF_BASE", "GIT_NO_REPLACE_OBJECTS")
+_PACKED_REPLACE = b" refs/replace/"
+_READ_CHUNK = 65536
 
 
 @dataclass(frozen=True)
@@ -107,3 +122,53 @@ def partial(root: Path, found: Repository) -> bool:
 def shallow(found: Repository) -> bool:
     """Whether the repository is a shallow clone: a `shallow` file in its git folder or its common one."""
     return _marked(found.git_dir / "shallow") or _marked(found.common_dir / "shallow")
+
+
+def _holds_ref(folder: Path) -> bool:
+    """Whether `folder` holds, at any depth, an entry that isn't a folder; a link or an entry that can't be
+    listed counts as one."""
+    pending = [folder]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if not entry.is_dir(follow_symlinks=False):
+                        return True
+                    pending.append(Path(entry.path))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return False
+
+
+def _packed_replace(packed: Path) -> bool:
+    """Whether `packed-refs` names a ref below `refs/replace/`, read in chunks that overlap by the needle's
+    length; one that can't be read counts as naming one."""
+    tail = b""
+    try:
+        with packed.open("rb") as source:
+            while chunk := source.read(_READ_CHUNK):
+                if _PACKED_REPLACE in tail + chunk:
+                    return True
+                tail = chunk[-len(_PACKED_REPLACE) :]
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
+def replaced(root: Path, found: Repository, environ: Mapping[str, str]) -> bool:
+    """Whether git could replace an object the check reads: a replace ref, refs no plain read can list, a
+    replace setting, or a replace variable in benchhand's own environment (the module docstring)."""
+    if any(name in environ for name in _REPLACING_VARIABLES):
+        return True
+    if run_git(root, ["config", "-z", "--name-only", "--get-regexp", _REPLACING], accept=(0, 1)):
+        return True
+    folders = dict.fromkeys((found.common_dir, found.git_dir))
+    return (
+        any(_holds_ref(folder / "refs" / "replace") for folder in folders)
+        or any(_packed_replace(folder / "packed-refs") for folder in folders)
+        or _marked(found.common_dir / "reftable")
+    )

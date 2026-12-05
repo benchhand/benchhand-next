@@ -160,6 +160,7 @@ from benchhand_core.storage.oracle import (
     attribute_views,
     batches,
     decoded,
+    environment,
     fed,
     isolation,
     kept,
@@ -168,7 +169,7 @@ from benchhand_core.storage.oracle import (
     state_drivers,
 )
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
-from benchhand_core.storage.repository import Repository, partial, repository, shallow
+from benchhand_core.storage.repository import Repository, partial, replaced, repository, shallow
 
 __all__ = [
     "GITATTRIBUTES",
@@ -436,6 +437,13 @@ _TRACKING = "record tracking"
 _SHOWN_PATTERN = 200  # characters of a pattern a message shows; the whole rule is still refused
 _TOO_MANY = "it holds more entries than the check lists"
 _UNOPENED = "a folder in it could not be opened without following a link"
+_ENCODING = "working-tree-encoding"
+# git-ls-files(1) `-v`: `H` is a plain cached entry and `M` an unmerged one; every other tag (a lowercase one for
+# assume-unchanged, `S` or `s` for skip-worktree) marks an entry whose working-tree file git may skip.
+_PLAIN_TAGS = frozenset({b"H", b"M"})
+# git-config(1), git 2.39: settings under which git trusts the index or a monitor over the working tree's files.
+_MASKING = r"^(core\.ignorestat|core\.fsmonitor|index\.sparse)$"
+_FALSE = frozenset({"false", "no", "off", "0", ""})  # git-config(1): a boolean's false spellings
 
 
 class _Unlisted(Exception):
@@ -595,6 +603,21 @@ _SHALLOW_CLONE = _finding(
     "This repository is a shallow clone, so git lacks history a seal could need. Nothing may be tracked here.",
     "Fetch the full history with `git fetch --unshallow`, then try again.",
 )
+_REPLACED = _finding(
+    IGNORES_CONVERTED,
+    "Git could replace objects in this repository (a replace ref, a replace setting or variable, or refs kept "
+    "where the check can't read them), so the commit or the files git reads could hold rules the check doesn't "
+    "see.",
+    "Remove the replace refs (`git replace -d`), core.useReplaceRefs, GIT_REPLACE_REF_BASE and "
+    "GIT_NO_REPLACE_OBJECTS, and use the files ref storage, then try again.",
+)
+_MASKED = _finding(
+    IGNORES_SHADOWED,
+    "An index entry below .benchhand/ is marked assume-unchanged or skip-worktree, or git is set to trust the "
+    "index or a file system monitor over the files, so git add could keep old bytes in place of a record file.",
+    "Clear the flags with `git update-index --no-assume-unchanged --no-skip-worktree` and remove "
+    "core.ignoreStat, core.fsmonitor and index.sparse, then try again.",
+)
 _ALIASED = _finding(
     IGNORES_SHADOWED,
     "Two record file names, or a record file and an entry git or the disk already holds below .benchhand/, "
@@ -606,9 +629,11 @@ _ALIASED = _finding(
 _UNJUDGED = {
     Unsure.attribute_file: _finding(
         IGNORES_CONVERTED,
-        "A .gitattributes file that applies to a record file is a link, in conflict, too large or unreadable in "
-        "the working tree, the index or the last commit, so git's reading of it can't be judged.",
-        "Make each .gitattributes file above .benchhand/ a regular, committed file, then try again.",
+        "A .gitattributes file that applies to a record file is a link, in conflict, marked assume-unchanged or "
+        "skip-worktree, too large or unreadable in the working tree, the index or the last commit, so git's "
+        "reading of it can't be judged.",
+        "Make each .gitattributes file above .benchhand/ a regular, committed file with no index flag, then try "
+        "again.",
     ),
     Unsure.attributes_file_setting: _finding(
         IGNORES_CONVERTED,
@@ -627,6 +652,24 @@ _UNJUDGED = {
         "Git's attr.tree names a tree git reads attributes from in place of every .gitattributes file, the "
         "managed one included, so the check can't see the rules git will apply.",
         "Remove attr.tree from this repository's git configuration and from yours, then try again.",
+    ),
+    Unsure.attribute_source: _finding(
+        IGNORES_CONVERTED,
+        "GIT_ATTR_SOURCE is set, so git reads attributes from that tree in place of every .gitattributes file, "
+        "the managed one included, and the check can't see the rules git will apply.",
+        "Unset GIT_ATTR_SOURCE in the environment benchhand runs in, then try again.",
+    ),
+    Unsure.config_home: _finding(
+        IGNORES_CONVERTED,
+        "HOME or XDG_CONFIG_HOME is a relative path, or set and empty, so git finds the user's attributes and "
+        "configuration in a different place depending on where it runs.",
+        "Set HOME and XDG_CONFIG_HOME to absolute paths, or unset XDG_CONFIG_HOME, then try again.",
+    ),
+    Unsure.attribute_budget: _finding(
+        IGNORES_CONVERTED,
+        "The .gitattributes files that apply to the record files are more, or larger together, than the check "
+        "reads. Nothing may be tracked until they fit.",
+        "Merge or shorten the .gitattributes files above .benchhand/, then try again.",
     ),
 }
 
@@ -700,22 +743,44 @@ def _rule_files(names: Iterable[str]) -> list[Finding]:
 
 @dataclass(frozen=True)
 class _Indexed:
-    """The index's entries below `.benchhand/`, in any case: each path, and whether any is a gitlink."""
+    """The index's entries below `.benchhand/`, in any case: each path, whether any is a gitlink, and whether any
+    carries a tag that lets git skip its working-tree file."""
 
     paths: tuple[str, ...]
     gitlink: bool
+    masked: bool
 
 
 def _indexed(root: Path) -> _Indexed:
-    """`git ls-files -s -z` of the index's entries below `.benchhand/` in any case; it reads no object."""
-    output = run_git(root, ["ls-files", "-s", "-z", "--", _INDEXED])
+    """`git ls-files -v -s -z` of the index's entries below `.benchhand/` in any case; it reads no object. Each
+    line is `<tag> <mode> <object> <stage>\\t<path>` (git-ls-files(1), `-v`, `-s`)."""
+    output = run_git(root, ["ls-files", "-v", "-s", "-z", "--", _INDEXED])
     entries = output.split(b"\0")
     if entries.pop() != b"" or any(b"\t" not in entry for entry in entries):
         raise GitRunError(GitFailure.unreadable)
     split = [entry.partition(b"\t") for entry in entries]
+    tagged = [meta.split(b" ", 1) for meta, _, _ in split]
+    if any(len(parts) != 2 for parts in tagged):
+        raise GitRunError(GitFailure.unreadable)
     return _Indexed(
-        tuple(decoded(name) for _, _, name in split), any(meta.startswith(b"160000 ") for meta, _, _ in split)
+        tuple(decoded(name) for _, _, name in split),
+        any(rest.startswith(b"160000 ") for _, rest in tagged),
+        any(tag not in _PLAIN_TAGS for tag, _ in tagged),
     )
+
+
+def _masking(root: Path) -> bool:
+    """Whether any configuration file sets `core.ignoreStat`, `core.fsmonitor` or `index.sparse` to anything but
+    false: git then trusts the index or a monitor over a file's bytes (round 6, finding 5). Every value is read,
+    so the runner's own `-c core.fsmonitor=false` hides none."""
+    entries = run_git(root, ["config", "-z", "--get-regexp", _MASKING], accept=(0, 1)).split(b"\0")
+    if entries.pop() != b"":
+        raise GitRunError(GitFailure.unreadable)
+    for entry in entries:
+        _key, newline, value = entry.partition(b"\n")
+        if not newline or decoded(value).lower() not in _FALSE:
+            return True
+    return False
 
 
 def _aliased(names: Iterable[str]) -> list[Finding]:
@@ -849,23 +914,35 @@ class _Oracle:
     isolated: Isolation
     views: list[View]
     line_endings: bool
+    exact: frozenset[str]  # the paths whose bytes on disk are the bytes git will be given
 
     def _kept(self, path: str, fd: int | None) -> list[bool]:
-        """For each view, whether git keeps `PROBE` and, when the file exists, its own bytes, both ways."""
+        """For each view that judges `path`, whether git keeps `PROBE` and, when the file exists, its own bytes,
+        both ways."""
         flags = kept(self.isolated, self.views, path, None)
         if fd is None or not all(flags):
             return flags
         return kept(self.isolated, self.views, path, fd)
 
+    def _unproven(self, path: str, values: list[tuple[str, ...]], fd: int | None) -> bool:
+        """Whether a view sets `working-tree-encoding` on `path` while the oracle can't run on the exact bytes git
+        will be given: a planned file (the seal checks before it writes), a probe, or a file gone from the disk.
+        No sentinel stands in for those bytes (round 6, finding 4)."""
+        at = ATTRIBUTES.index(_ENCODING)
+        encoded = any(view[at] not in _QUIET for view in values)
+        return encoded and (fd is None or path not in self.exact)
+
     def judged(self, path: str, values: list[tuple[str, ...]], *, routed: bool) -> list[Finding]:
-        """The findings for `path`: none when git keeps its bytes in every view. A path on the managed LFS route
-        (`routed`) never enters the oracle: it must only be a regular file or absent. A change only a view
-        other than the working tree's makes is a checkout that could change bytes checkin kept."""
+        """The findings for `path`: none when git keeps its bytes in every view that judges it. A path on the
+        managed LFS route (`routed`) never enters the oracle: it must only be a regular file or absent. A change
+        only a view other than the working tree's makes is a checkout that could change bytes checkin kept."""
         try:
             fd = _opened(self.isolated.root, path)
         except _NotAFile:
             return [_NOT_A_FILE]
         try:
+            if not routed and self._unproven(path, values, fd):
+                return [_converted(_ENCODING)]
             flags = [True] if routed else self._kept(path, fd)
         finally:
             if fd is not None:
@@ -887,12 +964,16 @@ def _refused(
     lfs_attributes = render_gitattributes(SealedBinaries.lfs)
     provenance = lfs and all(view.managed == lfs_attributes for view in views)
     candidates = tuple(path for path in values if provenance and _routed_to_lfs(path))
-    probes = [probed(isolated, view, _route_probe(), candidates) for view in views] if candidates else []
+    probes = (
+        [probed(isolated, view, _route_probe(), view.chosen(candidates)) for view in views]
+        if candidates
+        else []
+    )
     names: list[str] = []
     routed: set[str] = set()
     for path, found_values in values.items():
         if path in candidates:
-            found = _off_route(found_values, [probe[path] for probe in probes])
+            found = _off_route(found_values, [probe[path] for probe in probes if path in probe])
         else:
             found = _driven(found_values)
         names += found
@@ -901,11 +982,19 @@ def _refused(
     return names, routed
 
 
-def _conversions(
-    root: Path, found: Repository, paths: tuple[str, ...], lfs: bool, managed: bytes
-) -> list[Finding]:
+@dataclass(frozen=True)
+class _Asked:
+    """The paths the conversion stage asks about, and those of them whose bytes on disk are the bytes git will be
+    given (setup's walked files and the managed files; never a seal's planned files or a probe)."""
+
+    paths: tuple[str, ...]
+    exact: frozenset[str]
+
+
+def _conversions(root: Path, found: Repository, asked: _Asked, lfs: bool, managed: bytes) -> list[Finding]:
     """Attributes first, from `git check-attr` in each view, which runs no driver; a driver refuses before any
-    oracle. Then the byte oracle, in each view."""
+    oracle. Then the byte oracle, in each view that judges the path."""
+    paths = asked.paths
     if len(paths) > ORACLE_PATH_LIMIT:
         return [_TOO_MANY_PATHS]
     if state_drivers(root):
@@ -914,11 +1003,12 @@ def _conversions(
         isolated = isolation(root, found, scratch)
         views = attribute_views(isolated, paths, managed)
         per_view: list[Answers] = [answers(isolated, view, paths) for view in views]
-        values = {path: [view[path] for view in per_view] for path in paths}
+        values = {path: [view[path] for view in per_view if path in view] for path in paths}
         names, routed = _refused(isolated, views, values, lfs)
         if names:
             return _named(list(dict.fromkeys(names)))  # no oracle: it could run a driver
-        oracle = _Oracle(isolated, views, line_endings=bool(_LINE_ENDINGS & isolated.forwarded))
+        line_endings = bool(_LINE_ENDINGS & isolated.forwarded)
+        oracle = _Oracle(isolated, views, line_endings, asked.exact)
         findings: list[Finding] = []
         for path in paths:
             findings += oracle.judged(path, values[path], routed=path in routed)
@@ -1109,24 +1199,32 @@ def check_tracking(project: ProjectLayout, paths: Sequence[str] | None = None) -
 def _judged(
     root: Path, planned: tuple[str, ...] | None, lfs: bool, managed: bytes, stage: list[str]
 ) -> list[Finding]:
-    """`check_tracking`'s questions to git, in order; `stage` holds the code of the one being asked. A
-    repository that could fetch is refused before any command that can read an object (lead ruling 2, round 5)."""
+    """`check_tracking`'s questions to git, in order; `stage` holds the code of the one being asked. Benchhand's own
+    environment is judged before any git call (round 6). A repository that could fetch, or replace an object, is
+    refused before any command that can read an object (lead ruling 2, round 5; round 6, finding 2)."""
+    environment(os.environ)
     found = repository(root)
     if partial(root, found):
         return [_PARTIAL_CLONE]
     if shallow(found):
         return [_SHALLOW_CLONE]
+    if replaced(root, found, os.environ):
+        return [_REPLACED]
     walk = _walked(root)
     indexed = _indexed(root)
     real = walk.files if planned is None else planned
     tracked = (*_MANAGED_PATHS, *_SEALED_PROBES)
     nested = walk.nested or any(_crosses_repository(path) for path in planned or ())
     findings = _boundaries(indexed, nested) + _aliased(_compared(real, indexed, walk))
+    if indexed.masked or _masking(root):
+        findings.append(_MASKED)
     must_track = frozenset((*tracked, *(planned or ())))
     asked = tuple(dict.fromkeys((*_FOLDER_PROBES, *tracked, *real)))
     findings += _shadowing(root, found.prefix, asked, must_track)
     findings += _rule_files((*indexed.paths, *walk.files, *real))
     stage[0] = IGNORES_CONVERTED
     sealed = (path for path in real if path.startswith(_SEALED))
-    findings += _conversions(root, found, tuple(dict.fromkeys((*tracked, *sealed))), lfs, managed)
+    exact = frozenset((*_MANAGED_PATHS, *(walk.files if planned is None else ())))
+    judged = _Asked(tuple(dict.fromkeys((*tracked, *sealed))), exact)
+    findings += _conversions(root, found, judged, lfs, managed)
     return findings

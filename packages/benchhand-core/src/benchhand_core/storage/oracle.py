@@ -92,6 +92,8 @@ from benchhand_core.storage.repository import Repository
 
 __all__ = [
     "ATTRIBUTES",
+    "ATTRIBUTE_BYTES_LIMIT",
+    "ATTRIBUTE_FILE_LIMIT",
     "FORWARDED",
     "ORACLE_PATH_LIMIT",
     "PROBE",
@@ -105,6 +107,7 @@ __all__ = [
     "attribute_views",
     "batches",
     "decoded",
+    "environment",
     "fed",
     "isolation",
     "kept",
@@ -136,6 +139,11 @@ FORWARDED = (
 # STUB(bhn-mol-9jv.9): the paths one check runs the oracle on; default 10000, ceiling 100000. Spec 009's registry
 # has no entry for it yet (ADR-0024).
 ORACLE_PATH_LIMIT = 10_000
+# STUB(bhn-mol-9jv.9): the `.gitattributes` files one check reads, from the disk, the index and the committed tree
+# together, each blob once; default 1000, ceiling 16000. Spec 009's registry has no entry for it yet (ADR-0024).
+ATTRIBUTE_FILE_LIMIT = 1_000
+# STUB(bhn-mol-9jv.9): the bytes of those files, together; default 16 MiB, ceiling 256 MiB. As above.
+ATTRIBUTE_BYTES_LIMIT = 16 * 1024 * 1024
 
 Answers = dict[str, tuple[str, ...]]  # each path's values of `ATTRIBUTES`, in that order
 
@@ -163,7 +171,7 @@ _NO_DRIVERS = tuple(
 )
 _STATE_DRIVERS = r"^(filter|diff|merge)\.(unset|unspecified)\."
 _OBJECT_ID = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?\n")
-_ENTRY = re.compile(r"([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([0-3])")
+_ENTRY = re.compile(r"([A-Za-z]) ([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([0-3])")
 _READ_CHUNK = 65536
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -176,6 +184,13 @@ class Unsure(enum.Enum):
     attributes_file_setting = "attributes_file_setting"  # `core.attributesFile` names a relative path
     sparse = "sparse"  # a sparse checkout, in which git skips the index's `.gitattributes` outside it
     attribute_tree = "attribute_tree"  # `attr.tree`: git 2.46 and later read attributes from that tree
+    attribute_source = (
+        "attribute_source"  # `GIT_ATTR_SOURCE` in benchhand's own environment (git 2.41 and later)
+    )
+    config_home = "config_home"  # `HOME` or `XDG_CONFIG_HOME` relative, or set and empty
+    attribute_budget = (
+        "attribute_budget"  # more `.gitattributes` files, or bytes of them, than the check reads
+    )
 
 
 class Unjudged(Exception):
@@ -301,6 +316,24 @@ def isolation(root: Path, repository: Repository, scratch: Scratch) -> Isolation
     return Isolation(root, repository, settings, frozenset(forwarded), scratch)
 
 
+_ATTRIBUTE_SOURCE = "GIT_ATTR_SOURCE"
+_CONFIG_HOMES = ("HOME", "XDG_CONFIG_HOME")
+
+
+def environment(environ: Mapping[str, str]) -> None:
+    """Refuses what in benchhand's own environment makes a git it starts read other attributes than every view
+    reads (round 6, findings 3 and 6): `GIT_ATTR_SOURCE` (git 2.41 and later read every attribute from that
+    tree, like `attr.tree`), and a `HOME` or `XDG_CONFIG_HOME` that is relative, or set and empty. Git resolves a
+    relative one from the folder it runs in, so the user's attributes file (`core.attributesFile`, by default
+    `$XDG_CONFIG_HOME/git/attributes` or `$HOME/.config/git/attributes`) would be one file in a view and another
+    in the repository. Once both are absolute, every run resolves that file to the same absolute path."""
+    if _ATTRIBUTE_SOURCE in environ:
+        raise Unjudged(Unsure.attribute_source)
+    for name in _CONFIG_HOMES:
+        if name in environ and not os.path.isabs(environ[name]):
+            raise Unjudged(Unsure.config_home)
+
+
 # --- the views ----------------------------------------------------------------------------------------------
 
 
@@ -308,19 +341,28 @@ def isolation(root: Path, repository: Repository, scratch: Scratch) -> Isolation
 class View:
     """One attribute view: the bytes of each `.gitattributes` it holds on a queried path's folders, by path
     from the top of the repository, the throwaway working tree that holds them, an index that doesn't exist,
-    and the bytes of the managed `.benchhand/.gitattributes` in it."""
+    the bytes of the managed `.benchhand/.gitattributes` in it, and the paths it judges, relative to the project
+    folder (`governs`; None for every path)."""
 
     files: Mapping[str, bytes]
     tree: Path
     index: Path
     managed: bytes | None
+    governs: frozenset[str] | None = None
+
+    def judges(self, path: str) -> bool:
+        return self.governs is None or path in self.governs
+
+    def chosen(self, paths: Sequence[str]) -> tuple[str, ...]:
+        """Those of `paths` this view judges, in order."""
+        return tuple(path for path in paths if self.judges(path))
 
 
-def _store(isolated: Isolation, view: View, *, alternates: Path | None = None) -> GitStore:
-    """The store of a call in `view`: the repository's git folder, the view as the working tree, no index and
-    no system or user configuration."""
+def _store(isolated: Isolation, view: View, *, objects: Path | None = None) -> GitStore:
+    """The store of a call in `view`: the repository's git folder, the view as the working tree, no index, no
+    system or user configuration, and `objects`, when given, as the only object folder."""
     return GitStore(
-        alternates=alternates,
+        objects=objects,
         index=view.index,
         user_config=False,
         git_dir=isolated.repository.git_dir,
@@ -335,7 +377,9 @@ def _parts(path: str) -> list[str]:
     return parts
 
 
-def _materialized(isolated: Isolation, files: Mapping[str, bytes]) -> View:
+def _materialized(
+    isolated: Isolation, files: Mapping[str, bytes], governs: frozenset[str] | None = None
+) -> View:
     """A view holding `files`, each written byte for byte at its path below a new throwaway working tree."""
     folder = isolated.scratch.made()
     tree = folder / "tree"
@@ -348,7 +392,7 @@ def _materialized(isolated: Isolation, files: Mapping[str, bytes]) -> View:
     except OSError:
         raise GitRunError(GitFailure.no_input) from None
     managed = files.get(f"{isolated.repository.prefix}{_MANAGED_ATTRIBUTES}")
-    return View(dict(files), tree, folder / "index", managed)
+    return View(dict(files), tree, folder / "index", managed, governs)
 
 
 def _attribute_paths(tops: Sequence[str]) -> frozenset[str]:
@@ -361,14 +405,15 @@ def _attribute_paths(tops: Sequence[str]) -> frozenset[str]:
 
 
 def _listed(root: Path, index: Path | None = None) -> bytes:
-    """`git ls-files -s -z` of every `.gitattributes` in the index, or in the throwaway `index`."""
+    """`git ls-files -v -s -z` of every `.gitattributes` in the index, or in the throwaway `index`."""
     store = GitStore(index=index, user_config=False)
-    return run_git(root, ["ls-files", "-s", "-z", "--full-name", "--", _ATTRIBUTE_FILES], store=store)
+    return run_git(root, ["ls-files", "-v", "-s", "-z", "--full-name", "--", _ATTRIBUTE_FILES], store=store)
 
 
 def _indexed(listed: bytes, wanted: frozenset[str]) -> dict[str, str]:
-    """The blob of each of `wanted` that `git ls-files -s -z` output holds. An entry at any stage but 0 or any
-    mode but 100644 is one git reads otherwise or not at all: `Unjudged`."""
+    """The blob of each of `wanted` that `git ls-files -v -s -z` output holds. An entry with any tag but `H`
+    (assume-unchanged, skip-worktree, ...: git-ls-files(1) `-t`, `-v`), at any stage but 0 or any mode but
+    100644 is one git reads otherwise or not at all: `Unjudged`."""
     entries = listed.split(b"\0")
     if entries.pop() != b"":
         raise GitRunError(GitFailure.unreadable)
@@ -381,16 +426,43 @@ def _indexed(listed: bytes, wanted: frozenset[str]) -> dict[str, str]:
         path = decoded(name)
         if path not in wanted:
             continue
-        if fields[1] != "100644" or fields[3] != "0" or path in found:
+        if fields[1] != "H" or fields[2] != "100644" or fields[4] != "0" or path in found:
             raise Unjudged(Unsure.attribute_file)
-        found[path] = fields[2]
+        found[path] = fields[3]
     return found
 
 
-def _blobs(root: Path, blobs: Mapping[str, str]) -> dict[str, bytes]:
-    """The bytes of each blob, by path; never more than `GIT_OUTPUT_LIMIT` each."""
+class _Budget:
+    """What one check reads of `.gitattributes` files, from the disk, the index and the committed tree
+    together, each blob once: past `ATTRIBUTE_FILE_LIMIT` files or `ATTRIBUTE_BYTES_LIMIT` bytes is `Unjudged`,
+    before any view is written (round 6, finding 8; CWE-400)."""
+
+    def __init__(self) -> None:
+        self.files = 0
+        self.size = 0
+        self.blobs: dict[str, bytes] = {}
+
+    def count(self, files: int) -> None:
+        self.files += files
+        if self.files > ATTRIBUTE_FILE_LIMIT:
+            raise Unjudged(Unsure.attribute_budget)
+
+    def take(self, data: bytes) -> bytes:
+        self.size += len(data)
+        if self.size > ATTRIBUTE_BYTES_LIMIT:
+            raise Unjudged(Unsure.attribute_budget)
+        return data
+
+
+def _blobs(root: Path, blobs: Mapping[str, str], budget: _Budget) -> dict[str, bytes]:
+    """The bytes of each blob, by path; never more than `GIT_OUTPUT_LIMIT` each, each blob read once, and the
+    files counted before any is read."""
     store = GitStore(user_config=False)
-    return {path: run_git(root, ["cat-file", "blob", blob], store=store) for path, blob in blobs.items()}
+    fresh = sorted(set(blobs.values()) - budget.blobs.keys())
+    budget.count(len(fresh))
+    for blob in fresh:
+        budget.blobs[blob] = budget.take(run_git(root, ["cat-file", "blob", blob], store=store))
+    return {path: budget.blobs[blob] for path, blob in blobs.items()}
 
 
 def _descend(folder: int, part: str) -> int | None:
@@ -468,7 +540,15 @@ def _head(root: Path) -> str | None:
     return output.decode().removesuffix("\n")
 
 
-def _committed(isolated: Isolation, wanted: frozenset[str]) -> dict[str, str] | None:
+@dataclass(frozen=True)
+class _Committed:
+    """The committed tree, read into the throwaway `index`: the blob of each queried `.gitattributes` in it."""
+
+    blobs: dict[str, str]
+    index: Path
+
+
+def _committed(isolated: Isolation, wanted: frozenset[str]) -> _Committed | None:
     """The blob of each of `wanted` in the committed tree, None when `HEAD` names no commit yet: `git read-tree`
     into a throwaway index, an index-building call that reads no system or user configuration (lead ruling 1)."""
     tree = _head(isolated.root)
@@ -477,7 +557,20 @@ def _committed(isolated: Isolation, wanted: frozenset[str]) -> dict[str, str] | 
     index = isolated.scratch.made() / "index"
     store = GitStore(index=index, user_config=False)
     run_git(isolated.root, [*_NO_SPLIT_INDEX, "read-tree", tree], store=store)
-    return _indexed(_listed(isolated.root, index), wanted)
+    return _Committed(_indexed(_listed(isolated.root, index), wanted), index)
+
+
+def _held(isolated: Isolation, committed: _Committed, paths: Sequence[str]) -> frozenset[str]:
+    """Those of `paths` (relative to the project folder) the committed tree holds: a fresh checkout of it writes
+    those and no others."""
+    prefix = isolated.repository.prefix
+    spec = f":(top,literal){prefix}{_MANAGED_ATTRIBUTES.split('/', 1)[0]}"
+    store = GitStore(index=committed.index, user_config=False)
+    names = run_git(isolated.root, ["ls-files", "-z", "--full-name", "--", spec], store=store).split(b"\0")
+    if names.pop() != b"":
+        raise GitRunError(GitFailure.unreadable)
+    tops = {decoded(name) for name in names}
+    return frozenset(path for path in paths if f"{prefix}{path}" in tops)
 
 
 def _overlaid(files: Mapping[str, bytes], managed_path: str, managed: bytes) -> dict[str, bytes]:
@@ -485,38 +578,90 @@ def _overlaid(files: Mapping[str, bytes], managed_path: str, managed: bytes) -> 
     return {**files} if managed_path in files else {**files, managed_path: managed}
 
 
+def _first(primary: Mapping[str, bytes], fallback: Mapping[str, bytes]) -> dict[str, bytes]:
+    """Each file as `primary` holds it, and as `fallback` does where `primary` holds none: git's lookup, file by
+    file (attr.c `read_attr`)."""
+    return {**fallback, **primary}
+
+
+def _worktree(top: Path, wanted: frozenset[str], budget: _Budget) -> dict[str, bytes]:
+    """Each of `wanted` the working tree holds, as its bytes on disk."""
+    found: dict[str, bytes] = {}
+    for path in sorted(wanted):
+        data = _on_disk(top, path)
+        if data is not None:
+            budget.count(1)
+            found[path] = budget.take(data)
+    return found
+
+
+_Plan = tuple[dict[str, bytes], frozenset[str] | None]
+
+
+def _distinct(plans: Sequence[_Plan]) -> list[_Plan]:
+    """`plans` without one that an earlier plan holding the same files already judges on as many paths."""
+    kept: list[_Plan] = []
+    for files, governs in plans:
+        if not any(files == other and judged in (None, governs) for other, judged in kept):
+            kept.append((files, governs))
+    return kept
+
+
+def _from_head(
+    isolated: Isolation,
+    paths: Sequence[str],
+    committed: _Committed,
+    sources: tuple[dict[str, bytes], bytes, _Budget],
+) -> list[_Plan]:
+    """The plans of the views `HEAD` adds: its checkout into this working tree (`HEAD` first, then the working
+    tree, file by file), the prospective view (its files and the managed file where it holds none) and, when it
+    holds no managed file, a fresh checkout of it (a clone, `git worktree add`), which judges only the paths it
+    holds, since it writes no others."""
+    worktree, managed, budget = sources
+    managed_path = f"{isolated.repository.prefix}{_MANAGED_ATTRIBUTES}"
+    files = _blobs(isolated.root, committed.blobs, budget)
+    plans: list[_Plan] = [(_first(files, worktree), None), (_overlaid(files, managed_path, managed), None)]
+    if managed_path not in files:
+        held = _held(isolated, committed, paths)
+        if held:
+            plans.append((files, held))
+    return plans
+
+
 def attribute_views(isolated: Isolation, paths: tuple[str, ...], managed: bytes) -> list[View]:
-    """The views of the working tree, the index and, when `HEAD` names a commit, the committed tree, for
-    `paths` (each relative to the project folder). The last two hold the managed `.gitattributes` at `managed`,
-    its managed content, where they hold none."""
+    """The views of `paths` (each relative to the project folder), each with the attribute lookup git really
+    uses for its direction (round 6, finding 1): checkin reads the working tree's `.gitattributes` first and the
+    index's where the disk holds none (`git add`, and `git checkout -- <path>`, which reads the same way);
+    checkout, from the index or from `HEAD`, reads that source first and the working tree's file by file where it
+    holds none (`git reset --hard`, `git read-tree -u`, `git checkout <commit>`). No real view holds a file git
+    wouldn't read. The prospective views come on top: the index's files, and `HEAD`'s, with the managed file at
+    `managed` where that source holds none, as a fresh checkout of a commit that adds it reads them. The checkin
+    view is always first. Past the `.gitattributes` budget is `Unjudged`, before any view is written."""
     prefix = isolated.repository.prefix
     wanted = _attribute_paths([f"{prefix}{path}" for path in paths])
     managed_path = f"{prefix}{_MANAGED_ATTRIBUTES}"
-    indexed = _blobs(isolated.root, _indexed(_listed(isolated.root), wanted))
-    worktree: dict[str, bytes] = {}
-    for path in sorted(wanted):
-        data = _on_disk(isolated.repository.top, path)
-        data = indexed.get(path) if data is None else data
-        if data is not None:
-            worktree[path] = data
-    views = [
-        _materialized(isolated, worktree),
-        _materialized(isolated, _overlaid(indexed, managed_path, managed)),
+    budget = _Budget()
+    indexed = _blobs(isolated.root, _indexed(_listed(isolated.root), wanted), budget)
+    worktree = _worktree(isolated.repository.top, wanted, budget)
+    plans: list[_Plan] = [
+        (_first(worktree, indexed), None),
+        (_first(indexed, worktree), None),
+        (_overlaid(indexed, managed_path, managed), None),
     ]
     committed = _committed(isolated, wanted)
     if committed is not None:
-        files = _overlaid(_blobs(isolated.root, committed), managed_path, managed)
-        views.append(_materialized(isolated, files))
-    return views
+        plans += _from_head(isolated, paths, committed, (worktree, managed, budget))
+    return [_materialized(isolated, files, governs) for files, governs in _distinct(plans)]
 
 
 def answers(isolated: Isolation, view: View, paths: tuple[str, ...]) -> Answers:
-    """`git check-attr` of `ATTRIBUTES` for each of `paths` in `view`, by path relative to the project folder."""
+    """`git check-attr` of `ATTRIBUTES` for each of `paths` that `view` judges, by path relative to the project
+    folder."""
     prefix = isolated.repository.prefix
     args = [*isolated.settings, "check-attr", "--stdin", "-z", *ATTRIBUTES]
     width = len(ATTRIBUTES)
     found: Answers = {}
-    for batch in batches(paths):
+    for batch in batches(view.chosen(paths)):
         tops = [f"{prefix}{path}" for path in batch]
         output = run_git(view.tree, args, stdin=fed(tops), store=_store(isolated, view))
         rows = records(output, 3, len(batch) * width)
@@ -604,10 +749,10 @@ def _checked_out(
     isolated: Isolation, view: View, top: str, content: _Content, blob: tuple[str, Path]
 ) -> bool:
     """Whether git's checkout of the blob at `top` in `view` gives back `content`; more bytes than it holds
-    don't."""
+    don't. The throwaway folder that holds the blob is the call's only object folder: no alternate."""
     raw, objects = blob
     args = [*_NO_DRIVERS, *isolated.settings, "cat-file", "--filters", f"--path={top}", raw]
-    store = _store(isolated, view, alternates=objects)
+    store = _store(isolated, view, objects=objects)
     try:
         found = digest_git(view.tree, args, limit=content.size, store=store)
     except GitRunError as error:
@@ -618,11 +763,14 @@ def _checked_out(
 
 
 def _kept_in(isolated: Isolation, view: View, top: str, content: _Content, blob: tuple[str, Path]) -> bool:
-    """Whether git keeps `content` at `top` in `view`, at checkin and at checkout. Git failing on them (`exit`)
-    is a change; any other failure is `GitRunError`."""
-    args = [*_NO_DRIVERS, *isolated.settings, "hash-object", f"--path={top}", "--stdin"]
+    """Whether git keeps `content` at `top` in `view`, at checkin and at checkout. Checkin writes the object, into
+    the content's throwaway object folder, as `git add` does: git dies on a conversion it can't do only when it
+    writes (convert.c `CONV_WRITE_OBJECT`; round 6, finding 4), and a bare hash only warns. Git failing on them
+    (`exit`) is a change; any other failure is `GitRunError`."""
+    args = [*_NO_DRIVERS, *isolated.settings, "hash-object", "-w", f"--path={top}", "--stdin"]
+    store = _store(isolated, view, objects=blob[1])
     try:
-        checked_in = run_git(view.tree, args, stdin=_rewound(content), store=_store(isolated, view))
+        checked_in = run_git(view.tree, args, stdin=_rewound(content), store=store)
         return _object_id(checked_in) == blob[0] and _checked_out(isolated, view, top, content, blob)
     except GitRunError as error:
         if error.reason is GitFailure.exit:
@@ -631,10 +779,11 @@ def _kept_in(isolated: Isolation, view: View, top: str, content: _Content, blob:
 
 
 def kept(isolated: Isolation, views: Sequence[View], path: str, fd: int | None) -> list[bool]:
-    """For each view, whether git keeps the bytes at `path` (relative to the project folder), at checkin and at
-    checkout: `PROBE`'s, or with `fd` the file's open there."""
+    """For each of `views` that judges `path` (relative to the project folder), in order, whether git keeps the
+    bytes there, at checkin and at checkout: `PROBE`'s, or with `fd` the file's open there."""
     top = f"{isolated.repository.prefix}{path}"
     scratch = isolated.scratch
+    views = [view for view in views if view.judges(path)]
     if fd is None:
         if scratch.probe is None:
             scratch.probe = _blob(isolated.root, _PROBE, scratch.made())
