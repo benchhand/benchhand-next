@@ -304,7 +304,9 @@ def user_folders(state_dir: Path | None = None, cache_dir: Path | None = None) -
 
 @dataclass(frozen=True)
 class _Location:
-    anchor: Path  # the project, or the state directory resolved: only for containment and the subfolder's name
+    anchor: (
+        Path  # the project, or the state directory resolved: only for containment and the subfolder's name
+    )
     folder: tuple[str, ...]  # the parts walked from the anchor to the database's folder, no link followed
     name: str  # the database file in that folder
     project_file: str | None  # in a state subfolder, the file that records the project path

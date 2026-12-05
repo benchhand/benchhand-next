@@ -56,6 +56,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.store import DECISION_FILE, FolderWalk, byte_limit
 from benchhand_core.storage import ancestry
+from benchhand_core.storage.bounds import Budgets
 from benchhand_core.storage.bundles import rename_noreplace
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -410,25 +411,28 @@ def keep_settled(root: Root, walk: FolderWalk, names: list[str], commit_id: str)
 
 # --- pruning ------------------------------------------------------------------------------------------------
 
-REMOVE_DEPTH = 32
-"""STUB(bhn-ektj): the most folders below a removed folder's own that `remove_tree` descends; past it the rest
-is kept, never removed unchecked. A commit folder nests its targets' project paths, far fewer."""
-
 _HELD_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 
+def _remove_depth() -> int:
+    """The most folders below a removed folder's own that `remove_tree` descends: the registry's
+    `storage.max_walk_depth` (research R17, R18), read on each call. Past it the rest is kept, never removed
+    unchecked."""
+    return Budgets.from_registry().max_walk_depth
+
+
 class _TooDeep(Exception):
-    """A tree deeper than `REMOVE_DEPTH`: the removal stops and keeps what is left."""
+    """A tree deeper than `_remove_depth`: the removal stops and keeps what is left."""
 
 
 def remove_tree(chain: ancestry.Held, name: str) -> bool:
     """Remove the folder `name` in `chain`'s last folder and what it holds, descriptor by descriptor, never
     following a link, every unlink and `rmdir` under the choke point with the chain of the folder it changes, so
     nothing is removed from a folder below that another local user could change (spec 003, FR-063). A breach
-    raises and keeps what is left; past `REMOVE_DEPTH` the rest is kept and this gives False. An entry already
+    raises and keeps what is left; past `_remove_depth` the rest is kept and this gives False. An entry already
     gone counts as removed; any other `OSError` raises, as `shutil.rmtree` did."""
     try:
-        _empty(chain, name, 0)
+        _empty(chain, name, 0, _remove_depth())
     except _TooDeep:
         return False
     with ancestry.mutating(chain):
@@ -439,10 +443,10 @@ def remove_tree(chain: ancestry.Held, name: str) -> bool:
     return True
 
 
-def _empty(chain: ancestry.Held, name: str, depth: int) -> None:
+def _empty(chain: ancestry.Held, name: str, depth: int, deepest: int) -> None:
     """Remove everything in the folder `name` of `chain`'s last folder, which is opened without following a link
     and must be the entry its no-follow `stat` found; a folder already gone holds nothing to remove."""
-    if depth > REMOVE_DEPTH:
+    if depth > deepest:
         raise _TooDeep
     try:
         found = os.stat(name, dir_fd=chain.fd, follow_symlinks=False)
@@ -455,17 +459,17 @@ def _empty(chain: ancestry.Held, name: str, depth: int) -> None:
             raise ancestry.Breach(chain.names[chain.anchor :] + (name,), ancestry.MOVED)
         held = chain.below((fd,), (name,))
         for entry in os.listdir(fd):
-            _remove_entry(held, entry, depth)
+            _remove_entry(held, entry, depth, deepest)
     finally:
         os.close(fd)
 
 
-def _remove_entry(held: ancestry.Held, entry: str, depth: int) -> None:
+def _remove_entry(held: ancestry.Held, entry: str, depth: int, deepest: int) -> None:
     """Remove `entry` of the folder `held`, a folder by `_empty` then `rmdir`; one already gone is left gone."""
     try:
         status = os.stat(entry, dir_fd=held.fd, follow_symlinks=False)
         if stat.S_ISDIR(status.st_mode):
-            _empty(held, entry, depth + 1)
+            _empty(held, entry, depth + 1, deepest)
             with ancestry.mutating(held):
                 os.rmdir(entry, dir_fd=held.fd)
             return

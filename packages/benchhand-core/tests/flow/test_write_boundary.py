@@ -698,8 +698,9 @@ def test_a_protected_settled_tree_is_still_pruned_whole(lamp_arm: Path) -> None:
 
 
 def test_a_tree_past_the_removal_depth_is_kept(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Past `REMOVE_DEPTH` (monkeypatched to 1) the rest is kept, never removed unchecked."""
-    monkeypatch.setattr(commits_module, "REMOVE_DEPTH", 1)
+    """Past the registry's `storage.max_walk_depth` (monkeypatched to 1) the rest is kept, never removed
+    unchecked."""
+    monkeypatch.setattr(commits_module, "_remove_depth", lambda: 1)
     assert write(lamp_arm, moved_text(lamp_arm)).written
     settled = lamp_arm / FLOW / "settled" / NEW_ID
     (settled / "a" / "b" / "c").mkdir(parents=True)

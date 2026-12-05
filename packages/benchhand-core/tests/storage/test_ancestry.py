@@ -897,7 +897,9 @@ def test_macos_an_unlisted_or_remote_file_system_refuses(
     _unprotected(_write(project), tmp_path, "file system that isn't listed")
 
 
-def test_macos_a_volume_mounted_noowners_refuses(macos: _FakeLibSystem, project: Path, tmp_path: Path) -> None:
+def test_macos_a_volume_mounted_noowners_refuses(
+    macos: _FakeLibSystem, project: Path, tmp_path: Path
+) -> None:
     """Round 1, finding 1: on a local APFS volume mounted `noowners` (`MNT_IGNORE_OWNERSHIP`) every account sees
     itself as the owner, so an owner-only mode keeps no one out."""
     macos.fs_flags = 0x1000 | 0x00200000
