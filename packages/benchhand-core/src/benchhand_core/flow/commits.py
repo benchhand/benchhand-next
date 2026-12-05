@@ -203,13 +203,12 @@ def _marker(walk: FolderWalk, commit_id: str, state: CommitState) -> _Marker:
 
 def marker_conflicts(root: Root, commit_id: str) -> tuple[str, ...]:
     """The paths of the marker names of `commit_id` that hold something other than their marker, or the
-    commit's own path when it no longer reaches a folder; none for a commit whose markers are sound. The commit
-    folder, and each marker read, passes the guarded walk of an existing child first: one another local user
-    could change gives `AncestryUnprotectedError`, so its markers never settle it."""
+    commit's own path when it no longer reaches a folder; none for a commit whose markers are sound. Each marker
+    read passes the guarded walk of an existing child first (`_marker`), and recovery reads the commit through it
+    before it gets here (`read_commit`): one another local user could change gives `AncestryUnprotectedError`."""
     commit = flow_path(root, "commits", commit_id)
     try:
         with confined_walk(root, f"{commit}/{MANIFEST}", create=False) as walk:
-            ancestry.check(walk.held)
             found = {state: _marker(walk, commit_id, state) for state in SETTLED}
     except (FlowFileError, FileNotFoundError):  # the commit's name holds a link, a file, or nothing now
         return (commit,)

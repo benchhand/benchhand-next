@@ -29,7 +29,7 @@ from ancestry_support import count_listings, foreign, lower_budgets
 from benchhand_core.flow.boundary import decision_statuses
 from benchhand_core.flow.commits import SETTLED_RETENTION_DAYS, CommitState, commit_states, prune
 from benchhand_core.record.errors import AncestryUnprotectedError
-from benchhand_core.record.store import flow_lock
+from benchhand_core.record.store import flow_lock, next_decision_id
 
 from .test_write_boundary import (
     FLOW,
@@ -284,20 +284,51 @@ def test_a_settled_folder_past_the_walk_entry_budget_refuses_the_prune_before_an
 
 
 @pytest.mark.parametrize("hostile", sorted(_HOSTILE))
+@pytest.mark.parametrize("child", [".", "nested"], ids=["settled-commit", "nested-folder"])
 def test_a_settled_commit_another_user_could_change_refuses_the_prune_until_it_is_fixed(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hostile: str
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hostile: str, child: str
 ) -> None:
-    """The settled commit folder itself fails the guarded walk: the prune refuses before it lists it, keeps every
-    file, and once the folder is private again prunes it."""
+    """The settled commit folder, or a folder nested in it, fails the guarded walk: the prune refuses before it
+    lists it, keeps every file, and once the folder is private again prunes it."""
     settled, later = _old_settled(lamp_arm, 2)
+    (settled / "nested").mkdir(mode=0o700)
+    (settled / "nested" / "kept").write_bytes(b"kept\n")
     before = files_under(settled)
-    _HOSTILE[hostile](monkeypatch, settled)
+    _HOSTILE[hostile](monkeypatch, settled / child)
     with flow_lock(lamp_arm):
         refusal = attempt(lambda: prune(lamp_arm, later))
     monkeypatch.undo()
     assert files_under(settled) == before
     _findings_quote_nothing(refusal, lamp_arm)
-    settled.chmod(0o700)  # the operator's fix
+    (settled / child).chmod(0o700)  # the operator's fix
     with flow_lock(lamp_arm):
         assert prune(lamp_arm, later) == (NEW_ID,)
     assert not settled.exists()
+
+
+@pytest.mark.parametrize("hostile", sorted(_HOSTILE))
+def test_a_commits_folder_another_user_could_change_is_never_listed_until_it_is_fixed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hostile: str
+) -> None:
+    """`.benchhand/flow/commits/` names the commits recovery settles, the decisions a reader takes as effective and
+    the ids a writer skips: another user who could write it could plant a commit with its own `.done`. Every listing
+    of it refuses (the flow's, the decision statuses' and the id allocator's), and once it is private again each
+    lists it."""
+    assert write(lamp_arm, moved_text(lamp_arm)).written
+    commits = lamp_arm / FLOW / "commits"
+    design = files_under(lamp_arm / "design")
+    _HOSTILE[hostile](monkeypatch, commits)
+    try:
+        refusals = [
+            attempt(lambda: commit_states(lamp_arm)),
+            attempt(lambda: decision_statuses(lamp_arm)),
+            attempt(lambda: next_decision_id(lamp_arm)),
+        ]
+    finally:
+        monkeypatch.undo()
+    assert files_under(lamp_arm / "design") == design
+    for refusal in refusals:
+        _findings_quote_nothing(refusal, lamp_arm)
+    commits.chmod(0o755)  # the operator's fix
+    assert commit_states(lamp_arm) == {NEW_ID: CommitState.done}
+    assert next_decision_id(lamp_arm) == "DR-012"

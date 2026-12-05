@@ -1041,7 +1041,7 @@ def remove_folder(chain: ancestry.Held, name: str, budgets: Budgets) -> None:
     try:
         if _identity(os.fstat(fd)) != _identity(found):
             raise WalkStopped(_moved())
-        held = ancestry.check_child(chain, fd, name)
+        held = chain.below((fd,), (name,))  # `count` walks it, `ancestry.check`, before anything is listed
         stopped = _Removal(budgets).count(held, 0) or _Removal(budgets).empty(held, 0)
         if stopped is not None:
             raise WalkStopped(stopped)

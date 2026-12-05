@@ -2345,7 +2345,8 @@ def _read_journal(chain: ancestry.Held, limits: JournalLimits) -> list[Earlier]:
     if fd is None:
         raise _unrecoverable("the journal is gone")
     try:
-        journal = _check_child(chain, fd, _JOURNAL_NAME, TXN_JOURNAL)
+        # the journal folder is checked with each file read below: `_read_child` walks the whole chain through it
+        journal = chain.below((fd,), (_JOURNAL_NAME,))
         manifest = _read_child(journal, _MANIFEST_NAME, TXN_JOURNAL, limits.total_bytes)
         listed_entries = _manifest_entries(manifest, limits)
         return [
