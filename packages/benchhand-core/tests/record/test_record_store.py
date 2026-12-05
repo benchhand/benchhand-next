@@ -432,7 +432,7 @@ def test_a_gate_title_that_is_one_line_with_a_visible_character_loads(lamp_arm: 
 
 
 def test_a_gate_title_holding_a_next_line_is_refused(lamp_arm: Path) -> None:
-    # U+0085 (NEL) is a line break to str.splitlines, so a one-line title refuses it (record/decision 1.3.0).
+    # U+0085 (NEL) is a line break to str.splitlines, so a one-line title refuses it (record/decision 2.0.0).
     _gate_titled(lamp_arm, "\\N")
     with pytest.raises(RecordSchemaError) as raised:
         store.load_record(lamp_arm)

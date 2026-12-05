@@ -551,7 +551,7 @@ def test_a_version_is_never_a_staged_check_the_seal_carries_or_leaves(field: str
     ]
 
 
-# --- record/decision 1.3.0: approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028) ----------
+# --- record/decision 2.0.0: approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028) ----------
 
 DECISION = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
 MANIFEST_SHA256 = "3f" * 32
@@ -649,7 +649,7 @@ def test_the_ajv_decision_validator_agrees_on_the_manifest_hash(tmp_path: Path) 
     assert json.loads(output) == [True, True, True, False, False]
 
 
-# --- record/decision 1.3.0: a title is one line and refuses every line break (#204 review r2) --------------
+# --- record/decision 2.0.0: a title is one line and refuses every line break (#204 review r2) --------------
 
 # The characters str.splitlines breaks a line at: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS.
 LINE_BREAKS = "\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"
