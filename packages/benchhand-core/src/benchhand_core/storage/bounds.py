@@ -77,7 +77,8 @@ What this module does not guard against (single-user threat model, FR-063):
   spec 004's start-time cleanup. Any other `OSError` during the cleanup, apart from a full disk, is raised.
 - The folder itself is removed by its random aside name, after a check by device and inode; an empty folder
   swapped in at that name between the check and the `rmdir` is removed in its place. `rmdir` removes only an
-  empty folder, so no file goes with it.
+  empty folder, so no file goes with it. Only this user can put a folder there, as the staging folder is this
+  user's, 0700, below protected ancestry: a race of this user's own processes, outside FR-063's model.
 """
 
 from __future__ import annotations
