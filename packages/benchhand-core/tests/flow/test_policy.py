@@ -1310,3 +1310,48 @@ def test_a_load_on_a_file_system_without_the_lock_gives_fence_unsupported(
     assert finding == expected
     assert finding.code == FENCE_UNSUPPORTED
     assert "ENOLCK" in finding.message and "raw system text" not in finding.model_dump_json()
+
+
+@pytest.mark.usefixtures("jumping_clock")
+def test_a_set_whose_flow_fence_stays_busy_refuses_with_fence_busy_and_writes_nothing(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """FR-069: while another open holds the flow folder's fence past the bounded wait, `set` returns a refused
+    outcome with the fence's own `storage.fence_busy` finding, never an escaping `FenceError`; nothing is written."""
+    with store.flow_lock(lamp_arm):
+        pass  # a writer has run: the lock file exists
+    before = _tree(lamp_arm)
+
+    fd = os.open(lamp_arm / ".benchhand" / "flow", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        outcome = _service(lamp_arm, legacy).set(DefaultChange(Mode.ask, "Ask again."), today=TODAY)
+    finally:
+        os.close(fd)
+
+    [finding] = outcome.findings
+    assert finding.code == FENCE_BUSY
+    assert outcome.decision_id is None and outcome.policy is None
+    assert _tree(lamp_arm) == before
+
+
+def test_a_set_on_a_file_system_without_the_lock_refuses_with_fence_unsupported_and_writes_nothing(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-069: a lock call that fails with `ENOLCK` gives a refused outcome with `storage.fence_unsupported`,
+    naming the errno and no system text; nothing is written unfenced."""
+    with store.flow_lock(lamp_arm):
+        pass
+    before = _tree(lamp_arm)
+
+    def flock(fd: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, "raw system text")
+
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    outcome = _service(lamp_arm, legacy).set(DefaultChange(Mode.ask, "Ask again."), today=TODAY)
+
+    [finding] = outcome.findings
+    assert finding.code == FENCE_UNSUPPORTED
+    assert "ENOLCK" in finding.message and "raw system text" not in finding.model_dump_json()
+    assert outcome.decision_id is None and outcome.policy is None
+    assert _tree(lamp_arm) == before

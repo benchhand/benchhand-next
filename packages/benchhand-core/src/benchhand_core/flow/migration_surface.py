@@ -54,6 +54,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.model import Record
+from benchhand_core.storage.fences import FenceError
 
 __all__ = [
     "NO_FACTS",
@@ -190,6 +191,8 @@ def _apply(
         return MigrationCall(_result(judged, applied=False), (failure.finding(),), refused=True)
     except RecordTooLargeError as failure:
         return MigrationCall(_result(judged, applied=False), tuple(failure.findings()), refused=True)
+    except FenceError as failure:  # FR-069: the flow fence not taken, its own finding kept
+        return MigrationCall(_result(judged, applied=False), (failure.refusal.finding,), refused=True)
     refused = not outcome.written and (
         outcome.findings or outcome.preview.status is not PreviewStatus.migrated
     )

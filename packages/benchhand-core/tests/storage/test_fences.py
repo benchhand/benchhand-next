@@ -476,6 +476,39 @@ def test_a_fence_folder_this_user_cannot_open_is_refused_with_a_fixed_finding(
 # --- shared, exclusive, and a holder's death --------------------------------------------------------------
 
 
+def test_release_unlocks_the_handle_even_while_a_duplicate_of_it_stays_open(
+    anchor: ProjectAnchor, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Held.release` takes `LOCK_UN` itself: a flock belongs to the open file description, so closing the fence's
+    handle wouldn't free it while a duplicate (`os.dup` of the public `fd`) is open. Pins that call."""
+    held = _taken(hold(anchor, FenceName.flow, exclusive=True, wait=False))
+    duplicate = os.dup(held.fd)
+    try:
+        held.release()
+        free = hold(anchor, FenceName.flow, exclusive=True, wait=False)
+        assert isinstance(free, Held)  # the contender acquires: the unlock was explicit
+        free.release()
+
+        again = _taken(hold(anchor, FenceName.flow, exclusive=True, wait=False))
+        again_duplicate = os.dup(again.fd)
+        try:
+            real_flock = fcntl.flock
+
+            def no_unlock(fd: int, operation: int) -> None:
+                if operation != fcntl.LOCK_UN:
+                    real_flock(fd, operation)
+
+            monkeypatch.setattr(fences.fcntl, "flock", no_unlock)
+            again.release()
+            monkeypatch.undo()
+            blocked = hold(anchor, FenceName.flow, exclusive=True, wait=False)
+            assert not isinstance(blocked, Held)  # the duplicate keeps the lock: nothing else unlocked it
+        finally:
+            os.close(again_duplicate)
+    finally:
+        os.close(duplicate)
+
+
 def test_two_shared_holders_coexist_and_an_exclusive_request_waits_for_both(
     anchor: ProjectAnchor, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
