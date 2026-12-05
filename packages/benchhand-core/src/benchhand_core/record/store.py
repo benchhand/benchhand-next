@@ -2064,7 +2064,7 @@ def _recover(root: Path | int, walk: FolderWalk, flow: bool, limits: JournalLimi
     restore a journal's earlier bytes and report it. A journal that can't be read or restored, or one past
     `limits`, is never treated as absent: it refuses with `record.transaction_unrecoverable`."""
     try:
-        _clear_leftovers(walk.folder)
+        _clear_leftovers(walk)
         if not _exists(walk.folder, _JOURNAL_NAME):
             return []
         entries = _read_journal(walk.folder, limits)
@@ -2084,14 +2084,16 @@ def _recover(root: Path | int, walk: FolderWalk, flow: bool, limits: JournalLimi
     return [info(TRANSACTION_RECOVERED, TXN_JOURNAL, message)]
 
 
-def _clear_leftovers(folder: int) -> None:
-    """Remove what an interrupted journal write or delete left in `folder`, `.benchhand/record-txn/`: a staging
-    folder, or a settled journal renamed away. `folder` is flushed first, before any of their files is removed, so
-    the rename a writer killed before its flush made is on disk: no power loss then leaves `journal` naming a
-    folder this removal half emptied (PR #184 review r4, P1)."""
+def _clear_leftovers(walk: FolderWalk) -> None:
+    """Flush the journal's folder chain, the project folder, `.benchhand/` and `record-txn/` (`_flush_chain`), then
+    remove what an interrupted journal write or delete left in `record-txn/`: a staging folder, or a settled journal
+    renamed away. The flush is unconditional and comes before any removal or restore, so the rename a writer killed
+    before its flush made is on disk: no power loss then leaves `journal` naming a folder this removal half emptied
+    (PR #184 review r4, P1), or keeps a part of a recovery's restores and loses the journal they finish (review r5,
+    P1)."""
+    _flush_chain(walk.fds)
+    folder = walk.folder
     leftovers = [name for name in os.listdir(folder) if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX))]
-    if leftovers:
-        os.fsync(folder)
     for name in leftovers:
         _remove_flat_folder(folder, name)
 

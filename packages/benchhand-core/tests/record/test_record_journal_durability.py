@@ -394,6 +394,37 @@ def test_a_discard_a_killed_writer_left_unflushed_is_flushed_before_its_first_fi
     assert sorted(tree(lamp_arm, store.TXN_FOLDER)) == [store.TXN_GENERATION, store.TXN_LOCK]
 
 
+def test_a_restore_flushes_the_journals_folder_chain_before_its_first_rename_when_the_journal_was_never_flushed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r5, P1 (FR-081, sweep (a) a7): a writer names its journal and is killed before it flushes
+    that rename, by a fault at that exact call, so no target was replaced. product.yaml is then edited by hand, so
+    the next writer's recovery really restores it: it renames the journalled bytes onto it. Before that first
+    restore rename, the recovery flushes the journal's whole folder chain, the project folder, .benchhand/ and
+    record-txn/, so a second power loss can never keep a part of the roll-back and lose the journal that finishes
+    it."""
+    before = record_files(lamp_arm)
+    crash(lamp_arm, _writes(lamp_arm), ("rename", "journal", "after"))
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir() and record_files(lamp_arm) == before
+    (lamp_arm / PRODUCT).write_text("# edited by hand\n", encoding="utf-8")
+    txn = _ident(_txn(lamp_arm))
+    chain = {_ident(lamp_arm), _ident(_txn(lamp_arm).parent), txn}
+    log = namespace_log(monkeypatch)
+
+    recovered = store.recover(lamp_arm)
+
+    restores = [
+        index for index, event in enumerate(log.events) if event[:1] == ("rename",) and event[1] != txn
+    ]
+    assert restores and log.events[restores[0]][2] == Path(PRODUCT).name, "the recovery restored product.yaml"
+    flushed = {event[1] for event in log.events[: restores[0]] if event[0] == "fsync"}
+    assert chain <= flushed, "the journal's folder chain is flushed before the first restore"
+    assert unflushed(log, txn, [txn]) == []
+    assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
+    assert record_files(lamp_arm) == before
+    assert leftovers(lamp_arm) == [] and not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
 # --- sweep (b): a dangling link on a journal, bound or recovery read is never an absence -------------------------
 
 
