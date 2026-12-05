@@ -28,7 +28,10 @@ only as defaults in its script, with no unit, no range and no statement of which
 part has no field for its infill, walls and layers, and the record can't say which faces are seen in use.
 
 This spec gives each of the ten a contract change, the record rules that read it, and the tests that prove it.
-Every change is additive, with the one exception FR-060 names. None of them builds a provider, a release step or a
+No record that validates now stops validating, apart from the exceptions FR-046 names. Two record contracts,
+`record/manufacturing-capabilities` and `record/decision`, take a major `x-version` (2.0.0), because the
+breaking-change check can't prove that their changes widen the schema. The major announces a reviewed change. No
+migration step follows, and `record_version` stays 3. None of the changes builds a provider, a release step or a
 document template.
 
 Actors:
@@ -590,8 +593,12 @@ row's "none" holds whatever `model.py` is.
 - **FR-045**: Each new or changed shape MUST carry examples that validate, and its conformance fixtures MUST be
   generated. (Source: `docs/contract/versioning.md`.)
 - **FR-046**: Every record that validates now MUST validate unchanged after these changes, with no migration step and
-  no change to the record version. The one exception is a quantity whose listed unit has the wrong dimension for its
-  field, which gives the finding of FR-053 (FR-060). (Source: `docs/contract/record-migration.md`; critique C1.)
+  no change to the record version. Two exceptions apply. A quantity whose listed unit has the wrong dimension for
+  its field gives the finding of FR-053 (FR-060). A decision `title` or a `people` item that holds a line break (the
+  `str.splitlines` set), which 1.2.1 accepted and 2.0.0 refuses. A scan of the real test project and the
+  repository found no such title. A major `x-version` that announces such a reviewed change is not a migration step
+  and doesn't change the record version. (Source: `docs/contract/record-migration.md`; critique C1; lead ruling
+  2026-12-05.)
 - **FR-047**: Every new check MUST report through the shared finding contract, with the location of the offending
   value, and a malformed input MUST give a named finding, never a crash. (Source: RULE-08;
   `contracts/common/finding.tsp`.)
