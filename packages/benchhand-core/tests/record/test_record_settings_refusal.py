@@ -333,9 +333,8 @@ BAD_WORK_BOUNDS = {
         "settings.limit_out_of_range",
     ),
     "yaml-aliases-below-minimum": ("[evidence]\nyaml_aliases = -4321\n", "settings.limit_out_of_range"),
-    "part-folders-not-an-integer": ("[record]\nmax_part_folders = 4321.5\n", "settings.invalid_value"),
 }
-"""Each other work bound the store reads, set to a value that can't be applied: the file's text and the code."""
+"""Each other work bound a save reads, set to a value that can't be applied: the file's text and the code."""
 
 Save = Callable[[store.JournalLimits | None], object]
 
@@ -442,8 +441,12 @@ NOT_READ_BY_THE_STORE = {
         "[record]\nquote_max_chars = -4321\n",
         "settings.limit_out_of_range",
     ),
+    "part-folders-not-an-integer": ("[record]\nmax_part_folders = 4321.5\n", "settings.invalid_value"),
+    "part-folders-below-minimum": ("[record]\nmax_part_folders = -4321\n", "settings.limit_out_of_range"),
 }
-"""A bad value of a registered limit no save reads, the last one in the store's own `[record]` table."""
+"""A bad value of a registered limit no save and no recovery reads: `record.quote_max_chars`, and
+`record.max_part_folders`, which only the record reader enforces (PR #210 review r3, medium; its reader's
+refusal is bhn-rx90's), both in the store's own `[record]` table."""
 
 
 @pytest.mark.parametrize("layer", ["user", "project"])
@@ -453,14 +456,20 @@ def test_a_bad_value_of_a_limit_the_store_doesnt_read_never_refuses_a_save(
 ) -> None:
     """The pin that keeps the one rule narrow (spec 009, FR-073; PR #210 review r1, medium): the store refuses
     only for the limits it reads, never for every limit in a table, so a bad `flow.*`, `providers.*` or
-    `record.quote_max_chars` value leaves every save and a recovery running, and the BOM save writes its text."""
+    `record.quote_max_chars` or `record.max_part_folders` value leaves every save and a recovery running, whether
+    they are given a caller's limits, the registry defaults or none, and the BOM save writes its text."""
     text, code = case
     new_bom = _bom_texts(lamp_arm)["valid"]
     saves = _store_saves(lamp_arm)
     paths = _bad_file(tmp_path, lamp_arm, layer, text)
     assert code in _limit_findings(paths), "the case's value is a bad one"
+    given = [_caller_limits(paths), store.JournalLimits.default()] + ([None] if layer == "project" else [])
 
-    for limits in _limit_choices(paths, layer):
+    for limits in given:
+        interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+        recovered = store.recover(lamp_arm, limits=limits)
+        assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
+    for limits in given:
         for save in saves.values():
-            save(limits())
+            save(limits)
     assert (lamp_arm / documents.BOM.path).read_text(encoding="utf-8") == new_bom

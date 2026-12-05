@@ -171,14 +171,17 @@ DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name sta
 # default is an estimate well above the lamp-arm record.
 
 _STORE_READS: list[str] = []
-"""Every registered limit the store reads, the record journal's two bounds included: each `_work_limit` adds its
-own name as it is made, so a new bound can't be left out. A save and a recovery are refused, before anything is
-checked or made, when a settings file sets one of them to a value that can't be applied (`_store_limits`).
-STUB(bhn-ut5o): each work bound still takes its entry's default; only the journal's two take a file's value."""
+"""Every registered limit a save or a recovery reads, the record journal's two bounds included: each `_work_limit`
+adds its own name as it is made, so a new bound can't be left out, unless only the record reader enforces it
+(`read_only`). A save and a recovery are refused, before anything is checked or made, when a settings file sets one
+of them to a value that can't be applied (`_store_limits`); a bound they don't read never refuses them (spec 009,
+FR-073; PR #210 review r3). STUB(bhn-ut5o): each work bound still takes its entry's default; only the journal's two
+take a file's value."""
 
 
-def _work_limit(name: str, unit: str) -> WorkLimit:
-    _STORE_READS.append(name)
+def _work_limit(name: str, unit: str, *, read_only: bool = False) -> WorkLimit:
+    if not read_only:
+        _STORE_READS.append(name)
     return WorkLimit(name, ENTRIES[name].default, unit)
 
 
@@ -191,7 +194,9 @@ MAX_DOCUMENT_BYTES = _work_limit("record.max_document_bytes", "bytes")
 MAX_DOCUMENT_DEPTH = _work_limit("record.max_document_depth", "levels of nesting")
 YAML_ALIASES = _work_limit("evidence.yaml_aliases", "aliases")
 """The alias bound validate and the assessment pass to the YAML reader."""
-MAX_PART_FOLDERS = _work_limit("record.max_part_folders", "part folders")
+MAX_PART_FOLDERS = _work_limit("record.max_part_folders", "part folders", read_only=True)
+"""Enforced only by the record reader (`_Reader.parts`), so no save or recovery reads it; its reader's own
+refusal of a bad value is bhn-rx90's."""
 
 
 def record_yaml_bounds() -> YamlBounds:
@@ -1592,7 +1597,7 @@ class JournalLimits:
         """The effective bounds of `limits`, the values `resolve_limits` gave from the default, the layers of
         `loaded` and the command line. It fails closed, for the store and every caller that holds the user's file
         alike: a file of `loaded` that exists and gave no layer, or any limit the store reads (`_STORE_READS`: the
-        journal's two bounds and every work bound) that can't be applied (`config.limit_refusals`, the one rule
+        journal's two bounds and every work bound a save reads) that can't be applied (`config.limit_refusals`, the one rule
         every reader of a limit refuses by), refuses with the loader's or the resolver's own finding, naming only
         the file and the key, so no bound a file may have set is taken as its default (PR #184 review r5, P1; spec
         009, FR-073; PR #210 review r2, P1)."""
