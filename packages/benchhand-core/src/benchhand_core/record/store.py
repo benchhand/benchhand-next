@@ -1985,6 +1985,7 @@ def _apply(root: Path, walk: FolderWalk, writes: dict[str, str], limits: Journal
     restores it."""
     if len(writes) > limits.entries.value:
         raise RecordTooLargeError(TXN_JOURNAL, limits.entries)
+    _generation(walk)
     entries: list[Earlier] = []
     remaining = limits.total_bytes.value
     for path in writes:
@@ -2121,15 +2122,25 @@ def _write_new(folder: int, name: str, data: bytes) -> None:
         os.close(fd)
 
 
-def _bump_generation(walk: FolderWalk) -> None:
-    """Add one to `.benchhand/record-txn/generation`, replaced whole; an unreadable counter refuses the write."""
+def _generation(walk: FolderWalk) -> int:
+    """The counter in `.benchhand/record-txn/generation`, 0 when it is absent, read only after the guarded walk of
+    the existing file (`_read_child`); an unreadable counter refuses the write. Every writer reads it before its
+    journal is written or restored, so a counter another local user could change refuses before any record byte or
+    journal changes, and the retry once it is fixed finds nothing of this writer's to settle."""
     try:
         data = _read_child(walk.held, _GENERATION_NAME, TXN_GENERATION, _GENERATION_LIMIT)
-        if data is not None and _GENERATION_TEXT.fullmatch(data) is None:
-            message = "the generation can't be read, so writes are refused until it is repaired by hand"
-            raise RecordTransactionError(TXN_GENERATION, message, code=TRANSACTION_UNRECOVERABLE)
-        number = 0 if data is None else int(data)
-        text = f"{number + 1}\n"
+    except OSError as failure:
+        raise RecordError(TXN_GENERATION, _write_failure(failure)) from None
+    if data is not None and _GENERATION_TEXT.fullmatch(data) is None:
+        message = "the generation can't be read, so writes are refused until it is repaired by hand"
+        raise RecordTransactionError(TXN_GENERATION, message, code=TRANSACTION_UNRECOVERABLE)
+    return 0 if data is None else int(data)
+
+
+def _bump_generation(walk: FolderWalk) -> None:
+    """Add one to `.benchhand/record-txn/generation`, replaced whole; an unreadable counter refuses the write."""
+    text = f"{_generation(walk) + 1}\n"
+    try:
         with ancestry.mutating(walk.held):
             _replace_through(list(walk.fds), list(walk.folders), _GENERATION_NAME, TXN_GENERATION, text)
     except OSError as failure:
@@ -2287,6 +2298,7 @@ def _recover(
     if not flow and any(_is_flow_effect_target(path) for path, _ in entries):
         # a writer that found no journal took no flow lock, and another one left it since: start again
         raise RecordError(TXN_LOCK, "another writer left a record transaction as this one started", code=BUSY)
+    _generation(walk)  # before any restore: a counter the settle can't bump refuses with nothing restored
     _restore_all(root, entries)
     try:
         _settle(walk)

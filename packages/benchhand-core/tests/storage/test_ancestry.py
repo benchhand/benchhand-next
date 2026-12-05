@@ -473,6 +473,76 @@ def test_a_folder_opened_up_before_the_preparation_stops_wal_and_the_schema(
     assert not database.with_name(database.name + "-wal").exists()
 
 
+# --- an existing child: `check_child` (PR #207 round 5) -------------------------------------------------------
+
+
+def _child_breach(project: Path, name: str, *, folder: bool = True) -> ancestry.Breach | None:
+    """`check_child` of `project/name`, opened without following a link, below the project's chain: its breach,
+    None when it passes."""
+    chain = ancestry.open_folder(project)
+    flags = (os.O_RDONLY | os.O_DIRECTORY) if folder else os.O_RDONLY
+    fd = os.open(name, flags | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=chain.fd)
+    try:
+        ancestry.check_child(chain, fd, name)
+    except ancestry.Breach as breach:
+        return breach
+    finally:
+        os.close(fd)
+        chain.close()
+    return None
+
+
+@pytest.mark.parametrize(
+    ("mode", "why"),
+    [(0o777, ancestry.SHARED), (0o757, ancestry.SHARED), (0o775, ancestry.SHARED), (0o1777, ancestry.WRITTEN_SHARED)],
+    ids=["0777", "0757-no-sticky", "0775", "sticky-but-the-child-itself"],
+)
+def test_an_existing_child_folder_open_to_group_or_others_fails_the_guarded_walk(
+    project: Path, mode: int, why: str
+) -> None:
+    """Real modes, no double: a child made writable by group or others counts as unprotected, the sticky bit
+    included, as it is the folder acted in."""
+    (project / "child").mkdir()
+    (project / "child").chmod(mode)
+    breach = _child_breach(project, "child")
+    assert breach is not None and breach.code == UNPROTECTED and breach.why == why
+    assert breach.parts == ("child",)
+
+
+def test_an_existing_child_file_writable_by_others_fails_the_guarded_walk(project: Path) -> None:
+    (project / "file").write_bytes(b"x")
+    (project / "file").chmod(0o666)
+    breach = _child_breach(project, "file", folder=False)
+    assert breach is not None and breach.why == ancestry.SHARED
+    (project / "file").chmod(0o644)
+    assert _child_breach(project, "file", folder=False) is None  # the operator's fix: the retry passes
+
+
+def test_an_existing_child_another_user_owns_fails_the_guarded_walk(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (project / "child").mkdir(mode=0o700)
+    _foreign(monkeypatch, project / "child", os.geteuid() + 1)
+    breach = _child_breach(project, "child")
+    assert breach is not None and breach.why == ancestry.OWNED
+
+
+def test_a_protected_existing_child_passes_and_one_replaced_at_its_name_is_refused(project: Path) -> None:
+    (project / "child").mkdir(mode=0o700)
+    assert _child_breach(project, "child") is None
+    chain = ancestry.open_folder(project)
+    fd = os.open("child", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=chain.fd)
+    try:
+        (project / "child").rename(project / "moved")
+        (project / "child").mkdir(mode=0o700)
+        with pytest.raises(ancestry.Breach) as caught:
+            ancestry.check_child(chain, fd, "child")
+    finally:
+        os.close(fd)
+        chain.close()
+    assert caught.value.why == ancestry.MOVED and caught.value.code is None
+
+
 # --- the walk from `/` --------------------------------------------------------------------------------------
 
 
@@ -637,12 +707,29 @@ def test_a_failed_acl_query_refuses_and_is_never_taken_as_no_acl(
             (_GROUP_OBJ, 5, _UNDEFINED),
             (_OTHER, 5, _UNDEFINED),
         ),
+        _acl((_USER_OBJ, 7, _UNDEFINED), (_GROUP_OBJ, 5, _UNDEFINED), (_OTHER, 0o15, _UNDEFINED)),
+        _acl((_USER_OBJ, 0xFFFD, _UNDEFINED), (_GROUP_OBJ, 5, _UNDEFINED), (_OTHER, 5, _UNDEFINED)),
+        _acl((_USER_OBJ, 7, _UNDEFINED), (_GROUP_OBJ, 5, _UNDEFINED), (_OTHER, 5, _UNDEFINED)) + b"\x00\x00\x00",
     ],
-    ids=["version-3", "unknown-tag", "short", "header-only", "no-other", "named-without-mask", "owner-twice"],
+    ids=[
+        "version-3",
+        "unknown-tag",
+        "short",
+        "header-only",
+        "no-other",
+        "named-without-mask",
+        "owner-twice",
+        "other-bits-above-0o7",
+        "owner-bits-above-0o7",
+        "ragged-size",
+    ],
 )
 def test_an_acl_that_does_not_parse_refuses(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: bytes
 ) -> None:
+    """A hand-built `system.posix_acl_access` blob, since the kernel stores none of these: every entry's whole
+    shape is checked, so a permission field with bits above `0o7`, an unknown tag or a size that isn't a header
+    and whole entries refuses as unreadable (PR #207 round 5, finding 5), with no write bit needed."""
     def answer(name: str) -> bytes:
         if name == "system.posix_acl_access":
             return value
