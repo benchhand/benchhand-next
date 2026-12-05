@@ -377,16 +377,54 @@ def test_a_state_subfolder_and_its_files_are_private(project: Path, opened: list
 
 @pytest.fixture
 def narrow_umask(project: Path) -> Iterator[None]:
-    """A umask that strips the owner's write and execute bits from whatever a create asks for.
+    """A umask that strips every group and other bit.
 
     It follows `project`, so the project folder is made before it applies."""
-    previous = os.umask(0o277)
+    previous = os.umask(0o077)
     yield
     os.umask(previous)
 
 
 def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_a_umask_that_takes_an_owner_bit_still_makes_each_state_folder_exactly_0700(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """FR-065 (lead ruling B, round 8): under a umask of 277 each state folder made is 0500 until its exact mode is set
+    through its handle, so the open works and each folder is exactly 0700; the umask is left as the test set it."""
+    outer = project.parent / "outer"
+    previous = os.umask(0o277)
+    try:
+        _database(_open(opened, project, outer / "state"))
+    finally:
+        left = os.umask(previous)
+    assert left == 0o277
+    assert _mode(outer) == 0o700
+    assert _mode(outer / "state") == 0o700
+    assert _mode(ProjectLayout(project.resolve()).state_subfolder(outer / "state")) == 0o700
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+def test_a_umask_that_leaves_a_state_folder_unopenable_is_refused_and_the_folder_left(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """Under a umask of 700 the first state folder made is 0000 and can't be opened, so its mode can't be set
+    through a handle: the open is refused with the path refusal, and the folder is left, never removed."""
+    outer = project.parent / "outer"
+    previous = os.umask(0o700)
+    try:
+        opening = _open(opened, project, outer / "state")
+    finally:
+        os.umask(previous)
+    try:
+        _refusal(opening, StateUnavailableReason.path_refused)
+        assert _codes(opening) == [("storage.path_refused", "error")]
+        assert outer.is_dir()
+    finally:
+        outer.chmod(0o700)
+    assert os.listdir(outer) == []
 
 
 @pytest.mark.usefixtures("narrow_umask")

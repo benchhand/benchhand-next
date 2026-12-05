@@ -267,7 +267,7 @@ export type FactKnown = {
    */
   derivation?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   note?: string;
@@ -303,7 +303,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -321,7 +321,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -506,9 +506,9 @@ export type Role = "product" | "context" | "tooling" | "kit";
 export type ContextGroup = "mounting" | "existing" | "neighbours" | "reference";
 
 /**
- * The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.
+ * The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.
  */
-export interface BenchhandAssemblyRecordHwAssemblyYaml {
+export interface BenchhandAssemblyRecordDesignAssemblyYaml {
   /**
    * Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded
    */
@@ -769,7 +769,7 @@ export interface FactNotApplicable {
   status: "not_applicable";
   reason: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }
@@ -830,7 +830,7 @@ export interface TorquePath {
    */
   parts?: [PartRef, ...PartRef[]];
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }

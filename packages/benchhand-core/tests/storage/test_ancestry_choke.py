@@ -77,9 +77,10 @@ _GUARDED_HELPERS = {
             "_enter_exact",
             "_make_private_child",
             "_replace_in",
-            "_umask_breach",
+            "_hold_made",
             "_set_mode",
-            "_open_made",
+            "_unset",
+            "_remove_made",
         }
     ),
     "bounds.py": frozenset({"_remove"}),
@@ -255,7 +256,6 @@ _OUTSIDE_THE_SCAN = frozenset(
         "middleware/containment.py",
         "middleware/logs_zone.py",
         "record/migrate/inventory.py",
-        "record/migrate/recovery.py",
         "record/migrate/service.py",
         "record/rules/evidence_cells.py",
     }

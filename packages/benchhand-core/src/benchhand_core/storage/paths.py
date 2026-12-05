@@ -25,19 +25,26 @@ path (`open_git_target`). The state folder of FR-042 is `StateAnchor`, and each 
 from it. The state database itself is opened by path by `storage.state`, after this walk: the one by-path
 exception, allowed only by name.
 
-`.benchhand/staging/`, when the staging root or the machine handle makes it, is made exactly 0700 whatever the
-umask, as `storage.bounds` assembles only in a staging folder that is this user's and exactly 0700 (spec 003,
-FR-064; research R2). One that exists keeps its mode.
+`.benchhand/staging/`, when the staging root or the machine handle makes it, is made exactly 0700 through its
+descriptor, as `storage.bounds` assembles only in a staging folder that is this user's and exactly 0700 (spec
+003, FR-064; research R2). One that exists keeps its mode.
 
-A folder made exactly 0700 gets its mode through its own descriptor, never by name: nowhere in `storage/` does a
-`chmod`, `chown` or `utime` run by name. It is made by `mkdir`, its identity taken by a no-follow `stat`, opened
-without following a link, and `fchmod`ed only once `fstat` on that handle shows the same folder, owned by this
-user. A link swapped in is refused by the open and its target keeps its mode; another folder is refused by its
-device and inode, unchanged. A umask that leaves the folder unopenable is refused with a fixed finding that names
-the fix, a umask of 077 or less restrictive, and nothing is left behind: the empty folder just made is removed
-with `rmdir` relative to its parent, only after a no-follow `stat` shows the folder made, by device and inode. If
-it isn't, or the `rmdir` fails, the folder is left, and the finding says so with the errno's name. The same holds
-for the assembly child of `Folder.make_private_child`.
+A folder made exactly 0700, `.benchhand/staging/`, `.benchhand/logs/`, a state folder or the assembly child of
+`Folder.make_private_child`, gets its mode through its own descriptor, never by name: nowhere in `storage/` does a
+`chmod`, `chown` or `utime` run by name, and nothing here reads or changes the process umask (FR-065). It is made
+by `mkdir` with mode 0700, its identity taken by a no-follow `stat` right after, and opened without following a
+link from its parent's held handle. Only a handle whose `fstat` shows that same folder, by device and inode, owned
+by this user, empty and with no permission bit beyond 0700, while its name still points at it, gets `fchmod` to
+exactly 0700, and a last `fstat` must show exactly that mode. A umask can only take bits away, so the folder is
+never more open than 0700 at any point. A link swapped in is refused by the open and its target keeps its mode;
+any other folder found at the name, before or after the open, is a replacement: its handle is closed and the call
+is refused, and the replacement is never used, chmodded or removed. A folder made whose mode can't be set, as one
+the umask left this process unable to open, or an `fchmod` or `fstat` that fails, is refused. Only an assembly
+child that passed those checks through its handle is then removed again, with an `rmdir` relative to its parent,
+the staging root, and only while that parent is this user's and exactly 0700, where no other user can put a
+folder, and a no-follow `stat` still shows the folder made, by device and inode; `rmdir` removes only an empty
+folder. Every other folder is left, as is an assembly child that fails those checks, and the finding says which,
+with the errno's name.
 
 Both anchors are reached from `/` by `storage.ancestry`'s walk, never opened by path, and every folder from `/`
 down to the anchor stays held with the root. Each call here that creates, writes, replaces, removes, renames or
@@ -131,11 +138,15 @@ _LINKED = "is a symbolic link or not a folder"
 _NOT_REGULAR = "is a symbolic link or not a regular file or folder"
 _MOVED = ancestry.MOVED
 _UNOPENABLE = "is a private folder this process can't open"
-_UMASK = (
-    "can't be made a private folder, as the process umask removes the owner's access to it; "
-    "use a umask of 077 or less restrictive"
+_REPLACED = (
+    "was replaced by another folder after it was made, so its handle was closed and the other folder left"
 )
-_UMASK_LEFT = f"{_UMASK}, and the empty folder just made was left in place"
+_MODE_LEFT = (
+    "was made but its private mode couldn't be set through its handle, and the folder was left in place"
+)
+_MODE_REMOVED = (
+    "was made but its private mode couldn't be set through its handle, so the empty folder was removed"
+)
 _NO_ACCESS = "lies outside its root's access"
 _NOT_A_ROOT = "is not an allowed root"
 
@@ -303,51 +314,123 @@ def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create) -> i
 
 
 def _enter_exact(parent: int, name: str, parts: tuple[str, ...], mode: int) -> int:
-    """The folder `name` in `parent`, made exactly `mode` when absent (FR-065). `mkdir` applies the umask, so the
-    mode is set through the descriptor of the folder made, never by name: its identity is taken by a no-follow
-    `stat` right after the `mkdir`, it is opened without following a link, and only a handle whose `fstat` shows
-    that same folder, owned by this user, gets `fchmod`; a last `fstat` must show exactly `mode`. A link or
-    another folder swapped in at the name is a breach and nothing is chmodded. A umask that leaves the new folder
-    unopenable, as one of 0700 does, is a breach (`_umask_breach`) and the empty folder just made is removed
-    again, so a retry doesn't meet it. One that exists keeps its mode, and one this process can't open, as one
-    an earlier run left 0000, is a breach: it isn't this call's to chmod."""
+    """The folder `name` in `parent`, made exactly `mode` when absent and held through `_hold_made` (FR-065). A folder
+    made whose mode can't be set is refused and left: nothing on this route runs `rmdir`. One that exists keeps its
+    mode, and one this process can't open is refused and left alone."""
     try:
         os.mkdir(name, mode, dir_fd=parent)
     except FileExistsError:
         return _open_private(parent, name, parts)
-    made = _identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
-    fd = _open_made(parent, name, made, parts)
+    return _hold_made(_Made.taken(parent, name, parts, removable=False), mode)
+
+
+@dataclass(frozen=True)
+class _Made:
+    """A folder this call just made: `name` in the held folder `parent`, `identity` its device and inode from a
+    no-follow `stat` right after the `mkdir`. Only a `removable` one, an assembly child, is ever removed again."""
+
+    parent: int
+    name: str
+    parts: tuple[str, ...]
+    identity: tuple[int, int]
+    removable: bool
+
+    @classmethod
+    def taken(cls, parent: int, name: str, parts: tuple[str, ...], *, removable: bool) -> _Made:
+        """The folder `name` just made in `parent`, by a no-follow `stat`; a breach if the name is already gone."""
+        try:
+            found = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            raise _Breach(parts, _REPLACED) from None
+        return cls(parent, name, parts, _identity(found), removable)
+
+    def placed(self) -> bool:
+        """Whether `name` in `parent` still points at the folder made, by a no-follow `stat`."""
+        try:
+            found = os.stat(self.name, dir_fd=self.parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return _identity(found) == self.identity
+
+
+def _hold_made(made: _Made, mode: int) -> int:
+    """The handle of `made`, opened from its parent's handle without following a link, once `_check_made` shows it is
+    the folder made and `_set_mode` has set exactly `mode` through it (FR-065). The umask is never read or changed: a
+    folder it left this process unable to open is refused like any mode that can't be set, and left, as it couldn't
+    be checked through a handle (`_unset`). A handle that isn't the folder made is closed and refused, and the folder
+    found is never chmodded, used or removed. The handle is closed on every error after the open."""
     try:
-        _set_mode(fd, made, mode, parts)
+        fd = _open_folder(made.parent, made.name, made.parts)
+    except PermissionError as error:
+        raise _unset(made, error.errno, checked=False) from None
+    try:
+        _check_made(fd, made, mode)
+        _set_mode(fd, made, mode)
     except BaseException:
         _close(fd)
         raise
     return fd
 
 
-def _open_made(parent: int, name: str, made: tuple[int, int], parts: tuple[str, ...]) -> int:
-    """The folder `name` just made in `parent`, `made` its device and inode, opened without following a link. One
-    the umask leaves this process unable to open is a breach, and the folder is removed again."""
-    try:
-        return _open_folder(parent, name, parts)
-    except PermissionError as error:
-        raise _umask_breach(parent, name, made, parts, error.errno) from None
+def _check_made(fd: int, made: _Made, mode: int) -> None:
+    """A breach unless the folder held as `fd` is `made`: its `fstat` shows the same device and inode, a folder owned
+    by this user whose permission bits are within `mode`, as a `mkdir` with `mode` leaves them whatever the umask, and
+    which is empty, and its name in the parent still points at it."""
+    found = os.fstat(fd)
+    if not _as_made(found, made, mode) or not made.placed():
+        raise _Breach(made.parts, _REPLACED)
+    with os.scandir(fd) as listing:
+        if next(iter(listing), None) is not None:
+            raise _Breach(made.parts, _REPLACED)
 
 
-def _umask_breach(
-    parent: int, name: str, made: tuple[int, int], parts: tuple[str, ...], code: int | None
-) -> _Breach:
-    """The breach for a folder `name` just made in `parent` that the umask left unusable, `code` the errno of the
-    open, if any. The empty folder is removed with `rmdir` relative to `parent`, which follows no link and removes
-    only an empty folder, and only after a no-follow `stat` shows `made`, by device and inode. If it doesn't, or
-    the `stat` or the `rmdir` fails, the folder is left and the finding says so, with the errno's name."""
+def _as_made(found: os.stat_result, made: _Made, mode: int) -> bool:
+    """Whether `found` could be the folder `made`, made by `mkdir` with `mode`: the same device and inode, a folder,
+    this user's, and no permission bit outside `mode` (a set-group-ID bit a parent passes on is not one)."""
+    same = _identity(found) == made.identity and stat.S_ISDIR(found.st_mode)
+    return same and found.st_uid == os.geteuid() and not found.st_mode & 0o777 & ~mode
+
+
+def _set_mode(fd: int, made: _Made, mode: int) -> None:
+    """`fchmod` of `made`, held as `fd` and checked, to exactly `mode`, then a last `fstat` that must show exactly
+    `mode`; `_unset` if either call fails or the mode differs."""
     try:
-        if _identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == made:
-            os.rmdir(name, dir_fd=parent)
-            return _Breach(parts, _UMASK, errno.errorcode.get(code or 0))
+        os.fchmod(fd, mode)
+        left = stat.S_IMODE(os.fstat(fd).st_mode)
     except OSError as error:
-        code = error.errno
-    return _Breach(parts, _UMASK_LEFT, errno.errorcode.get(code or 0))
+        raise _unset(made, error.errno, checked=True) from None
+    if left != mode:
+        raise _unset(made, None, checked=True)
+
+
+def _unset(made: _Made, code: int | None, *, checked: bool) -> _Breach:
+    """The breach for `made`, whose mode couldn't be set, `code` the errno of the step that failed, if any. A
+    removable one `checked` through its handle (`_check_made`) is removed again by `_remove_made`; every other is
+    left. The finding says whether the folder was removed or left."""
+    shown = errno.errorcode.get(code) if code is not None else None
+    if made.removable and checked and _remove_made(made):
+        return _Breach(made.parts, _MODE_REMOVED, shown)
+    return _Breach(made.parts, _MODE_LEFT, shown)
+
+
+def _remove_made(made: _Made) -> bool:
+    """Whether the assembly child `made` was removed: by `rmdir` relative to its parent, which follows no link and
+    removes only an empty folder, and only while `fstat` shows the parent this user's and exactly 0700 and a
+    no-follow `stat` shows the folder made, by device and inode. A check that fails, or an `rmdir` or `stat` that
+    fails, leaves it."""
+    try:
+        if not (_private_to_me(made.parent) and made.placed()):
+            return False
+        os.rmdir(made.name, dir_fd=made.parent)
+    except OSError:
+        return False
+    return True
+
+
+def _private_to_me(folder: int) -> bool:
+    """Whether the folder held as `folder` is this user's and exactly 0700, so no other user can swap a name in it."""
+    found = os.fstat(folder)
+    return found.st_uid == os.geteuid() and stat.S_IMODE(found.st_mode) == _PRIVATE_FOLDER
 
 
 def _open_private(parent: int, name: str, parts: tuple[str, ...]) -> int:
@@ -357,30 +440,13 @@ def _open_private(parent: int, name: str, parts: tuple[str, ...]) -> int:
         raise _Breach(parts, _UNOPENABLE, errno.errorcode.get(error.errno or 0)) from None
 
 
-def _set_mode(fd: int, made: tuple[int, int], mode: int, parts: tuple[str, ...]) -> None:
-    """`fchmod` of the folder held as `fd` to `mode`, only if its `fstat` shows the folder made, `made` by device
-    and inode, owned by this user; a breach otherwise, or if the mode it then has isn't `mode`."""
-    found = os.fstat(fd)
-    if _identity(found) != made or not stat.S_ISDIR(found.st_mode) or found.st_uid != os.geteuid():
-        raise _Breach(parts, _MOVED)
-    os.fchmod(fd, mode)
-    if stat.S_IMODE(os.fstat(fd).st_mode) != mode:
-        raise _Breach(parts, _MOVED)
-
-
 def _make_private_child(parent: int, name: str, parts: tuple[str, ...]) -> int:
-    """A new folder `name` in `parent`, made 0700 by an exclusive `mkdir` and opened without following a link. If
-    the folder opened is the one made and its mode is 0700 with bits taken off, as only the umask does, it is a
-    breach and is removed again (`_umask_breach`); any other folder is left for the caller's own checks."""
+    """A new folder `name` in `parent`, the staging root, made by an exclusive `mkdir` with mode 0700 and held through
+    `_hold_made`: its exact mode is set through the handle of the folder made, and one whose mode can't be set is
+    removed again only by `_remove_made`. A replacement found at the name is refused and never adopted. An
+    existing name raises `FileExistsError`."""
     os.mkdir(name, _PRIVATE_FOLDER, dir_fd=parent)
-    made = _identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
-    fd = _open_made(parent, name, made, parts)
-    found = os.fstat(fd)
-    left = stat.S_IMODE(found.st_mode)
-    if _identity(found) == made and left != _PRIVATE_FOLDER and not left & ~_PRIVATE_FOLDER:
-        _close(fd)
-        raise _umask_breach(parent, name, made, parts, None)
-    return fd
+    return _hold_made(_Made.taken(parent, name, parts, removable=True), _PRIVATE_FOLDER)
 
 
 def _open_folder(parent: int, name: str, parts: tuple[str, ...]) -> int:
@@ -804,20 +870,23 @@ class Folder:
         return None
 
     def make_private_child(self, name: str) -> Folder | PathRefusal:
-        """The new folder `name` in this folder, held: the root's access is checked for it and the held folders
-        checked still placed before anything is made, then it is made by an exclusive `mkdir` with mode 0700 (the
-        umask may narrow it) relative to this folder's handle, and opened from that same handle without
-        following a link. An existing name, a link included, raises `FileExistsError`. The folder given borrows
-        this folder's handles, so this folder stays open while it is held.
+        """The new folder `name` in this folder, held, only below the staging root: the root's access is checked for
+        it and the held folders checked still placed before anything is made, then it is made by an exclusive
+        `mkdir` with mode 0700 relative to this folder's handle, opened from that same handle without following a
+        link, checked to be the folder made by device, inode and owner, and set to exactly 0700 through that handle,
+        whatever the umask, which is never read (`_hold_made`). An existing name, a link included, raises
+        `FileExistsError`. The folder given borrows this folder's handles, so this folder stays open while it is
+        held.
 
-        A umask that leaves the folder made in another mode than 0700 is refused like one for any private folder
-        (`_umask_breach`), and the empty folder is removed again.
-
-        Another process of this user can swap the name between the `mkdir` and the open: the open then refuses a
-        link, but the caller checks that the folder it holds is the one it wants, from `Folder.fd`, as
-        `storage.bounds` does by its owner, its mode and its emptiness (spec 003, FR-064)."""
+        Another folder found at the name after the `mkdir`, before or after the open, is refused: the handle is
+        closed and that folder is never adopted, chmodded or removed. A folder made whose mode can't be set is
+        refused, and the empty folder, once checked through its handle, is removed again only while its parent is
+        this user's and exactly 0700 and the name still shows the folder made (FR-063, FR-065); otherwise the finding
+        says it was left."""
         try:
             part, shown = self._entry(_Op.make_folder, name)
+            if self.root.name is not RootName.staging:
+                raise _Breach(shown, _NO_ACCESS)
             self._chain.check()
             with ancestry.mutating(self._chain.held):
                 fd = _make_private_child(self.fd, part, shown)
@@ -1085,8 +1154,7 @@ def open_git_target(path: Path) -> SafeRoot | PathRefusal:
 
 class StateAnchor(_Anchor):
     """A state directory of FR-042, reached from `/`, outside the project. A part of it that is absent is made
-    exactly 0700 through its parent's handle, whatever the umask (FR-065), under `ancestry.mutating`; one that
-    exists keeps its mode."""
+    exactly 0700 through its own handle (FR-065), under `ancestry.mutating`; one that exists keeps its mode."""
 
     @classmethod
     def open(cls, state_dir: Path) -> StateAnchor | PathRefusal:

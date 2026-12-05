@@ -10,10 +10,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/assembly/")
 namespace Records.Assembly;
 
-/** The assembly record, hw/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing. */
-@summary("benchhand assembly record (hw/assembly.yaml)")
+/** The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing. */
+@summary("benchhand assembly record (design/assembly.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json")
-@extension("x-version", "1.2.0")
+@extension("x-version", "1.2.1")
 model Assembly {
   /** Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded */
   @oneOf

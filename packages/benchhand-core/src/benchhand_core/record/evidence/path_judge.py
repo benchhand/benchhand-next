@@ -18,16 +18,23 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence.paths import (
     BUNDLE_KINDS,
     HOME,
+    SEALED_ROOT,
     PathQuery,
     Verdict,
     project_location,
 )
 
-_MANAGED_VERSION = re.compile(r"^hw/versions/v[1-9][0-9]*/.+")
+# STUB(bhn-9rr9): a record-managed result location is a sealed bundle below hw/ until that bead lands.
+_MANAGED_VERSION = re.compile(rf"^{SEALED_ROOT}/versions/v[1-9][0-9]*/.+")
 _VERSION = re.compile(r"v[1-9][0-9]*")
+# A relative citation names a file below the authored record, else a sealed bundle below SEALED_ROOT: the
+# legacy root is a fallback for recognised sealed history only, so a stale authored copy left under hw/ never
+# stands in for a file missing from design/ (FR-005).
+_RECORD_ROOTS = (f"{documents.DESIGN}/", f"{SEALED_ROOT}/")
 
 
 @dataclass(frozen=True)
@@ -94,7 +101,7 @@ def managed(rel: str) -> bool:
         return False
     if _MANAGED_VERSION.match(rel):
         return True
-    if len(parts) < 4 or parts[0] != "hw" or parts[1] not in BUNDLE_KINDS:
+    if len(parts) < 4 or parts[0] != SEALED_ROOT or parts[1] not in BUNDLE_KINDS:
         return False
     return _VERSION.fullmatch(parts[2]) is not None
 
@@ -117,8 +124,10 @@ class PathJudge:
         if cited.startswith("~"):
             return Verdict(None, HOME)
         candidates = [cited]
-        if not query.structured and not cited.startswith(("/", "..", ".cad-work", "hw/")):
-            candidates.append(f"hw/{cited}")
+        if not query.structured and not cited.startswith(("/", "..", ".cad-work", *_RECORD_ROOTS)):
+            candidates.append(f"{documents.DESIGN}/{cited}")
+            if managed(f"{SEALED_ROOT}/{cited}"):
+                candidates.append(f"{SEALED_ROOT}/{cited}")
         resolved = [(self.root / c).resolve() for c in candidates]
         full = next((found for found in resolved if found.exists()), (self.root / cited).resolve())
         location = project_location(self.root, cited, full)

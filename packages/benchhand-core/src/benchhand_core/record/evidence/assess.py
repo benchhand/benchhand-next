@@ -25,6 +25,7 @@ from typing import Any
 from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.record.common_schema import Obligation
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed, Packet
@@ -40,7 +41,12 @@ from benchhand_core.record.evidence.ledger import (
 )
 from benchhand_core.record.evidence.obligations import required_checks, subject_of, uncovered_route
 from benchhand_core.record.evidence.packets import Candidate, OutcomeReading, packet_problems, read_outcomes
-from benchhand_core.record.evidence.paths import PATH_CODES, dependents, disposition_problems
+from benchhand_core.record.evidence.paths import (
+    PATH_CODES,
+    SEALED_ROOT,
+    dependents,
+    disposition_problems,
+)
 from benchhand_core.record.evidence.results import LEVELS, NOT_REQUIRED, best, facets, worst
 from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
@@ -50,9 +56,9 @@ from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory, refuse_too_large
 from benchhand_core.record.rules.decisions import unknown_decision
 
-FINDINGS = "hw/manufacturing/findings.yaml"
-EVIDENCE = "hw/manufacturing/evidence.yaml"
-PRODUCT = "hw/product.yaml"
+FINDINGS = f"{documents.MANUFACTURING_DIR}/findings.yaml"
+EVIDENCE = f"{documents.MANUFACTURING_DIR}/evidence.yaml"
+PRODUCT = documents.PRODUCT.path
 NOT_COMPUTED = "not_computed"
 __all__ = ["EvidenceAssessment", "assess"]
 
@@ -122,7 +128,9 @@ def _stale_since_build(state: _State) -> dict[str, tuple[str, ...]]:
         message = (
             f"build staleness was not computed: {staleness.reason}; no producer outcome it decides counts"
         )
-        state.findings.append(_finding("evidence.staleness_not_computed", "error", "hw/versions", message))
+        state.findings.append(
+            _finding("evidence.staleness_not_computed", "error", f"{SEALED_ROOT}/versions", message)
+        )
         return {}
     subjects = [fp.SubjectOf(o, subject_of(o)) for o in state.expected]
     return fp.stale_obligations(subjects, staleness.changed)
@@ -381,11 +389,13 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
         if _unsupported(stated, shown):
             message = (
                 f"{req} states {stated} but its accepted evidence shows {shown}: record current evidence in "
-                "hw/manufacturing/evidence.yaml (a CSV result alone is not evidence)"
+                "design/manufacturing/evidence.yaml (a CSV result alone is not evidence)"
             )
             pointer = f"/{index}/result"
             state.findings.append(
-                _finding("evidence.csv_unsupported", "error", "hw/verification.csv", message, pointer=pointer)
+                _finding(
+                    "evidence.csv_unsupported", "error", documents.VERIFICATION.path, message, pointer=pointer
+                )
             )
         unknown = unknown_decision(stated, row.get("decision"), decisions, index)
         if unknown is not None:

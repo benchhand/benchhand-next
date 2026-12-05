@@ -21,7 +21,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json")
-@extension("x-version", "0.5.1")
+@extension("x-version", "0.5.2")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -613,7 +613,7 @@ model GateApproval {
 
 /** The version facts the checks_by_iteration list reads */
 model ChecksVersionFacts {
-  /** The version is stamped at a git commit of hw/ */
+  /** The version is stamped at a git commit of design/ */
   git_commit: boolean;
 
   /** The version has an independent movable joint */

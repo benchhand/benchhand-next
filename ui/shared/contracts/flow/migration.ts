@@ -154,7 +154,7 @@ export interface MigrationPreview {
   /**
    * The accepted design decisions that name no accepts scope and no owner confirmation confirms, in id order. They stay unscoped (FR-071)
    *
-   * Items: A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * Items: A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   unscoped_acceptances: string[];
   /**
@@ -238,7 +238,7 @@ export interface Commitment {
    */
   version: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -246,7 +246,7 @@ export interface Commitment {
    */
   basis: [BasisItem, ...BasisItem[]];
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   migrated_from?: string;
   /**
@@ -314,7 +314,7 @@ export interface CommitmentFacts {
    */
   version: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -345,7 +345,7 @@ export interface CommitmentFacts {
  */
 export interface KeptGate {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**

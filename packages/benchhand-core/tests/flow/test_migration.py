@@ -60,11 +60,10 @@ from benchhand_core.flow.migration import (
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.migrate import MigrationStatus
-from benchhand_core.record.migrate import migrate as record_migrate
 from benchhand_core.record.model import Decision, Record
 from benchhand_core.record.rules import commitments as commitment_rules
 from benchhand_core.record.store import read_decision, save_decision
+from record_support import convert
 
 from .conftest import LAMP_ARM_HW, PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
 
@@ -169,7 +168,7 @@ def files_under(root: Path) -> dict[str, bytes]:
 
 
 def record_files(root: Path) -> dict[str, bytes]:
-    return {path: data for path, data in files_under(root).items() if path.startswith("hw/")}
+    return {path: data for path, data in files_under(root).items() if path.startswith("design/")}
 
 
 def product_flow(root: Path) -> dict:
@@ -264,7 +263,7 @@ def test_a_section_the_facts_cant_supply_is_not_available_and_migrate_refuses(
     outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
     assert not outcome.written and outcome.write is None
     assert SECTION_NOT_AVAILABLE in {finding.code for finding in outcome.findings}
-    assert record_files(legacy) == {k: v for k, v in before.items() if k.startswith("hw/")}
+    assert record_files(legacy) == {k: v for k, v in before.items() if k.startswith("design/")}
 
 
 def test_a_state_that_calls_a_migrated_commitment_current_is_not_available(
@@ -757,7 +756,7 @@ def test_a_decision_a_clean_recovery_installs_on_a_legacy_record_refuses_the_mig
     assert product_flow(legacy)["definition"] == {"id": HYBRID.id, "revision": HYBRID.revision}
 
 
-# US14 scenario 1 on a record that record migrate made from a prototype one: lamp-arm's hw/ with prototype MADR
+# US14 scenario 1 on a record that record migrate's rules made from a prototype one: lamp-arm's hw/ with prototype MADR
 # decisions shaped like the test project's. DR-024 is the test project's own layout freeze on v4, the tracked
 # decision-gate fixture of the record migration; the others repeat its front matter keys with a title only. The
 # INTENT route is DR-011 here, since lamp-arm's DR-001 is a design decision of its own.
@@ -780,15 +779,14 @@ PROTOTYPE_DECISIONS = {
 
 @pytest.fixture
 def prototype_migrated(tmp_path: Path) -> Path:
-    """A copy of the prototype record with the prototype gate decisions, through record migrate."""
-    root = tmp_path / "test-project"
-    shutil.copytree(LAMP_ARM_HW, root / "hw")
-    decisions = root / documents.DECISIONS_DIR
-    shutil.copy(DR_024 / "DR-024-layout-freeze-on-v4.md", decisions)
+    """A copy of the prototype record with the prototype gate decisions, converted by record migrate's rules."""
+    prototype = tmp_path / "prototype" / "hw"
+    shutil.copytree(LAMP_ARM_HW, prototype)
+    shutil.copy(DR_024 / "DR-024-layout-freeze-on-v4.md", prototype / "decisions")
     for name, text in PROTOTYPE_DECISIONS.items():
-        (decisions / name).write_text(text, encoding="utf-8")
-    result = record_migrate(root, apply=True)
-    assert result.status == MigrationStatus.applied, result.refusals
+        (prototype / "decisions" / name).write_text(text, encoding="utf-8")
+    root = tmp_path / "test-project"
+    convert(prototype, root)
     return root
 
 
@@ -836,7 +834,7 @@ def test_a_traced_approval_whose_version_the_facts_cant_supply_migrates_nothing(
     assert shown.commitments is NOT_AVAILABLE and shown.status is PreviewStatus.incomplete
     before = files_under(prototype_migrated)
     assert not migrate(boundary(prototype_migrated), hybrid, facts, shown, today=TODAY).written
-    assert record_files(prototype_migrated) == {k: v for k, v in before.items() if k.startswith("hw/")}
+    assert record_files(prototype_migrated) == {k: v for k, v in before.items() if k.startswith("design/")}
 
 
 # The brief's gate is new, so a prototype gate never gives one; ground to intent is an edge with no gate.

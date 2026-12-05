@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The status one accepted ledger entry (hw/manufacturing/evidence.yaml) shows for the assessed version.
+"""The status one accepted ledger entry (design/manufacturing/evidence.yaml) shows for the assessed version.
 
 A port of the prototype's evidence.py `_entry` (skills/cad-record/scripts/evidence.py at release.toml
 reference_commit 412b5d9, lines 941-1006), `_entry_targets` (932), `_REQUIRED_DOMAINS` (130-155),
@@ -20,6 +20,7 @@ from datetime import date
 
 from benchhand_contracts.models.record.common_schema import Obligation
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import BuiltVersion
 from benchhand_core.record.evidence.digest import MANIFEST
@@ -30,6 +31,7 @@ from benchhand_core.record.evidence.obligations import (
     uncovered_route,
 )
 from benchhand_core.record.evidence.packets import GUIDELINE_CATALOG_MISSING
+from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.paths import entry_problems as path_problems
 from benchhand_core.record.evidence.results import LEVELS, PHYSICAL
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping
@@ -37,7 +39,7 @@ from benchhand_core.record.evidence.waivers import WaiverScope, waiver_problem
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.rules.assembly import Inventory
 
-EVIDENCE = "hw/manufacturing/evidence.yaml"
+EVIDENCE = f"{documents.MANUFACTURING_DIR}/evidence.yaml"
 # Fingerprint domains pass or fail evidence must record, by subject kind and level (evidence.py:130).
 REQUIRED_DOMAINS: Mapping[str, Mapping[str, frozenset[str]]] = {
     "made": {
@@ -70,9 +72,9 @@ REQUIRED_DOMAINS: Mapping[str, Mapping[str, frozenset[str]]] = {
         PHYSICAL: frozenset({"geometry", "criterion", "use_case"}),
     },
 }
-# The version-bound roots below hw/ (layout.json bundle.* entries, and versions/).
+# STUB(bhn-9rr9): the version-bound roots below hw/ (layout.json bundle.* entries, and versions/).
 BUNDLE_ROOTS = ("versions", "checks", "drawings", "renders", "captures", "motion", "analysis")
-_OWNER = re.compile(rf"^hw/(?:{'|'.join(BUNDLE_ROOTS)})/(v[1-9][0-9]*)(?:/|$)")
+_OWNER = re.compile(rf"^{SEALED_ROOT}/(?:{'|'.join(BUNDLE_ROOTS)})/(v[1-9][0-9]*)(?:/|$)")
 # The required fields of manufacturing-evidence `physical` (contracts/record/manufacturing-evidence.tsp).
 PHYSICAL_FIELDS = (
     "specimen",

@@ -40,6 +40,7 @@ from benchhand_core.storage.bounds import (
     ASSEMBLY_PREFIX,
     BUDGET_EXCEEDED,
     CANCELLED,
+    CLEANUP_FAILED,
     DISK_FULL,
     MANIFEST_UNREADABLE,
     MAX_MANIFEST_BYTES,
@@ -1241,14 +1242,42 @@ def _nothing_made(project: Path) -> None:
     assert os.listdir(project / ".benchhand" / "staging") == []
 
 
+@pytest.mark.parametrize("umask", [0o077, 0o277, 0o177, 0o022], ids=["077", "277", "177", "022"])
+def test_the_assembly_folder_is_exactly_0700_whatever_the_umask_and_the_umask_is_never_touched(
+    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch, umask: int
+) -> None:
+    """FR-065 (lead ruling B, round 8): the build gets a folder of exactly 0700, set through its handle, under a
+    umask that takes an owner bit (277, 177) as under any other; `os.umask` is never called, so the umask the test
+    set is the one in force afterwards."""
+    real_umask = os.umask
+    calls: list[int] = []
+    modes: list[int] = []
+    previous = real_umask(umask)
+    try:
+        monkeypatch.setattr(os, "umask", lambda mask: calls.append(mask) or real_umask(mask))
+        result = assemble(
+            staging,
+            Budgets.from_registry(),
+            lambda held, b: modes.append(stat.S_IMODE(os.stat(_assembly(project)).st_mode)),
+        )
+        monkeypatch.undo()
+    finally:
+        left = real_umask(previous)
+
+    assert not isinstance(result, (PathRefusal, BoundsRefusal)), result
+    assert modes == [0o700]
+    assert calls == []
+    assert left == umask
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
-@pytest.mark.parametrize("umask", [0o700, 0o277], ids=["umask-700-unopenable", "umask-277-not-0700"])
-def test_a_umask_that_leaves_the_assembly_folder_unusable_is_refused_and_nothing_is_left(
+@pytest.mark.parametrize("umask", [0o700, 0o777], ids=["700", "777"])
+def test_a_umask_that_leaves_the_assembly_folder_unopenable_is_refused_and_the_folder_left(
     staging: SafeRoot, project: Path, umask: int
 ) -> None:
-    """The assembly folder is made 0700 through `mkdir`, which the umask narrows: a folder it leaves 0000 or 0500
-    is refused with the fixed finding that names the fix, never raised, the build isn't run, and the empty folder
-    just made is removed again, so a retry with the umask restored makes one."""
+    """A umask that takes the owner's read bit leaves the folder made 0000: it can't be opened, so neither checked
+    nor set through a handle. The call is refused, never raised, the build isn't run, and the folder, never checked,
+    is left and the finding says so (the stricter outcome, round 8). A retry under a usable umask makes one."""
     built: list[str] = []
     previous = os.umask(umask)
     try:
@@ -1258,12 +1287,63 @@ def test_a_umask_that_leaves_the_assembly_folder_unusable_is_refused_and_nothing
 
     assert isinstance(result, PathRefusal), result
     assert result.finding.code == PATH_REFUSED
-    assert "umask of 077 or less restrictive" in result.finding.message
+    assert "the folder was left in place" in result.finding.message and "(EACCES)" in result.finding.message
     assert built == []
-    _nothing_made(project)
+    left = _assemblies(project)
+    assert len(left) == 1
+    left[0].chmod(0o700)
     retried = assemble(staging, Budgets.from_registry(), lambda held, b: built.append("y"))
     assert not isinstance(retried, (PathRefusal, BoundsRefusal)), retried
     assert built == ["y"]
+
+
+@pytest.mark.parametrize("when", ["before-the-open", "after-the-open"])
+def test_an_empty_private_folder_swapped_in_after_the_mkdir_is_never_adopted_or_removed(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """Round 7, high (`bounds.py:809`): after the `stat` that takes the assembly folder's identity, an empty folder
+    of this user's, mode 0700, is put at its name, before the open or between the open and the identity check. It
+    would pass every check `assemble` makes on its own, so only the identity tells it apart: the call is refused,
+    the build isn't run, the handle is closed, and the replacement stays, never adopted or removed."""
+    folder = project / ".benchhand" / "staging"
+    real_open = os.open
+    opened: list[int] = []
+    swapped: list[os.stat_result] = []
+
+    def swap(name: str) -> None:
+        os.rename(folder / name, tmp_path / "moved")
+        (folder / name).mkdir()
+        (folder / name).chmod(0o700)
+        swapped.append((folder / name).stat())
+
+    def hooked_open(path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if not isinstance(path, str) or not path.startswith(ASSEMBLY_PREFIX) or swapped:
+            return real_open(path, flags, mode, dir_fd=dir_fd)
+        if when == "before-the-open":
+            swap(path)
+        fd = real_open(path, flags, mode, dir_fd=dir_fd)
+        opened.append(fd)
+        if when == "after-the-open":
+            swap(path)
+        return fd
+
+    monkeypatch.setattr(os, "open", hooked_open)
+    built: list[str] = []
+    result = assemble(staging, Budgets.from_registry(), lambda held, b: built.append("x"))
+    monkeypatch.undo()
+
+    assert isinstance(result, PathRefusal), result
+    assert "was replaced by another folder after it was made" in result.finding.message
+    assert str(tmp_path) not in result.finding.model_dump_json()
+    assert built == []
+    assert len(opened) == 1
+    with pytest.raises(OSError) as raised:
+        os.fstat(opened[0])
+    assert raised.value.errno == errno.EBADF
+    (kept,) = _assemblies(project)
+    assert (kept.stat().st_dev, kept.stat().st_ino) == (swapped[0].st_dev, swapped[0].st_ino)
+    assert os.listdir(kept) == []
+    assert os.listdir(tmp_path / "moved") == []
 
 
 @pytest.mark.parametrize("mode", [0o755, 0o750, 0o711, 0o500])
@@ -1441,25 +1521,42 @@ def test_a_full_quota_in_the_cleanup_is_reported_beside_the_refusal_it_never_rep
     assert os.strerror(errno.EDQUOT) not in refusal.cleanup.message
 
 
-@pytest.mark.parametrize("stage", ["mkdir", "unlink"])
-def test_another_error_while_the_folder_is_made_or_removed_is_raised(
-    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+def test_another_error_while_the_folder_is_made_is_raised(
+    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def build(held: Assembly, budgets: Budgets) -> str:
-        _write(held, "first", b"written")
-        raise OperationCancelled
-
-    _failing(
-        monkeypatch,
-        stage,
-        errno.EIO,
-        lambda entry: str(entry).startswith(ASSEMBLY_PREFIX) or entry == "first",
-    )
+    _failing(monkeypatch, "mkdir", errno.EIO, lambda entry: str(entry).startswith(ASSEMBLY_PREFIX))
 
     with pytest.raises(OSError) as raised:
-        assemble(staging, Budgets.from_registry(), build)
+        assemble(staging, Budgets.from_registry(), lambda held, b: "x")
 
     assert raised.value.errno == errno.EIO
+
+
+@pytest.mark.parametrize("primary", [CANCELLED, DISK_FULL])
+@pytest.mark.parametrize("stage", ["unlink", "rmdir", "rename"])
+def test_a_cleanup_error_never_replaces_the_primary_refusal_and_is_attached_beside_it(
+    staging: SafeRoot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, primary: str, stage: str
+) -> None:
+    """Round 7, medium (`bounds.py:672`): an `EIO` in the cleanup, removing a file, the folder, or renaming it aside,
+    after a cancellation or a full disk. The primary refusal stays the result, the cleanup's finding is attached
+    beside it with a fixed message and the errno's name only, and nothing is raised."""
+
+    def build(held: Assembly, budgets: Budgets) -> str:
+        _write(held, "first", b"written")
+        _failing(monkeypatch, stage, errno.EIO, lambda entry: True)
+        if primary == DISK_FULL:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        raise OperationCancelled
+
+    result = assemble(staging, Budgets.from_registry(), build)
+    monkeypatch.undo()
+
+    refusal = _stopped(result, primary, None, tmp_path)
+    assert refusal.cleanup is not None and refusal.cleanup.code == CLEANUP_FAILED
+    assert refusal.cleanup.message.endswith("(EIO).")
+    assert os.strerror(errno.EIO) not in refusal.cleanup.model_dump_json()
+    assert str(tmp_path) not in refusal.cleanup.model_dump_json()
+    assert len(_assemblies(tmp_path / "project")) == 1  # what the cleanup hadn't removed is left
 
 
 # --- a cancellation while the operation's walk lists or inspects a folder -------------------------------

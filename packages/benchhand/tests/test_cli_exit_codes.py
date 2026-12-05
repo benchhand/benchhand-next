@@ -173,7 +173,7 @@ SWEEP = [
     (["record", "migrate"], ["\x00", "not/a/path"], USAGE, "embedded null character"),
     (["record", "migrate"], ["--undo"], USAGE, "requires an argument"),
     (["record", "migrate"], ["--apply", "--resume", "--undo", "x", "y"], USAGE, "takes no HW"),
-    (["record", "migrate"], ["--resume", "hw"], USAGE, "hw: expected the project's hw/ directory"),
+    (["record", "migrate"], ["--resume", "hw"], REFUSED, "error migrate.deprecated hw"),
     (["record", "migrate"], ["--undo", "x", "hw"], USAGE, "takes no HW, --apply or --resume"),
     (["record", "migrate"], ["not-hw"], USAGE, "expected the project's hw/ directory"),
 ]
@@ -196,6 +196,7 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(name, str(tmp_path / folder))
     project = tmp_path / "project"
     shutil.copytree(LAMP_ARM_HW, project / "hw")
+    (project / "design").mkdir()  # the record folder marks the project (spec 003, FR-001)
     monkeypatch.chdir(project)
     provider = InMemoryProvider({RECORD_MIGRATION.key: InMemoryFlag("on", {"on": True, "off": False})})
     monkeypatch.setattr(edge_module, "file_provider", lambda: provider)

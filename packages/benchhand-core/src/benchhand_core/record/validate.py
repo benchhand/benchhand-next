@@ -108,7 +108,7 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     return findings
 
 
-# The checks whose input holds the part records, each named as skipped when hw/parts is past MAX_PART_FOLDERS.
+# The checks whose input holds the part records, each named as skipped when design/parts is past MAX_PART_FOLDERS.
 PART_CHECKS = (
     PLACEMENT_CHECK,
     interfaces.CHECK,
@@ -135,10 +135,10 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     `stage_outputs` maps each record document to the stage that produces it, from the loaded flow (FR-014): a
     missing document is a finding only from that stage on, and with no readable product.yaml the check is named as
     skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
-    layout stage on. With hw/parts past its part-folder limit, the rules on the part records don't run and are
+    layout stage on. With design/parts past its part-folder limit, the rules on the part records don't run and are
     named as skipped."""
-    if not (root / documents.HW).is_dir():
-        return RecordMissingError(documents.HW, "the project has no hw/ directory").findings()
+    if not (root / documents.DESIGN).is_dir():
+        return RecordMissingError(documents.DESIGN, "the project has no design/ directory").findings()
     read = read_record(root)
     findings = stage_documents.check(read, stage_outputs)
     findings.extend(decisions.check(read))

@@ -642,7 +642,7 @@ def _names_anchor(at: ProjectAnchor) -> bool:
 def _record_refusals(at: ProjectAnchor) -> tuple[Finding, ...]:
     """The findings of the whole record's contract read, which only reads by path: refused with `MOVED` unless
     the path names the anchored folder before and after it."""
-    moved = (error(MOVED, documents.HW, _MOVED),)
+    moved = (error(MOVED, documents.DESIGN, _MOVED),)
     if not _names_anchor(at):
         return moved
     # STUB(bhn-cisl): the record store's reader opens each document by path and follows a symbolic link at a
@@ -665,7 +665,7 @@ def preview(root: Path, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
                 return _closed(PreviewStatus.refused, refusals)
             judged = _judge(at, _read_through(at, _record_paths(at)), flow, facts)
             if not _names_anchor(at):  # replaced during the judgment, a provider read included
-                return _closed(PreviewStatus.refused, (error(MOVED, documents.HW, _MOVED),))
+                return _closed(PreviewStatus.refused, (error(MOVED, documents.DESIGN, _MOVED),))
             return judged
     except (FlowFileError, RecordTooLargeError) as failure:
         return _closed(PreviewStatus.refused, _refusal(failure))

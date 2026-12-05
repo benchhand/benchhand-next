@@ -350,7 +350,7 @@ def _decision_with_quote(root: Path) -> None:
         "gate: layout_freeze\nstage: layout\nversion: v1\n"
         f"approval: {{channel: auto, by: the user, quote: '{QUOTE}'}}\n"
     )
-    path = root / "hw" / "decisions" / "DR-099-layout-freeze.md"
+    path = root / "design" / "decisions" / "DR-099-layout-freeze.md"
     path.write_text(f"---\n{front}---\n\n# Layout freeze\n", encoding="utf-8")
 
 
@@ -366,7 +366,7 @@ def _disclosure_findings(flow_folder: Path, lamp_arm: Path) -> list[Finding]:
 
 def test_finding_paths_not_host_paths(flow_folder: Path, lamp_arm: Path) -> None:
     findings = _disclosure_findings(flow_folder, lamp_arm)
-    assert {finding.path for finding in findings} == {"flow.yaml", "hw/decisions/DR-099-layout-freeze.md"}
+    assert {finding.path for finding in findings} == {"flow.yaml", "design/decisions/DR-099-layout-freeze.md"}
     # A contribution whose path, as the host gives it, is a host path or leaves the provider's root.
     broken = _contribution("acme", gates={"intent": {"human": CANARY}})  # type: ignore[dict-item]
     for given in (
@@ -419,7 +419,7 @@ def test_excerpt_bounds(flow_folder: Path) -> None:
 def test_excerpt_omits_sensitive_value(flow_folder: Path, lamp_arm: Path) -> None:
     findings = _disclosure_findings(flow_folder, lamp_arm)
     assert any(finding.pointer == "/edges/0/to" for finding in findings)
-    assert any(finding.path == "hw/decisions/DR-099-layout-freeze.md" for finding in findings)
+    assert any(finding.path == "design/decisions/DR-099-layout-freeze.md" for finding in findings)
     for finding in findings:
         assert CANARY not in finding.message and QUOTE not in finding.message
         assert CANARY not in (finding.pointer or "")
@@ -665,7 +665,7 @@ def test_a_flow_rule_list_in_a_top_level_provider_folder_is_refused(flow_folder:
     ]
     assert "provider/acme" not in load.issues[0].message
     # A provider folder further down is a project folder like any other.
-    _seed(flow_folder, "flow.yaml", "provider/acme/dispatch", "hw/provider/dispatch")
+    _seed(flow_folder, "flow.yaml", "provider/acme/dispatch", "design/provider/dispatch")
     load = _load(flow_folder)
     assert [(issue.code, issue.pointer) for issue in load.issues] == [
         (loader.BUNDLE_UNVERIFIED, "/rules/dispatch")
@@ -712,18 +712,18 @@ def test_a_requirement_that_gives_a_number_is_refused(flow_folder: Path) -> None
 
 def test_a_malformed_record_gives_findings_before_any_evaluation(lamp_arm: Path) -> None:
     assert read_evaluation_record(lamp_arm).record is not None
-    product = lamp_arm / "hw" / "product.yaml"
+    product = lamp_arm / "design" / "product.yaml"
     product.write_text(product.read_text(encoding="utf-8").replace("record_version: 3", "record_version: [3"))
     read = read_evaluation_record(lamp_arm)
     assert read.record is None
     assert [(finding.code, finding.path) for finding in read.findings] == [
-        ("record.unreadable", "hw/product.yaml")
+        ("record.unreadable", "design/product.yaml")
     ]
     assert "[" not in read.findings[0].message and "line" not in read.findings[0].message
 
 
 def test_a_record_version_that_cant_be_formatted_is_a_finding(lamp_arm: Path) -> None:
-    product = lamp_arm / "hw" / "product.yaml"
+    product = lamp_arm / "design" / "product.yaml"
     huge = "0x" + "f" * 5000
     product.write_text(
         product.read_text(encoding="utf-8").replace("record_version: 3", f"record_version: {huge}")
@@ -731,42 +731,42 @@ def test_a_record_version_that_cant_be_formatted_is_a_finding(lamp_arm: Path) ->
     read = read_evaluation_record(lamp_arm)
     assert read.record is None
     assert [(finding.code, finding.path, finding.pointer) for finding in read.findings] == [
-        ("record.version_unsupported", "hw/product.yaml", "/record_version")
+        ("record.version_unsupported", "design/product.yaml", "/record_version")
     ]
 
 
 def test_a_record_finding_never_quotes_the_files_values(lamp_arm: Path) -> None:
-    requirements = lamp_arm / "hw" / "requirements.yaml"
+    requirements = lamp_arm / "design" / "requirements.yaml"
     text = requirements.read_text(encoding="utf-8")
     requirements.write_text(text.replace("requirements:", f"secret_field: {SECRET}\nrequirements:", 1))
     read = read_evaluation_record(lamp_arm)
     assert read.record is None and read.findings
     assert all(SECRET not in finding.message for finding in read.findings)
-    assert {finding.path for finding in read.findings} == {"hw/requirements.yaml"}
+    assert {finding.path for finding in read.findings} == {"design/requirements.yaml"}
 
 
 def test_an_unsupported_record_version_leaves_the_other_files_checked(lamp_arm: Path) -> None:
-    product = lamp_arm / "hw" / "product.yaml"
+    product = lamp_arm / "design" / "product.yaml"
     product.write_text(product.read_text(encoding="utf-8").replace("record_version: 3", "record_version: 99"))
-    requirements = lamp_arm / "hw" / "requirements.yaml"
+    requirements = lamp_arm / "design" / "requirements.yaml"
     text = requirements.read_text(encoding="utf-8")
     requirements.write_text(text.replace("requirements:", "stray_field: 1\nrequirements:", 1))
     read = read_evaluation_record(lamp_arm)
     assert {(finding.code, finding.path) for finding in read.findings} >= {
-        ("record.version_unsupported", "hw/product.yaml"),
-        ("record.schema", "hw/requirements.yaml"),
+        ("record.version_unsupported", "design/product.yaml"),
+        ("record.schema", "design/requirements.yaml"),
     }
     assert all("99" not in finding.message for finding in read.findings)
 
 
 def test_a_decision_file_name_with_a_backslash_is_named_by_its_folder(lamp_arm: Path) -> None:
-    decisions = lamp_arm / "hw" / "decisions"
+    decisions = lamp_arm / "design" / "decisions"
     decisions.mkdir(exist_ok=True)
     (decisions / f"DR-999-{SECRET}\\x.md").write_text("---\nid: DR-999\n---\n", encoding="utf-8")
     read = read_evaluation_record(lamp_arm)
     assert read.record is None
     assert [(finding.code, finding.path) for finding in read.findings] == [
-        ("decision.file_name", "hw/decisions")
+        ("decision.file_name", "design/decisions")
     ]
     assert SECRET not in read.findings[0].message
 
@@ -901,7 +901,7 @@ def test_policy_file_over_size_bound() -> None:
     text = yaml.safe_dump(example, sort_keys=False)
     over = file_bound(documents.POLICY.path, _padded(text, DEFAULT_LIMITS.max_file_bytes + 1), DEFAULT_LIMITS)
     assert over is not None
-    _bound(over, "hw/policy.yaml", "flow.max_file_bytes")
+    _bound(over, "design/policy.yaml", "flow.max_file_bytes")
     assert (
         file_bound(documents.POLICY.path, _padded(text, DEFAULT_LIMITS.max_file_bytes), DEFAULT_LIMITS)
         is None

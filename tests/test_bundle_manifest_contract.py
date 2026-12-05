@@ -104,6 +104,14 @@ def test_a_manifest_that_names_its_kind_is_refused_a_prototype_hw_path() -> None
     assert _pointers({**_prototype_render_bundle(), "kind": "renders"}) == {"/path"}
 
 
+@pytest.mark.parametrize("path", ["design/renders/v1/assembly", "design/versions/v1", "hw/../design/x"])
+def test_a_manifest_without_kind_is_refused_a_path_outside_the_prototype_hw_folder(path: str) -> None:
+    """The kindless arm is a prototype bundle, which lies under hw/ only: widening Common.project_path to
+    design/ (spec 003, FR-001) leaves it accepting what it accepted before, and benchhand writes no bundle
+    under design/."""
+    assert _pointers({**_prototype_render_bundle(), "path": path}) == {"/path"}
+
+
 def test_the_version_example_lists_one_parts_outputs_and_one_assembly_wide_output() -> None:
     manifest = _version_example()
     builds = {key.removeprefix("build/") for key in manifest["files"] if key.startswith("build/")}

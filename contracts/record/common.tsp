@@ -14,7 +14,7 @@ namespace Records.Common;
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */
 @summary("Definitions shared by every benchhand record document")
 @id("https://benchhand.github.io/benchhand/contracts/record/common.schema.json")
-@extension("x-version", "1.4.0")
+@extension("x-version", "1.5.0")
 union Common {
   unknown,
 }
@@ -30,7 +30,7 @@ scalar semantic_id extends string;
 @pattern("^[A-Z]{2,5}-[0-9]{4}$")
 scalar pn extends string;
 
-/** A decision record id; hw/decisions/DR-###-<slug>.md holds it */
+/** A decision record id; design/decisions/DR-###-<slug>.md holds it */
 @pattern("^DR-[0-9]{3}$")
 scalar decision extends string;
 
@@ -122,7 +122,7 @@ union public_url {
   global.Common.Url.https_url,
 }
 
-/** A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/ */
+/** A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/ */
 @pattern("^(manufacturing/sources|parts/[A-Z]{2,5}-[0-9]{4}/sources)/[^\\\\]+$")
 @extension("not", #{ pattern: "/\\.{1,2}(/|$)" })
 scalar artifact_path extends string;
@@ -711,7 +711,7 @@ model obligation {
 }
 
 model file_hash {
-  /** project-relative, under hw/ */
+  /** project-relative, under design/ */
   path: project_path;
 
   sha256: sha256;
@@ -832,8 +832,8 @@ scalar version extends string;
 @pattern("^(X[1-9][0-9]*|[A-HJ-NPRTUVWY])$")
 scalar revision extends string;
 
-/** A file path relative to the project root, under hw/, with no . or .. segment */
-@pattern("^hw/[^\\\\]+$")
+/** A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005) */
+@pattern("^(design|hw)/[^\\\\]+$")
 @extension("not", #{ pattern: "/\\.{1,2}(/|$)" })
 scalar project_path extends string;
 

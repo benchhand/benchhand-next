@@ -182,6 +182,22 @@ test-durations:
 test-wheel:
     uv run pytest -m wheel
 
+# The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
+# configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is
+# optional: without it every configured candidate is checked. Exit 1 when an item fails, 2 when one can't run.
+# The tag reaches the script as a positional argument, never as recipe text, so the validator sees it whatever
+# characters it holds.
+[positional-arguments]
+release-gate-ci tag="":
+    PYTHONPATH=tools/release uv run --locked python -m release_gate gate --commands-only ${1:+--tag "$1"}
+
+# Every item of the release gate for `tag`, before it is pushed: the command items, the tracker items (needs bd),
+# the owner's sign-offs of the earlier candidates, read from tools/release/release-evidence.toml (not
+# committed; `--evidence` in the script names another file), and the tag ruleset (needs gh).
+[positional-arguments]
+release-gate tag:
+    PYTHONPATH=tools/release uv run --locked python -m release_gate gate --tag "$1"
+
 # The published contract schemas, generated from contracts/*.tsp.
 schemas := "packages/benchhand-contracts/src/benchhand_contracts/schemas"
 # Every directory `just contracts` writes.

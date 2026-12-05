@@ -259,7 +259,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `storage.fence_busy` | error | a step whose fence stayed held past its bounded wait; names the fence | FR-069 |
 | `storage.fence_unsupported` | error | a step on a file system without the advisory lock; nothing done | FR-069 |
 | `storage.collect_deferred` | info | a collection that found a writer holding the object store's fence; removes nothing | FR-035, FR-069 |
-| `storage.cleanup_failed` | warning | a seal's staging cleanup that failed after the commit point; reported apart from a collection failure | FR-060 |
+| `storage.cleanup_failed` | warning | a seal's staging cleanup that failed after the commit point; reported apart from a collection failure. Also an assembly folder's cleanup stopped by an error such as `EIO`, given beside the operation's primary refusal, which it never replaces; names only the errno | FR-060, FR-064 |
 | `storage.durability_unconfirmed` | warning | a seal whose `fsync` of `sealed/versions/` failed after the publishing rename; the version counts as published | FR-060 |
 | `objects.changed` | error | an object whose bytes don't match its name; names every bundle that names it | edge cases |
 | `objects.absent` | error | the presence check before a freeze or release; names each artifact | FR-037 |
