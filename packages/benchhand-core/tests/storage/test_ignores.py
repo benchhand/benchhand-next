@@ -2191,7 +2191,7 @@ def test_an_encoding_is_judged_only_on_the_exact_bytes_git_will_be_given(project
     planned = f"{_RECORD}/notes.txt"
     assert not (project / planned).exists()
     assert _only(project, (planned,), "`working-tree-encoding`") == (IGNORES_CONVERTED,)  # before it exists
-    data = b"caf\xe9\n"  # the failure this prevents
+    data = b"na\xefve\n"  # the failure this prevents: Latin-1 bytes, not UTF-8
     _plant(project, planned, data)
     added = _git(project, "add", "--", planned)
     assert added.returncode != 0 or _stored(project, planned) != data
