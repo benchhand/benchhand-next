@@ -36,6 +36,7 @@ from benchhand_core.config import (
     resolve_limits,
 )
 from benchhand_core.storage import ProjectLayout, bounds
+from benchhand_core.storage import paths as storage_paths
 from benchhand_core.storage.bounds import (
     ASSEMBLY_PREFIX,
     BUDGET_EXCEEDED,
@@ -1242,19 +1243,24 @@ def _nothing_made(project: Path) -> None:
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+@pytest.mark.parametrize("raced", [False, True], ids=["checked", "changed-after-the-check"])
 @pytest.mark.parametrize("umask", [0o700, 0o277], ids=["umask-700-unopenable", "umask-277-not-0700"])
 def test_a_umask_that_leaves_the_assembly_folder_unusable_is_refused_and_nothing_is_left(
-    staging: SafeRoot, project: Path, umask: int
+    staging: SafeRoot, project: Path, monkeypatch: pytest.MonkeyPatch, umask: int, raced: bool
 ) -> None:
-    """The assembly folder is made 0700 through `mkdir`, which the umask narrows: a folder it leaves 0000 or 0500
-    is refused with the fixed finding that names the fix, never raised, the build isn't run, and the empty folder
-    just made is removed again, so a retry with the umask restored makes one."""
+    """A umask that removes an owner's bit is refused before the assembly folder's `mkdir`; one another thread sets
+    after that check (`raced`: the check reads 022) leaves the folder made 0000 or 0500, and the empty folder just
+    made is removed again. Either way the fixed finding names the fix, it is never raised, the build isn't run,
+    nothing is left, and a retry with the umask restored makes one."""
+    if raced:
+        monkeypatch.setattr(storage_paths, "_umask", lambda: 0o022)
     built: list[str] = []
     previous = os.umask(umask)
     try:
         result = assemble(staging, Budgets.from_registry(), lambda held, b: built.append("x"))
     finally:
         os.umask(previous)
+    monkeypatch.undo()
 
     assert isinstance(result, PathRefusal), result
     assert result.finding.code == PATH_REFUSED

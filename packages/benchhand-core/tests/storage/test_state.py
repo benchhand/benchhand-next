@@ -377,16 +377,33 @@ def test_a_state_subfolder_and_its_files_are_private(project: Path, opened: list
 
 @pytest.fixture
 def narrow_umask(project: Path) -> Iterator[None]:
-    """A umask that strips the owner's write and execute bits from whatever a create asks for.
+    """A umask that strips every group and other bit but keeps the owner's, the narrowest the state folder takes.
 
     It follows `project`, so the project folder is made before it applies."""
-    previous = os.umask(0o277)
+    previous = os.umask(0o077)
     yield
     os.umask(previous)
 
 
 def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.mark.parametrize("umask", [0o277, 0o700])
+def test_a_umask_that_strips_an_owner_bit_is_refused_before_a_state_folder_is_made(
+    project: Path, opened: list[StateOpening], umask: int
+) -> None:
+    """FR-065 (round 7): the state folder's absent parts would not be 0700, so the open is refused before anything
+    is made, with the path refusal."""
+    outer = project.parent / "outer"
+    previous = os.umask(umask)
+    try:
+        opening = _open(opened, project, outer / "state")
+    finally:
+        os.umask(previous)
+    _refusal(opening, StateUnavailableReason.path_refused)
+    assert _codes(opening) == [("storage.path_refused", "error")]
+    assert not outer.exists()
 
 
 @pytest.mark.usefixtures("narrow_umask")

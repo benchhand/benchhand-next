@@ -40,8 +40,9 @@ staging handle and opened from that same handle without following a link (`Folde
 owner, mode, emptiness, device and inode are all taken from `fstat` on the handle opened, never from a later
 lookup of its name, and it is taken as this call's own only if it is then empty, owned by `os.geteuid()` and
 exactly 0700. Anything else is refused and nothing in it is used or removed; a umask that takes an owner bit
-off 0700 is refused with a fixed finding that names the fix, a umask of 077 or less restrictive, and the empty
-folder just made is removed again (`Folder.make_private_child`). The build gets
+off 0700 is refused before the `mkdir` with a fixed finding that names the fix, a umask of 077 or less
+restrictive, and one changed after that check gets the same finding once the empty folder just made is removed
+again (`Folder.make_private_child`). The build gets
 the folder as an `Assembly`, whose `create` and `make_folder` refuse, before anything is made, an entry that
 would put the folder past the walk's depth, entry or path budget, and whose `make_folder` refuses a path it made
 as a file. An `ENOSPC` or `EDQUOT` while the folder is made or the build runs gives `storage.disk_full`, an

@@ -9,7 +9,9 @@ CWE-59, CWE-367)."""
 from __future__ import annotations
 
 import ast
+import errno
 import os
+import resource
 import stat
 from collections.abc import Iterator
 from pathlib import Path
@@ -466,7 +468,7 @@ def test_the_logs_folder_is_made_private_whatever_the_umask(project: Path, umask
     assert stat.S_IMODE(machine_folder.stat().st_mode) == 0o777 & ~umask
 
 
-@pytest.mark.parametrize("umask", [0o022, 0o277], ids=["umask-022", "umask-277"])
+@pytest.mark.parametrize("umask", [0o022, 0o077], ids=["umask-022", "umask-077"])
 @pytest.mark.parametrize("through", ["machine", "staging"])
 def test_the_staging_folder_is_made_private_whatever_the_umask(
     project: Path, umask: int, through: str
@@ -521,88 +523,168 @@ _PRIVATE_ROUTES = [
 ]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
-@pytest.mark.parametrize("umask", [0o700, 0o777], ids=["umask-700", "umask-777"])
-@pytest.mark.parametrize("route", _PRIVATE_ROUTES)
-def test_a_umask_that_leaves_a_new_private_folder_unopenable_is_refused_and_leaves_nothing_behind(
-    anchor: ProjectAnchor,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    umask: int,
-    route: tuple[str, str],
+_ALL_PRIVATE_ROUTES = [
+    "logs-by-machine",
+    "logs-by-root",
+    "staging-by-machine",
+    "staging-by-root",
+    "state-anchor",
+    "state-subfolder",
+]
+
+
+def _private_route(tmp_path: Path, route: str) -> tuple[Path, str, str | None]:
+    """The folder a route makes its private folder in, made here empty, the folder's name, and the path a refusal
+    names: a state folder lies outside the project, so its refusal names none."""
+    if route.startswith("state-"):
+        parent = tmp_path / "state"
+        parent.mkdir()
+        return parent, "benchhand" if route == "state-anchor" else "0" * 32, None
+    name = route.split("-by-")[0]
+    parent = tmp_path / "project" / ".benchhand"
+    parent.mkdir()
+    return parent, name, f".benchhand/{name}"
+
+
+def _make_by_route(anchor: ProjectAnchor, tmp_path: Path, route: str) -> object:
+    """The private folder of `route` made: `logs/` or `staging/` through the machine handle or its own root, the
+    state folder `state/benchhand` by `StateAnchor.open`, or a project's subfolder in `state/`; what that gives."""
+    if route == "state-anchor":
+        made = StateAnchor.open(tmp_path / "state" / "benchhand")
+        if isinstance(made, StateAnchor):
+            made.close()
+        return made
+    if route == "state-subfolder":
+        state = StateAnchor.open(tmp_path / "state")
+        assert isinstance(state, StateAnchor), state
+        with state:
+            made = state.subfolder("0" * 32)
+        if isinstance(made, SafeRoot):
+            made.close()
+        return made
+    name, through = route.split("-by-")
+    return _make_private(anchor, "machine" if through == "machine" else name, name)
+
+
+_REFUSED_UMASK = (
+    "A storage path can't be made a private folder, as the process umask removes the owner's access to it; "
+    "use a umask of 077 or less restrictive, so it wasn't used."
+)
+
+
+@pytest.mark.parametrize("umask", [0o700, 0o177, 0o777, 0o277], ids=["700", "177", "777", "277"])
+@pytest.mark.parametrize("route", _ALL_PRIVATE_ROUTES)
+def test_a_umask_that_removes_an_owner_bit_is_refused_before_anything_is_made(
+    anchor: ProjectAnchor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask: int, route: str
 ) -> None:
-    """A folder made exactly 0700 gets its mode only through its own handle (lead ruling 2026-12-04): a umask
-    that leaves the new folder 0000, which this process can't open, is refused with a fixed finding naming the
-    fix, and the empty folder just made is removed again (lead ruling 2026-12-05), so a retry doesn't meet
-    `EEXIST`. Nothing chmods it by name."""
-    through, name = route
-    project = tmp_path / "project"
-    (project / ".benchhand").mkdir()
-    by_name: list[object] = []
-    monkeypatch.setattr(os, "chmod", lambda *args, **kwargs: by_name.append(args))
+    """FR-065 (lead ruling 2026-12-05, round 7): the staging, logs/ and state routes read the umask before their
+    `mkdir` and refuse one that removes any of the owner's bits with the fixed finding that names the fix. No
+    `mkdir` runs, so the parent's listing is unchanged and there is nothing to remove; the umask is left as it was
+    set, and a retry once it is restored makes the folder exactly 0700."""
+    parent, name, shown = _private_route(tmp_path, route)
+    calls: list[str] = []
+    real_mkdir = os.mkdir
+
+    def recorded_mkdir(path: str, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        calls.append(str(path))
+        real_mkdir(path, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "mkdir", recorded_mkdir)
+    monkeypatch.setattr(os, "chmod", lambda *args, **kwargs: calls.append("chmod"))
     previous = os.umask(umask)
     try:
-        made = _make_private(anchor, through, name)
+        made = _make_by_route(anchor, tmp_path, route)
     finally:
-        os.umask(previous)
+        left = os.umask(previous)
         monkeypatch.undo()
-    refused = _refused(made, tmp_path, f".benchhand/{name}")
-    assert "umask of 077 or less restrictive" in refused.finding.message
-    assert "EACCES" in refused.finding.message and "left" not in refused.finding.message
-    assert by_name == []
-    assert not (project / ".benchhand" / name).exists()
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
-@pytest.mark.parametrize("route", _PRIVATE_ROUTES)
-def test_a_retry_after_the_umask_is_restored_makes_the_private_folder(
-    anchor: ProjectAnchor, tmp_path: Path, route: tuple[str, str]
-) -> None:
-    through, name = route
-    project = tmp_path / "project"
-    (project / ".benchhand").mkdir()
-    previous = os.umask(0o700)
-    try:
-        _refused(_make_private(anchor, through, name), tmp_path, f".benchhand/{name}")
-    finally:
-        os.umask(previous)
-    retried = _make_private(anchor, through, name)
+    assert _refused(made, tmp_path, shown).finding.message == _REFUSED_UMASK
+    assert calls == []
+    assert left == umask
+    assert os.listdir(parent) == []
+    retried = _make_by_route(anchor, tmp_path, route)
     assert not isinstance(retried, PathRefusal), retried
-    assert stat.S_IMODE((project / ".benchhand" / name).stat().st_mode) == 0o700
+    assert stat.S_IMODE((parent / name).stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("umask", [0o077, 0o022, 0o000], ids=["077", "022", "000"])
+@pytest.mark.parametrize("route", _ALL_PRIVATE_ROUTES)
+def test_a_umask_that_keeps_the_owner_bits_makes_each_private_folder_exactly_0700(
+    anchor: ProjectAnchor, tmp_path: Path, umask: int, route: str
+) -> None:
+    parent, name, _shown = _private_route(tmp_path, route)
+    previous = os.umask(umask)
+    try:
+        made = _make_by_route(anchor, tmp_path, route)
+    finally:
+        left = os.umask(previous)
+    assert not isinstance(made, PathRefusal), made
+    assert left == umask
+    assert os.listdir(parent) == [name]
+    assert stat.S_IMODE((parent / name).stat().st_mode) == 0o700
+
+
+def test_the_umask_is_read_fresh_on_each_call_not_once_at_import(
+    anchor: ProjectAnchor, tmp_path: Path
+) -> None:
+    """A umask changed after `storage.paths` was imported is seen: one route passes under 077, and the next, once the
+    umask is 177, is refused."""
+    (tmp_path / "project" / ".benchhand").mkdir()
+    previous = os.umask(0o077)
+    try:
+        first = _make_private(anchor, "logs", "logs")
+        os.umask(0o177)
+        second = _make_private(anchor, "staging", "staging")
+    finally:
+        os.umask(previous)
+    assert not isinstance(first, PathRefusal), first
+    assert _refused(second, tmp_path, ".benchhand/staging").finding.message == _REFUSED_UMASK
+    assert sorted(os.listdir(tmp_path / "project" / ".benchhand")) == ["logs"]
+
+
+@pytest.mark.parametrize("name", ["logs", "staging"])
+def test_a_root_refused_for_its_umask_makes_not_even_the_machine_folder(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path, name: str
+) -> None:
+    """The umask is checked before the walk makes `.benchhand/`, the first folder on the way to the private one."""
+    previous = os.umask(0o700)
+    try:
+        made = _make_private(anchor, name, name)
+    finally:
+        os.umask(previous)
+    _refused(made, tmp_path, f".benchhand/{name}")
+    assert os.listdir(project) == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
-@pytest.mark.parametrize("route", _PRIVATE_ROUTES)
-def test_a_folder_that_is_not_the_one_made_is_not_removed_after_a_umask_refusal(
-    anchor: ProjectAnchor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: tuple[str, str]
+@pytest.mark.parametrize("route", _ALL_PRIVATE_ROUTES)
+def test_a_folder_swapped_in_before_the_first_stat_is_never_removed(
+    anchor: ProjectAnchor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
 ) -> None:
-    """Between the `mkdir` and the check, the made folder is swapped for another empty folder of this user's: the
-    identity differs, so it isn't removed, and the finding says the folder was left."""
-    through, name = route
-    benchhand = tmp_path / "project" / ".benchhand"
-    benchhand.mkdir()
-    real_open = os.open
+    """CWE-367 (round 6, high): right after the `mkdir`, before the no-follow `stat` that takes the new folder's
+    identity, the folder made is renamed aside and another empty folder of this user's, mode 0000, put at its name.
+    It is refused as one this process can't open and left, and so is the folder made: these routes run no `rmdir`."""
+    parent, name, shown = _private_route(tmp_path, route)
+    real_mkdir = os.mkdir
+    removed: list[object] = []
 
-    def swap_then_open(path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+    def mkdir_then_swap(path: str, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        real_mkdir(path, mode, dir_fd=dir_fd)
         if path == name:
-            (benchhand / name).rename(benchhand / f"{name}.old")
-            (benchhand / name).mkdir(mode=0o000)
-        return real_open(path, flags, mode, dir_fd=dir_fd)
+            (parent / name).rename(parent / f"{name}.old")
+            (parent / name).mkdir(mode=0o000)
 
-    monkeypatch.setattr(os, "open", swap_then_open)
-    previous = os.umask(0o700)
+    monkeypatch.setattr(os, "mkdir", mkdir_then_swap)
+    monkeypatch.setattr(os, "rmdir", lambda *args, **kwargs: removed.append(args))
+    made = _make_by_route(anchor, tmp_path, route)
+    monkeypatch.undo()
     try:
-        made = _make_private(anchor, through, name)
+        refused = _refused(made, tmp_path, shown)
+        assert "a private folder this process can't open" in refused.finding.message
+        assert "EACCES" in refused.finding.message
+        assert removed == []
+        assert sorted(os.listdir(parent)) == sorted([name, f"{name}.old"])
     finally:
-        os.umask(previous)
-        monkeypatch.undo()
-    folder = benchhand / name
-    try:
-        refused = _refused(made, tmp_path, f".benchhand/{name}")
-        assert "was left in place" in refused.finding.message
-        assert folder.is_dir()
-    finally:
-        folder.chmod(0o700)
+        (parent / name).chmod(0o700)
 
 
 @pytest.mark.parametrize("route", _PRIVATE_ROUTES)
@@ -744,6 +826,165 @@ def test_a_private_child_is_made_0700_and_held(anchor: ProjectAnchor, project: P
     )
 
 
+def test_a_private_child_is_made_only_below_the_staging_root(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path
+) -> None:
+    """The assembly child's cleanup runs only in this user's 0700 staging root (FR-063): in another root, even at a
+    name its access allows, `commits/DR-007` in the flow root, it is refused and nothing is made."""
+    with _root(anchor, RootName.flow) as flow:
+        assert flow.make_folders("commits") is None
+        with _folder(flow, "commits") as held:
+            _refused(held.make_private_child("DR-007"), tmp_path, ".benchhand/flow/commits/DR-007")
+    assert os.listdir(project / ".benchhand" / "flow" / "commits") == []
+
+
+def _staging_held(anchor: ProjectAnchor, project: Path) -> tuple[SafeRoot, Folder, Path]:
+    staging = _root(anchor, RootName.staging)
+    return staging, _folder(staging), project / ".benchhand" / "staging"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+@pytest.mark.parametrize("umask", [0o700, 0o277], ids=["700-unopenable", "277-not-0700"])
+def test_a_umask_changed_after_the_check_leaves_no_assembly_folder(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask: int
+) -> None:
+    """Another thread sets the umask after the check (`_umask` reads 022): the folder made is not 0700, so it is
+    refused, and the empty folder, the one made by device and inode, is removed from this user's 0700 staging root."""
+    staging, held, folder = _staging_held(anchor, project)
+    monkeypatch.setattr(storage_paths, "_umask", lambda: 0o022)
+    previous = os.umask(umask)
+    try:
+        made = held.make_private_child("child")
+    finally:
+        os.umask(previous)
+        held.close()
+        staging.close()
+    refused = _refused(made, tmp_path, ".benchhand/staging/child")
+    assert "umask of 077 or less restrictive" in refused.finding.message
+    assert "left" not in refused.finding.message
+    assert os.listdir(folder) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+def test_an_assembly_folder_swapped_before_its_cleanup_is_left(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a umask change past the check, the folder made is swapped for another empty one of this user's before
+    the open: the identity differs, so it isn't removed, and the finding says the folder was left."""
+    staging, held, folder = _staging_held(anchor, project)
+    real_open = os.open
+
+    def swap_then_open(path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if path == "child":
+            (folder / "child").rename(folder / "child.old")
+            (folder / "child").mkdir(mode=0o000)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(storage_paths, "_umask", lambda: 0o022)
+    monkeypatch.setattr(os, "open", swap_then_open)
+    previous = os.umask(0o700)
+    try:
+        made = held.make_private_child("child")
+    finally:
+        os.umask(previous)
+        monkeypatch.undo()
+        held.close()
+        staging.close()
+    try:
+        refused = _refused(made, tmp_path, ".benchhand/staging/child")
+        assert "was left in place" in refused.finding.message and "(EACCES)" in refused.finding.message
+        assert sorted(os.listdir(folder)) == ["child", "child.old"]
+    finally:
+        (folder / "child").chmod(0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+def test_an_assembly_folder_in_a_staging_folder_that_is_not_0700_is_left(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cleanup removes a folder only from a parent that is this user's and exactly 0700: in a staging folder of
+    0750 the folder made is left, and the finding says so."""
+    staging, held, folder = _staging_held(anchor, project)
+    folder.chmod(0o750)
+    monkeypatch.setattr(storage_paths, "_umask", lambda: 0o022)
+    previous = os.umask(0o700)
+    try:
+        made = held.make_private_child("child")
+    finally:
+        os.umask(previous)
+        held.close()
+        staging.close()
+    try:
+        refused = _refused(made, tmp_path, ".benchhand/staging/child")
+        assert "was left in place" in refused.finding.message and "(EACCES)" in refused.finding.message
+        assert os.listdir(folder) == ["child"]
+    finally:
+        (folder / "child").chmod(0o700)
+
+
+def _open_descriptors() -> int:
+    """How many descriptors this process holds: each number below the soft limit that `fstat` accepts, with no
+    `/proc`."""
+    limit = min(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 4096)
+    held = 0
+    for fd in range(limit):
+        try:
+            os.fstat(fd)
+        except OSError:
+            continue
+        held += 1
+    return held
+
+
+def _make_assembly_child(anchor: ProjectAnchor, project: Path) -> object:
+    with _root(anchor, RootName.staging) as staging, _folder(staging) as held:
+        made = held.make_private_child("child")
+        if isinstance(made, Folder):
+            made.close()
+        return made
+
+
+@pytest.mark.parametrize("route", [*_ALL_PRIVATE_ROUTES, "assembly"])
+def test_a_failing_fstat_after_a_private_folder_opens_closes_its_descriptor(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """CWE-775 (round 6, medium): the `fstat` of a private folder just opened fails; its descriptor is closed
+    before the error goes on, so the count of open descriptors doesn't grow."""
+    if route == "assembly":
+        _root(anchor, RootName.staging).close()
+        name = "child"
+    else:
+        _parent, name, _shown = _private_route(tmp_path, route)
+    real_open, real_fstat = os.open, os.fstat
+    opened: list[int] = []
+
+    def recorded_open(path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        fd = real_open(path, flags, mode, dir_fd=dir_fd)
+        if path == name:
+            opened.append(fd)
+        return fd
+
+    def failing_fstat(fd: int) -> os.stat_result:
+        if fd in opened:
+            raise OSError(errno.EIO, "fstat failed")
+        return real_fstat(fd)
+
+    before = _open_descriptors()
+    monkeypatch.setattr(os, "open", recorded_open)
+    monkeypatch.setattr(os, "fstat", failing_fstat)
+    try:
+        with pytest.raises(OSError) as raised:
+            if route == "assembly":
+                _make_assembly_child(anchor, project)
+            else:
+                _make_by_route(anchor, tmp_path, route)
+    finally:
+        monkeypatch.undo()
+    assert raised.value.errno == errno.EIO
+    assert len(opened) == 1
+    assert _open_descriptors() == before
+
+
 def test_the_flow_lock_is_never_removed_replaced_or_renamed_onto(
     anchor: ProjectAnchor, project: Path, tmp_path: Path
 ) -> None:
@@ -869,9 +1110,11 @@ def test_a_gitdir_target_walks_the_same_way(outside: Path, tmp_path: Path) -> No
     _unchanged(outside)
 
 
-def test_a_state_anchor_makes_its_folders_private_whatever_the_umask(tmp_path: Path) -> None:
+def test_a_state_anchor_makes_its_folders_private_under_a_umask_that_keeps_the_owner_bits(
+    tmp_path: Path,
+) -> None:
     state_dir = tmp_path / "state" / "benchhand"
-    previous = os.umask(0o277)  # a umask that leaves a new folder 0500, which nothing could be made in
+    previous = os.umask(0o077)  # a umask that strips an owner's bit is refused before anything is made
     try:
         anchor = StateAnchor.open(state_dir)
         assert isinstance(anchor, StateAnchor)
@@ -937,9 +1180,12 @@ def _aliases(tree: ast.AST) -> dict[str, str]:
 
 
 def _called(call: ast.Call, aliases: dict[str, str]) -> str | None:
-    """The guarded name a call reaches: by attribute, by its name or an import alias of it, or by a literal
-    `getattr(obj, "chmod")`, which is itself the reach, whether or not the result is called."""
+    """The guarded name a call reaches: by attribute, by its name or an import alias of it, or through the call form
+    `getattr(obj, "<name>")(...)`, whose name is the literal."""
     func = call.func
+    if isinstance(func, ast.Call) and _is_getattr(func):
+        name = func.args[1]
+        return name.value if isinstance(name, ast.Constant) and isinstance(name.value, str) else None
     if isinstance(func, ast.Attribute):
         return func.attr
     if isinstance(func, ast.Name):
@@ -947,9 +1193,17 @@ def _called(call: ast.Call, aliases: dict[str, str]) -> str | None:
     return None
 
 
+def _is_getattr(call: ast.Call) -> bool:
+    """Whether a call is `getattr(obj, name)`, by its bare name or by any attribute of that name, as
+    `builtins.getattr(obj, name)`."""
+    func = call.func
+    named = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+    return named == "getattr" and len(call.args) >= 2
+
+
 def _got_by_name(call: ast.Call) -> bool:
-    """Whether a call is `getattr(obj, "<guarded name>")` with a literal name."""
-    if not (isinstance(call.func, ast.Name) and call.func.id == "getattr" and len(call.args) >= 2):
+    """Whether a call is `getattr(obj, "<guarded name>")` or `builtins.getattr(...)` with a literal name."""
+    if not _is_getattr(call):
         return False
     name = call.args[1]
     return isinstance(name, ast.Constant) and name.value in _GUARDED
@@ -970,7 +1224,8 @@ def _on_a_descriptor(call: ast.Call) -> bool:
 def _by_name_calls(source: str) -> list[int]:
     """The lines of each call in `source` that changes a mode, an owner or a time by name: `chmod`, `lchmod`,
     `chown`, `lchown`, `copymode` and `copystat` in any form, under an import alias too, `touch` with a mode,
-    `utime` on anything but a descriptor, and a literal `getattr(obj, "chmod")` of any of them."""
+    `utime` on anything but a descriptor, a literal `getattr(obj, "chmod")` or `builtins.getattr(obj, "chmod")` of
+    any of them, and the call form `getattr(obj, "<name>")(...)` of each, `touch` with a mode included."""
     lines: list[int] = []
     tree = ast.parse(source)
     aliases = _aliases(tree)
@@ -1011,6 +1266,16 @@ def _by_name_calls(source: str) -> list[int]:
         ("getattr(os, 'chmod')", True),
         ("getattr(os, 'utime')(p)", True),
         ("getattr(os, 'name')", False),
+        ("builtins.getattr(os, 'chmod')", True),
+        ("builtins.getattr(os, 'lchown')(p, 1, 1)", True),
+        ("builtins.getattr(shutil, 'copystat')", True),
+        ("builtins.getattr(os, 'name')", False),
+        ("getattr(p, 'touch')(mode=0o600)", True),
+        ("getattr(p, 'touch')(0o600)", True),
+        ("builtins.getattr(p, 'touch')(mode=0o600)", True),
+        ("getattr(p, 'touch')()", False),
+        ("getattr(os, 'fchmod')(fd, 0o700)", False),
+        ("getattr(os, 'utime')(fd)", True),  # the literal `getattr` of a guarded name is itself the reach
     ],
 )
 def test_the_by_name_check_finds_each_by_name_call(source: str, flagged: bool) -> None:
