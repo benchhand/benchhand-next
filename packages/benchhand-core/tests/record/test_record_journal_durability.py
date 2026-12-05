@@ -37,7 +37,16 @@ import pytest
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 
-from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
+from .test_record_transaction import (
+    PRODUCT,
+    PROOF,
+    REQUIREMENTS,
+    WAIT,
+    changed_pair,
+    proof_of,
+    record_files,
+    tree,
+)
 
 Ident = tuple[int, int]  # a folder by its device and inode
 CRASHED = 17  # the exit status of a writer killed at its crash point
@@ -526,13 +535,7 @@ def holds_its_proof(root: Path) -> bool:
     """Whether the project folder `root` holds the proof that its chain was flushed from the top of its file system:
     `.benchhand/anchored`, naming `root`'s device and inode and its own inode."""
     proof = root / store._MACHINE / store._ANCHORED
-    if not proof.is_file():
-        return False
-    found, held = root.stat(), proof.stat()
-    return (
-        proof.read_text(encoding="utf-8")
-        == f"benchhand anchored {found.st_dev} {found.st_ino} {held.st_ino}\n"
-    )
+    return proof.is_file() and {PROOF: proof.read_bytes()} == proof_of(root)
 
 
 def _parent_flushed_before_first_use(log: NamespaceLog, parent: Ident, root: Ident) -> bool:

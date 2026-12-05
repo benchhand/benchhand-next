@@ -132,6 +132,16 @@ def record_files(root: Path) -> dict[str, bytes]:
     return tree(root, documents.DESIGN)
 
 
+PROOF = ".benchhand/anchored"
+
+
+def proof_of(root: Path) -> dict[str, bytes]:
+    """The proof every save writes into the project folder `root` once it has flushed the folder's chain (spec 005,
+    bhn-9qao), as `tree` shows it: it names `root`'s device and inode and its own inode."""
+    found, proof = root.stat(), (root / PROOF).stat()
+    return {PROOF: f"benchhand anchored {found.st_dev} {found.st_ino} {proof.st_ino}\n".encode()}
+
+
 def changed_pair(root: Path, tag: str = "changed") -> dict[str, str]:
     """New texts of product.yaml and requirements.yaml: a finer general tolerance, and a first rationale `tag`."""
     product = (root / PRODUCT).read_text(encoding="utf-8")
