@@ -8,9 +8,12 @@ research R10; plan-review C2; analyze check S1)."""
 
 from __future__ import annotations
 
+import ast
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -2355,6 +2358,408 @@ def test_no_call_names_an_alternate_and_no_alternates_file_is_written(
     assert [call for call in calls if call[1] != "@A="] == []
     assert written == []
     assert not (project / ".git" / "objects" / "info" / "alternates").exists()
+
+
+# --- bhn-gqey.2: the tree git stages from, stat trust, bounded plain reads, every copy charged, the source --
+
+_FOREIGN = "isn't proven to be the project folder"
+
+
+def _committed_record(project: Path) -> str:
+    """The managed files and one record file committed under the `git` choice; returns the record's path."""
+    _set_up(project, SealedBinaries.git)
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"project bytes\n")
+    _commit(project, *_TRACKED_TEXT[:2], record)
+    return record
+
+
+def _sibling(project: Path, tmp_path: Path, record: str) -> Path:
+    """The reviewer's sibling tree: a copy of the project's files beside it, with other bytes at `record`."""
+    sibling = tmp_path / "sibling"
+    shutil.copytree(project, sibling, ignore=shutil.ignore_patterns(".git"))
+    (sibling / record).write_bytes(b"sibling bytes\n")
+    return sibling
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_worktree_set_to_a_sibling_tree_is_refused(project: Path, tmp_path: Path) -> None:
+    # bhn-gqey.2, invariant 1 (r6 review, ignores.py:1219, repository.py:86): git stages from the folder
+    # core.worktree names, so the checks judged the project's bytes while `git add --all` staged the sibling's.
+    record = _committed_record(project)
+    sibling = _sibling(project, tmp_path, record)
+    assert _track(project) == []
+    assert _git(project, "config", "core.worktree", str(sibling)).returncode == 0
+    assert _only(project, None, _FOREIGN) == (IGNORES_SHADOWED,)
+    assert _only(project, (record,), _FOREIGN) == (IGNORES_SHADOWED,)
+    assert str(tmp_path) not in "".join(message for _, message in _track(project))
+    assert _git(project, "add", "--all").returncode == 0  # the failure this prevents
+    assert _stored(project, record) == b"sibling bytes\n"
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("spelled", ["its own path", "a symlinked alias"])
+def test_a_worktree_set_to_the_project_itself_passes(project: Path, tmp_path: Path, spelled: str) -> None:
+    # Identity decides, not the spelling of a path: an alias of the project names the project.
+    record = _committed_record(project)
+    alias = tmp_path / "alias"
+    alias.symlink_to(project, target_is_directory=True)
+    named = project if spelled == "its own path" else alias
+    assert _git(project, "config", "core.worktree", str(named)).returncode == 0
+    assert _track(project) == []
+    assert _track(project, (record,)) == []
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_linked_worktrees_own_worktree_setting_is_read(project: Path, tmp_path: Path) -> None:
+    # Under extensions.worktreeConfig a linked worktree reads its own config.worktree (git-config(1),
+    # git-worktree(1), git 2.39), which can name another tree for that worktree alone.
+    record = _committed_record(project)
+    linked = tmp_path / "linked"
+    assert _git(project, "worktree", "add", "-q", "--detach", str(linked), "HEAD").returncode == 0
+    _restore(linked, SealedBinaries.git)
+    assert _git(project, "config", "core.repositoryFormatVersion", "1").returncode == 0
+    assert _git(project, "config", "extensions.worktreeConfig", "true").returncode == 0
+    assert _track(linked) == []
+    sibling = _sibling(linked, tmp_path, record)
+    assert _git(linked, "config", "--worktree", "core.worktree", str(sibling)).returncode == 0
+    assert (project / ".git" / "worktrees" / "linked" / "config.worktree").is_file()
+    assert _only(linked, None, _FOREIGN) == (IGNORES_SHADOWED,)
+    assert _track(project) == []  # the main worktree's configuration names no other tree
+    assert _git(linked, "add", "--all").returncode == 0  # the failure this prevents
+    assert _stored(linked, record) == b"sibling bytes\n"
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("core.bare", "true"), ("core.worktree", ".."), ("core.worktree", ".")],
+)
+def test_a_bare_setting_or_a_relative_worktree_is_refused(project: Path, key: str, value: str) -> None:
+    # Git resolves a relative core.worktree from the git folder, a base the check doesn't pin; `..` is the
+    # project itself and still refuses.
+    _set_up(project, SealedBinaries.git)
+    assert _track(project) == []
+    assert _git(project, "config", key, value).returncode == 0
+    assert _only(project, None, _FOREIGN) == (IGNORES_SHADOWED,)
+
+
+_WEAK = "compare fewer file details before it trusts its index"
+_STALE = "differ from the index's"
+_OLD_NS = 1_000_000_000 * 10**9
+_WEAKENING = {"core.trustCtime": "false", "core.checkStat": "minimal"}
+
+
+def _stale_record(project: Path, data: bytes = b"new bytes\n") -> str:
+    """The reviewer's recipe: a record staged with an old mtime, rewritten in place with `data` (by default at
+    the same size), and the mtime restored. Returns the record's path."""
+    _set_up(project, SealedBinaries.git)
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"old bytes\n")
+    os.utime(project / record, ns=(_OLD_NS, _OLD_NS))
+    _commit(project, *_TRACKED_TEXT[:2], record)
+    with (project / record).open("r+b") as file:
+        file.write(data)
+    os.utime(project / record, ns=(_OLD_NS, _OLD_NS))
+    return record
+
+
+@pytest.mark.parametrize(
+    "keys", [("core.trustCtime",), ("core.checkStat",), ("core.trustCtime", "core.checkStat")]
+)
+@pytest.mark.parametrize("where", ["repository", "global"])
+def test_a_setting_that_weakens_the_stat_check_is_refused(
+    project: Path, own_home: Path, keys: tuple[str, ...], where: str
+) -> None:
+    # bhn-gqey.2, invariant 2 (r6 review, ignores.py:785): git's stat data took the rewritten record for clean,
+    # both checks passed, and `git add --all` kept the old blob. Every configuration file git reads counts.
+    record = _stale_record(project)
+    target = [] if where == "repository" else ["--file", str(own_home / ".gitconfig")]
+    for key in keys:
+        assert _git(project, "config", *target, key, _WEAKENING[key]).returncode == 0
+    assert _only(project, None, _WEAK) == (IGNORES_SHADOWED,)
+    assert _only(project, (record,), _WEAK) == (IGNORES_SHADOWED,)
+    if "core.trustCtime" in keys:  # the failure this prevents (checkStat=minimal alone still compares ctime)
+        settings = [part for key in keys for part in ("-c", f"{key}={_WEAKENING[key]}")]
+        assert _git(project, *settings, "add", "--all").returncode == 0
+        assert _stored(project, record) == b"old bytes\n"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_the_stat_recipe_under_gits_default_settings_is_refused_exactly_when_git_keeps_the_old_bytes(
+    project: Path,
+) -> None:
+    # Under git's defaults the rewrite changes the ctime, but a git built without USE_NSEC compares its seconds
+    # alone, so a rewrite in the second the record was staged looks clean too. The blob comparison refuses
+    # exactly then; otherwise git hashes the file again and stages the new bytes, and the check passes.
+    record = _stale_record(project)
+    found = _track(project)
+    assert all(code == IGNORES_SHADOWED and _STALE in message for code, message in found), found
+    assert _git(project, "add", "--all").returncode == 0
+    assert bool(found) is (_stored(project, record) == b"old bytes\n")
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_rewrite_git_sees_under_its_default_settings_passes(project: Path) -> None:
+    # The default configuration passes: a rewrite at another size is one git's stat data always sees.
+    record = _stale_record(project, b"new, longer bytes\n")
+    assert _track(project) == []
+    assert _track(project, (record,)) == []
+    assert _git(project, "add", "--all").returncode == 0
+    assert _stored(project, record) == b"new, longer bytes\n"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_stale_entry_the_stat_data_calls_clean_is_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The second line of invariant 2: the index blob against the blob of the bytes on disk. Switching the key
+    # check off stands in for a weakening setting the list doesn't know; the blob comparison still refuses.
+    record = _stale_record(project)
+    assert _git(project, "config", "core.trustCtime", "false").returncode == 0
+    monkeypatch.setattr(ignores_module, "_weak_stat", lambda _root: False, raising=False)
+    assert _only(project, None, _STALE) == (IGNORES_SHADOWED,)
+    assert _only(project, (record,), _STALE) == (IGNORES_SHADOWED,)
+
+
+_UNREAD = "isn't a plain file the check can read"
+_CHECK_SCRIPT = """
+import json, sys
+from pathlib import Path
+from benchhand_core.storage import ProjectLayout
+from benchhand_core.storage.ignores import check_tracking
+print(json.dumps([[found.code, found.message] for found in check_tracking(ProjectLayout(Path(sys.argv[1])))]))
+"""
+
+
+def _bounded_track(project: Path) -> list[tuple[str, str]]:
+    """`check_tracking` in a child Python under a hard timeout, so a check that blocks fails this test rather
+    than hanging the run. The test waits on the child's exit, never on a sleep."""
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", _CHECK_SCRIPT, str(project)],
+            capture_output=True,
+            text=True,
+            timeout=4 * git_module.GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail("the check blocked on a plain file")
+    assert done.returncode == 0, done.stderr
+    return [(code, message) for code, message in json.loads(done.stdout)]
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("name", ["packed-refs", "shallow"])
+def test_a_fifo_with_no_writer_is_refused_promptly(project: Path, name: str) -> None:
+    # bhn-gqey.2, invariant 3 (r6 review, repository.py:150; CWE-400): the check blocked in Python on opening
+    # a FIFO at `packed-refs`, past git's deadline.
+    _set_up(project, SealedBinaries.git)
+    assert _track(project) == []
+    os.mkfifo(project / ".git" / name)
+    found = _bounded_track(project)
+    assert found and all(_UNREAD in message and "(not a regular file)" in message for _, message in found), (
+        found
+    )
+    assert {code for code, _ in found} == {IGNORES_SHADOWED}
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_linked_packed_refs_is_refused(project: Path, tmp_path: Path) -> None:
+    # A link is never followed: its target is outside what the check can vouch for.
+    _set_up(project, SealedBinaries.git)
+    target = tmp_path / "elsewhere"
+    target.write_bytes(b"# pack-refs with: peeled fully-peeled sorted \n")
+    (project / ".git" / "packed-refs").symlink_to(target)
+    assert _only(project, None, "(ELOOP)") == (IGNORES_SHADOWED,)
+    assert _only(project, None, _UNREAD) == (IGNORES_SHADOWED,)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_packed_refs_past_the_default_limit_is_refused(project: Path) -> None:
+    # The real default, 16 MiB, by behaviour: valid lines with no replace ref, one byte past it.
+    _set_up(project, SealedBinaries.git)
+    lines = b"".join(b"%040x refs/tags/t%07d\n" % (1, number) for number in range(16 * 1024 * 1024 // 59 + 1))
+    assert len(lines) > 16 * 1024 * 1024
+    (project / ".git" / "packed-refs").write_bytes(lines)
+    assert _only(project, None, "(larger than the check reads)") == (IGNORES_SHADOWED,)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_plain_file_past_the_limit_is_refused(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from benchhand_core.storage import plain as plain_module
+
+    _set_up(project, SealedBinaries.git)
+    packed = b"# pack-refs with: peeled fully-peeled sorted \n"
+    (project / ".git" / "packed-refs").write_bytes(packed)
+    monkeypatch.setattr(plain_module, "PLAIN_FILE_LIMIT", len(packed))
+    assert _track(project) == []
+    monkeypatch.setattr(plain_module, "PLAIN_FILE_LIMIT", len(packed) - 1)
+    assert _only(project, None, "(larger than the check reads)") == (IGNORES_SHADOWED,)
+
+
+def test_the_plain_file_limit_default_is_pinned() -> None:
+    # ADR-0024: spec 003's limits table (research R18) names this default; the registry swap moves it.
+    from benchhand_core.storage import plain as plain_module
+
+    assert plain_module.PLAIN_FILE_LIMIT == 16 * 1024 * 1024
+
+
+_GATE_MODULES = ("repository.py", "oracle.py", "ignores.py")
+_READERS = frozenset({"open", "fdopen", "read_bytes", "read_text"})
+
+
+def _flag_text(tree: ast.Module, source: str, flags: ast.expr) -> str:
+    """The source of an `os.open` flags argument, or of the module constant it names."""
+    if isinstance(flags, ast.Name):
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == flags.id for target in node.targets
+            ):
+                return ast.get_source_segment(source, node.value) or ""
+    return ast.get_source_segment(source, flags) or ""
+
+
+def _direct_reads(source: str) -> list[str]:
+    """Each direct read of a file in `source`, past `storage.plain`: `open`, `.open`, `fdopen`, `read_bytes` or
+    `read_text`, and any `os.open` whose flags name no folder (`O_DIRECTORY`) and aren't the non-blocking,
+    link-refusing flags the record files open with. `ProjectAnchor.open` holds a folder."""
+    tree = ast.parse(source)
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        called = ast.get_source_segment(source, node.func) or ""
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else called
+        if called == "os.open":
+            flags = _flag_text(tree, source, node.args[1]) if len(node.args) > 1 else ""
+            if "O_DIRECTORY" not in flags and not {"O_NONBLOCK", "O_NOFOLLOW"} <= set(
+                flags.replace("os.", " ").split()
+            ):
+                found.append(f"{node.lineno}: {called}")
+        elif name in _READERS and called != "ProjectAnchor.open":
+            found.append(f"{node.lineno}: {called}")
+    return found
+
+
+def test_the_gate_reads_no_plain_file_past_the_one_reader() -> None:
+    # bhn-gqey.2, invariant 3: every plain file the check reads itself goes through `storage.plain.read_plain`.
+    folder = Path(ignores_module.__file__).parent
+    assert {name: _direct_reads((folder / name).read_text()) for name in _GATE_MODULES} == dict.fromkeys(
+        _GATE_MODULES, []
+    )
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "open(path, 'rb')",
+        "path.open('rb')",
+        "Path(path).read_bytes()",
+        "Path(path).read_text()",
+        "os.fdopen(fd)",
+        "os.open(path, os.O_RDONLY | os.O_CLOEXEC)",
+        "os.open(path, _PLANTED)",
+    ],
+)
+def test_a_planted_direct_read_is_found(planted: str) -> None:
+    source = (
+        f"import os\n_PLANTED = os.O_RDONLY | os.O_NOFOLLOW\n\ndef read(path, fd):\n    return {planted}\n"
+    )
+    found = _direct_reads(source)
+    assert len(found) == 1 and found[0].startswith("5: "), found
+
+
+_SHARED = b"#" * 999 + b"\n"
+_LEVELS = ("", "a/", "a/b/", "a/b/c/", "a/b/c/project/")
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("limit", "cap"), [("ATTRIBUTE_FILE_LIMIT", 4), ("ATTRIBUTE_BYTES_LIMIT", 3 * len(_SHARED))]
+)
+def test_every_copy_of_a_shared_attributes_blob_is_charged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str, cap: int
+) -> None:
+    # bhn-gqey.2, invariant 4 (r6 review, oracle.py:478,413; CWE-400): the same blob staged at every folder
+    # above a record, then removed from the disk, was read once and written once per path per view, past both
+    # caps. Each copy is charged before any view is written.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    assert _git(repo, "init", "-q").returncode == 0
+    project = repo / "a" / "b" / "c" / "project"
+    project.mkdir(parents=True)
+    _set_up(project, SealedBinaries.git)
+    shared = [f"{level}{GITATTRIBUTES}" for level in _LEVELS]
+    for path in shared:
+        _plant(repo, path, _SHARED)
+    assert _git(repo, "add", "--", *shared).returncode == 0
+    for path in shared:
+        (repo / path).unlink()
+    assert _track(project) == []
+    monkeypatch.setattr(oracle_module, limit, cap)
+    assert _only(project, None, _BUDGET) == (IGNORES_CONVERTED,)
+    assert _only(project, (f"{_RECORD}/model.py",), _BUDGET) == (IGNORES_CONVERTED,)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_no_view_is_built_once_a_refusal_exists(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Invariant 4: once a check refuses, no attribute view is built, so no view can pass the budget either.
+    _set_up(project, SealedBinaries.git)
+    assert _git(project, "config", "core.trustCtime", "false").returncode == 0
+    monkeypatch.setattr(oracle_module, "ATTRIBUTE_FILE_LIMIT", 0)
+    assert _only(project, None, _WEAK) == (IGNORES_SHADOWED,)
+
+
+# The kinds of source a finding can name (data-model.md, `ignores.converted`).
+_SOURCE_NAMES = {
+    "info": "info/attributes",
+    "parent": "a .gitattributes above .benchhand/",
+    "user": "core.attributesFile",
+    "system": "the system attributes file",
+}
+
+
+@pytest.mark.parametrize(
+    ("sources", "picked"),
+    [
+        (("info",), "info"),
+        (("parent",), "parent"),
+        (("user",), "user"),
+        (("info", "user"), "info"),
+        (("parent", "user"), "parent"),
+        (("info", "parent", "user"), "info"),
+    ],
+)
+def test_a_finding_names_the_source_gits_lookup_picked(
+    project: Path, own_home: Path, sources: tuple[str, ...], picked: str
+) -> None:
+    # bhn-gqey.2, invariant 5 (r6 review, data-model.md:276, ignores.py:520): the finding listed every possible
+    # source; it names the one whose line git used, in gitattributes(5)'s order for git 2.39.
+    _set_up(project, SealedBinaries.git)
+    places = {
+        "info": project / ".git" / "info" / "attributes",
+        "parent": project / GITATTRIBUTES,
+        "user": own_home / ".config" / "git" / "attributes",
+    }
+    for source in sources:
+        places[source].parent.mkdir(parents=True, exist_ok=True)
+        places[source].write_bytes(f"* merge=from-{source}\n".encode())
+    picks = subprocess.run(  # git's own pick, with the test's home
+        ["git", "-C", str(project), "check-attr", "merge", "--", f"{_RECORD}/model.py"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"},
+        check=True,
+    )
+    assert picks.stdout.strip().endswith(f": merge: from-{sources[0]}")
+    found = _track(project)
+    assert found and {code for code, _ in found} == {IGNORES_CONVERTED}
+    for _, message in found:
+        assert f"in {_SOURCE_NAMES[picked]}," in message, message
+        assert not [name for kind, name in _SOURCE_NAMES.items() if kind != picked and name in message], (
+            message
+        )
 
 
 # --- setup's cleanup after a refused check (ruling H1) ----------------------------------------------------
