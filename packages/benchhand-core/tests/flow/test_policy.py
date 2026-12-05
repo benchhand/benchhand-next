@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import fcntl
 import os
 import shutil
@@ -64,7 +65,10 @@ from benchhand_core.record import store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.migrate import MigrationStatus, migrate
+from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage import fences as fences_module
+from benchhand_core.storage.fences import FENCE_BUSY, FENCE_UNSUPPORTED, FenceName, FenceRefusal, hold
+from benchhand_core.storage.paths import ProjectAnchor
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
 
@@ -833,6 +837,25 @@ def test_on_equal_bounds_the_flow_byte_bound_wins(
 # --- round 3: one snapshot for load, recovery conflicts first, unequal byte bounds ----------------------------
 
 
+def _flagging_flock(
+    real_flock: Callable[[int, int], None], blocked: threading.Event
+) -> Callable[[int, int], None]:
+    """A flock that sets `blocked` when the writer thread's exclusive request finds the lock held, through a
+    non-blocking probe of the same lock, whether its call blocks or is a try of the bounded wait."""
+
+    def flock(fd: int, operation: int) -> None:
+        if threading.current_thread().name == "writer" and operation & fcntl.LOCK_EX:
+            try:
+                return real_flock(fd, operation | fcntl.LOCK_NB)
+            except BlockingIOError:
+                blocked.set()  # the readers hold the flow lock: this writer waits for it
+                if operation & fcntl.LOCK_NB:
+                    raise  # a try of the bounded wait, which tries again
+        return real_flock(fd, operation)
+
+    return flock
+
+
 def test_load_never_returns_a_relaxation_whose_commit_was_superseded(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -858,16 +881,8 @@ def test_load_never_returns_a_relaxation_whose_commit_was_superseded(
             assert resume.wait(60)
         return data
 
-    def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
-            try:
-                return real_flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
-                writer_settled.set()  # the reader holds the flow lock: this writer waits for it
-        return real_flock(fd, operation)
-
     monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    monkeypatch.setattr(fences_module.fcntl, "flock", _flagging_flock(real_flock, writer_settled))
     service = _service(lamp_arm, legacy)
     loads: list[PolicyLoad] = []
     changes: list[object] = []
@@ -1062,16 +1077,8 @@ def test_two_readers_hold_the_lock_together_while_a_writer_waits_for_both(
             assert resume.wait(60)
         return data
 
-    def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == "writer" and operation == fcntl.LOCK_EX:
-            try:
-                return real_flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
-                writer_blocked.set()
-        return real_flock(fd, operation)
-
     monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    monkeypatch.setattr(fences_module.fcntl, "flock", _flagging_flock(real_flock, writer_blocked))
     loads: list[PolicyLoad] = []
 
     def read(name: str) -> None:
@@ -1154,29 +1161,34 @@ class _Relay:
             self.turn.notify_all()
 
     def flock(self, fd: int, operation: int) -> None:
-        """The flock of the thread running it, which records when it has to wait."""
-        if operation & (fcntl.LOCK_UN | fcntl.LOCK_NB):
+        """The flock of the thread running it, which records when it has to wait: from its first failed try,
+        whether a blocking call or a try of the bounded wait, until a try takes the lock."""
+        if operation & fcntl.LOCK_UN:
             return self.real_flock(fd, operation)
-        try:
-            return self.real_flock(fd, operation | fcntl.LOCK_NB)
-        except BlockingIOError:
-            pass
         name = threading.current_thread().name
+        try:
+            self.real_flock(fd, operation | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self._waits(name, fd)
+            if operation & fcntl.LOCK_NB:
+                raise  # a try of the bounded wait, which tries again
+            self.real_flock(fd, operation)
+        return self._entered(name, fd)
+
+    def _waits(self, name: str, fd: int) -> None:
         me = _reader(name)
         if me is not None:
-            return self._reader_waits(me, fd, operation)
-        if name == "writer" and not stat.S_ISDIR(os.fstat(fd).st_mode) and self.waited_at is None:
+            self.update(lambda: self.stuck.__setitem__(me, True))  # this reader can't enter while it waits
+        elif name == "writer" and not stat.S_ISDIR(os.fstat(fd).st_mode) and self.waited_at is None:
             self.update(lambda: setattr(self, "waited_at", self.reads))  # the readers hold the lock
-            self.real_flock(fd, operation)
-            return self.update(lambda: setattr(self, "locked_at", self.reads))
-        return self.real_flock(fd, operation)
 
-    def _reader_waits(self, me: int, fd: int, operation: int) -> None:
-        self.update(lambda: self.stuck.__setitem__(me, True))  # this reader can't enter while it waits
-        try:
-            self.real_flock(fd, operation)
-        finally:
+    def _entered(self, name: str, fd: int) -> None:
+        me = _reader(name)
+        if me is not None and self.stuck[me]:
             self.update(lambda: self.stuck.__setitem__(me, False))
+        elif name == "writer" and not stat.S_ISDIR(os.fstat(fd).st_mode) and self.waited_at is not None:
+            if self.locked_at is None:
+                self.update(lambda: setattr(self, "locked_at", self.reads))
 
 
 def test_a_stream_of_overlapping_loads_lets_a_waiting_writer_in_within_one_load_per_reader(
@@ -1234,3 +1246,112 @@ def test_a_stream_of_overlapping_loads_lets_a_waiting_writer_in_within_one_load_
     assert all(load.policy is not None for load in loads), [load.findings for load in loads]
     [change] = changes
     assert change.decision_id is not None
+
+
+# --- spec 003, FR-069: a load whose flow fence isn't taken keeps the fence's finding -----------------------
+
+
+@pytest.fixture
+def jumping_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bounded wait's clock and pause, injected: each pause moves the clock on at once, so no test waits."""
+    now = [0.0]
+    monkeypatch.setattr(fences_module, "_clock", lambda: now[0])
+    monkeypatch.setattr(fences_module, "_pause", lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+
+def _fence_finding(root: Path, fence: FenceName) -> Finding:
+    """The finding `hold` gives for a shared request of `fence` of `root`'s project as things stand."""
+    with ProjectAnchor.open(ProjectLayout(root)) as anchor:
+        refused = hold(anchor, fence, exclusive=False)
+    assert isinstance(refused, FenceRefusal), refused
+    return refused.finding
+
+
+@pytest.mark.usefixtures("jumping_clock")
+@pytest.mark.parametrize(
+    ("held", "fence"), [("", FenceName.flow), (".lock", FenceName.flow_lock)], ids=["flow", "flow_lock"]
+)
+def test_a_load_whose_flow_fence_stays_busy_gives_fence_busy_naming_the_fence(
+    lamp_arm: Path, legacy: Flow, held: str, fence: FenceName
+) -> None:
+    """FR-069: while another open holds the flow folder's fence or the lock past the bounded wait, the load
+    refuses with the fence's own `storage.fence_busy` finding, as `hold` gives it, not `flow.policy.unreadable`."""
+    with store.flow_lock(lamp_arm):
+        pass  # a writer has run: the lock file exists
+
+    fd = os.open(lamp_arm / ".benchhand" / "flow" / held, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        [finding] = _refused(_service(lamp_arm, legacy).load())
+        expected = _fence_finding(lamp_arm, fence)
+    finally:
+        os.close(fd)
+
+    assert finding == expected
+    assert finding.code == FENCE_BUSY
+    assert f"fence {fence.value} " in finding.message
+
+
+def test_a_load_on_a_file_system_without_the_lock_gives_fence_unsupported(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-069: a lock call that fails with `ENOLCK` refuses the load with the fence's own
+    `storage.fence_unsupported` finding, naming the errno and no system text; the policy is never read unfenced."""
+    with store.flow_lock(lamp_arm):
+        pass
+
+    def flock(fd: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, "raw system text")
+
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+    expected = _fence_finding(lamp_arm, FenceName.flow)
+
+    assert finding == expected
+    assert finding.code == FENCE_UNSUPPORTED
+    assert "ENOLCK" in finding.message and "raw system text" not in finding.model_dump_json()
+
+
+@pytest.mark.usefixtures("jumping_clock")
+def test_a_set_whose_flow_fence_stays_busy_refuses_with_fence_busy_and_writes_nothing(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """FR-069: while another open holds the flow folder's fence past the bounded wait, `set` returns a refused
+    outcome with the fence's own `storage.fence_busy` finding, never an escaping `FenceError`; nothing is written."""
+    with store.flow_lock(lamp_arm):
+        pass  # a writer has run: the lock file exists
+    before = _tree(lamp_arm)
+
+    fd = os.open(lamp_arm / ".benchhand" / "flow", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        outcome = _service(lamp_arm, legacy).set(DefaultChange(Mode.ask, "Ask again."), today=TODAY)
+    finally:
+        os.close(fd)
+
+    [finding] = outcome.findings
+    assert finding.code == FENCE_BUSY
+    assert outcome.decision_id is None and outcome.policy is None
+    assert _tree(lamp_arm) == before
+
+
+def test_a_set_on_a_file_system_without_the_lock_refuses_with_fence_unsupported_and_writes_nothing(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-069: a lock call that fails with `ENOLCK` gives a refused outcome with `storage.fence_unsupported`,
+    naming the errno and no system text; nothing is written unfenced."""
+    with store.flow_lock(lamp_arm):
+        pass
+    before = _tree(lamp_arm)
+
+    def flock(fd: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, "raw system text")
+
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    outcome = _service(lamp_arm, legacy).set(DefaultChange(Mode.ask, "Ask again."), today=TODAY)
+
+    [finding] = outcome.findings
+    assert finding.code == FENCE_UNSUPPORTED
+    assert "ENOLCK" in finding.message and "raw system text" not in finding.model_dump_json()
+    assert outcome.decision_id is None and outcome.policy is None
+    assert _tree(lamp_arm) == before

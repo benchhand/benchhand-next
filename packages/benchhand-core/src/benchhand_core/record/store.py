@@ -84,7 +84,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.fences import fd_fence, file_fence, pass_fence, shared_file_fence
+from benchhand_core.storage.fences import FenceError, fd_fence, file_fence, pass_fence, shared_file_fence
 from benchhand_core.storage.layout import ProjectLayout
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
@@ -969,13 +969,17 @@ def save_document_text(root: Path, spec: DocumentSpec, text: str) -> None:
     created, and it is written through those folder handles: a private temporary file in its folder, flushed
     to disk, then renamed over it (FR-080). A link at any part, a target that is not a regular file or absent,
     or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
-    read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`."""
+    read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`. A flow lock not
+    taken raises its `FenceError`, whose finding, `storage.fence_busy` or `storage.fence_unsupported`, is kept as
+    it is (spec 003, FR-069)."""
     _plain_parts(spec.path)
     _check_publishable(spec.path, text)
     document_from_text(spec, text)
     try:
         with _flow_locked(root, spec.path):
             _save_text(root, spec, text)
+    except FenceError:  # FR-069: the fence's own refusal, its finding unchanged, never a write failure
+        raise
     except OSError as failure:  # the lock's folders, reached as the file's are
         raise RecordError(spec.path, _write_failure(failure)) from None
 
@@ -1008,9 +1012,10 @@ def _is_flow_effect_target(path: str) -> bool:
 
 @contextlib.contextmanager
 def flow_lock(root: Path | int) -> Iterator[None]:
-    """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
-    path or a handle to it already open. The file is reached without following a link and created when
-    missing; it names no owner and is never removed (spec 003, FR-070).
+    """Hold the exclusive flock on `.benchhand/flow/.lock`, within the bounded wait of spec 003's FR-069: a lock
+    not taken raises `FenceError`, an `OSError` carrying `storage.fence_busy` or `storage.fence_unsupported`.
+    `root` is the project folder's path or a handle to it already open. The file is reached without following a
+    link and created when missing; it names no owner and is never removed (spec 003, FR-070).
 
     Before it waits for the lock, the writer holds its intent: an exclusive flock on its handle of the flow
     folder, kept until it releases the lock. A reader passes that fence before it takes the lock shared

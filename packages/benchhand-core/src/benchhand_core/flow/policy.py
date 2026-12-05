@@ -105,6 +105,7 @@ from benchhand_core.record.finding import error
 from benchhand_core.record.formats import render_yaml
 from benchhand_core.record.model import Decision, Policy, as_json
 from benchhand_core.record.store import FLOW_LOCK_PATH, decoded_text, document_from_text, flow_read_lock
+from benchhand_core.storage.fences import FenceError
 
 __all__ = [
     "KEY_GATES",
@@ -510,7 +511,8 @@ class PolicyService:
         the file or the override, at most `flow.max_issues` of them and then one with the count of the rest. It
         reads the bytes and the commit state as one snapshot (`_policy_snapshot`), so a relaxation whose commit
         was superseded is never read, and it writes nothing. A flow write that ran while a reader without the
-        fence read gives `flow.write.conflict`, with no retry."""
+        fence read gives `flow.write.conflict`, with no retry. A flow fence not taken gives its own finding,
+        `storage.fence_busy` or `storage.fence_unsupported`, as it is (spec 003, FR-069)."""
         declared = _declared(self.flow)
         refused = _override_refusals(self.mode_override, declared)
         try:
@@ -520,6 +522,8 @@ class PolicyService:
             return PolicyLoad(
                 None, _capped((error(CONFLICT, POLICY, _CHANGED_WHILE_READ), *refused), self.limits)
             )
+        except FenceError as refusal:  # FR-069: the flow fence not taken, its finding unchanged
+            return PolicyLoad(None, _capped((refusal.refusal.finding, *refused), self.limits))
         except _READ_FAILURES as failure:
             return PolicyLoad(None, _capped((*_read_refusal(failure, self.limits), *refused), self.limits))
         except RecordError as failure:  # the fence's walk met a link or a file at a folder of its path
@@ -561,6 +565,8 @@ class PolicyService:
                     return PolicyChangeOutcome(None, None, recovered.findings, recovery=recovered)
                 findings = _capped(_read_refusal(refusal.failure, self.limits), self.limits)
                 return PolicyChangeOutcome(None, None, findings, recovery=recovered)
+            except FenceError as refusal:  # FR-069: the fence not taken, nothing written
+                return PolicyChangeOutcome(None, None, (refusal.refusal.finding,))
 
     def _commit(
         self,

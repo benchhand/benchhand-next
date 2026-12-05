@@ -9,6 +9,9 @@ record with legacy gate decisions added."""
 from __future__ import annotations
 
 import dataclasses
+import errno
+import fcntl
+import os
 import shutil
 from importlib.resources import files
 from pathlib import Path
@@ -28,7 +31,9 @@ from benchhand_core.flow.migration_surface import (
     run_migration,
 )
 from benchhand_core.record import documents
-from benchhand_core.record.store import save_decision
+from benchhand_core.record.store import flow_lock, save_decision
+from benchhand_core.storage import fences as fences_module
+from benchhand_core.storage.fences import FENCE_BUSY, FENCE_UNSUPPORTED
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
 from .test_migration import LEGACY_GATES, TODAY, facts_of, files_under
@@ -150,3 +155,60 @@ def test_the_digest_binds_the_record_and_the_project_folder(
     save_decision(legacy, dataclasses.replace(parts, front=parts.front.model_copy(update={"id": "DR-018"})))
     changed = run_migration(legacy, PREVIEW, _target(legacy, hybrid), today=TODAY).result.preview
     assert changed.preview_sha256 != digest
+
+
+# --- spec 003, FR-069: an apply whose flow fence is not taken keeps the fence's finding ---------------
+
+
+@pytest.fixture
+def jumping_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bounded wait's clock and pause, injected: each pause moves the clock on at once, so no test waits."""
+    now = [0.0]
+    monkeypatch.setattr(fences_module, "_clock", lambda: now[0])
+    monkeypatch.setattr(fences_module, "_pause", lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+
+@pytest.mark.usefixtures("jumping_clock")
+def test_an_apply_whose_flow_fence_stays_busy_refuses_with_fence_busy_and_writes_nothing(
+    legacy: Path, hybrid: Flow
+) -> None:
+    """FR-069: a valid apply, while another open holds the flow folder's fence past the bounded wait, is a refused
+    call carrying `storage.fence_busy`, not an escaping `FenceError`; nothing is written."""
+    target = _target(legacy, hybrid)
+    digest = run_migration(legacy, PREVIEW, target, today=TODAY).result.preview.preview_sha256
+    with flow_lock(legacy):
+        pass  # a writer has run: the lock file exists
+    before = files_under(legacy)
+    fd = os.open(legacy / ".benchhand" / "flow", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        call = run_migration(legacy, _apply(digest), target, today=TODAY)
+    finally:
+        os.close(fd)
+
+    assert call.refused and not call.result.applied
+    assert [finding.code for finding in call.findings] == [FENCE_BUSY]
+    assert files_under(legacy) == before
+
+
+def test_an_apply_on_a_file_system_without_the_lock_refuses_with_fence_unsupported_and_writes_nothing(
+    legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-069: a lock call that fails with `ENOLCK` makes the apply a refused call carrying
+    `storage.fence_unsupported`; nothing is written unfenced."""
+    target = _target(legacy, hybrid)
+    digest = run_migration(legacy, PREVIEW, target, today=TODAY).result.preview.preview_sha256
+    with flow_lock(legacy):
+        pass
+    before = files_under(legacy)
+
+    def flock(fd: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, "raw system text")
+
+    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    call = run_migration(legacy, _apply(digest), target, today=TODAY)
+
+    assert call.refused and not call.result.applied
+    assert [finding.code for finding in call.findings] == [FENCE_UNSUPPORTED]
+    assert "raw system text" not in " ".join(finding.message for finding in call.findings)
+    assert files_under(legacy) == before
