@@ -177,6 +177,14 @@ Type: string
 
 Constraints: `minLength: 1`, `pattern: "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"`
 
+### `line`
+
+One line of text with at least one character that isn't whitespace: no line feed, and not blank. The pattern is the one of Records.Decision.title (contracts/record/decision.tsp), copied here so other records share it (spec 005, FR-025)
+
+Type: string
+
+Constraints: `pattern: "^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"`
+
 ### `texts`
 
 Type: array of [`text`](#text)

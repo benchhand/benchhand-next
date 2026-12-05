@@ -713,3 +713,113 @@ def test_the_ajv_capabilities_validator_agrees_on_each_calibration(tmp_path: Pat
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [valid for _, valid in CALIBRATION_VERDICTS]
+
+
+# --- record/product: the identity group (spec 005, FR-023 to FR-026) and the storage booleans (FR-087) -------
+
+PRODUCT = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+LINE_PATTERN = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/line/pattern"
+IDENTITY = {
+    "title": "TST bracket",
+    "maker": "TST Works",
+    "contact": "tst@example.invalid",
+    "licensor": "TST Foundation",
+}
+
+
+def _product_example(identifier: str) -> dict[str, Any]:
+    examples = json.loads((CONTRACTS / "record/product.schema.json").read_text())["examples"]
+    return copy.deepcopy(next(example for example in examples if example["id"] == identifier))
+
+
+def _product(**identity: Any) -> dict[str, Any]:
+    """The contract's minimal example, holding `identity` as given."""
+    return {**_product_example("example-product"), "identity": identity}
+
+
+def _product_violations(instance: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(found.pointer, found.schema_path) for found in violations(PRODUCT, instance)]
+
+
+def test_a_product_with_the_four_identity_fields_validates() -> None:
+    assert _product_violations(_product(**IDENTITY)) == []
+
+
+def test_a_product_without_identity_validates() -> None:
+    """FR-024: an absent identity means unknown, not invalid."""
+    product = _product_example("example-product")
+    assert "identity" not in product
+    assert _product_violations(product) == []
+
+
+IDENTITY_REFUSED = {
+    **{
+        f"blank-{field}": ({**IDENTITY, field: " \t\u00a0"}, f"/identity/{field}", LINE_PATTERN)
+        for field in IDENTITY
+    },
+    "empty-maker": ({**IDENTITY, "maker": ""}, "/identity/maker", LINE_PATTERN),
+    "two-line-maker": ({**IDENTITY, "maker": "TST Works\nTST Labs"}, "/identity/maker", LINE_PATTERN),
+    "maker-with-a-final-newline": ({**IDENTITY, "maker": "TST Works\n"}, "/identity/maker", LINE_PATTERN),
+    "unknown-key": (
+        {**IDENTITY, "website": "https://example.invalid"},
+        "/identity",
+        f"{PRODUCT}#/properties/identity/additionalProperties",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("identity", "pointer", "schema_path"), IDENTITY_REFUSED.values(), ids=IDENTITY_REFUSED.keys()
+)
+def test_the_product_schema_refuses_an_identity(identity: dict[str, Any], pointer: str, schema_path: str) -> None:
+    assert _product_violations(_product(**identity)) == [(pointer, schema_path)]
+
+
+def test_a_product_profile_without_storage_results_in_git_validates() -> None:
+    """FR-087: recording no longer writes the boolean, so a profile without it is a valid profile."""
+    product = _product_example("lamp-arm")
+    product["flow"]["profile"].pop("storage_results_in_git", None)
+    product["flow"]["profile"]["asked"].pop("storage_results_in_git", None)
+    assert _product_violations(product) == []
+
+
+def test_the_product_profile_example_no_longer_carries_the_storage_booleans() -> None:
+    product = _product_example("lamp-arm")
+    assert "storage_results_in_git" not in product["flow"]["profile"]
+    assert "results_in_git" not in product["storage"]
+
+
+def test_the_legacy_product_example_with_both_storage_booleans_validates() -> None:
+    product = _product_example("legacy-storage-booleans")
+    assert product["flow"]["profile"]["storage_results_in_git"] is True
+    assert product["storage"] == {"results_in_git": True}
+    assert _product_violations(product) == []
+
+
+def _as_published_at_the_stack_base(lamp_arm: dict[str, Any]) -> dict[str, Any]:
+    """The lamp-arm example as record/product 1.2.1 published it: no identity, and both storage booleans false."""
+    product = copy.deepcopy(lamp_arm)
+    del product["identity"]
+    product["flow"]["profile"]["storage_results_in_git"] = False
+    product["flow"]["profile"]["asked"]["storage_results_in_git"] = "user"
+    product["storage"] = {"results_in_git": False, **product["storage"]}
+    return product
+
+
+def test_every_product_example_published_before_still_validates() -> None:
+    """FR-046: the two examples record/product published before this change keep their verdict."""
+    before = [_product_example("example-product"), _as_published_at_the_stack_base(_product_example("lamp-arm"))]
+    assert [_product_violations(product) for product in before] == [[], []]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_product_validator_agrees_on_each_identity(tmp_path: Path) -> None:
+    valid = [_product(**IDENTITY), _product_example("example-product")]
+    instances = [*valid, *(_product(**identity) for identity, _, _ in IDENTITY_REFUSED.values())]
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/product.validate.js').as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [True] * len(valid) + [False] * len(IDENTITY_REFUSED)

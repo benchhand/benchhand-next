@@ -72,6 +72,10 @@ export type Text = string;
  */
 export type NonblankText = string;
 /**
+ * One line of text with at least one character that isn't whitespace: no line feed, and not blank. The pattern is the one of Records.Decision.title (contracts/record/decision.tsp), copied here so other records share it (spec 005, FR-025)
+ */
+export type Line = string;
+/**
  * @minItems 1
  */
 export type Texts = [Text, ...Text[]];
