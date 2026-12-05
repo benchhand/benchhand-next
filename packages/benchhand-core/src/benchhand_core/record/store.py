@@ -77,6 +77,7 @@ import contextlib
 import errno
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -152,6 +153,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
+from benchhand_core.storage.bundles import rename_noreplace
 from benchhand_core.storage.fences import (
     FenceNotRegularError,
     fd_fence,
@@ -1039,7 +1041,7 @@ def save_document(
     rendering reads the live file: the save creates the project folder, and the locks their lock files, when
     missing."""
     _checked(spec, document)
-    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
+    _anchor_project(root)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
         text = _render(root, spec, document)
         if text is not None:
@@ -1063,6 +1065,7 @@ def save_document_text(
     _plain_parts(spec.path)
     _check_publishable(spec.path, text)
     document_from_text(spec, text)
+    _anchor_project(root, create=False)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
         _preflight_existing(root, spec)
         transaction.write(spec.path, text)
@@ -1373,7 +1376,7 @@ def save_decision(root: Path, decision: Decision, *, limits: JournalLimits | Non
     (`JournalLimits`), the registry defaults when not given."""
     key = str(as_json(decision.front).get("id", ""))
     target, _ = _checked_decision(key, decision)
-    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
+    _anchor_project(root)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=[target], limits=limits) as transaction:
         path, text = _render_decision(root, key, decision)
         if text is not None:
@@ -1390,7 +1393,7 @@ def save_record(root: Path, record: Record, *, limits: JournalLimits | None = No
     the flow lock first, before its first write. A failure in any write restores every earlier byte and removes
     every file the save created (FR-006). Every folder it creates is linked durably (`_enter_folder`)."""
     _check_record(record)
-    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
+    _anchor_project(root)  # STUB(bhn-cisl): follows a link
     with RecordTransaction(root, targets=_record_paths(record), limits=limits) as transaction:
         files = _record_files(root, record)
         _make_folder(root, documents.PARTS_DIR)
@@ -1410,96 +1413,217 @@ def _make_folder(root: Path, path: str) -> None:
         raise RecordError(path, _write_failure(failure)) from None
 
 
-_UNREADABLE_PARENT = frozenset(
-    {errno.EACCES, errno.EPERM}
-)  # an existing project's parent the user can't read
-_MADE_UNFLUSHED: set[tuple[int, int]] = set()
-"""The device and inode of each folder a save in this process made, or found where it was making one, and refused
-before a flush linked it durably: its retry is not a project that already existed (`_make_project_folder`, rule
-3). One is removed once a save flushes the folder that holds it."""
+_UNREADABLE_PARENT = frozenset({errno.EACCES, errno.EPERM})  # a folder the user can search but not read
+_MACHINE = ProjectLayout(Path("/")).machine.name
+_LINKING = "linking"
+"""The marker a folder `_anchor_project` makes holds in its own `.benchhand/`, from before any process can see the
+folder until the folder that holds it has been flushed with it there. While it is there, the folder's entry may not be
+on disk, so a save that can't flush the folder that holds it is refused, in any process."""
+_MAKING_PREFIX = ".benchhand-making-"  # the missing folders while they are built, before they are moved into place
+_MAKE_TRIES = 3  # passes of `_anchor_project`, each of which may find another writer moved a new folder in first
 
 
-def _make_project_folder(root: Path) -> None:
-    """Make the project folder `root`, and every missing folder above it, as the save that needs it starts, then
-    flush the chain from the folder that holds the nearest folder that existed down to `root` (`_flush_chain`),
-    before anything is made inside. Each folder whose entry `lstat` proves missing is made through `_enter_folder`,
-    which flushes the folder it is made in before it goes on (PR #184 review r5, sweep (a) a16; r6; r7, ruling D):
+def _anchor_project(root: Path, *, create: bool = True) -> None:
+    """Put every folder from the durable anchor down to the project folder `root` on disk before the save makes
+    anything inside it: the one rule every save follows (PR #184 review r5 to r7, ruling D; bhn-9qao).
 
-    1. When this save makes a folder (`lstat` proved one missing), the whole chain is flushed, and a folder of it
-       that can't be opened or flushed refuses the save before anything is made inside.
-    2. When `root` already existed, its parent is still opened and flushed, so a folder another writer made and
-       hasn't flushed yet is linked durably. If that parent can't be opened with EACCES or EPERM, a parent the user
-       can search but not read, only that one flush is skipped: the entry predates this save and isn't its to make
-       durable. Every other errno from that open, and every flush error, EIO included, refuses. The flush of `root`
-       itself is never skipped.
-    3. A folder an earlier save in this process made, or found where it was making one, and was refused before
-       its flush succeeded, is recorded by device and inode (`_MADE_UNFLUSHED`). Its retry is not a project that
-       already existed: it takes rule 1, so EACCES or EPERM on its parent refuses. Stated limits, where the retry
-       takes rule 2 instead: a retry in another process, which never saw the record; and a folder the refused
-       save can't `stat` from the folder it holds open, as when another writer removes its search permission
-       between the failure and the record.
+    The durable anchor is the root of the file system that holds `root` (`_anchored_chain`). Every folder from it
+    down is flushed, top-down, on every save, whoever made it (`_flush_down`), so a folder another writer made and
+    didn't flush is linked by the next save, however far above `root` it is. A folder that can't be opened for
+    read is skipped only on EACCES or EPERM, when the folder it holds on the chain carries no marker (`_LINKING`),
+    and, when this save makes folders, not for the folder that holds the nearest one that exists (ruling D: a save
+    that makes a folder keeps the full chain flush). Every other errno, every flush error and the flush of `root`
+    itself refuse. So a writable project under a folder the user can search but not read still saves (spec 009,
+    FR-011), and one a save made there and couldn't flush is refused until that folder can be flushed.
 
-    A refusal is the fixed message with the errno's name. STUB(bhn-cisl): the nearest folder that exists, and the
-    one that holds it, are opened by their paths, following a link, as `Path.mkdir` did."""
-    missing: list[str] = []
-    top = root
-    fds: list[int] = []
+    With `create`, the missing folders down to `root` are made (`_make_linked`): built under a temporary name, each
+    with its marker, then moved into place by a rename that never replaces, so no thread or process sees a new
+    folder without its marker. A refused save changes nothing after that rename. A marker is removed once the folder
+    that holds its folder is flushed. Without `create`, a missing `root` is left to the transaction, which refuses it.
+
+    A refusal is the fixed message with the errno's name. STUB(bhn-cisl): the folders down to the nearest one that
+    exists are opened by their paths, following a link, as `Path.mkdir` did."""
     try:
-        while top.parent != top and _entry_missing(top):
-            missing.append(top.name)
-            top = top.parent
-        try:
-            _open_project_chain(fds, top, missing)
-            _flush_chain(fds)
-        except OSError:
-            _note_unflushed(fds, missing)
-            raise
-        _MADE_UNFLUSHED.difference_update(_folder_identity(fd) for fd in fds[1:])
+        for _ in range(_MAKE_TRIES):
+            if _anchor_once(root, create=create):
+                return
+        raise FileExistsError(errno.EEXIST, "another writer kept making the project folder")
     except OSError as failure:
         raise RecordError(documents.DESIGN, _write_failure(failure)) from None
+
+
+def _anchor_once(root: Path, *, create: bool) -> bool:
+    """One pass of `_anchor_project`; False when another writer moved the first missing folder into place first."""
+    missing: list[str] = []
+    top = root
+    while top.parent != top and _entry_missing(top):
+        missing.append(top.name)
+        top = top.parent
+    if missing and not create:
+        return True
+    chain = _anchored_chain(Path(os.path.realpath(top, strict=True)))
+    _flush_down(chain, making=bool(missing))
+    fd = os.open(chain[-1], _ROOT)
+    try:
+        if missing:
+            return _make_linked(fd, missing[::-1])
+        os.fsync(fd)
     finally:
-        for fd in fds:
+        os.close(fd)
+    return True
+
+
+def _anchored_chain(folder: Path) -> list[Path]:
+    """`folder` and each folder above it on its file system, from the durable anchor, that file system's root, down.
+    A mount point's own entry lives on the file system that holds it, which no save of this one can lose."""
+    chain = [folder]
+    device = os.stat(folder).st_dev
+    while folder.parent != folder and os.stat(folder.parent).st_dev == device:
+        folder = folder.parent
+        chain.append(folder)
+    return chain[::-1]
+
+
+def _flush_down(chain: list[Path], *, making: bool) -> None:
+    """Flush each folder of `chain` but the last, top-down, then remove the marker of the folder it holds. The last
+    folder of `chain` is the project folder unless the save is `making` folders below it."""
+    last = len(chain) - 2
+    for index, (holder, held) in enumerate(itertools.pairwise(chain)):
+        fd = _opened_holder(holder, held, strict=making and index == last)
+        if fd is None:
+            continue
+        try:
+            os.fsync(fd)
+            if _marked(held):
+                _unmark_held(fd, held.name, project=not making and index == last)
+        finally:
             os.close(fd)
 
 
-def _open_project_chain(fds: list[int], top: Path, missing: list[str]) -> None:
-    """Open into `fds` the chain `_make_project_folder` flushes: the folder that holds `top`, `top`, then each
-    folder of `missing` below it, made through `_enter_folder`. Only rule 2 leaves the first out: `top` is the
-    project folder, it already existed and isn't recorded as made by this process, and its parent can't be opened
-    with EACCES or EPERM."""
+def _opened_holder(holder: Path, held: Path, *, strict: bool) -> int | None:
+    """`holder` opened for its flush, or None when the flush is skipped: its open gave EACCES or EPERM, the folder
+    `held` it holds carries no marker, and the flush isn't `strict`. Every other failure is raised."""
     try:
-        fds.append(os.open(top.parent, _ROOT))
+        return os.open(holder, _ROOT)
     except OSError as failure:
-        if failure.errno not in _UNREADABLE_PARENT or missing:
+        if strict or failure.errno not in _UNREADABLE_PARENT or _marked(held):
             raise
-        fds.append(os.open(top, _ROOT))
-        if _folder_identity(fds[0]) in _MADE_UNFLUSHED:
-            raise
-        return
-    fds.append(os.open(top, _ROOT))
-    for name in reversed(missing):
-        fds.append(_enter_folder(fds[-1], name, documents.DESIGN, "the project folder"))
+    return None
 
 
-def _note_unflushed(fds: list[int], missing: list[str]) -> None:
-    """Record, for rule 3 of `_make_project_folder`, each folder of `missing` a refused save holds open in `fds`,
-    after the folder that holds `top` and `top`, and the one it was making when it was refused, if that one is
-    there. A folder another writer made is recorded too, which only makes its retry refuse where it could have
-    gone on."""
-    made = fds[2:]
-    _MADE_UNFLUSHED.update(_folder_identity(fd) for fd in made)
-    if len(fds) < 2 or len(made) >= len(missing):
+def _marked(folder: Path) -> bool:
+    """Whether `folder` carries its marker, by statuses that need only search permission. A `.benchhand` that is a
+    link is refused: what it points at can't say whether the folder is linked."""
+    try:
+        machine = os.lstat(folder / _MACHINE)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    if stat.S_ISLNK(machine.st_mode):
+        raise OSError(errno.ELOOP, "the machine folder is a link")
+    try:
+        os.lstat(folder / _MACHINE / _LINKING)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _unmark_held(holder: int, name: str, *, project: bool) -> None:
+    """`_unmark` the folder `name` in `holder`. One this user can't read keeps its marker, which only adds a flush."""
+    try:
+        fd = os.open(name, _FOLDER, dir_fd=holder)
+    except PermissionError:
         return
     try:
-        status = os.stat(missing[-1 - len(made)], dir_fd=fds[-1], follow_symlinks=False)
-    except OSError:  # a stated limit of rule 3: nothing there, or nothing this save can reach
-        return
-    _MADE_UNFLUSHED.add((status.st_dev, status.st_ino))
+        _unmark(fd, project=project)
+    finally:
+        os.close(fd)
 
 
-def _folder_identity(fd: int) -> tuple[int, int]:
-    status = os.fstat(fd)
-    return (status.st_dev, status.st_ino)
+def _unmark(folder: int, *, project: bool) -> None:
+    """Remove the marker of the folder `folder`, whose entry the flush of the folder that holds it has just put on
+    disk, and, in a folder that isn't the project folder, its `.benchhand/` when nothing else is in it. A marker
+    that is gone already, or that this user may not remove, is left: it only ever adds a flush."""
+    with contextlib.suppress(FileNotFoundError, PermissionError):
+        machine = os.open(_MACHINE, _FOLDER, dir_fd=folder)
+        try:
+            os.unlink(_LINKING, dir_fd=machine)
+        finally:
+            os.close(machine)
+        if not project:
+            _remove_if_empty(folder, _MACHINE)
+
+
+def _remove_if_empty(folder: int, name: str) -> None:
+    try:
+        os.rmdir(name, dir_fd=folder)
+    except OSError as failure:
+        if failure.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            raise
+
+
+def _make_linked(top: int, names: list[str]) -> bool:
+    """Make the folders `names`, each inside the one before, in the folder `top`, as `_anchor_project` says, and flush
+    each into the folder that holds it, removing its marker after, then flush the last, the project folder. False,
+    with nothing left made, when another writer moved a folder named `names[0]` into place first."""
+    temporary = f"{_MAKING_PREFIX}{secrets.token_hex(8)}"
+    fds = _build(top, temporary, names[1:])
+    try:
+        try:
+            rename_noreplace(top, temporary, top, names[0])
+        except FileExistsError:
+            _discard(top, temporary, names[1:], fds)
+            return False
+        except OSError:
+            _discard(top, temporary, names[1:], fds)
+            raise
+        for holder, made in zip([top, *fds], fds, strict=False):
+            os.fsync(holder)
+            _unmark(made, project=made == fds[-1])
+        os.fsync(fds[-1])
+    finally:
+        for fd in fds:
+            os.close(fd)
+    return True
+
+
+def _build(top: int, temporary: str, below: list[str]) -> list[int]:
+    """Make the folder `temporary` in `top`, and the folders `below` inside it, each in the one before, each with its
+    marker, and give them open. On a failure, what was made is removed and the failure raised."""
+    fds: list[int] = []
+    try:
+        for name in [temporary, *below]:
+            parent = fds[-1] if fds else top
+            os.mkdir(name, dir_fd=parent)
+            fds.append(os.open(name, _FOLDER, dir_fd=parent))
+            _mark(fds[-1])
+    except BaseException:
+        _discard(top, temporary, below, fds)
+        for fd in fds:
+            os.close(fd)
+        raise
+    return fds
+
+
+def _mark(folder: int) -> None:
+    """Give the folder `folder`, which no other writer can see yet, its marker."""
+    os.mkdir(_MACHINE, dir_fd=folder)
+    machine = os.open(_MACHINE, _FOLDER, dir_fd=folder)
+    try:
+        os.close(os.open(_LINKING, _TEMPORARY, _PRIVATE_MODE, dir_fd=machine))
+    finally:
+        os.close(machine)
+
+
+def _discard(top: int, temporary: str, below: list[str], fds: list[int]) -> None:
+    """Remove, deepest first, what `_build` made of folders no other writer can see yet. What can't be removed is
+    left under its temporary name."""
+    parents = [top, *fds]
+    for index, name in reversed(list(enumerate([temporary, *below][: len(fds) + 1]))):
+        if index < len(fds):
+            with contextlib.suppress(OSError):
+                _unmark(fds[index], project=False)
+        with contextlib.suppress(OSError):
+            os.rmdir(name, dir_fd=parents[index])
 
 
 def _entry_missing(path: Path) -> bool:
