@@ -25,6 +25,7 @@ import contextlib
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
@@ -94,20 +95,16 @@ def _ident(path: Path) -> Ident:
 class NamespaceLog:
     """Every flush, `("fsync", what)`, and every namespace change, `(kind, folder, name, exempt, made, entry)`, in
     order. A flush names the folder or file it flushed. A change is `exempt` when no later step depends on it: a
-    writer's own temporary, the making of a staging folder, or a file or folder of a staging folder or a discard, and
-    the folders a save builds under a temporary name before its no-replace rename shows them, or the removal of a
-    made folder's marker, which only ever adds a flush.
+    writer's own temporary, the making of a staging folder, or a file or folder of a staging folder or a discard.
     `made` is the folder an mkdir made. `entry` is the file or folder a rename named, or a removal removed, by its
-    device and inode. `transient` are the staging folders and discards; `building`, the folders not shown yet."""
+    device and inode. `transient` are the staging folders and discards."""
 
     events: list[tuple[Any, ...]] = field(default_factory=list)
     transient: set[Ident] = field(default_factory=set)
-    building: set[Ident] = field(default_factory=set)
 
 
 def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = ()) -> NamespaceLog:
-    """Note every `os.fsync`, `os.rename`, `os.unlink`, `os.rmdir` and `os.mkdir` of this process from now on, and
-    the store's no-replace rename, which shows the folders a save made.
+    """Note every `os.fsync`, `os.rename`, `os.unlink`, `os.rmdir` and `os.mkdir` of this process from now on.
     `transient` are the leftovers of a killed writer, staging folders or discards, known before the log starts."""
     log = NamespaceLog(transient=set(transient))
     real = {kind: getattr(os, kind) for kind in ("fsync", "rename", "unlink", "rmdir", "mkdir")}
@@ -126,20 +123,11 @@ def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = 
             log.transient.add(entry)
         log.events.append(("rename", folder, name, False, None, entry))
 
-    real_noreplace = store.rename_noreplace
-
-    def rename_noreplace(src_dir_fd: int, source: str, dst_dir_fd: int, target: str) -> None:
-        folder = _folder_of(dst_dir_fd, target)
-        real_noreplace(src_dir_fd, source, dst_dir_fd, target)
-        log.events.append(("rename", folder, target, False, None, _entry(dst_dir_fd, target)))
-        log.building.clear()
-
     def removal(kind: str) -> Any:
         def removed(path: Any, *, dir_fd: int | None = None) -> None:
             folder = _folder_of(dir_fd, path)
             name = os.path.basename(str(path))
             exempt = folder in log.transient or name.endswith(".tmp") or name.startswith(_LEFTOVER)
-            exempt = exempt or folder in log.building or name == store._LINKING
             entry = _entry(dir_fd, path)
             real[kind](path, dir_fd=dir_fd)
             log.events.append((kind, folder, name, exempt, None, entry))
@@ -155,14 +143,10 @@ def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = 
         )  # named only by the rename to `journal`, which is flushed
         if staging:
             log.transient.add(made)
-        building = name.startswith(store._MAKING_PREFIX) or folder in log.building
-        if building:
-            log.building.add(made)
-        log.events.append(("mkdir", folder, name, staging or building, made, made))
+        log.events.append(("mkdir", folder, name, staging, made, made))
 
     monkeypatch.setattr(os, "fsync", fsync)
     monkeypatch.setattr(os, "rename", rename)
-    monkeypatch.setattr(store, "rename_noreplace", rename_noreplace)
     monkeypatch.setattr(os, "unlink", removal("unlink"))
     monkeypatch.setattr(os, "rmdir", removal("rmdir"))
     monkeypatch.setattr(os, "mkdir", mkdir)
@@ -505,16 +489,11 @@ def test_a_save_that_makes_its_project_folder_flushes_each_new_folder_into_its_p
 
     saves[save](root)
 
-    made = [
-        event[2] for event in log.events if event[0] in ("mkdir", "rename") and event[2] in ("new", "project")
-    ]
-    assert made == ["project", "new"], "built under a temporary name, then moved into place"
+    made = [event[2] for event in log.events if event[0] == "mkdir" and event[2] in ("new", "project")]
+    assert made == ["new", "project"]
     assert unflushed(log, _ident(_txn(root))) == []
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
-    assert (
-        os.listdir(tmp_path / "new") == ["project"] and not (root / store._MACHINE / store._LINKING).exists()
-    )
-    assert not [name for name in os.listdir(tmp_path) if name.startswith(store._MAKING_PREFIX)]
+    assert os.listdir(tmp_path / "new") == ["project"] and holds_its_proof(root)
 
 
 @pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
@@ -540,25 +519,26 @@ def test_a_save_whose_new_project_folder_cant_be_flushed_into_its_parent_is_refu
         saves[save](root)
 
     assert "(EIO)" in str(caught.value) and str(tmp_path) not in str(caught.value)
-    assert holds_only_its_marker(root)
+    assert os.listdir(root) == []
 
 
-def holds_only_its_marker(folder: Path) -> bool:
-    """Whether `folder`, which a refused save made, holds nothing but the marker that says its entry may not be on
-    disk yet (`store._LINKING`): no record folder, no journal and no lock."""
-    return os.listdir(folder) == [store._MACHINE] and os.listdir(folder / store._MACHINE) == [store._LINKING]
+def holds_its_proof(root: Path) -> bool:
+    """Whether the project folder `root` holds the proof that its chain was flushed from the top of its file system:
+    `.benchhand/anchored`, naming `root`'s device and inode and its own inode."""
+    proof = root / store._MACHINE / store._ANCHORED
+    if not proof.is_file():
+        return False
+    found, held = root.stat(), proof.stat()
+    return (
+        proof.read_text(encoding="utf-8")
+        == f"benchhand anchored {found.st_dev} {found.st_ino} {held.st_ino}\n"
+    )
 
 
-def inside(root: Path) -> set[Ident]:
-    """`root` and every folder below it, by device and inode."""
-    return {_ident(Path(folder)) for folder, _, _ in os.walk(root)}
-
-
-def _parent_flushed_before_first_use(log: NamespaceLog, parent: Ident, root: Path) -> bool:
+def _parent_flushed_before_first_use(log: NamespaceLog, parent: Ident, root: Ident) -> bool:
     """Whether `parent`, the folder that holds the project folder `root`, was flushed before the first change made
     inside `root`, of which there is one."""
-    below = inside(root)
-    first = next(index for index, event in enumerate(log.events) if event[0] != "fsync" and event[1] in below)
+    first = next(index for index, event in enumerate(log.events) if event[0] != "fsync" and event[1] == root)
     return ("fsync", parent) in log.events[:first]
 
 
@@ -582,13 +562,13 @@ def test_a_save_retried_after_its_project_folder_s_flush_failed_flushes_that_fol
     monkeypatch.setattr(os, "fsync", fsync)
     with pytest.raises(RecordError):
         saves[save](root)
-    assert holds_only_its_marker(root)
+    assert os.listdir(root) == []
     monkeypatch.setattr(os, "fsync", real_fsync)
     log = namespace_log(monkeypatch)
 
     saves[save](root)
 
-    assert _parent_flushed_before_first_use(log, parent, root)
+    assert _parent_flushed_before_first_use(log, parent, _ident(root))
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
 
 
@@ -606,7 +586,7 @@ def test_a_save_that_finds_a_project_folder_another_writer_made_and_hasnt_flushe
 
     saves[save](root)
 
-    assert _parent_flushed_before_first_use(log, _ident(tmp_path), root)
+    assert _parent_flushed_before_first_use(log, _ident(tmp_path), _ident(root))
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
 
 
@@ -637,18 +617,32 @@ def _refused_unwritable(caught: pytest.ExceptionInfo[RecordError], errno_name: s
     )
 
 
+def _refused_unreadable(caught: pytest.ExceptionInfo[RecordError], errno_name: str) -> bool:
+    """Whether the refusal is the fixed finding of a folder above the project folder this user can't read, with no
+    proof that the chain was flushed, with `errno_name` and the fix, naming no host path."""
+    (finding,) = caught.value.findings()
+    return (finding.code, finding.path, finding.message) == (
+        "record.error",
+        documents.DESIGN,
+        f"cannot be written: a folder above the project folder can't be read to save it to disk ({errno_name}); "
+        "make that folder readable once and retry, or, for a new folder that was never used, remove it and retry",
+    )
+
+
 @_not_as_root
 @pytest.mark.parametrize("save", ["save_record", "save_document"])
 def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(
     lamp_arm: Path, tmp_path: Path, save: str
 ) -> None:
-    """PR #184 review r7, ruling D rule 2 (spec 009 FR-011): a project saved once, whose parent then becomes
-    searchable but not readable, still saves. Only the flush of that parent is skipped."""
+    """PR #184 review r7, ruling D rule 2 (spec 009 FR-011), with ruling B: a project saved once, so holding the
+    proof that its chain was flushed, whose parent then becomes searchable but not readable, still saves. Only the
+    flush of that parent is skipped."""
     saves = _new_root_saves(lamp_arm)
     parent = tmp_path / "parent"
     parent.mkdir()
     root = parent / "project"
     saves["save_decision"](root)
+    assert holds_its_proof(root)
 
     with search_only(parent):
         saves[save](root)
@@ -659,6 +653,33 @@ def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(
                 lamp_arm, documents.PRODUCT
             )
         assert not (root / store.TXN_JOURNAL).exists()
+
+
+@_not_as_root
+@pytest.mark.parametrize("save", ["save_record", "save_document"])
+def test_a_save_into_an_existing_project_with_no_proof_whose_parent_is_search_only_is_refused_with_the_fix(
+    lamp_arm: Path, tmp_path: Path, save: str
+) -> None:
+    """Ruling B, the other half: a project no save has proven, here one copied into place as a legacy project or a
+    killed writer leaves it, under a parent the user can search but not read, is refused with the fix and EACCES, and
+    nothing in it changes. Once the parent can be read, a save flushes it and writes the proof, and from then on
+    the project saves under the search-only parent."""
+    saves = _new_root_saves(lamp_arm)
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    root = parent / "project"
+    shutil.copytree(lamp_arm, root)
+    before = record_files(root)
+
+    with search_only(parent), pytest.raises(RecordError) as caught:
+        saves[save](root)
+
+    assert _refused_unreadable(caught, "EACCES")
+    assert record_files(root) == before and not (root / store._MACHINE).exists()
+    saves[save](root)
+    assert holds_its_proof(root)
+    with search_only(parent):
+        saves[save](root)
 
 
 @_not_as_root
@@ -679,7 +700,7 @@ def test_a_save_that_makes_its_project_folder_under_a_search_only_folder_is_refu
     with search_only(locked), pytest.raises(RecordError) as caught:
         saves["save_record"](root)
 
-    assert _refused_unwritable(caught, "EACCES")
+    assert _refused_unreadable(caught, "EACCES")
     assert os.listdir(holder) == []
 
 
@@ -719,9 +740,9 @@ def test_a_save_into_an_existing_project_whose_parent_fails_otherwise_is_refused
 def test_a_retry_of_a_save_whose_new_project_folder_wasnt_flushed_is_refused_once_its_parent_is_search_only(
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ruling D, made folders: the first save makes the project folder and the flush of its parent fails. The parent
-    then becomes search-only. The retry finds the folder, but it still carries the marker it was made with, so it is
-    not a project whose entry is known to be on disk: it is refused with EACCES and makes nothing inside."""
+    """Ruling D, made folders, with ruling B: the first save makes the project folder and the flush of its parent
+    fails. The parent then becomes search-only. The retry finds the folder, but it holds no proof that its chain was
+    flushed, so it is refused with the fix and EACCES and makes nothing inside."""
     saves = _new_root_saves(lamp_arm)
     parent = tmp_path / "parent"
     parent.mkdir()
@@ -742,8 +763,8 @@ def test_a_retry_of_a_save_whose_new_project_folder_wasnt_flushed_is_refused_onc
     with search_only(parent), pytest.raises(RecordError) as caught:
         saves["save_record"](root)
 
-    assert _refused_unwritable(caught, "EACCES")
-    assert holds_only_its_marker(root)
+    assert _refused_unreadable(caught, "EACCES")
+    assert os.listdir(root) == []
 
 
 # --- sweep (b): a dangling link on a journal, bound or recovery read is never an absence -------------------------

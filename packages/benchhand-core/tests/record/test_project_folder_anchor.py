@@ -2,14 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The project folder's durable anchor (spec 005, FR-006; bead bhn-9qao; PR #184 review r7, rulings A and D).
+"""The project folder's chain, proven on disk (spec 005, FR-006; bead bhn-9qao; PR #184 review r7, rulings A, B, D).
 
-Every save puts each folder from the durable anchor, the root of the file system that holds the project, down to
-the project folder on disk before it makes or writes anything inside the project. A folder a save makes is built
-under a temporary name with its marker (`store._LINKING`) and moved into place. The marker stays until the folder
-that holds it is flushed, so a retry that can't flush that folder is refused, in any thread or process. Faults are
-injected at exact calls (an `os.fsync` that raises, or that kills a child process with `os._exit`), threads meet
-at events, and nothing waits on time. Every test runs on a copy of the migrated lamp-arm record in tmp_path."""
+Every save flushes each folder from the top of the project's file system down to the project folder before it
+makes or writes anything inside it, and makes a missing folder in place. Only after all of that, from a top it can
+prove, does it write the proof `.benchhand/anchored` into the project folder. A folder the user can search but not
+read is skipped only when that proof is there. Faults are injected at exact calls (an `os.fsync` that raises, or
+that kills a child process with `os._exit`), threads meet at events, and nothing waits on time. The mount table is
+faked through one seam, `store._MOUNTINFO`, since a real bind mount needs privileges. Every test runs on a copy of
+the migrated lamp-arm record in tmp_path."""
 
 from __future__ import annotations
 
@@ -25,7 +26,6 @@ from pathlib import Path
 import pytest
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
-from benchhand_core.storage.bundles import PublishUnsupportedError
 
 from .test_record_journal_durability import (
     CRASHED,
@@ -35,13 +35,14 @@ from .test_record_journal_durability import (
     _ident,
     _new_root_saves,
     _not_as_root,
+    _parent_flushed_before_first_use,
+    _refused_unreadable,
     _refused_unwritable,
-    holds_only_its_marker,
-    inside,
+    holds_its_proof,
     namespace_log,
     search_only,
 )
-from .test_record_transaction import WAIT
+from .test_record_transaction import WAIT, record_files
 
 _DIES_AT_FLUSH = r"""
 import os, sys
@@ -63,6 +64,12 @@ store.save_record(root, store.load_record(source))
 """
 """A save of the record at `source` into `root`, killed by `os._exit` right before its first flush of `folder`."""
 
+_UNPROVEN = (
+    "benchhand can't confirm this folder's ancestors are saved; the project is inside a bind mount or an "
+    "unreadable mount root"
+)
+_linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the mount table is Linux's")
+
 
 def die_at_flush(source: Path, root: Path, folder: Path) -> None:
     """Run a save into `root` in a child process that dies right before it flushes `folder`, and check it did."""
@@ -72,8 +79,8 @@ def die_at_flush(source: Path, root: Path, folder: Path) -> None:
 
 
 def anchored(folder: Path) -> list[Ident]:
-    """The folders above `folder` that this user can read, from the root of its file system down: the flushes the
-    anchor rule asks for before anything is made in `folder`. The oracle, worked out apart from the store's walk."""
+    """The folders above `folder`, from the root of its file system down: the flushes asked for before anything is
+    made in `folder`. The oracle, worked out apart from the store's walk; it needs every one readable."""
     device, found = folder.stat().st_dev, []
     above = folder.parent
     while above.stat().st_dev == device:
@@ -81,7 +88,14 @@ def anchored(folder: Path) -> list[Ident]:
         if above.parent == above:
             break
         above = above.parent
-    return [_ident(path) for path in reversed(found) if os.access(path, os.R_OK)]
+    if not all(os.access(path, os.R_OK) for path in found):
+        pytest.skip("tmp_path needs every folder above it readable")
+    return [_ident(path) for path in reversed(found)]
+
+
+def inside(root: Path) -> set[Ident]:
+    """`root` and every folder below it, by device and inode."""
+    return {_ident(Path(folder)) for folder, _, _ in os.walk(root)}
 
 
 def flushed_first(log: NamespaceLog, root: Path, chain: list[Ident]) -> list[Ident]:
@@ -93,18 +107,6 @@ def flushed_first(log: NamespaceLog, root: Path, chain: list[Ident]) -> list[Ide
         if event[0] == "fsync" and event[1] in chain and event[1] not in order:
             order.append(event[1])
     return order
-
-
-def markers(top: Path) -> list[Path]:
-    """Each folder below `top` that carries the marker of a folder whose entry may not be on disk."""
-    return sorted(
-        Path(at) for at, _, _ in os.walk(top) if (Path(at) / store._MACHINE / store._LINKING).exists()
-    )
-
-
-def leftovers(folder: Path) -> list[str]:
-    """What a save left in `folder` under the temporary name it builds new folders with."""
-    return [name for name in os.listdir(folder) if name.startswith(store._MAKING_PREFIX)]
 
 
 def failing_flush(
@@ -132,6 +134,19 @@ def refused_once(monkeypatch: pytest.MonkeyPatch, save: Callable[[], object], fo
     monkeypatch.setattr(os, "fsync", real_fsync)
 
 
+def _refused_unproven(caught: pytest.ExceptionInfo[RecordError], errno_name: str | None) -> bool:
+    """Whether the refusal is the fixed finding of a top that can't be proven, with `errno_name` when given."""
+    (finding,) = caught.value.findings()
+    shown = f"{_UNPROVEN} ({errno_name})" if errno_name else _UNPROVEN
+    return (finding.code, finding.path, finding.message) == ("record.error", documents.DESIGN, shown)
+
+
+def _proof(root: Path) -> tuple[bytes, int]:
+    """The bytes and the inode of the project folder `root`'s proof."""
+    proof = root / store._MACHINE / store._ANCHORED
+    return proof.read_bytes(), proof.stat().st_ino
+
+
 # --- item 1: the anchor gap ---------------------------------------------------------------------------------------
 
 
@@ -140,9 +155,9 @@ def test_a_retry_after_two_writers_died_making_the_chain_flushes_every_folder_fr
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
 ) -> None:
     """The bead's case. Writer A makes a higher folder, `high`, and dies right before it flushes `holder`, the
-    folder that holds it. Writer B finds `high`, goes on to the project folder and dies right before its own flush
-    of `holder`. The retry, by each save that makes its folder, flushes every folder from the anchor down, `holder`
-    included, before it makes or writes anything inside the project folder."""
+    folder that holds it. Writer B finds `high` and dies right before its own flush of `holder`. The retry, by each
+    save that makes its folder, flushes every folder from the top of the file system down, `holder` included,
+    before it makes or writes anything inside the project folder, and only then writes the proof."""
     saves = _new_root_saves(lamp_arm)
     holder = tmp_path / "holder"
     holder.mkdir()
@@ -158,7 +173,8 @@ def test_a_retry_after_two_writers_died_making_the_chain_flushes_every_folder_fr
     chain = anchored(root)
     assert _ident(holder) in chain
     assert flushed_first(log, root, chain) == chain
-    assert (root / documents.DESIGN).is_dir() and markers(holder) == [] and leftovers(holder) == []
+    assert (root / documents.DESIGN).is_dir() and holds_its_proof(root)
+    assert os.listdir(holder) == ["high"] and os.listdir(high) == ["project"]
 
 
 @pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision", "save_document_text"])
@@ -180,15 +196,16 @@ def test_every_save_flushes_every_folder_from_the_anchor_down_before_its_first_w
     chain = anchored(root)
     assert flushed_first(log, root, chain) == chain
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
+    assert holds_its_proof(root)
 
 
 @pytest.mark.parametrize("where", ["anchor", "above-the-holder", "holder", "project"])
 def test_an_eio_from_any_flush_of_the_chain_refuses_the_save_with_the_fixed_text(
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
-    """No flush is skipped but by ruling D's EACCES or EPERM from the open: EIO from the flush of the anchor, of a
-    folder above the one that holds the project folder, of that one, or of the project folder itself refuses the
-    save with the fixed message and `EIO`, and no record folder is made."""
+    """No flush is skipped but by ruling D's EACCES or EPERM from the open, with the proof: EIO from the flush of
+    the anchor, of a folder above the one that holds the project folder, of that one, or of the project folder
+    itself refuses the save with the fixed message and `EIO`, and no record folder and no proof is made."""
     saves = _new_root_saves(lamp_arm)
     root = tmp_path / "project"
     anchor = tmp_path
@@ -204,10 +221,10 @@ def test_an_eio_from_any_flush_of_the_chain_refuses_the_save_with_the_fixed_text
         saves["save_record"](root)
 
     assert _refused_unwritable(caught, "EIO")
-    assert not (root / documents.DESIGN).exists()
+    assert not (root / documents.DESIGN).exists() and not holds_its_proof(root)
 
 
-# --- ruling D: a folder a save made and couldn't flush, under a folder the user can search but not read -----------
+# --- ruling D with ruling B: a folder no save proved, under a folder the user can search but not read --------------
 
 
 @_not_as_root
@@ -218,8 +235,8 @@ def test_a_project_folder_a_save_made_and_couldnt_flush_refuses_its_retry_under_
     """r7 g1 and g2. The first save makes the project folder in `parent` and never flushes `parent`: it dies in a
     child process right before that flush (`another-process`), or the flush fails after `parent` lost its search
     permission, so the refused save can reach nothing in it (`unreachable`). With `parent` then search-only, a
-    retry in this process is refused with EACCES and makes nothing inside. Once `parent` can be read again, the
-    retry flushes it, saves, and leaves no marker."""
+    retry in this process finds no proof: it is refused with the fix and EACCES and makes nothing inside. Once
+    `parent` can be read again, the retry flushes it, saves and writes the proof."""
     saves = _new_root_saves(lamp_arm)
     parent = tmp_path / "parent"
     parent.mkdir()
@@ -234,14 +251,15 @@ def test_a_project_folder_a_save_made_and_couldnt_flush_refuses_its_retry_under_
         finally:
             parent.chmod(0o755)
         monkeypatch.undo()
+    assert root.is_dir()
 
     with search_only(parent), pytest.raises(RecordError) as caught:
         saves["save_record"](root)
 
-    assert _refused_unwritable(caught, "EACCES")
-    assert holds_only_its_marker(root)
+    assert _refused_unreadable(caught, "EACCES")
+    assert os.listdir(root) == []
     saves["save_record"](root)
-    assert store.load_record(root) == store.load_record(lamp_arm) and markers(parent) == []
+    assert store.load_record(root) == store.load_record(lamp_arm) and holds_its_proof(root)
 
 
 @_not_as_root
@@ -250,8 +268,8 @@ def test_a_second_thread_that_finds_a_new_project_folder_while_its_maker_is_refu
 ) -> None:
     """r7 F1. The maker's flush of `parent` fails with EIO, and the maker is held right there, before it can do
     anything about the failure. `parent` is then search-only. A second thread that finds the new project folder
-    now can't flush `parent`: it is refused with EACCES, never let through as a project whose entry is on disk,
-    and it writes nothing inside. The maker is then refused with EIO."""
+    now finds no proof and can't flush `parent`: it is refused with the fix and EACCES, never let through as a
+    project whose entry is on disk, and it writes nothing inside. The maker is then refused with EIO."""
     saves = _new_root_saves(lamp_arm)
     parent = tmp_path / "parent"
     parent.mkdir()
@@ -285,140 +303,347 @@ def test_a_second_thread_that_finds_a_new_project_folder_while_its_maker_is_refu
         resume.set()
         maker[0].join(WAIT)
 
-    assert _refused_unwritable(caught, "EACCES")
-    assert holds_only_its_marker(root)
+    assert _refused_unreadable(caught, "EACCES")
+    assert os.listdir(root) == []
     assert [str(refusal).count("(EIO)") for refusal in outcome] == [1]
 
 
-# --- F2: markers cleared per folder, bounded, and never a proof ----------------------------------------------------
-
-
 @_not_as_root
-def test_a_project_folder_flushed_into_its_parent_saves_under_a_search_only_parent_though_its_own_flush_failed(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("where", ["holder", "project"])
+def test_a_save_refused_before_its_walk_finished_leaves_no_proof_and_its_retry_under_a_search_only_parent_is_refused(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
-    """r7 F2, cleared per folder. The first save makes the project folder and flushes it into `parent`; then the
-    flush of the project folder itself fails. Its marker went once `parent` was flushed, so with `parent` then
-    search-only the retry saves: the folder's entry is on disk, and only what the failed flush left is redone."""
+    """The proof comes last. A legacy project, one no save has proven, gets a save whose flush of `parent`
+    (`holder`) or of the project folder itself (`project`) fails with EIO. That save writes no proof, so with
+    `parent` then search-only, the retry is refused with the fix and EACCES, and the record is unchanged."""
     saves = _new_root_saves(lamp_arm)
     parent = tmp_path / "parent"
     parent.mkdir()
     root = parent / "project"
-    refused_once(monkeypatch, lambda: saves["save_record"](root), root)
-    assert markers(parent) == []
+    shutil.copytree(lamp_arm, root)
+    before = record_files(root)
+    refused_once(monkeypatch, lambda: saves["save_record"](root), parent if where == "holder" else root)
+    assert not holds_its_proof(root)
 
-    with search_only(parent):
+    with search_only(parent), pytest.raises(RecordError) as caught:
         saves["save_record"](root)
 
+    assert _refused_unreadable(caught, "EACCES")
+    assert record_files(root) == before
+
+
+# --- F2: nothing outside the project folder's .benchhand/, one proof, never taken from a copy ----------------------
+
+
+def test_a_refused_make_leaves_no_machine_data_above_the_project_folder_and_a_saved_project_one_proof_it_keeps(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 003 FR-003 and F2, bounded. A save makes `high/middle/project` in place and the flush of `middle`
+    fails. Each folder it made holds only the next one, and the project folder nothing. A retry saves. The proof
+    is one file in the project folder's `.benchhand/`, and two more saves keep it as it is, the same file."""
+    saves = _new_root_saves(lamp_arm)
+    high = tmp_path / "high"
+    root = high / "middle" / "project"
+
+    refused_once(monkeypatch, lambda: saves["save_record"](root), root.parent)
+    assert (
+        os.listdir(high) == ["middle"] and os.listdir(root.parent) == ["project"] and os.listdir(root) == []
+    )
+
+    saves["save_record"](root)
+    proof = _proof(root)
+    saves["save_record"](root)
+    saves["save_document"](root)
+
+    assert os.listdir(high) == ["middle"] and os.listdir(root.parent) == ["project"]
+    assert _proof(root) == proof and holds_its_proof(root)
+    assert [name for name in os.listdir(root / store._MACHINE) if "anchored" in name] == [store._ANCHORED]
     assert store.load_record(root) == store.load_record(lamp_arm)
 
 
-def test_a_refused_make_leaves_one_marker_on_the_folder_it_couldnt_link_and_a_flushing_retry_none(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """r7 F2, bounded. A save makes `high/middle/project` and the flush of `middle` fails. `high` and `middle`
-    were flushed into the folders that hold them, so only `project` keeps its marker. A retry that fails the same
-    way leaves that one marker and adds none. A retry that flushes `middle` saves and leaves none."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "high" / "middle" / "project"
-
-    refused_once(monkeypatch, lambda: saves["save_record"](root), root.parent)
-    assert markers(tmp_path) == [root]
-    refused_once(monkeypatch, lambda: saves["save_record"](root), root.parent)
-    assert markers(tmp_path) == [root]
-
-    saves["save_record"](root)
-
-    assert markers(tmp_path) == [] and store.load_record(root) == store.load_record(lamp_arm)
-    assert os.listdir(tmp_path / "high") == ["middle"] and leftovers(tmp_path) == []
-
-
 @_not_as_root
-def test_a_copied_marker_is_never_taken_for_a_flush_of_the_copy_s_parent(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_copied_proof_is_never_taken_for_a_flush_of_the_copy_s_parent(
+    lamp_arm: Path, tmp_path: Path
 ) -> None:
-    """r7 F2: only a marker's absence lets a flush be skipped, so a copy can't pass for a proof. A folder copied
-    with a refused make's project folder (`cp -r`) carries its marker: a save into the copy under a search-only
-    parent is refused with EACCES. Once that parent can be read, the save flushes it and the marker goes."""
+    """r7 F2: a proof names the folder it was written in and its own inode, so a copy (`cp -r`) is no proof. A copy
+    of a proven project under a search-only parent is refused with the fix and EACCES. Once that parent can be read,
+    the save flushes it and proves the copy, which from then on saves under the search-only parent."""
     saves = _new_root_saves(lamp_arm)
     parent = tmp_path / "parent"
     parent.mkdir()
-    refused_once(monkeypatch, lambda: saves["save_record"](parent / "project"), parent)
+    saves["save_record"](parent / "project")
     copy = tmp_path / "copy"
     shutil.copytree(parent, copy, symlinks=True)
+    root = copy / "project"
+    assert (root / store._MACHINE / store._ANCHORED).is_file() and not holds_its_proof(root)
 
     with search_only(copy), pytest.raises(RecordError) as caught:
-        saves["save_record"](copy / "project")
-
-    assert _refused_unwritable(caught, "EACCES")
-    saves["save_record"](copy / "project")
-    assert markers(copy) == [] and markers(parent) == [parent / "project"]
-
-
-@_not_as_root
-def test_a_folder_made_by_hand_where_a_refused_make_was_saves_under_a_search_only_parent(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """r7 F2, a reused inode: nothing is known of a folder by its inode. A refused make leaves its project folder
-    and marker; the user removes that folder and makes a new, empty one by hand at the same name, which may get the
-    same inode back. The marker went with the old folder, so the new one is an existing project (ruling D) and,
-    under a search-only parent, it saves."""
-    saves = _new_root_saves(lamp_arm)
-    parent = tmp_path / "parent"
-    parent.mkdir()
-    root = parent / "project"
-    refused_once(monkeypatch, lambda: saves["save_record"](root), parent)
-    shutil.rmtree(root)
-    root.mkdir()
-
-    with search_only(parent):
         saves["save_record"](root)
 
-    assert store.load_record(root) == store.load_record(lamp_arm)
+    assert _refused_unreadable(caught, "EACCES")
+    saves["save_record"](root)
+    assert holds_its_proof(root) and holds_its_proof(parent / "project")
+    with search_only(copy):
+        saves["save_document"](root)
 
 
-# --- the no-replace rename that shows a made folder ----------------------------------------------------------------
-
-
-def test_a_save_that_loses_the_race_to_make_its_project_folder_saves_into_the_winner_s_and_leaves_nothing(
+def test_a_save_that_loses_the_race_to_make_its_project_folder_keeps_the_winner_s_folder_and_saves_into_it(
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another writer makes the project folder between this save's check and its rename. The rename never replaces
-    it: the save removes what it built, starts over, finds the folder there, flushes its parent and saves into it."""
+    """Another writer makes the project folder between this save's check and its mkdir. The save keeps that folder,
+    the same inode, flushes the folder that holds it before anything is made inside, and saves into it."""
     saves = _new_root_saves(lamp_arm)
     root = tmp_path / "project"
-    real, raced = store.rename_noreplace, []
+    log = namespace_log(monkeypatch)
+    logged, winner = os.mkdir, []
 
-    def racing(src_dir_fd: int, source: str, dst_dir_fd: int, target: str) -> None:
-        if not raced:
-            raced.append(target)
-            os.mkdir(target, dir_fd=dst_dir_fd)
-        real(src_dir_fd, source, dst_dir_fd, target)
+    def racing(path: str, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        if path == "project" and dir_fd is not None and not winner:
+            logged(path, mode, dir_fd=dir_fd)
+            winner.append(_ident(root))
+        logged(path, mode, dir_fd=dir_fd)
 
-    monkeypatch.setattr(store, "rename_noreplace", racing)
+    monkeypatch.setattr(os, "mkdir", racing)
 
     saves["save_record"](root)
 
-    assert raced == ["project"]
-    assert store.load_record(root) == store.load_record(lamp_arm)
-    assert leftovers(tmp_path) == [] and markers(tmp_path) == []
+    assert winner == [_ident(root)]
+    assert _parent_flushed_before_first_use(log, _ident(tmp_path), _ident(root))
+    assert store.load_record(root) == store.load_record(lamp_arm) and holds_its_proof(root)
 
 
-def test_a_file_system_with_no_no_replace_rename_refuses_a_new_project_folder_and_leaves_nothing(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Where the file system can't rename without replacing, a new folder can't be shown with its marker. The save
-    is refused with the fixed message and the errno's name, and nothing it built is left."""
+def test_a_proven_project_reads_as_its_record_alone(lamp_arm: Path, tmp_path: Path) -> None:
+    """Spec 003 FR-003: the proof is machine data that every reader ignores. A proven project reads as the same
+    record, with the same findings, as the one it was saved from."""
     saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "high" / "project"
+    root = tmp_path / "project"
+    saves["save_record"](root)
+    assert holds_its_proof(root)
 
-    def unsupported(src_dir_fd: int, source: str, dst_dir_fd: int, target: str) -> None:
-        raise PublishUnsupportedError(errno.EINVAL, "the file system has no no-replace rename")
+    found, source = store.read_record(root), store.read_record(lamp_arm)
 
-    monkeypatch.setattr(store, "rename_noreplace", unsupported)
+    assert store.load_record(root) == store.load_record(lamp_arm)
+    assert [error.findings() for error in found.errors] == [error.findings() for error in source.errors]
+
+
+# --- fix 1: a text save never makes its project folder -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("race", [False, True])
+def test_a_text_save_into_a_missing_project_folder_is_refused_even_when_another_writer_makes_it_after_the_check(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, race: bool
+) -> None:
+    """r1 review, FAIL-OPEN 1. `save_document_text` doesn't make its project folder, so it proves nothing about
+    one that is missing. It is refused up front with the fixed finding. With `race`, another writer makes the
+    project folder, and never flushes the folder that holds it, right after the save found it missing: the save
+    is still refused and writes nothing into it."""
+    text = (lamp_arm / documents.PRODUCT.path).read_text(encoding="utf-8")
+    root = tmp_path / "project"
+    checked, made = threading.Event(), threading.Event()
+    real_missing = store._entry_missing
+
+    def entry_missing(path: Path) -> bool:
+        found = real_missing(path)
+        if race and path == root:
+            checked.set()
+            assert made.wait(WAIT)
+        return found
+
+    def writer() -> None:
+        if race and checked.wait(WAIT):
+            os.mkdir(root)
+        made.set()
+
+    monkeypatch.setattr(store, "_entry_missing", entry_missing)
+    other = threading.Thread(target=writer)
+    other.start()
+    try:
+        with pytest.raises(RecordError) as caught:
+            store.save_document_text(root, documents.PRODUCT, text)
+    finally:
+        checked.set()
+        other.join(WAIT)
+
+    (finding,) = caught.value.findings()
+    assert (finding.code, finding.path, finding.message) == (
+        "record.error",
+        documents.DESIGN,
+        "cannot be written: the project folder is missing, and a text save doesn't make it",
+    )
+    assert (os.listdir(root) == []) if race else not root.exists()
+
+
+# --- fix 2(i): the top of the file system, from the mount table ------------------------------------------------------
+
+
+def _mount_id(folder: Path) -> bytes:
+    """The id of the mount `folder` is reached through, from this process's own handle table."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with open(f"/proc/self/fdinfo/{fd}", "rb") as info:
+            return next(line.split()[1] for line in info if line.startswith(b"mnt_id:"))
+    finally:
+        os.close(fd)
+
+
+_ROOT_FIELD, _POINT_FIELD, _DEVICE_FIELD = 3, 4, 2  # of a mountinfo line
+
+
+def fake_mounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changes: dict[int, bytes]) -> None:
+    """Point the store's mount table at a copy of this process's own, in which the line of the mount that holds
+    `tmp_path` has the fields `changes` gives, by their index."""
+    mount, lines = _mount_id(tmp_path), []
+    for line in Path("/proc/self/mountinfo").read_bytes().splitlines(keepends=True):
+        fields = line.rstrip(b"\n").split(b" ")
+        if fields[0] == mount:
+            fields = [changes.get(index, field) for index, field in enumerate(fields)]
+            line = b" ".join(fields) + b"\n"
+        lines.append(line)
+    fake_table(monkeypatch, tmp_path, b"".join(lines))
+
+
+def fake_table(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: bytes) -> None:
+    """Point the store's mount table at `text`."""
+    fake = tmp_path / "mountinfo"
+    fake.write_bytes(text)
+    monkeypatch.setattr(store, "_MOUNTINFO", str(fake), raising=False)
+
+
+@_linux
+@pytest.mark.parametrize("project", ["new", "legacy"])
+def test_a_save_that_would_write_the_proof_inside_a_bind_mount_of_a_subtree_is_refused_and_changes_nothing(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project: str
+) -> None:
+    """The lead's ruling on fix 2(i). The mount that holds the project shows a subtree of its file system (its root
+    field isn't `/`), so the walk can't reach the top. A save that would write the proof, of a new project folder
+    or of a legacy one, is refused with the fixed finding before it makes anything, and no proof is forged."""
+    saves = _new_root_saves(lamp_arm)
+    holder = tmp_path / "holder"
+    holder.mkdir()
+    root = holder / "project"
+    if project == "legacy":
+        shutil.copytree(lamp_arm, root)
+    fake_mounts(monkeypatch, tmp_path, {_ROOT_FIELD: b"/srv/backing"})
 
     with pytest.raises(RecordError) as caught:
         saves["save_record"](root)
 
-    assert _refused_unwritable(caught, "EINVAL")
-    assert not root.parent.exists() and leftovers(tmp_path) == []
+    assert _refused_unproven(caught, None)
+    assert os.listdir(holder) == ([] if project == "new" else ["project"])
+    assert not (root / store._MACHINE).exists()
+
+
+@_linux
+@_not_as_root
+def test_a_proven_project_saved_through_a_bind_mount_of_a_subtree_saves_and_keeps_its_proof_as_it_is(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bind mount keeps a folder's device and inode, so a project proven by a walk from the real top keeps its
+    proof through the alias. A save there, under a search-only parent too, goes on: the proof already covers the
+    folders the alias hides. It never rewrites or clears that proof."""
+    saves = _new_root_saves(lamp_arm)
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    root = parent / "project"
+    saves["save_decision"](root)
+    proof = _proof(root)
+    fake_mounts(monkeypatch, tmp_path, {_ROOT_FIELD: b"/srv/backing"})
+
+    with search_only(parent):
+        saves["save_record"](root)
+
+    assert _proof(root) == proof and holds_its_proof(root)
+    assert store.load_record(root) == store.load_record(lamp_arm)
+
+
+@_linux
+@pytest.mark.parametrize("table", ["unreadable", "unparsable", "another-device"])
+def test_a_save_that_cant_read_parse_or_match_the_mount_table_and_would_write_the_proof_is_refused(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table: str
+) -> None:
+    """Fix 2(i): a mount table that can't be read (ENOENT), that doesn't parse, or whose line for the mount is on
+    another device than the project proves no top. A save of a new project folder is refused with the fixed
+    finding, the errno's name when there is one, and makes nothing."""
+    saves = _new_root_saves(lamp_arm)
+    holder = tmp_path / "holder"
+    holder.mkdir()
+    if table == "unreadable":
+        monkeypatch.setattr(store, "_MOUNTINFO", str(tmp_path / "gone"), raising=False)
+    elif table == "unparsable":
+        fake_table(monkeypatch, tmp_path, b"not a mount table\n")
+    else:
+        fake_mounts(monkeypatch, tmp_path, {_DEVICE_FIELD: b"0:0"})
+
+    with pytest.raises(RecordError) as caught:
+        saves["save_record"](holder / "project")
+
+    assert _refused_unproven(caught, "ENOENT" if table == "unreadable" else None)
+    assert os.listdir(holder) == []
+
+
+@_linux
+@_not_as_root
+def test_a_mount_root_the_walk_cant_open_refuses_a_save_with_no_proof_and_makes_nothing(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mount that holds the project is mounted at `top`, which the user can search but not read: the walk can't
+    flush the top, so a save that would write the proof is refused with the fixed finding and EACCES, and makes
+    nothing."""
+    saves = _new_root_saves(lamp_arm)
+    top = tmp_path / "top"
+    holder = top / "holder"
+    holder.mkdir(parents=True)
+    fake_mounts(monkeypatch, tmp_path, {_POINT_FIELD: os.fsencode(top)})
+
+    with search_only(top), pytest.raises(RecordError) as caught:
+        saves["save_record"](holder / "project")
+
+    assert _refused_unproven(caught, "EACCES")
+    assert os.listdir(holder) == []
+
+
+@_linux
+def test_the_walk_starts_at_the_mount_point_and_never_flushes_the_folders_above_it(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """r1 review, FAIL-OPEN 2. The top is the mount point from the mount table, not the last folder on the same
+    device: with the mount at `top`, the save flushes `top` and the folders below it before its first change in the
+    project folder, and never a folder above `top`, which another mount of the same device would show."""
+    saves = _new_root_saves(lamp_arm)
+    top = tmp_path / "top"
+    top.mkdir()
+    root = top / "holder" / "project"
+    fake_mounts(monkeypatch, tmp_path, {_POINT_FIELD: os.fsencode(top)})
+    log = namespace_log(monkeypatch)
+
+    saves["save_record"](root)
+
+    flushed = {event[1] for event in log.events if event[0] == "fsync"}
+    assert (
+        _ident(top) in flushed and _ident(tmp_path) not in flushed and _ident(tmp_path.parent) not in flushed
+    )
+    assert flushed_first(log, root, [_ident(top), _ident(top / "holder")]) == [
+        _ident(top),
+        _ident(top / "holder"),
+    ]
+    assert holds_its_proof(root)
+
+
+@pytest.mark.parametrize("platform", ["darwin", "freebsd14"])
+def test_off_linux_the_top_is_the_highest_folder_on_the_device_on_macos_and_unproven_elsewhere(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    """Fix 2(i) off Linux: on macOS, with no bind mounts and FUSE on its own device, the walk up while the device
+    holds proves the top, and a new project saves with its proof. Any other platform proves nothing, so a save that
+    would write the proof is refused with the fixed finding and makes nothing."""
+    saves = _new_root_saves(lamp_arm)
+    root = tmp_path / "holder" / "project"
+    monkeypatch.setattr(store, "_PLATFORM", platform, raising=False)
+
+    if platform == "darwin":
+        saves["save_record"](root)
+        assert holds_its_proof(root)
+        return
+    with pytest.raises(RecordError) as caught:
+        saves["save_record"](root)
+    assert _refused_unproven(caught, None) and not root.parent.exists()
