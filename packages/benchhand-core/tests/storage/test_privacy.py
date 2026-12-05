@@ -452,7 +452,9 @@ _CONTROL_CHARS = [chr(code) for code in (*range(0x20), *range(0x7F, 0xA0))] + ["
             "https://h.example.invalid/p",
             id="split-userinfo-c0-in-query",
         ),
-        pytest.param("://u:x\ty@h.example.invalid/p\x9f#SECRETMARK", f"{REDACTED}\x9f", id="c1-before-fragment"),
+        pytest.param(
+            "://u:x\ty@h.example.invalid/p\x9f#SECRETMARK", f"{REDACTED}\x9f", id="c1-before-fragment"
+        ),
         pytest.param(
             "https://u:a?b c@h.example.invalid/p?\x01SECRETMARK",
             "https://h.example.invalid/p",
@@ -480,7 +482,9 @@ _CONTROL_CHARS = [chr(code) for code in (*range(0x20), *range(0x7F, 0xA0))] + ["
             id="no-break-space",
         ),
         pytest.param(
-            "why? https://h.example.invalid/p #3", "why? https://h.example.invalid/p ", id="marks-before-and-after-the-url"
+            "why? https://h.example.invalid/p #3",
+            "why? https://h.example.invalid/p ",
+            id="marks-before-and-after-the-url",
         ),
     ],
 )
