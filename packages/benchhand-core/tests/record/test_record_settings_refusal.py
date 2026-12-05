@@ -80,15 +80,57 @@ def test_a_save_and_a_recovery_under_a_settings_file_that_cant_be_used_are_refus
     loaded = _loaded(paths)
     assert code in [finding.code for finding in loaded.findings]
     assert len(loaded.layers) == (0 if dropped else 1), "the kind of fault the case names"
+    _assert_save_and_recovery_refused(lamp_arm, tmp_path, layer, text, code)
+
+
+# Each journal bound out of its range (minimum 1; ceilings 160,000 entries and 1 GiB): the file's text. Each value
+# holds LOWERED, so a refusal that quoted it would show.
+OUT_OF_RANGE_BOUNDS = {
+    "entries-below-minimum": f"[record]\nmax_journal_entries = -{LOWERED}\n",
+    "entries-above-ceiling": f"[record]\nmax_journal_entries = {LOWERED}000\n",
+    "bytes-below-minimum": f"[record]\nmax_journal_bytes = -{LOWERED}\n",
+    "bytes-above-ceiling": f"[record]\nmax_journal_bytes = {LOWERED}0000000\n",
+}
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("text", OUT_OF_RANGE_BOUNDS.values(), ids=OUT_OF_RANGE_BOUNDS.keys())
+def test_a_save_and_a_recovery_under_a_journal_bound_out_of_its_range_are_refused_and_write_nothing(
+    lamp_arm: Path, tmp_path: Path, layer: str, text: str
+) -> None:
+    """PR #210 review r1, medium (spec 009, FR-073, owner ruling REFUSE of 2026-12-05; spec 005, FR-081): the
+    layer's file sets a journal bound below its minimum or above its ceiling. The loader keeps the file and the
+    resolver refuses the value, so the layer below would give the bound. A real save and a real recovery of a killed
+    writer's journal are each refused with the resolver's settings.limit_out_of_range, quoting no value and no host
+    path; no record file, no transaction state and no journal changes."""
+    paths = _paths(tmp_path, lamp_arm)
+    file = paths.user_file if layer == "user" else paths.project_file
+    assert file is not None
+    file.write_text(text, encoding="utf-8")
+    loaded = _loaded(paths)
+    assert loaded.findings == () and len(loaded.layers) == 1, "the loader keeps the value for the resolver"
+    _assert_save_and_recovery_refused(lamp_arm, tmp_path, layer, text, "settings.limit_out_of_range")
+
+
+def _assert_save_and_recovery_refused(
+    lamp_arm: Path, tmp_path: Path, layer: str, text: str, code: str
+) -> None:
+    """The ``layer``'s file holds ``text``. A save that resolves its bounds from both files, and for the project's
+    file also a save that reads it itself, is refused with the finding ``code`` before anything is written; so is
+    the recovery of a killed writer's journal, which stays as it was for the next writer."""
+    paths = _paths(tmp_path, lamp_arm)
+    file = paths.user_file if layer == "user" else paths.project_file
+    assert file is not None
     new_product = changed_pair(lamp_arm)[PRODUCT]
     before = record_files(lamp_arm)
+    in_project = layer == "project"
 
     saves = [
         lambda: store.save_document_text(
             lamp_arm, documents.PRODUCT, new_product, limits=_caller_limits(paths)
         )
     ]
-    if layer == "project":
+    if in_project:
         saves.append(lambda: store.save_document_text(lamp_arm, documents.PRODUCT, new_product))
     for save in saves:
         with pytest.raises(RecordError) as on_save:
@@ -102,7 +144,7 @@ def test_a_save_and_a_recovery_under_a_settings_file_that_cant_be_used_are_refus
     file.write_text(text, encoding="utf-8")
     left = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
     recoveries = [lambda: store.recover(lamp_arm, limits=_caller_limits(paths))]
-    if layer == "project":
+    if in_project:
         recoveries.append(lambda: store.recover(lamp_arm))
     for recovery in recoveries:
         with pytest.raises(RecordError) as on_recovery:
