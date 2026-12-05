@@ -35,6 +35,9 @@ extend-ignore-re = [
   "\\bbhn-[a-z0-9]+(\\.[0-9]+)*",
   "\\b[0-9a-f]{16}\\b",
   "\\bsweep\\.ful\\b",
+  # gitleaks' own rule id, as storage.credentials names it, and Fly.io's token prefix.
+  "airtable-personnal-access-token",
+  "\\bfo1_",
 ]
 
 [default.extend-words]

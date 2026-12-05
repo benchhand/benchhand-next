@@ -41,7 +41,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
-from benchhand_core.storage.privacy import canonical_home, home_relative
+from benchhand_core.storage.privacy import canonical_home, home_relative, redacted, scrubbed
 
 __all__ = [
     "STORAGE_TABLES",
@@ -325,8 +325,9 @@ class _Location:
         return "/".join((*self.folder, *names))
 
     def host_path(self, shown: str) -> str | None:
-        """`shown`, a path below the state directory, with `~` for the home folder; None outside it."""
-        return home_relative(self.anchor.joinpath(*shown.split("/")), self.home)
+        """`shown`, a path below the state directory, redacted, with `~` for the home folder; None outside it."""
+        path = os.fspath(self.anchor.joinpath(*shown.split("/")))
+        return home_relative(Path(redacted(path)), self.home)
 
 
 def _location(layout: ProjectLayout, state_dir: Path | None, home: Path | None = None) -> _Location:
@@ -415,7 +416,7 @@ _CHANGED = "changed between its check and its use"
 def _finding(location: _Location, severity: Severity, code: str, shown: str, message: str) -> Finding:
     fields = {"code": code, "severity": severity, "subject": _SUBJECT, "message": message}
     if location.in_project:
-        fields["path"] = shown
+        fields["path"] = scrubbed(shown)
     elif (host := location.host_path(shown)) is not None:
         fields["host_path"] = host
     return Finding.model_validate(fields)
@@ -472,9 +473,10 @@ def _database_reset(location: _Location, reason: _ResetReason) -> Finding:
 def _where(location: _Location, shown: str) -> str:
     """How a message names `shown`: the project path, or a name in the state subfolder named by its hex."""
     if location.in_project:
-        return shown
+        return scrubbed(shown)
     subfolder = "/".join(location.folder)
-    name = shown[len(subfolder) + 1 :]
+    name = scrubbed(shown[len(subfolder) + 1 :])
+    subfolder = scrubbed(subfolder)
     return f"{name} in state subfolder {subfolder}" if name else f"State subfolder {subfolder}"
 
 
