@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 from benchhand_core.storage import ProjectLayout, ancestry
 from benchhand_core.storage import paths as storage_paths
+from benchhand_core.storage import state as state_module
 from benchhand_core.storage.bounds import Assembly, BoundsRefusal, Budgets, assemble
 from benchhand_core.storage.paths import Folder, PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
 from benchhand_core.storage.state import StateUnavailable, StateUnavailableReason, storage_registry
@@ -409,20 +410,33 @@ def test_a_state_directory_through_a_link_in_a_shared_folder_refuses_and_opens_n
     assert list(real.iterdir()) == []
 
 
-def test_sqlite_opens_the_checked_chain_s_own_path_not_the_link_given(project: Path, tmp_path: Path) -> None:
-    """Through a link in a protected folder the open works, and SQLite's main file is the physical path the
-    walk held, so no link is followed by SQLite after the check."""
+def test_sqlite_opens_the_checked_chain_s_own_path_not_the_link_given(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 1, finding 2's other half: SQLite opens the checked chain's physical path, never the override as
+    given. The link is pointed elsewhere after the checks and before SQLite's open (monkeypatched into
+    `sqlite3.connect`): the open still reaches the checked folder, and the other folder gets nothing."""
     real = tmp_path / "real-state"
     real.mkdir(mode=0o700)
-    (tmp_path / "state-link").symlink_to(real)
-    opening = storage_registry().open(ProjectLayout(project), tmp_path / "state-link")
+    other = tmp_path / "other-state"
+    other.mkdir(mode=0o700)
+    link = tmp_path / "state-link"
+    link.symlink_to(real)
+    connect = state_module.sqlite3.connect
+
+    def retargeted(*args: object, **kwargs: object) -> object:
+        link.unlink()
+        link.symlink_to(other)
+        return connect(*args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(state_module.sqlite3, "connect", retargeted)
+    opening = storage_registry().open(ProjectLayout(project), link)
+    monkeypatch.undo()
     database = opening.state
     assert not isinstance(database, StateUnavailable), opening.findings
-    try:
-        [main] = [file for _, name, file in database.connection.execute("PRAGMA database_list") if name == "main"]
-    finally:
-        database.connection.close()
-    assert Path(main).parent.parent == real.resolve()
+    database.connection.close()
+    assert list(other.iterdir()) == []
+    assert [path.name for path in real.iterdir()]
 
 
 def test_the_state_database_in_an_opened_up_machine_folder_is_unavailable(project: Path) -> None:
@@ -432,6 +446,29 @@ def test_the_state_database_in_an_opened_up_machine_folder_is_unavailable(projec
     assert isinstance(opening.state, StateUnavailable)
     assert [(finding.code, finding.path) for finding in opening.findings] == [(UNPROTECTED, ".benchhand")]
     assert list((project / ".benchhand").iterdir()) == []
+
+
+def test_a_folder_opened_up_before_the_preparation_stops_wal_and_the_schema(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 1, finding 5: WAL, the version stamp and the schema write change the file, so they run under the
+    choke point too. `.benchhand/` turns group-writable once the checked open returns (monkeypatched into
+    `_shared_open`'s return): the open is refused, and the file is left as the checked create made it, empty,
+    with no WAL sidecar."""
+    real = state_module._shared_open
+
+    def opened_up(*args: object, **kwargs: object) -> object:
+        result = real(*args, **kwargs)  # type: ignore[arg-type]
+        (project / ".benchhand").chmod(0o775)
+        return result
+
+    monkeypatch.setattr(state_module, "_shared_open", opened_up)
+    opening = storage_registry().open(ProjectLayout(project))
+    assert isinstance(opening.state, StateUnavailable)
+    assert [(finding.code, finding.path) for finding in opening.findings] == [(UNPROTECTED, ".benchhand")]
+    database = ProjectLayout(project).state_database
+    assert database.read_bytes() == b""
+    assert not database.with_name(database.name + "-wal").exists()
 
 
 # --- the walk from `/` --------------------------------------------------------------------------------------
