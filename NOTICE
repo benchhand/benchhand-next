@@ -20,10 +20,3 @@ Third-party files keep their own licences. The licence texts are in LICENSES/.
       LICENSE.test_suites beside them). xml.xsd there is the W3C XML namespace
       schema, (c) World Wide Web Consortium, under the W3C Document License
       (LICENSES/LicenseRef-W3C-Document-2023.txt). It is shipped unmodified.
-
-  packages/benchhand-core/src/benchhand_core/storage/credentials.py
-      The rule ids, keywords, token prefixes and lengths of its credential table
-      are taken from gitleaks' default rule set (gitleaks 8.30.1,
-      config/gitleaks.toml, https://github.com/gitleaks/gitleaks), Copyright (c)
-      2019 Zachary Rice, under the MIT License (LICENSES/MIT.txt). No regular
-      expression of it is copied; the file is MPL-2.0 AND MIT.
