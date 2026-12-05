@@ -59,6 +59,22 @@
           }
         },
         {
+          "id": "DR-015",
+          "kind": "gate",
+          "title": "Design freeze of v3, on the manifest the owner saw",
+          "date": "2026-11-27",
+          "status": "approved",
+          "gate": "design_freeze",
+          "stage": "design_freeze",
+          "version": "v3",
+          "approval": {
+            "channel": "app",
+            "by": "A. Owner",
+            "quote": "Freeze v3.",
+            "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+          }
+        },
+        {
           "id": "DR-020",
           "kind": "design",
           "title": "Access of op-1 accepted, not verified",
@@ -336,6 +352,69 @@
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
+            "kind": "gate",
+            "title": "Design freeze of v3, on the manifest the owner saw",
+            "date": "2026-11-27",
+            "status": "approved",
+            "gate": "design_freeze",
+            "stage": "design_freeze",
+            "version": "v3",
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Freeze v3.",
+              "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-015",
+            "kind": "gate",
+            "title": "Design freeze of v3, on the manifest the owner saw",
+            "date": "2026-11-27",
+            "status": "approved",
+            "gate": "design_freeze",
+            "stage": "design_freeze",
+            "version": "v3",
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Freeze v3.",
+              "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "kind": "gate",
+            "title": "Design freeze of v3, on the manifest the owner saw",
+            "date": "2026-11-27",
+            "status": "approved",
+            "gate": "design_freeze",
+            "stage": "design_freeze",
+            "version": "v3",
+            "approval": {
+              "channel": "app",
+              "by": "A. Owner",
+              "quote": "Freeze v3.",
+              "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+            }
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
             "kind": "design",
             "title": "Access of op-1 accepted, not verified",
             "date": "2026-11-25",
@@ -353,7 +432,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -376,7 +455,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -398,7 +477,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -415,7 +494,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -434,7 +513,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -452,7 +531,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -470,7 +549,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -490,7 +569,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -509,7 +588,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -523,7 +602,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -539,7 +618,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
@@ -554,7 +633,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 8,
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
@@ -568,7 +647,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 8,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -584,7 +663,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 8,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {

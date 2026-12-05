@@ -28,7 +28,10 @@ only as defaults in its script, with no unit, no range and no statement of which
 part has no field for its infill, walls and layers, and the record can't say which faces are seen in use.
 
 This spec gives each of the ten a contract change, the record rules that read it, and the tests that prove it.
-Every change is additive, with the one exception FR-060 names. None of them builds a provider, a release step or a
+No record that validates now stops validating, apart from the exceptions FR-046 names. Two record contracts,
+`record/manufacturing-capabilities` and `record/decision`, take a major `x-version` (2.0.0), because the
+breaking-change check can't prove that their changes widen the schema. The major announces a reviewed change. No
+migration step follows, and `record_version` stays 3. None of the changes builds a provider, a release step or a
 document template.
 
 Actors:
@@ -585,13 +588,20 @@ row's "none" holds whatever `model.py` is.
   docs regenerated and the tests added in one change. Nobody MUST hand-write a copy of a shape. (Source: ADR-0017;
   constitution II.)
 - **FR-044**: Each changed contract MUST raise its minor version, and the breaking-change check MUST report nothing.
-  A contract that gains `x-dimension` takes a minor bump, and its versioning entry MUST state the one exception of
-  FR-060. (Source: `docs/contract/versioning.md`; critique C1.)
+  The exceptions are `record/manufacturing-capabilities` and `record/decision`, which take 2.0.0. Each major announces
+  a reviewed change the check can't prove widening, and every committed and known record still validates.
+  `record_version` stays 3, so no migrate step is involved. A contract that gains `x-dimension` takes a minor bump,
+  and its versioning entry MUST state the one exception of FR-060. (Source: `docs/contract/versioning.md`; critique
+  C1.)
 - **FR-045**: Each new or changed shape MUST carry examples that validate, and its conformance fixtures MUST be
   generated. (Source: `docs/contract/versioning.md`.)
 - **FR-046**: Every record that validates now MUST validate unchanged after these changes, with no migration step and
-  no change to the record version. The one exception is a quantity whose listed unit has the wrong dimension for its
-  field, which gives the finding of FR-053 (FR-060). (Source: `docs/contract/record-migration.md`; critique C1.)
+  no change to the record version. Two exceptions apply. A quantity whose listed unit has the wrong dimension for
+  its field gives the finding of FR-053 (FR-060). A decision `title` or a `people` item that holds a line break (the
+  `str.splitlines` set), which 1.2.1 accepted and 2.0.0 refuses. A scan of the real test project and the
+  repository found no such title. A major `x-version` that announces such a reviewed change is not a migration step
+  and doesn't change the record version. (Source: `docs/contract/record-migration.md`; critique C1; lead ruling
+  2026-12-05.)
 - **FR-047**: Every new check MUST report through the shared finding contract, with the location of the offending
   value, and a malformed input MUST give a named finding, never a crash. (Source: RULE-08;
   `contracts/common/finding.tsp`.)
@@ -648,9 +658,10 @@ values to findings and depends on the type defined here.
   and when a listed unit lacks a dimension or a factor. (Source: owner decision, 2026-11-28; the oracle's
   `test_units_enum_and_module_units_are_one_list`.)
 - **FR-060**: The units rules MUST NOT reject a quantity that validates now, unless its unit has the wrong dimension
-  for its field. Such a quantity MUST give the finding of FR-053. This is the one exception to FR-046. It is a minor
-  change because such a value was already wrong in meaning, and no release tag yet exists to hold a reader to it
-  (research R7). (Source: FR-046; RULE-08; critique C1.)
+  for its field. Such a quantity MUST give the finding of FR-053. This is one of FR-046's two exceptions; the other is
+  a line break in a decision `title` or `people` item (FR-044). The units exception is a minor change because such a
+  value was already wrong in meaning, and no release tag yet exists to hold a reader to it (research R7). (Source:
+  FR-046; RULE-08; critique C1.)
 - **FR-061**: The quantity and its unit list MUST be defined once, in a new shared `common/quantity` contract. The
   `quantity` and `units` definitions of `record/common` MUST stay as aliases that refer to it. The move itself (block
   B1) MUST change no record's validity, and every reference to the aliases MUST still resolve. The dimension rule
@@ -887,8 +898,9 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **SC-009**: 100% of the records, examples and fixtures that validate before the change validate after it, with 0
   migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1
   `record.unit_dimension_mismatch` (FR-060).
-- **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, and each changed contract
-  shows one minor version bump.
+- **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, apart from the rules that
+  the 2.0.0 majors of `record/manufacturing-capabilities` and `record/decision` announce (FR-044). Every other changed
+  contract shows one minor version bump.
 - **SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the
   table differ in 0 units. For a fixed vector of finite values per unit, including 0 and a near-zero `deg_C` value,
   converting to the canonical unit and back gives the value within `1e-12 + 1e-12 × |value|`, in the unit stated.
