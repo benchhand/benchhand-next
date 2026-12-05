@@ -113,7 +113,7 @@ To add one, copy the contract, pointer and rule from the check's output, and the
 - A malformed file fails the check: a missing or unknown key, a blank or multi-line `reason` or `ruling`, a version that isn't `MAJOR.MINOR.PATCH`, a pointer that doesn't start with `/`, a `to_version` that isn't higher than `from_version` or has another major version (a major bump needs no allowance), a repeated allowance, an allowance in another contract's file, a file with no `[[allow]]` table, or any file there other than `*.toml` and the `README.md`.
 - Each applied allowance is printed in the check's output, as `contracts: allowed by <file>: <contract> <pointer> <rule> <from> -> <to>: <detail>; reason: <reason>; ruling: <ruling>`.
 - With no release tag reachable from `HEAD` there is nothing to compare, so the check skips, and skips the unused-allowance check with it, and says so. It still reads and validates every file, so a malformed one fails even then.
-- Add an allowance in the PR that makes the change, never ahead of it.
+- Add an allowance in the same PR as the change it allows, never ahead of it.
 
 ## Version bumps
 
