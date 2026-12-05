@@ -1031,9 +1031,11 @@ def test_a_folder_made_at_the_name_before_the_create_is_never_taken_as_its_own(
     monkeypatch.setattr(os, "mkdir", mkdir)
     built: list[str] = []
 
-    with pytest.raises(FileExistsError):
-        assemble(staging, Budgets.from_registry(), lambda held, b: built.append("x"))
+    result = assemble(staging, Budgets.from_registry(), lambda held, b: built.append("x"))
 
+    assert isinstance(result, PathRefusal), result
+    assert result.finding.code == PATH_REFUSED
+    assert "already exists" in result.finding.message
     assert built == []
     assert sorted(os.listdir(_assembly(project))) == ["theirs"]
 
@@ -1557,6 +1559,34 @@ def test_a_cleanup_error_never_replaces_the_primary_refusal_and_is_attached_besi
     assert os.strerror(errno.EIO) not in refusal.cleanup.model_dump_json()
     assert str(tmp_path) not in refusal.cleanup.model_dump_json()
     assert len(_assemblies(tmp_path / "project")) == 1  # what the cleanup hadn't removed is left
+
+
+def test_a_cleanup_error_after_the_assembly_folders_mode_refusal_is_attached_beside_it(
+    staging: SafeRoot, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 8, medium (`paths.py:412`): the assembly folder's mode can't be set, and the `rmdir` that removes it again
+    fails with `EIO`. `assemble` gives the mode refusal first, the build isn't run, and the cleanup's finding is
+    beside it with the errno's name only; the folder is left."""
+
+    def fchmod(fd: int, mode: int) -> None:
+        raise OSError(errno.EPERM, os.strerror(errno.EPERM))
+
+    monkeypatch.setattr(os, "fchmod", fchmod)
+    _failing(monkeypatch, "rmdir", errno.EIO, lambda entry: str(entry).startswith(ASSEMBLY_PREFIX))
+    built: list[str] = []
+
+    result = assemble(staging, Budgets.from_registry(), lambda held, b: built.append("x"))
+    monkeypatch.undo()
+
+    refusal = _stopped(result, PATH_REFUSED, None, tmp_path)
+    assert "the folder was left in place" in refusal.finding.message
+    assert refusal.finding.message.endswith("(EPERM).")
+    assert refusal.cleanup is not None and refusal.cleanup.code == CLEANUP_FAILED
+    assert refusal.cleanup.message.endswith("(EIO).")
+    assert os.strerror(errno.EIO) not in refusal.cleanup.model_dump_json()
+    assert str(tmp_path) not in refusal.cleanup.model_dump_json()
+    assert built == []
+    assert len(_assemblies(project)) == 1
 
 
 # --- a cancellation while the operation's walk lists or inspects a folder -------------------------------

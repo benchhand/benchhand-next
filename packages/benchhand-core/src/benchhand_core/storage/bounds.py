@@ -818,7 +818,7 @@ class _Owned:
                 raise
             return full
         if isinstance(made, PathRefusal):
-            return made
+            return _with_cleanup(made, made.cleanup)
         try:
             found = os.fstat(made.fd)
             fresh = _fresh(made.fd, found)
@@ -849,6 +849,7 @@ class _Owned:
         changed = self.placed(aside)
         if changed is not None:
             return changed
+        # Same-owner identity is where this check stops: a same-user process counts as the user (FR-063).
         os.rmdir(aside, dir_fd=self.parent.fd)
         return None
 
@@ -943,5 +944,6 @@ class _Removal:
             os.close(child)
         if stopped is not None:
             return stopped
+        # Same-owner identity is where this check stops: a same-user process counts as the user (FR-063).
         os.rmdir(name, dir_fd=fd)
         return None
