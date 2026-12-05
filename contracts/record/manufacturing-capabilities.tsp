@@ -1496,7 +1496,7 @@ model calibration {
     condition?: Common.text;
     feature?: Common.text;
 
-    @extension("x-dimension", "length")
+    @extension("x-dimension", #["length", "area"])
     size?: Common.quantity_alias;
 
     @extension("x-dimension", "length")

@@ -770,7 +770,7 @@ model allowance {
   region?: Common.semantic_id;
   dimension?: Common.semantic_id;
 
-  @extension("x-dimension", "length")
+  @extension("x-dimension", #["length", "ratio"])
   amount: Common.quantity_alias;
 
   purpose:

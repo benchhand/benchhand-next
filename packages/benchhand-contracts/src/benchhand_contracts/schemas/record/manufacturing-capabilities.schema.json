@@ -2844,7 +2844,10 @@
               "$ref": "common.schema.json#/$defs/text"
             },
             "size": {
-              "x-dimension": "length",
+              "x-dimension": [
+                "length",
+                "area"
+              ],
               "$ref": "common.schema.json#/$defs/quantity"
             },
             "thickness": {
