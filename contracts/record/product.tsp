@@ -609,224 +609,220 @@ model ProductUseCaseEvidencePolicy1ObligationsItem {
 }
 
 const exampleProduct = #{
-    record_version: 3,
-    id: "example-product",
-    units: "mm",
-    regime: ProductRegime.iso,
-    general_tolerance: #{
+  record_version: 3,
+  id: "example-product",
+  units: "mm",
+  regime: ProductRegime.iso,
+  general_tolerance: #{
+    status: "unknown",
+    reason: "not recorded yet",
+    question: "Q-013",
+  },
+  flow: #{ stage: Common.stage.ground, recheck_from: Common.stage.ground },
+  use_case: #{
+    status: "unknown",
+    service_class: #{
       status: "unknown",
       reason: "not recorded yet",
-      question: "Q-013",
+      question: "Q-001",
     },
-    flow: #{ stage: Common.stage.ground, recheck_from: Common.stage.ground },
-    use_case: #{
+    purpose: #{
       status: "unknown",
-      service_class: #{
+      reason: "not recorded yet",
+      question: "Q-002",
+    },
+    users: #{
+      status: "unknown",
+      reason: "not recorded yet",
+      question: "Q-002",
+    },
+    environment: #{
+      temperature: #{
         status: "unknown",
         reason: "not recorded yet",
-        question: "Q-001",
+        question: "Q-003",
       },
+      heat_sources: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-003",
+      },
+      moisture: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-004",
+      },
+      chemicals: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-004",
+      },
+      uv: #{ status: "unknown", reason: "not recorded yet", question: "Q-004" },
+      corrosion: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-004",
+      },
+    },
+    loads: #{
+      status: "unknown",
+      reason: "not recorded yet",
+      question: "Q-005",
+    },
+    motion: #{
+      speed: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      range: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      duty_cycle: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      friction: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      wear: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+      service_life: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-006",
+      },
+    },
+    accuracy: #{
+      tolerance: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-007",
+      },
+      repeatability: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-007",
+      },
+      surface_finish: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-007",
+      },
+      dimensional_stability: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-007",
+      },
+    },
+    consequences: #{
+      failure: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      severity: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      forbidden_outcomes: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      standards: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      supervision: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+      approval_authority: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-008",
+      },
+    },
+    logistics: #{
+      quantity: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+      budget: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+      lead_time: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+      maintenance: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+      repair: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-009",
+      },
+    },
+    capability: #{
+      equipment: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-010",
+      },
+      operator: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-010",
+      },
+      outsourcing: #{
+        status: "unknown",
+        reason: "not recorded yet",
+        question: "Q-010",
+      },
+    },
+    release_scope: #{
       purpose: #{
         status: "unknown",
         reason: "not recorded yet",
-        question: "Q-002",
+        question: "Q-011",
       },
-      users: #{
+      operating_limits: #{
         status: "unknown",
         reason: "not recorded yet",
-        question: "Q-002",
+        question: "Q-011",
       },
-      environment: #{
-        temperature: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-003",
-        },
-        heat_sources: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-003",
-        },
-        moisture: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-004",
-        },
-        chemicals: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-004",
-        },
-        uv: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-004",
-        },
-        corrosion: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-004",
-        },
-      },
-      loads: #{
-        status: "unknown",
-        reason: "not recorded yet",
-        question: "Q-005",
-      },
-      motion: #{
-        speed: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        range: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        duty_cycle: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        friction: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        wear: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-        service_life: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-006",
-        },
-      },
-      accuracy: #{
-        tolerance: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-007",
-        },
-        repeatability: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-007",
-        },
-        surface_finish: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-007",
-        },
-        dimensional_stability: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-007",
-        },
-      },
-      consequences: #{
-        failure: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        severity: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        forbidden_outcomes: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        standards: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        supervision: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-        approval_authority: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-008",
-        },
-      },
-      logistics: #{
-        quantity: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-        budget: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-        lead_time: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-        maintenance: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-        repair: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-009",
-        },
-      },
-      capability: #{
-        equipment: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-010",
-        },
-        operator: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-010",
-        },
-        outsourcing: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-010",
-        },
-      },
-      release_scope: #{
-        purpose: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-011",
-        },
-        operating_limits: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-011",
-        },
-        exclusions: #{
-          status: "unknown",
-          reason: "not recorded yet",
-          question: "Q-011",
-        },
-      },
-      evidence_policy: #{
+      exclusions: #{
         status: "unknown",
         reason: "not recorded yet",
         question: "Q-011",
       },
     },
-  };
+    evidence_policy: #{
+      status: "unknown",
+      reason: "not recorded yet",
+      question: "Q-011",
+    },
+  },
+};
 @@example(Product, exampleProduct);
 
 // The legacy storage answer: a product recorded before spec 003's storage.sealed_binaries, holding both booleans
