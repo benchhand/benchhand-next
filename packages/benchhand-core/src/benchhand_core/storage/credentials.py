@@ -6,29 +6,39 @@
 fragment (spec 003, FR-065; CWE-532).
 
 `find` returns the spans of `text` that hold a credential: a vendor's token in the format the vendor publishes
-(its fixed prefix, a marker inside it, and its alphabet), the value of a `key=value` or `key: value` pair whose
-key names a secret or a vendor, an `Authorization` header's credential and a bearer token (RFC 9110, RFC 6750), a
-`curl -u` user and secret, the body of a PEM or PGP private key (RFC 7468, RFC 4880), a Kubernetes Secret's data
-and a NuGet source credential. `storage.privacy.redacted` replaces each span on top of its URL rules.
+(its fixed prefix, a marker inside it, and its alphabet); and, positionally, what follows a secret label or an auth
+scheme: the value of a `key=value` or `key: value` pair whose key names a secret or a vendor, an `Authorization`
+header's value and a bearer token (RFC 9110, RFC 6750), a key attribute that names a secret beside the value it
+holds (a NuGet source credential); a `curl -u` user and secret, the body of a PEM or PGP private key (RFC 7468,
+RFC 4880) and a Kubernetes Secret's data. `storage.privacy.redacted` replaces each span on top of its URL rules.
 
 The rows are this project's own, each written from the public format the comment above it names. Each row lists
 the ids of gitleaks' default rule set (v8.30.1, the version `mise.toml` pins) whose credential form it removes,
 so the coverage test can check the table against that list; `NOT_COVERED` names the one id no row covers, with
 its reason. No row's text comes from gitleaks.
 
-Each row is the most-redacting shape that still holds its form:
+The one invariant for a labelled value (`_labelled`):
 
-- a run takes every following character of its alphabet, so a longer token goes too, and its floor is the
-  format's documented length or less;
-- a row asks for no entropy and no file name;
-- a vendor that issues its key with no prefix is found by the key it is set under: a key whose name holds the
-  vendor's name, its value at least `VENDOR_LEAST` characters, fewer than any of those vendors' keys hold.
+1. Recognition. A secret label is a key name that holds one of the table's secret words (`_LABEL_WORDS`), or a
+   vendor's name as a whole token (a name boundary on both sides: no letter or digit, nor a lower-case letter
+   before an upper-case one, joins it to more of the name), compared as `fold` writes it. A secret word glued
+   into a longer word still names a secret (`APIKEY`, `dbpassword`), unless the whole word is one of the
+   ordinary words in `_ORDINARY` (`monkey`, `keyboard`, `tokenizer`, `authority`, `secretary`). Then optional
+   whitespace, a quote or bracket that closes the key, and a separator, each read as `fold` writes it, so a
+   fullwidth or other compatibility `:` or `=` is one, as are `=>`, `:=` and the rest of `_OPERATORS`.
+2. Drop. From the start of the value (after the separator and its whitespace) through the end of the logical
+   line, and every following line indented deeper than the label's line (a YAML block scalar, a header's
+   continuation line, a wrapped parameter list); a line that ends with a backslash goes on into the next.
+   Quoting, escapes, comments and attribute order don't matter: the span is positional. No floor on its length.
+3. Attribute pairs. A key attribute (`_KEY_ATTRIBUTES`: `key="ClearTextPassword"`, `name: DB_PASSWORD`) whose
+   value names a secret drops its block from the first separator on: its own line, or the block of the line it
+   continues, so a value attribute before it goes too.
+4. `@`. A drop stops at an `@` only inside a URL's or an SCP-like remote's userinfo, the `@` that sets the host
+   apart, as the URL rules show it; anywhere else `@` is text.
+5. A text with no recognised label, scheme or token keeps its exact characters.
 
-A key's value is all of it: any blanks after the operator, then a quoted value to its closing quote (a backslash
-escapes the character after it), or an unquoted one to the end of its line (to the next `<` in an XML element,
-to the next blank after a call's `,`). A key's name is matched as `fold` writes it, so a lookalike, compatibility
-or accented letter in it doesn't hide it, and once more with every invisible character taken out. A secret word
-inside one of a few ordinary words (`_ORDINARY`: `key` in `monkey`, `api` in `capital`) names no secret.
+A token row's run takes every following character of its alphabet, so a longer token goes too, and its floor is
+the format's documented length or less; a row asks for no entropy and no file name.
 
 Why not a library: the maintained Python scanners, such as Yelp's `detect-secrets` (regular-expression plugins,
 a keyword detector and entropy limits), find secrets in files to report them, not spans of a log line to remove.
@@ -38,11 +48,12 @@ layer keeps its own table, in the shape below.
 
 Linear time: no row is a regular expression. Each row finds its fixed needles with `str.find`, then reads a run
 of one character class by a lookup in a table built once per class and text, from one pass of a single-class
-pattern, which can't backtrack; a quoted value is read once, from its opening quote, by a single-class search
-for its quote or a backslash; a YAML block scalar's header is matched on at most `_BLOCK_HEADER` characters;
-every other step reads a bounded number of characters, and the two searches
-ahead (a PEM footer, a vendor's name) reuse their last answer while it still holds. So a row's work is linear
-in the text, whatever it holds: `Found.work` counts it, and the tests bound it.
+pattern, which can't backtrack. A drop's end is a lookup in the text's line table (`_Lines`), built in one pass
+with a stack; a separator is read on at most `_SEPARATOR_CHARS` characters; the `@` and the `://` before an
+offset, and the next separator after one, are lookups in tables built in one pass. Every other step reads a
+bounded number of characters, and the two searches ahead (a PEM footer, a vendor's name) reuse their last answer
+while it still holds. So a row's work is linear in the text, whatever it holds: `Found.work` counts it, and the
+tests bound it.
 
 The text is the original line, before any URL rule or escape, so a span refers to the line's own offsets.
 """
@@ -50,14 +61,15 @@ The text is the original line, before any URL rule or escape, so a span refers t
 from __future__ import annotations
 
 import base64
+import itertools
 import re
 import string
 import unicodedata
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Protocol
 
-__all__ = ["NOT_COVERED", "RULES", "VENDOR_LEAST", "Found", "Match", "Rule", "find"]
+__all__ = ["NOT_COVERED", "RULES", "Found", "Match", "Rule", "find"]
 
 Span = tuple[int, int]
 
@@ -102,94 +114,104 @@ VALUE = _class(_ALNUM_CHARS + "_-.=+/~:%")
 """An `Authorization` scheme or a bearer credential: RFC 6750's b64token, plus the `:` and `%` a vendor's key or an
 encoded one holds; never a space, quote or `@`."""
 KEY_NAME = CharClass(frozenset(), re.compile("[A-Za-z0-9_.\\- \t\u0080-\U0010ffff]+"))
-"""The rest of a key after its needle: `_ACCESS_KEY` in `AWS_SECRET_ACCESS_KEY`, or the words of a phrase, any
-letter beyond ASCII among them."""
+"""The rest of a key after its needle, read in the folded text: `_ACCESS_KEY` in `AWS_SECRET_ACCESS_KEY`, or the
+words of a phrase, any letter beyond ASCII among them. A compatibility `:` or `=` is folded to it first, so it
+ends the name."""
+IDENTIFIER = CharClass(frozenset(), re.compile("[A-Za-z0-9_.\\-\u0080-\U0010ffff]+"))
+"""A key attribute's value, read in the folded text: a name with no blank in it."""
 LETTERS = _class(string.ascii_letters)
 BLANK = _class(" \t")
 SPACE = _class(_WHITESPACE)
 NONSPACE = _class(_WHITESPACE, negated=True)
-LINE = _class("\n\r", negated=True)
-"""The rest of a line."""
-XML_TEXT = _class("<\n\r", negated=True)
-"""An XML element's text, up to its end tag."""
-XML_NAME = _class(_ALNUM_CHARS + "_-.:")
-"""An XML element's name."""
-CODE = _class(_WHITESPACE + "@", negated=True)
-"""A code token's value: a word up to a blank, or to the `@` the userinfo rules show a host after."""
+_CONTROLS = "".join(map(chr, range(0x20))) + "".join(map(chr, range(0x7F, 0xA0))) + "\u2028\u2029"
+URL_WORD = _class(" " + _CONTROLS, negated=True)
+"""A word as the URL rules split a line: a run with no space and no control character."""
+HOST = _class(_ALNUM_CHARS + ".-")
+"""An SCP-like remote's host."""
+_BREAKS = frozenset("\n\r")
+"""What ends a physical line."""
 SEGMENT = _class("/?#" + _WHITESPACE, negated=True)
 """The rest of a URL path segment."""
 PEM_LABEL = _class(_ALNUM_CHARS + " _-")
 """An RFC 7468 label: letters, digits, spaces and single hyphens, `_` among them for a vendor's own label."""
-_PEM_WINDOW = 100
-"""How far after `-----BEGIN` a private key's label may name `PRIVATE KEY`: longer than any label RFC 7468 or
-RFC 4880 defines, and a bound, so reading the labels is linear."""
 _DASH = _class("-")
 _WORD_CHARS = frozenset(_ALNUM_CHARS + "_")
-_KEY_TAIL = 32
-"""The most name characters a key may hold after its needle, blanks before its operator aside."""
-_GAP = 5
-"""The most quotes or brackets between a key and its operator, or `=` between the operator and the value; blanks
-there are not counted."""
-_CLOSERS = frozenset("\"'`])")
-"""What may close a key: its quote, the bracket or parenthesis of `env["KEY"]` or `getenv("KEY")`."""
-_OPENERS = frozenset("=")
-"""What may come between the operator and the value: the second `=` of a comparison's `==`."""
+_CLOSERS = _class(_WHITESPACE + "\"'`])\\")
+"""What may come between a key and its operator, any number of them: whitespace, its quote, the bracket or
+parenthesis of `env["KEY"]` or `getenv("KEY")`, a backslash that goes on into the next line."""
+_OPENERS = _class(_WHITESPACE + "=\\")
+"""What may come between the operator and the value, any number of them: whitespace, the second `=` of a
+comparison's `==`, a backslash that goes on into the next line."""
+SCHEME = _class(_ALNUM_CHARS + "+.-")
+_URL_SCHEMES = frozenset("http https ws wss ftp ftps sftp file ssh git svn s3".split())
+"""The URL schemes whose `://` sets no value apart after a phrase that holds a secret word."""
 _QUOTES = frozenset("\"'`")
-_QUOTE_STOPS = {quote: re.compile(f"[\\\\{quote}]") for quote in _QUOTES}
-"""For each quote, the one-character class of what can end or escape a value it opens."""
-_OPERATORS = (":::=", "::=", ":=", "?=", "+=", "=>", "||", "=", ":", ">", ",")
+_OPERATORS = (":::=", "::=", "===", ":=", "?=", "+=", "==", "=>", "||", "=", ":", ">", ",")
 """What sets a key apart from its value, a longer one before any it starts with: shell, INI, TOML and HCL `=`;
-YAML, JSON and an HTTP header's `:`; make's `:=`, `::=`, `:::=`, `?=` and `+=`; PHP's and Ruby's `=>`; a JavaScript
-default's `||`; an XML element's `>`; a call's or a tuple's `,` (`setenv("KEY", value)`)."""
-_UNQUOTED = {">": XML_TEXT, "||": CODE, ",": CODE}
-"""Where an unquoted value ends after an operator, when it is not at the end of its line: an XML element's text
-at its end tag, a JavaScript default's or a call's argument at a blank."""
-_BLOCK = re.compile(r"[|>][-+0-9]{0,2}[ \t]*")
-"""A YAML block scalar's header (YAML 1.2, 8.1.1): `|` or `>`, a chomping and an indentation indicator."""
-_BLOCK_HEADER = 16
-"""The longest line `_BLOCK` is tried on, so trying it is bounded."""
+YAML, JSON and an HTTP header's `:`; make's `:=`, `::=`, `:::=`, `?=` and `+=`; a comparison's `==` and `===`;
+PHP's and Ruby's `=>`; a JavaScript default's `||`; an XML element's `>`; a call's or a tuple's `,`
+(`setenv("KEY", value)`). Each is read as `_expanded` writes its characters."""
+_SEPARATOR_CHARS = max(len(operator) for operator in _OPERATORS)
+"""The most characters a separator is read on: one compatibility character may stand for all of one."""
+_PAIR_SEPARATORS = frozenset(":=>")
+"""Where an attribute pair's drop may start: after the first of these on its block's first line."""
 _ORDINARY = frozenset(
     "monkey donkey turkey turnkey hockey jockey whiskey lackey malarkey capital capitol rapid therapist escapist"
-    " sapient tapir okapi inaccessible incredible accredited obsession possession global globe blob slob betsy"
-    " nonlinear bilinear".split()
+    " sapient tapir okapi apiary inaccessible accessible accessory incredible accredited obsession possession"
+    " global globe blob slob betsy nonlinear bilinear keyboard keynote keystone keystroke keyword tokenizer"
+    " tokenize tokenized tokenizing tokenization authority authorities author authored authoring authentic"
+    " secretary secretaries secretariat".split()
 )
-"""Ordinary words that hold a secret word or a vendor's name inside them, not at their start: a key named by one
-(with or without a plural `s`) names no secret. Any other word that holds one still does, so `dbpassword` and
-`masterkey` are keys."""
+"""Ordinary words that hold a secret word inside them: a key named by one (with or without a plural `s`) names
+no secret. Any other word that holds one still does, so `dbpassword`, `APIKEY` and `masterkey` are keys. A
+vendor's name is matched as a whole token, so it needs no such list."""
 _LONGEST_ORDINARY = max(len(word) for word in _ORDINARY) + 1
-_SCHEMES = frozenset(
-    "basic bearer digest hoba mutual negotiate oauth scram-sha-1 scram-sha-256 vapid token aws4-hmac-sha256".split()
-)
-"""The `Authorization` schemes the credential follows: IANA's HTTP authentication scheme registry, GitHub's
-`token` and AWS Signature Version 4's `AWS4-HMAC-SHA256`. The credential is the rest of the header's value, a
-Digest or AWS parameter list whole; with any other first word, that word is the credential's start."""
-_LONGEST_SCHEME = max(len(scheme) for scheme in _SCHEMES)
+_KEY_ATTRIBUTES = ("key", "name", "variable", "field", "param", "parameter", "setting", "property")
+"""Attributes that name the setting a sibling attribute holds, at the end of a word: NuGet's and .NET's `key`,
+the `name` of a Kubernetes, ECS or HTML entry, CloudFormation's `ParameterKey`, Elastic Beanstalk's
+`OptionName`."""
 
 _LOOKALIKES = dict(
     zip(
         "\u0430\u0432\u0435\u043a\u043c\u043d\u043e\u0440\u0441\u0442\u0443\u0445\u0455\u0456\u0458\u04bb\u0501"
         "\u051b\u051d\u03b1\u03b2\u03b5\u03b6\u03b7\u03b9\u03ba\u03bd\u03bf\u03c1\u03c4\u03c5\u03c7\u0397\u039c"
-        "\u039d\u03a5\u0131\u0251\u0261",
-        "abekmhopctyxsijhdqwabezhikvoptuxhmnyiag",
+        "\u039d\u03a5\u0131\u0251\u0261"
+        "\u2236\ua789\u02d0\u02f8\u05c3\u0589\ua78a\u2e40\u30a0\u1400",
+        "abekmhopctyxsijhdqwabezhikvoptuxhmnyiag::::::====",
         strict=True,
     )
 )
-"""Letters drawn as an ASCII letter, and that letter: Cyrillic small a, ve, ie, ka, em, en, o, er, es, te, u, ha,
+"""Characters drawn as an ASCII one, and that one: Cyrillic small a, ve, ie, ka, em, en, o, er, es, te, u, ha,
 dze, the Ukrainian i, je, shha, komi de, qa and we; Greek small alpha, beta, epsilon, zeta, eta, iota, kappa, nu,
 omicron, rho, tau, upsilon and chi, and the capitals eta, mu, nu and upsilon, whose small letter is drawn
-otherwise; Latin small dotless i, alpha and script g. A capital not listed folds to its small letter first."""
+otherwise; Latin small dotless i, alpha and script g. A capital not listed folds to its small letter first. Then
+the colons and equals signs with no compatibility form: the ratio, the modifier letter colon, the triangular
+colon, the raised colon, Hebrew sof pasuq, the Armenian full stop, the modifier letter short equals sign, the
+double hyphen, the katakana-hiragana double hyphen and Canadian syllabics hyphen."""
 
 
-def _folded(char: str) -> str:
-    """The one character `char` matches as: ASCII lower-cased; a lookalike as its letter; else its compatibility
-    decomposition without accents, case-folded, when that is one character; else `char` itself."""
+def _expanded(char: str) -> str:
+    """What `char` reads as: ASCII lower-cased; a lookalike as its character; else its compatibility
+    decomposition without accents, case-folded, which may be more than one character (`\u2a74` is `::=`)."""
     if char.isascii():
         return char.lower()
     if char in _LOOKALIKES:
         return _LOOKALIKES[char]
     parts = unicodedata.normalize("NFKD", char)
     base = "".join(part for part in parts if not unicodedata.combining(part)).casefold()
-    return _LOOKALIKES.get(base, base) if len(base) == 1 else char
+    return _LOOKALIKES.get(base, base) if len(base) == 1 else base
+
+
+def _folded(char: str) -> str:
+    """The one character `char` matches as: `_expanded`, when that is one character; its first, when it is a
+    run of separator characters (so a name ends there); else `char` itself."""
+    base = _expanded(char)
+    if len(base) == 1 or (base and set(base) <= _SEPARATOR_TEXT):
+        return base[:1]
+    return char
+
+
+_SEPARATOR_TEXT = frozenset("".join(_OPERATORS))
 
 
 class _Fold(dict[int, str]):
@@ -208,13 +230,22 @@ soft hyphen, a direction mark) or a combining mark."""
 
 def fold(text: str) -> str:
     """`text` with each character as `_folded` writes it: one for one, so an offset in it is one in `text`. A key
-    name and the needles are compared in it."""
+    name, a separator and the needles are compared in it."""
     return text.translate(_FOLD)
 
 
-VENDOR_LEAST = 12
-"""The shortest value a key named after a vendor may hold and still be redacted: below the shortest key or id
-any of those vendors issues."""
+def _boundary(text: str, at: int) -> bool:
+    """Whether a name boundary lies before `text[at]`: at either end, beside a character that is no letter or
+    digit, between a letter and a digit, before an upper-case letter after a lower-case one, or before the last
+    upper-case letter of a run that a lower-case one follows (`APIKey`)."""
+    if at <= 0 or at >= len(text):
+        return True
+    before, after = text[at - 1], text[at]
+    if not (before.isalnum() and after.isalnum()) or before.isdigit() != after.isdigit():
+        return True
+    if before.islower() and after.isupper():
+        return True
+    return before.isupper() and after.isupper() and text[at + 1 : at + 2].islower()
 
 
 def _b64_lead(text: str, *, fold: bool = False) -> str:
@@ -225,17 +256,109 @@ def _b64_lead(text: str, *, fold: bool = False) -> str:
     return lead.lower() if fold else lead
 
 
+@dataclass(frozen=True, slots=True)
+class _Lines:
+    """A text's physical lines, which `\n` or `\r` ends, and the block each one heads."""
+
+    of: list[int]
+    """The line each offset lies on, the break that ends a line on it, and the text's end on the last."""
+    starts: list[int]
+    block: list[int]
+    """Where the block a line heads ends: the end of its last line among it and the lines after it that are
+    blank or indented deeper, and of the line after it when it ends with a backslash."""
+    parent: list[int]
+    """The nearest earlier non-blank line indented less, or -1."""
+
+
+def _indent(text: str, start: int, end: int) -> int | None:
+    """The width of a line's leading whitespace, a tab to the next multiple of 8; None for a blank line."""
+    width = 0
+    for at in range(start, end):
+        char = text[at]
+        if char == "\t":
+            width += 8 - width % 8
+        elif char.isspace():
+            width += 1
+        else:
+            return width
+    return None
+
+
+def _blocks(ends: list[int], indents: list[int | None]) -> list[int]:
+    """For each line, where its block ends, read from the last line to the first with a stack of the lines no
+    deeper than the ones after them, so each line is pushed and popped once."""
+    block = ends[:]
+    previous, last = [-1] * len(ends), -1
+    for index, width in enumerate(indents):
+        previous[index] = last
+        last = index if width is not None else last
+    stack: list[int] = []
+    for index in reversed(range(len(ends))):
+        width = indents[index]
+        if width is None:
+            continue
+        while stack and (indents[stack[-1]] or 0) > width:
+            stack.pop()
+        block[index] = ends[previous[stack[-1]]] if stack else ends[last]
+        stack.append(index)
+    return block
+
+
+def _parents(indents: list[int | None]) -> list[int]:
+    parent = [-1] * len(indents)
+    stack: list[int] = []
+    for index, width in enumerate(indents):
+        if width is None:
+            continue
+        while stack and (indents[stack[-1]] or 0) >= width:
+            stack.pop()
+        parent[index] = stack[-1] if stack else -1
+        stack.append(index)
+    return parent
+
+
+def _lines(text: str) -> _Lines:
+    starts, ends = [0], []
+    for at, char in enumerate(text):
+        if char in _BREAKS:
+            ends.append(at)
+            starts.append(at + 1)
+    ends.append(len(text))
+    of = [0] * (len(text) + 1)
+    for index, (start, end) in enumerate(zip(starts, ends, strict=True)):
+        of[start : end + 1] = [index] * (end + 1 - start)
+    indents = [_indent(text, start, end) for start, end in zip(starts, ends, strict=True)]
+    block = _blocks(ends, indents)
+    for index in reversed(range(len(ends) - 1)):
+        if ends[index] > starts[index] and text[ends[index] - 1] == "\\":
+            block[index] = max(block[index], block[index + 1])  # a backslash goes on into the next line
+    return _Lines(of, starts, block, _parents(indents))
+
+
+def _previous(size: int, marks: Iterable[int]) -> list[int]:
+    """For each offset up to `size`, the last of `marks` (in order) at or before it, or -1."""
+    table, last, at = [-1] * (size + 1), -1, 0
+    for mark in marks:
+        table[at:mark] = [last] * (mark - at)
+        last, at = mark, mark
+    table[at:] = [last] * (size + 1 - at)
+    return table
+
+
 class Scan:
-    """One text, its ASCII-folded copy, the run tables built for it so far, and the work done on it."""
+    """One text, its ASCII-folded copy, the run and line tables built for it so far, and the work done on it."""
 
     def __init__(self, text: str) -> None:
         self.text = text
         self.folded = fold(text)
         self.work = 0
-        self._ends: dict[CharClass, list[int]] = {}
-        self._starts: dict[CharClass, list[int]] = {}
+        self._ends: dict[tuple[CharClass, bool], list[int]] = {}
+        self._starts: dict[tuple[CharClass, bool], list[int]] = {}
         self._next: dict[tuple[str, bool], Span] = {}
-        self._closes: dict[int, int] = {}
+        self._lines: _Lines | None = None
+        self._marks: dict[str, list[int]] = {}
+        self._scp: dict[int, bool] = {}
+        self._named: dict[int, bool] = {}
 
     def occurrences(self, needle: str, fold: bool) -> Iterator[int]:
         """Each offset `needle` starts at, in order; in the folded text when `fold`."""
@@ -259,28 +382,29 @@ class Scan:
         self._next[(needle, fold)] = (start, found)
         return found
 
-    def _tables(self, cls: CharClass) -> tuple[list[int], list[int]]:
-        ends = self._ends.get(cls)
+    def _tables(self, cls: CharClass, folded: bool) -> tuple[list[int], list[int]]:
+        key = (cls, folded)
+        ends = self._ends.get(key)
         if ends is None:
             size = len(self.text)
             ends, starts = list(range(size + 1)), list(range(size + 1))
-            for run in cls.pattern.finditer(self.text):
+            for run in cls.pattern.finditer(self.folded if folded else self.text):
                 begin, end = run.span()
                 ends[begin:end] = [end] * (end - begin)
                 starts[begin + 1 : end + 1] = [begin] * (end - begin)
             self.work += 2 * size
-            self._ends[cls], self._starts[cls] = ends, starts
-        return ends, self._starts[cls]
+            self._ends[key], self._starts[key] = ends, starts
+        return ends, self._starts[key]
 
-    def run_end(self, cls: CharClass, at: int) -> int:
-        """The end of the run of `cls` that starts at `at`; `at` when none does."""
+    def run_end(self, cls: CharClass, at: int, folded: bool = False) -> int:
+        """The end of the run of `cls` that starts at `at`, in the folded text when `folded`; `at` when none does."""
         self.work += 1
-        return self._tables(cls)[0][at]
+        return self._tables(cls, folded)[0][at]
 
-    def run_start(self, cls: CharClass, end: int) -> int:
+    def run_start(self, cls: CharClass, end: int, folded: bool = False) -> int:
         """The start of the run of `cls` that holds the character before `end`; `end` when none does."""
         self.work += 1
-        return self._tables(cls)[1][end]
+        return self._tables(cls, folded)[1][end]
 
     def runs(self, cls: CharClass) -> Iterator[Span]:
         """Each maximal run of `cls`."""
@@ -289,9 +413,9 @@ class Scan:
             yield run.span()
 
     def skip(self, at: int, chars: frozenset[str], limit: int) -> int:
-        """`at`, moved past at most `limit` characters of `chars`."""
+        """`at`, moved past at most `limit` characters of `chars`, as the folded text writes them."""
         end = min(len(self.text), at + limit)
-        while at < end and self.text[at] in chars:
+        while at < end and self.folded[at] in chars:
             at += 1
         self.work += limit
         return at
@@ -299,28 +423,89 @@ class Scan:
     def word_before(self, at: int) -> bool:
         return at > 0 and self.text[at - 1] in _WORD_CHARS
 
-    def quoted_end(self, opening: int) -> int:
-        """Where the value the quote at `opening` opens ends: at the same quote, a backslash escaping the character
-        after it; at the end of the text when it never closes. Read once per opening quote."""
-        end = self._closes.get(opening)
-        if end is None:
-            stops = _QUOTE_STOPS[self.text[opening]]
-            at = opening + 1
-            while (stop := stops.search(self.text, at)) is not None and stop.group() == "\\":
-                at = stop.start() + 2
-            end = len(self.text) if stop is None else stop.start()
-            self._closes[opening] = end
-            self.work += end - opening
-        return end
+    def whole(self, start: int, end: int) -> bool:
+        """Whether `start:end` is a whole token: a name boundary before it and after it."""
+        self.work += 4
+        return _boundary(self.text, start) and _boundary(self.text, end)
 
-    def gap(self, at: int, chars: frozenset[str]) -> int:
-        """`at`, moved past any whitespace, and past at most `_GAP` of `chars` among it."""
-        for _ in range(_GAP):
-            at = self.run_end(SPACE, at)
-            if self.text[at : at + 1] not in chars:
-                return at
-            at += 1
-        return self.run_end(SPACE, at)
+    def gap(self, at: int, cls: CharClass) -> int:
+        """`at`, moved past the run of `cls` there, as the folded text writes it, so a compatibility space or quote
+        counts."""
+        return self.run_end(cls, at, folded=True)
+
+    @property
+    def lines(self) -> _Lines:
+        if self._lines is None:
+            self._lines = _lines(self.text)
+            self.work += 3 * len(self.text) + 4 * len(self._lines.starts)
+        return self._lines
+
+    def block_end(self, *offsets: int) -> int:
+        """The furthest end of the blocks the lines that hold `offsets` head."""
+        lines = self.lines
+        self.work += len(offsets)
+        return max(lines.block[lines.of[offset]] for offset in offsets)
+
+    def _mark(self, name: str) -> list[int]:
+        """A table built in one pass: for `@` and `://`, the last start at or before each offset; for `sep`, the
+        first of `_PAIR_SEPARATORS` at or after each offset, or the text's end."""
+        table = self._marks.get(name)
+        if table is None:
+            size = len(self.text)
+            if name == "sep":
+                table, first = [size] * (size + 1), size
+                for at in reversed(range(size)):
+                    first = at if self.folded[at] in _PAIR_SEPARATORS else first
+                    table[at] = first
+            else:
+                table = _previous(size, (found.start() for found in re.finditer(re.escape(name), self.text)))
+            self.work += size
+            self._marks[name] = table
+        return table
+
+    def userinfo_stop(self, label: int, value: int) -> int | None:
+        """Where the drop of a value at `value`, whose label is at `label`, stops at an `@`: when the label, the
+        value and a later `@` lie in one word of a URL (after its `://`) or of an SCP-like remote (`@host:path`),
+        at the last `@` of that word, which sets the host apart. None anywhere else, where `@` is text."""
+        self.work += 4
+        word_end = self.run_end(URL_WORD, label)
+        last_at = self._mark("@")[word_end - 1] if word_end > value else -1
+        if last_at < value:
+            return None
+        word_start = self.run_start(URL_WORD, label + 1)
+        if self._mark("://")[label] >= word_start or self._scp_host(last_at):
+            return last_at
+        return None
+
+    def _scp_host(self, at: int) -> bool:
+        """Whether an SCP-like remote's host follows the `@` at `at`: a name with a dot in it, then `:`."""
+        found = self._scp.get(at)
+        if found is None:
+            end = self.run_end(HOST, at + 1)
+            found = self.text.startswith(":", end) and "." in self.text[at + 1 : end]
+            self.work += end - at
+            self._scp[at] = found
+        return found
+
+    def pair_start(self, named: int) -> Span:
+        """The drop of a key attribute at `named` that names a secret: from the first of `_PAIR_SEPARATORS` on the
+        line its own line continues (the nearest earlier line indented less), or on the text's first line when it
+        continues none, through the end of that line's block, or of the text."""
+        lines = self.lines
+        parent = lines.parent[lines.of[named]]
+        start = lines.starts[parent] if parent >= 0 else 0
+        end = lines.block[parent] if parent >= 0 else len(self.text)
+        self.work += 3
+        return self.run_end(BLANK, min(self._mark("sep")[start] + 1, len(self.text)), folded=True), end
+
+    def names_secret(self, start: int, end: int) -> bool:
+        """Whether the name at `start:end` names a secret: it holds a secret word outside an ordinary word, or a
+        vendor's name as a whole token. Worked out once per start."""
+        found = self._named.get(start)
+        if found is None:
+            found = _names_secret(self, start, end)
+            self._named[start] = found
+        return found
 
 
 class Rule(Protocol):
@@ -413,38 +598,56 @@ class Around:
                     yield start, end
 
 
-def _assigned(scan: Scan, start: int, end: int) -> tuple[int, CharClass] | None:
-    """Where the value starts, and the class an unquoted one is a run of, when the key whose needle is at
-    `start:end` goes on for at most `_KEY_TAIL` name characters (blanks before the operator aside), then whitespace
-    and at most `_GAP` closers, an operator, and whitespace and at most `_GAP` openers. None otherwise, or when the
-    operator is a URL's `://`, or the value starts with the `@` that ends a URL's or SCP form's userinfo."""
-    name_end = scan.run_end(KEY_NAME, end)
-    if scan.run_start(BLANK, name_end) - end > _KEY_TAIL:
-        return None
+def _separator(scan: Scan, at: int) -> tuple[str, int] | None:
+    """The operator at `at` and where it ends, each character read as `_expanded` writes it, so a fullwidth,
+    small or other compatibility form (`\uff1a`, `\ufe66`, `\u2a74`) is the operator it stands for; None when
+    there is none. Read on at most `_SEPARATOR_CHARS` characters."""
+    expanded, ends = "", {}
+    for index in range(at, min(at + _SEPARATOR_CHARS, len(scan.text))):
+        expanded += _expanded(scan.text[index])
+        ends[len(expanded)] = index + 1
+    scan.work += _SEPARATOR_CHARS
+    operator = next((op for op in _OPERATORS if expanded.startswith(op) and len(op) in ends), None)
+    return None if operator is None else (operator, ends[len(operator)])
+
+
+def _assigned(scan: Scan, start: int, end: int) -> int | None:
+    """Where the value starts, when the key whose needle is at `start:end` goes on as a name (`KEY_NAME`, in the
+    folded text), then whitespace and closers, a separator, and whitespace and openers: so a value on the next
+    line, after a separator that ends its own, starts there. None otherwise, or when the name has a blank in it
+    and its last word is a URL scheme before `://`: a phrase, then a URL, not a value."""
+    name_end = scan.run_end(KEY_NAME, end, folded=True)
     at = scan.gap(name_end, _CLOSERS)
-    operator = next((op for op in _OPERATORS if scan.text.startswith(op, at)), None)
-    if operator is None or scan.text.startswith("://", at):
+    found = _separator(scan, at)
+    if found is None:
         return None
-    value = scan.gap(at + len(operator), _OPENERS)
-    if scan.text.startswith("@", value):
+    operator, after = found
+    if operator == ":" and scan.text.startswith("//", after) and _phrase_url(scan, end, at):
         return None
-    if operator == ">" and not scan.text.endswith("<", 0, scan.run_start(XML_NAME, start)):
-        return value, CODE  # a comparison's or a redirect's `>`, not an XML element's
-    return value, _UNQUOTED.get(operator, LINE)
+    return scan.gap(after, _OPENERS)
 
 
-def _value(scan: Scan, start: int, unquoted: CharClass) -> Span | None:
-    """The whole value that starts at `start`: inside its quotes when quoted; the rest of the text after a YAML
-    block scalar's indicator (`|`, `>-`, `|2`, ...), which its lines follow; else the run of `unquoted` there.
-    None at the end of the text."""
-    if start >= len(scan.text):
+def _phrase_url(scan: Scan, end: int, colon: int) -> bool:
+    """Whether the name from `end` to the `:` at `colon` has a blank in it and ends with a URL scheme."""
+    scheme = scan.run_start(SCHEME, colon, folded=True)
+    return scan.run_end(IDENTIFIER, end, folded=True) < colon and scan.folded[scheme:colon] in _URL_SCHEMES
+
+
+def _dropped(scan: Scan, label: int, value: int) -> Span | None:
+    """The drop of a value at `value` whose label is at `label`: through the end of the logical line it starts
+    on and of the label's, and every line after either indented deeper (`Scan.block_end`); or, inside a URL's or
+    an SCP-like remote's userinfo, to the `@` before its host. None when nothing is left to drop."""
+    if value >= len(scan.text):
         return None
-    if scan.text[start] in _QUOTES:
-        return start + 1, scan.quoted_end(start)
-    end = scan.run_end(unquoted, start)
-    if end - start <= _BLOCK_HEADER and _BLOCK.fullmatch(scan.text, start, end):
-        return start, len(scan.text)
-    return start, end
+    stop = scan.userinfo_stop(label, value)
+    end = scan.block_end(label, value) if stop is None else stop
+    return (value, end) if end > value else None
+
+
+def _labelled(scan: Scan, start: int, end: int) -> Span | None:
+    """The drop after the label whose needle is at `start:end`, when a separator follows it."""
+    value = _assigned(scan, start, end)
+    return None if value is None else _dropped(scan, start, value)
 
 
 def _ordinary(scan: Scan, start: int, end: int) -> bool:
@@ -456,47 +659,95 @@ def _ordinary(scan: Scan, start: int, end: int) -> bool:
     return word in _ORDINARY or word.removesuffix("s") in _ORDINARY
 
 
+def _secret_word(scan: Scan, start: int, end: int) -> bool:
+    """Whether `start:end` holds one of `_LABEL_WORDS` outside an `_ORDINARY` word."""
+    for word in _LABEL_WORDS:
+        at = scan.folded.find(word, start, end)
+        scan.work += end - start
+        while at >= 0:
+            if not _ordinary(scan, at, at + len(word)):
+                return True
+            at = scan.folded.find(word, at + 1, end)
+    return False
+
+
+def _names_secret(scan: Scan, start: int, end: int) -> bool:
+    """`Scan.names_secret`: a secret word, or a vendor's name made of up to three whole tokens in a row."""
+    if _secret_word(scan, start, end):
+        return True
+    cuts = [at for at in range(start, end + 1) if _boundary(scan.text, at)]
+    scan.work += 4 * (end - start)
+    parts = [scan.folded[left:right] for left, right in itertools.pairwise(cuts) if scan.text[left].isalnum()]
+    return any(
+        "".join(parts[at : at + size]) in _VENDOR_NAMES for size in (1, 2, 3) for at in range(len(parts))
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Assign:
-    """The whole value of a key that holds one of `needles` (in any case, not inside an `_ORDINARY` word), when it
-    is at least `least` characters long."""
+    """The drop after a key that holds one of `needles` (in any case): inside any word but an `_ORDINARY` one, or,
+    when `whole`, as a whole token."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...]
-    least: int
+    whole: bool = False
 
     def spans(self, scan: Scan) -> Iterator[Span]:
         for needle in self.needles:
             for at in scan.occurrences(needle, True):
-                if _ordinary(scan, at, at + len(needle)):
+                end = at + len(needle)
+                if not (scan.whole(at, end) if self.whole else not _ordinary(scan, at, end)):
                     continue
-                found = _assigned(scan, at, at + len(needle))
-                value = None if found is None else _value(scan, *found)
-                if value is not None and value[1] - value[0] >= self.least:
-                    yield value
+                if (dropped := _labelled(scan, at, end)) is not None:
+                    yield dropped
 
 
 @dataclass(frozen=True, slots=True)
 class Authorization:
-    """An `Authorization` or `Proxy-Authorization` header's credential (RFC 9110): the rest of the header's value
-    after a known scheme and its blanks, a Digest parameter list whole (RFC 7616); with any other first word, the
-    whole value."""
+    """An `Authorization` or `Proxy-Authorization` header's value (RFC 9110), its scheme and a Digest parameter
+    list included (RFC 7616); or, when `standalone`, the credential after an RFC 6750 `Bearer` and its blanks,
+    wherever it is written: each dropped as a labelled value is."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = ("authorization",)
+    standalone: bool = False
 
     def spans(self, scan: Scan) -> Iterator[Span]:
-        for at in scan.occurrences(self.needles[0], True):
-            found = _assigned(scan, at, at + len(self.needles[0]))
-            value = None if found is None else _value(scan, *found)
-            if value is None:
-                continue
-            start, end = value
-            first = scan.run_end(VALUE, start)
-            if 0 < first - start <= _LONGEST_SCHEME and scan.folded[start:first] in _SCHEMES:
-                start = scan.run_end(SPACE, first)
-            if end > start:
-                yield start, end
+        for needle in self.needles:
+            for at in scan.occurrences(needle, True):
+                end = at + len(needle)
+                if not self.standalone:
+                    dropped = _labelled(scan, at, end)
+                elif scan.word_before(at) or (value := scan.run_end(BLANK, end, folded=True)) == end:
+                    continue
+                else:
+                    dropped = None if scan.text[value : value + 1] in _BREAKS else _dropped(scan, at, value)
+                if dropped is not None:
+                    yield dropped
+
+
+@dataclass(frozen=True, slots=True)
+class AttributePair:
+    """A key attribute (one of `needles`, ending a word) whose value names a secret, beside the attribute that
+    holds it, in either order: NuGet's `<add key="ClearTextPassword" value="..." />` or `<add value="..."
+    key="Password" />`, a Kubernetes or ECS `name: DB_PASSWORD` before or after its `value`. Its whole block goes,
+    from the first separator on (`Scan.pair_start`)."""
+
+    ids: tuple[str, ...]
+    needles: tuple[str, ...] = _KEY_ATTRIBUTES
+
+    def spans(self, scan: Scan) -> Iterator[Span]:
+        for needle in self.needles:
+            for at in scan.occurrences(needle, True):
+                end = at + len(needle)
+                if not _boundary(scan.text, end) or (value := _assigned(scan, at, end)) is None:
+                    continue
+                name = scan.skip(value, _QUOTES, 1)
+                name_end = scan.run_end(IDENTIFIER, name, folded=True)
+                if name_end > name and scan.names_secret(name, name_end):
+                    start, stop = scan.pair_start(at)
+                    if stop > start:
+                        yield start, stop
 
 
 @dataclass(frozen=True, slots=True)
@@ -504,7 +755,7 @@ class PrivateKey:
     """A private key's body: after its `-----BEGIN <label>-----` line, whose label holds `PRIVATE KEY` (RFC 7468's
     `PRIVATE KEY`, `RSA PRIVATE KEY`, `ENCRYPTED PRIVATE KEY`, ...; RFC 4880's `PGP PRIVATE KEY BLOCK`), up to
     its `-----END`, or to the end of the text when it has none. A header cut short of its closing dashes still
-    counts. The label is read within `_PEM_WINDOW`, so reading the labels is linear."""
+    counts. The label is found by a search ahead that reuses its last answer, so reading the labels is linear."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = ("-----begin", "private key", "-----end")
@@ -513,10 +764,8 @@ class PrivateKey:
         begin, label, footer = self.needles
         for at in scan.occurrences(begin, True):
             start = at + len(begin)
-            window = min(scan.run_end(PEM_LABEL, start), start + _PEM_WINDOW + len(label))
-            scan.work += window - start
-            found = scan.folded.find(label, start, window)
-            if found < 0:
+            found = scan.next(label, start, True)
+            if found < 0 or found + len(label) > scan.run_end(PEM_LABEL, start):
                 continue  # no label, or one that names no private key
             rest = found + len(label)
             if scan.folded.startswith(" block", rest):
@@ -530,10 +779,11 @@ class PrivateKey:
 
 @dataclass(frozen=True, slots=True)
 class KubernetesSecret:
-    """In a text that holds a Kubernetes `kind: Secret`, everything after its first `data:` or `stringData:`."""
+    """In a text that holds a Kubernetes `kind: Secret`, everything after its first `data` or `stringData` key's
+    separator, in YAML or JSON: whitespace, a closing quote and a compatibility `:` included."""
 
     ids: tuple[str, ...]
-    needles: tuple[str, ...] = ("kind:", "secret", "data:")
+    needles: tuple[str, ...] = ("kind", "secret", "data")
 
     def spans(self, scan: Scan) -> Iterator[Span]:
         kind, secret, data = self.needles
@@ -541,52 +791,27 @@ class KubernetesSecret:
             return
         for at in scan.occurrences(data, True):
             plain = not scan.word_before(at) or scan.folded.endswith("string", 0, at)
-            if plain and at + len(data) < len(scan.text):
-                yield at + len(data), len(scan.text)
+            found = _separator(scan, scan.gap(at + len(data), _CLOSERS)) if plain else None
+            if found is not None and found[1] < len(scan.text):
+                yield found[1], len(scan.text)
                 return
 
     @staticmethod
     def _secret(scan: Scan, at: int, secret: str) -> bool:
-        at = scan.skip(scan.run_end(BLANK, at), frozenset("'\""), 1)
+        found = _separator(scan, scan.gap(at, _CLOSERS))
+        if found is None:
+            return False
+        at = scan.skip(scan.run_end(SPACE, found[1], folded=True), _QUOTES, 1)
         end = at + len(secret)
         return scan.folded.startswith(secret, at) and (
-            end >= len(scan.text) or scan.text[end] not in _WORD_CHARS
+            end >= len(scan.text) or scan.folded[end] not in _WORD_CHARS
         )
-
-
-@dataclass(frozen=True, slots=True)
-class NugetCredential:
-    """The `value` of a NuGet `packageSourceCredentials` entry whose `key` names the secret (NuGet's
-    `nuget.config` reference: `<add key="ClearTextPassword" value="..." />`, or its encrypted `Password`)."""
-
-    ids: tuple[str, ...]
-    needles: tuple[str, ...] = ("<add key=",)
-    names: frozenset[str] = field(default=frozenset(("password", "cleartextpassword")))
-
-    def spans(self, scan: Scan) -> Iterator[Span]:
-        for at in scan.occurrences(self.needles[0], True):
-            at = scan.skip(at + len(self.needles[0]), frozenset("'\""), 1)
-            name_end = scan.run_end(WORD, at)
-            if scan.folded[at:name_end] not in self.names:
-                continue
-            at = scan.run_end(SPACE, scan.skip(name_end, frozenset("'\""), 1))
-            if not scan.folded.startswith("value=", at):
-                continue
-            at += len("value=")
-            quote = scan.text[at : at + 1]
-            if quote not in ("'", '"'):
-                continue
-            close = scan.text.find(quote, at + 1)
-            close = len(scan.text) if close < 0 else close
-            scan.work += close - at
-            if close > at + 1:
-                yield at + 1, close
 
 
 @dataclass(frozen=True, slots=True)
 class CurlUser:
     """A curl `-u` or `--user` option's `user:secret` (curl's manual: `-u, --user <user:password>`), after `=` or
-    blanks, quoted or not."""
+    blanks, quoted or not: through the end of its logical line, as a labelled value goes."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = ("-u", "--user")
@@ -597,12 +822,12 @@ class CurlUser:
             for at in scan.occurrences(needle, False):
                 if at > 0 and text[at - 1] not in _WHITESPACE:
                     continue
-                at += len(needle)
-                at = at + 1 if text.startswith("=", at) else scan.run_end(BLANK, at)
-                start, end = self._value(scan, at)
+                value = at + len(needle)
+                value = value + 1 if text.startswith("=", value) else scan.run_end(BLANK, value)
+                start, end = self._value(scan, value)
                 scan.work += end - start
                 if ":" in text[start:end]:
-                    yield start, end
+                    yield value, scan.block_end(at, value)
 
     @staticmethod
     def _value(scan: Scan, at: int) -> Span:
@@ -640,14 +865,15 @@ def _prefixed(
 
 
 def _names(*names: str) -> tuple[str, ...]:
-    """How a key spells each vendor name: a name of two or more words also with `_` or `-` between them, or
-    none (`new relic`: `newrelic`, `new_relic`, `new-relic`)."""
-    return tuple(dict.fromkeys(sep.join(name.split()) for name in names for sep in ("", "_", "-")))
+    """How a key spells each vendor name: a name of two or more words also with `_`, `-` or a space between them,
+    or none (`new relic`: `newrelic`, `new_relic`, `new-relic`, `new relic`)."""
+    return tuple(dict.fromkeys(sep.join(name.split()) for name in names for sep in ("", "_", "-", " ")))
 
 
-def _vendor(ids: str, *names: str, least: int = VENDOR_LEAST) -> Assign:
-    """A key set under a vendor's name, for a vendor that issues its key with no prefix of its own."""
-    return Assign(tuple(ids.split()), _names(*names), least)
+def _vendor(ids: str, *names: str) -> Assign:
+    """A key set under a vendor's name, as a whole token, for a vendor that issues its key with no prefix of its
+    own."""
+    return Assign(tuple(ids.split()), _names(*names), whole=True)
 
 
 # Each row: the public format it follows, then the row. A floor below a format's own length says so.
@@ -927,18 +1153,19 @@ _MESSAGING: tuple[Rule, ...] = (
 _SECRET_WORDS = ("secret", "token", "passw", "pwd", "key", "auth", "cred", "api", "access", "private")
 """The words a key names a secret with, in any case: `passw` holds `passwd` and `password`, `cred` holds
 `creds` and `credential`, `auth` holds `oauth` and `authorization`."""
+_LABEL_WORDS = (*_SECRET_WORDS, "session", "signature", "cookie")
+"""The words a secret label holds, inside any word but an `_ORDINARY` one."""
 
 _KEY_VALUES: tuple[Rule, ...] = (
     # A key that names a secret, in a config file, an environment, a header or code: `SECRET=...`,
-    # `api_key: ...`, `X-Api-Key: ...`, `"token" => "..."`, `<secret>...`; floor 8.
+    # `api_key: ...`, `X-Api-Key: ...`, `"token" => "..."`, `<secret>...`; no floor.
     Assign(
         ("generic-api-key", "freemius-secret-key", "hashicorp-tf-password", "curl-auth-header"),
-        (*_SECRET_WORDS, "session", "signature", "cookie"),
-        8,
+        _LABEL_WORDS,
     ),
     # Sidekiq gem source credential in Bundler's config: `BUNDLE_GEMS__CONTRIBSYS__COM` or
     # `BUNDLE_ENTERPRISE__CONTRIBSYS__COM` = `<8 hex>:<8 hex>`.
-    Assign(("sidekiq-secret",), ("contribsys__com",), 17),
+    Assign(("sidekiq-secret",), ("contribsys__com",), whole=True),
     # Telegram Bot API token, under its vendor's name: `<bot id>:<35 base64url>`.
     _vendor("telegram-bot-api-token", "telegram"),
     # Telegram Bot API token, bare (Telegram's Bot API manual: the bot's id, `:`, then its secret): digits, `:`
@@ -960,9 +1187,8 @@ _KEY_VALUES: tuple[Rule, ...] = (
 """Values of a key that names a secret, and vendor keys with a shape of their own."""
 
 _VENDORS: tuple[Rule, ...] = (
-    # Vendors that issue a key or a client id and secret with no prefix of their own: the value of a key whose
-    # name holds the vendor's name (`ALGOLIA_API_KEY=...`, `datadog: {api_key: ...}`), at least `VENDOR_LEAST`
-    # characters.
+    # Vendors that issue a key or a client id and secret with no prefix of their own: the drop after a key whose
+    # name holds the vendor's name as a whole token (`ALGOLIA_API_KEY=...`, `datadog: {api_key: ...}`).
     _vendor("adafruit-api-key", "adafruit"),
     _vendor("adobe-client-id", "adobe"),
     _vendor("airtable-api-key", "airtable"),
@@ -982,7 +1208,7 @@ _VENDORS: tuple[Rule, ...] = (
     _vendor("contentful-delivery-api-token", "contentful"),
     _vendor("datadog-access-token", "datadog"),
     _vendor("discord-api-token discord-client-id discord-client-secret", "discord"),
-    _vendor("droneci-access-token", "drone"),
+    _vendor("droneci-access-token", "drone", "drone ci"),
     _vendor("dropbox-api-token dropbox-long-lived-api-token dropbox-short-lived-api-token", "dropbox"),
     _vendor("etsy-access-token", "etsy"),
     _vendor("facebook-secret", "facebook", "meta app"),
@@ -1023,8 +1249,8 @@ _VENDORS: tuple[Rule, ...] = (
     _vendor("snyk-api-token", "snyk"),
     _vendor("sonar-api-token", "sonar"),
     _vendor("squarespace-access-token", "squarespace"),
-    _vendor("sumologic-access-id sumologic-access-token", "sumo"),
-    _vendor("travisci-access-token", "travis"),
+    _vendor("sumologic-access-id sumologic-access-token", "sumo", "sumo logic"),
+    _vendor("travisci-access-token", "travis", "travis ci"),
     _vendor("twitch-api-token", "twitch"),
     _vendor("typeform-api-token", "typeform"),
     _vendor("yandex-api-key yandex-access-token yandex-aws-access-token", "yandex"),
@@ -1036,15 +1262,16 @@ _STRUCTURED: tuple[Rule, ...] = (
     # RFC 9110 `Authorization: <scheme> <credentials>`, and `Proxy-Authorization`.
     Authorization(("curl-auth-header",)),
     # RFC 6750 `Bearer <b64token>`, wherever it is written, of any length.
-    Token(("curl-auth-header",), ("bearer",), (_r(BLANK, 1), _r(VALUE, 1)), fold=True, bounded=True, keep=1),
+    Authorization(("curl-auth-header",), ("bearer",), standalone=True),
     # curl's `-u`/`--user <user:secret>`.
     CurlUser(("curl-auth-user",)),
     # RFC 7468 and RFC 4880 private keys.
     PrivateKey(("private-key",)),
     # A Kubernetes Secret manifest's `data:` or `stringData:`.
     KubernetesSecret(("kubernetes-secret-yaml",)),
-    # A `nuget.config` source credential.
-    NugetCredential(("nuget-config-password",)),
+    # A key attribute that names a secret beside its value: a `nuget.config` source credential's
+    # `<add key="ClearTextPassword" value="..." />`, in either order.
+    AttributePair(("nuget-config-password",)),
 )
 """Headers, options and documents that hold a credential."""
 
@@ -1059,6 +1286,14 @@ RULES: tuple[Rule, ...] = (
     *_STRUCTURED,
 )
 """Every row."""
+
+_VENDOR_NAMES = frozenset(
+    "".join(needle.replace("_", " ").replace("-", " ").split())
+    for rule in RULES
+    if isinstance(rule, Assign) and rule.whole
+    for needle in rule.needles
+)
+"""Each name a whole-token row looks for, its words run together, as `Scan.names_secret` compares them."""
 
 NOT_COVERED: dict[str, str] = {
     "pkcs12-file": "it flags a file by its `.p12` or `.pfx` name, not a credential the text holds",

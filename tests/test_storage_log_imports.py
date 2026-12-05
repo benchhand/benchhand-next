@@ -10,11 +10,15 @@ it adds itself to `ALLOWED` here, with the bead that reviewed it.
 
 An import site is any `import` of the module, any `from` import of it or of its names through
 `benchhand_core.storage`, a relative import that resolves to either, or a string that names the module, as
-`importlib.import_module` takes it. A dynamic import, `__import__` or `importlib.import_module`, is one too when
-its literal arguments resolve to the module or to its names through the package, or when any argument that
-decides the module is no literal, unless `COMPUTED` lists that call as reviewed; so is any other use of either
-function, bound to a new name or passed on, which hides its calls. The walk reads every Python file of the
-repository with `ast`, but the prototype in `reference/`, the tests and the installed environments.
+`importlib.import_module` takes it or as a path to its file. A dynamic import, `__import__`,
+`importlib.import_module`, `importlib.util.find_spec` or `importlib.util.resolve_name`, is one too when its literal
+arguments resolve to the module or to its names through the package, or when any argument that decides the module
+is no literal, unless `COMPUTED` lists that call as reviewed; so is any other use of one of those functions, bound
+to a new name, passed on, or named by a string (`getattr(importlib, "import_module")`), which hides its calls. A
+relative `__import__` resolves against the package its `globals` names, as Python's own resolution does: the
+calling module's for none or `globals()`, a literal dict's `__package__` or `__name__`; any other `globals`, or a
+`locals` that is no literal, is a site. The walk reads every Python file of the repository with `ast`, but the
+prototype in `reference/`, the tests and the installed environments.
 """
 
 from __future__ import annotations
@@ -35,8 +39,10 @@ SKIPPED = frozenset({".git", ".venv", "node_modules", "__pycache__", "reference"
 """Folders the walk doesn't enter: version control, installed environments, the prototype and every test folder."""
 ALLOWED: frozenset[str] = frozenset()
 """Files outside `benchhand_core/storage/` allowed to import the log writer, relative to the repository."""
-DYNAMIC = frozenset({"__import__", "import_module"})
-"""The functions that import a module by a name given at run time."""
+DYNAMIC = frozenset({"__import__", "import_module", "find_spec", "resolve_name"})
+"""The functions that import a module, or find or name one to import, by a name given at run time."""
+MODULE_PATH = MODULE.replace(".", "/")
+"""The module's file, as a path names it (`spec_from_file_location`)."""
 COMPUTED: dict[tuple[str, str], str] = {
     ("packages/benchhand-core/src/benchhand_core/config/limits.py", "owner"): (
         "each owner `LIMIT_OWNERS` lists, a tuple of string literals, which the string check reads"
@@ -87,7 +93,9 @@ def _imports_log(node: ast.AST, package: list[str]) -> bool:
         if module == "importlib" and any(alias.name in DYNAMIC and alias.asname for alias in node.names):
             return True  # a dynamic importer bound to another name hides its calls
         return module == PACKAGE and any(alias.name in NAMES for alias in node.names)
-    return isinstance(node, ast.Constant) and isinstance(node.value, str) and MODULE in node.value
+    if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        return False
+    return MODULE in node.value or MODULE_PATH in node.value or node.value in DYNAMIC
 
 
 def _logs_module(module: str, names: set[str] | None) -> bool:
@@ -122,15 +130,75 @@ def _relative(name: str, level: int, package: list[str]) -> str:
     return ".".join([*base, *([name] if name else [])])
 
 
+def _scope_call(node: ast.expr, scope: str) -> bool:
+    """Whether `node` is a bare `globals()` or `locals()` call, which names the calling module's own scope."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == scope
+        and not node.args
+        and not node.keywords
+    )
+
+
+def _literal_dict(node: ast.expr) -> dict[str, str] | None:
+    """A dict literal whose keys and values are all string literals; None for any other node."""
+    if not isinstance(node, ast.Dict):
+        return None
+    keys = [_literal(key) for key in node.keys]
+    values = [_literal(value) for value in node.values]
+    if None in keys or None in values:
+        return None
+    return {
+        key: value for key, value in zip(keys, values, strict=True) if key is not None and value is not None
+    }
+
+
+def _globals_package(node: ast.expr | None, package: list[str]) -> list[str] | None:
+    """The package a relative `__import__` resolves against, as Python works it out from its `globals`: the calling
+    module's own for none, `None` or `globals()`; a literal dict's `__package__`, else its `__name__` (itself when
+    the dict has a `__path__`, else its parent). None, an import site, for any other `globals`."""
+    if (
+        node is None
+        or (isinstance(node, ast.Constant) and node.value is None)
+        or _scope_call(node, "globals")
+    ):
+        return package
+    scope = _literal_dict(node)
+    if scope is None:
+        return None
+    if "__package__" in scope:
+        return scope["__package__"].split(".")
+    if "__name__" in scope:
+        parts = scope["__name__"].split(".")
+        return parts if "__path__" in scope else parts[:-1]
+    return None
+
+
+def _literal_locals(node: ast.expr | None) -> bool:
+    """Whether an `__import__` call's `locals` is none, `None`, `locals()` or a literal dict, so every argument
+    that could decide the module is known."""
+    if node is None or (isinstance(node, ast.Constant) and node.value is None) or _scope_call(node, "locals"):
+        return True
+    return _literal_dict(node) is not None
+
+
 def _dunder_import(call: ast.Call, package: list[str]) -> bool:
-    """`__import__(name, globals, locals, fromlist, level)`: an import site unless its literals resolve elsewhere."""
+    """`__import__(name, globals, locals, fromlist, level)`: an import site unless its literals resolve elsewhere.
+    A relative one resolves against the package its `globals` names, as Python's own resolution does."""
     name, level = _literal(_argument(call, 0, "name")), _argument(call, 4, "level")
     if name is None or (level is not None and not isinstance(level, ast.Constant)):
         return True
     depth = 0 if level is None else level.value
-    if not isinstance(depth, int):
+    if not isinstance(depth, int) or isinstance(depth, bool):
         return True
-    module = name if depth == 0 else _relative(name, depth, package)
+    if depth == 0:
+        module = name
+    else:
+        anchor = _globals_package(_argument(call, 1, "globals"), package)
+        if anchor is None or not _literal_locals(_argument(call, 2, "locals")):
+            return True
+        module = _relative(name, depth, anchor)
     return _logs_module(module, _literal_names(_argument(call, 3, "fromlist")))
 
 
@@ -217,6 +285,17 @@ def _tree(root: Path, files: dict[str, str]) -> Path:
         "from importlib import import_module\nlog = import_module('.logs', 'benchhand_core.storage')\n",
         "import importlib\nload = importlib.import_module\n",
         "from importlib import import_module as load\n",
+        "log = __import__('logs', {'__package__': 'benchhand_core.storage'}, None, ['StorageLog'], 1)\n",
+        "log = __import__('logs', {'__name__': 'benchhand_core.storage.state'}, None, ['create_log'], 1)\n",
+        "log = __import__(name='logs', globals={'__package__': 'benchhand_core.storage'}, level=1)\n",
+        "log = __import__('', {'__package__': 'benchhand_core.storage'}, None, ['logs'], 1)\n",
+        "log = __import__('storage.logs', {'__package__': 'benchhand_core'}, None, ['StorageLog'], 1)\n",
+        "scope = {'__package__': 'benchhand_core.storage'}\nlog = __import__('logs', scope, None, ['StorageLog'], 1)\n",
+        "log = __import__('paths', globals(), vars(), ['Folder'], 1)\n",
+        "import importlib.util\nspec = importlib.util.find_spec('.logs', package='benchhand_core.storage')\n",
+        "from importlib.util import resolve_name\nname = resolve_name('.logs', 'benchhand_core.storage')\n",
+        "import importlib\nload = getattr(importlib, 'import_module')\n",
+        "import importlib.util\nspec = importlib.util.spec_from_file_location('x', 'src/benchhand_core/storage/logs.py')\n",
     ],
 )
 def test_a_planted_import_is_found(tmp_path: Path, source: str) -> None:

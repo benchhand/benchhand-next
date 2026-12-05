@@ -34,7 +34,8 @@ HEX = string.hexdigits
 DIGITS = string.digits
 WORD = ALNUM + "_-"
 B64 = ALNUM + "+/="
-V = rules.VENDOR_LEAST
+V = 12
+"""The length of a planted vendor key's value: long enough for any vendor's format; the table has no floor."""
 GITLEAKS_RULES = 222
 """How many rules gitleaks' default rule set holds at the version `mise.toml` pins (8.30.1)."""
 
@@ -66,9 +67,9 @@ def tok(prefix: str, chars: str, size: int) -> Case:
 
 
 def kv(key: str, size: int = V, chars: str = ALNUM, clean: int | None = None) -> Case:
-    """A `key = value` pair whose value is `size` characters long; with one fewer, or `clean`, it is no secret."""
+    """A `key = value` pair whose value is `size` characters long; with no separator, it is no secret."""
     value = fill(chars, size)
-    return Case(f"{key} = {value}", (value,), f"{key} = {fill(chars, size - 1 if clean is None else clean)}")
+    return Case(f"{key} = {value}", (value,), f"{key} {fill(chars, size - 1 if clean is None else clean)}")
 
 
 def parts(*pieces: str, clean: str) -> Case:
@@ -200,7 +201,7 @@ CASES: dict[str, Case] = {
     "freemius-secret-key": Case(
         f'"secret_key" => "sk_{fill(ALNUM, 29)}"',
         (fill(ALNUM, 29),),
-        f'"secret_key" => "sk_{fill(ALNUM, 4)}"',
+        f'"secret_key" sk_{fill(ALNUM, 29)}',
     ),
     "freshbooks-access-token": kv("freshbooks"),
     "gcp-api-key": tok("AIza", WORD, 35),
@@ -229,7 +230,7 @@ CASES: dict[str, Case] = {
     ),
     "gitlab-scim-token": tok("glsoat-", WORD, 20),
     "gitlab-session-cookie": Case(
-        f"_gitlab_session={fill(ALNUM, 20)}", (fill(ALNUM, 20),), f"_gitlab_session={fill(ALNUM, 7)}"
+        f"_gitlab_session={fill(ALNUM, 20)}", (fill(ALNUM, 20),), f"_gitlab_session {fill(ALNUM, 7)}"
     ),
     "gitter-access-token": kv("gitter"),
     "gocardless-api-token": kv("gocardless"),
@@ -251,7 +252,7 @@ CASES: dict[str, Case] = {
         fill(ALNUM, 14), ".atlasv1.", fill(WORD, 40), clean=f"{fill(ALNUM, 13)}.atlasv1.{fill(WORD, 40)}"
     ),
     "hashicorp-tf-password": Case(
-        f'admin_passwd = "{fill(ALNUM, 8)}"', (fill(ALNUM, 8),), f'admin_passwd = "{fill(ALNUM, 7)}"'
+        f'admin_passwd = "{fill(ALNUM, 8)}"', (fill(ALNUM, 8),), f'admin_passwd "{fill(ALNUM, 7)}"'
     ),
     "heroku-api-key": kv("heroku", 36, HEX, clean=V - 1),
     "heroku-api-key-v2": tok("HRKU-AA", WORD, 38),
@@ -274,7 +275,7 @@ CASES: dict[str, Case] = {
     ),
     "jwt-base64": tok(lead("eyJ"), ALNUM, 40),
     "kraken-access-token": Case(
-        f"kraken = +{fill(ALNUM, V - 1)}", (fill(ALNUM, V - 1),), f"kraken = +{fill(ALNUM, V - 2)}"
+        f"kraken = +{fill(ALNUM, V - 1)}", (fill(ALNUM, V - 1),), f"kraken +{fill(ALNUM, V - 2)}"
     ),
     "kubernetes-secret-yaml": Case(
         f"kind: Secret\ndata:\n  db: {fill(B64, 16)}",
@@ -314,7 +315,7 @@ CASES: dict[str, Case] = {
     "nuget-config-password": Case(
         f'<add key="{_NUGET_KEY}" value="{fill(ALNUM, 8)}">',
         (fill(ALNUM, 8),),
-        f'<add key="User" value="{fill(ALNUM, 8)}">',
+        f'<add name="User" value="{fill(ALNUM, 8)}">',
     ),
     "nytimes-access-token": kv("nytimes"),
     "octopus-deploy-api-key": tok("API-", UPPER, 20),
@@ -374,7 +375,7 @@ CASES: dict[str, Case] = {
         fill(HEX, 8),
         ":",
         fill(HEX, 8),
-        clean=f"BUNDLE_GEMS__CONTRIBSYS__COM: {fill(HEX, 7)}:{fill(HEX, 8)}",
+        clean=f"BUNDLE_GEMS__CONTRIBSYS__COM {fill(HEX, 7)}",
     ),
     "sidekiq-sensitive-url": parts(
         fill(HEX, 8), ":", fill(HEX, 8), "@gems.contribsys.com", clean=f"{fill(HEX, 17)} gems.contribsys.com"
@@ -407,7 +408,7 @@ CASES: dict[str, Case] = {
         fill(DIGITS, 9),
         ":",
         fill(ALNUM, 35),
-        clean=f"telegram = {fill(DIGITS, 5)}:{fill(ALNUM, 5)}",
+        clean=f"telegram {fill(DIGITS, 5)}",
     ),
     "travisci-access-token": kv("travis"),
     "twilio-api-key": tok("SK", HEX, 32),
@@ -417,7 +418,7 @@ CASES: dict[str, Case] = {
     "twitter-api-key": kv("twitter"),
     "twitter-api-secret": kv("twitter", 50, clean=V - 1),
     "twitter-bearer-token": parts(
-        "twitter = ", fill(ALNUM, 10), "%2B", fill(ALNUM, 10), clean=f"twitter = {fill(ALNUM, V - 1)}"
+        "twitter = ", fill(ALNUM, 10), "%2B", fill(ALNUM, 10), clean=f"twitter {fill(ALNUM, V - 1)}"
     ),
     "typeform-api-token": kv("typeform"),
     "vault-batch-token": tok("hvb.", WORD, 24),
@@ -447,7 +448,7 @@ FORMS: dict[str, Case] = {
         f"sourcegraph returned {fill(HEX, 40)}", (fill(HEX, 40),), f"sourcegraph returned {fill(HEX, 39)}"
     ),
     "authorization-basic": Case(
-        f"Authorization: Basic {fill(B64, 12)}", (fill(B64, 12),), "Authorization: Basic"
+        f"Authorization: Basic {fill(B64, 12)}", (fill(B64, 12),), "Authorization Basic"
     ),
     "authorization-no-scheme": Case(
         f"Authorization: {fill(ALNUM, 12)}", (fill(ALNUM, 12),), "Authorization:"
@@ -456,21 +457,17 @@ FORMS: dict[str, Case] = {
         f"Authorization: Digest {fill(ALNUM, 12)}", (fill(ALNUM, 12),), "Authorization header missing"
     ),
     "authorization-wide-gap": Case(
-        f"Authorization: Bearer{' ' * 8}{fill(ALNUM, 4)}", (fill(ALNUM, 4),), "Authorization: Bearer"
+        f"Authorization: Bearer{' ' * 8}{fill(ALNUM, 4)}", (fill(ALNUM, 4),), "Authorization Bearer"
     ),
-    "api-key-header": Case(f"X-Api-Key: {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"X-Api-Key: {fill(ALNUM, 7)}"),
-    "make-assign": Case(
-        f"API_TOKEN := {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"API_TOKEN := {fill(ALNUM, 7)}"
-    ),
+    "api-key-header": Case(f"X-Api-Key: {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"X-Api-Key {fill(ALNUM, 7)}"),
+    "make-assign": Case(f"API_TOKEN := {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"API_TOKEN {fill(ALNUM, 7)}"),
     "xml-element": Case(
         f"<client_secret>{fill(ALNUM, 8)}</client_secret>",
         (fill(ALNUM, 8),),
-        f"<client_secret>{fill(ALNUM, 7)}</client_secret>",
+        "<client_secret/>",
     ),
     "bearer": Case(f"sent bearer {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"sent bearers {fill(ALNUM, 7)}"),
-    "comparison": Case(
-        f'if api_key == "{fill(ALNUM, 8)}":', (fill(ALNUM, 8),), f'if api_key == "{fill(ALNUM, 7)}":'
-    ),
+    "comparison": Case(f'if api_key == "{fill(ALNUM, 8)}":', (fill(ALNUM, 8),), "if api_key is None"),
     "curl-user-quoted": Case(
         f'curl --user "tok-EXAMPLE:{fill(ALNUM, 6)} {fill(ALNUM, 6)}"',
         (fill(ALNUM, 6),),
