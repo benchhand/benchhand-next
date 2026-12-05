@@ -14,6 +14,7 @@ near miss is one character short of the floor, or misses the format's marker."""
 from __future__ import annotations
 
 import base64
+import itertools
 import string
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -27,6 +28,8 @@ from benchhand_core.storage.logs import StorageLog, create_log
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
 from benchhand_core.storage.privacy import REDACTED, escaped, redacted, scrubbed
 from benchhand_core.storage.state import StateDatabase
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 ALNUM = string.ascii_letters + string.digits
 UPPER = string.ascii_uppercase + string.digits
@@ -839,6 +842,17 @@ INTACT = {
     "key-inside-a-word": "monkey=assembly-bracket.step",
     "api-inside-a-word": "capital=assembly-bracket.step",
     "vendor-inside-a-word": "global: assembly-bracket.step",
+    # Review r2 medium 8 and round-4 rule 5: a vendor's name or a secret word inside an ordinary word, as a file
+    # name, a key and a phrase, names no secret.
+    "vendor-lob-in-lobster": "lobster=assembly-bracket.step",
+    "vendor-lob-in-a-file-name": "lobster-notes.txt",
+    "key-in-donkey": "donkey: assembly bracket",
+    "key-in-turkey": "turkey = assembly",
+    "key-in-keyboard": "keyboard: assembly-bracket.step",
+    "token-in-tokenizer": "tokenizer=assembly-bracket.step",
+    "auth-in-authority": "authority: assembly bracket",
+    "secret-in-secretary": "secretary = assembly",
+    "vendor-in-a-camel-word": "myLobster: assembly",
 }
 
 
@@ -853,6 +867,264 @@ def test_a_secret_word_inside_an_ordinary_word_keeps_its_value(
     assert path is not None and path.endswith(line) and REDACTED not in path
     host_path = _state_finding(project, home, line).host_path
     assert host_path is not None and host_path.startswith(f"~/{line}/") and REDACTED not in host_path
+
+
+# Round 4: the one invariant. Review r2 (gpt-6.2-sol at 9fe1eb7f) found six recipes that showed a labelled value
+# and two mediums; each case below is planted from `SECRETMARK` and `X` pieces, and no six-character piece of a
+# planted value may be shown on any surface.
+
+_LOGIN_WORD = "pass" + "word"
+"""The common name of a login secret, joined at run time."""
+_S, _X = _SECRET_PIECE, _X_PIECE
+
+RECIPES: dict[str, Case] = {
+    # Finding 1: a leading `@` outside a URL, a compatibility separator, a short value under an explicit label.
+    "leading-at-without-a-url": _whole(f"token: @{_S} {_X}"),
+    "leading-at-after-equals": _whole(f"api_key=@{_S}{_X}"),
+    "fullwidth-colon": _whole(f"token\uff1a{_S} {_X}"),
+    "fullwidth-equals-and-ideographic-spaces": _whole(f"client_secret\u3000\uff1d\u3000{_S} {_X}"),
+    "small-colon": _whole(f"token\ufe55{_S} {_X}"),
+    "double-colon-equals-sign": _whole(f"token\u2a74{_S} {_X}"),
+    "fullwidth-arrow": _whole(f"'secret' \uff1d\uff1e '{_S} {_X}'"),
+    "ratio-sign": _whole(f"token \u2236 {_S} {_X}"),
+    "one-character-value": planted(f"token: {fill(ALNUM, 1)}", fill(ALNUM, 1)),
+    "three-character-value": planted(f"api_key = {fill(ALNUM, 3)}", fill(ALNUM, 3)),
+    "short-vendor-value": planted(f"datadog = {fill(ALNUM, 4)}", fill(ALNUM, 4)),
+    # Finding 2: quote styles the old reader closed early.
+    "triple-double-quotes": _whole(f'token = """{_S}""" {_X}'),
+    "triple-single-quotes": _whole(f"secret = '''{_S}''' {_X}"),
+    "yaml-doubled-single-quote": _whole(f"token: '{_S}'' {_X}'"),
+    "csv-doubled-double-quote": _whole(f'api_key = "{_S}"" {_X}"'),
+    "escaped-backslash-before-the-quote": _whole(f'token = "{_S}\\\\" {_X}"'),
+    # Finding 3: a block indicator, then a comment.
+    "block-indicator-and-a-comment": _whole(f"client_secret: |  # note\n  {_S}\n  {_X}"),
+    "folded-block-indent-and-a-comment": _whole(f"token: >-2 # note\n   {_S}\n   {_X}"),
+    "kept-block-and-a-comment": _whole(f"api_key: |+ #\n {_S}\n\n {_X}\n"),
+    # Finding 4: a header's continuation lines.
+    "digest-continuation-lines": planted(
+        f'Authorization: Digest username="tok-EXAMPLE",\n  response="{_RESPONSE}",\n\tnonce="{_NONCE}"',
+        _RESPONSE,
+        _NONCE,
+    ),
+    "header-continuation-line": _whole(f"X-Api-Key: {_S}\n {_X}"),
+    # Finding 5: YAML and JSON spacing before a Kubernetes Secret's `data` colon.
+    "kubernetes-blank-before-data-colon": _whole(f"kind: Secret\ndata :\n  db: {_S}\n  dc: {_X}"),
+    "kubernetes-tab-before-string-data-colon": _whole(f"kind : Secret\nstringData\t:\n  db: {_S} {_X}"),
+    "kubernetes-json": _whole(f'{{"kind": "Secret", "data": {{"db": "{_S}", "dc": "{_X}"}}}}'),
+    "kubernetes-fullwidth-colon": _whole(f"kind\uff1a Secret\ndata\uff1a\n  db: {_S} {_X}"),
+    # Finding 6: the value attribute before the key attribute that names the secret.
+    "nuget-value-first": _whole(f'<add value="{_S} {_X}" key="{_NUGET_KEY}">'),
+    "nuget-value-first-wrapped": _whole(f'<add\n    value="{_S} {_X}"\n    key="{_NUGET_KEY}">'),
+    "nuget-encrypted-value-first": _whole(f"<add value='{_S}{_X}' key='{_LOGIN_WORD.title()}'>"),
+    "ecs-value-before-name": _whole(f'{{"value": "{_S} {_X}", "name": "DB_{_LOGIN_WORD.upper()}"}}'),
+    "kubernetes-env-name-then-value": _whole(f"env:\n- name: API_TOKEN\n  value: {_S} {_X}"),
+    # Rule 2: a comment, a backslash continuation and a value on the next line go with it.
+    "comment-after-the-value": _whole(f"token = {_S} # {_X}"),
+    "backslash-continuation": _whole(f"TOKEN={_S}\\\n{_X}"),
+    "value-on-the-next-lines": _whole(f"secret:\n  {_S}\n  {_X}"),
+    "many-quotes-before-the-operator": _whole(f"token{chr(34) * 7} = {_S} {_X}"),
+}
+RECIPES_NAMED = sorted(
+    case_id
+    for case_id, case in RECIPES.items()
+    if _name_holds(case.line) and min(map(len, case.planted)) >= 3  # a shorter piece is in any finding's text
+)
+
+
+@pytest.mark.parametrize("case_id", sorted(RECIPES))
+def test_a_review_r2_recipe_shows_no_piece_in_the_log(
+    case_id: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    case = RECIPES[case_id]
+    first, end = _written(anchor, project, home, f"before {case.line}").split("\n")
+    assert _shown_pieces(case, first) == [], first
+    assert first.startswith("before ") and REDACTED in first and end == ""
+
+
+@pytest.mark.parametrize("case_id", RECIPES_NAMED)
+def test_a_review_r2_recipe_shows_no_piece_in_a_file_name_finding(
+    case_id: str, anchor: ProjectAnchor, project: Path
+) -> None:
+    case = RECIPES[case_id]
+    finding = _path_finding(anchor, project, case.line)
+    assert finding.path is not None and REDACTED in finding.path, finding
+    assert _shown_pieces(case, finding.path, repr(finding), finding.model_dump_json()) == []
+
+
+@pytest.mark.parametrize("case_id", RECIPES_NAMED)
+def test_a_review_r2_recipe_shows_no_piece_in_a_state_directory_finding(
+    case_id: str, project: Path, home: Path
+) -> None:
+    case = RECIPES[case_id]
+    finding = _state_finding(project, home, case.line)
+    assert finding.host_path is None or REDACTED in finding.host_path, finding
+    assert _shown_pieces(case, str(finding.host_path), repr(finding), finding.model_dump_json()) == []
+
+
+# Round 4 property tests: labels from the table in any case and compatibility form, every separator form, any
+# quoting, comments, block indicators, deeper-indented lines and attribute pairs; and lines with no label.
+
+_LABELS = sorted(
+    {
+        needle
+        for rule in rules.RULES
+        if isinstance(rule, rules.Assign | rules.Authorization)
+        for needle in rule.needles
+    }
+)
+_PIECES = ("SECRETMARK", "XXXXXX")
+"""What a generated value is made of; neither may be shown."""
+_SEPARATORS = (":", "=", "=>", ":=", "+=", "?=", "::=", "==", ">", ",", "\uff1a", "\uff1d", "\ufe55")
+_SEPARATORS += ("\ufe66", "\u2a74", "\uff1d\uff1e", "\u2236")
+_BLANKS = ("", " ", "\t", "   ", "\u3000", "\u00a0")
+_JOINS = (" ", "!", "#", ";", ",", "\\", "'", '"', "@", "&", "%", "")
+_PLAIN_WORDS = ("lobster", "monkey", "donkey", "turkey", "keyboard", "tokenizer", "authority", "secretary")
+_PLAIN_WORDS += ("capital", "global", "nonlinear", "assembly", "bracket", "step", "river", "stone", "garden")
+_PLAIN_JOINS = (" ", "=", ": ", ".", "-", "_", ", ", " = ", "\n", "\n  ", "\n\t")
+
+
+def _forms(char: str) -> list[str]:
+    """The spellings of one character of a label: either case, and its fullwidth compatibility form."""
+    if char == " ":
+        return [" ", "\u3000"]
+    found = [char.lower(), char.upper()] if char.isalpha() else [char]
+    return [*found, chr(ord(char) - 0x21 + 0xFF01)] if "!" <= char <= "~" else found
+
+
+@st.composite
+def _label(draw: st.DrawFn) -> str:
+    word = draw(st.sampled_from(_LABELS))
+    return "".join(draw(st.sampled_from(_forms(char))) for char in word)
+
+
+@st.composite
+def _value(draw: st.DrawFn) -> str:
+    pieces = draw(st.lists(st.sampled_from(_PIECES), min_size=1, max_size=3))
+    return draw(st.sampled_from(_JOINS)).join(pieces)
+
+
+def _quoted(style: str, value: str) -> str:
+    quotes = {
+        "none": "{}",
+        "single": "'{}'",
+        "double": '"{}"',
+        "triple": '"""{}"""',
+        "triple-single": "'''{}'''",
+        "doubled-single": "'{0}''{0}'",
+        "doubled-double": '"{0}""{0}"',
+        "backslash": '"{0}\\" {0}"',
+        "unterminated": '"{}',
+    }
+    return quotes[style].format(value)
+
+
+@st.composite
+def _labelled_lines(draw: st.DrawFn) -> str:
+    """A line that holds a label from the table and a value made of `_PIECES`, in one of many shapes."""
+    indent = " " * draw(st.integers(0, 3))
+    label, value = draw(_label()), draw(_value())
+    style = draw(st.sampled_from(("none", "single", "double", "triple", "triple-single", "doubled-single")))
+    style = draw(st.sampled_from((style, "doubled-double", "backslash", "unterminated")))
+    shape = draw(st.sampled_from(("assignment", "block", "key-first", "value-first")))
+    before, after = draw(st.sampled_from(_BLANKS)), draw(st.sampled_from(_BLANKS))
+    separator = draw(st.sampled_from(_SEPARATORS))
+    comment = draw(st.sampled_from(("", " # note", " -- note")))
+    if shape == "assignment":
+        line = f"{indent}{label}{before}{separator}{after}{_quoted(style, value)}{comment}"
+    elif shape == "block":
+        line = f"{indent}{label}{before}{separator}{after}{draw(st.sampled_from(('|', '>-', '|2', '>+')))}{comment}"
+    else:
+        attribute = f'{draw(st.sampled_from(("key", "name", "Name", "ParameterKey")))}="{label}"'
+        pair = (attribute, f"value={_quoted(style, value)}")
+        line = f"{indent}<add {' '.join(pair if shape == 'key-first' else reversed(pair))}>{comment}"
+    deeper = draw(st.lists(st.sampled_from((" ", "  ", "\t", "    ")), max_size=3))
+    lines = [f"{indent}{step}{draw(_value())}" for step in deeper]
+    return "\n".join((line, *lines)) if shape != "block" or lines else f"{line}\n{indent} {value}"
+
+
+def _shows_a_piece(*texts: str) -> list[str]:
+    return [piece for piece in _PIECES for text in texts if piece in text]
+
+
+def test_no_labelled_value_reaches_the_log_whatever_its_shape(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    """The invariant, generated: no piece of a labelled value or its deeper lines reaches `StorageLog.write`."""
+    log = create_log(anchor, "storage.log", home=home)
+    assert isinstance(log, StorageLog), log
+
+    @settings(max_examples=400, derandomize=True, database=None, deadline=None)
+    @given(line=_labelled_lines())
+    def write(line: str) -> None:
+        log.write(line)
+        assert _shows_a_piece(persisted.read().decode()) == [], line
+
+    path = project / ".benchhand" / "logs" / "storage.log"
+    with log, path.open("rb") as persisted:
+        write()
+
+
+def test_no_labelled_value_reaches_a_finding_whatever_its_shape(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    """The same, as a file name below `logs/` and as a state directory: in each finding's fields and `repr`."""
+    count = itertools.count()
+
+    @settings(max_examples=60, derandomize=True, database=None, deadline=None)
+    @given(line=_labelled_lines().filter(_name_holds))
+    def plant(line: str) -> None:
+        folder = f"c{next(count)}"
+        named = _path_finding(anchor, project, f"{folder}/{line}")
+        state = _state_finding(project, home, f"{folder}/{line}")
+        for finding in (named, state):
+            shown = (str(finding.path), str(finding.host_path), repr(finding), finding.model_dump_json())
+            assert _shows_a_piece(*shown) == [], (line, finding)
+
+    plant()
+
+
+@st.composite
+def _plain_lines(draw: st.DrawFn) -> str:
+    """A line of ordinary words, the round-4 rule-5 words among them, joined by separators and line breaks."""
+    words = draw(st.lists(st.sampled_from(_PLAIN_WORDS), min_size=1, max_size=6))
+    joins = [draw(st.sampled_from(_PLAIN_JOINS)) for _ in words[1:]]
+    return words[0] + "".join(join + word for join, word in zip(joins, words[1:], strict=True))
+
+
+def test_a_line_with_no_label_is_written_byte_for_byte(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    log = create_log(anchor, "storage.log", home=home)
+    assert isinstance(log, StorageLog), log
+
+    @settings(max_examples=300, derandomize=True, database=None, deadline=None)
+    @given(line=_plain_lines())
+    def write(line: str) -> None:
+        assert rules.find(line).matches == (), line
+        log.write(line)
+        assert persisted.read().decode() == f"{escaped(line)}\n"
+
+    path = project / ".benchhand" / "logs" / "storage.log"
+    with log, path.open("rb") as persisted:
+        write()
+
+
+def test_a_name_with_no_label_is_shown_byte_for_byte(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    count = itertools.count()
+
+    @settings(max_examples=40, derandomize=True, database=None, deadline=None)
+    @given(line=_plain_lines())
+    def plant(line: str) -> None:
+        folder = f"c{next(count)}"
+        path = _path_finding(anchor, project, f"{folder}/{line}").path
+        assert path is not None and path.endswith(f"{folder}/{escaped(line)}") and REDACTED not in path
+        host_path = _state_finding(project, home, f"{folder}/{line}").host_path
+        assert host_path is not None and host_path.startswith(f"~/{folder}/{escaped(line)}/"), host_path
+        assert REDACTED not in host_path
+
+    plant()
 
 
 # Linear work (the scan is no regular expression; each row's work is bounded per character).
@@ -878,13 +1150,30 @@ def _adversarial(needle: str, size: int) -> Iterator[str]:
         f'{needle}: "{needle}=\\"',
         f"{needle}\u200b= ",
         f"{needle}{'9' * 7}:",
+        f"{needle}: |\n  ",
+        f"{needle}:\n{' ' * 7}",
+        f'{needle}="""\'\'',
+        f"<add value=x {needle}='{needle}' ",
     ):
         yield (unit * (size // len(unit) + 1))[:size]
     yield needle + "A" * size
     yield needle + "=" + " " * size
     yield needle + '="' + "\\" * size
+    yield needle + "=" + '"' * size
     yield "A" * size
     yield "-" * size + "begin"
+    yield _staircase(needle, size, rising=True)
+    yield _staircase(needle, size, rising=False)
+    yield needle * (size // (2 * len(needle))) + '"' * (size // 2)
+
+
+def _staircase(needle: str, size: int, *, rising: bool) -> str:
+    """Labelled lines, each indented one more than the last (or one less), so every label heads a block that
+    holds all the lines after it."""
+    lines: list[str] = []
+    while sum(map(len, lines)) < size:
+        lines.append(f"{' ' * len(lines)}{needle}: x\n")
+    return "".join(lines if rising else reversed(lines))[:size]
 
 
 @pytest.mark.parametrize(
@@ -902,7 +1191,7 @@ def test_the_whole_table_takes_linear_work_and_scales_with_the_line() -> None:
     """The table's work on twice the line is at most about twice its work on the line."""
     unit = (
         'token: A ghp_A AKIA -----BEGIN PRIVATE KEY----- kind: secret data: ey. Authorization: Digest a="b"'
-        " 12345: /bot12345 token='a\\' se\u200bcret= "
+        " 12345: /bot12345 token='a\\' se\u200bcret= \n  api_key: |\n    x\n<add value=x key='token'/> "
     )
     short, long = (unit * 64)[:4096], (unit * 128)[:8192]
     work_short, work_long = rules.find(short).work, rules.find(long).work

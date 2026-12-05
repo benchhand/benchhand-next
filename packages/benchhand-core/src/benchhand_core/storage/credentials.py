@@ -166,10 +166,10 @@ _ORDINARY = frozenset(
 no secret. Any other word that holds one still does, so `dbpassword`, `APIKEY` and `masterkey` are keys. A
 vendor's name is matched as a whole token, so it needs no such list."""
 _LONGEST_ORDINARY = max(len(word) for word in _ORDINARY) + 1
-_KEY_ATTRIBUTES = ("key", "name", "variable", "field", "param", "parameter", "setting", "property")
+_KEY_ATTRIBUTES = ("key", "name", "variable", "field", "parameter", "setting")
 """Attributes that name the setting a sibling attribute holds, at the end of a word: NuGet's and .NET's `key`,
-the `name` of a Kubernetes, ECS or HTML entry, CloudFormation's `ParameterKey`, Elastic Beanstalk's
-`OptionName`."""
+the `name` of a Kubernetes, ECS, HTML, Spring or Ant entry (`<param name=...>`, `<property name=...>`),
+CloudFormation's `ParameterKey`, Elastic Beanstalk's `OptionName`."""
 
 _LOOKALIKES = dict(
     zip(
@@ -672,15 +672,25 @@ def _secret_word(scan: Scan, start: int, end: int) -> bool:
 
 
 def _names_secret(scan: Scan, start: int, end: int) -> bool:
-    """`Scan.names_secret`: a secret word, or a vendor's name made of up to three whole tokens in a row."""
+    """`Scan.names_secret`: a secret word, or a vendor's name made of up to three tokens in a row, the tokens cut
+    at every name boundary or only where no letter or digit is, so a name in any case is found."""
     if _secret_word(scan, start, end):
         return True
-    cuts = [at for at in range(start, end + 1) if _boundary(scan.text, at)]
-    scan.work += 4 * (end - start)
-    parts = [scan.folded[left:right] for left, right in itertools.pairwise(cuts) if scan.text[left].isalnum()]
-    return any(
-        "".join(parts[at : at + size]) in _VENDOR_NAMES for size in (1, 2, 3) for at in range(len(parts))
-    )
+    scan.work += 8 * (end - start)
+    for cut in (_boundary, _non_alnum_boundary):
+        cuts = [at for at in range(start, end + 1) if cut(scan.text, at)]
+        parts = [
+            scan.folded[left:right] for left, right in itertools.pairwise(cuts) if scan.text[left].isalnum()
+        ]
+        if any(
+            "".join(parts[at : at + size]) in _VENDOR_NAMES for size in (1, 2, 3) for at in range(len(parts))
+        ):
+            return True
+    return False
+
+
+def _non_alnum_boundary(text: str, at: int) -> bool:
+    return at <= 0 or at >= len(text) or not (text[at - 1].isalnum() and text[at].isalnum())
 
 
 @dataclass(frozen=True, slots=True)
@@ -705,8 +715,8 @@ class Assign:
 @dataclass(frozen=True, slots=True)
 class Authorization:
     """An `Authorization` or `Proxy-Authorization` header's value (RFC 9110), its scheme and a Digest parameter
-    list included (RFC 7616); or, when `standalone`, the credential after an RFC 6750 `Bearer` and its blanks,
-    wherever it is written: each dropped as a labelled value is."""
+    list included (RFC 7616); or, when `standalone`, the credential after an RFC 6750 `Bearer` and its blanks or a
+    separator, wherever it is written: each dropped as a labelled value is."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = ("authorization",)
@@ -716,14 +726,22 @@ class Authorization:
         for needle in self.needles:
             for at in scan.occurrences(needle, True):
                 end = at + len(needle)
-                if not self.standalone:
-                    dropped = _labelled(scan, at, end)
-                elif scan.word_before(at) or (value := scan.run_end(BLANK, end, folded=True)) == end:
-                    continue
-                else:
-                    dropped = None if scan.text[value : value + 1] in _BREAKS else _dropped(scan, at, value)
+                dropped = _labelled(scan, at, end) if not self.standalone else self._scheme(scan, at, end)
                 if dropped is not None:
                     yield dropped
+
+    @staticmethod
+    def _scheme(scan: Scan, at: int, end: int) -> Span | None:
+        """The drop after a standalone scheme word at `at:end`, when blanks or a separator follow it."""
+        if scan.word_before(at):
+            return None
+        value = scan.run_end(BLANK, end, folded=True)
+        found = _separator(scan, value)
+        if found is not None:
+            value = scan.gap(found[1], _OPENERS)
+        elif value == end or scan.text[value : value + 1] in _BREAKS:
+            return None
+        return _dropped(scan, at, value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -743,7 +761,7 @@ class AttributePair:
                 if not _boundary(scan.text, end) or (value := _assigned(scan, at, end)) is None:
                     continue
                 name = scan.skip(value, _QUOTES, 1)
-                name_end = scan.run_end(IDENTIFIER, name, folded=True)
+                name_end = scan.run_end(KEY_NAME, name, folded=True)
                 if name_end > name and scan.names_secret(name, name_end):
                     start, stop = scan.pair_start(at)
                     if stop > start:
