@@ -667,6 +667,24 @@ def test_a_folder_that_cannot_be_created_turns_the_journal_off_with_its_reason(p
     assert_off(open_journal(project), JournalOffReason.folder_unavailable)
 
 
+def test_a_folder_opened_up_before_the_journal_prepares_turns_it_off_and_makes_no_wal(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #207 round 3, finding 5 for the journal: WAL and the table's create change the file and make its
+    sidecars, so they run under the choke point. `.benchhand/` turns group-writable once the checked open returns
+    (monkeypatched into `_shared_open`'s return): the journal is off and the file has no WAL sidecar."""
+    real = journal_module._shared_open
+
+    def opened_up(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        (project / ".benchhand").chmod(0o775)
+        return result
+
+    monkeypatch.setattr(journal_module, "_shared_open", opened_up)
+    assert_off(open_journal(project), JournalOffReason.folder_unavailable)
+    assert not (project / ".benchhand" / "state.sqlite-wal").exists()
+
+
 def test_a_torn_file_turns_the_journal_off_with_its_reason(project: Path) -> None:
     (project / ".benchhand").mkdir()
     (project / ".benchhand" / "state.sqlite").write_bytes(b"not a database, " * 512)

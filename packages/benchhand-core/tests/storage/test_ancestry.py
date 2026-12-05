@@ -616,8 +616,12 @@ def test_a_failed_acl_query_refuses_and_is_never_taken_as_no_acl(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
 ) -> None:
     """`EBADF`, what `fgetxattr` gives on a search-only (`O_PATH`) handle, is a failed query like any other errno
-    but a proven `ENODATA` (PR #207 round 3, lead ruling)."""
-    _getxattr_on(monkeypatch, project, _raises(code))
+    but a proven `ENODATA` (PR #207 round 3, lead ruling). Only the POSIX ACL name fails; the others are absent."""
+
+    def answer(name: str) -> bytes:
+        raise OSError(code if name == "system.posix_acl_access" else errno.ENODATA, "failed")
+
+    _getxattr_on(monkeypatch, project, answer)
     refused = _unprotected(_write(project), tmp_path, ancestry.ACL_UNCHECKED)
     assert f"({errno.errorcode[code]})" in refused.finding.message
 
