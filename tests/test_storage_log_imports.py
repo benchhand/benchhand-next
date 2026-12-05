@@ -10,8 +10,11 @@ it adds itself to `ALLOWED` here, with the bead that reviewed it.
 
 An import site is any `import` of the module, any `from` import of it or of its names through
 `benchhand_core.storage`, a relative import that resolves to either, or a string that names the module, as
-`importlib.import_module` takes it. The walk reads every Python file of the repository with `ast`, but the
-prototype in `reference/`, the tests and the installed environments.
+`importlib.import_module` takes it. A dynamic import, `__import__` or `importlib.import_module`, is one too when
+its literal arguments resolve to the module or to its names through the package, or when any argument that
+decides the module is no literal, unless `COMPUTED` lists that call as reviewed; so is any other use of either
+function, bound to a new name or passed on, which hides its calls. The walk reads every Python file of the
+repository with `ast`, but the prototype in `reference/`, the tests and the installed environments.
 """
 
 from __future__ import annotations
@@ -32,6 +35,22 @@ SKIPPED = frozenset({".git", ".venv", "node_modules", "__pycache__", "reference"
 """Folders the walk doesn't enter: version control, installed environments, the prototype and every test folder."""
 ALLOWED: frozenset[str] = frozenset()
 """Files outside `benchhand_core/storage/` allowed to import the log writer, relative to the repository."""
+DYNAMIC = frozenset({"__import__", "import_module"})
+"""The functions that import a module by a name given at run time."""
+COMPUTED: dict[tuple[str, str], str] = {
+    ("packages/benchhand-core/src/benchhand_core/config/limits.py", "owner"): (
+        "each owner `LIMIT_OWNERS` lists, a tuple of string literals, which the string check reads"
+    ),
+    ("packages/benchhand-core/src/benchhand_core/middleware/validation.py", "module_name"): (
+        "a generated contract model's module, always below `benchhand_contracts.models`"
+    ),
+    ("tools/gen/contracts_gen/tools.py", "f'{package}.{DESCRIPTOR_MODULE}'"): (
+        "the descriptor module of a generated models package the generator loads from its own folder"
+    ),
+    ("tools/probe/probe.py", "name"): "each of a literal tuple of the MCP SDK's modules",
+}
+"""Reviewed dynamic imports whose module name is computed, by file and the argument's source, with why none can
+be the log writer. Another computed call, in these files too, is an import site."""
 
 
 def python_files(root: Path) -> Iterator[Path]:
@@ -65,8 +84,90 @@ def _imports_log(node: ast.AST, package: list[str]) -> bool:
         module = _absolute(node, package)
         if module == MODULE or module.startswith(f"{MODULE}."):
             return True
+        if module == "importlib" and any(alias.name in DYNAMIC and alias.asname for alias in node.names):
+            return True  # a dynamic importer bound to another name hides its calls
         return module == PACKAGE and any(alias.name in NAMES for alias in node.names)
     return isinstance(node, ast.Constant) and isinstance(node.value, str) and MODULE in node.value
+
+
+def _logs_module(module: str, names: set[str] | None) -> bool:
+    """Whether importing `module`, taking `names` from it (None: names no literal gives), imports the log."""
+    if module == MODULE or module.startswith(f"{MODULE}."):
+        return True
+    return module == PACKAGE and (names is None or bool(names & NAMES))
+
+
+def _literal(node: ast.expr | None) -> str | None:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _literal_names(node: ast.expr | None) -> set[str] | None:
+    """The names a `fromlist` literal holds; an empty set for none; None when it is no literal."""
+    if node is None or (isinstance(node, ast.Constant) and node.value is None):
+        return set()
+    if isinstance(node, ast.List | ast.Tuple | ast.Set):
+        names = [_literal(item) for item in node.elts]
+        return None if None in names else {name for name in names if name is not None}
+    return None
+
+
+def _argument(call: ast.Call, index: int, keyword: str) -> ast.expr | None:
+    if len(call.args) > index:
+        return call.args[index]
+    return next((item.value for item in call.keywords if item.arg == keyword), None)
+
+
+def _relative(name: str, level: int, package: list[str]) -> str:
+    base = package[: len(package) - level + 1] if level <= len(package) else []
+    return ".".join([*base, *([name] if name else [])])
+
+
+def _dunder_import(call: ast.Call, package: list[str]) -> bool:
+    """`__import__(name, globals, locals, fromlist, level)`: an import site unless its literals resolve elsewhere."""
+    name, level = _literal(_argument(call, 0, "name")), _argument(call, 4, "level")
+    if name is None or (level is not None and not isinstance(level, ast.Constant)):
+        return True
+    depth = 0 if level is None else level.value
+    if not isinstance(depth, int):
+        return True
+    module = name if depth == 0 else _relative(name, depth, package)
+    return _logs_module(module, _literal_names(_argument(call, 3, "fromlist")))
+
+
+def _import_module(call: ast.Call) -> bool:
+    """`importlib.import_module(name, package)`: an import site unless its literals resolve elsewhere."""
+    name, anchor = _literal(_argument(call, 0, "name")), _argument(call, 1, "package")
+    if name is None or (anchor is not None and _literal(anchor) is None):
+        return True
+    dots = len(name) - len(name.lstrip("."))
+    if dots:
+        base = (_literal(anchor) or "").split(".")
+        name = ".".join([*base[: len(base) - dots + 1], name[dots:]])
+    return _logs_module(name, set())
+
+
+def _dynamic(node: ast.AST) -> str | None:
+    """The dynamic importer `node` names, as a bare name or an attribute; None for any other node."""
+    if isinstance(node, ast.Name) and node.id in DYNAMIC:
+        return node.id
+    if isinstance(node, ast.Attribute) and node.attr in DYNAMIC:
+        return node.attr
+    return None
+
+
+def _dynamic_sites(tree: ast.AST, rel: str, package: list[str]) -> Iterator[ast.AST]:
+    """Each dynamic import in `tree` that is an import site, and each use of a dynamic importer but a call."""
+    called: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or (kind := _dynamic(node.func)) is None:
+            continue
+        called.add(id(node.func))
+        argument = _argument(node, 0, "name")
+        if argument is not None and (rel, ast.unparse(argument)) in COMPUTED:
+            continue
+        if _dunder_import(node, package) if kind == "__import__" else _import_module(node):
+            yield node
+    yield from (node for node in ast.walk(tree) if _dynamic(node) is not None and id(node) not in called)
 
 
 def import_sites(root: Path) -> list[str]:
@@ -76,9 +177,10 @@ def import_sites(root: Path) -> list[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         package = _package(root, path)
         rel = path.relative_to(root).as_posix()
-        lines = (node for node in ast.walk(tree) if _imports_log(node, package))
+        lines = [node for node in ast.walk(tree) if _imports_log(node, package)]
+        lines.extend(_dynamic_sites(tree, rel, package))
         sites.extend(f"{rel}:{getattr(node, 'lineno', 0)}" for node in lines if rel not in ALLOWED)
-    return sorted(sites)
+    return sorted(set(sites))
 
 
 def test_no_production_code_imports_the_storage_log_writer() -> None:
@@ -106,6 +208,15 @@ def _tree(root: Path, files: dict[str, str]) -> Path:
         "from ..storage.logs import StorageLog\n",
         "from ..storage import logs\n",
         "import importlib\nlog = importlib.import_module('benchhand_core.storage.logs')\n",
+        "logs = __import__('benchhand_core.storage', fromlist=['logs'])\n",
+        "log = __import__('benchhand_core.storage', globals(), locals(), ('StorageLog',), 0)\n",
+        "log = __import__('storage.logs', globals(), locals(), ['create_log'], 2)\n",
+        "names = ['logs']\nlog = __import__('benchhand_core.storage', fromlist=names)\n",
+        "import importlib\nname = 'benchhand_core.storage' + '.logs'\nlog = importlib.import_module(name)\n",
+        "import importlib\nlog = importlib.import_module(f'{__package__}.logs')\n",
+        "from importlib import import_module\nlog = import_module('.logs', 'benchhand_core.storage')\n",
+        "import importlib\nload = importlib.import_module\n",
+        "from importlib import import_module as load\n",
     ],
 )
 def test_a_planted_import_is_found(tmp_path: Path, source: str) -> None:
@@ -126,3 +237,24 @@ def test_the_storage_package_and_the_tests_may_import_it(tmp_path: Path) -> None
         },
     )
     assert import_sites(root) == []
+
+
+def test_a_literal_dynamic_import_of_another_module_is_no_site(tmp_path: Path) -> None:
+    source = (
+        "import importlib\n"
+        "importlib.import_module('benchhand_core.storage.paths')\n"
+        "importlib.import_module('.paths', 'benchhand_core.storage')\n"
+        "importlib.import_module('benchhand_core.storage')\n"
+        "__import__('json')\n"
+        "__import__('benchhand_core.storage', fromlist=['paths'])\n"
+        "__import__('storage.state', globals(), locals(), ['StateDatabase'], 2)\n"
+    )
+    root = _tree(tmp_path, {"packages/core/src/benchhand_core/flow/edge.py": source})
+    assert import_sites(root) == []
+
+
+def test_only_the_reviewed_computed_import_of_a_file_is_allowed(tmp_path: Path) -> None:
+    reviewed = next(path for path, argument in COMPUTED if argument == "owner")
+    source = "import importlib\nimportlib.import_module(owner)\nimportlib.import_module(other)\n"
+    root = _tree(tmp_path, {reviewed: source})
+    assert import_sites(root) == [f"{reviewed}:3"]

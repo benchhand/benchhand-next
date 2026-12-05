@@ -467,7 +467,7 @@ FORMS: dict[str, Case] = {
         (fill(ALNUM, 8),),
         f"<client_secret>{fill(ALNUM, 7)}</client_secret>",
     ),
-    "bearer": Case(f"sent bearer {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"sent bearer {fill(ALNUM, 7)}"),
+    "bearer": Case(f"sent bearer {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"sent bearers {fill(ALNUM, 7)}"),
     "comparison": Case(
         f'if api_key == "{fill(ALNUM, 8)}":', (fill(ALNUM, 8),), f'if api_key == "{fill(ALNUM, 7)}":'
     ),
@@ -599,7 +599,7 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
         ),
         pytest.param(
             f"client_secret={fill(ALNUM, 12)}@example.invalid",
-            f"{REDACTED}@example.invalid",
+            f"{REDACTED}@{REDACTED}",
             id="before-an-at",
         ),
         pytest.param(
@@ -608,8 +608,8 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
             id="beside-a-url",
         ),
         pytest.param(
-            f"token: {fill(ALNUM, 12)} https://someone:tok-EXAMPLE@example.invalid/p",
-            f"token: {REDACTED} https://example.invalid/p",
+            f"https://someone:tok-EXAMPLE@example.invalid/p token: {fill(ALNUM, 12)}",
+            f"https://example.invalid/p token: {REDACTED}",
             id="with-url-userinfo",
         ),
         pytest.param("a \ue000 b", f"a {REDACTED} b", id="the-mask-itself"),
@@ -649,24 +649,27 @@ def test_a_credential_in_a_file_name_reaches_no_refusal_finding(
     case_id: str, anchor: ProjectAnchor, project: Path
 ) -> None:
     case = ALL[case_id]
-    planted = project / ".benchhand" / "logs" / case.line
-    planted.parent.mkdir(parents=True, exist_ok=True)
-    planted.symlink_to(project / "elsewhere")
+    finding = _path_finding(anchor, project, case.line)
+    assert finding.path is not None, finding  # named, and redacted rather than left out
+    _assert_shows_none(case, finding, finding.path)
+
+
+def _path_finding(anchor: ProjectAnchor, project: Path, name: str) -> Finding:
+    """The finding that refuses `name` below `logs/`, planted as a link out of the project."""
+    link = project / ".benchhand" / "logs" / name
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(project / "elsewhere")
     root = anchor.root(RootName.logs)
     assert isinstance(root, SafeRoot), root
     with root:
-        refused = root.open_file(case.line)
+        refused = root.open_file(name)
     assert isinstance(refused, PathRefusal), refused
-    assert refused.finding.path is not None, refused.finding  # named, and redacted rather than left out
-    _assert_shows_none(case, refused.finding, refused.finding.path)
+    return refused.finding
 
 
-@pytest.mark.parametrize("case_id", NAMED)
-def test_a_credential_in_a_state_directory_reaches_no_host_path(
-    case_id: str, project: Path, home: Path
-) -> None:
-    case = ALL[case_id]
-    state_dir = home / case.line
+def _state_finding(project: Path, home: Path, name: str) -> Finding:
+    """The finding a state directory at `name` below the home folder gives, when it names another project."""
+    state_dir = home / name
     layout = ProjectLayout(project.resolve())
     layout.state_subfolder(state_dir).mkdir(parents=True)
     layout.state_project_file(state_dir).write_text(f"{project.parent}/someone-else\n")
@@ -676,7 +679,165 @@ def test_a_credential_in_a_state_directory_reaches_no_host_path(
     assert isinstance(opening.state, StateUnavailable), opening
     (finding,) = opening.findings
     assert finding.code == "state.foreign_project"
+    return finding
+
+
+@pytest.mark.parametrize("case_id", NAMED)
+def test_a_credential_in_a_state_directory_reaches_no_host_path(
+    case_id: str, project: Path, home: Path
+) -> None:
+    case = ALL[case_id]
+    finding = _state_finding(project, home, case.line)
     _assert_shows_none(case, finding, finding.host_path)
+
+
+# Review r1 (round 3): whole assignment values, a folded key name, Digest parameters, a bearer token of any length,
+# an AWS id inside a word, a bare Telegram token and its Bot API path. Each value is built of `SECRETMARK` and `X`
+# pieces, and no six-character piece of one may be shown.
+
+_SECRET_PIECE = fill(ALNUM, 10)
+_X_PIECE = "X" * 6
+_PHRASE = f"{_SECRET_PIECE} {_X_PIECE}! #{_X_PIECE}, {_X_PIECE}"
+"""A value with spaces and punctuation in it."""
+_VALUE = fill(ALNUM, 12)
+_BOT_ID = fill(DIGITS, 9)
+_BOT_SECRET = fill(WORD, 35)
+_NONCE, _RESPONSE, _CNONCE = fill(ALNUM, 16), fill(ALNUM, 32), fill(ALNUM, 14)
+
+
+def planted(line: str, *values: str) -> Case:
+    """A line whose `values` may not be shown; these cases have no near miss of their own."""
+    return Case(line, values, "")
+
+
+def _whole(line: str) -> Case:
+    return planted(line, _SECRET_PIECE, _X_PIECE)
+
+
+WHOLE: dict[str, Case] = {
+    # Finding 1: the whole value, whatever blanks come before it and whatever it holds.
+    "six-blanks-after-equals": planted(f"client_secret ={' ' * 6}{_VALUE}", _VALUE),
+    "tabs-after-colon": planted(f"api_key:{chr(9) * 9}{_VALUE}", _VALUE),
+    "blanks-before-the-operator": planted(f"auth_token{' ' * 40}= {_VALUE}", _VALUE),
+    "make-assign-wide-gap": planted(f"API_TOKEN :={' ' * 7}{_VALUE}", _VALUE),
+    "double-quoted-phrase": _whole(f'api_key = "{_PHRASE}"'),
+    "single-quoted-punctuation": _whole(f"token: '{_SECRET_PIECE}!;,&{_X_PIECE}'"),
+    "backtick-quoted-phrase": _whole(f"secret_value=`{_PHRASE}`"),
+    "arrow-quoted-phrase": _whole(f"'secret' =>{' ' * 6}'{_PHRASE}'"),
+    "escaped-double-quote": _whole(f'{{"auth_token": "{_SECRET_PIECE}\\" {_X_PIECE}"}}'),
+    "escaped-single-quote": _whole(f"token = '{_SECRET_PIECE}\\' {_X_PIECE}'"),
+    "unquoted-phrase": _whole(f"client_secret: {_PHRASE}"),
+    "unquoted-punctuation": _whole(f"api_key={_SECRET_PIECE}!{_X_PIECE}#X"),
+    "punctuation-first": _whole(f"token=!{_SECRET_PIECE}{_X_PIECE}"),
+    "plus-equals-phrase": _whole(f"token += {_PHRASE}"),
+    "yaml-block-scalar": _whole(f"client_secret: |-\n  {_PHRASE}\n  {_X_PIECE}"),
+    # Finding 1: a key name with a lookalike, a compatibility form, an accent or an invisible character in it.
+    "cyrillic-letter-in-the-needle": planted(f"t\u043eken = {_VALUE}", _VALUE),
+    "cyrillic-letter-after-the-needle": planted(f"secret_v\u0430lue = {_VALUE}", _VALUE),
+    "greek-capital-in-the-needle": planted(f"\u0391PI = {_VALUE}", _VALUE),
+    "fullwidth-letter": planted(f"\uff53ecret = {_VALUE}", _VALUE),
+    "precomposed-accent": planted(f"s\u00e9cret = {_VALUE}", _VALUE),
+    "combining-accent": planted(f"se\u0301cret = {_VALUE}", _VALUE),
+    "zero-width-space": planted(f"tok\u200ben: {_VALUE}", _VALUE),
+    # Finding 2: an `Authorization` header's whole credential, and a bearer token of any length.
+    "digest-parameters": planted(
+        f'Authorization: Digest username="tok-EXAMPLE", realm="example.invalid", nonce="{_NONCE}", uri="/",'
+        f' response="{_RESPONSE}", cnonce="{_CNONCE}", qop=auth, nc=00000001',
+        _NONCE,
+        _RESPONSE,
+        _CNONCE,
+    ),
+    "proxy-digest": planted(
+        f'Proxy-Authorization: Digest username="tok-EXAMPLE", response="{_RESPONSE}", nonce={_NONCE}',
+        _RESPONSE,
+        _NONCE,
+    ),
+    "digest-in-json": planted(
+        f'{{"Authorization": "Digest username=\\"tok-EXAMPLE\\", response=\\"{_RESPONSE}\\",'
+        f' cnonce=\\"{_CNONCE}\\""}}',
+        _RESPONSE,
+        _CNONCE,
+    ),
+    "short-bearer": planted(f"Bearer {fill(ALNUM, 6)}", fill(ALNUM, 6)),
+    "short-bearer-in-prose": planted(f"sent bearer {fill(ALNUM, 3)}", fill(ALNUM, 3)),
+    # Finding 3: an AWS access key id inside a word, and Telegram's bare token and Bot API path.
+    "aws-after-an-underscore": planted(f"id_AKIA{fill(UPPER, 16)}", fill(UPPER, 16)),
+    "aws-after-a-digit": planted(f"9ASIA{fill(UPPER, 16)}", fill(UPPER, 16)),
+    "aws-after-a-letter": planted(f"xAKIA{fill(UPPER, 16)}", fill(UPPER, 16)),
+    "telegram-bare": planted(f"{_BOT_ID}:{_BOT_SECRET}", _BOT_ID, _BOT_SECRET),
+    "telegram-bot-api-url": planted(
+        f"https://api.example.invalid/bot{_BOT_ID}:{_BOT_SECRET}/getMe", _BOT_ID, _BOT_SECRET
+    ),
+    "telegram-bot-api-path": planted(
+        f"api.example.invalid/bot{_BOT_ID}:{_BOT_SECRET}/getMe", _BOT_ID, _BOT_SECRET
+    ),
+    "telegram-bot-api-encoded": planted(
+        f"https://api.example.invalid/bot{_BOT_ID}%3A{_BOT_SECRET}/getMe", _BOT_ID, _BOT_SECRET
+    ),
+}
+
+WHOLE_NAMED = sorted(case_id for case_id, case in WHOLE.items() if _name_holds(case.line))
+
+
+def _pieces(case: Case) -> list[str]:
+    """Each six-character piece of each planted value, or the whole value when it is shorter."""
+    return sorted({value[at : at + 6] for value in case.planted for at in range(max(1, len(value) - 5))})
+
+
+def _shown_pieces(case: Case, *texts: str) -> list[str]:
+    return [piece for piece in _pieces(case) for text in texts if piece in text]
+
+
+@pytest.mark.parametrize("case_id", sorted(WHOLE))
+def test_a_log_line_shows_no_piece_of_a_whole_value(
+    case_id: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    case = WHOLE[case_id]
+    first, end = _written(anchor, project, home, f"before {case.line}").split("\n")
+    assert _shown_pieces(case, first) == [], first
+    assert first.startswith("before ") and REDACTED in first and end == ""
+
+
+@pytest.mark.parametrize("case_id", WHOLE_NAMED)
+def test_a_file_name_finding_shows_no_piece_of_a_whole_value(
+    case_id: str, anchor: ProjectAnchor, project: Path
+) -> None:
+    case = WHOLE[case_id]
+    finding = _path_finding(anchor, project, case.line)
+    assert finding.path is not None and REDACTED in finding.path, finding
+    assert _shown_pieces(case, finding.path, repr(finding), finding.model_dump_json()) == []
+
+
+@pytest.mark.parametrize("case_id", WHOLE_NAMED)
+def test_a_state_directory_finding_shows_no_piece_of_a_whole_value(
+    case_id: str, project: Path, home: Path
+) -> None:
+    case = WHOLE[case_id]
+    finding = _state_finding(project, home, case.line)
+    assert finding.host_path is None or REDACTED in finding.host_path, finding
+    assert _shown_pieces(case, str(finding.host_path), repr(finding), finding.model_dump_json()) == []
+
+
+# Review r1 finding 5: a secret word inside an ordinary word names no secret, so its value is shown whole.
+
+INTACT = {
+    "key-inside-a-word": "monkey=assembly-bracket.step",
+    "api-inside-a-word": "capital=assembly-bracket.step",
+    "vendor-inside-a-word": "global: assembly-bracket.step",
+}
+
+
+@pytest.mark.parametrize("case_id", sorted(INTACT))
+def test_a_secret_word_inside_an_ordinary_word_keeps_its_value(
+    case_id: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    line = INTACT[case_id]
+    assert rules.find(line).matches == ()
+    assert _written(anchor, project, home, line) == f"{line}\n"
+    path = _path_finding(anchor, project, line).path
+    assert path is not None and path.endswith(line) and REDACTED not in path
+    host_path = _state_finding(project, home, line).host_path
+    assert host_path is not None and host_path.startswith(f"~/{line}/") and REDACTED not in host_path
 
 
 # Linear work (the scan is no regular expression; each row's work is bounded per character).
@@ -687,7 +848,8 @@ WORK_PER_CHAR = 64
 
 def _adversarial(needle: str, size: int) -> Iterator[str]:
     """Lines that make a naive scan rescan: the needle over and over, bare, after an operator, before a long run
-    or a near-miss run, and runs with no needle at all."""
+    or a near-miss run, a quote, an escape or a gap that never closes, an invisible character, and runs with no
+    needle at all."""
     for unit in (
         needle,
         f"{needle}=",
@@ -695,9 +857,17 @@ def _adversarial(needle: str, size: int) -> Iterator[str]:
         f"{needle}{'A' * 7} ",
         f"{needle}-{needle}.",
         f"{needle} ",
+        f'{needle}="',
+        f"{needle}= '\\",
+        f"{needle}:{' ' * 9}",
+        f'{needle}: "{needle}=\\"',
+        f"{needle}\u200b= ",
+        f"{needle}{'9' * 7}:",
     ):
         yield (unit * (size // len(unit) + 1))[:size]
     yield needle + "A" * size
+    yield needle + "=" + " " * size
+    yield needle + '="' + "\\" * size
     yield "A" * size
     yield "-" * size + "begin"
 
@@ -715,7 +885,10 @@ def test_each_rule_takes_linear_work_on_an_adversarial_line(index: int) -> None:
 
 def test_the_whole_table_takes_linear_work_and_scales_with_the_line() -> None:
     """The table's work on twice the line is at most about twice its work on the line."""
-    unit = "token: A ghp_A AKIA -----BEGIN PRIVATE KEY----- kind: secret data: ey."
+    unit = (
+        'token: A ghp_A AKIA -----BEGIN PRIVATE KEY----- kind: secret data: ey. Authorization: Digest a="b"'
+        " 12345: /bot12345 token='a\\' se\u200bcret= "
+    )
     short, long = (unit * 64)[:4096], (unit * 128)[:8192]
     work_short, work_long = rules.find(short).work, rules.find(long).work
     assert work_long <= 2.2 * work_short
