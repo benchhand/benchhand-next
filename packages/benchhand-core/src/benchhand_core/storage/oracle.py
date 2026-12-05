@@ -120,6 +120,7 @@ from types import TracebackType
 
 from benchhand_core.storage import git as git_module
 from benchhand_core.storage.git import GitFailure, GitRunError, GitStore, digest_git, run_git
+from benchhand_core.storage.index import Index
 from benchhand_core.storage.plain import PlainRefused, read_plain
 from benchhand_core.storage.repository import Repository
 
@@ -133,6 +134,7 @@ __all__ = [
     "PROBE",
     "Answers",
     "Isolation",
+    "MissingObject",
     "Origin",
     "Scratch",
     "Unconverted",
@@ -142,6 +144,7 @@ __all__ = [
     "answers",
     "attribute_views",
     "batches",
+    "blob_id",
     "decoded",
     "environment",
     "fed",
@@ -189,28 +192,26 @@ Answers = dict[str, tuple[str, ...]]  # each path's values of `ATTRIBUTES`, in t
 _BATCH = 1000  # paths per git call, so that each call's answer stays far below `GIT_OUTPUT_LIMIT`
 _ATTRIBUTE_FILE = ".gitattributes"
 _MANAGED_ATTRIBUTES = f".benchhand/{_ATTRIBUTE_FILE}"
-_ATTRIBUTE_FILES = f":(top,glob)**/{_ATTRIBUTE_FILE}"
-_SPARSE = "core.sparsecheckout"
 # git-config(1), git 2.46: `attr.tree` names a tree git reads every attribute from instead of the working tree's
 # and the index's `.gitattributes`. Git 2.39 has no such key; any value refuses, the stricter side.
 _ATTRIBUTE_TREE = "attr.tree"
-_UNFORWARDED = (_SPARSE, _ATTRIBUTE_TREE)
+_UNFORWARDED = (_ATTRIBUTE_TREE,)
 _SETTINGS = "^(" + "|".join(re.escape(key) for key in (*FORWARDED, *_UNFORWARDED)) + ")$"
-_FALSE = frozenset({"false", "no", "off", "0", ""})  # git-config(1): a boolean's false spellings
 _ATTRIBUTES_FILE_KEY = "core.attributesfile"
-_NO_SPLIT_INDEX = (
-    "-c",
-    "core.splitIndex=false",
-)  # a split index would write its shared part into the repository
 NO_DRIVERS = tuple(
     part
     for name in ("lfs", "unset", "unspecified")
     for setting in ("clean=", "smudge=", "process=", "required=false")
     for part in ("-c", f"filter.{name}.{setting}")
 )
-_STATE_DRIVERS = r"^(filter|diff|merge)\.(unset|unspecified)\."
+# A filter driver named `unset` or `unspecified`, which `git check-attr` can't tell from none. A diff or merge driver
+# of either name is no matter: no command of the check runs one (bhn-gqey.4, ruling 1).
+_STATE_DRIVERS = r"^filter\.(unset|unspecified)\."
 _OBJECT_ID = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?\n")
-_ENTRY = re.compile(r"([A-Za-z]) ([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([0-3])")
+_REGULAR = 0o100644
+_BOM = (
+    b"\xef\xbb\xbf"  # git strips it from a `.gitattributes`' first line alone (attr.c `read_attr_from_file`)
+)
 _READ_CHUNK = 65536
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -220,7 +221,6 @@ class Unsure(enum.Enum):
 
     attribute_file = "attribute_file"  # a `.gitattributes` git reads that can't be copied as git reads it
     attributes_file_setting = "attributes_file_setting"  # `core.attributesFile` names a relative path
-    sparse = "sparse"  # a sparse checkout, in which git skips the index's `.gitattributes` outside it
     attribute_tree = "attribute_tree"  # `attr.tree`: git 2.46 and later read attributes from that tree
     attribute_source = (
         "attribute_source"  # `GIT_ATTR_SOURCE` in benchhand's own environment (git 2.41 and later)
@@ -237,6 +237,11 @@ class Unjudged(Exception):
     def __init__(self, reason: Unsure) -> None:
         super().__init__(reason.value)
         self.reason = reason
+
+
+class MissingObject(Exception):
+    """Git couldn't read an object the check must read: the last commit's tree, a tree below it or a
+    `.gitattributes` blob."""
 
 
 def decoded(field: bytes) -> str:
@@ -301,7 +306,8 @@ class Scratch:
 class Isolation:
     """What every call in a view shares: the project folder `root`, its repository, the `-c` settings forwarded
     from the real configuration, the names of the keys among them, the check's `Scratch`, the `.gitattributes`
-    budget every read and every copy is charged to, and the forwarded `core.attributesFile` value, if any."""
+    budget every read and every copy is charged to, the one snapshot of the index (`storage.index`), and the
+    forwarded `core.attributesFile` value, if any."""
 
     root: Path
     repository: Repository
@@ -309,6 +315,7 @@ class Isolation:
     forwarded: frozenset[str]
     scratch: Scratch
     budget: _Budget
+    index: Index
     attributes_file: str | None = None
 
 
@@ -329,22 +336,20 @@ def _settings(output: bytes) -> dict[str, str | None]:
 
 
 def _usable(values: Mapping[str, str | None]) -> None:
-    """Refuses a sparse checkout, an attribute tree, and a `core.attributesFile` git would read relative to where
-    it runs."""
+    """Refuses an attribute tree, and a `core.attributesFile` git would read relative to where it runs. A sparse
+    checkout is judged path by path (bhn-gqey.4, ruling 7): a `.gitattributes` on a queried path that is
+    skip-worktree in the index refuses (`_indexed`)."""
     if _ATTRIBUTE_TREE in values:
         raise Unjudged(Unsure.attribute_tree)
-    if _SPARSE in values:
-        value = values[_SPARSE]
-        if value is None or value.lower() not in _FALSE:
-            raise Unjudged(Unsure.sparse)
     if _ATTRIBUTES_FILE_KEY in values:
         value = values[_ATTRIBUTES_FILE_KEY]
         if value is None or not (value.startswith("~") or os.path.isabs(value)):
             raise Unjudged(Unsure.attributes_file_setting)
 
 
-def isolation(root: Path, repository: Repository, scratch: Scratch) -> Isolation:
-    """The effective value of each `FORWARDED` key in the real configuration, as `-c` settings."""
+def isolation(root: Path, repository: Repository, scratch: Scratch, index: Index) -> Isolation:
+    """The effective value of each `FORWARDED` key in the real configuration, as `-c` settings, and `index`, the
+    one snapshot every view reads its `.gitattributes` entries from."""
     output = run_git(root, ["config", "-z", "--get-regexp", _SETTINGS], accept=(0, 1))
     values = _settings(output)
     _usable(values)
@@ -361,6 +366,7 @@ def isolation(root: Path, repository: Repository, scratch: Scratch) -> Isolation
         frozenset(forwarded),
         scratch,
         _Budget(),
+        index,
         forwarded.get(_ATTRIBUTES_FILE_KEY),
     )
 
@@ -454,31 +460,19 @@ def _attribute_paths(tops: Sequence[str]) -> frozenset[str]:
     return frozenset(f"{folder}/{_ATTRIBUTE_FILE}" if folder else _ATTRIBUTE_FILE for folder in folders)
 
 
-def _listed(root: Path, index: Path | None = None) -> bytes:
-    """`git ls-files -v -s -z` of every `.gitattributes` in the index, or in the throwaway `index`."""
-    store = GitStore(index=index, user_config=False)
-    return run_git(root, ["ls-files", "-v", "-s", "-z", "--full-name", "--", _ATTRIBUTE_FILES], store=store)
-
-
-def _indexed(listed: bytes, wanted: frozenset[str]) -> dict[str, str]:
-    """The blob of each of `wanted` that `git ls-files -v -s -z` output holds. An entry with any tag but `H`
-    (assume-unchanged, skip-worktree, ...: git-ls-files(1) `-t`, `-v`), at any stage but 0 or any mode but
-    100644 is one git reads otherwise or not at all: `Unjudged`."""
-    entries = listed.split(b"\0")
-    if entries.pop() != b"":
-        raise GitRunError(GitFailure.unreadable)
+def _indexed(index: Index, wanted: frozenset[str]) -> dict[str, str]:
+    """The blob of each of `wanted` the index snapshot holds (`storage.index`; no git reads the real index). An
+    entry marked assume-unchanged, skip-worktree or intent-to-add, at any stage but 0 or any mode but 100644 is
+    one git reads otherwise or not at all: `Unjudged`."""
     found: dict[str, str] = {}
-    for entry in entries:
-        meta, tab, name = entry.partition(b"\t")
-        fields = _ENTRY.fullmatch(decoded(meta))
-        if not tab or fields is None:
-            raise GitRunError(GitFailure.unreadable)
-        path = decoded(name)
+    for entry in index.entries:
+        path = decoded(entry.name)
         if path not in wanted:
             continue
-        if fields[1] != "H" or fields[2] != "100644" or fields[4] != "0" or path in found:
+        flagged = entry.assume_valid or entry.skip_worktree or entry.intent_to_add
+        if flagged or entry.stage != 0 or entry.mode != _REGULAR or path in found:
             raise Unjudged(Unsure.attribute_file)
-        found[path] = fields[3]
+        found[path] = entry.oid
     return found
 
 
@@ -519,14 +513,25 @@ class _Budget:
         self.charge(len(files), sum(len(data) for data in files.values()))
 
 
+def _object_read(root: Path, args: Sequence[str]) -> bytes:
+    """`git <args>`, a command that reads objects of the repository, in an isolated call; git stopping with an
+    error is `MissingObject`, as no other failure of a well-formed object read is known (a shallow or partial clone
+    lacks it: bhn-gqey.4, rulings 8 and 9)."""
+    try:
+        return run_git(root, args, store=GitStore(user_config=False))
+    except GitRunError as error:
+        if error.reason is GitFailure.exit:
+            raise MissingObject from None
+        raise
+
+
 def _blobs(root: Path, blobs: Mapping[str, str], budget: _Budget) -> dict[str, bytes]:
     """The bytes of each blob, by path; never more than `GIT_OUTPUT_LIMIT` each, each blob read once, and the
     files counted before any is read."""
-    store = GitStore(user_config=False)
     fresh = sorted(set(blobs.values()) - budget.blobs.keys())
     budget.count(len(fresh))
     for blob in fresh:
-        budget.blobs[blob] = budget.take(run_git(root, ["cat-file", "blob", blob], store=store))
+        budget.blobs[blob] = budget.take(_object_read(root, ["cat-file", "blob", blob]))
     return {path: budget.blobs[blob] for path, blob in blobs.items()}
 
 
@@ -577,12 +582,16 @@ def _on_disk(top: Path, path: str) -> bytes | None:
 
 
 def _head(root: Path) -> str | None:
-    """The committed tree's id, None when `HEAD` names no commit yet."""
-    output = run_git(
-        root, ["rev-parse", "--verify", "-q", "HEAD^{tree}"], accept=(0, 1), store=GitStore(user_config=False)
-    )
-    if not output:
+    """The committed tree's id, None when `HEAD` names no commit yet. `HEAD` is resolved as a ref first, which reads
+    no object, so an unborn branch is told from a commit that can't be read: that one's tree must then be found,
+    or the call fails (a missing object never reads as "no commit")."""
+    store = GitStore(user_config=False)
+    named = run_git(root, ["rev-parse", "--verify", "-q", "HEAD"], accept=(0, 1), store=store)
+    if not named:
         return None
+    if not _OBJECT_ID.fullmatch(named):
+        raise GitRunError(GitFailure.unreadable)
+    output = _object_read(root, ["rev-parse", "--verify", f"{named.decode().strip()}^{{tree}}"])
     if not _OBJECT_ID.fullmatch(output):
         raise GitRunError(GitFailure.unreadable)
     return output.decode().removesuffix("\n")
@@ -590,34 +599,62 @@ def _head(root: Path) -> str | None:
 
 @dataclass(frozen=True)
 class _Committed:
-    """The committed tree, read into the throwaway `index`: the blob of each queried `.gitattributes` in it."""
+    """The committed tree `tree`: the blob of each queried `.gitattributes` in it."""
 
     blobs: dict[str, str]
-    index: Path
+    tree: str
+
+
+# `git ls-tree -z` prints `<mode> SP <type> SP <object> TAB <path>` (git-ls-tree(1)).
+_TREE_ENTRY = re.compile(r"([0-7]{6}) ([a-z]+) ([0-9a-f]{40}(?:[0-9a-f]{24})?)")
+
+
+def _tree_entries(
+    isolated: Isolation, tree: str, options: Sequence[str], paths: Sequence[str]
+) -> list[tuple[str, str, str, str]]:
+    """`git ls-tree -z --full-tree <options> <tree> -- <paths>`, each entry as (mode, type, object, path from the
+    top): it reads tree objects alone, never an index (builtin/ls-tree.c), every pathspec taken literally, in an
+    isolated call."""
+    command = ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", *options, tree, "--", *paths]
+    output = _object_read(isolated.root, command)
+    entries = output.split(b"\0")
+    if entries.pop() != b"":
+        raise GitRunError(GitFailure.unreadable)
+    found: list[tuple[str, str, str, str]] = []
+    for entry in entries:
+        meta, tab, name = entry.partition(b"\t")
+        fields = _TREE_ENTRY.fullmatch(decoded(meta))
+        if not tab or fields is None:
+            raise GitRunError(GitFailure.unreadable)
+        found.append((fields[1], fields[2], fields[3], decoded(name)))
+    return found
 
 
 def _committed(isolated: Isolation, wanted: frozenset[str]) -> _Committed | None:
-    """The blob of each of `wanted` in the committed tree, None when `HEAD` names no commit yet: `git read-tree`
-    into a throwaway index, an index-building call that reads no system or user configuration (lead ruling 1)."""
+    """The blob of each of `wanted` in the committed tree, None when `HEAD` names no commit yet: `git ls-tree` of
+    those paths, which descends to each and reads tree objects and no index (bhn-gqey.4, invariant 1). An entry
+    there that isn't a regular file (a link, a folder, a gitlink) is one git reads otherwise or not at all:
+    `Unjudged`."""
     tree = _head(isolated.root)
     if tree is None:
         return None
-    index = isolated.scratch.made() / "index"
-    store = GitStore(index=index, user_config=False)
-    run_git(isolated.root, [*_NO_SPLIT_INDEX, "read-tree", tree], store=store)
-    return _Committed(_indexed(_listed(isolated.root, index), wanted), index)
+    blobs: dict[str, str] = {}
+    for batch in batches(tuple(sorted(wanted))):
+        for mode, kind, blob, path in _tree_entries(isolated, tree, (), batch):
+            if path not in wanted:
+                raise GitRunError(GitFailure.unreadable)
+            if (mode, kind) != ("100644", "blob") or path in blobs:
+                raise Unjudged(Unsure.attribute_file)
+            blobs[path] = blob
+    return _Committed(blobs, tree)
 
 
 def _held(isolated: Isolation, committed: _Committed, paths: Sequence[str]) -> frozenset[str]:
     """Those of `paths` (relative to the project folder) the committed tree holds: a fresh checkout of it writes
-    those and no others."""
+    those and no others. `git ls-tree -r` below `.benchhand`, from the tree objects alone."""
     prefix = isolated.repository.prefix
-    spec = f":(top,literal){prefix}{_MANAGED_ATTRIBUTES.split('/', 1)[0]}"
-    store = GitStore(index=committed.index, user_config=False)
-    names = run_git(isolated.root, ["ls-files", "-z", "--full-name", "--", spec], store=store).split(b"\0")
-    if names.pop() != b"":
-        raise GitRunError(GitFailure.unreadable)
-    tops = {decoded(name) for name in names}
+    machine = f"{prefix}{_MANAGED_ATTRIBUTES.split('/', 1)[0]}"
+    tops = {path for *_, path in _tree_entries(isolated, committed.tree, ("-r",), (machine,))}
     return frozenset(path for path in paths if f"{prefix}{path}" in tops)
 
 
@@ -690,7 +727,7 @@ def attribute_views(isolated: Isolation, paths: tuple[str, ...], managed: bytes)
     wanted = _attribute_paths([f"{prefix}{path}" for path in paths])
     managed_path = f"{prefix}{_MANAGED_ATTRIBUTES}"
     budget = isolated.budget
-    indexed = _blobs(isolated.root, _indexed(_listed(isolated.root), wanted), budget)
+    indexed = _blobs(isolated.root, _indexed(isolated.index, wanted), budget)
     worktree = _worktree(isolated.repository.top, wanted, budget)
     plans: list[_Plan] = [
         (_first(worktree, indexed), None),
@@ -780,9 +817,13 @@ def _arranged(
     isolated: Isolation, view: View, changes: Mapping[str, bytes], paths: tuple[str, ...]
 ) -> Answers:
     """The answers of `view` for `paths` with each file of `changes` (by path from the top of the repository)
-    holding those bytes for the one call, every byte charged to the budget first; each file is put back as the
-    view held it, or removed, after."""
-    isolated.budget.charge(len(changes), sum(len(data) for data in changes.values()))
+    holding those bytes for the one call; each file is put back as the view held it, or removed, after. Every
+    byte written is charged to the budget first, the put-backs too (bhn-gqey.4, invariant 5)."""
+    restored = [view.files[path] for path in changes if path in view.files]
+    isolated.budget.charge(
+        len(changes) + len(restored),
+        sum(len(data) for data in changes.values()) + sum(len(data) for data in restored),
+    )
     written: list[Path] = []
     try:
         for path, data in changes.items():
@@ -807,6 +848,15 @@ def _put_back(view: View, written: Sequence[Path]) -> None:
                 target.write_bytes(original)
     except OSError:
         raise GitRunError(GitFailure.no_input) from None
+
+
+def _first_line(data: bytes) -> bytes:
+    """`data` with the origin probe as its first line, after a leading UTF-8 BOM, which git strips from the first
+    line alone (attr.c `read_attr_from_file`, git 2.34 l.730; bhn-gqey.4, invariant 5): a probe placed before it
+    would move the BOM onto the file's own first line, where it no longer matches."""
+    if data.startswith(_BOM):
+        return _BOM + _ORIGIN_LINE + data[len(_BOM) :]
+    return _ORIGIN_LINE + data
 
 
 def _settle(
@@ -865,9 +915,10 @@ def _with_user_probe(isolated: Isolation, view: View, paths: tuple[str, ...]) ->
     if data is None:
         return {}
     copy = isolated.scratch.made() / "attributes"
-    isolated.budget.charge(1, len(_ORIGIN_LINE) + len(data))
+    probed_copy = _first_line(data)
+    isolated.budget.charge(1, len(probed_copy))
     try:
-        copy.write_bytes(_ORIGIN_LINE + data)
+        copy.write_bytes(probed_copy)
     except OSError:
         raise GitRunError(GitFailure.no_input) from None
     probing = replace(isolated, settings=(*isolated.settings, "-c", f"core.attributesFile={copy}"))
@@ -897,7 +948,7 @@ def origins(
     for file in sorted(view.files, key=lambda name: name.count("/"), reverse=True):
         below = _waiting(pending, _folder(file), prefix)
         if below:
-            answered = _arranged(isolated, view, {file: _ORIGIN_LINE + view.files[file]}, below)
+            answered = _arranged(isolated, view, {file: _first_line(view.files[file])}, below)
             _settle(found, pending, answered, _labelled(isolated, file))
     rest = _waiting(pending, None, prefix)
     try:
@@ -915,28 +966,33 @@ def origins(
 
 @dataclass(frozen=True)
 class _Content:
-    """Bytes to judge: `stdin` as the runner feeds it, and their size and sha256."""
+    """Bytes to judge: `stdin` as the runner feeds it, their size and sha256, and the seconds of the file's mtime
+    and ctime as `fstat` gave them when they were read (0 for the probe)."""
 
     stdin: bytes | int
     size: int
     digest: bytes
+    mtime: int = 0
+    ctime: int = 0
 
 
 _PROBE = _Content(PROBE, len(PROBE), hashlib.sha256(PROBE).digest())
 
 
 def _measured(fd: int) -> _Content:
-    """The size and sha256 of the file open at `fd`, read from its start."""
+    """The size and sha256 of the file open at `fd`, read from its start, and its times from `fstat` of the same
+    descriptor."""
     digest = hashlib.sha256()
     size = 0
     try:
+        found = os.fstat(fd)
         os.lseek(fd, 0, os.SEEK_SET)
         while chunk := os.read(fd, _READ_CHUNK):
             digest.update(chunk)
             size += len(chunk)
     except OSError:
         raise GitRunError(GitFailure.no_input) from None
-    return _Content(fd, size, digest.digest())
+    return _Content(fd, size, digest.digest(), int(found.st_mtime), int(found.st_ctime))
 
 
 def _rewound(content: _Content) -> bytes | int:
@@ -1002,11 +1058,15 @@ def _kept_in(isolated: Isolation, view: View, top: str, content: _Content, blob:
 
 
 def kept(
-    isolated: Isolation, views: Sequence[View], path: str, fd: int | None, ids: dict[str, str] | None = None
+    isolated: Isolation,
+    views: Sequence[View],
+    path: str,
+    fd: int | None,
+    ids: dict[str, Unconverted] | None = None,
 ) -> list[bool]:
     """For each of `views` that judges `path` (relative to the project folder), in order, whether git keeps the
     bytes there, at checkin and at checkout: `PROBE`'s, or with `fd` the file's open there. With `fd`, `ids`
-    takes the id of the file's unconverted blob, by path."""
+    takes what the file holds, unconverted, by path."""
     top = f"{isolated.repository.prefix}{path}"
     scratch = isolated.scratch
     views = [view for view in views if view.judges(path)]
@@ -1019,7 +1079,7 @@ def kept(
     try:
         blob = _blob(isolated.root, content, objects)
         if ids is not None:
-            ids[path] = blob[0]
+            ids[path] = _held_as(blob[0], content)
         return [_kept_in(isolated, view, top, content, blob) for view in views]
     finally:
         shutil.rmtree(objects, ignore_errors=True)  # one record file's blob at a time
@@ -1028,17 +1088,29 @@ def kept(
 @dataclass(frozen=True)
 class Unconverted:
     """What the bytes of a file on disk are, unconverted: the id of their blob in the repository's object format,
-    and their sha256 and size, which a Git LFS pointer to them names."""
+    their sha256 and size, which a Git LFS pointer to them names, and the seconds of the file's mtime and ctime when
+    they were read, which git's stat data is compared with (bhn-gqey.4, the stale verdict)."""
 
     blob: str
     sha256: str
     size: int
+    mtime: int = 0
+    ctime: int = 0
+
+
+def _held_as(blob: str, content: _Content) -> Unconverted:
+    return Unconverted(blob, content.digest.hex(), content.size, content.mtime, content.ctime)
 
 
 def unconverted(root: Path, fd: int) -> Unconverted:
-    """The blob id, sha256 and size of the file open at `fd`, read from its start. `git hash-object
+    """The blob id, sha256, size and times of the file open at `fd`, read from its start. `git hash-object
     --no-filters` names the blob and writes nothing (git-hash-object(1), git 2.39), so no filter runs."""
     content = _measured(fd)
+    return _held_as(blob_id(root, _rewound(content)), content)
+
+
+def blob_id(root: Path, stdin: bytes | int) -> str:
+    """The id of the blob of `stdin`'s bytes, unconverted: `git hash-object --no-filters --stdin`, which is given no
+    path, so no filter runs (object-file.c converts only a blob with a path), and writes nothing without `-w`."""
     args = ["hash-object", "--no-filters", "--stdin"]
-    blob = _object_id(run_git(root, args, stdin=_rewound(content), store=GitStore(user_config=False)))
-    return Unconverted(blob, content.digest.hex(), content.size)
+    return _object_id(run_git(root, args, stdin=stdin, store=GitStore(user_config=False)))

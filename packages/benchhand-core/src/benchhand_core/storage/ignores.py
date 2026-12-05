@@ -173,14 +173,33 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.storage.aliases import alias_key
-from benchhand_core.storage.git import GitFailure, GitRunError, GitStore, run_git
+from benchhand_core.storage.git import (
+    GIT_FLOOR,
+    NO_LAZY_FETCH_SINCE,
+    GitFailure,
+    GitRunError,
+    git_version,
+    run_git,
+)
+from benchhand_core.storage.index import (
+    BAD_CHECKSUM,
+    BAD_ENTRY,
+    BAD_EXTENSION,
+    BAD_HEADER,
+    SPARSE_INDEX,
+    UNORDERED,
+    Entry,
+    Index,
+    SplitIndex,
+    read_index,
+)
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.oracle import (
     ATTRIBUTES,
-    NO_DRIVERS,
     ORACLE_PATH_LIMIT,
     Answers,
     Isolation,
+    MissingObject,
     Origin,
     Scratch,
     Unconverted,
@@ -190,6 +209,7 @@ from benchhand_core.storage.oracle import (
     answers,
     attribute_views,
     batches,
+    blob_id,
     decoded,
     environment,
     fed,
@@ -202,14 +222,15 @@ from benchhand_core.storage.oracle import (
     unconverted,
 )
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
+from benchhand_core.storage.plain import PlainRefused, read_head
 from benchhand_core.storage.repository import (
     ForeignTree,
     Repository,
     Unread,
+    object_format,
     partial,
     replaced,
     repository,
-    shallow,
 )
 
 __all__ = [
@@ -248,7 +269,6 @@ _SUBJECT = "managed ignore file"
 _MANAGED = "Managed by benchhand: edits are overwritten on the next setup or seal (spec 003, FR-026)."
 _RECORD = "/sealed/versions/*/record/**"
 _LFS = "filter=lfs diff=lfs merge=lfs -text"
-_READ_CHUNK = 65536
 
 
 @dataclass(frozen=True)
@@ -311,22 +331,21 @@ def render_gitattributes(choice: SealedBinaries | None = None) -> bytes:
 
 
 def _read(root: SafeRoot, name: str, limit: int) -> bytes | None | PathRefusal:
-    """At most `limit` bytes of the managed file `name`, None when absent; a link is refused."""
+    """At most `limit + 1` bytes of the managed file `name`, None when absent: opened through `storage.paths`,
+    which refuses a link or anything but a regular file, and read through `storage.plain` (bhn-gqey.4, invariant
+    5). One that can't be read is absent: it differs from the managed bytes."""
     try:
         fd = root.open_file(name)
     except FileNotFoundError:
         return None
     if isinstance(fd, PathRefusal):
         return fd
-    chunks: list[bytes] = []
     try:
-        size = 0
-        while size <= limit and (chunk := os.read(fd, _READ_CHUNK)):
-            chunks.append(chunk)
-            size += len(chunk)
+        return read_head(fd, limit)
+    except PlainRefused:
+        return None
     finally:
         os.close(fd)
-    return b"".join(chunks)
 
 
 def _restored(name: str) -> Finding:
@@ -439,9 +458,11 @@ _SEALED_PROBES = (
 # What `git check-attr` prints for an attribute that changes nothing: no value, or switched off. It prints the
 # same for the string values `unset` and `unspecified`, so these decide nothing about bytes: the oracle does.
 _QUIET = frozenset({"unspecified", "unset"})
-# gitattributes(5): the attributes that name a driver git runs, at checkin and checkout (`filter`), on `git diff`
-# (`diff`, its `textconv` and `command`) and on a merge (`merge`, its `driver`).
-_DRIVERS = ("filter", "diff", "merge")
+# gitattributes(5): the attribute that names a driver git runs at checkin and checkout (`filter`). `diff` and
+# `merge` name drivers too, but only `git diff` and a merge run them, and no command of the check does either; nor do
+# they change the bytes git stores (bhn-gqey.4, ruling 1), so their values decide nothing here.
+_DRIVERS = ("filter",)
+_INERT = frozenset({"diff", "merge"})
 # The value the route probe gives every attribute on the managed LFS lines (`probed`); no other rule does.
 _ROUTE_PROBE = "benchhand-route-probe"
 # What every view must give a path on the managed LFS route, once no rule outranks the managed lines: the LFS line's
@@ -479,16 +500,26 @@ _SHOWN_PATTERN = 200  # characters of a pattern a message shows; the whole rule 
 _TOO_MANY = "it holds more entries than the check lists"
 _UNOPENED = "a folder in it could not be opened without following a link"
 _ENCODING = "working-tree-encoding"
-# git-ls-files(1) `-v`: `H` is a plain cached entry and `M` an unmerged one; every other tag (a lowercase one for
-# assume-unchanged, `S` or `s` for skip-worktree) marks an entry whose working-tree file git may skip.
-_PLAIN_TAGS = frozenset({b"H", b"M"})
-# git-config(1), git 2.39: settings under which git trusts the index or a monitor over the working tree's files.
-_MASKING = r"^(core\.ignorestat|core\.fsmonitor|index\.sparse)$"
-# git-config(1), git 2.39: settings under which git trusts its index on fewer file details (bhn-gqey.2).
-_STAT_TRUST = r"^(core\.trustctime|core\.checkstat|core\.untrackedcache|feature\.manyfiles)$"
+# git-config(1), git 2.34: settings under which git trusts the index over the working tree's files. A repository
+# `core.fsmonitor` is no matter: no command of the check reads the real index, and the runner turns it off for the
+# empty throwaway one (bhn-gqey.4, ruling 4).
+_MASKING = r"^(core\.ignorestat|index\.sparse)$"
+# git-config(1), git 2.34: the settings that decide whether git compares a file's ctime with its index entry's.
+_CTIME_SETTINGS = r"^(core\.trustctime|core\.checkstat)$"
 _FALSE = frozenset({"false", "no", "off", "0", ""})  # git-config(1): a boolean's false spellings
 _TRUE = frozenset({"true", "yes", "on", "1"})  # and its true ones; any other value is taken as not true
-_REGULAR_MODES = frozenset({b"100644", b"100755"})
+_REGULAR_MODES = frozenset({0o100644, 0o100755})
+_GITLINK = 0o160000
+# The blob of no bytes, in each object format: a size-0 entry with another blob is always changed for git.
+_EMPTY_BLOBS = frozenset(
+    {
+        "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+        "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
+    }
+)
+# What git-lfs's `Encoded()` writes for a pointer (lfs/pointer.go; the spec's "exactly one valid encoding").
+_POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:{sha256}\nsize {size}\n"
+_LOW_32 = 0xFFFFFFFF
 
 
 class _Unlisted(Exception):
@@ -562,11 +593,44 @@ def _driver(attribute: str, origin: Origin) -> Finding:
 
 
 def _unanswered(code: str, reason: GitFailure) -> Finding:
-    return _finding(
-        code,
-        f"Git couldn't say which rules apply to the record files: {reason.value}. Nothing may be tracked until it can.",
-        "Check that git runs in this project, then try again.",
-    )
+    """The finding for a git call that gave no answer, one fixed text and action for each cause (bhn-gqey.4,
+    ruling 5)."""
+    message, action = _UNANSWERED[reason]
+    return _finding(code, f"{message} Nothing may be tracked until it does.", action)
+
+
+_UNANSWERED = {
+    GitFailure.unavailable: (
+        "Git couldn't be started: no `git` program was found on PATH, or it couldn't run.",
+        "Install git 2.34 or later and put it on PATH, then try again.",
+    ),
+    GitFailure.no_input: (
+        "The check couldn't prepare git's input in the temporary folder.",
+        "Free space in the temporary folder (TMPDIR) and make it writable, then try again.",
+    ),
+    GitFailure.timeout: (
+        "Git didn't answer within the check's time limit.",
+        "Make sure no other git command holds this repository busy, then try again.",
+    ),
+    GitFailure.too_long: (
+        "Git's answer was longer than the check reads.",
+        "Seal fewer files in one version, or shorten the git configuration and rules that apply, then try again.",
+    ),
+    GitFailure.exit: (
+        "Git stopped with an error while the check asked it which rules apply to the record files.",
+        "Run `git status` in the project to see git's error, fix it, then try again.",
+    ),
+    GitFailure.unreadable: (
+        "Git's answer wasn't in the form the check reads.",
+        "Use a git release from git-scm.com or your system's packages, 2.34 or later, then try again.",
+    ),
+    GitFailure.ownership: (
+        "Git refused this repository as owned by another user (safe.directory), and benchhand never overrides "
+        "that.",
+        "Run benchhand as the repository's owner, or add the folder to safe.directory in your git configuration "
+        "yourself, then try again.",
+    ),
+}
 
 
 def _unlisted(reason: str) -> Finding:
@@ -609,10 +673,9 @@ _DIVERGENT = _finding(
 )
 _STATE_DRIVER = _finding(
     IGNORES_CONVERTED,
-    "A git filter, diff or merge driver named `unset` or `unspecified` is configured, so git can't tell a record "
-    "file's driver from none.",
-    "Remove the filter, diff and merge settings named unset or unspecified from your git configuration, then "
-    "try again.",
+    "A git filter driver named `unset` or `unspecified` is configured, so git can't tell a record file's filter "
+    "from none.",
+    "Remove the filter settings named unset or unspecified from your git configuration, then try again.",
 )
 _PLANNED_IGNORED = _finding(
     IGNORES_SHADOWED,
@@ -637,14 +700,29 @@ _BOUNDARY = _finding(
 )
 _PARTIAL_CLONE = _finding(
     IGNORES_SHADOWED,
-    "This repository is a partial clone or names a promisor remote, so reading an object it lacks would start a "
-    "fetch. The check reads no object here, so nothing may be tracked.",
-    "Use a full clone with no promisor remote and no partial-clone filter, then try again.",
+    "This repository is a partial clone or names a promisor remote, and this git is older than 2.45, so reading an "
+    "object it lacks would start a fetch. The check reads no object here, so nothing may be tracked.",
+    "Use git 2.45 or later, which the check stops from fetching, or a full clone with no promisor remote, then try "
+    "again.",
 )
-_SHALLOW_CLONE = _finding(
+_MISSING_OBJECT = _finding(
     IGNORES_SHADOWED,
-    "This repository is a shallow clone, so git lacks history a seal could need. Nothing may be tracked here.",
-    "Fetch the full history with `git fetch --unshallow`, then try again.",
+    "Git couldn't read an object the check must read (the last commit's tree or a .gitattributes blob), which a "
+    "shallow or partial clone can lack, so the check can't tell what git will stage.",
+    "Fetch the missing objects (`git fetch --unshallow`, or `git checkout` with the network on for a partial "
+    "clone), then try again.",
+)
+_OLD_GIT = _finding(
+    IGNORES_SHADOWED,
+    "This git is older than 2.34, the oldest release whose commands the check has proven to read without "
+    "writing.",
+    "Install git 2.34 or later and put it first on PATH, then try again.",
+)
+_SPLIT_INDEX = _finding(
+    IGNORES_SHADOWED,
+    "Git keeps this repository's index split in two (core.splitIndex), and git rewrites the shared part whenever "
+    "it reads it, so the check can't read it. Nothing may be tracked until it is whole.",
+    "Run `git update-index --no-split-index` and remove core.splitIndex, then try again.",
 )
 _REPLACED = _finding(
     IGNORES_CONVERTED,
@@ -657,9 +735,9 @@ _REPLACED = _finding(
 _MASKED = _finding(
     IGNORES_SHADOWED,
     "An index entry below .benchhand/ is marked assume-unchanged or skip-worktree, or git is set to trust the "
-    "index or a file system monitor over the files, so git add could keep old bytes in place of a record file.",
+    "index over the files, so git add could keep old bytes in place of a record file.",
     "Clear the flags with `git update-index --no-assume-unchanged --no-skip-worktree` and remove "
-    "core.ignoreStat, core.fsmonitor and index.sparse, then try again.",
+    "core.ignoreStat and index.sparse, then try again.",
 )
 _FOREIGN_TREE = _finding(
     IGNORES_SHADOWED,
@@ -669,14 +747,6 @@ _FOREIGN_TREE = _finding(
     "Remove core.worktree and core.bare from the repository's configuration, or set core.worktree to the "
     "project's own folder as an absolute path, then try again.",
 )
-_WEAK_STAT = _finding(
-    IGNORES_SHADOWED,
-    "Git is set to compare fewer file details before it trusts its index (core.trustCtime, core.checkStat, "
-    "core.untrackedCache or feature.manyFiles), so git add could keep old bytes in place of a changed record "
-    "file.",
-    "Remove core.trustCtime, core.checkStat, core.untrackedCache and feature.manyFiles from this repository's "
-    "git configuration and from yours, then try again.",
-)
 _STALE = _finding(
     IGNORES_SHADOWED,
     "Git's index records a record file as unchanged, but the file's bytes on disk differ from the index's, so "
@@ -685,7 +755,26 @@ _STALE = _finding(
 )
 
 
+# One action for each reason `storage.index` gives; any other reason of the index is a plain-file one.
+_REBUILD = "Rebuild the index with `git read-tree HEAD` (it unstages what is staged), then try again."
+_INDEX_ACTIONS = {
+    BAD_HEADER: _REBUILD,
+    BAD_ENTRY: _REBUILD,
+    UNORDERED: _REBUILD,
+    BAD_EXTENSION: _REBUILD,
+    BAD_CHECKSUM: _REBUILD,
+    SPARSE_INDEX: "Turn the sparse index off with `git sparse-checkout init --no-sparse-index`, then try again.",
+}
+
+
 def _unread(error: Unread) -> Finding:
+    if error.name == "index" and error.reason in _INDEX_ACTIONS:
+        return _finding(
+            IGNORES_SHADOWED,
+            f"Git's index in this repository can't be read as git writes it ({error.reason}), so the check can't "
+            "tell what git will stage. Nothing may be tracked until it can.",
+            _INDEX_ACTIONS[error.reason],
+        )
     return _finding(
         IGNORES_SHADOWED,
         f"Git's {error.name} file in this repository isn't a plain file the check can read ({error.reason}), so "
@@ -716,12 +805,6 @@ _UNJUDGED = {
         "Git's core.attributesFile names a relative path, which git reads from wherever it runs, so the check "
         "can't see the file git will read.",
         "Set core.attributesFile to an absolute path or one that starts with `~/`, then try again.",
-    ),
-    Unsure.sparse: _finding(
-        IGNORES_CONVERTED,
-        "This working tree is a sparse checkout, in which git skips .gitattributes files outside it, so the "
-        "check can't see the rules git will apply.",
-        "Turn the sparse checkout off with `git sparse-checkout disable`, then try again.",
     ),
     Unsure.attribute_tree: _finding(
         IGNORES_CONVERTED,
@@ -819,36 +902,38 @@ def _rule_files(names: Iterable[str]) -> list[Finding]:
 
 @dataclass(frozen=True)
 class _Indexed:
-    """The index's entries below `.benchhand/`, in any case: each path, whether any is a gitlink, whether any
-    carries a tag that lets git skip its working-tree file, and the blob of each regular file at stage 0."""
+    """The index's entries below `.benchhand/`, in any case: each path, whether any is a gitlink, whether any is
+    flagged so git may skip its working-tree file, and each entry at stage 0 by path."""
 
     paths: tuple[str, ...]
     gitlink: bool
     masked: bool
-    blobs: Mapping[str, str] = field(default_factory=dict)
+    entries: Mapping[str, Entry] = field(default_factory=dict)
 
 
-def _indexed(root: Path) -> _Indexed:
-    """`git ls-files -v -s -z` of the index's entries below `.benchhand/` in any case; it reads no object. Each
-    line is `<tag> <mode> <object> <stage>\\t<path>` (git-ls-files(1), `-v`, `-s`)."""
-    output = run_git(root, ["ls-files", "-v", "-s", "-z", "--", _INDEXED])
-    entries = output.split(b"\0")
-    if entries.pop() != b"" or any(b"\t" not in entry for entry in entries):
-        raise GitRunError(GitFailure.unreadable)
-    split = [entry.partition(b"\t") for entry in entries]
-    tagged = [meta.split(b" ") for meta, _, _ in split]
-    if any(len(parts) != 4 for parts in tagged):
-        raise GitRunError(GitFailure.unreadable)
-    names = tuple(decoded(name) for _, _, name in split)
+def _below_machine(name: str, prefix: str) -> str | None:
+    """`name` (from the top of the repository) relative to the project folder `prefix`, when it is `.benchhand` or
+    below it in any ASCII case, as git's `:(icase,literal)` pathspec matches it; None otherwise. No other
+    character folds to a letter of `.benchhand`."""
+    if not name.startswith(prefix):
+        return None
+    path = name[len(prefix) :]
+    head = path[: len(_MACHINE)]
+    if head.isascii() and head.lower() == _MACHINE and path[len(_MACHINE) : len(_MACHINE) + 1] in ("", "/"):
+        return path
+    return None
+
+
+def _indexed(index: Index, prefix: str) -> _Indexed:
+    """The snapshot's entries below `.benchhand/` in any case (`storage.index`: no git reads the real index)."""
+    below = [
+        (path, entry) for entry in index.entries if (path := _below_machine(decoded(entry.name), prefix))
+    ]
     return _Indexed(
-        names,
-        any(mode == b"160000" for _, mode, _, _ in tagged),
-        any(tag not in _PLAIN_TAGS for tag, _, _, _ in tagged),
-        {
-            name: decoded(blob)
-            for name, (_, mode, blob, stage) in zip(names, tagged, strict=True)
-            if stage == b"0" and mode in _REGULAR_MODES
-        },
+        tuple(path for path, _ in below),
+        any(entry.mode == _GITLINK for _, entry in below),
+        any(entry.assume_valid or entry.skip_worktree for _, entry in below),
+        {path: entry for path, entry in below if entry.stage == 0 and entry.mode in _REGULAR_MODES},
     )
 
 
@@ -866,31 +951,19 @@ def _config_values(root: Path, pattern: str) -> list[tuple[str, str | None]]:
 
 
 def _masking(root: Path) -> bool:
-    """Whether any configuration file sets `core.ignoreStat`, `core.fsmonitor` or `index.sparse` to anything but
-    false: git then trusts the index or a monitor over a file's bytes (round 6, finding 5). Every value is read,
-    so the runner's own `-c core.fsmonitor=false` hides none."""
+    """Whether any configuration file sets `core.ignoreStat` or `index.sparse` to anything but false: git then
+    trusts the index over a file's bytes (round 6, finding 5). Every value is read."""
     return any(value is None or value.lower() not in _FALSE for _, value in _config_values(root, _MASKING))
 
 
-def _weakens(key: str, value: str | None) -> bool:
-    """Whether `key` set to `value` lets git trust its index on fewer file details than its default (git-config(1),
-    git 2.39): `core.trustCtime` not true, `core.checkStat` not `default`, `core.untrackedCache` not `false` or
-    `keep` (it trusts a folder's mtime), and `feature.manyFiles` true (it sets that cache on). None is a key with
-    no value, which is true."""
-    spelled = None if value is None else value.lower()
-    if key == "core.trustctime":
-        return spelled is not None and spelled not in _TRUE
-    if key == "core.checkstat":
-        return spelled != "default"
-    if key == "core.untrackedcache":
-        return spelled is None or spelled not in {*_FALSE, "keep"}
-    return spelled is None or spelled not in _FALSE
-
-
-def _weak_stat(root: Path) -> bool:
-    """Whether any configuration file weakens git's stat comparison, so its clean or dirty verdict could hide a
-    changed record file (bhn-gqey.2, invariant 2). Every value is read, not only the last one."""
-    return any(_weakens(key, value) for key, value in _config_values(root, _STAT_TRUST))
+def _trusts_ctime(root: Path) -> bool:
+    """Whether git compares a file's ctime seconds with its index entry's: `core.trustCtime` effectively true and
+    `core.checkStat` effectively `default` (git-config(1); the last value wins). Any value the check doesn't read
+    as one of those drops the ctime from the verdict, the side that refuses more."""
+    values = dict(_config_values(root, _CTIME_SETTINGS))
+    trust = values.get("core.trustctime", "true")
+    check = values.get("core.checkstat", "default")
+    return (trust is None or trust.lower() in _TRUE) and check is not None and check.lower() == "default"
 
 
 def _aliased(names: Iterable[str]) -> list[Finding]:
@@ -945,7 +1018,7 @@ def _explained(path: str, values: tuple[str, ...], *, line_endings: bool) -> lis
     named: list[Finding | _Request] = [
         (name, path, 0)
         for name, value in zip(ATTRIBUTES, values, strict=True)
-        if name not in _DRIVERS and value not in _QUIET
+        if name not in _DRIVERS and name not in _INERT and value not in _QUIET
     ]
     return named or [_LINE_ENDINGS_FINDING if line_endings else _CHANGED]
 
@@ -968,9 +1041,8 @@ def _attributed(isolated: Isolation, views: list[View], requests: Sequence[_Requ
 
 
 def _driven(path: str, values: list[tuple[str, ...]]) -> list[_Request]:
-    """The driver attributes (`filter`, `diff`, `merge`) any view gives a value but none, each with the first view
-    that does: each names a driver git would run. `unset` and `unspecified` are none; `state_drivers` refuses a
-    driver of either name."""
+    """The driver attribute (`filter`) any view gives a value but none, with the first view that does: it names a
+    driver git would run. `unset` and `unspecified` are none; `state_drivers` refuses a driver of either name."""
     found: list[_Request] = []
     for at, name in enumerate(ATTRIBUTES):
         view = _first_view(values, at, _QUIET) if name in _DRIVERS else None
@@ -985,14 +1057,19 @@ def _off_route(path: str, values: list[tuple[str, ...]], probes: list[tuple[str,
     lines sets in any view: the route probe, which gives every attribute of those lines `_ROUTE_PROBE`, doesn't
     come back. Then, each a view gives another value than the managed lines do. So `filter=lfs diff=lfs merge=lfs
     -text` is exempt only where it comes from the managed line itself, in every view (lead clarification, round 4;
-    lead ruling 4, round 5), and `-text` is the managed one, not the string `unset`."""
-    outranked = [(name, _first_view(probes, at, _ROUTE_PROBE)) for at, name in enumerate(ATTRIBUTES)]
+    lead ruling 4, round 5), and `-text` is the managed one, not the string `unset`. `diff` and `merge` are no
+    matter (`_INERT`)."""
+    outranked = [
+        (name, _first_view(probes, at, _ROUTE_PROBE))
+        for at, name in enumerate(ATTRIBUTES)
+        if name not in _INERT
+    ]
     if any(view is not None for _, view in outranked):
         return [(name, path, view) for name, view in outranked if view is not None]
     differing = [
         (name, _first_view(values, at, _ROUTED[name]))
         for at, name in enumerate(ATTRIBUTES)
-        if name in _ROUTED
+        if name in _ROUTED and name not in _INERT
     ]
     return [(name, path, view) for name, view in differing if view is not None]
 
@@ -1048,7 +1125,7 @@ class _Oracle:
     views: list[View]
     line_endings: bool
     exact: frozenset[str]  # the paths whose bytes on disk are the bytes git will be given
-    ids: dict[str, str] = field(default_factory=dict)  # each existing file's unconverted blob, by path
+    ids: dict[str, Unconverted] = field(default_factory=dict)  # what each existing file holds, by path
     routed_bytes: dict[str, Unconverted] = field(default_factory=dict)  # each existing routed file's, by path
 
     def _kept(self, path: str, fd: int | None) -> list[bool]:
@@ -1131,18 +1208,20 @@ def _refused(
 
 @dataclass(frozen=True)
 class _Asked:
-    """The paths the conversion stage asks about, and those of them whose bytes on disk are the bytes git will be
-    given (setup's walked files and the managed files; never a seal's planned files or a probe)."""
+    """The paths the conversion stage asks about, those of them whose bytes on disk are the bytes git will be
+    given (setup's walked files and the managed files; never a seal's planned files or a probe), and the snapshot
+    of the index every view reads its `.gitattributes` entries from."""
 
     paths: tuple[str, ...]
     exact: frozenset[str]
+    index: Index
 
 
 @dataclass(frozen=True)
 class _Measured:
-    """The unconverted blob id of each file the oracle read, and what each routed file holds, by path."""
+    """What each file the oracle read holds, unconverted, and what each routed file holds, by path."""
 
-    blobs: Mapping[str, str] = field(default_factory=dict)
+    held: Mapping[str, Unconverted] = field(default_factory=dict)
     routed: Mapping[str, Unconverted] = field(default_factory=dict)
 
 
@@ -1158,7 +1237,7 @@ def _conversions(
     if state_drivers(root):
         return [_STATE_DRIVER], _Measured()
     with Scratch() as scratch:
-        isolated = isolation(root, found, scratch)
+        isolated = isolation(root, found, scratch, asked.index)
         views = attribute_views(isolated, paths, managed)
         per_view: list[Answers] = [answers(isolated, view, paths) for view in views]
         values = {path: [view[path] for view in per_view if path in view] for path in paths}
@@ -1355,6 +1434,10 @@ def check_tracking(project: ProjectLayout, paths: Sequence[str] | None = None) -
         findings.append(_UNJUDGED[error.reason])
     except ForeignTree:
         findings.append(_FOREIGN_TREE)
+    except SplitIndex:
+        findings.append(_SPLIT_INDEX)
+    except MissingObject:
+        findings.append(_MISSING_OBJECT)
     except Unread as error:
         findings.append(_unread(error))
     except GitRunError as error:
@@ -1364,79 +1447,72 @@ def check_tracking(project: ProjectLayout, paths: Sequence[str] | None = None) -
 
 
 def _fetching_or_replaced(root: Path, found: Repository) -> list[Finding]:
-    """A finding when the repository could fetch an object, or replace one, the check would read (lead ruling 2,
-    round 5; round 6, finding 2); asked before any command that can read an object."""
-    if partial(root, found):
+    """A finding when git is older than the floor, when the repository could fetch an object the check would read
+    (a partial clone, with a git that can't be stopped from fetching: bhn-gqey.4, ruling 9), or replace one (lead
+    ruling 2, round 5; round 6, finding 2); asked before any command that can read an object. A shallow clone is
+    judged like any other (ruling 8): an object it lacks is `_MISSING_OBJECT` when it is read."""
+    version = git_version(root)
+    if version[:2] < GIT_FLOOR:
+        return [_OLD_GIT]
+    if version[:2] < NO_LAZY_FETCH_SINCE and partial(root, found):
         return [_PARTIAL_CLONE]
-    if shallow(found):
-        return [_SHALLOW_CLONE]
     if replaced(root, found, os.environ):
         return [_REPLACED]
     return []
 
 
-def _stat_dirty(root: Path) -> set[str]:
-    """The index entries below `.benchhand/` (any case) whose stat data git doesn't take for clean, by path from
-    the project folder: `git diff-files --name-only`, which compares the index's stat data with the disk's under
-    the user's configuration and reads a file's bytes only for a racily clean entry, with every LFS, `unset` and
-    `unspecified` filter switched off and no optional lock, so it writes no index (git-diff-files(1), git(1)
-    `--no-optional-locks`, git 2.39)."""
-    args = [
-        *NO_DRIVERS,
-        "--no-optional-locks",
-        "diff-files",
-        "--name-only",
-        "-z",
-        "--relative",
-        "--",
-        _INDEXED,
-    ]
-    names = run_git(root, args).split(b"\0")
-    if names.pop() != b"":
-        raise GitRunError(GitFailure.unreadable)
-    return {decoded(name) for name in names}
+def _canonical_pointer(held: Unconverted) -> bytes:
+    """The one Git LFS pointer to the bytes `held` describes (git-lfs `docs/spec.md`, The Pointer: "there is exactly
+    one valid encoding", and an empty file is the pointer of an empty file; lfs/pointer.go `Encoded()`)."""
+    if held.size == 0:
+        return b""
+    return _POINTER.format(sha256=held.sha256, size=held.size).encode()
 
 
-# A Git LFS pointer file (git-lfs spec v1): at most 1024 bytes, its first line the version, then sorted keys.
-_POINTER_LIMIT = 1024
-_POINTER_VERSION = b"version https://git-lfs.github.com/spec/v1"
-
-
-def _points_at(root: Path, blob: str, held: Unconverted) -> bool:
-    """Whether the index blob `blob` is a Git LFS pointer to the bytes `held` describes: its `oid sha256:` and
-    `size` lines name their sha256 and size. `git cat-file` reads the blob and runs no filter; the repository
-    was refused before any object read if it could fetch or replace one."""
-    store = GitStore(user_config=False)
-    size = run_git(root, ["cat-file", "-s", blob], store=store).removesuffix(b"\n")
-    if not size.isdigit():
-        raise GitRunError(GitFailure.unreadable)
-    if int(size) > _POINTER_LIMIT:
-        return False
-    lines = run_git(root, ["cat-file", "blob", blob], store=store).split(b"\n")
+def _surely_changed(entry: Entry, held: Unconverted, ctime: bool) -> bool:
+    """Whether git is sure to take the file for changed and hash it again at `git add` (read-cache.c
+    `ie_match_stat`, `ce_match_stat_basic`, git 2.34 l.297 and l.371; statinfo.c `match_stat_data` from 2.43):
+    intent-to-add, the low 32 bits of the size or the mtime seconds differing, a size-0 entry whose blob isn't
+    the empty one, or, when git compares it (`ctime`), the ctime seconds differing. Nanoseconds count only in a
+    `USE_NSEC` build, so they are never relied on; every other stat field only ever makes git hash more."""
     return (
-        lines[0] == _POINTER_VERSION
-        and f"oid sha256:{held.sha256}".encode() in lines
-        and f"size {held.size}".encode() in lines
+        entry.intent_to_add
+        or entry.size != held.size & _LOW_32
+        or entry.mtime != held.mtime & _LOW_32
+        or (entry.size == 0 and entry.oid not in _EMPTY_BLOBS)
+        or (ctime and entry.ctime != held.ctime & _LOW_32)
     )
 
 
+def _kept_entry(root: Path, path: str, entry: Entry, measured: _Measured) -> bool:
+    """Whether the index entry already holds the file's bytes as git stores them: their unconverted blob, or for a
+    file on the managed LFS route, the blob of their one canonical pointer (`blob_id`, which runs no filter)."""
+    held = measured.routed.get(path) or measured.held[path]
+    if entry.oid == held.blob:
+        return True
+    return path in measured.routed and entry.oid == blob_id(root, _canonical_pointer(held))
+
+
 def _stale(root: Path, indexed: _Indexed, measured: _Measured) -> list[Finding]:
-    """`_STALE` when a tracked file on disk holds other bytes than its index entry while git's stat data takes it
-    for clean, so `git add` would keep the index's bytes (bhn-gqey.2, invariant 2). A file the oracle read is
-    compared by its unconverted blob, which is what git stores once the oracle passed. A file on the managed LFS
-    route, which git stores through the LFS filter, matches either by that blob or when its index blob is an
-    LFS pointer to its bytes. No filter runs."""
-    held = {**measured.blobs, **{path: found.blob for path, found in measured.routed.items()}}
-    differing = {path for path, blob in indexed.blobs.items() if path in held and held[path] != blob}
+    """`_STALE` when a tracked file on disk holds other bytes than its index entry and git isn't sure to see it
+    changed, so `git add` could keep the index's bytes (bhn-gqey.2, invariant 2; bhn-gqey.4, the stale verdict).
+    Git's stat data is compared here, from the parsed index and the `fstat` of the descriptor the bytes were read
+    from: no git compares it, so no clean filter runs."""
+    known = {**measured.held, **measured.routed}
+    differing = [
+        (path, entry)
+        for path, entry in indexed.entries.items()
+        if path in known and not _kept_entry(root, path, entry, measured)
+    ]
     if not differing:
         return []
-    clean = differing - _stat_dirty(root)
-    pointed = {
-        path
-        for path in clean
-        if path in measured.routed and _points_at(root, indexed.blobs[path], measured.routed[path])
-    }
-    return [_STALE] if clean - pointed else []
+    ctime = _trusts_ctime(root)
+    return [] if all(_surely_changed(entry, known[path], ctime) for path, entry in differing) else [_STALE]
+
+
+def _snapshot(root: Path, found: Repository) -> Index:
+    """The one snapshot of the index every stage reads (`storage.index`); a split index is `_SplitIndex`."""
+    return read_index(found.git_dir, object_format(root))
 
 
 def _judged(
@@ -1445,24 +1521,24 @@ def _judged(
     """`check_tracking`'s questions to git, in order; `stage` holds the code of the one being asked. Benchhand's own
     environment is judged before any git call (round 6). The tree git stages from must be the project's own
     (bhn-gqey.2, invariant 1), and a repository that could fetch, or replace an object, is refused, before any
-    command that can read an object (lead ruling 2, round 5; round 6, finding 2). Once any stage refuses, no
-    attribute view is built (bhn-gqey.2, invariant 4). Last, a tracked record file that git's stat data takes for
-    clean must hold the index's bytes."""
+    command that can read an object (lead ruling 2, round 5; round 6, finding 2). The index is read once, as a
+    file, and no git reads it (bhn-gqey.4, invariants 1 and 2). Once any stage refuses, no attribute view is built
+    (bhn-gqey.2, invariant 4). Last, a tracked record file git isn't sure to hash again must hold the index's
+    bytes."""
     environment(os.environ)
     found = repository(root)
     refused = _fetching_or_replaced(root, found)
     if refused:
         return refused
+    index = _snapshot(root, found)
     walk = _walked(root)
-    indexed = _indexed(root)
+    indexed = _indexed(index, found.prefix)
     real = walk.files if planned is None else planned
     tracked = (*_MANAGED_PATHS, *_SEALED_PROBES)
     nested = walk.nested or any(_crosses_repository(path) for path in planned or ())
     findings = _boundaries(indexed, nested) + _aliased(_compared(real, indexed, walk))
     if indexed.masked or _masking(root):
         findings.append(_MASKED)
-    if _weak_stat(root):
-        findings.append(_WEAK_STAT)
     must_track = frozenset((*tracked, *(planned or ())))
     asked = tuple(dict.fromkeys((*_FOLDER_PROBES, *tracked, *real)))
     findings += _shadowing(root, found.prefix, asked, must_track)
@@ -1472,7 +1548,7 @@ def _judged(
     stage[0] = IGNORES_CONVERTED
     sealed = (path for path in real if path.startswith(_SEALED))
     exact = frozenset((*_MANAGED_PATHS, *(walk.files if planned is None else ())))
-    judged = _Asked(tuple(dict.fromkeys((*tracked, *sealed))), exact)
+    judged = _Asked(tuple(dict.fromkeys((*tracked, *sealed))), exact, index)
     findings, measured = _conversions(root, found, judged, lfs, managed)
     if findings:
         return findings

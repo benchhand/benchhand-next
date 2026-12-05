@@ -20,22 +20,25 @@ top, by `st_dev` and `st_ino` of the open descriptors: identity decides, not the
 symlinked alias of the project passes and a sibling tree with other bytes at the same paths doesn't. Any other
 answer is `ForeignTree`.
 
-A partial clone fetches an object it lacks the moment a command reads it: git 2.39 starts `git fetch` as a
-subprocess (promisor-remote.c), which runs the configured transport, its helpers and `uploadpack`, and writes the
-object store. `GIT_NO_LAZY_FETCH` came in git 2.44, past the 2.39 floor, so no switch can stop it. The check
-therefore never reads an object in a repository that could fetch one. `partial` says whether git's configuration
-or the object folder marks the repository as one (any is enough): `extensions.partialClone` set, any
-`remote.<name>.promisor` or `remote.<name>.partialclonefilter` set, an `objects/info/promisor` file, or a
-`*.promisor` pack marker in `objects/pack/`. `shallow` says whether a `shallow` file is in the git folder or the
-common one: a shallow clone lacks history, and the check refuses rather than reason about which command needs it.
-The configuration is read with `git config`; neither reads an object.
+A partial clone fetches an object it lacks the moment a command reads it: git starts `git fetch` as a subprocess
+(promisor-remote.c), which runs the configured transport, its helpers and `uploadpack`, and writes the object
+store. Git 2.45 and later honour `GIT_NO_LAZY_FETCH`, which the runner always sets (`storage.git`), so there a
+read of a missing object fails and nothing is fetched; the check judges such a clone, and a missing object it
+must read refuses (bhn-gqey.4, ruling 9). An older git ignores the variable, so there the check reads no object in
+a repository that could fetch one. `partial` says whether git's configuration or the object folder marks the
+repository as one (any is enough): `extensions.partialClone` set, any `remote.<name>.promisor` or
+`remote.<name>.partialclonefilter` set, an `objects/info/promisor` file, or a `*.promisor` pack marker in
+`objects/pack/`. A shallow clone is judged like any other (ruling 8): the check walks no history, and an object
+it lacks fails the read that needs it. The configuration is read with `git config`; neither reads an object.
+`object_format` names the repository's hash (`git rev-parse --show-object-format`, which reads no object), for
+the index reader.
 
 `replaced` says whether git could replace an object the check reads (round 6, finding 2). The check's isolated
 calls honour no replace ref (`GIT_NO_REPLACE_OBJECTS=1`), while the user's git does, so a replaced `HEAD` or blob
 could hold attributes no view shows. Any of these is enough: a ref below `refs/replace/` in the common git folder
 or the git folder (any entry that isn't a folder, found by listing the folders without reading a ref, or a
 `refs/replace/` line in `packed-refs`); a `reftable` entry or an `extensions.refStorage` setting, whose refs no
-plain read can list (reftable came in git 2.45, past the floor); `core.useReplaceRefs` set to any value
+plain read can list (reftable came in git 2.45); `core.useReplaceRefs` set to any value
 (git-config(1), git 2.39); or `GIT_REPLACE_REF_BASE` or `GIT_NO_REPLACE_OBJECTS` set in benchhand's own
 environment (git 2.39 `environment.c`, git-replace(1)), which move or switch off the replace refs of every git it
 starts.
@@ -57,7 +60,15 @@ from pathlib import Path
 from benchhand_core.storage.git import GitFailure, GitRunError, run_git
 from benchhand_core.storage.plain import PlainRefused, read_plain
 
-__all__ = ["ForeignTree", "Repository", "Unread", "partial", "replaced", "repository", "shallow"]
+__all__ = [
+    "ForeignTree",
+    "Repository",
+    "Unread",
+    "object_format",
+    "partial",
+    "replaced",
+    "repository",
+]
 
 # git-config(1), git 2.39: what marks a promisor remote or a partial clone. Names are matched in git's canonical
 # form (section and key in lower case), a remote's name as it stands.
@@ -72,6 +83,8 @@ _WORKTREE = "core.worktree"
 _BARE = "core.bare"
 _FALSE = frozenset({"false", "no", "off", "0", ""})  # git-config(1): a boolean's false spellings
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+# `git rev-parse --show-object-format` names the hash; its object ids are this many bytes.
+_HASH_SIZES = {"sha1": 20, "sha256": 32}
 
 
 class ForeignTree(Exception):
@@ -222,10 +235,13 @@ def partial(root: Path, found: Repository) -> bool:
     )
 
 
-def shallow(found: Repository) -> bool:
-    """Whether the repository is a shallow clone: a `shallow` file in its git folder or its common one."""
-    folders = dict.fromkeys((found.git_dir, found.common_dir))
-    return any(_read(folder, "shallow", "shallow") is not None for folder in folders)
+def object_format(root: Path) -> int:
+    """The size in bytes of the repository's object ids: 20 for sha1, 32 for sha256. Any other answer is
+    `unreadable`."""
+    size = _HASH_SIZES.get(_line(root, ["--show-object-format"]))
+    if size is None:
+        raise GitRunError(GitFailure.unreadable)
+    return size
 
 
 def _holds_ref(folder: Path) -> bool:

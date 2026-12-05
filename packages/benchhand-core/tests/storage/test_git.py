@@ -22,7 +22,15 @@ from typing import Any
 
 import pytest
 from benchhand_core.storage import git as git_module
-from benchhand_core.storage.git import GitFailure, GitRunError, GitStore, digest_git, git_environment, run_git
+from benchhand_core.storage.git import (
+    GitFailure,
+    GitRunError,
+    GitStore,
+    digest_git,
+    git_environment,
+    git_version,
+    run_git,
+)
 
 # What the parent may hold that the child must never see: every kind of `GIT_*` variable, and an ordinary one.
 _DROPPED = [
@@ -47,6 +55,8 @@ _DROPPED = [
 _PASSED = {"PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR"}
 # Every Trace2 target, switched off on every call (round 6, finding 7).
 _NO_TRACE = {"GIT_TRACE2": "0", "GIT_TRACE2_PERF": "0", "GIT_TRACE2_EVENT": "0"}
+# No lazy fetch from a promisor remote, on every call (bhn-gqey.4, ruling 9).
+_NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
 _SHELL = {"PWD", "OLDPWD", "SHLVL", "_"}  # what `/bin/sh` adds of its own
 
 FakeGit = Callable[[str], None]
@@ -74,21 +84,29 @@ def _variables(output: bytes) -> dict[str, str]:
 def test_the_child_sees_only_the_allowlist_and_the_c_locale(
     fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in [*_DROPPED, "HOME", "XDG_CONFIG_HOME", "TMPDIR", *_NO_TRACE]:
+    for name in [*_DROPPED, "HOME", "XDG_CONFIG_HOME", "TMPDIR", *_NO_TRACE, *_NO_LAZY_FETCH]:
         monkeypatch.setenv(name, str(tmp_path / "elsewhere"))
     monkeypatch.setenv("LANG", "fr_FR.UTF-8")
     monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
     fake_git("exec env")
     seen = _variables(run_git(tmp_path, ["status"]))
-    assert set(seen) - _SHELL == {*_PASSED, "LANG", "LC_ALL", *_NO_TRACE}
+    assert set(seen) - _SHELL == {*_PASSED, "LANG", "LC_ALL", *_NO_TRACE, *_NO_LAZY_FETCH}
     assert (seen["LANG"], seen["LC_ALL"]) == ("C", "C")
     assert {name: seen[name] for name in _NO_TRACE} == _NO_TRACE  # the caller's targets never reach git
+    assert seen["GIT_NO_LAZY_FETCH"] == "1"
     assert seen["HOME"] == str(tmp_path / "elsewhere")
 
 
 def test_the_environment_keeps_only_the_allowlisted_variables_that_are_set() -> None:
     source = {name: "x" for name in _DROPPED} | {"PATH": "/bin", "HOME": "/h", "LANG": "fr_FR.UTF-8"}
-    assert git_environment(source) == {"PATH": "/bin", "HOME": "/h", "LANG": "C", "LC_ALL": "C", **_NO_TRACE}
+    assert git_environment(source) == {
+        "PATH": "/bin",
+        "HOME": "/h",
+        "LANG": "C",
+        "LC_ALL": "C",
+        **_NO_TRACE,
+        **_NO_LAZY_FETCH,
+    }
 
 
 def _plain_git(root: Path, *args: str, **extra: str) -> str:
@@ -540,6 +558,7 @@ def test_a_store_sets_only_its_own_folders_for_the_call(
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_NO_REPLACE_OBJECTS": "1",
         **_NO_TRACE,
+        **_NO_LAZY_FETCH,
     }
 
 
@@ -558,3 +577,87 @@ def test_real_git_writes_into_and_reads_from_a_store_whose_path_holds_a_colon(
     assert run_git(probe_repo, ["cat-file", "blob", blob], store=GitStore(objects)) == b"only here\n"
     assert sorted(path.relative_to(probe_repo) for path in (probe_repo / ".git").rglob("*")) == before
     assert not list(objects.rglob("alternates"))
+
+
+# --- the cause of a failure, by git's exit status and a stable prefix only (bhn-gqey.4, rulings 5 and 10) -------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "fatal: detected dubious ownership in repository at '/x'",
+        "fatal: unsafe repository ('/x' is owned by someone else)",
+    ],
+)
+def test_gits_ownership_refusal_is_its_own_reason_and_quotes_nothing(
+    fake_git: FakeGit, tmp_path: Path, line: str
+) -> None:
+    fake_git(f"echo 'warning: something first' >&2; echo \"{line}\" >&2; exit 128")
+    with pytest.raises(GitRunError) as raised:
+        run_git(tmp_path, ["rev-parse"])
+    assert raised.value.reason is GitFailure.ownership
+    assert "/x" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "echo 'fatal: something else' >&2; exit 128",
+        "echo 'detected dubious ownership in repository at' >&2; exit 128",  # not at a line's start
+        "echo 'fatal: detected dubious ownership in repository at /x'; exit 128",  # on standard output
+    ],
+)
+def test_any_other_failure_stays_an_unexpected_exit(fake_git: FakeGit, tmp_path: Path, body: str) -> None:
+    fake_git(body)
+    with pytest.raises(GitRunError) as raised:
+        run_git(tmp_path, ["rev-parse"])
+    assert raised.value.reason is GitFailure.exit
+
+
+def test_a_flood_on_standard_error_never_blocks_git(fake_git: FakeGit, tmp_path: Path) -> None:
+    # Far past a pipe's buffer: git would block on a standard error no one reads, and run into the timeout.
+    fake_git("head -c 2000000 /dev/zero >&2; echo done")
+    assert run_git(tmp_path, ["status"]) == b"done\n"
+
+
+def test_a_writer_left_on_standard_error_never_holds_the_answer(
+    fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A child git leaves behind keeps standard error open; the answer comes once git itself has exited.
+    monkeypatch.setattr(git_module, "GIT_TIMEOUT_SECONDS", 5.0)
+    fake_git(
+        "(exec >/dev/null; sleep 3) & echo 'fatal: detected dubious ownership in repository at x' >&2; exit 128"
+    )
+    with pytest.raises(GitRunError) as raised:
+        run_git(tmp_path, ["status"])
+    assert raised.value.reason is GitFailure.ownership
+
+
+@pytest.mark.parametrize(
+    ("printed", "version"),
+    [
+        ("git version 2.34.1", (2, 34, 1)),
+        ("git version 2.39.3 (Apple Git-145)", (2, 39, 3)),
+        ("git version 2.43.0.windows.1", (2, 43, 0)),
+        ("git version 3.0", (3, 0, 0)),
+    ],
+)
+def test_the_version_is_read_from_git_version(
+    fake_git: FakeGit, tmp_path: Path, printed: str, version: tuple[int, int, int]
+) -> None:
+    fake_git(f'[ "$6 $7" = "core.fsmonitor=false version" ] || exit 9\necho "{printed}"')
+    assert git_version(tmp_path) == version
+
+
+@pytest.mark.parametrize("printed", ["", "git version", "version 2.40.0", "git version two"])
+def test_a_version_git_doesnt_print_is_unreadable(fake_git: FakeGit, tmp_path: Path, printed: str) -> None:
+    fake_git(f"echo '{printed}'")
+    with pytest.raises(GitRunError) as raised:
+        git_version(tmp_path)
+    assert raised.value.reason is GitFailure.unreadable
+
+
+def test_real_gits_version_is_read(tmp_path: Path) -> None:
+    printed = subprocess.run(["git", "version"], capture_output=True, text=True, check=True).stdout
+    major, minor, _ = git_version(tmp_path)
+    assert printed.startswith(f"git version {major}.{minor}.")

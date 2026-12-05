@@ -11,8 +11,12 @@ the call makes for itself and removes once git has exited, so no hook of the rep
 configuration runs: git 2.39's `write_locked_index` runs `post-index-change` for any index it writes, a throwaway
 one too (round-3 finding, lead ruling 2026-12-05). Its `stdin` is either bytes, fed from a temporary file, or a
 descriptor the caller opened, which git reads as it stands. Git's standard output is read through a poll selector
-(no descriptor ceiling, unlike `select.select`), at most `GIT_OUTPUT_LIMIT` bytes plus one, and its standard
-error is discarded, unread. It returns the output when git exits with an accepted status. `digest_git` is the
+(no descriptor ceiling, unlike `select.select`), at most `GIT_OUTPUT_LIMIT` bytes plus one. Its standard error is
+read alongside it, so git never blocks on it, and only its first 4 KiB are kept, for one purpose: when git exits
+with another status, a line that starts with git's refusal of a repository it takes for someone else's ("detected
+dubious ownership", or 2.35.2's "unsafe repository") makes the reason `ownership` (bhn-gqey.4, rulings 5 and 10).
+No byte of it reaches a reason or a finding. It returns the output when git exits with an accepted status.
+`digest_git` is the
 same run, but it keeps only the size and the sha256 of the output, up to a limit the caller gives, so a file's
 checkout bytes are compared without holding them. Every other outcome raises `GitRunError`, whose `reason` is one
 fixed `GitFailure`: the input or the hooks folder can't be prepared, git can't be started, its output can't be
@@ -20,7 +24,9 @@ read, it runs past `GIT_TIMEOUT_SECONDS`, it writes more than the limit, or it e
 `OSError` and `ValueError` of preparing the input, starting git, polling and reading its output is one of those
 reasons, never an error of its own; on any of them git is killed and reaped. A caller turns that into a
 fail-closed refusal; no git text reaches a finding. `core.fsmonitor=false` keeps a repository's configured
-monitor command from running.
+monitor command from running: git runs it from any index it reads, the absent throwaway index of an attribute
+view too (fsmonitor.c `tweak_fsmonitor`). Benchhand never sets `safe.directory`, in any file or `-c` (ruling
+10): the user decides whose repository git may read. `git_version` gives the version of the `git` it starts.
 
 The child's environment is built from an allowlist, never from the caller's environment minus a list (round 1,
 finding 3): a removal list misses the next variable git learns to read, as `GIT_LITERAL_PATHSPECS` showed. Only
@@ -39,7 +45,9 @@ then from `trace2.normalTarget`, `trace2.perfTarget` and `trace2.eventTarget`, a
 `Documentation/config/trace2.txt` says each "may be overridden by" its variable and that "Trace2 config settings
 are only read from the system and global config files; repository local and worktree config files and `-c`
 command line arguments are not respected". Its `git.txt` (`GIT_TRACE2`) says a value of "0" disables the
-target. So the variables switch every target off whatever any configuration file holds. No other `GIT_*`
+target. So the variables switch every target off whatever any configuration file holds. `GIT_NO_LAZY_FETCH` is
+always `1`, so a git that knows it (2.45 and later, `Documentation/RelNotes/2.45.0.txt` l.120) never fetches an
+object a partial clone lacks: the read fails instead (bhn-gqey.4, ruling 9). No other `GIT_*`
 variable of the
 caller reaches git: none that points it at another repository, index or object store, none that adds or
 replaces configuration (`GIT_CONFIG_*`, `GIT_CONFIG_PARAMETERS`), and none that changes how a pathspec matches
@@ -77,6 +85,7 @@ from __future__ import annotations
 import enum
 import hashlib
 import os
+import re
 import selectors
 import shutil
 import subprocess
@@ -88,14 +97,17 @@ from pathlib import Path
 from typing import IO, Protocol
 
 __all__ = [
+    "GIT_FLOOR",
     "GIT_OUTPUT_LIMIT",
     "GIT_TIMEOUT_SECONDS",
+    "NO_LAZY_FETCH_SINCE",
     "PASSED_VARIABLES",
     "GitFailure",
     "GitRunError",
     "GitStore",
     "digest_git",
     "git_environment",
+    "git_version",
     "run_git",
 ]
 
@@ -105,11 +117,29 @@ GIT_OUTPUT_LIMIT = 4 * 1024 * 1024
 # STUB(bhn-mol-9jv.9): the seconds one git call may run, start to exit; default 30, ceiling 300. As above.
 GIT_TIMEOUT_SECONDS = 30.0
 
+# The oldest git the check runs on (bhn-gqey.4, ruling 6): Ubuntu 22.04's, against whose source every command the
+# check runs is proven to read no index of the repository, convert no byte and write nowhere but its scratch folder.
+GIT_FLOOR = (2, 34)
+# The first git that honours `GIT_NO_LAZY_FETCH` (`Documentation/RelNotes/2.45.0.txt` l.120; git 2.44's git(1) has no
+# such variable). Below it a partial clone is refused, as any read could fetch (ruling 9).
+NO_LAZY_FETCH_SINCE = (2, 45)
+
 # The only variables of the caller's environment git sees; the module docstring says why each is kept.
 PASSED_VARIABLES = ("PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR")
 _LOCALE = {"LANG": "C", "LC_ALL": "C"}
 # Every Trace2 target off (round 6, finding 7); the module docstring says why the variables win over any file.
 _NO_TRACE = {"GIT_TRACE2": "0", "GIT_TRACE2_PERF": "0", "GIT_TRACE2_EVENT": "0"}
+# No lazy fetch of a missing object from a promisor remote (git 2.45 and later, `Documentation/RelNotes/2.45.0.txt`
+# l.120 and git(1) `GIT_NO_LAZY_FETCH`); an older git ignores it, so `storage.repository` refuses a partial clone
+# there (bhn-gqey.4, ruling 9).
+_NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
+# How much of git's standard error is kept, only to name a cause by the start of one of its lines.
+_ERRORS_KEPT = 4096
+# The start of git's refusal of a repository it takes for someone else's, in the `C` locale: git 2.35.2's
+# setup.c `unsafe repository ('%s' is owned by someone else)`, and 2.36 and later's `detected dubious ownership`.
+_OWNERSHIP = (b"fatal: detected dubious ownership in repository at ", b"fatal: unsafe repository (")
+# `git version` prints `git version <major>.<minor>.<patch>`, and a build may add its own suffix.
+_VERSION = re.compile(rb"git version (\d+)\.(\d+)(?:\.(\d+))?[^\n]*\n")
 
 _FSMONITOR = ("-c", "core.fsmonitor=false")
 _CHUNK = 65536
@@ -124,6 +154,7 @@ class GitFailure(enum.StrEnum):
     too_long = "git wrote more than its output limit"
     exit = "git exited with an unexpected status"
     unreadable = "git's answer could not be read"
+    ownership = "git refused the repository as owned by someone else"
 
 
 class GitRunError(Exception):
@@ -135,8 +166,14 @@ class GitRunError(Exception):
 
 
 def git_environment(source: Mapping[str, str]) -> dict[str, str]:
-    """The child's environment: the `PASSED_VARIABLES` that `source` sets, the `C` locale and no Trace2 target."""
-    return {**{name: source[name] for name in PASSED_VARIABLES if name in source}, **_LOCALE, **_NO_TRACE}
+    """The child's environment: the `PASSED_VARIABLES` that `source` sets, the `C` locale, no Trace2 target and no
+    lazy fetch."""
+    return {
+        **{name: source[name] for name in PASSED_VARIABLES if name in source},
+        **_LOCALE,
+        **_NO_TRACE,
+        **_NO_LAZY_FETCH,
+    }
 
 
 @dataclass(frozen=True)
@@ -222,33 +259,91 @@ class _Digest:
         return self._size, self._hash.digest()
 
 
-def _chunk(fd: int, selector: selectors.BaseSelector, deadline: float, room: int) -> bytes:
-    """The next chunk of git's output, at most `room` bytes; `b""` at its end."""
+def _ready(selector: selectors.BaseSelector, deadline: float) -> set[int]:
+    """The descriptors with something to read, once one has; past the deadline is `timeout`."""
     remaining = deadline - time.monotonic()
     try:
-        ready = remaining > 0 and selector.select(remaining)
-        chunk = os.read(fd, min(_CHUNK, room)) if ready else None
+        events = selector.select(remaining) if remaining > 0 else []
     except (OSError, ValueError):
         raise GitRunError(GitFailure.unreadable) from None
-    if chunk is None:
+    if not events:
         raise GitRunError(GitFailure.timeout)
-    return chunk
+    return {key.fd for key, _ in events}
 
 
-def _collect(fd: int, deadline: float, sink: _Sink) -> None:
-    """Git's standard output up to its end, into `sink`, which refuses more than its limit. A poll selector
-    waits, so a descriptor past `select.select`'s ceiling is read like any other."""
+def _read(fd: int, room: int) -> bytes:
+    try:
+        return os.read(fd, min(_CHUNK, room))
+    except (OSError, ValueError):
+        raise GitRunError(GitFailure.unreadable) from None
+
+
+class _Errors:
+    """The first `_ERRORS_KEPT` bytes of git's standard error, read only to name a cause by a stable prefix
+    (`failure`); the rest is read and dropped, and no byte of it reaches a finding."""
+
+    def __init__(self) -> None:
+        self.head = b""
+
+    def add(self, chunk: bytes) -> None:
+        self.head = (self.head + chunk)[:_ERRORS_KEPT]
+
+    def failure(self) -> GitFailure:
+        """Why git exited with another status: `ownership` for git's refusal of a repository it takes for someone
+        else's, by the start of one of its lines, else `exit`."""
+        lines = self.head.split(b"\n")
+        if any(line.startswith(_OWNERSHIP) for line in lines):
+            return GitFailure.ownership
+        return GitFailure.exit
+
+
+def _drain(fd: int, errors: _Errors, selector: selectors.BaseSelector) -> None:
+    """One read of git's standard error; at its end it is no longer waited on."""
+    chunk = _read(fd, _CHUNK)
+    if chunk:
+        errors.add(chunk)
+        return
+    try:
+        selector.unregister(fd)
+    except (OSError, ValueError, KeyError):
+        raise GitRunError(GitFailure.unreadable) from None
+
+
+def _collect(fds: tuple[int, int], deadline: float, sink: _Sink, errors: _Errors) -> None:
+    """Git's standard output up to its end, into `sink`, which refuses more than its limit, and what git writes
+    to its standard error meanwhile, into `errors`. A poll selector waits, so a descriptor past `select.select`'s
+    ceiling is read like any other."""
+    out, err = fds
     try:
         selector = selectors.DefaultSelector()
     except (OSError, ValueError):
         raise GitRunError(GitFailure.unreadable) from None
     with selector:
         try:
-            selector.register(fd, selectors.EVENT_READ)
+            selector.register(out, selectors.EVENT_READ)
+            selector.register(err, selectors.EVENT_READ)
         except (OSError, ValueError):
             raise GitRunError(GitFailure.unreadable) from None
-        while chunk := _chunk(fd, selector, deadline, sink.room()):
-            sink.add(chunk)
+        while True:
+            ready = _ready(selector, deadline)
+            if err in ready:
+                _drain(err, errors, selector)
+            if out in ready:
+                chunk = _read(out, sink.room())
+                if not chunk:
+                    return
+                sink.add(chunk)
+
+
+def _rest(fd: int, errors: _Errors) -> None:
+    """What git left in its standard error once it has exited, without waiting on a writer it may have left
+    behind: at most `_ERRORS_KEPT` bytes more."""
+    try:
+        os.set_blocking(fd, False)
+        while len(errors.head) < _ERRORS_KEPT and (chunk := os.read(fd, _CHUNK)):
+            errors.add(chunk)
+    except (OSError, ValueError):
+        return  # nothing more to read now: the cause stays `exit`
 
 
 def _feed(stdin: bytes) -> IO[bytes]:
@@ -272,7 +367,7 @@ def _spawn(argv: list[str], stdin: IO[bytes] | int, environment: dict[str, str])
             argv,
             stdin=stdin,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             env=environment,
             close_fds=True,
         )
@@ -323,18 +418,22 @@ def _run_with(root: Path, args: Sequence[str], sink: _Sink, call: _Call) -> None
     environment = {**git_environment(os.environ), **(call.store.environment() if call.store else {})}
     process = _start(argv, call.stdin, environment)
     deadline = time.monotonic() + GIT_TIMEOUT_SECONDS  # from the start of git to its exit
+    errors = _Errors()
     try:
-        assert process.stdout is not None  # stdout=PIPE
-        _collect(process.stdout.fileno(), deadline, sink)
+        assert process.stdout is not None and process.stderr is not None  # stdout=PIPE, stderr=PIPE
+        _collect((process.stdout.fileno(), process.stderr.fileno()), deadline, sink, errors)
         status = _wait(process, deadline)
+        if status not in call.accept:
+            _rest(process.stderr.fileno(), errors)
     finally:
         if process.poll() is None:
             process.kill()
             process.wait()
-        if process.stdout is not None:
-            process.stdout.close()
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
     if status not in call.accept:
-        raise GitRunError(GitFailure.exit)
+        raise GitRunError(errors.failure())
 
 
 def run_git(
@@ -365,3 +464,12 @@ def digest_git(
     sink = _Digest(limit)
     _run(root, args, sink, _Call(stdin, (0,), store))
     return sink.value()
+
+
+def git_version(root: Path) -> tuple[int, int, int]:
+    """The version of the `git` the runner starts, from `git version`, which reads no repository; any other
+    answer is `unreadable`."""
+    found = _VERSION.fullmatch(run_git(root, ["version"]))
+    if found is None:
+        raise GitRunError(GitFailure.unreadable)
+    return int(found[1]), int(found[2]), int(found[3] or 0)
