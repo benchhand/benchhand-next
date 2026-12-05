@@ -33,7 +33,7 @@ CI fails on any of these:
 - a schema that fails the Sourcemeta `jsonschema metaschema` check, the bundle or a published one, or a published schema that fails `jsonschema lint`;
 - drift after regenerating;
 - a conformance fixture that fails;
-- a breaking change without a major version bump.
+- a breaking change without a major version bump, unless an exact allowance matches it ([Allowed changes](../contract/versioning.md#allowed-changes)).
 
 Every boundary validates at runtime, in both directions.
 

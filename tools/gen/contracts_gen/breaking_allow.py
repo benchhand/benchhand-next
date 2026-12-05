@@ -6,11 +6,12 @@
 
 Each file under ``ALLOW_DIR`` holds the allowances for one contract, and each allowance names one
 reported change by six keys: the contract path, the JSON pointer, the rule ID, the ``x-version`` before
-and after, and the fingerprint of the content at the pointer on both sides (:func:`fingerprint`). A
-reported change is allowed only by an allowance that matches all six exactly. An allowance that matches
+and after, and the fingerprint of the resolved content at the pointer on both sides
+(:mod:`contracts_gen.breaking_fingerprint`). A reported change is allowed only by an allowance that
+matches all six exactly; a change that has no fingerprint takes none. An allowance that matches
 no reported change is an error, so that none outlives the change it was written for. A malformed file is
-an error too, never skipped, and its diagnostics are fixed text: they name the file and the key path,
-never a value read from it.
+an error too, never skipped, and its diagnostics are fixed text: they name the file, the entry index and
+the key path, never a value read from it.
 
 The allowance format is a tool-internal config of the contract generator, not a message or record
 shape, so ADR-0017's "contracts/ is the only source of shapes" doesn't cover it (ADR-0017,
@@ -19,8 +20,6 @@ Consequences).
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import re
 import stat
@@ -34,7 +33,8 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 
-from .breaking import BreakingChange, ContractReport, compare_contracts, contracts_against, value_at
+from .breaking import BreakingChange, ContractReport, compare_contracts, contracts_against
+from .breaking_fingerprint import Unfingerprintable, fingerprint
 from .sources import SCHEMA_SUFFIX
 
 ALLOW_DIR = "tools/gen/breaking-allow"
@@ -55,9 +55,9 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 SAFE_KEY_PLACEHOLDER = "<unknown key>"
 TOML_POSITION = re.compile(r"\(at line ([0-9]+), column ([0-9]+)\)$")
 
-Key = tuple[str, str, str, str | None, str | None, str]
+Key = tuple[str, str, str, str | None, str | None, str | None]
 """Contract path, JSON pointer, rule ID, from-version, to-version and fingerprint; a report's absent
-version is ``None``, which no allowance has."""
+version, and the fingerprint of a change that has none, is ``None``, which no allowance has."""
 
 
 class AllowlistError(Exception):
@@ -77,7 +77,8 @@ class Allowance(BaseModel):
     from_version: str
     to_version: str
     fingerprint: str
-    """:func:`fingerprint` of the change, as the check prints it for an unallowed change."""
+    """:func:`~contracts_gen.breaking_fingerprint.fingerprint` of the change, as the check prints it for
+    an unallowed change."""
     reason: str
     """One line: why the change refuses no instance that the old schema accepted."""
     ruling: str
@@ -173,6 +174,8 @@ FIXED_MESSAGES = {
 class Entry:
     file: str
     """The file name below ``ALLOW_DIR``."""
+    index: int
+    """The entry's place among the file's ``[[allow]]`` tables, from 0, as in the key path ``allow.0``."""
     allowance: Allowance
 
 
@@ -199,27 +202,15 @@ class Comparison:
             change.rule,
             report.old_version,
             report.new_version,
-            fingerprint(self.old, self.new, report.rel_path, change.pointer),
+            self.digest(report.rel_path, change.pointer),
         )
 
-
-def fingerprint(old: Mapping[str, Any], new: Mapping[str, Any], contract: str, pointer: str) -> str:
-    """The sha256 hex digest of what a change at ``pointer`` in ``contract`` changed.
-
-    It hashes ``{"before": <value at the pointer in the old contract>, "after": <value in the new>}``
-    as canonical JSON: ``json.dumps(obj, sort_keys=True, separators=(",", ":"))``, with the default
-    ``ensure_ascii``, encoded as UTF-8. A side whose contract is absent, or where the pointer names
-    nothing, is left out of the object rather than written as ``null``, so absence and a JSON ``null``
-    differ. ``""`` names the whole document.
-    """
-    sides = {}
-    for side, contracts in (("before", old), ("after", new)):
-        if contract in contracts:
-            found, value = value_at(contracts[contract], pointer)
-            if found:
-                sides[side] = value
-    text = json.dumps(sides, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    def digest(self, contract: str, pointer: str) -> str | None:
+        """The change's fingerprint, or ``None`` when it has none (fail closed)."""
+        try:
+            return fingerprint(self.old, self.new, contract, pointer)
+        except Unfingerprintable:
+            return None
 
 
 def allow_file_name(contract: str) -> str:
@@ -352,13 +343,13 @@ def _parse_file(name: str, content: bytes) -> list[Entry]:
         raise AllowlistError(f"{label}: malformed: not valid TOML{_toml_position(error)}") from error
     except ValidationError as error:
         raise AllowlistError(f"{label}: malformed: {_validation_text(error)}") from error
-    for allowance in parsed.allow:
+    for index, allowance in enumerate(parsed.allow):
         if allow_file_name(allowance.contract) != name:
             raise AllowlistError(
-                f"{label}: an allowance for {allowance.contract} belongs in "
-                f"{allow_file_name(allowance.contract)}"
+                f"{label}: allow.{index}.contract: belongs in the file named after its contract, "
+                "not this one"
             )
-    return [Entry(name, allowance) for allowance in parsed.allow]
+    return [Entry(name, index, allowance) for index, allowance in enumerate(parsed.allow)]
 
 
 def _toml_position(error: tomllib.TOMLDecodeError) -> str:
@@ -398,7 +389,9 @@ def _refuse_duplicates(entries: list[Entry]) -> None:
     seen: set[Key] = set()
     for entry in entries:
         if entry.allowance.key in seen:
-            raise AllowlistError(f"{ALLOW_DIR}/{entry.file}: repeats the allowance {_describe(entry)}")
+            raise AllowlistError(
+                f"{ALLOW_DIR}/{entry.file}: allow.{entry.index}: repeats an earlier allowance in the file"
+            )
         seen.add(entry.allowance.key)
 
 
@@ -432,14 +425,42 @@ def _print_unallowed(comparison: Comparison, reports: list[ContractReport], base
 def _hint(comparison: Comparison, report: ContractReport, change: BreakingChange) -> str | None:
     """The keys an allowance for ``change`` needs, fingerprint included, when one can apply at all.
 
-    Fixed text and the six keys, each a TOML basic string; no schema content.
+    Fixed text and the six keys, each an ASCII TOML basic string; no schema content. A change with no
+    fingerprint, or whose pointer no TOML string can hold, gets fixed text and no keys.
     """
     if not _allowable(report):
         return None
+    try:
+        printed = fingerprint(comparison.old, comparison.new, report.rel_path, change.pointer)
+    except Unfingerprintable as error:
+        return f"    no allowance can apply to this change: {error}"
     names = ("contract", "pointer", "rule", "from_version", "to_version", "fingerprint")
-    keys = zip(names, comparison.key(report, change), strict=True)
-    text = ", ".join(f"{name} = {json.dumps(value)}" for name, value in keys)
+    values = (report.rel_path, change.pointer, change.rule, report.old_version, report.new_version, printed)
+    strings = [_toml_string(value or "") for value in values]
+    if None in strings:
+        return "    no allowance can apply to this change: its pointer holds a lone surrogate, which TOML can't"
+    text = ", ".join(f"{name} = {string}" for name, string in zip(names, strings, strict=True))
     return f"    allowance keys for {ALLOW_DIR}/{allow_file_name(report.rel_path)}: {text}"
+
+
+def _toml_string(value: str) -> str | None:
+    """``value`` as an ASCII TOML basic string, or ``None`` for a lone surrogate, which TOML can't hold.
+
+    ``"`` and ``\\`` are escaped, printable ASCII is kept, and every other character is a ``\\uXXXX`` or,
+    past the Basic Multilingual Plane, a ``\\UXXXXXXXX`` escape.
+    """
+    parts = []
+    for char in value:
+        code = ord(char)
+        if 0xD800 <= code <= 0xDFFF:
+            return None
+        if char in '"\\':
+            parts.append("\\" + char)
+        elif 0x20 <= code < 0x7F:
+            parts.append(char)
+        else:
+            parts.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
+    return '"' + "".join(parts) + '"'
 
 
 def _allowable(report: ContractReport) -> bool:
@@ -453,7 +474,7 @@ def _allowable(report: ContractReport) -> bool:
 def _print_unused(comparison: Comparison, unused: list[Entry], base: str) -> bool:
     for entry in unused:
         print(
-            f"contracts: {ALLOW_DIR}/{entry.file}: the allowance {_describe(entry)} matches no change "
+            f"contracts: {ALLOW_DIR}/{entry.file}: allow.{entry.index}: matches no change "
             f"reported since {base}: {_stale_cause(comparison, entry.allowance)}; update or remove it",
             file=sys.stderr,
         )
@@ -471,6 +492,10 @@ def _stale_cause(comparison: Comparison, allowance: Allowance) -> str:
         return "to_version is not the contract's x-version in the working tree"
     if not any((c.pointer, c.rule) == (allowance.pointer, allowance.rule) for c in report.changes):
         return "no change at that pointer with that rule"
+    try:
+        fingerprint(comparison.old, comparison.new, allowance.contract, allowance.pointer)
+    except Unfingerprintable as error:
+        return f"no allowance can apply to this change: {error}"
     return (
         "the fingerprint differs: the content at the pointer changed, or the base holds other content; "
         "copy the fingerprint the check prints for the change"

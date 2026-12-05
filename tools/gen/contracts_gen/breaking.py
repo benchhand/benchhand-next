@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import posixpath
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
@@ -158,6 +158,13 @@ def value_at(document: Any, pointer: str) -> tuple[bool, Any]:
         else:
             return False, None
     return True, node
+
+
+def resolve_ref(contracts: Mapping[str, Any], rel_path: str, ref: str) -> tuple[str, str, Any]:
+    """``(contract path, JSON pointer, target)`` of ``$ref`` ``ref`` in contract ``rel_path``, resolved as
+    the check resolves it; the target is ``None`` when the reference names nothing."""
+    target_path, fragment = _ref_target(rel_path, ref)
+    return target_path, fragment, _pointer_target(contracts.get(target_path), fragment)
 
 
 def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[ContractReport]:

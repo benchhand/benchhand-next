@@ -11,13 +11,16 @@ import json
 import os
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
 import pytest
+from contracts_gen import breaking_fingerprint
 from contracts_gen.breaking import compare, compare_contracts, contracts_against, last_release_tag
 from contracts_gen.breaking_allow import allow_file_name, run_check
+from contracts_gen.breaking_fingerprint import Unfingerprintable, fingerprint
 from contracts_gen.sources import SCHEMAS_OUT
 from jsonschema import Draft202012Validator
 
@@ -713,8 +716,7 @@ def test_an_allowance_that_matches_no_change_is_an_error(
 
     assert code == 1
     assert err == (
-        f"contracts: tools/gen/breaking-allow/{WIDGET_FILE}: the allowance "
-        "record/widget.schema.json /required required-added 1.0.0 -> 1.1.0 "
+        f"contracts: tools/gen/breaking-allow/{WIDGET_FILE}: allow.0: "
         "matches no change reported since v1.0.0: no change at that pointer with that rule; "
         "update or remove it\n"
     )
@@ -765,7 +767,7 @@ def test_an_unannounced_change_with_no_allow_directory_fails(
         ({**REQUIRED_ADDED, "to_version": "2.0.0"}, "needs no allowance"),
         ({**REQUIRED_ADDED, "pointer": "required"}, "JSON pointer"),
         ({**REQUIRED_ADDED, "reason": ""}, "reason"),
-        ({**REQUIRED_ADDED, "contract": "record/other.schema.json"}, "belongs in record%2Fother.toml"),
+        ({**REQUIRED_ADDED, "contract": "record/other.schema.json"}, "allow.1.contract: belongs in the file"),
         ({**REQUIRED_ADDED, "contract": "record/../widget.schema.json"}, "contract path"),
         ({**REQUIRED_ADDED, "rule": "Required Added"}, "rule ID"),
         ({**REQUIRED_ADDED, "fingerprint": "ABC"}, "sha256"),
@@ -958,8 +960,8 @@ def test_a_non_regular_allow_path_is_an_error(
         (lambda allow: (allow / WIDGET_FILE).write_text("allow = []\n"), "malformed"),
         (lambda allow: (allow / WIDGET_FILE).write_text("[[allow]\n"), "malformed: not valid TOML"),
         (lambda allow: (allow / "record-widget.tml").write_text(""), "not an allowance file"),
-        (lambda allow: _allow(allow, REQUIRED_ADDED, REQUIRED_ADDED), "repeats the allowance"),
-        (lambda allow: _allow(allow, REQUIRED_ADDED, name="record-widget.toml"), "belongs in"),
+        (lambda allow: _allow(allow, REQUIRED_ADDED, REQUIRED_ADDED), "allow.1: repeats an earlier allowance"),
+        (lambda allow: _allow(allow, REQUIRED_ADDED, name="record-widget.toml"), "allow.0.contract: belongs in"),
     ],
     ids=["no-entries", "not-toml", "other-suffix", "duplicate", "unencoded-name"],
 )
@@ -1045,3 +1047,240 @@ def test_with_no_release_tag_a_malformed_allowance_file_is_still_an_error(
 
     assert (code, out) == (1, "")
     assert "allow.0.<unknown key>: not an allowance key" in err
+
+
+# The fingerprint hashes the resolved change (docs/contract/versioning.md, Allowed changes).
+
+LIB = "common/lib.schema.json"
+
+
+def _hint_keys(err: str) -> dict[str, str]:
+    """The six keys of the one hint in ``err``, parsed as the TOML inline table they form."""
+    [line] = [line for line in err.splitlines() if "allowance keys for" in line]
+    return tomllib.loads("keys = {" + line.split(": ", 1)[1] + "}")["keys"]
+
+
+def _ruled(err: str) -> dict[str, str]:
+    return {**_hint_keys(err), "reason": "ruled harmless", "ruling": "review of PR #2"}
+
+
+def _write_lib(repo: Path, defs: dict[str, Any]) -> None:
+    path = repo / SCHEMAS_OUT / LIB
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"$id": "https://example.invalid/lib.schema.json", "x-version": "1.0.0", "$defs": defs}))
+
+
+REF_NAME = {"$ref": "#/$defs/Name", "minLength": 1}
+"""Not a bare ``$ref``, so the alias rule doesn't read a redirect as unchanged."""
+
+
+def _redirect_to_new(repo: Path, label: dict[str, Any]) -> None:
+    """The reviewer's case: the ``$ref`` moves to a definition that is new in this step."""
+    defs: dict[str, Any] = {"$defs": {"Name": {"type": "string"}, "Label": label}}
+    _released_change(repo, properties__name={"$ref": "#/$defs/Label", "minLength": 1}, **defs)
+
+
+def _redirect_nested(repo: Path, label: dict[str, Any]) -> None:
+    """The change is under a ``$ref`` under a ``$ref``: Label refers to Text, and Text is tightened."""
+    defs: dict[str, Any] = {"$defs": {"Name": {"type": "string"}, "Label": {"$ref": "#/$defs/Text"}, "Text": label}}
+    _released_change(repo, properties__name={"$ref": "#/$defs/Label", "minLength": 1}, **defs)
+
+
+def _redirect_cross_file(repo: Path, label: dict[str, Any]) -> None:
+    """The ``$ref`` moves to a definition in another, new contract, whose own ``$ref`` resolves there."""
+    _released_change(repo, properties__name={"$ref": f"../{LIB}#/$defs/Label", "minLength": 1})
+    _write_lib(repo, {"Label": {"$ref": "#/$defs/Text"}, "Text": label})
+
+
+@pytest.mark.parametrize(
+    "redirect", [_redirect_to_new, _redirect_nested, _redirect_cross_file], ids=["new-target", "nested", "cross-file"]
+)
+def test_tightening_the_target_of_a_ruled_ref_in_the_same_step_voids_the_allowance(
+    released_repo: Path, capsys: pytest.CaptureFixture[str], redirect: Any
+) -> None:
+    _released_change(released_repo, "1.0.0", properties__name=REF_NAME)
+    _commit(released_repo, "base: name refers to Name")
+    redirect(released_repo, {"type": "string"})
+    code, _, err = _run(released_repo, capsys, base="HEAD")
+    assert code == 1
+    _allow(released_repo / "allow", _ruled(err))
+    assert _run(released_repo, capsys, base="HEAD")[0] == 0  # the ruling holds for what it ruled on
+
+    redirect(released_repo, {"type": "string", "maxLength": 5})  # the target is new, so no other report
+    code, out, err = _run(released_repo, capsys, base="HEAD")
+
+    assert code == 1
+    assert "allowed by" not in out
+    assert "the fingerprint differs" in err
+
+
+def _resolved(ref: str, target: Any) -> dict[str, Any]:
+    """The documented resolved form of a ``$ref`` keyword, written out independently of the code."""
+    return {"$ref": {"$ref": ref, "$resolved": target}}
+
+
+TEXT = {"type": "string"}
+
+
+@pytest.mark.parametrize(
+    ("new", "after"),
+    [
+        (
+            {WIDGET: {"properties": {"name": {"$ref": "#/$defs/A"}}, "$defs": {"A": {"$ref": "#/$defs/B"}, "B": TEXT}}},
+            _resolved("#/$defs/A", _resolved("#/$defs/B", TEXT)),
+        ),
+        (
+            {
+                WIDGET: {"properties": {"name": {"$ref": f"../{LIB}#/$defs/L"}}},
+                LIB: {"$defs": {"L": {"$ref": "#/$defs/M"}, "M": TEXT}},
+            },
+            _resolved(f"../{LIB}#/$defs/L", _resolved("#/$defs/M", TEXT)),
+        ),
+        (
+            {WIDGET: {"properties": {"name": {"$ref": "#/$defs/A"}}, "$defs": {"A": {"items": {"$ref": "#/$defs/A"}}}}},
+            _resolved(
+                "#/$defs/A",
+                {"items": {"$ref": {"$ref": "#/$defs/A", "$cycle": f"{WIDGET}#/$defs/A"}}},
+            ),
+        ),
+        (
+            {
+                WIDGET: {
+                    "properties": {"name": {"$ref": {"$ref": "#/$defs/A", "$resolved": TEXT}}},
+                    "$defs": {"A": TEXT},
+                }
+            },
+            {"$ref": {"$raw": {**_resolved("#/$defs/A", TEXT), "$resolved": TEXT}}},
+        ),
+    ],
+    ids=["nested", "cross-file", "cycle", "non-string-ref"],
+)
+def test_the_fingerprint_hashes_each_ref_replaced_by_its_resolved_target(new: Any, after: Any) -> None:
+    """A cycle becomes a token naming the target it loops back to, so the fingerprint is stable; a
+    ``$ref`` that isn't a string is kept apart from a resolved one."""
+    old = {WIDGET: {"properties": {"name": TEXT}}}
+
+    printed = fingerprint(old, new, WIDGET, "/properties/name")
+
+    assert printed == _fingerprint(before=TEXT, after=after)
+    assert fingerprint(old, new, WIDGET, "/properties/name") == printed
+
+
+def test_each_side_resolves_against_its_own_revision() -> None:
+    schema = {"properties": {"name": {"$ref": "#/$defs/A"}}}
+    old = {WIDGET: {**schema, "$defs": {"A": {"type": "integer"}}}}
+    new = {WIDGET: {**schema, "$defs": {"A": TEXT}}}
+
+    printed = fingerprint(old, new, WIDGET, "/properties/name/$ref")
+
+    resolved_before = {"$ref": "#/$defs/A", "$resolved": {"type": "integer"}}
+    assert printed == _fingerprint(before=resolved_before, after={"$ref": "#/$defs/A", "$resolved": TEXT})
+
+
+@pytest.mark.parametrize(
+    "ref", ["#/$defs/Missing", "missing.schema.json#/$defs/A", "#anchor", "../../../outside.schema.json"]
+)
+def test_a_ref_that_does_not_resolve_fails_closed(ref: str) -> None:
+    new = {WIDGET: {"properties": {"name": {"$ref": ref}}, "$defs": {"A": TEXT}}}
+
+    with pytest.raises(Unfingerprintable, match=r"^its fingerprint can't be computed: a \$ref in the change"):
+        fingerprint({}, new, WIDGET, "/properties/name")
+
+
+def test_a_change_with_an_unresolved_ref_prints_no_fingerprint_and_takes_no_allowance(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _released_change(released_repo, properties__name={"$ref": "#/$defs/Missing"})
+    code, _, err = _run(released_repo, capsys)
+    assert code == 1
+    [(pointer, rule)] = re.findall(r"^  (/properties/name\S*): ([a-z-]+): ", err, re.MULTILINE)
+    unresolved = "no allowance can apply to this change: its fingerprint can't be computed: a $ref"
+    assert unresolved in err
+    assert "fingerprint = " not in err
+
+    raw = {"$ref": "#/$defs/Missing"}
+    raw_sides = {"before": OBJECT["properties"]["name"], "after": raw}
+    if pointer.endswith("/$ref"):
+        raw_sides = {"after": raw["$ref"]}
+    entry = {**REQUIRED_ADDED, "pointer": pointer, "rule": rule, "fingerprint": _fingerprint(**raw_sides)}
+    _allow(released_repo / "allow", entry)
+    code, out, err = _run(released_repo, capsys)
+
+    assert code == 1
+    assert "allowed by" not in out
+    assert f"allow.0: matches no change reported since v1.0.0: {unresolved}" in err
+
+
+@pytest.mark.parametrize(
+    "case",
+    [("MAX_RESOLVED_NODES", 3, "size bound"), ("MAX_RESOLVED_DEPTH", 2, "depth bound")],
+    ids=["size", "depth"],
+)
+def test_a_resolved_change_past_a_bound_fails_closed(
+    released_repo: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, int, str],
+) -> None:
+    """``["name", "kind"]`` is three nodes, two levels deep: at the bound it is allowed, past it not."""
+    bound, limit, text = case
+    _released_change(released_repo, required=["name", "kind"])
+    _allow(released_repo / "allow", REQUIRED_ADDED)
+    monkeypatch.setattr(breaking_fingerprint, bound, limit)
+    assert _run(released_repo, capsys)[0] == 0
+
+    monkeypatch.setattr(breaking_fingerprint, bound, limit - 1)
+    code, out, err = _run(released_repo, capsys)
+
+    assert code == 1
+    assert "allowed by" not in out
+    assert f"no allowance can apply to this change: its fingerprint can't be computed: the resolved change is over the {text}" in err
+    assert "fingerprint = " not in err
+
+
+def test_the_resolved_form_bounds_have_their_documented_defaults() -> None:
+    assert (breaking_fingerprint.MAX_RESOLVED_NODES, breaking_fingerprint.MAX_RESOLVED_DEPTH) == (100_000, 128)
+
+
+def test_a_copied_hint_for_a_non_bmp_pointer_is_valid_toml_and_matches(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key = 'q"\\\U0001d4b3'
+    base: dict[str, Any] = {"properties": {**OBJECT["properties"], key: TEXT}}
+    _released_change(released_repo, "1.0.0", **base)
+    _commit(released_repo, "base with a non-BMP property name")
+    changed: dict[str, Any] = {"properties": {**OBJECT["properties"], key: {"type": "integer"}}}
+    _released_change(released_repo, **changed)
+    code, _, err = _run(released_repo, capsys, base="HEAD")
+    assert code == 1
+    [line] = [line for line in err.splitlines() if "allowance keys for" in line]
+
+    assert line.isascii()
+    assert _hint_keys(err)["pointer"] == f"/properties/{key}/type"
+    body = line.split(": ", 1)[1]
+    (released_repo / "allow").mkdir()
+    (released_repo / "allow" / WIDGET_FILE).write_text(f'allow = [{{{body}, reason = "r", ruling = "p"}}]\n')
+    assert _run(released_repo, capsys, base="HEAD")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("content", "start"),
+    [
+        (_table(contract=json.dumps(f"record/{SECRET}.schema.json")), "allow.0.contract: belongs in the file"),
+        (_table(pointer=json.dumps(f"/{SECRET}")) * 2, "allow.1: repeats an earlier allowance"),
+        (_table(pointer=json.dumps(f"/{SECRET}")), "allow.0: matches no change reported since v1.0.0"),
+    ],
+    ids=["wrong-file", "duplicate", "unused"],
+)
+def test_an_entry_error_names_only_the_file_and_the_index(
+    released_repo: Path, capsys: pytest.CaptureFixture[str], content: str, start: str
+) -> None:
+    _released_change(released_repo, required=["name", "kind"])
+    (released_repo / "allow").mkdir()
+    (released_repo / "allow" / WIDGET_FILE).write_text(content)
+
+    code, _, err = _run(released_repo, capsys)
+
+    assert code == 1
+    assert f"contracts: tools/gen/breaking-allow/{WIDGET_FILE}: {start}" in err
+    assert SECRET not in err
