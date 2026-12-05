@@ -637,7 +637,7 @@ The version facts the checks_by_iteration list reads
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `git_commit` | `boolean` | yes | The version is stamped at a git commit of hw/ |
+| `git_commit` | `boolean` | yes | The version is stamped at a git commit of design/ |
 | `has_independent_joint` | `boolean` | yes | The version has an independent movable joint |
 
 ### `UnitFacts`

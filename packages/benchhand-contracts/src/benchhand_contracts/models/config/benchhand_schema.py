@@ -211,6 +211,14 @@ class RecordSettings(ContractModel):
     """
     The most part folders a record may hold (spec 007, FR-041)
     """
+    max_journal_entries: Annotated[int, Field(ge=1)] = 10000
+    """
+    The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
+    """
+    max_journal_bytes: Annotated[int, Field(ge=1)] = 67108864
+    """
+    The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
+    """
     quote_max_chars: Annotated[int, Field(ge=1)] = 120
     """
     The most characters of a quote a finding shows (spec 007, FR-040)

@@ -361,7 +361,7 @@ def test_a_record_save_holds_the_flock_from_its_checks_through_its_replace(
     """A save checks a decision id is free and replaces the file inside one hold of the flow flock, so a flow
     write can't publish the id between them."""
     seen: dict[str, list[bool]] = {"check": [], "replace": []}
-    check, replace = store._check_one_file_per_decision, store._replace
+    check, replace = store._check_one_file_per_decision, store._replace_through
 
     def probed_check(*args: Any) -> None:
         seen["check"].append(flock_probe.held())
@@ -372,7 +372,7 @@ def test_a_record_save_holds_the_flock_from_its_checks_through_its_replace(
         replace(*args)
 
     monkeypatch.setattr(store, "_check_one_file_per_decision", probed_check)
-    monkeypatch.setattr(store, "_replace", probed_replace)
+    monkeypatch.setattr(store, "_replace_through", probed_replace)
     if save == "save_decision":
         store.save_decision(lamp_arm, _changed_decision(lamp_arm))
     else:
@@ -577,7 +577,7 @@ def test_swap_never_overwrites(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, 
 
     _assert_stopped(lamp_arm, outcome, Path(occupied[0]).name)
     assert (
-        original in files_under(lamp_arm / documents.HW).values()
+        original in files_under(lamp_arm / documents.DESIGN).values()
     )  # the base is kept, at the target or aside
 
 
@@ -596,7 +596,7 @@ def test_swap_never_overwrites_in_a_rollback(
     outcome = write(lamp_arm, moved_text(lamp_arm))
 
     _assert_stopped(lamp_arm, outcome, Path(occupied[0]).name)
-    assert saved in files_under(lamp_arm / documents.HW).values()
+    assert saved in files_under(lamp_arm / documents.DESIGN).values()
 
 
 def test_swap_rolls_back_a_save_that_landed_before_it(
@@ -670,12 +670,12 @@ def refused(root: Path, path: str) -> str:
 
 
 def test_read_escapes_project_root(lamp_arm: Path, outside: Path) -> None:
-    (lamp_arm / "hw" / "linked.yaml").symlink_to(outside / "secret.yaml")
+    (lamp_arm / "design" / "linked.yaml").symlink_to(outside / "secret.yaml")
 
     assert refused(lamp_arm, "../outside/secret.yaml") == OUTSIDE_ROOT
     assert refused(lamp_arm, str(outside / "secret.yaml")) == OUTSIDE_ROOT
-    assert refused(lamp_arm, "hw/linked.yaml") == OUTSIDE_ROOT
-    with pytest.raises(FlowFileError), make_boundary(lamp_arm).write(["hw/linked.yaml"]):
+    assert refused(lamp_arm, "design/linked.yaml") == OUTSIDE_ROOT
+    with pytest.raises(FlowFileError), make_boundary(lamp_arm).write(["design/linked.yaml"]):
         pass
 
 
@@ -691,16 +691,16 @@ def test_read_escapes_provider_package(tmp_path: Path, outside: Path) -> None:
 
 
 def test_read_through_symlinked_parent(lamp_arm: Path, outside: Path) -> None:
-    (lamp_arm / "hw" / "linked").symlink_to(outside, target_is_directory=True)
+    (lamp_arm / "design" / "linked").symlink_to(outside, target_is_directory=True)
 
-    assert refused(lamp_arm, "hw/linked/secret.yaml") == OUTSIDE_ROOT
+    assert refused(lamp_arm, "design/linked/secret.yaml") == OUTSIDE_ROOT
 
 
 def test_read_non_regular_file(lamp_arm: Path) -> None:
-    os.mkfifo(lamp_arm / "hw" / "pipe.yaml")
+    os.mkfifo(lamp_arm / "design" / "pipe.yaml")
 
-    assert refused(lamp_arm, "hw/pipe.yaml") == NOT_REGULAR
-    assert refused(lamp_arm, "hw/parts") == NOT_REGULAR
+    assert refused(lamp_arm, "design/pipe.yaml") == NOT_REGULAR
+    assert refused(lamp_arm, "design/parts") == NOT_REGULAR
 
 
 def test_write_to_symlink_target(lamp_arm: Path, outside: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -727,7 +727,7 @@ def test_write_through_symlinked_parent(lamp_arm: Path, outside: Path) -> None:
     decisions = lamp_arm / documents.DECISIONS_DIR
     product = (lamp_arm / PRODUCT).read_bytes()
     with make_boundary(lamp_arm).write([PRODUCT]) as session:
-        decisions.rename(lamp_arm / "hw" / "decisions-moved")
+        decisions.rename(lamp_arm / "design" / "decisions-moved")
         decisions.symlink_to(outside, target_is_directory=True)
         outcome = session.commit(decision, {PRODUCT: moved_text(lamp_arm)})
 
@@ -751,12 +751,12 @@ def test_a_confined_read_takes_the_record_document_bound(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     limit = small_document_bound(monkeypatch, 64)
-    (lamp_arm / "hw" / "at-the-limit.yaml").write_bytes(b"#" * limit.value)
-    (lamp_arm / "hw" / "past-the-limit.yaml").write_bytes(b"#" * (limit.value + 1))
+    (lamp_arm / "design" / "at-the-limit.yaml").write_bytes(b"#" * limit.value)
+    (lamp_arm / "design" / "past-the-limit.yaml").write_bytes(b"#" * (limit.value + 1))
 
-    assert read_confined(lamp_arm, "hw/at-the-limit.yaml") == b"#" * limit.value
+    assert read_confined(lamp_arm, "design/at-the-limit.yaml") == b"#" * limit.value
     with pytest.raises(RecordTooLargeError) as caught:
-        read_confined(lamp_arm, "hw/past-the-limit.yaml")
+        read_confined(lamp_arm, "design/past-the-limit.yaml")
     assert caught.value.code == "record.too_large"
 
 
@@ -1031,11 +1031,22 @@ def test_every_folder_a_write_adds_an_entry_to_is_synced_before_publish_and_done
 
     commit = f"{FLOW}/commits/{NEW_ID}"
     chain = {".", ".benchhand", FLOW, f"{FLOW}/commits"}
-    assembly = {commit, f"{commit}/hw", f"{commit}/hw/decisions", f"{commit}/prior", f"{commit}/prior/hw"}
+    assembly = {
+        commit,
+        f"{commit}/design",
+        f"{commit}/design/decisions",
+        f"{commit}/prior",
+        f"{commit}/prior/design",
+    }
     assert at["publish"] >= chain | assembly
-    assert at["done"] >= chain | assembly | {"hw", "hw/decisions"}
+    assert at["done"] >= chain | assembly | {"design", "design/decisions"}
     settled = f"{FLOW}/settled/{NEW_ID}"
-    assert at["end"] >= {f"{FLOW}/settled", settled, f"{settled}/hw", "hw"}  # both folders of the move
+    assert at["end"] >= {
+        f"{FLOW}/settled",
+        settled,
+        f"{settled}/design",
+        "design",
+    }  # both folders of the move
 
 
 def test_a_resumed_install_checks_the_set_aside_file(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1085,10 +1096,10 @@ def test_an_effect_past_its_bound_is_refused_before_the_publish(
 @pytest.mark.parametrize("target", [NEW_DECISION, f"{FLOW}/.lock", documents.REQUIREMENTS.path])
 def test_an_effect_targets_only_a_flow_effect_document(lamp_arm: Path, target: str) -> None:
     decision = the_decision(lamp_arm)
-    before = files_under(lamp_arm / documents.HW)
+    before = files_under(lamp_arm / documents.DESIGN)
     with make_boundary(lamp_arm).write([PRODUCT, target]) as session, pytest.raises(ValueError):
         session.commit(decision, {target: "an effect the boundary refuses\n"})
-    assert files_under(lamp_arm / documents.HW) == before
+    assert files_under(lamp_arm / documents.DESIGN) == before
     assert commit_states(lamp_arm) == {}
 
 
@@ -1103,13 +1114,13 @@ class _MisnamingWriter:
 @pytest.mark.parametrize("path", [documents.decision_path("DR-012-another-id.md"), PRODUCT])
 def test_the_writers_path_must_name_the_allocated_id(lamp_arm: Path, path: str) -> None:
     decision = the_decision(lamp_arm)
-    before = files_under(lamp_arm / documents.HW)
+    before = files_under(lamp_arm / documents.DESIGN)
     with (
         WriteBoundary(lamp_arm, _MisnamingWriter(path)).write([PRODUCT]) as session,
         pytest.raises(ValueError),
     ):
         session.commit(decision, {})
-    assert files_under(lamp_arm / documents.HW) == before
+    assert files_under(lamp_arm / documents.DESIGN) == before
 
 
 def test_the_session_gives_the_bytes_the_call_read_and_rechecks_exactly_them(lamp_arm: Path) -> None:
@@ -1204,7 +1215,7 @@ def test_recovery_syncs_the_publication_and_each_kept_target_before_done(
     names = _folders_by_inode(lamp_arm)
     at = {step: {names[key] for key in keys if key in names} for step, keys in seen.items()}
     assert at["replay"] >= {f"{FLOW}/commits/{NEW_ID}", f"{FLOW}/commits", FLOW, ".benchhand", "."}
-    assert at["done"] >= {"hw", "hw/decisions", "."}
+    assert at["done"] >= {"design", "design/decisions", "."}
 
 
 def test_a_project_moved_and_replaced_mid_call_is_never_written(lamp_arm: Path, tmp_path: Path) -> None:
@@ -1390,9 +1401,9 @@ def test_effective_text_only_checks_that_a_set_aside_name_exists(
         held.write(b"#" * 200)
 
     assert effective_text(lamp_arm, PRODUCT) == original
-    (lamp_arm / documents.HW).rename(lamp_arm / "moved-away")
+    (lamp_arm / documents.DESIGN).rename(lamp_arm / "moved-away")
     assert effective_text(lamp_arm, PRODUCT) is None
-    assert not (lamp_arm / documents.HW).exists()
+    assert not (lamp_arm / documents.DESIGN).exists()
 
 
 _STORED = f"{FLOW}/commits/{NEW_ID}"

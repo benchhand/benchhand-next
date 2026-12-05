@@ -85,7 +85,7 @@ def where(
 
 
 def _project(folder: Path) -> Path:
-    (folder / "hw").mkdir(parents=True)
+    (folder / "design").mkdir(parents=True)
     return folder
 
 
@@ -220,9 +220,10 @@ MAIN_HELP = {
 def test_help_is_what_main_printed_before_the_edge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
-    """The text in ``data/main-help-*.txt`` was captured from origin/main before the edge existed. The early
+    """The text in ``data/main-help-*.txt`` was captured from origin/main before the edge existed, and again when
+    the record folder became ``design/`` and migrate's apply was deprecated (spec 003, FR-001, FR-002). The early
     ``--project`` read adds no option to the root app, and ``--help`` needs neither a project nor a readable
-    configuration: here the working directory holds no ``hw/`` and the user's file is malformed."""
+    configuration: here the working directory holds no ``design/`` and the user's file is malformed."""
     for key, value in HELP_ENV.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(tmp_path)
@@ -256,7 +257,7 @@ def test_a_project_command_help_shows_project_as_its_option_defines_it() -> None
     assert result.exit_code == 0
     text = re.sub(r"[\s│]+", " ", result.output)
     assert "--project DIR" in text
-    assert "The project folder, which holds hw/; default: the working directory." in text
+    assert "The project folder, which holds design/; default: the working directory." in text
 
 
 class CountingProvider(InMemoryProvider):
@@ -548,7 +549,9 @@ def test_a_config_link_out_of_the_roots_is_an_edge_finding_with_its_fix_and_is_n
 def test_a_config_file_that_could_not_be_parsed_is_stamped_as_read_under_its_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:
-    """The run fell back to defaults because of the file, so provenance names it (FR-058; review round 1)."""
+    """The edge stamps a file it couldn't parse as read under its root (FR-058; review round 1). Every command but
+    the config reporter is refused on such a file before it dispatches (PR #184 review r5), so this calls the
+    edge's chain directly, as a config reporter would run, rather than through ``main()``."""
     user, project_bytes = b"[nope\n", b"hook = 1\n\xff\n"
     (user_config_dir / "benchhand.toml").write_bytes(user)
     project = _project(tmp_path / "project")
@@ -592,21 +595,24 @@ def test_a_config_finding_is_printed_on_stderr_without_a_host_path_and_the_comma
     assert str(tmp_path) not in printed.err and "nope" not in printed.err
 
 
-def test_a_config_link_out_of_the_roots_prints_its_own_fix_and_points_at_no_other_command(
+def test_a_config_link_out_of_the_roots_refuses_the_command_with_its_own_fix_and_points_at_no_other_command(
     tmp_path: Path, user_config_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Review round 3: no ``doctor`` command exists on this branch (bhn-wh1k), so the warning carries the fix,
-    with the folder by its display label, and the command runs."""
+    """Review round 4 (lead ruling, spec 009 FR-063): a file the loader refuses before it reads is the stronger
+    case of one that doesn't parse, so it never gives the defaults. The command is refused (exit 2) with the
+    loader's finding and its fix, the folder by its display label. No ``doctor`` command exists on this branch
+    (bhn-wh1k), so the fix points at no other command."""
     (tmp_path / "dotfiles").mkdir()
     (tmp_path / "dotfiles" / "benchhand.toml").write_bytes(USER_SETTINGS)
     (user_config_dir / "benchhand.toml").symlink_to(tmp_path / "dotfiles" / "benchhand.toml")
     with pytest.raises(SystemExit) as exited:
         main(["version"])
-    assert exited.value.code == 0
+    assert exited.value.code == 2
     printed = capsys.readouterr()
-    assert printed.out.strip() != ""
+    assert printed.out == ""
     assert _lines(printed.err) == [
-        "error settings.outside_roots: <user-config>/benchhand.toml: leads outside <user-config>, so it isn't read",
+        "error a benchhand.toml that exists can't be read, parsed or checked, so the settings in it can't be known",
+        "  settings.outside_roots: <user-config>/benchhand.toml: leads outside <user-config>, so it isn't read",
         "  fix: replace the link with the file, or move it inside <user-config>",
     ]
     assert "doctor" not in printed.err and str(tmp_path) not in printed.err

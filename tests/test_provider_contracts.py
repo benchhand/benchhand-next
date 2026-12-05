@@ -205,7 +205,7 @@ def _cli_run_request(params: dict[str, Any]) -> dict[str, Any]:
 
 def test_the_protocol_contract_is_at_1_2_0_and_protocol_version_1() -> None:
     published = json.loads((PACKAGE / "schemas/provider/protocol.schema.json").read_text())
-    assert (published["x-version"], published["x-protocol-version"]) == ("1.2.0", 1)
+    assert (published["x-version"], published["x-protocol-version"]) == ("1.2.1", 1)
 
 
 PROTOCOL_ACCEPTED = {
