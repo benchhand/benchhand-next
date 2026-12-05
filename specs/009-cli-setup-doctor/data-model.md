@@ -23,7 +23,7 @@ the merged content of the user's and the project's `benchhand.toml`.
 | --- | --- | --- | --- |
 | `audit` | `Tool.Audit.AuditSettings`: `retention_days`, default 30 | spec 011 | FR-062 |
 | `jobs` | `Jobs.Job.JobSettings`: `journal_retention_days`, default 30 | spec 004 | FR-062 |
-| `providers` | spec 010's provider settings model: the provider list and the deadline overrides | spec 010 | FR-062 |
+| `providers` | spec 010's provider settings model: the provider list, the selection (`select`) and the deadline overrides | spec 010 | FR-062 |
 
 Rules:
 
@@ -32,9 +32,12 @@ Rules:
 - Each file is validated on its own as a partial config before the merge, so a valid project value can't hide
   a broken user value (FR-063).
 - The project's file overrides the user's, per key within a table (FR-061).
-- The project's file may select among the providers the user installed or authorized, and override their
-  deadlines. A manifest location that only the project's file names stays unstarted until the user's file
-  authorizes it (FR-061). Spec 010's discovery enforces it.
+- The project's file may narrow the providers it uses with `providers.select`, a list of provider names, and
+  override their deadlines. No key means every authorized provider; an empty list selects none; a refused item
+  is dropped and the key still counts as set, so a refusal never widens the selection. Selection only narrows:
+  it authorizes nothing. A manifest location that only the project's file names stays unstarted until the
+  user's file authorizes it (FR-061). Spec 010's discovery enforces it, and applies the selection by manifest
+  name.
 - A later spec adds its table as a minor version, such as spec 42's `container`.
 - Each finding names the file, the line, the key and the expected type, and never copies the value (FR-063,
   FR-065, research R6).
