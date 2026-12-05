@@ -46,7 +46,14 @@ folder, and a no-follow `stat` still shows the folder made, by device and inode;
 folder. Every other folder is left, as is an assembly child that fails those checks, and the finding says which,
 with the errno's name.
 
-STUB(bhn-mol-9jv.11): no protected-ancestry refusal yet; another local user who can rename an ancestor isn't refused.
+Both anchors are reached from `/` by `storage.ancestry`'s walk, never opened by path, and every folder from `/`
+down to the anchor stays held with the root. Each call here that creates, writes, replaces, removes, renames or
+links a name, or sets a mode, runs inside `ancestry.mutating` with the chain of every folder it changes, both
+folders for a rename or a link, so it refuses with `storage.ancestry_unprotected` below any folder another local
+user could change: one owned by another user, writable by group or others without the sticky bit, or with an ACL
+that grants another user write access (FR-063; ADR-0025). A folder made here is 0755 before the umask, so a
+umask of 002 doesn't make storage refuse its own folders; a project folder checked out 0775 is refused with the
+fix in the message.
 
 A path is a relative POSIX path with no `..`, `.`, empty or absolute part and no NUL; a manifest key is checked
 by the same rule before use. Only regular files and folders are accepted. A breach gives a `PathRefusal`, whose
@@ -56,13 +63,14 @@ refused, relative to the project, with its control characters escaped (FR-065), 
 project anchor. An error that is no breach, an absent file, a refused permission, a read-only or full disk, is
 raised as the `OSError` of the call.
 
-What this module does not guard against (single-user threat model, FR-063):
+What this module does not guard against (FR-063):
 
-- The anchors' own paths, the project folder, a state directory and a `gitdir:` target, are opened by path and
-  may pass through links: they are the user's choice and aren't checked.
-- Another process of this user that moves a held folder out of its root after the last check and before the
-  operation lands takes the operation with it. The check after the operation reports it as a refusal, but a
-  write, create, rename or removal that landed stays where it landed.
+- A `gitdir:` target is opened by its path, read only, and may pass through links: it is the user's choice and
+  is only ever read.
+- Another process of this user, or root, that moves a held folder out of its root after the last check and
+  before the operation lands takes the operation with it; no other user can (`storage.ancestry`). The check
+  after the operation reports it as a refusal, but a write, create, rename or removal that landed stays where it
+  landed.
 - A regular file is accepted by its type: a hard link to a file elsewhere on the same file system is a regular
   file. Callers that need one link only check `st_nlink`, as `storage.state` does.
 - The state database's sidecars, and SQLite's own later opens by path, are `storage.state`'s boundary.
@@ -86,6 +94,7 @@ from typing import Self
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
@@ -114,18 +123,20 @@ _CLOEXEC = os.O_CLOEXEC
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 _CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
-_ANCHOR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC  # an anchor's own path is the user's choice
+_ANCHOR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC  # a `gitdir:` target's own path is the user's choice
 # What a no-follow open of a link gives: ELOOP (Linux), EMLINK (FreeBSD), ENOTDIR for a folder part that is a
 # link or a file; ENXIO for a FIFO or socket opened for writing.
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR, errno.ENXIO})
-_FOLDER_MODE = 0o777  # a folder in the project, narrowed by the umask like any folder git checks out
+# A folder in the project; the umask may narrow it. Not 0777: a umask of 002 would make it group-writable, a folder
+# `storage.ancestry` refuses.
+_FOLDER_MODE = 0o755
 _PRIVATE_FOLDER = 0o700  # a state folder this module creates, exactly, whatever the umask (FR-065)
 _PRIVATE_FILE = 0o600  # `replace`'s temporary file until it is renamed into place
 
 _BAD_PATH = "is not a relative POSIX path with no empty, '.', '..' or absolute part and no NUL"
 _LINKED = "is a symbolic link or not a folder"
 _NOT_REGULAR = "is a symbolic link or not a regular file or folder"
-_MOVED = "was moved or replaced while it was held"
+_MOVED = ancestry.MOVED
 _UNOPENABLE = "is a private folder this process can't open"
 _REPLACED = (
     "was replaced by another folder after it was made, so its handle was closed and the other folder left"
@@ -179,28 +190,31 @@ class PathRefusal:
     parts: tuple[str, ...]
 
 
-class _Breach(Exception):
-    """Unwinds a walk to the public call, which returns it as a `PathRefusal`."""
-
-    def __init__(self, parts: tuple[str, ...], why: str, errno_name: str | None = None) -> None:
-        super().__init__(why)
-        self.parts = parts
-        self.why = why
-        self.errno_name = errno_name
+# A breach unwinds a walk to the public call, which returns it as a `PathRefusal`; `storage.ancestry` raises the
+# same class for an unprotected folder.
+_Breach = ancestry.Breach
 
 
 def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
     suffix = f" ({breach.errno_name})" if breach.errno_name else ""
+    message = f"A storage path {breach.why}, so it wasn't used{suffix}."
+    if breach.code is not None:
+        message = ancestry.describe(breach, "project folder" if in_project else "state folder")
     fields: dict[str, object] = {
-        "code": PATH_REFUSED,
+        "code": breach.code or PATH_REFUSED,
         "severity": Severity.error,
         "subject": _SUBJECT,
-        "message": f"A storage path {breach.why}, so it wasn't used{suffix}.",
+        "message": message,
     }
     shown = _escaped("/".join(breach.parts))
     if in_project and shown and not violations(_PROJECT_PATH, shown):
         fields["path"] = shown
     return PathRefusal(Finding.model_validate(fields), breach.parts)
+
+
+def refusal(breach: ancestry.Breach, *, in_project: bool) -> PathRefusal:
+    """The `PathRefusal` of a breach `storage.ancestry` raised in another storage module's own mutation."""
+    return _refusal(breach, in_project)
 
 
 def _escaped(text: str) -> str:
@@ -286,17 +300,16 @@ class _Create:
         return _Create(_PRIVATE_FOLDER, exact=True) if parts in self.private else self
 
 
-def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create | None) -> int:
+def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create) -> int:
     """The folder `name` in `parent`, created when absent with `create`, opened without following a link. A
-    link, a file, a FIFO or anything but a folder at `name` is a breach; an absent one, `FileNotFoundError`."""
-    if create is not None:
-        create = create.at(parts)
-        if create.exact:
-            return _enter_exact(parent, name, parts, create.mode)
-        try:
-            os.mkdir(name, create.mode, dir_fd=parent)
-        except FileExistsError:
-            pass
+    link, a file, a FIFO or anything but a folder at `name` is a breach. The caller holds `ancestry.mutating`."""
+    create = create.at(parts)
+    if create.exact:
+        return _enter_exact(parent, name, parts, create.mode)
+    try:
+        os.mkdir(name, create.mode, dir_fd=parent)
+    except FileExistsError:
+        pass
     return _open_folder(parent, name, parts)
 
 
@@ -443,31 +456,49 @@ def _open_folder(parent: int, name: str, parts: tuple[str, ...]) -> int:
 
 class _Chain:
     """Folders held open from an anchor down: `fds[i + 1]` is `names[i]` in `fds[i]`. `parts` is the anchor's
-    parts before `names`, for findings. The fds from `owned` on are this chain's to close."""
+    parts before `names`, for findings. The fds from `owned` on are this chain's to close, and `above`, the folders
+    from `/` down to the anchor's parent, too when `owned` is 0."""
 
     def __init__(
-        self, fds: tuple[int, ...], names: tuple[str, ...], prefix: tuple[str, ...], owned: int
+        self,
+        fds: tuple[int, ...],
+        names: tuple[str, ...],
+        prefix: tuple[str, ...],
+        owned: int,
+        above: ancestry.Above,
     ) -> None:
         self.fds = fds
         self.names = names
         self.prefix = prefix
         self.owned = owned
+        self.above = above
 
     @property
     def fd(self) -> int:
         return self.fds[-1]
 
+    @property
+    def held(self) -> ancestry.Held:
+        """Every folder from `/` down to this chain's last, for `ancestry.mutating`."""
+        return self.above.join(self.fds, self.names)
+
     def extend(self, names: tuple[str, ...], create: _Create | None) -> _Chain:
         """A chain that borrows this one's folders and holds `names` below them. With `create`, the folders held
-        so far are checked still placed before each part is made, and the whole chain again before it is given,
-        so a held folder moved away is refused and nothing is made where it went (CWE-367)."""
+        so far are checked still placed and protected (`ancestry.mutating`) before each part is made, and the whole
+        chain again before it is given, so a held folder moved away is refused and nothing is made where it went
+        (CWE-367)."""
         fds = list(self.fds)
         try:
             for index, name in enumerate(names):
-                if create is not None:
-                    _Chain(tuple(fds), (*self.names, *names[:index]), self.prefix, len(fds)).check()
-                fds.append(_enter(fds[-1], name, (*self.prefix, *self.names, *names[: index + 1]), create))
-            chain = _Chain(tuple(fds), (*self.names, *names), self.prefix, len(self.fds))
+                parts = (*self.prefix, *self.names, *names[: index + 1])
+                if create is None:
+                    fds.append(_open_folder(fds[-1], name, parts))
+                    continue
+                so_far = _Chain(tuple(fds), (*self.names, *names[:index]), self.prefix, len(fds), self.above)
+                so_far.check()
+                with ancestry.mutating(so_far.held):
+                    fds.append(_enter(fds[-1], name, parts, create))
+            chain = _Chain(tuple(fds), (*self.names, *names), self.prefix, len(self.fds), self.above)
             if create is not None:
                 chain.check()
         except BaseException:
@@ -491,6 +522,8 @@ class _Chain:
     def close(self) -> None:
         for fd in reversed(self.fds[self.owned :]):
             _close(fd)
+        if self.owned == 0:
+            self.above.close()
 
 
 # --- each root's access (FR-063, FR-070) -----------------------------------------------------------------
@@ -632,6 +665,11 @@ class SafeRoot:
         return self._chain.fd
 
     @property
+    def held(self) -> ancestry.Held:
+        """Every folder from `/` down to the root, for another storage module's `ancestry.mutating`."""
+        return self._chain.held
+
+    @property
     def parts(self) -> tuple[str, ...]:
         """The root's folder names below its anchor: the project folder for a project root, else the state folder."""
         return (*self._chain.prefix, *self._chain.names)
@@ -741,6 +779,11 @@ class Folder:
     def fd(self) -> int:
         return self._chain.fd
 
+    @property
+    def held(self) -> ancestry.Held:
+        """Every folder from `/` down to this one, for another storage module's `ancestry.mutating`."""
+        return self._chain.held
+
     def close(self) -> None:
         self._chain.close()
 
@@ -804,7 +847,7 @@ class Folder:
         try:
             part, shown = self._entry(_Op.create, name)
             self._chain.check()
-            with _Guard(shown, _NOT_REGULAR):
+            with ancestry.mutating(self._chain.held), _Guard(shown, _NOT_REGULAR):
                 fd = os.open(part, _CREATE_FLAGS, mode, dir_fd=self.fd)
             try:
                 self._chain.check()
@@ -845,9 +888,12 @@ class Folder:
             if self.root.name is not RootName.staging:
                 raise _Breach(shown, _NO_ACCESS)
             self._chain.check()
-            fd = _make_private_child(self.fd, part, shown)
+            with ancestry.mutating(self._chain.held):
+                fd = _make_private_child(self.fd, part, shown)
             names = (*self._chain.names, part)
-            chain = _Chain((*self._chain.fds, fd), names, self._chain.prefix, len(self._chain.fds))
+            chain = _Chain(
+                (*self._chain.fds, fd), names, self._chain.prefix, len(self._chain.fds), self._chain.above
+            )
             try:
                 chain.check()
             except BaseException:
@@ -862,7 +908,8 @@ class Folder:
         The access is checked for `name`; the temporary file is this call's own and never outlives it."""
         try:
             part, shown = self._entry(_Op.write, name)
-            _replace_in(self._chain, part, shown, data)
+            with ancestry.mutating(self._chain.held):
+                _replace_in(self._chain, part, shown, data)
         except _Breach as breach:
             return self.root._refused(breach)
         return None
@@ -873,7 +920,7 @@ class Folder:
             part, shown = self._entry(_Op.remove, name)
             self._chain.check()
             found = os.stat(part, dir_fd=self.fd, follow_symlinks=False)
-            with _Guard(shown, _NOT_REGULAR):
+            with ancestry.mutating(self._chain.held), _Guard(shown, _NOT_REGULAR):
                 if stat.S_ISDIR(found.st_mode):
                     os.rmdir(part, dir_fd=self.fd)
                 elif stat.S_ISREG(found.st_mode):
@@ -890,42 +937,35 @@ class Folder:
         of the same anchor; each root's access is checked. Both folders are checked still placed right before the
         rename, so a target folder replaced after its walk is refused and nothing is moved. An existing `new_name`
         that is a link, a FIFO or anything but a regular file or a folder is refused, and both names are kept."""
-        return self._move(name, target, new_name, _rename)
+        return self._move(name, target, new_name, link=False)
 
     def link(self, name: str, target: Folder, new_name: str) -> None | PathRefusal:
         """A hard link `new_name` in `target` to the regular file `name`; an existing `new_name` gives
         `FileExistsError`, so the link never replaces a file."""
-        return self._move(name, target, new_name, _link)
+        return self._move(name, target, new_name, link=True)
 
-    def _move(self, name: str, target: Folder, new_name: str, act: _Move) -> None | PathRefusal:
+    def _move(self, name: str, target: Folder, new_name: str, *, link: bool) -> None | PathRefusal:
+        """The rename or the link, under `ancestry.mutating` with both folders' chains."""
         try:
-            part, shown = self._entry(_Op.remove if act is _rename else _Op.read, name)
+            part, shown = self._entry(_Op.read if link else _Op.remove, name)
             new_part, new_shown = target._entry(_Op.write, new_name)
             self._chain.check()
             target._chain.check()
             found = os.stat(part, dir_fd=self.fd, follow_symlinks=False)
-            if not stat.S_ISREG(found.st_mode) and (act is _link or not stat.S_ISDIR(found.st_mode)):
+            if not stat.S_ISREG(found.st_mode) and (link or not stat.S_ISDIR(found.st_mode)):
                 raise _Breach(shown, _NOT_REGULAR)
-            if act is _rename:
+            if not link:
                 _plain_or_absent(target.fd, new_part, new_shown)
-            with _Guard(new_shown, _NOT_REGULAR):
-                act(self.fd, part, target.fd, new_part)
+            with ancestry.mutating(self._chain.held, target._chain.held), _Guard(new_shown, _NOT_REGULAR):
+                if link:
+                    os.link(part, new_part, src_dir_fd=self.fd, dst_dir_fd=target.fd, follow_symlinks=False)
+                else:
+                    os.rename(part, new_part, src_dir_fd=self.fd, dst_dir_fd=target.fd)
             self._chain.check()
             target._chain.check()
         except _Breach as breach:
             return self.root._refused(breach)
         return None
-
-
-type _Move = Callable[[int, str, int, str], None]
-
-
-def _rename(source_fd: int, name: str, target_fd: int, new_name: str) -> None:
-    os.rename(name, new_name, src_dir_fd=source_fd, dst_dir_fd=target_fd)
-
-
-def _link(source_fd: int, name: str, target_fd: int, new_name: str) -> None:
-    os.link(name, new_name, src_dir_fd=source_fd, dst_dir_fd=target_fd, follow_symlinks=False)
 
 
 def _regular(fd: int, shown: tuple[str, ...]) -> None:
@@ -990,13 +1030,15 @@ def _target_mode(folder: int, name: str, shown: tuple[str, ...]) -> int | None:
 
 
 class _Anchor:
-    """A folder opened once by its path, the user's choice; every root of it is walked from this handle."""
+    """A folder reached from `/` by `storage.ancestry`'s walk; every root of it is walked from its handle, and
+    the folders above it are held with each root."""
 
-    def __init__(self, fd: int) -> None:
-        self.fd = fd
+    def __init__(self, held: ancestry.Held) -> None:
+        self._held = held
+        self.fd = held.fd
 
     def close(self) -> None:
-        os.close(self.fd)
+        self._held.close()
 
     def __enter__(self) -> Self:
         return self
@@ -1011,26 +1053,28 @@ class _Anchor:
     ) -> SafeRoot:
         """The root at `parts`, walked from a copy of the anchor's handle that the root owns; with `create`, each
         absent folder on the way is made as `made` says, as is each folder made below the root later."""
-        base = _Chain((os.dup(self.fd),), (), (), 0)
+        base = _Chain((os.dup(self.fd),), (), (), 0, ancestry.Above((), ()))
         try:
+            base.above = self._held.above().dup()
             chain = base.extend(parts, made if create else None)
         except BaseException:
             base.close()
             raise
-        return SafeRoot(name, _Chain(chain.fds, chain.names, (), 0), in_project, made)
+        return SafeRoot(name, _Chain(chain.fds, chain.names, (), 0, chain.above), in_project, made)
 
 
 class ProjectAnchor(_Anchor):
-    """The project folder, opened once by its path; the project's own path isn't checked (FR-063)."""
+    """The project folder, reached from `/` (FR-063)."""
 
-    def __init__(self, fd: int, layout: ProjectLayout) -> None:
-        super().__init__(fd)
+    def __init__(self, held: ancestry.Held, layout: ProjectLayout) -> None:
+        super().__init__(held)
         self.layout = layout
 
     @classmethod
     def open(cls, layout: ProjectLayout) -> ProjectAnchor:
-        """The folder `layout.root`; one that can't be opened raises its `OSError`."""
-        return cls(os.open(layout.root, _ANCHOR_FLAGS), layout)
+        """The folder `layout.root`, reached from `/` (`ancestry.open_folder`); one that can't be reached raises
+        its `OSError`."""
+        return cls(ancestry.open_folder(layout.root), layout)
 
     def root(self, name: RootName, *, create: bool = False) -> SafeRoot | PathRefusal:
         """The root `name` with its access, each absent folder on the way made with `create` for a root that
@@ -1101,38 +1145,26 @@ def open_git_target(path: Path) -> SafeRoot | PathRefusal:
     STUB(bhn-knih): the parse of the `gitdir:` line and the check that its target is one of the two supported
     layouts are the git read's; this opens the folder it is given. A folder that can't be opened raises its
     `OSError`."""
-    with _Anchor(os.open(path, _ANCHOR_FLAGS)) as anchor:
+    fd = os.open(path, _ANCHOR_FLAGS)
+    with _Anchor(ancestry.Held((fd,), (), 0)) as anchor:
         return anchor._root(
             RootName.git, (), _Create(_FOLDER_MODE, exact=False), create=False, in_project=False
         )
 
 
 class StateAnchor(_Anchor):
-    """A state directory of FR-042, opened once by its path, outside the project. A part of it that is absent is
-    made exactly 0700 through its own handle (FR-065); one that exists keeps its mode."""
+    """A state directory of FR-042, reached from `/`, outside the project. A part of it that is absent is made
+    exactly 0700 through its own handle (FR-065), under `ancestry.mutating`; one that exists keeps its mode."""
 
     @classmethod
     def open(cls, state_dir: Path) -> StateAnchor | PathRefusal:
-        """The folder `state_dir`, its absent parts made; a link met at a part this call made is refused, and a
-        folder that can't be opened or made raises its `OSError`."""
-        existing = state_dir
-        missing: list[str] = []
-        while not _exists(existing):
-            missing.append(existing.name)
-            existing = existing.parent
-        fd = os.open(existing, _ANCHOR_FLAGS)
+        """The folder `state_dir`, its absent parts made; a link met at a part this call made is refused, as is a
+        part made below a folder another local user could change, and a folder that can't be reached or made
+        raises its `OSError`."""
         try:
-            for name in reversed(missing):
-                child = _enter(fd, name, (), _Create(_PRIVATE_FOLDER, exact=True))
-                os.close(fd)
-                fd = child
+            return cls(ancestry.open_folder(state_dir, make=_make_state_part))
         except _Breach as breach:
-            _close(fd)
             return _refusal(breach, in_project=False)
-        except BaseException:
-            _close(fd)
-            raise
-        return cls(fd)
 
     def subfolder(self, name: str, *, create: bool = True) -> SafeRoot | PathRefusal:
         """This project's subfolder `name` (FR-042), made exactly 0700 when absent with `create`."""
@@ -1144,9 +1176,7 @@ class StateAnchor(_Anchor):
             return _refusal(breach, in_project=False)
 
 
-def _exists(path: Path) -> bool:
-    try:
-        os.stat(path, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    return True
+def _make_state_part(chain: ancestry.Held, name: str) -> None:
+    """`ancestry.open_folder`'s `make` for a state directory: `name` made exactly 0700 in the chain's last folder."""
+    with ancestry.mutating(chain):
+        _close(_enter_exact(chain.fd, name, (), _PRIVATE_FOLDER))

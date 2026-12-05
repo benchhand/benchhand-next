@@ -24,3 +24,4 @@
 - [ADR-0022: A hazards and risk-assessment contract](0022-hazards-risk-assessment.md)
 - [ADR-0023: The project storage layout](0023-storage-layout.md)
 - [ADR-0024: Settings and tunable limits](0024-settings-tunable-limits.md)
+- [ADR-0025: Storage refuses folders another local user can change](0025-storage-ancestry-refusal.md)

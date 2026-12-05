@@ -101,6 +101,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 )
 
 from benchhand_core.config.limits import LimitValue
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import (
     PATH_REFUSED,
@@ -108,6 +109,7 @@ from benchhand_core.storage.paths import (
     PathRefusal,
     RootName,
     SafeRoot,
+    refusal,
     relative_parts,
 )
 
@@ -665,10 +667,13 @@ def _with_cleanup(
 
 
 def _cleanup(owned: _Owned, budgets: Budgets) -> Finding | None:
-    """`owned.remove`, with an entry changed under it, a full disk or any other `OSError` given as its finding, never
-    raised, so the primary refusal stays the result."""
+    """`owned.remove`, with an entry changed under it, a folder another local user could change
+    (`storage.ancestry_unprotected`), a full disk or any other `OSError` given as its finding, never raised, so the
+    primary refusal stays the result."""
     try:
         return owned.remove(budgets)
+    except ancestry.Breach as breach:
+        return refusal(breach, in_project=True).finding
     except OSError as error:
         if error.errno in _CHANGED_ERRNOS:
             return _changed()
@@ -834,22 +839,26 @@ class _Owned:
         """Remove the folder and everything in it, from its held handle, within the walk's budgets. Its name is
         checked to point at this folder before anything is removed and again before it is renamed aside; the
         aside name, random, is checked again before the folder is removed. A check that fails removes nothing
-        more and gives its finding, as does a budget the removal goes past."""
+        more and gives its finding, as does a budget the removal goes past. Each rename and removal runs under
+        `ancestry.mutating` with the chain of the folder it changes, so a folder another local user could change
+        stops it with `ancestry.Breach`."""
         changed = self.placed(self.name)
         if changed is not None:
             return changed
-        stopped = _Removal(budgets).empty(self.folder.fd, 0)
+        stopped = _Removal(budgets).empty(self.folder.held, 0)
         if stopped is not None:
             return stopped
         changed = self.placed(self.name)
         if changed is not None:
             return changed
         aside = f".assembly-removing-{secrets.token_hex(16)}"
-        os.rename(self.name, aside, src_dir_fd=self.parent.fd, dst_dir_fd=self.parent.fd)
+        with ancestry.mutating(self.parent.held):
+            os.rename(self.name, aside, src_dir_fd=self.parent.fd, dst_dir_fd=self.parent.fd)
         changed = self.placed(aside)
         if changed is not None:
             return changed
-        os.rmdir(aside, dir_fd=self.parent.fd)
+        with ancestry.mutating(self.parent.held):
+            os.rmdir(aside, dir_fd=self.parent.fd)
         return None
 
     def placed(self, name: str) -> Finding | None:
@@ -904,15 +913,17 @@ class _Removal:
         self.budgets = budgets
         self.seen = 0
 
-    def empty(self, fd: int, depth: int) -> Finding | None:
-        """Remove every entry of the folder held as `fd`, `depth` levels below the assembly folder."""
-        names = self._names(fd)
+    def empty(self, held: ancestry.Held, depth: int) -> Finding | None:
+        """Remove every entry of the last folder of `held`, `depth` levels below the assembly folder, under
+        `ancestry.mutating` with that folder's chain."""
+        names = self._names(held.fd)
         if isinstance(names, Finding):
             return names
-        for name in names:
-            stopped = self._remove(fd, name, depth)
-            if stopped is not None:
-                return stopped
+        with ancestry.mutating(held):
+            for name in names:
+                stopped = self._remove(held, name, depth)
+                if stopped is not None:
+                    return stopped
         return None
 
     def _names(self, fd: int) -> list[str] | Finding:
@@ -925,9 +936,10 @@ class _Removal:
                 names.append(entry.name)
         return names
 
-    def _remove(self, fd: int, name: str, depth: int) -> Finding | None:
-        """Remove `name` in the folder `fd`: anything but a folder with `unlinkat`, a link as the link itself, and
-        a folder, entered without following a link, emptied and then removed."""
+    def _remove(self, held: ancestry.Held, name: str, depth: int) -> Finding | None:
+        """Remove `name` in the last folder of `held`: anything but a folder with `unlinkat`, a link as the link
+        itself, and a folder, entered without following a link, emptied and then removed."""
+        fd = held.fd
         found = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if not stat.S_ISDIR(found.st_mode):
             os.unlink(name, dir_fd=fd)
@@ -938,7 +950,7 @@ class _Removal:
         try:
             if _identity(os.fstat(child)) != _identity(found):
                 return _changed()
-            stopped = self.empty(child, depth + 1)
+            stopped = self.empty(held.below((child,), (name,)), depth + 1)
         finally:
             os.close(child)
         if stopped is not None:

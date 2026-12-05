@@ -875,15 +875,16 @@ def test_existing_state_files_are_made_private(project: Path, opened: list[State
 def test_state_another_user_owns_is_state_unsafe(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str]
 ) -> None:
-    """A database folder or file not owned by this user is refused before any open."""
+    """A database folder or file not owned by this user is refused before any open: with every folder this user
+    owns shown as another user's, the choke point refuses first (FR-063; ADR-0025)."""
     _database(_open(opened, project)).close()
     connects.clear()
     owner = os.geteuid()
     monkeypatch.setattr(state.os, "geteuid", lambda: owner + 1)
     opening = _open(opened, project)
     monkeypatch.undo()
-    _refusal(opening, StateUnavailableReason.state_unsafe)
-    assert _codes(opening) == [("storage.state_unsafe", "error")]
+    _refusal(opening, StateUnavailableReason.path_refused)
+    assert _codes(opening) == [("storage.ancestry_unprotected", "error")]
     assert connects == []
 
 
@@ -1003,17 +1004,20 @@ def test_an_unknown_version_is_reset_without_a_full_scan(project: Path, opened: 
 def test_a_database_folder_another_user_owns_is_state_unsafe(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str]
 ) -> None:
-    """Only the folder is another user's, as fstat of its handle reports it; the files are this user's."""
+    """Only the folder is another user's, root, as fstat of its handle reports it; the files are this user's.
+    Root passes the choke point, so the state's own owner check refuses it."""
     _database(_open(opened, project)).close()
     connects.clear()
     real_fstat = os.fstat
+    machine = project / ".benchhand"
+    folder = (machine.stat().st_dev, machine.stat().st_ino)
 
     def foreign(fd: int) -> os.stat_result:
         found = real_fstat(fd)
-        if not stat.S_ISDIR(found.st_mode):
+        if (found.st_dev, found.st_ino) != folder:
             return found
         fields = list(found)
-        fields[4] = found.st_uid + 1  # st_uid
+        fields[4] = 0  # st_uid: root
         return os.stat_result(fields)
 
     monkeypatch.setattr(state.os, "fstat", foreign)

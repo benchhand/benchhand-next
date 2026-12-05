@@ -38,10 +38,11 @@ from benchhand_core.flow.commits import SETTLED_RETENTION_DAYS, CommitState, com
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.files import NOT_REGULAR, OUTSIDE_ROOT, FlowFileError, read_confined
 from benchhand_core.record import documents, store
-from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
+from benchhand_core.record.errors import AncestryUnprotectedError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import flow_lock, read_decision
+from benchhand_core.storage.ancestry import Held
 
 PRODUCT = documents.PRODUCT.path
 SOURCE = "DR-003-press-fit-pivot-pins.md"  # the lamp-arm decision each write records again, under a new id
@@ -538,15 +539,15 @@ def _occupy_rename(
     seen = [0]
     occupied: list[str] = []
 
-    def occupying(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
+    def occupying(source: Held, src: str, target: Held, dst: str) -> None:
         seen[0] += 1
         before(seen[0])
         if seen[0] == call:
-            occupant = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=dst_fd)
+            occupant = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=target.fd)
             os.write(occupant, b"another writer's bytes\n")
             os.close(occupant)
             occupied.append(dst)
-        rename(src_fd, src, dst_fd, dst)
+        rename(source, src, target, dst)
 
     monkeypatch.setattr(swap_module, "rename_noreplace", occupying)
     return occupied
@@ -648,6 +649,79 @@ def test_settled_pruned_after_retention(lamp_arm: Path, monkeypatch: pytest.Monk
     with flow_lock(lamp_arm):
         assert NEW_ID in prune(lamp_arm, later)
     assert not settled.exists()
+
+
+# --- folders another local user could change (spec 003, FR-063; ADR-0025) ------------------------------------
+
+UNPROTECTED = "storage.ancestry_unprotected"
+
+
+def test_pruning_removes_nothing_inside_a_shared_folder_below_the_settled_commit(lamp_arm: Path) -> None:
+    """Round 1, finding 3: the removal walks the tree descriptor by descriptor and checks each folder's chain
+    before it unlinks in it. A group-writable folder inside an old settled commit stops the prune with the choke
+    point's refusal, and what that folder holds is kept, byte for byte."""
+    assert write(lamp_arm, moved_text(lamp_arm)).written
+    settled = lamp_arm / FLOW / "settled" / NEW_ID
+    shared = settled / "design" / "shared"
+    shared.mkdir(parents=True)
+    (shared / "kept.yaml").write_bytes(b"kept\n")
+    shared.chmod(0o775)
+    later = time.time() + (SETTLED_RETENTION_DAYS + 1) * 86_400
+    with flow_lock(lamp_arm), pytest.raises(AncestryUnprotectedError) as caught:
+        prune(lamp_arm, later)
+    assert caught.value.code == UNPROTECTED and str(lamp_arm) not in caught.value.message
+    assert (shared / "kept.yaml").read_bytes() == b"kept\n"
+
+
+def test_a_discarded_assembly_keeps_what_a_shared_folder_inside_it_holds(lamp_arm: Path) -> None:
+    """The assembly cleanup takes the same walk: a group-writable folder inside the assembly isn't emptied."""
+    commits = lamp_arm / FLOW / "commits"
+    commits.mkdir(parents=True, mode=0o700)
+    shared = commits / ".assembly-0123456789abcdef" / "prior"
+    shared.mkdir(parents=True)
+    (shared / "kept.yaml").write_bytes(b"kept\n")
+    shared.chmod(0o775)
+    with pytest.raises(AncestryUnprotectedError):
+        commits_module.discard_assembly(lamp_arm, ".assembly-0123456789abcdef")
+    assert (shared / "kept.yaml").read_bytes() == b"kept\n"
+
+
+def test_a_protected_settled_tree_is_still_pruned_whole(lamp_arm: Path) -> None:
+    assert write(lamp_arm, moved_text(lamp_arm)).written
+    settled = lamp_arm / FLOW / "settled" / NEW_ID
+    (settled / "design" / "deep" / "deeper").mkdir(parents=True)
+    (settled / "design" / "deep" / "deeper" / "file").write_bytes(b"x")
+    later = time.time() + (SETTLED_RETENTION_DAYS + 1) * 86_400
+    with flow_lock(lamp_arm):
+        assert prune(lamp_arm, later) == (NEW_ID,)
+    assert not settled.exists()
+
+
+def test_a_tree_past_the_removal_depth_is_kept(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Past the registry's `storage.max_walk_depth` (monkeypatched to 1) the rest is kept, never removed
+    unchecked."""
+    monkeypatch.setattr(commits_module, "_remove_depth", lambda: 1)
+    assert write(lamp_arm, moved_text(lamp_arm)).written
+    settled = lamp_arm / FLOW / "settled" / NEW_ID
+    (settled / "a" / "b" / "c").mkdir(parents=True)
+    later = time.time() + (SETTLED_RETENTION_DAYS + 1) * 86_400
+    with flow_lock(lamp_arm):
+        assert prune(lamp_arm, later) == ()
+    assert (settled / "a" / "b").is_dir()
+
+
+def test_a_shared_effect_folder_supersedes_the_commit_with_the_finding(lamp_arm: Path) -> None:
+    """Round 1, finding 4: a target below a group-writable folder is refused by the choke point after the publish.
+    The commit is superseded and the call gives `storage.ancestry_unprotected` as its finding, nothing raised, no
+    target written; a later recovery meets a settled commit and refuses nothing more."""
+    product = (lamp_arm / PRODUCT).read_bytes()
+    (lamp_arm / "design").chmod(0o775)
+    outcome = write(lamp_arm, moved_text(lamp_arm))
+    assert outcome.decision_id is None and codes(outcome) == {UNPROTECTED}
+    assert all(str(lamp_arm) not in finding.message for finding in outcome.findings)
+    assert commit_states(lamp_arm) == {NEW_ID: CommitState.superseded}
+    assert (lamp_arm / PRODUCT).read_bytes() == product and not (lamp_arm / NEW_DECISION).exists()
+    assert make_boundary(lamp_arm).recover() is None
 
 
 # --- confined files (FR-062) --------------------------------------------------------------------------------
@@ -1148,16 +1222,16 @@ def _stopped_marking(root: Path, at: str) -> None:
     write_new_file, rename = commits_module.write_new_file, commits_module.rename_noreplace
     marker = f"{NEW_ID} done\n".encode()
 
-    def marker_file(folder_fd: int, name: str, data: bytes, mode: int = commits_module.FILE_MODE) -> None:
+    def marker_file(folder: Held, name: str, data: bytes, mode: int = commits_module.FILE_MODE) -> None:
         if data == marker and at == "create":
-            os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder_fd))
+            os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder.fd))
             os._exit(_STOPPED)
-        write_new_file(folder_fd, name, data, mode)
+        write_new_file(folder, name, data, mode)
 
-    def publishing(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
+    def publishing(source: Held, src: str, target: Held, dst: str) -> None:
         if dst == ".done" and at == "rename":
             os._exit(_STOPPED)
-        rename(src_fd, src, dst_fd, dst)
+        rename(source, src, target, dst)
 
     setattr(commits_module, "write_new_file", marker_file)  # noqa: B010 - this process only
     setattr(commits_module, "rename_noreplace", publishing)  # noqa: B010 - this process only
@@ -1219,19 +1293,21 @@ def test_recovery_syncs_the_publication_and_each_kept_target_before_done(
 
 
 def test_a_project_moved_and_replaced_mid_call_is_never_written(lamp_arm: Path, tmp_path: Path) -> None:
-    """Every walk of the call starts from the project folder opened once (spec 003, FR-063): a project moved
-    away and replaced at its path by another checkout gets the commit, and the other checkout is untouched."""
+    """Every walk of the call starts from the project folder reached once from `/` (spec 003, FR-063), and the
+    choke point checks every held folder still placed, the project folder's own name included (ADR-0025): a
+    project moved away and replaced at its path by another checkout refuses the commit, and neither checkout
+    is written."""
     decision, text = the_decision(lamp_arm), moved_text(lamp_arm)
     moved = tmp_path / "moved"
+    before = (lamp_arm / PRODUCT).read_text(encoding="utf-8")
     with make_boundary(lamp_arm).write([PRODUCT]) as session:
         lamp_arm.rename(moved)
         shutil.copytree(moved, lamp_arm, symlinks=True)  # another checkout at the original path
         replaced = files_under(lamp_arm)
         outcome = session.commit(decision, {PRODUCT: text})
 
-    assert outcome.decision_id == NEW_ID
-    assert (moved / PRODUCT).read_text(encoding="utf-8") == text
-    assert commit_states(moved) == {NEW_ID: CommitState.done}
+    assert outcome.decision_id is None and codes(outcome) == {OUTSIDE_ROOT}
+    assert (moved / PRODUCT).read_text(encoding="utf-8") == before != text
     assert files_under(lamp_arm) == replaced
 
 
