@@ -316,8 +316,11 @@ def open_folder(path: str | os.PathLike[str], make: Callable[[Held, str], None] 
 def make_folder(chain: Held, name: str) -> None:
     """`open_folder`'s `make` for a plain folder: `name` made in the chain's last folder, mode 0755 narrowed by
     the umask, after the choke point; one that exists already is kept."""
-    with mutating(chain), contextlib.suppress(FileExistsError):
-        os.mkdir(name, _NEW_FOLDER, dir_fd=chain.fd)
+    with mutating(chain):
+        try:
+            os.mkdir(name, _NEW_FOLDER, dir_fd=chain.fd)
+        except FileExistsError:
+            pass  # made by another call since the walk looked; the walk opens it next
 
 
 class _Walk:

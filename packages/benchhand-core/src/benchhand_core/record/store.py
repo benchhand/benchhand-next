@@ -1186,8 +1186,10 @@ def _enter_folder(parent: int, name: str, path: str, shown: str) -> int:
     """The folder `name` below `parent`, created when missing, opened without following a link."""
     fd = _open_folder(parent, name, path, shown)
     if fd is None:
-        with contextlib.suppress(FileExistsError):
+        try:
             os.mkdir(name, _NEW_FOLDER, dir_fd=parent)
+        except FileExistsError:
+            pass  # made since the open looked; it is opened next
         fd = _open_folder(parent, name, path, shown)
     if fd is None:
         raise _path_refused(path, f"{shown} was removed while it was opened")
