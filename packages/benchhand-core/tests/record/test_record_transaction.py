@@ -29,6 +29,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.config import REGISTRY, ConfigPaths, load_config, resolve_limits
+from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
 from benchhand_core.flow.commits import commit_states
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
@@ -962,8 +963,14 @@ def test_a_transaction_past_the_lowered_byte_bound_stops_before_the_read_that_wo
 
 def boundary_write(root: Path, text: str) -> tuple[WriteOutcome, dict[str, bytes | None], list[str]]:
     """One publication through the real write boundary: a decision and product.yaml's new `text`. It gives the
-    outcome, the files the session read and the codes of its record journal settle."""
-    with WriteBoundary(root, RecordStoreDecisionWriter()).write([PRODUCT]) as session:
+    outcome, the files the session read and the codes of its record journal settle. A session whose start
+    refuses, such as a settle that meets a live record writer, read nothing: its refusal is the outcome."""
+    with contextlib.ExitStack() as stack:
+        try:
+            session = stack.enter_context(WriteBoundary(root, RecordStoreDecisionWriter()).write([PRODUCT]))
+        except RecordError as refused:
+            findings = tuple(refused.findings())
+            return WriteOutcome(None, findings), {}, [finding.code for finding in findings]
         read = dict(session.state.files)
         settled = [finding.code for finding in session.state.records]
         outcome = session.commit(store.read_decision(root, SOURCE_DECISION), {PRODUCT: text})
@@ -1524,3 +1531,66 @@ def test_a_refused_setting_outside_the_record_table_leaves_the_lowered_journal_b
 
     assert (caught.value.limit.name, caught.value.limit.value) == ("record.max_journal_entries", 1)
     assert record_files(lamp_arm) == before
+
+
+# --- round 3: a journal refusal is the boundary's one result ------------------------------------------------
+
+
+def exhaust_decision_ids(root: Path) -> None:
+    """Give the project a decision DR-999, so the next allocation would refuse with decision.ids_exhausted."""
+    source = store.read_decision(root, SOURCE_DECISION)
+    last = dataclasses.replace(source, slug="last", front=source.front.model_copy(update={"id": "DR-999"}))
+    path, text = store.render_new_decision(last)
+    (root / path).write_text(text, encoding="utf-8")
+    with pytest.raises(RecordError) as exhausted:
+        store.next_decision_id(root)
+    assert codes(exhausted) == ["decision.ids_exhausted"]
+
+
+def session_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each snapshot read, decision-id allocation and flow recovery a write session runs, by its name."""
+    ran: list[str] = []
+    for name in ("read_confined", "commit_states", "last_settled", "next_decision_id"):
+        real = getattr(boundary_module, name)
+
+        def spy(*args: Any, _real: Callable[..., Any] = real, _name: str = name, **kwargs: Any) -> Any:
+            ran.append(_name)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(boundary_module, name, spy)
+    real_recover = WriteBoundary._recover
+
+    def recover(self: WriteBoundary) -> Any:
+        ran.append("_recover")
+        return real_recover(self)
+
+    monkeypatch.setattr(WriteBoundary, "_recover", recover)
+    return ran
+
+
+def test_a_publication_that_meets_a_live_record_writer_gives_record_busy_before_it_reads_or_allocates(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r3, medium (spec 001 FR-061): the project's decision ids are exhausted, and a child holds a
+    record transaction of assembly.yaml mid-way, no flow effect target, with its lock. A publication through the
+    real write boundary gives exactly one record.busy, not decision.ids_exhausted: the settle refuses first, and
+    the session reads no file, parent or decision id and runs no flow recovery. Every file is byte-identical."""
+    exhaust_decision_ids(lamp_arm)
+    with store.flow_lock(lamp_arm):  # the lock file exists before the snapshot, so the comparison holds it
+        pass
+    writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
+    flow_text = (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n"
+    ran = session_reads(monkeypatch)
+
+    with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": ASSEMBLY}) as process:
+        assert _line(process) == "stopped\n"
+        before = tree(lamp_arm)
+        outcome, read, settled = boundary_write(lamp_arm, flow_text)
+        after = tree(lamp_arm)
+        assert finish(process).startswith("committed")
+
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.busy", store.TXN_LOCK)]
+    assert not outcome.written and read == {} and settled == ["record.busy"]
+    assert ran == []
+    assert after == before
+    assert commit_states(lamp_arm) == {}

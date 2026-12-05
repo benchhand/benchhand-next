@@ -8,10 +8,12 @@ Every engine write that pairs a decision with its effect goes through `WriteBoun
 flock on `.benchhand/flow/.lock` once and holds it from the recovery and the read of the parent through `.done`,
 so between benchhand writers the hash check and the replace are one critical section:
 
-1. **Recover.** Before the call validates its own step, `write` settles what an interrupted record transaction
+1. **Recover.** Before the call reads or validates anything, `write` settles what an interrupted record transaction
    left (`record.store.settle_journal`, spec 005 FR-081), under the flock it already holds, so a record
-   journal's restore never lands over this call's commit; a journal that can't be restored refuses the call's
-   commit with `record.transaction_unrecoverable`, and the flow's own recovery doesn't run. It then settles the
+   journal's restore never lands over this call's commit. A settle that refuses, `record.busy` for a live record
+   writer or `record.transaction_unrecoverable` for a journal that can't be restored, is the call's primary
+   result: `write` raises it as `JournalRefusedError` before any snapshot read, any decision-id allocation and
+   the flow's own recovery, so no caller judges or publishes anything (PR #184 review r3). It then settles the
    newest commit when it isn't done.
    It reports what it did apart from the call's own outcome, and a recovery that finds a conflict refuses the
    call's own commit with that conflict.
@@ -99,7 +101,7 @@ from benchhand_core.flow.records import safe_path
 from benchhand_core.flow.swap import CONFLICTING, has_sidecar, keep_aside, plan, resolve, settle
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
-from benchhand_core.record.finding import Severity, error
+from benchhand_core.record.finding import error
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import (
     DECISION_FILE,
@@ -149,19 +151,14 @@ class Recovery:
 class ReadState:
     """What a call read: the bytes of each record file (None when absent), the parent and the decision id the
     project's allocator gave under the flock, with the recovery the call did first. `records` are the findings of
-    the record journal's settle before it: an info when it restored one, or the errors that refuse the call's
-    commit. The caller validates its step from these bytes."""
+    the record journal's settle before it, an info when it restored one; a settle that refuses gives no state, and
+    raises `JournalRefusedError` instead. The caller validates its step from these bytes."""
 
     files: Mapping[str, bytes | None]
     parent: str | None
     decision_id: str
     recovery: Recovery | None = None
     records: tuple[Finding, ...] = ()
-
-    @property
-    def refusal(self) -> tuple[Finding, ...]:
-        """The record journal's errors, which refuse the commit."""
-        return tuple(finding for finding in self.records if finding.severity is Severity.error)
 
 
 @dataclass(frozen=True)
@@ -200,12 +197,28 @@ def _conflicts(paths: Iterable[str], message: str) -> tuple[Finding, ...]:
     return tuple(error(CONFLICT, safe_path(path), message) for path in paths)
 
 
+class JournalRefusedError(RecordError):
+    """The settle of a record journal, a write session's first step under the flock, refused the session:
+    `record.busy` for a live record writer, or the recovery's own refusal, such as
+    `record.transaction_unrecoverable`. `WriteBoundary.write` raises it before it reads a file, the parent or a
+    decision id, so the refusal is the call's one result and nothing is judged or published (PR #184 review r3).
+    Its findings are the settle's own."""
+
+    def __init__(self, refusal: RecordError) -> None:
+        super().__init__(refusal.path, refusal.message, code=refusal.code)
+        self.refusal = refusal
+
+    def findings(self) -> list[Finding]:
+        return self.refusal.findings()
+
+
 def _settle_records(at: ProjectAnchor, limits: JournalLimits | None) -> tuple[Finding, ...]:
-    """Settle a record journal under the held flock: what it restored, or the findings that refuse the commit."""
+    """Settle a record journal under the held flock and give what it restored; a refusal raises
+    `JournalRefusedError`."""
     try:
         return tuple(settle_journal(at.fd, at.path, limits))
     except RecordError as refusal:
-        return tuple(refusal.findings())
+        raise JournalRefusedError(refusal) from None
 
 
 def _sha256(root: Root, path: str) -> str | None:
@@ -333,8 +346,6 @@ class WriteSession:
         self._open = False
         _check_effects(self.state, effects)
         recovery = self.state.recovery
-        if self.state.refusal:
-            return WriteOutcome(None, self.state.refusal, recovery)
         if recovery is not None and recovery.findings:
             return WriteOutcome(None, recovery.findings, recovery)
         if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
@@ -368,12 +379,14 @@ class WriteBoundary:
         `FlowFileError` or `RecordTooLargeError`.
 
         A caller that passes `read` reads each file with it instead of `read_confined`, and gets any exception
-        of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061)."""
+        of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061).
+
+        A record journal settle that refuses raises `JournalRefusedError` first, before any file, the parent or a
+        decision id is read and before the flow's own recovery."""
         with project_anchor(self.root) as at, flow_lock(at.fd):
             bound = dataclasses.replace(self, root=at)
             records = _settle_records(at, self.journal_limits)
-            refused = any(finding.severity is Severity.error for finding in records)
-            recovery = None if refused else bound._recover()
+            recovery = bound._recover()
             if read is None:
                 files = {path: read_confined(at, path) for path in paths}
             else:

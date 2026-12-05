@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -1293,3 +1293,98 @@ def test_a_policy_change_after_a_killed_record_writer_reports_the_record_recover
     assert outcome.recovery is None
     assert (lamp_arm / product).read_bytes() == earlier
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- PR #184 round 3: a journal refusal is the policy change's one result -----------------------------------
+
+_STOPPED_RECORD_WRITER = """
+import sys
+from pathlib import Path
+
+from benchhand_core.record import store
+
+root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+real = store._replace_through
+
+def replaced_then_wait(fds, folders, name, at, data):
+    real(fds, folders, name, at, data)
+    if at == path:
+        print("stopped", flush=True)
+        sys.stdin.read()
+
+store._replace_through = replaced_then_wait
+with store.RecordTransaction(root, targets=[path]) as transaction:
+    transaction.write(path, text)
+print("committed", flush=True)
+"""
+"""A live record writer: it replaces `path` by `text`, says `stopped`, and holds its transaction, with the
+record transaction lock, until its input closes."""
+
+
+def test_a_policy_change_that_meets_a_live_record_writer_gives_record_busy_before_it_reads_or_judges(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r3, medium (spec 001 FR-061): the project's decision ids are exhausted, and a child holds a
+    record transaction of assembly.yaml, no flow effect target, mid-way with its lock. A policy change gives
+    exactly one record.busy, not decision.ids_exhausted: its write session's settle refuses first, and no policy
+    read, snapshot read, decision-id allocation or check of the change runs. Every file is byte-identical."""
+    source = store.read_decision(
+        lamp_arm, next(iter(sorted((lamp_arm / documents.DECISIONS_DIR).iterdir()))).name
+    )
+    last = replace(source, slug="last", front=source.front.model_copy(update={"id": "DR-999"}))
+    path, text = store.render_new_decision(last)
+    (lamp_arm / path).write_text(text, encoding="utf-8")
+    ran: list[str] = []
+    policy_bytes = policy_module._policy_bytes
+
+    def counted_reader(limits: FlowLimits) -> Callable[..., Any]:
+        read = policy_bytes(limits)
+
+        def counted(*args: Any) -> Any:
+            ran.append("policy read")
+            return read(*args)
+
+        return counted
+
+    monkeypatch.setattr(policy_module, "_policy_bytes", counted_reader)
+    for module, name in (
+        (policy_module, "_change_refusals"),
+        (policy_module, "_override_refusals"),
+        (boundary_module, "read_confined"),
+        (boundary_module, "commit_states"),
+        (boundary_module, "next_decision_id"),
+    ):
+        real = getattr(module, name)
+
+        def spy(*args: Any, _real: Callable[..., Any] = real, _name: str = name, **kwargs: Any) -> Any:
+            ran.append(_name)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, spy)
+    assembly = documents.ASSEMBLY.path
+    command = [
+        sys.executable,
+        "-c",
+        _STOPPED_RECORD_WRITER,
+        str(lamp_arm),
+        assembly,
+        (lamp_arm / assembly).read_text(encoding="utf-8") + "\n",
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        try:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "stopped\n"
+            before = _tree(lamp_arm)
+            outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+            after = _tree(lamp_arm)
+            out, _ = process.communicate(timeout=60)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    assert process.returncode == 0 and out == "committed\n"
+
+    assert outcome.decision_id is None
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.busy", store.TXN_LOCK)]
+    assert [finding.code for finding in outcome.records] == ["record.busy"]
+    assert ran == []
+    assert after == before

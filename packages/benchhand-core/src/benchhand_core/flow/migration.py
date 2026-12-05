@@ -95,6 +95,7 @@ from benchhand_contracts.models.record.product_schema import BasisItem, Commitme
 from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import (
     CONFLICT,
+    JournalRefusedError,
     ReadState,
     Recovery,
     WriteBoundary,
@@ -766,9 +767,15 @@ def migrate(
     unless that preview is `previewed`, the one its caller showed of this same project, every section is
     available, and the whole record still meets its contracts. A record that already runs under the hybrid
     profile gives no write and no finding. Every outcome carries the recovery the call did (FR-061), and its
-    write is the session's own commit, so it says whether the call wrote."""
+    write is the session's own commit, so it says whether the call wrote. A record journal settle that refuses,
+    `record.busy` or the recovery's own refusal, is the call's one result, with a refused preview, before any
+    file is read or judged."""
     call = _Apply(flow, facts, previewed, today)
     with project_anchor(boundary.root) as at:
         bound = dataclasses.replace(boundary, root=at)
-        with bound.write(_record_paths(at)) as session:
-            return _apply(at, session, _session_files(at, session.state), call)
+        try:
+            with bound.write(_record_paths(at)) as session:
+                return _apply(at, session, _session_files(at, session.state), call)
+        except JournalRefusedError as refusal:  # before any read or judgment: the call's one result
+            refused = tuple(refusal.findings())
+            return MigrationOutcome(_closed(PreviewStatus.refused, refused), None, refused)

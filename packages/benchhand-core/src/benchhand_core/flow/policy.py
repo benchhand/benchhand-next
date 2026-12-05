@@ -70,6 +70,7 @@ from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 
 from benchhand_core.flow.boundary import (
     FileReader,
+    JournalRefusedError,
     Recovery,
     SnapshotReadError,
     WriteBoundary,
@@ -246,7 +247,7 @@ class PolicyChangeOutcome:
     records: tuple[Finding, ...] = ()
     """What the write session's settle of a record journal did before it (spec 005, FR-081), apart from the call's
     own outcome on every path its session ran: `record.transaction_recovered` when it restored one, beside a
-    success too, or the errors that refused the call."""
+    success too, or the refusal, `record.busy` or the recovery's own, that is then the call's one result."""
 
 
 @dataclass(frozen=True)
@@ -540,7 +541,8 @@ class PolicyService:
         change the load would refuse, and any change while the policy file itself is refused.
 
         One write session settles any unsettled commit, then reads the policy under `flow.max_file_bytes`, before
-        the call judges the request. Every outcome carries that session's recovery apart from its own result, a
+        the call judges the request. A record journal settle that refuses, `record.busy` or the recovery's own
+        refusal, is the call's one result, before the policy is read, an id allocated or the change judged. Every outcome carries that session's recovery apart from its own result, a
         refused or failed read of the policy included; a recovery that finds a conflict refuses the call. A read
         failure gives `flow.policy.unreadable`, and a failure of the commit's own write still raises. The change
         is made on the bytes the write session read, the bytes its publish checks again, so a save after that
@@ -552,6 +554,9 @@ class PolicyService:
                 with bound.write([POLICY], read=_policy_bytes(self.limits)) as session:
                     outcome = self._judged(at, session, change, today, declared)
                     return dataclasses.replace(outcome, records=session.state.records)
+            except JournalRefusedError as refusal:  # before any read or check: the call's one result
+                refused = tuple(refusal.findings())
+                return PolicyChangeOutcome(None, None, refused, records=refused)
             except SnapshotReadError as refusal:  # the session's read of the policy only, never its commit
                 recovered = refusal.recovery
                 if recovered is not None and recovered.findings:  # a recovery conflict is the primary result

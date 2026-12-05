@@ -11,6 +11,8 @@ import dataclasses
 import datetime
 import errno
 import shutil
+import subprocess
+import sys
 from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
@@ -856,3 +858,78 @@ def test_an_accepted_trace_that_names_no_commitment_stays_as_it_is(
     assert noted == (
         [] if gate else [("warning", TRACE_UNGATED, path, "DR-011", migration_module._TRACE_UNGATED)]
     )
+
+
+# --- PR #184 round 3: a journal refusal is the migration's one result -----------------------------------------
+
+_STOPPED_RECORD_WRITER = """
+import sys
+from pathlib import Path
+
+from benchhand_core.record import store
+
+root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+real = store._replace_through
+
+def replaced_then_wait(fds, folders, name, at, data):
+    real(fds, folders, name, at, data)
+    if at == path:
+        print("stopped", flush=True)
+        sys.stdin.read()
+
+store._replace_through = replaced_then_wait
+with store.RecordTransaction(root, targets=[path]) as transaction:
+    transaction.write(path, text)
+print("committed", flush=True)
+"""
+"""A live record writer: it replaces `path` by `text`, says `stopped`, and holds its transaction, with the
+record transaction lock, until its input closes."""
+
+
+def test_a_migration_that_meets_a_live_record_writer_gives_record_busy_before_it_reads_or_judges(
+    legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r3, medium, as the policy change (spec 001 FR-061): a child holds a record transaction of
+    assembly.yaml, no flow effect target, mid-way with its lock. `migrate` gives exactly one record.busy with a
+    refused preview and no write: its write session's settle refuses before it reads a file or judges the
+    preview again. Every file is byte-identical."""
+    facts = facts_of(legacy)
+    shown = preview(legacy, hybrid, facts)
+    judged: list[str] = []
+    real_judge = migration_module._judge
+
+    def judge(*args: Any, **kwargs: Any) -> Any:
+        judged.append("judged")
+        return real_judge(*args, **kwargs)
+
+    monkeypatch.setattr(migration_module, "_judge", judge)
+    assembly = documents.ASSEMBLY.path
+    command = [
+        sys.executable,
+        "-c",
+        _STOPPED_RECORD_WRITER,
+        str(legacy),
+        assembly,
+        (legacy / assembly).read_text(encoding="utf-8") + "\n",
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        try:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "stopped\n"
+            before = record_files(legacy)
+            outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+            after = record_files(legacy)
+            out, _ = process.communicate(timeout=60)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    assert process.returncode == 0 and out == "committed\n"
+
+    assert outcome.write is None and not outcome.written
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("record.busy", ".benchhand/record-txn/lock")
+    ]
+    assert outcome.preview.status is PreviewStatus.refused
+    assert judged == []
+    assert after == before
+    assert commit_states(legacy) == {}
