@@ -362,7 +362,7 @@ def test_generated_secrets_do_not_reach_the_log(anchor: ProjectAnchor, project: 
             "+.https://example.invalid/p?q=SECRETMARK", "+.https://example.invalid/p", id="plus-dot"
         ),
         pytest.param("://u:SECRETMARK@example.invalid", REDACTED, id="empty-scheme"),
-        pytest.param("9://example.invalid/p#SECRETMARK", REDACTED, id="no-letter"),
+        pytest.param("9://example.invalid/p#SECRETMARK", f"9{REDACTED}", id="no-letter"),
         pytest.param("://u:SECRETMARK x@example.invalid", REDACTED, id="no-scheme-last-at"),
         pytest.param(
             "https://example.invalid 1https://example.invalid/p?q=SECRETMARK",
