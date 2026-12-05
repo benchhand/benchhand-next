@@ -55,6 +55,10 @@ files through one. The decisions this module takes where the spec leaves them op
   finds it, so every transaction also flushes the journal's whole folder chain, the project folder, `.benchhand/`
   and `record-txn/`, before the first target is replaced, and each target's chain above its own folder, which its
   replace flushes, before the journal is deleted (`_flush_chain`).
+- **The project folder.** Before its transaction, every save puts each folder from the root of the project's file
+  system down to the project folder on disk (`_anchor_project`). A folder it makes is shown, by a rename that never
+  replaces, with a marker in it (`_LINKING`) that stays until the folder that holds it is flushed; only a folder with
+  no marker under one the user can't read lets that one flush be skipped (PR #184 review r7, ruling D).
 - **Journal bounds.** `JournalLimits` carries `record.max_journal_entries` and `record.max_journal_bytes` in
   force. A caller that resolved them, from the user's and the project's files, passes `JournalLimits.resolved`;
   without one, every transaction, recovery included, and the boundary's settle of a journal take them from the
@@ -1419,8 +1423,8 @@ _LINKING = "linking"
 """The marker a folder `_anchor_project` makes holds in its own `.benchhand/`, from before any process can see the
 folder until the folder that holds it has been flushed with it there. While it is there, the folder's entry may not be
 on disk, so a save that can't flush the folder that holds it is refused, in any process."""
-_MAKING_PREFIX = ".benchhand-making-"  # the missing folders while they are built, before they are moved into place
-_MAKE_TRIES = 3  # passes of `_anchor_project`, each of which may find another writer moved a new folder in first
+_MAKING_PREFIX = ".benchhand-making-"  # missing folders being built, before the rename shows them
+_MAKE_TRIES = 3  # passes of `_anchor_project`; another writer may move a folder into place first in each
 
 
 def _anchor_project(root: Path, *, create: bool = True) -> None:

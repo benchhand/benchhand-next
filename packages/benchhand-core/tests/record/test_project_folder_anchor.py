@@ -97,7 +97,9 @@ def flushed_first(log: NamespaceLog, root: Path, chain: list[Ident]) -> list[Ide
 
 def markers(top: Path) -> list[Path]:
     """Each folder below `top` that carries the marker of a folder whose entry may not be on disk."""
-    return sorted(Path(at) for at, _, _ in os.walk(top) if (Path(at) / store._MACHINE / store._LINKING).exists())
+    return sorted(
+        Path(at) for at, _, _ in os.walk(top) if (Path(at) / store._MACHINE / store._LINKING).exists()
+    )
 
 
 def leftovers(folder: Path) -> list[str]:
@@ -105,7 +107,9 @@ def leftovers(folder: Path) -> list[str]:
     return [name for name in os.listdir(folder) if name.startswith(store._MAKING_PREFIX)]
 
 
-def failing_flush(monkeypatch: pytest.MonkeyPatch, folder: Path, *, then: Callable[[], None] | None = None) -> None:
+def failing_flush(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, *, then: Callable[[], None] | None = None
+) -> None:
     """Make every `os.fsync` of `folder`, once it exists, fail with EIO, after `then` when given."""
     real_fsync = os.fsync
 

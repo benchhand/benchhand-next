@@ -505,11 +505,15 @@ def test_a_save_that_makes_its_project_folder_flushes_each_new_folder_into_its_p
 
     saves[save](root)
 
-    made = [event[2] for event in log.events if event[0] in ("mkdir", "rename") and event[2] in ("new", "project")]
+    made = [
+        event[2] for event in log.events if event[0] in ("mkdir", "rename") and event[2] in ("new", "project")
+    ]
     assert made == ["project", "new"], "built under a temporary name, then moved into place"
     assert unflushed(log, _ident(_txn(root))) == []
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
-    assert os.listdir(tmp_path / "new") == ["project"] and not (root / store._MACHINE / store._LINKING).exists()
+    assert (
+        os.listdir(tmp_path / "new") == ["project"] and not (root / store._MACHINE / store._LINKING).exists()
+    )
     assert not [name for name in os.listdir(tmp_path) if name.startswith(store._MAKING_PREFIX)]
 
 
