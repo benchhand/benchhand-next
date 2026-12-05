@@ -486,3 +486,56 @@ def test_a_missing_config_file_still_gives_the_defaults(
     assert status == OK, err
     assert out.startswith("0."), out
     assert "settings." not in err
+
+
+LOWERED = "4321"
+"""The journal bound each broken file lowers, which no line of the refusal may quote."""
+
+# Each kind of file that exists and can't be used: its text, and the loader's own finding code.
+BROKEN_SETTINGS: dict[str, tuple[str, str]] = {
+    "toml-syntax": (f"[record\nmax_journal_entries = {LOWERED}\n", "settings.parse_error"),
+    "whole-file-check": (
+        f"[record]\nmax_journal_entries = {LOWERED}\n[providers]\nmanifests = [0x" + "f" * 5000 + "]\n",
+        "settings.invalid_value",
+    ),
+    "record-wrong-type": (f'[record]\nmax_journal_entries = "{LOWERED}"\n', "settings.invalid_value"),
+}
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("case", BROKEN_SETTINGS.values(), ids=BROKEN_SETTINGS.keys())
+def test_a_config_file_that_cant_be_parsed_or_checked_refuses_the_command_and_never_takes_the_defaults(
+    layer: str, case: tuple[str, str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #184 review r5, P1, fail closed (lead ruling 2026-12-05; spec 009 FR-063, spec 005 FR-081): the layer's
+    benchhand.toml exists but isn't valid TOML, fails its contract as a whole, or holds a wrong-typed [record]
+    value, so the journal bound it lowers can't be known. The edge refuses the command before it dispatches, with
+    the loader's own finding (FR-064: exit 2, stderr only), quoting no value of the file and no host path. It never
+    runs on the defaults in place of the file."""
+    text, code = case
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {code}: " in err
+    assert LOWERED not in err and "f" * 20 not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("kind", ["toml-syntax", "whole-file-check"])
+def test_a_config_file_that_cant_be_parsed_or_checked_leaves_the_config_reporter_running(
+    kind: str, isolated_host: Path
+) -> None:
+    """``doctor`` reports each configuration finding itself, so a file the loader dropped whole never stops it
+    (FR-063); every other command is refused."""
+    _write_config(isolated_host, project=BROKEN_SETTINGS[kind][0])
+    edge = edge_module.build_edge(None, Host.current())
+
+    edge_module.require_readable_settings(edge, ["doctor"])
+    with pytest.raises(edge_module.EdgeFailed) as refused:
+        edge_module.require_readable_settings(edge, ["version"])
+    assert [finding.code for finding in refused.value.findings] == [BROKEN_SETTINGS[kind][1]]

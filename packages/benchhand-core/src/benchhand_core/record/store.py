@@ -95,9 +95,6 @@ from benchhand_contracts.base import ContractModel
 from benchhand_core.config.limits import REGISTRY, ResolvedLimits, resolve_limits
 from benchhand_core.config.load import (
     CONFIG_FILE,
-    SETTINGS_OUTSIDE_ROOTS,
-    SETTINGS_PARSE_ERROR,
-    SETTINGS_UNREADABLE,
     ConfigLayer,
     ConfigPaths,
     LoadedConfig,
@@ -1464,9 +1461,9 @@ Earlier = tuple[
 @dataclass(frozen=True)
 class JournalLimits:
     """The journal's two bounds in force for one command (ADR-0024; spec 009, FR-072 to FR-074): `entries`,
-    `record.max_journal_entries`, and `total_bytes`, `record.max_journal_bytes`. `resolved` takes them from
-    `config.resolve_limits`, where a project's file may lower each and never raise it; `default` gives the registry
-    defaults, read at each call."""
+    `record.max_journal_entries`, and `total_bytes`, `record.max_journal_bytes`. `resolved` takes them from the
+    loaded files and `config.resolve_limits`, where a project's file may lower each and never raise it, and refuses
+    when they can't be known; `default` gives the registry defaults, read at each call."""
 
     entries: WorkLimit
     total_bytes: WorkLimit
@@ -1476,9 +1473,15 @@ class JournalLimits:
         return cls(MAX_JOURNAL_ENTRIES, MAX_JOURNAL_BYTES)
 
     @classmethod
-    def resolved(cls, limits: ResolvedLimits) -> JournalLimits:
-        """The effective bounds of `limits`, the values `resolve_limits` gave from the default, the user's and the
-        project's file and the command line."""
+    def resolved(cls, loaded: LoadedConfig[Any], limits: ResolvedLimits) -> JournalLimits:
+        """The effective bounds of `limits`, the values `resolve_limits` gave from the default, the layers of
+        `loaded` and the command line. It fails closed, for the store and every caller that holds the user's file
+        alike: a file of `loaded` that exists and gave no layer, or a journal bound that can't be applied
+        (`journal_settings_refusal`), refuses with the loader's or the resolver's own finding, naming only the file,
+        so no bound a file may have lowered is taken as its default (PR #184 review r5, P1)."""
+        refusal = journal_settings_refusal(loaded, limits)
+        if refusal is not None:
+            raise RecordError(CONFIG_FILE, refusal.message, code=refusal.code)
         entries, total = (
             limits.values[limit.name].value for limit in (MAX_JOURNAL_ENTRIES, MAX_JOURNAL_BYTES)
         )
@@ -1488,33 +1491,25 @@ class JournalLimits:
         )
 
 
-# the loader's codes for a settings file it couldn't read at all, so the journal bounds it may lower are unknown
-_SETTINGS_UNREAD = frozenset({SETTINGS_UNREADABLE, SETTINGS_PARSE_ERROR, SETTINGS_OUTSIDE_ROOTS})
-
-
 def journal_limits(root: Path) -> JournalLimits:
     """The journal's bounds in force for the project at `root` when a caller gives none: the registry defaults,
     lowered by the project's own benchhand.toml (`config.resolve_limits`; a project may lower each and never raise
-    it, spec 009, FR-072 to FR-074). It fails closed: a project file the loader couldn't read, or a journal bound
-    there out of its range, refuses the write with the loader's or the resolver's own finding, naming only the
-    file, since a bound the project may have lowered is never taken as the default. A caller that also has the
-    user's file, such as the CLI edge, resolves both and passes `JournalLimits.resolved` instead."""
+    it, spec 009, FR-072 to FR-074). It fails closed through `JournalLimits.resolved`: a project file that exists
+    and can't be read, parsed or checked, or a journal bound there that can't be applied, refuses the write with the
+    loader's or the resolver's own finding, naming only the file, since a bound the project may have lowered is
+    never taken as the default. A caller that also has the user's file, such as the CLI edge, loads both and passes
+    `JournalLimits.resolved` of that load instead."""
     loaded = load_config(ConfigPaths(None, root / CONFIG_FILE), limit_paths=REGISTRY.key_paths())
-    resolved = resolve_limits(loaded.layers)
-    refusal = journal_settings_refusal(loaded, resolved)
-    if refusal is not None:
-        raise RecordError(CONFIG_FILE, refusal.message, code=refusal.code)
-    return JournalLimits.resolved(resolved)
+    return JournalLimits.resolved(loaded, resolve_limits(loaded.layers))
 
 
 def journal_settings_refusal(loaded: LoadedConfig[Any], resolved: ResolvedLimits) -> Finding | None:
-    """Whether the journal bounds in force are known (spec 005, FR-081; spec 009, FR-072 to FR-074): the first
-    finding that leaves a journal bound unknown, or None. That is a file the loader couldn't read or dropped
-    whole, or a refused journal bound by `journal_bound_refusal`."""
-    dropped = len(loaded.reads) > len(loaded.layers)
-    for finding in loaded.findings:
-        if finding.code in _SETTINGS_UNREAD or (dropped and finding.severity is Severity.error):
-            return finding
+    """Whether the journal bounds in force are known (spec 005, FR-081; spec 009, FR-063, FR-072 to FR-074): the
+    first finding that leaves a journal bound unknown, or None. That is the loader's finding for a file that exists
+    and gave no layer (`LoadedConfig.unusable`, the rule the CLI edge refuses a command on too), or a refused
+    journal bound by `journal_bound_refusal`."""
+    if loaded.unusable:
+        return loaded.unusable[0]
     return journal_bound_refusal(loaded.layers, resolved)
 
 

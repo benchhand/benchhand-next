@@ -890,7 +890,7 @@ def lowered(tmp_path: Path, **values: int) -> store.JournalLimits:
     loaded = load_config(ConfigPaths(None, project), limit_paths=REGISTRY.key_paths())
     resolved = resolve_limits(loaded.layers)
     assert loaded.findings == () and resolved.findings == ()
-    return store.JournalLimits.resolved(resolved)
+    return store.JournalLimits.resolved(loaded, resolved)
 
 
 def record_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:

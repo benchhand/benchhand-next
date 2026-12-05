@@ -109,6 +109,11 @@ class LoadedConfig[ModelT: ContractModel]:
     under its root, and the read-only list of those the loader didn't authorize (FR-061; spec 010, FR-074).
     Discovery reads this, never ``config.providers.manifests``."""
     reads: tuple[ConfigRead, ...] = ()
+    unusable: tuple[Finding, ...] = ()
+    """The loader's finding for each file that exists and gave no layer: it couldn't be read, was refused before
+    its read, isn't UTF-8 text, isn't valid TOML or can't be checked. Every setting such a file may set is unknown,
+    so no consumer runs on the defaults in its place: only a file whose entry ``lstat`` proves missing gives them
+    (spec 009, FR-061, FR-063; PR #184 review r5, P1). A value refused inside a file that gave a layer isn't here."""
 
 
 @dataclass(frozen=True)
@@ -217,9 +222,10 @@ def load_config(
 ) -> LoadedConfig[Any]:
     """Load the user's file, then the project's over it per key within a table (FR-061). A missing file adds
     nothing; settings no file sets take the defaults of the generated ``model``. Never raises on bad input: a
-    file or value that is refused gives a finding and adds nothing. A file whose path, links followed, leaves
-    the folder that holds it is refused that way before it is read, so its settings take their defaults with a
-    finding, never silently.
+    file or value that is refused gives a finding and adds nothing. A file that exists and gives no layer, one
+    that can't be read, parsed or checked, or whose path, links followed, leaves the folder that holds it (refused
+    before it is read), also has its finding in ``unusable``, which a consumer refuses on rather than run on the
+    defaults (FR-063).
 
     ``limit_paths`` are the key paths of the registered limits. A value there that breaks only its minimum
     gets no finding here: it stays in its layer, and the registry refuses it with the allowed range (FR-073)."""
@@ -227,9 +233,11 @@ def load_config(
     findings: list[Finding] = []
     layers: list[ConfigLayer] = []
     reads: list[ConfigRead] = []
+    unusable: list[Finding] = []
     for source in _sources(paths):
         raw, identity, unread = _read_source(source)
         findings.extend(unread)
+        unusable.extend(unread)
         if raw is None:
             continue
         read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest(), identity)
@@ -239,6 +247,8 @@ def load_config(
         merged = _merge(merged, without_project_manifests(data, in_project=source.in_project))
         if layer is not None:
             layers.append(layer)
+        else:
+            unusable.extend(found)
     handoff, refused = provider_locations(layers)
     findings.extend(refused)
     return LoadedConfig(
@@ -247,6 +257,7 @@ def load_config(
         layers=tuple(layers),
         providers=handoff,
         reads=tuple(reads),
+        unusable=tuple(unusable),
     )
 
 

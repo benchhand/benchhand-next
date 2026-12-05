@@ -549,7 +549,9 @@ def test_a_config_link_out_of_the_roots_is_an_edge_finding_with_its_fix_and_is_n
 def test_a_config_file_that_could_not_be_parsed_is_stamped_as_read_under_its_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge, user_config_dir: Path
 ) -> None:
-    """The run fell back to defaults because of the file, so provenance names it (FR-058; review round 1)."""
+    """The edge stamps a file it couldn't parse as read under its root (FR-058; review round 1). Every command but
+    the config reporter is refused on such a file before it dispatches (PR #184 review r5), so this calls the
+    edge's chain directly, as a config reporter would run, rather than through ``main()``."""
     user, project_bytes = b"[nope\n", b"hook = 1\n\xff\n"
     (user_config_dir / "benchhand.toml").write_bytes(user)
     project = _project(tmp_path / "project")
@@ -609,7 +611,7 @@ def test_a_config_link_out_of_the_roots_refuses_the_command_with_its_own_fix_and
     printed = capsys.readouterr()
     assert printed.out == ""
     assert _lines(printed.err) == [
-        "error a benchhand.toml that exists can't be read, so the limits it sets can't be known",
+        "error a benchhand.toml that exists can't be read, parsed or checked, so the settings in it can't be known",
         "  settings.outside_roots: <user-config>/benchhand.toml: leads outside <user-config>, so it isn't read",
         "  fix: replace the link with the file, or move it inside <user-config>",
     ]
