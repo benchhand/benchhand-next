@@ -359,21 +359,40 @@ the store that finds a journal while the lock is held reports `record.transactio
 
 **The project folder** (FR-006; bead `bhn-9qao`). Before its transaction, every save flushes each folder from the
 top of the project's file system down to the project folder, before it makes anything. It makes a missing folder in
-place, and flushes the folder that holds it, whoever made it. Only then does it write `.benchhand/anchored`, the
-proof, into the project folder: a flushed file that names the project folder's device and inode and its own inode.
-No folder above the project folder gets anything but the folder below it. On Linux, the top is the mount point that
-`/proc/self/mountinfo` gives for the project's mount, proven only when that mount shows its file system from `/`.
-On macOS, it is the highest folder on the same device. A save that would write the proof from a top it can't prove
-refuses: a bind mount of a subtree, a mount table that can't be read or matched, or a top it can't open. A folder
-the user can search but not read is skipped only when the project folder holds a valid proof, so a proven project
-under such a folder still saves (spec 009, FR-011). A crash before the proof leaves none, and a copy's proof names
+place, and flushes the folder that holds it, whoever made it. Under the record transaction lock, before the first
+write, the transaction checks the project folder is still the one the walk proved, by device and inode, before it
+takes its locks and again under them, and refuses a replaced one with a fixed message. Only then, under that lock, does
+it write `.benchhand/anchored`, the proof, into the project folder: a flushed file that records the proven ancestry.
+Its format, version 2, is internal machine state, read only by the store, like the journal: a head line
+`benchhand anchored 2 <salt> <inode>` with a random 8-byte salt in hex and the file's own inode, then one line per
+folder from the top down, the project folder last, `<device> <inode> <digest>`, where the digest is the first 16 hex
+digits of SHA-256 over the salt and the folder's name, so the proof names no host path. The writer that holds the lock
+removes any `.anchored.*.tmp` it finds first: only a writer that holds it writes a proof, so each one is a dead
+writer's. No folder above the project folder gets anything but the folder below it. On Linux, the top is the mount
+point that `/proc/self/mountinfo` gives for the project's mount, proven only when that mount shows its file system
+from `/`, or, for btrfs, when its root field equals its `subvol=` super option, decoded: a mounted subvolume, such as
+Fedora's `/home`. A bind mount of a subfolder of either is no top. The whole matching row is checked (its fields, the
+`-` separator, the type, the source and the super options, and a closing newline), and only the kernel's escapes
+`\040`, `\011`, `\012` and `\134` are decoded; a row that fails any of that proves no top. On macOS, `/`, a
+firmlink such as `/Users` and the Data volume's root share one device, so a folder a firmlink leads to is walked on
+its Data volume path, from `/System/Volumes/Data`, which is the top. `/usr/share/firmlinks` gives each firmlink, one
+per line, as `<absolute firmlink path>\t<target relative to the Data volume's root>`; a file that can't be read or
+parsed refuses the save. Any other folder's top is the highest folder on the same device. A save that would write
+the proof from a top it can't prove refuses: a bind mount of a subtree, a mount table that can't be read or matched,
+or a top it can't open. A folder the user can search but not read is skipped only when the project folder holds a
+valid proof whose ancestry ends with the chain the walk finds now, by device and inode, and by name below the walk's
+first folder, so a proven project under such a folder still saves (spec 009, FR-011). A project folder, or a folder
+above it, moved or renamed since its proof was written doesn't match: the save proves the chain again with no skip
+and rewrites the proof, or refuses with the fix. A crash before the proof leaves none, and a copy's proof names
 another folder, so neither one lets a flush be skipped. A text save (`save_document_text`) refuses a missing
 project folder.
 
 Stated limit, fail-closed: a project saved before this rule has no proof. Its first save under a readable chain
 writes one. One already under a folder the user can search but not read refuses once, with the fix: make that
 folder readable once and retry, or remove a new folder that was never used and retry. A project with no proof, or
-a new one, inside a bind mount of a subtree refuses the same way until a save from the real path proves it.
+a new one, inside a bind mount of a subtree refuses the same way until a save from the real path proves it. A
+proof of version 1, from before the ancestry was recorded, is no proof: the next save proves the chain again. A
+proven project moved under a folder the user can search but not read refuses once the same way.
 
 **Consistent reads** (FR-081). The generation is a counter in `.benchhand/record-txn/generation`, which only a writer
 under the lock changes, once when its journal is written and once at commit. A multi-file read notes the generation
