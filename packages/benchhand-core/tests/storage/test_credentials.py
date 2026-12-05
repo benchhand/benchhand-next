@@ -853,6 +853,9 @@ INTACT = {
     "auth-in-authority": "authority: assembly bracket",
     "secret-in-secretary": "secretary = assembly",
     "vendor-in-a-camel-word": "myLobster: assembly",
+    # Round 4 audit: an option or a subscript named by an ordinary word names no secret.
+    "option-named-by-an-ordinary-word": "tool --keyboard river --monkey stone",
+    "subscript-of-an-ordinary-word": "monkey[0] = river",
 }
 
 
@@ -925,6 +928,20 @@ RECIPES: dict[str, Case] = {
     "backslash-continuation": _whole(f"TOKEN={_S}\\\n{_X}"),
     "value-on-the-next-lines": _whole(f"secret:\n  {_S}\n  {_X}"),
     "many-quotes-before-the-operator": _whole(f"token{chr(34) * 7} = {_S} {_X}"),
+    # Round 4 audit: a quote the value opens and leaves open runs on to its close, at any indentation; a subscript
+    # is part of its key; an option takes its value after blanks.
+    "triple-quotes-over-lines": _whole(f"secret = '''{_S}\n{_X}'''"),
+    "prefixed-triple-quotes-over-lines": _whole(f'    token = r"""{_S}\n{_X}\n"""\nkept = 1'),
+    "flow-string-over-lines": _whole(f'token: "{_S}\n{_X}"'),
+    "doubled-quote-string-over-lines": _whole(f"token: '{_S}''\n{_X}'"),
+    "escaped-quote-string-over-lines": _whole(f'token: "{_S}\\"\n{_X}"'),
+    "triple-quotes-holding-a-quote-over-lines": _whole(f"secret = '''{_S}'s\n{_X}'''"),
+    "fullwidth-letter-after-an-ordinary-prefix": _whole(f'<add name="author\uff49zation" value={_S} {_X}>'),
+    "fullwidth-letter-ends-no-ordinary-word": _whole(f"author\uff49zed: {_S} {_X}"),
+    "subscripted-key": _whole(f"api_keys[0] = {_S} {_X}"),
+    "option-then-blank": _whole(f"tool --api-key {_S} {_X}"),
+    "option-then-ideographic-space": _whole(f"tool --client-secret\u3000{_S} {_X}"),
+    "vendor-option-then-tab": _whole(f"tool --datadog-key\t{_S} {_X}"),
 }
 RECIPES_NAMED = sorted(
     case_id
@@ -1006,6 +1023,8 @@ def _value(draw: st.DrawFn) -> str:
 
 
 def _quoted(style: str, value: str) -> str:
+    if style.endswith("over-lines"):
+        value = value.translate(str.maketrans("'\"\\", "   "))  # a bare quote of its kind would close it
     quotes = {
         "none": "{}",
         "single": "'{}'",
@@ -1016,6 +1035,8 @@ def _quoted(style: str, value: str) -> str:
         "doubled-double": '"{0}""{0}"',
         "backslash": '"{0}\\" {0}"',
         "unterminated": '"{}',
+        "triple-over-lines": "'''{0}\n{0}'''",
+        "open-over-lines": '"{0}\n{0}"',
     }
     return quotes[style].format(value)
 
@@ -1026,8 +1047,9 @@ def _labelled_lines(draw: st.DrawFn) -> str:
     indent = " " * draw(st.integers(0, 3))
     label, value = draw(_label()), draw(_value())
     style = draw(st.sampled_from(("none", "single", "double", "triple", "triple-single", "doubled-single")))
-    style = draw(st.sampled_from((style, "doubled-double", "backslash", "unterminated")))
-    shape = draw(st.sampled_from(("assignment", "block", "key-first", "value-first")))
+    style = draw(st.sampled_from((style, "doubled-double", "backslash", "unterminated", "triple-over-lines")))
+    style = draw(st.sampled_from((style, style, "open-over-lines")))
+    shape = draw(st.sampled_from(("assignment", "block", "key-first", "value-first", "option")))
     before, after = draw(st.sampled_from(_BLANKS)), draw(st.sampled_from(_BLANKS))
     separator = draw(st.sampled_from(_SEPARATORS))
     comment = draw(st.sampled_from(("", " # note", " -- note")))
@@ -1035,6 +1057,9 @@ def _labelled_lines(draw: st.DrawFn) -> str:
         line = f"{indent}{label}{before}{separator}{after}{_quoted(style, value)}{comment}"
     elif shape == "block":
         line = f"{indent}{label}{before}{separator}{after}{draw(st.sampled_from(('|', '>-', '|2', '>+')))}{comment}"
+    elif shape == "option":
+        option = "-".join(label.replace("\u3000", " ").split())
+        line = f"{indent}tool --{option}{draw(st.sampled_from(_BLANKS[1:]))}{_quoted(style, value)}{comment}"
     else:
         attribute = f'{draw(st.sampled_from(("key", "name", "Name", "ParameterKey")))}="{label}"'
         pair = (attribute, f"value={_quoted(style, value)}")
