@@ -204,18 +204,24 @@ def test_output_past_the_limit_is_refused_and_git_is_killed_and_reaped(
 def _beating(
     fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> tuple[Path, list[Any]]:
-    """A git that runs `first`, then writes a heartbeat every 50 ms for about two seconds and marks its end; and
-    the list of every git the runner starts."""
+    """A git that writes a first heartbeat, signals that it runs, runs `first`, then writes a heartbeat every
+    50 ms for about ten seconds and marks its end; and the list of every git the runner starts. The runner gets
+    git back only once git has signalled through a FIFO, so the timeout window, which starts once git has
+    started, opens after the child is known to run: an event, not a delay (round 4, P2 at test_git.py:249)."""
     beat = tmp_path / "beat"
+    ready = tmp_path / "ready"
+    os.mkfifo(ready)
     fake_git(
-        f"{first}; i=0; while [ $i -lt 40 ]; do echo x >> '{beat}'; sleep 0.05; i=$((i+1)); done; "
-        f"echo end > '{beat}.end'"
+        f"echo x >> '{beat}'; printf r > '{ready}'; {first}; i=0; while [ $i -lt 200 ]; do echo x >> '{beat}'; "
+        f"sleep 0.05; i=$((i+1)); done; echo end > '{beat}.end'"
     )
     started: list[Any] = []
     real = subprocess.Popen
 
     def tracked(*args: Any, **kwargs: Any) -> Any:
         started.append(real(*args, **kwargs))
+        with open(ready, "rb") as signal:  # opens once the child opens it to write, after its first beat
+            assert signal.read(1) == b"r"
         return started[-1]
 
     monkeypatch.setattr(git_module.subprocess, "Popen", tracked)
@@ -246,7 +252,7 @@ def test_a_git_that_hangs_is_stopped_at_the_timeout_and_killed_and_reaped(
     with pytest.raises(GitRunError) as raised:
         run_git(tmp_path, ["ls-files"])
     assert raised.value.reason is GitFailure.timeout
-    assert _beats(beat) > 0  # it ran
+    assert _beats(beat) > 0  # it ran: its first beat comes before its signal
     _assert_killed_and_reaped(beat, started)
 
 
@@ -502,6 +508,16 @@ def test_a_store_sets_only_its_own_folders_for_the_call(
     assert seen["GIT_OBJECT_DIRECTORY"] == str(tmp_path / "o")
     assert seen["GIT_ALTERNATE_OBJECT_DIRECTORIES"] == '"' + str(tmp_path) + '/a:b\\"c"'
     assert seen["GIT_INDEX_FILE"] == str(tmp_path / "i")
+    assert not {"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_GLOBAL", "GIT_NO_REPLACE_OBJECTS"} & set(seen)
+    view = GitStore(git_dir=tmp_path / "g", work_tree=tmp_path / "w", user_config=False)
+    seen = _variables(run_git(tmp_path, ["status"], store=view))
+    assert {name: seen[name] for name in seen if name.startswith("GIT_")} == {
+        "GIT_DIR": str(tmp_path / "g"),
+        "GIT_WORK_TREE": str(tmp_path / "w"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
 
 
 def test_real_git_writes_into_and_reads_from_a_store_whose_path_holds_a_colon(

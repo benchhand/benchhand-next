@@ -142,13 +142,16 @@ def _quoted(path: str) -> str:
 @dataclass(frozen=True)
 class GitStore:
     """Throwaway folders for one git call, in place of the repository's own: `objects` as its object folder,
-    `alternates` as one more object folder it may read, `index` as its index file. `None` keeps the
-    repository's. `user_config=False` keeps the system and the user's configuration from git."""
+    `alternates` as one more object folder it may read, `index` as its index file, `work_tree` as its working
+    tree, with `git_dir` the repository's own git folder named outright. `None` keeps the repository's.
+    `user_config=False` keeps the system and the user's configuration, and every replace ref, from git."""
 
     objects: Path | None = None
     alternates: Path | None = None
     index: Path | None = None
     user_config: bool = True
+    git_dir: Path | None = None
+    work_tree: Path | None = None
 
     def environment(self) -> dict[str, str]:
         """The variables the runner sets for the call, each only for a folder given."""
@@ -159,9 +162,14 @@ class GitStore:
             found["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = _quoted(str(self.alternates))
         if self.index is not None:
             found["GIT_INDEX_FILE"] = str(self.index)
+        if self.git_dir is not None:
+            found["GIT_DIR"] = str(self.git_dir)
+        if self.work_tree is not None:
+            found["GIT_WORK_TREE"] = str(self.work_tree)
         if not self.user_config:
             found["GIT_CONFIG_NOSYSTEM"] = "1"
             found["GIT_CONFIG_GLOBAL"] = os.devnull
+            found["GIT_NO_REPLACE_OBJECTS"] = "1"
         return found
 
 
@@ -316,8 +324,8 @@ def _run(root: Path, args: Sequence[str], sink: _Sink, call: _Call) -> None:
 def _run_with(root: Path, args: Sequence[str], sink: _Sink, call: _Call) -> None:
     argv = ["git", "-C", str(root), *args]
     environment = {**git_environment(os.environ), **(call.store.environment() if call.store else {})}
-    deadline = time.monotonic() + GIT_TIMEOUT_SECONDS
     process = _start(argv, call.stdin, environment)
+    deadline = time.monotonic() + GIT_TIMEOUT_SECONDS  # from the start of git to its exit
     try:
         assert process.stdout is not None  # stdout=PIPE
         _collect(process.stdout.fileno(), deadline, sink)

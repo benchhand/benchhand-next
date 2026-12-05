@@ -9,6 +9,7 @@ research R10; plan-review C2; analyze check S1)."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -1274,16 +1275,46 @@ def _commands(trace: Path) -> list[str]:
     return [line.split(" start ", 1)[1] for line in trace.read_text().splitlines() if " start " in line]
 
 
-def test_the_index_building_calls_read_neither_the_users_nor_the_system_configuration(
-    project: Path, tmp_path: Path, own_home: Path
+def _logged_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A `git` first on `PATH` that logs each call's arguments, one call a line, then runs the real git; the file
+    it logs to. It sees every call the runner makes, whatever configuration that call reads."""
+    real = shutil.which("git")
+    assert real is not None
+    folder = tmp_path / "logged-bin"
+    folder.mkdir()
+    log = tmp_path / "git-calls"
+    (folder / "git").write_text(
+        f"#!/bin/sh\nprintf '%s ' \"$@\" >> '{log}'\necho >> '{log}'\nexec '{real}' \"$@\"\n"
+    )
+    (folder / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    return log
+
+
+def _calls(log: Path) -> list[list[str]]:
+    return [line.split() for line in log.read_text().splitlines()]
+
+
+_VIEW_COMMANDS = ("check-attr", "hash-object", "cat-file", "read-tree")
+
+
+def test_every_call_in_a_view_reads_neither_the_users_nor_the_system_configuration(
+    project: Path, tmp_path: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Round 4, ruling 1; round 5, ruling 1: each view's oracle gets the index build's isolated environment.
     _set_up(project, SealedBinaries.git)
     _commit(project, *_TRACKED_TEXT[:2])
     trace = _traced(own_home, tmp_path)
+    log = _logged_git(tmp_path, monkeypatch)
     assert _track(project) == []
-    commands = _commands(trace)
-    assert any(" check-attr " in command for command in commands)  # the oracle reads it (lead ruling H3)
-    assert [command for command in commands if " read-tree " in command or " update-index " in command] == []
+    ran = {
+        call[call.index("core.fsmonitor=false") + 1] for call in _calls(log) if "core.fsmonitor=false" in call
+    }
+    assert set(_VIEW_COMMANDS) <= {name for call in _calls(log) for name in call}  # they all ran
+    assert {"check-ignore", "config"} <= ran
+    traced = _commands(trace)
+    assert any(" check-ignore " in command for command in traced)  # the trace sees what reads the user's file
+    assert [command for command in traced if any(f" {name} " in command for name in _VIEW_COMMANDS)] == []
 
 
 _MARKING_DRIVERS = {
@@ -1435,8 +1466,14 @@ def test_an_existing_entry_of_any_spelling_of_git_is_refused(project: Path, name
         entry.write_text("gitdir: ../../../elsewhere\n")
     assert _only(project, None, _BOUNDARY) == (IGNORES_SHADOWED,)
     assert _only(project, (f"{_RECORD}/model.py",), _BOUNDARY) == (IGNORES_SHADOWED,)
-    if name == ".GIT" and kind == "folder":  # the failure this prevents: git refuses the path at `git add`
-        assert _git(project, "add", "--", f"{_RECORD}/{name}/config").returncode != 0
+    if (
+        name == ".GIT" and kind == "folder"
+    ):  # the failure this prevents: git won't stage the path at `git add`
+        _git(project, "add", "--", f"{_RECORD}/{name}/config")  # its exit status proves nothing (round 4, P2)
+        assert _git(project, "ls-files", "--", f"{_RECORD}/{name}").stdout == ""
+        _plant(project, f"{_RECORD}/plain/config", b"[core]\n")  # the same call stages an ordinary path
+        assert _git(project, "add", "--", f"{_RECORD}/plain/config").returncode == 0
+        assert _git(project, "ls-files", "--", f"{_RECORD}/plain").stdout == f"{_RECORD}/plain/config\n"
 
 
 @pytest.mark.usefixtures("own_home")
@@ -1452,21 +1489,22 @@ _ROUTE = f"{_V1}/outputs/part.step"
 
 
 def test_the_managed_lfs_route_never_enters_the_oracle_and_runs_no_driver(
-    project: Path, tmp_path: Path, own_home: Path
+    project: Path, tmp_path: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Round 3, P2 at ignores.py:678: the exempt route entered the oracle, with its drivers switched off.
     markers = tmp_path / "markers"
     markers.mkdir()
     drivers = f"[filter \"lfs\"]\n\tclean = touch '{markers}/clean'; cat\n\tsmudge = touch '{markers}/smudge'; cat\n"
-    trace = _traced(own_home, tmp_path, drivers + "\trequired = true\n")
+    (own_home / ".gitconfig").write_text(drivers + "\trequired = true\n")
     _set_up(project, SealedBinaries.lfs)
+    log = _logged_git(tmp_path, monkeypatch)
     routed = [f"--path={path}" for path in _GENERATED]
     assert _track(project) == []
     assert _track(project, (_ROUTE, f"{_RECORD}/model.py")) == []
     assert list(markers.iterdir()) == []
-    commands = _commands(trace)
-    assert any(f"--path={_RECORD}/model.py" in command for command in commands)  # the oracle ran on the rest
-    assert [command for command in commands if any(path in command.split() for path in routed)] == []
+    calls = _calls(log)
+    assert any(f"--path={_RECORD}/model.py" in call for call in calls)  # the oracle ran on the rest
+    assert [call for call in calls if any(path in call for path in routed)] == []
     assert _user_git(project, own_home, "add", "--", _ROUTE).returncode == 0  # the proof: git runs it
     assert [path.name for path in markers.iterdir()] == ["clean"]
 
@@ -1521,6 +1559,344 @@ def test_a_link_on_the_managed_lfs_route_is_refused(project: Path, tmp_path: Pat
     (project / _V1 / "outputs" / "linked.png").symlink_to(target)  # git would store the link, not the bytes
     assert _only(project, None, "is a link or not a regular file") == (IGNORES_CONVERTED,)
     assert _only(project, (f"{_V1}/outputs/linked.png",), "is a link") == (IGNORES_CONVERTED,)
+
+
+# --- round 5: each view's own bytes, no fetch, one alias key, LFS provenance in every view, first setup -------
+
+
+@pytest.mark.parametrize(
+    ("worktree", "committed"),
+    [(b"-text", b"text=unset"), (b"text=unset", b"-text")],
+    ids=["tree-unset", "tree-string"],
+)
+def test_text_spellings_check_attr_prints_alike_are_judged_by_each_views_bytes(
+    project: Path, own_home: Path, worktree: bytes, committed: bytes
+) -> None:
+    # Round 4, P1 at oracle.py:348 and ignores.py:791: `check-attr` prints `unset` for both, and `cat-file
+    # --filters` reads the working tree's attributes first, so a checkout's CRLF conversion went unseen.
+    (own_home / ".gitconfig").write_text("[core]\n\tautocrlf = true\n")
+    _set_up(project, SealedBinaries.git)
+    root_attributes = project / ".gitattributes"
+    root_attributes.write_bytes(b"[attr]recordtext " + committed + b"\n")
+    _commit(project, ".gitattributes")  # the index and HEAD hold `committed`
+    root_attributes.write_bytes(b"[attr]recordtext " + worktree + b"\n")  # the working tree the other
+    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** recordtext\n")
+    assert _attr(project, f"{_RECORD}/model.py", "text") == "unset"  # git's text can't tell them apart
+    fragment = "differ between" if worktree == b"-text" else "leaves `text` unspecified"
+    assert _only(project, None, fragment) == (IGNORES_CONVERTED,)
+    assert _only(project, (f"{_RECORD}/model.py",), fragment) == (IGNORES_CONVERTED,)
+    if worktree == b"-text":  # the failure this prevents: checkin keeps LF, a clone's checkout writes CRLF
+        record = f"{_RECORD}/model.py"
+        _plant(project, record, b"a\nb\n")
+        assert _git(project, "-c", "core.autocrlf=true", "add", "--", record).returncode == 0
+        assert _stored(project, record) == b"a\nb\n"
+        _commit(project, record, *_TRACKED_TEXT[:2])
+        clone = project.parent / "clone"
+        cloned = subprocess.run(["git", "clone", "-q", str(project), str(clone)], env=_GIT_ENV, check=False)
+        assert cloned.returncode == 0
+        (clone / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** recordtext\n")
+        (clone / record).unlink()
+        assert _git(clone, "-c", "core.autocrlf=true", "checkout", "--", record).returncode == 0
+        assert (clone / record).read_bytes() == b"a\r\nb\r\n"
+
+
+@pytest.mark.parametrize("setting", ["autocrlf = true", "autocrlf"], ids=["true", "no value"])
+def test_the_users_line_ending_setting_reaches_every_isolated_call(
+    project: Path, tmp_path: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    # Lead ruling H3, kept under round 5's isolation by passing the user's settings in. A key with no value is
+    # true, and is passed as one.
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** !text\n")
+    assert _track(project) == []  # no line-ending setting yet: git keeps the bytes
+    (own_home / ".gitconfig").write_text(f"[core]\n\t{setting}\n")
+    log = _logged_git(tmp_path, monkeypatch)
+    assert _track(project) == [(IGNORES_CONVERTED, _LINE_ENDINGS_MESSAGE)]
+    passed = "core.autocrlf=true" if "=" in setting else "core.autocrlf"
+    isolated = [call for call in _calls(log) if {"check-attr", "hash-object", "cat-file"} & set(call)]
+    in_views = [
+        call for call in isolated if "check-attr" in call or any(arg.startswith("--path=") for arg in call)
+    ]
+    assert in_views and all(passed in call for call in in_views)
+    record, _ = _crlf_record(project)  # the failure this prevents; _GIT_ENV hides the user's file, so pass it
+    assert _git(project, "-c", "core.autocrlf=true", "add", "--", record).returncode == 0
+    assert _stored(project, record) == b"a\nb\n"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_an_encoding_that_keeps_ascii_is_refused_for_a_planned_file(project: Path) -> None:
+    # A planned file isn't on disk yet, so only the probe is judged: it holds non-ASCII UTF-8, which an encoding
+    # that keeps ASCII (ISO-8859-1) still changes.
+    _set_up(project, SealedBinaries.git)
+    (project / ".git" / "info" / "attributes").write_bytes(b"*.txt working-tree-encoding=ISO-8859-1\n")
+    planned = f"{_RECORD}/notes.txt"
+    assert _attributes(project, (planned,)) == {"working-tree-encoding"}
+    data = "caf\u00e9\n".encode()  # the failure this prevents: git stores other bytes
+    _plant(project, planned, data)
+    assert _git(project, "add", "--", planned).returncode == 0
+    assert _stored(project, planned) != data
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("where", ["index", "commit"])
+def test_an_encoding_only_another_views_checkout_applies_is_refused(project: Path, where: str) -> None:
+    # The working tree's macro keeps the bytes; the index's (or HEAD's) re-encodes them at checkout only (`git
+    # hash-object` keeps bytes it can't read as UTF-16, which needs a BOM), so only that view's checkout oracle
+    # sees it.
+    _set_up(project, SealedBinaries.git)
+    root_attributes = project / ".gitattributes"
+    root_attributes.write_bytes(b"[attr]encodeme working-tree-encoding=UTF-16\n")
+    if where == "commit":
+        _commit(project, ".gitattributes")
+    else:
+        assert _git(project, "add", "--", ".gitattributes").returncode == 0
+    root_attributes.write_bytes(b"[attr]encodeme -text\n")
+    if where == "commit":
+        assert _git(project, "add", "--", ".gitattributes").returncode == 0  # only HEAD encodes
+    (project / ".git" / "info" / "attributes").write_bytes(b".benchhand/sealed/** encodeme\n")
+    assert _only(project, (f"{_RECORD}/new.json",), "differ between") == (IGNORES_CONVERTED,)
+
+
+def _upload_marker(clone: Path, tmp_path: Path) -> Path:
+    """`remote.origin.uploadpack` set to a script that leaves a marker, then serves: any fetch leaves it."""
+    fetched = tmp_path / "fetched"
+    script = tmp_path / "upload-pack"
+    script.write_text(f"#!/bin/sh\ntouch '{fetched}'\nexec git upload-pack \"$@\"\n")
+    script.chmod(0o755)
+    assert _git(clone, "config", "remote.origin.uploadpack", str(script)).returncode == 0
+    return fetched
+
+
+def _server(tmp_path: Path) -> Path:
+    server = tmp_path / "server"
+    server.mkdir()
+    assert _git(server, "init", "-q").returncode == 0
+    (server / ".gitattributes").write_bytes(b"*.txt text\n")
+    (server / "a.txt").write_bytes(b"a\n")
+    _commit(server, ".gitattributes", "a.txt")
+    (server / "a.txt").write_bytes(b"b\n")
+    _commit(server, "a.txt")
+    assert _git(server, "config", "uploadpack.allowFilter", "true").returncode == 0
+    return server
+
+
+def _cloned(tmp_path: Path, *options: str) -> Path:
+    clone = tmp_path / "clone"
+    url = f"file://{_server(tmp_path)}"
+    found = subprocess.run(["git", "clone", "-q", *options, url, str(clone)], env=_GIT_ENV, check=False)
+    assert found.returncode == 0
+    return clone
+
+
+_PARTIAL_KEYS = ("extensions.partialclone", "remote.origin.promisor", "remote.origin.partialclonefilter")
+_PARTIAL_MESSAGE = (
+    "This repository is a partial clone or names a promisor remote, so reading an object it lacks would start a "
+    "fetch. The check reads no object here, so nothing may be tracked."
+)
+
+
+def _only_marker(clone: Path, marker: str) -> None:
+    """The partial clone with every promisor marker gone but `marker` (a filtered clone of git 2.39 sets
+    `extensions.partialClone`; a later git names the promisor remote alone)."""
+    for key in _PARTIAL_KEYS:
+        assert _git(clone, "config", "--unset-all", key).returncode in (0, 5)  # 5: it wasn't set
+    if marker in _PARTIAL_KEYS:
+        value = {"remote.origin.promisor": "true", "remote.origin.partialclonefilter": "blob:none"}
+        assert _git(clone, "config", marker, value.get(marker, "origin")).returncode == 0
+    packs = clone / ".git" / "objects" / "pack"
+    if marker != "pack":
+        for pack in packs.glob("*.promisor"):
+            pack.unlink()
+    assert sorted(path.suffix for path in packs.iterdir()).count(".promisor") == (marker == "pack")
+    if marker == "info":
+        (clone / ".git" / "objects" / "info" / "promisor").write_bytes(b"")
+
+
+@pytest.mark.parametrize("marker", [*_PARTIAL_KEYS, "pack", "info"])
+def test_a_partial_clone_is_refused_before_any_object_is_read_and_nothing_is_fetched(
+    tmp_path: Path, own_home: Path, marker: str
+) -> None:
+    # Round 4, P1 at oracle.py:198: reading an indexed attributes blob the clone lacks starts a fetch, which runs
+    # the configured transport and writes the object store. Git 2.39 has no switch to stop it.
+    clone = _cloned(tmp_path, "--filter=blob:none", "--no-checkout")
+    assert _git(clone, "read-tree", "HEAD").returncode == 0  # the index names blobs the clone lacks
+    fetched = _upload_marker(clone, tmp_path)
+    _only_marker(clone, marker)
+    _restore(clone, SealedBinaries.git)
+    assert _track(clone) == [(IGNORES_SHADOWED, _PARTIAL_MESSAGE)]
+    assert _track(clone, (f"{_RECORD}/model.py",)) == [(IGNORES_SHADOWED, _PARTIAL_MESSAGE)]
+    assert not fetched.exists()
+    if marker in _PARTIAL_KEYS[:2]:  # the proof: a read of that blob fetches, running the configured command
+        assert _user_git(clone, own_home, "cat-file", "-p", "HEAD:.gitattributes").returncode == 0
+        assert fetched.exists()
+
+
+def test_a_shallow_clone_is_refused_and_nothing_is_fetched(tmp_path: Path, own_home: Path) -> None:
+    clone = _cloned(tmp_path, "--depth", "1")
+    fetched = _upload_marker(clone, tmp_path)
+    assert (clone / ".git" / "shallow").exists()
+    _restore(clone, SealedBinaries.git)
+    message = "This repository is a shallow clone, so git lacks history a seal could need. Nothing may be tracked here."
+    assert _track(clone) == [(IGNORES_SHADOWED, message)]
+    assert _track(clone, (f"{_RECORD}/model.py",)) == [(IGNORES_SHADOWED, message)]
+    assert not fetched.exists()
+    assert (
+        _user_git(clone, own_home, "log", "-q", "--format=%H").stdout.count("\n") == 1
+    )  # history is missing
+
+
+_ALIAS = "differ only in letter case or Unicode normalisation"
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("A.txt", "a.txt"),
+        ("Stra\u00dfe.json", "STRASSE.json"),
+        ("caf\u00e9.md", "cafe\u0301.md"),
+        ("cafe\u0301.md", "caf\u00e9.md"),
+        ("Sub/a.json", "sub/b.json"),
+    ],
+    ids=["case", "casefold", "nfc-nfd", "nfd-nfc", "folder"],
+)
+def test_planned_names_that_alias_each_other_are_refused(project: Path, names: tuple[str, str]) -> None:
+    # Round 4, P1 at ignores.py:827: on macOS or Windows only one of the two reaches git.
+    _set_up(project, SealedBinaries.git)
+    planned = tuple(f"{_RECORD}/{name}" for name in names)
+    assert _only(project, planned, _ALIAS) == (IGNORES_SHADOWED,)
+    assert _track(project, planned[:1]) == []  # either alone passes
+    assert _track(project, planned[1:]) == []
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("where", ["index", "disk"])
+@pytest.mark.parametrize(
+    ("existing", "planned"),
+    [("Model.py", "model.py"), ("caf\u00e9.md", "cafe\u0301.md"), ("cafe\u0301.md", "caf\u00e9.md")],
+    ids=["case", "nfc-nfd", "nfd-nfc"],
+)
+def test_a_planned_name_that_aliases_an_existing_entry_is_refused(
+    project: Path, where: str, existing: str, planned: str
+) -> None:
+    _set_up(project, SealedBinaries.git)
+    _plant(project, f"{_RECORD}/other/{existing}")
+    if where == "index":
+        assert _git(project, "add", "--", f"{_RECORD}/other/{existing}").returncode == 0
+        (project / _RECORD / "other" / existing).unlink()
+    assert _track(project, (f"{_RECORD}/other/{existing}",)) == []  # the same name is the same file
+    assert _only(project, (f"{_RECORD}/other/{planned}",), _ALIAS) == (IGNORES_SHADOWED,)
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("relative", "code"),
+    [
+        (f"{_RECORD}/.GITIGNORE", IGNORES_SHADOWED),
+        (f"{_MACHINE}/sealed/.GitAttributes", IGNORES_CONVERTED),
+        (".BenchHand/sealed/.gitattributes", IGNORES_CONVERTED),
+    ],
+)
+def test_a_rule_file_in_another_case_is_refused(project: Path, relative: str, code: str) -> None:
+    # Git on a file system that folds case opens `.GITIGNORE` for `.gitignore`, and `.BenchHand/` is `.benchhand/`.
+    _set_up(project, SealedBinaries.git)
+    _plant(project, relative, b"# nothing yet\n")
+    assert _git(project, "add", "-f", "--", relative).returncode == 0
+    (project / relative).unlink()  # in the index alone
+    assert code in _codes(project)
+    assert code in _codes(project, (f"{_RECORD}/model.py",))
+
+
+_REWORDED_LFS = render_gitattributes(SealedBinaries.lfs).replace(b" filter=lfs", b"\tfilter=lfs")
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("where", "source"), [("commit", "another file"), ("commit", "reworded"), ("index", "reworded")]
+)
+def test_the_lfs_route_needs_the_managed_lfs_lines_in_every_view(
+    project: Path, where: str, source: str
+) -> None:
+    # Round 4, P2 at ignores.py:773: provenance was read from the index alone. Here one view lacks the managed
+    # LFS lines byte for byte, yet gives the same values: from a HEAD-only file below `sealed/`, or reworded.
+    managed = f"{_MACHINE}/{GITATTRIBUTES}"
+    if source == "another file":  # HEAD: the `git` choice's file, and the LFS values from below it
+        _set_up(project, SealedBinaries.git)
+        below = f"{_MACHINE}/sealed/{GITATTRIBUTES}"
+        _plant(project, below, b"versions/*/outputs/*.step filter=lfs diff=lfs merge=lfs -text\n")
+        assert _git(project, "add", "-f", "--", below).returncode == 0
+        _commit(project, managed)
+        assert _git(project, "rm", "-q", "--cached", "--", below).returncode == 0
+        (project / below).unlink()
+    else:
+        _set_up(project, SealedBinaries.lfs)
+        if where == "index":
+            _commit(project, managed)  # HEAD holds the managed lines
+        (project / managed).write_bytes(_REWORDED_LFS)
+        assert _git(project, "add", "--", managed).returncode == 0
+        if where == "commit":
+            _commit(project, managed)
+    _restore(project, SealedBinaries.lfs)  # the working tree holds the managed lines
+    if where == "commit":
+        assert _git(project, "add", "--", managed).returncode == 0  # and so does the index
+    assert _attributes(project, (_ROUTE,)) == {"filter", "diff", "merge"}
+    assert _attributes(project) == {"filter", "diff", "merge"}
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_linked_attributes_file_above_the_machine_folder_is_refused(project: Path, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_bytes(b"* text eol=crlf\n")
+    _set_up(project, SealedBinaries.git)
+    (project / ".gitattributes").symlink_to(elsewhere)
+    assert _only(project, None, "is a link, in conflict, too large or unreadable") == (IGNORES_CONVERTED,)
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize(
+    ("key", "value", "fragment"),
+    [
+        ("core.attributesFile", "relative/attributes", "names a relative path"),
+        ("core.sparseCheckout", "true", "sparse checkout"),
+    ],
+)
+def test_a_setting_the_views_cant_reproduce_is_refused(
+    project: Path, key: str, value: str, fragment: str
+) -> None:
+    _set_up(project, SealedBinaries.git)
+    assert _git(project, "config", key, value).returncode == 0
+    assert _only(project, None, fragment) == (IGNORES_CONVERTED,)
+
+
+@pytest.mark.parametrize("choice", [*_CHOICES, None])
+def test_first_setup_then_a_seal_on_a_fresh_repository_passes(
+    tmp_path: Path, own_home: Path, choice: SealedBinaries | None
+) -> None:
+    # Lead ruling 6, round 5: so that no later round breaks first setup unnoticed.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    assert _git(fresh, "init", "-q").returncode == 0
+    restored = _restore(fresh, choice)
+    assert restored.created == (GITIGNORE, GITATTRIBUTES)
+    assert check_tracking(ProjectLayout(fresh)) == ()  # setup, before it writes anything else
+    planned = {
+        f"{_V1}/manifest.json": b'{"id": "v1"}\n',
+        f"{_RECORD}/model.py": b"a\r\nb\n$Id$\n",
+        f"{_RECORD}/supplier.step": b"ISO-10303-21;\r\n",
+        **(
+            {f"{_V1}/outputs/part.step": b"step\n"}
+            if choice in (SealedBinaries.git, SealedBinaries.lfs)
+            else {}
+        ),
+    }
+    assert check_tracking(ProjectLayout(fresh), tuple(planned)) == ()  # a seal, before it writes
+    for relative, data in planned.items():
+        _plant(fresh, relative, data)
+    assert check_tracking(ProjectLayout(fresh), tuple(planned)) == ()
+    assert check_tracking(ProjectLayout(fresh)) == ()
+    _commit(fresh, _MACHINE)  # and git keeps every byte
+    assert {relative: _stored(fresh, relative) for relative in planned} == planned
+    assert check_tracking(ProjectLayout(fresh), tuple(planned)) == ()  # the next seal, once committed
 
 
 # --- setup's cleanup after a refused check (ruling H1) ----------------------------------------------------

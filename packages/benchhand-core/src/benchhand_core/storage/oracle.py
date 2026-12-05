@@ -3,53 +3,65 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The byte oracle behind `storage.ignores.check_tracking`: git itself shows what it would do to a record file's
-bytes, and no configured code ever runs (spec 003, FR-071; lead rulings 2026-12-04 and 2026-12-05, bhn-mol-9jv.8;
-CWE-78, CWE-400, CWE-693).
+bytes in each attribute view, and no configured code ever runs (spec 003, FR-071; lead rulings 2026-12-04 and
+2026-12-05, rounds 4 and 5, bhn-mol-9jv.8; CWE-78, CWE-400, CWE-693).
 
-Three things are asked of git, every one through `storage.git`'s runner (the allowlisted environment, a timeout,
-an output bound and an empty hooks folder of its own) and with the paths batched so each answer stays below that
-bound:
+**The views (lead ruling, round 5).** Git takes a path's attributes from the `.gitattributes` files of the folders
+above it, and which copy it reads depends on the command: `git add` reads the working tree's and, where the
+working tree holds none, the index's; a checkout reads the index's, which then holds the commit's. So each view is
+judged on its own, three times:
 
-- **The attribute views.** `git check-attr` of `ATTRIBUTES` for every queried path, three times: from the working
-  tree, as `git add` reads it; from the index; and, when `HEAD` exists, from the committed tree. The index and
-  the committed tree are each read from a throwaway index (`git ls-files -s` of every `.gitattributes` in the
-  index, or `git read-tree HEAD`, then `git update-index --index-info`). The managed `.benchhand/.gitattributes`
-  is added to it at its managed content only where that view holds no entry at its path, as it will be once it
-  is committed with the record files (lead ruling 2, round 4): an entry there that differs (other bytes, another
-  mode, a link, a conflict) is read as git holds it, so any rule it sets is judged. An entry that is byte for
-  byte the managed blob at mode 100644 is the managed content already. Every other `.gitattributes` and every
-  macro is read as git holds it. The caller refuses any difference. `route_view` is one more `--cached` question
-  about the index, with the managed file replaced by a probe the caller renders, so the caller can see which
-  rules outrank a managed line.
-- **The checkin oracle.** `git hash-object --path=<path> --stdin` must equal `git hash-object --no-filters
-  --stdin` of the same bytes: git keeps them as they are at `git add`.
-- **The checkout oracle.** `git cat-file --filters --path=<path> <blob>` of the blob of those bytes must give
-  them back, by size and sha256: git writes them as they are at checkout. The blob is written with `git
-  hash-object -w --no-filters --stdin` into a throwaway object folder, set as `GIT_OBJECT_DIRECTORY` for that
-  call alone and with no alternate, so git can neither write into nor freshen the repository's objects; the
-  read that follows sees the throwaway folder as an alternate and the repository's objects as its own.
+- the working tree, as `git add` reads it: each such file as it is on disk, or the index's where the disk holds
+  none;
+- the index, and, when `HEAD` names a commit, the committed tree (`git read-tree HEAD` into a throwaway index),
+  each with the managed `.benchhand/.gitattributes` added at its managed content where that view holds none, as
+  it will be once committed with the record files (lead ruling 2, round 4). An entry there that differs is read
+  as git holds it.
 
-Each oracle runs on `PROBE` (both line endings and both `$Id$` forms, so every newline, `ident` and encoding
-conversion changes it), and on a record file's own bytes when it exists, fed from a descriptor the caller
-opened without following a link. Git never opens a record path itself.
+A view is a throwaway working tree (`Scratch`) holding exactly that view's copy of each `.gitattributes` file on a
+queried path's folders, written byte for byte, and an index that doesn't exist. Git runs in it with
+`GIT_DIR` at the repository's own git folder and `GIT_WORK_TREE` at the view, so it reads the view's files and
+nothing else of the working tree or the index, and still `$GIT_DIR/info/attributes`, the user's attributes file and
+the system's, as the user's git does. `git hash-object` and `git cat-file --filters` never read the index's
+`.gitattributes` (git 2.39 and later load no index for them), so no question about a view can be asked of the
+repository as it stands. A `.gitattributes` git would read through a link, in conflict (a stage other than 0), at
+any mode but 100644, larger than `GIT_OUTPUT_LIMIT` or that can't be read refuses the view (`Unjudged`): the
+check refuses what it can't copy as git reads it.
 
-No configured code runs (lead ruling 1, round 4):
+**The oracle, in each view.** Git keeps the bytes when, at checkin, `git hash-object --path=<path> --stdin` equals
+`git hash-object --no-filters --stdin` of them, and, at checkout, `git cat-file --filters --path=<path> <blob>`
+of their blob gives them back, by size and sha256. The blob is written with `git hash-object -w --no-filters
+--stdin` into a throwaway object folder, set as `GIT_OBJECT_DIRECTORY` for that call alone and with no alternate,
+so git can neither write into nor freshen the repository's objects; the read that follows sees it as an
+alternate. Each oracle runs on `PROBE` (both line endings, both `$Id$` forms, and two- and four-byte UTF-8, so
+every newline, `ident` and encoding conversion changes it) and on a record file's own bytes when it exists, fed
+from a descriptor the caller opened without following a link. Git never opens a record path itself. Any byte
+difference in any view refuses. `git check-attr` never decides a conversion: its text prints `unset` for `-text`
+and for `text=unset` alike. The caller uses it, in each view, only to find drivers to refuse first and to read
+the managed LFS route.
 
-- The index-building calls (`read-tree` and `update-index` into a throwaway index) read neither the system nor
-  the user's configuration (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, through
-  `GitStore(user_config=False)`), and, as every call of the runner, run with `core.hooksPath` at an empty
-  private folder and `core.fsmonitor=false`. `check-attr` and the oracle read the real configuration.
-- `git check-attr` runs no driver. The caller refuses, before any oracle, every path whose `filter`, `diff` or
-  `merge` is anything but `unspecified` or `unset`, save the managed LFS route, which never enters the oracle.
-  `git check-attr` prints `unset` and `unspecified` for the string values `filter=unset` and
-  `filter=unspecified` too (and so for `diff` and `merge`), and git then looks for a driver of that name, so
-  `state_drivers` reports any such driver configured. `--no-filters` runs no filter, and every oracle call also
-  switches off the `lfs`, `unset` and `unspecified` filter drivers (`-c filter.<name>.clean=` and its `smudge`,
-  `process` and `required`), as a second wall. An empty command runs nothing (gitattributes(5), Filter).
+**Isolation (lead ruling 1, round 4; round 5).** Every call in a view, and every call that builds an index or
+reads an object, reads neither the system nor the user's configuration (`GIT_CONFIG_NOSYSTEM=1`,
+`GIT_CONFIG_GLOBAL=/dev/null`, `GitStore(user_config=False)`), honours no replace ref (`GIT_NO_REPLACE_OBJECTS`),
+and, as every call of the runner, runs with `core.hooksPath` at an empty private folder and
+`core.fsmonitor=false`. The user's conversion settings still reach it (lead ruling H3): `isolation` first reads the
+effective value of each key of `FORWARDED` from the real configuration (`git config -z --get-regexp`, which
+tells a key with no value from an empty one) and passes exactly those as `-c` to every call in a view. A
+`core.attributesFile` that names a relative path is read from wherever git runs, and a sparse checkout
+(`core.sparseCheckout`) skips the index's `.gitattributes` outside it, so either refuses (`Unjudged`). The
+repository's own configuration is read as it stands.
+
+No configured code runs: the caller refuses, before any oracle, every path whose `filter`, `diff` or `merge` is
+anything but `unspecified` or `unset` in any view, save the managed LFS route, which never enters the oracle.
+`state_drivers` reports a driver configured under the names `unset` or `unspecified`, which `git check-attr`
+can't tell from none. `--no-filters` runs no filter, and every oracle call also switches off the `lfs`, `unset`
+and `unspecified` filter drivers (`-c filter.<name>.clean=` and its `smudge`, `process` and `required`), as a
+second wall. An empty command runs nothing (gitattributes(5), Filter). No object is read before
+`storage.repository` has ruled out a repository that could fetch one.
 
 `Scratch` is the throwaway folder: private (`tempfile.mkdtemp`, mode 0700) below the system temporary folder,
-holding the throwaway indexes, the probe's blob and, one at a time, a record file's blob, each removed as soon as
-its read is done; the whole folder is removed on exit.
+holding the views, the throwaway indexes, the probe's blob and, one at a time, a record file's blob, each removed
+as soon as its read is done; the whole folder is removed on exit.
 
 The bound (ADR-0024). STUB(bhn-mol-9jv.9): spec 009's registry has no entry for it yet; that task swaps the
 constant for its registry entry, as for `storage.git`'s bounds.
@@ -61,40 +73,65 @@ constant for its registry entry, as for `storage.git`'s bounds.
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 
+from benchhand_core.storage import git as git_module
 from benchhand_core.storage.git import GitFailure, GitRunError, GitStore, digest_git, run_git
+from benchhand_core.storage.repository import Repository
 
 __all__ = [
     "ATTRIBUTES",
+    "FORWARDED",
     "ORACLE_PATH_LIMIT",
     "PROBE",
     "Answers",
+    "Isolation",
     "Scratch",
+    "Unjudged",
+    "Unsure",
+    "View",
+    "answers",
     "attribute_views",
     "batches",
     "decoded",
     "fed",
+    "isolation",
     "kept",
+    "probed",
     "records",
-    "route_view",
     "state_drivers",
 ]
 
 # gitattributes(5): every attribute that changes bytes at checkin or checkout, and the two that name a driver git
 # runs on diff and merge. `crlf` is the old name of `text`.
 ATTRIBUTES = ("text", "eol", "crlf", "working-tree-encoding", "ident", "filter", "diff", "merge")
-# Both line endings, an `$Id$` to expand and an expanded one to collapse, and no lone CR or NUL, which would make
-# `text=auto` take it for binary.
-PROBE = b"benchhand probe\r\nline\n$Id$\n$Id: 0 $\n"
+# Both line endings, an `$Id$` to expand and an expanded one to collapse, a two- and a four-byte UTF-8 character
+# (an encoding that keeps ASCII still changes them), and no lone CR or NUL, which would make `text=auto` take it
+# for binary.
+PROBE = b"benchhand probe\r\nline\n$Id$\n$Id: 0 $\n\xc3\xa9 \xf0\x9f\x98\x80\n"
+# git-config(1) and gitattributes(5), git 2.39: every setting that changes how git converts a file's bytes or
+# which attributes it reads for a path. Each one the real configuration sets reaches every call in a view.
+FORWARDED = (
+    "core.autocrlf",
+    "core.eol",
+    "core.safecrlf",
+    "core.checkroundtripencoding",
+    "core.ignorecase",
+    "core.precomposeunicode",
+    "core.protectntfs",
+    "core.protecthfs",
+    "core.attributesfile",
+)
 # STUB(bhn-mol-9jv.9): the paths one check runs the oracle on; default 10000, ceiling 100000. Spec 009's registry
 # has no entry for it yet (ADR-0024).
 ORACLE_PATH_LIMIT = 10_000
@@ -102,8 +139,13 @@ ORACLE_PATH_LIMIT = 10_000
 Answers = dict[str, tuple[str, ...]]  # each path's values of `ATTRIBUTES`, in that order
 
 _BATCH = 1000  # paths per git call, so that each call's answer stays far below `GIT_OUTPUT_LIMIT`
-_MANAGED_ATTRIBUTES = ".benchhand/.gitattributes"
-_ATTRIBUTE_FILES = ":(top,glob)**/.gitattributes"
+_ATTRIBUTE_FILE = ".gitattributes"
+_MANAGED_ATTRIBUTES = f".benchhand/{_ATTRIBUTE_FILE}"
+_ATTRIBUTE_FILES = f":(top,glob)**/{_ATTRIBUTE_FILE}"
+_SPARSE = "core.sparsecheckout"
+_SETTINGS = "^(" + "|".join(re.escape(key) for key in (*FORWARDED, _SPARSE)) + ")$"
+_FALSE = frozenset({"false", "no", "off", "0", ""})  # git-config(1): a boolean's false spellings
+_ATTRIBUTES_FILE_KEY = "core.attributesfile"
 _NO_SPLIT_INDEX = (
     "-c",
     "core.splitIndex=false",
@@ -116,7 +158,26 @@ _NO_DRIVERS = tuple(
 )
 _STATE_DRIVERS = r"^(filter|diff|merge)\.(unset|unspecified)\."
 _OBJECT_ID = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?\n")
+_ENTRY = re.compile(r"([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([0-3])")
 _READ_CHUNK = 65536
+_FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+class Unsure(enum.Enum):
+    """Why a view can't be built as git would read it."""
+
+    attribute_file = "attribute_file"  # a `.gitattributes` git reads that can't be copied as git reads it
+    attributes_file_setting = "attributes_file_setting"  # `core.attributesFile` names a relative path
+    sparse = "sparse"  # a sparse checkout, in which git skips the index's `.gitattributes` outside it
+
+
+class Unjudged(Exception):
+    """A view the check can't build as git would read it; `reason` says why."""
+
+    def __init__(self, reason: Unsure) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
 
 
 def decoded(field: bytes) -> str:
@@ -164,7 +225,7 @@ class Scratch:
             return  # a temporary folder left behind is no refusal
 
     def made(self) -> Path:
-        """A new empty folder inside, for one object folder or index."""
+        """A new empty folder inside, for one object folder, index or view."""
         self._made += 1
         folder = self.folder / str(self._made)
         try:
@@ -174,113 +235,295 @@ class Scratch:
         return folder
 
 
-def _object_id(output: bytes) -> str:
+# --- isolation: the user's conversion settings, passed in (lead ruling, round 5) ----------------------------
+
+
+@dataclass(frozen=True)
+class Isolation:
+    """What every call in a view shares: the project folder `root`, its repository, the `-c` settings forwarded
+    from the real configuration, the names of the keys among them, and the check's `Scratch`."""
+
+    root: Path
+    repository: Repository
+    settings: tuple[str, ...]
+    forwarded: frozenset[str]
+    scratch: Scratch
+
+
+def _settings(output: bytes) -> dict[str, str | None]:
+    """`git config -z --get-regexp` output as each key's last value, None for a key with no value (`[core]
+    autocrlf`, which is true), where `-z` gives `<key>\\n<value>\\0`, or `<key>\\0` for no value."""
+    entries = output.split(b"\0")
+    if entries.pop() != b"":
+        raise GitRunError(GitFailure.unreadable)
+    found: dict[str, str | None] = {}
+    for entry in entries:
+        key, newline, value = entry.partition(b"\n")
+        name = decoded(key)
+        if name not in (*FORWARDED, _SPARSE):
+            raise GitRunError(GitFailure.unreadable)
+        found[name] = decoded(value) if newline else None
+    return found
+
+
+def _usable(values: Mapping[str, str | None]) -> None:
+    """Refuses a sparse checkout, and a `core.attributesFile` git would read relative to where it runs."""
+    if _SPARSE in values:
+        value = values[_SPARSE]
+        if value is None or value.lower() not in _FALSE:
+            raise Unjudged(Unsure.sparse)
+    if _ATTRIBUTES_FILE_KEY in values:
+        value = values[_ATTRIBUTES_FILE_KEY]
+        if value is None or not (value.startswith("~") or os.path.isabs(value)):
+            raise Unjudged(Unsure.attributes_file_setting)
+
+
+def isolation(root: Path, repository: Repository, scratch: Scratch) -> Isolation:
+    """The effective value of each `FORWARDED` key in the real configuration, as `-c` settings."""
+    output = run_git(root, ["config", "-z", "--get-regexp", _SETTINGS], accept=(0, 1))
+    values = _settings(output)
+    _usable(values)
+    forwarded = {name: value for name, value in values.items() if name in FORWARDED}
+    settings = tuple(
+        part
+        for name, value in forwarded.items()
+        for part in ("-c", name if value is None else f"{name}={value}")
+    )
+    return Isolation(root, repository, settings, frozenset(forwarded), scratch)
+
+
+# --- the views ----------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class View:
+    """One attribute view: the bytes of each `.gitattributes` it holds on a queried path's folders, by path
+    from the top of the repository, the throwaway working tree that holds them, an index that doesn't exist,
+    and the bytes of the managed `.benchhand/.gitattributes` in it."""
+
+    files: Mapping[str, bytes]
+    tree: Path
+    index: Path
+    managed: bytes | None
+
+
+def _store(isolated: Isolation, view: View, *, alternates: Path | None = None) -> GitStore:
+    """The store of a call in `view`: the repository's git folder, the view as the working tree, no index and
+    no system or user configuration."""
+    return GitStore(
+        alternates=alternates,
+        index=view.index,
+        user_config=False,
+        git_dir=isolated.repository.git_dir,
+        work_tree=view.tree,
+    )
+
+
+def _parts(path: str) -> list[str]:
+    parts = path.split("/")
+    if any(part in ("", ".", "..") or "\0" in part for part in parts):
+        raise GitRunError(GitFailure.unreadable)
+    return parts
+
+
+def _materialized(isolated: Isolation, files: Mapping[str, bytes]) -> View:
+    """A view holding `files`, each written byte for byte at its path below a new throwaway working tree."""
+    folder = isolated.scratch.made()
+    tree = folder / "tree"
+    try:
+        tree.mkdir()
+        for path, data in files.items():
+            target = tree.joinpath(*_parts(path))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    except OSError:
+        raise GitRunError(GitFailure.no_input) from None
+    managed = files.get(f"{isolated.repository.prefix}{_MANAGED_ATTRIBUTES}")
+    return View(dict(files), tree, folder / "index", managed)
+
+
+def _attribute_paths(tops: Sequence[str]) -> frozenset[str]:
+    """The `.gitattributes` git reads for any of `tops`: one in each folder above each, the top one included."""
+    folders: set[str] = set()
+    for top in tops:
+        parts = top.split("/")[:-1]
+        folders.update("/".join(parts[:depth]) for depth in range(len(parts) + 1))
+    return frozenset(f"{folder}/{_ATTRIBUTE_FILE}" if folder else _ATTRIBUTE_FILE for folder in folders)
+
+
+def _listed(root: Path, index: Path | None = None) -> bytes:
+    """`git ls-files -s -z` of every `.gitattributes` in the index, or in the throwaway `index`."""
+    store = GitStore(index=index, user_config=False)
+    return run_git(root, ["ls-files", "-s", "-z", "--full-name", "--", _ATTRIBUTE_FILES], store=store)
+
+
+def _indexed(listed: bytes, wanted: frozenset[str]) -> dict[str, str]:
+    """The blob of each of `wanted` that `git ls-files -s -z` output holds. An entry at any stage but 0 or any
+    mode but 100644 is one git reads otherwise or not at all: `Unjudged`."""
+    entries = listed.split(b"\0")
+    if entries.pop() != b"":
+        raise GitRunError(GitFailure.unreadable)
+    found: dict[str, str] = {}
+    for entry in entries:
+        meta, tab, name = entry.partition(b"\t")
+        fields = _ENTRY.fullmatch(decoded(meta))
+        if not tab or fields is None:
+            raise GitRunError(GitFailure.unreadable)
+        path = decoded(name)
+        if path not in wanted:
+            continue
+        if fields[1] != "100644" or fields[3] != "0" or path in found:
+            raise Unjudged(Unsure.attribute_file)
+        found[path] = fields[2]
+    return found
+
+
+def _blobs(root: Path, blobs: Mapping[str, str]) -> dict[str, bytes]:
+    """The bytes of each blob, by path; never more than `GIT_OUTPUT_LIMIT` each."""
+    store = GitStore(user_config=False)
+    return {path: run_git(root, ["cat-file", "blob", blob], store=store) for path, blob in blobs.items()}
+
+
+def _descend(folder: int, part: str) -> int | None:
+    """The folder `part` in `folder`, opened without following a link; None when the disk holds none there."""
+    try:
+        return os.open(part, _FOLDER_FLAGS, dir_fd=folder)
+    except FileNotFoundError:
+        return None
+    except NotADirectoryError:
+        try:
+            linked = stat.S_ISLNK(os.stat(part, dir_fd=folder, follow_symlinks=False).st_mode)
+        except OSError:
+            linked = True
+        if linked:
+            raise Unjudged(Unsure.attribute_file) from None
+        return None  # a file where a folder would be: git finds no `.gitattributes` below it
+    except OSError:
+        raise Unjudged(Unsure.attribute_file) from None
+
+
+def _read_regular(folder: int, name: str) -> bytes | None:
+    """The bytes of the regular file `name` in `folder`, None when absent; a link, another kind of entry, one that
+    can't be read or one past `GIT_OUTPUT_LIMIT` is `Unjudged`."""
+    try:
+        fd = os.open(name, _FILE_FLAGS, dir_fd=folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:
+        raise Unjudged(Unsure.attribute_file) from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Unjudged(Unsure.attribute_file)
+        chunks: list[bytes] = []
+        size = 0
+        while size <= git_module.GIT_OUTPUT_LIMIT and (chunk := os.read(fd, _READ_CHUNK)):
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError:
+        raise Unjudged(Unsure.attribute_file) from None
+    finally:
+        os.close(fd)
+    if size > git_module.GIT_OUTPUT_LIMIT:
+        raise Unjudged(Unsure.attribute_file)
+    return b"".join(chunks)
+
+
+def _on_disk(top: Path, path: str) -> bytes | None:
+    """The `.gitattributes` at `path` below the working tree's `top`, None when the disk holds none there."""
+    parts = _parts(path)
+    try:
+        folder = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        raise Unjudged(Unsure.attribute_file) from None
+    try:
+        for part in parts[:-1]:
+            child = _descend(folder, part)
+            if child is None:
+                return None
+            os.close(folder)
+            folder = child
+        return _read_regular(folder, parts[-1])
+    finally:
+        os.close(folder)
+
+
+def _head(root: Path) -> str | None:
+    """The committed tree's id, None when `HEAD` names no commit yet."""
+    output = run_git(
+        root, ["rev-parse", "--verify", "-q", "HEAD^{tree}"], accept=(0, 1), store=GitStore(user_config=False)
+    )
+    if not output:
+        return None
     if not _OBJECT_ID.fullmatch(output):
         raise GitRunError(GitFailure.unreadable)
     return output.decode().removesuffix("\n")
 
 
-def _written(root: Path, stdin: bytes | int, objects: Path) -> str:
-    """The id of `stdin`'s bytes, unconverted, written as a blob into `objects` and nowhere else."""
-    args = ["hash-object", "-w", "--no-filters", "--stdin"]
-    return _object_id(run_git(root, args, stdin=stdin, store=GitStore(objects=objects)))
+def _committed(isolated: Isolation, wanted: frozenset[str]) -> dict[str, str] | None:
+    """The blob of each of `wanted` in the committed tree, None when `HEAD` names no commit yet: `git read-tree`
+    into a throwaway index, an index-building call that reads no system or user configuration (lead ruling 1)."""
+    tree = _head(isolated.root)
+    if tree is None:
+        return None
+    index = isolated.scratch.made() / "index"
+    store = GitStore(index=index, user_config=False)
+    run_git(isolated.root, [*_NO_SPLIT_INDEX, "read-tree", tree], store=store)
+    return _indexed(_listed(isolated.root, index), wanted)
 
 
-def _answers(root: Path, paths: tuple[str, ...], *, store: GitStore | None = None) -> Answers:
-    args = ["check-attr", "--stdin", "-z", *(["--cached"] if store is not None else []), *ATTRIBUTES]
+def _overlaid(files: Mapping[str, bytes], managed_path: str, managed: bytes) -> dict[str, bytes]:
+    """`files` with the managed `.gitattributes` at `managed` where they hold none (lead ruling 2, round 4)."""
+    return {**files} if managed_path in files else {**files, managed_path: managed}
+
+
+def attribute_views(isolated: Isolation, paths: tuple[str, ...], managed: bytes) -> list[View]:
+    """The views of the working tree, the index and, when `HEAD` names a commit, the committed tree, for
+    `paths` (each relative to the project folder). The last two hold the managed `.gitattributes` at `managed`,
+    its managed content, where they hold none."""
+    prefix = isolated.repository.prefix
+    wanted = _attribute_paths([f"{prefix}{path}" for path in paths])
+    managed_path = f"{prefix}{_MANAGED_ATTRIBUTES}"
+    indexed = _blobs(isolated.root, _indexed(_listed(isolated.root), wanted))
+    worktree: dict[str, bytes] = {}
+    for path in sorted(wanted):
+        data = _on_disk(isolated.repository.top, path)
+        data = indexed.get(path) if data is None else data
+        if data is not None:
+            worktree[path] = data
+    views = [
+        _materialized(isolated, worktree),
+        _materialized(isolated, _overlaid(indexed, managed_path, managed)),
+    ]
+    committed = _committed(isolated, wanted)
+    if committed is not None:
+        files = _overlaid(_blobs(isolated.root, committed), managed_path, managed)
+        views.append(_materialized(isolated, files))
+    return views
+
+
+def answers(isolated: Isolation, view: View, paths: tuple[str, ...]) -> Answers:
+    """`git check-attr` of `ATTRIBUTES` for each of `paths` in `view`, by path relative to the project folder."""
+    prefix = isolated.repository.prefix
+    args = [*isolated.settings, "check-attr", "--stdin", "-z", *ATTRIBUTES]
     width = len(ATTRIBUTES)
     found: Answers = {}
     for batch in batches(paths):
-        output = run_git(root, args, stdin=fed(batch), store=store)
+        tops = [f"{prefix}{path}" for path in batch]
+        output = run_git(view.tree, args, stdin=fed(tops), store=_store(isolated, view))
         rows = records(output, 3, len(batch) * width)
-        for index, path in enumerate(batch):
+        for index, (path, top) in enumerate(zip(batch, tops, strict=True)):
             row = rows[index * width : (index + 1) * width]
-            if [(echoed, name) for echoed, name, _ in row] != [(path, name) for name in ATTRIBUTES]:
+            if [(echoed, name) for echoed, name, _ in row] != [(top, name) for name in ATTRIBUTES]:
                 raise GitRunError(GitFailure.unreadable)
             found[path] = tuple(value for _, _, value in row)
     return found
 
 
-def _entry(blob: str, path: str) -> bytes:
-    return f"100644 {blob} 0\t{path}".encode("utf-8", "surrogateescape") + b"\0"
-
-
-def _entries(listed: bytes) -> list[bytes]:
-    """`git ls-files -s -z` output as its entries, each `<mode> <id> <stage>\\t<path>`."""
-    entries = listed.split(b"\0")
-    if entries.pop() != b"" or any(b"\t" not in entry for entry in entries):
-        raise GitRunError(GitFailure.unreadable)
-    return entries
-
-
-def _holds(listed: bytes, path: str) -> bool:
-    """Whether `git ls-files -s -z` output holds an entry at `path`, at any mode or stage."""
-    wanted = path.encode("utf-8", "surrogateescape")
-    return any(entry.partition(b"\t")[2] == wanted for entry in _entries(listed))
-
-
-def _without(listed: bytes, path: str) -> bytes:
-    """`git ls-files -s -z` entries, minus those of `path`, as `git update-index -z --index-info` input."""
-    wanted = path.encode("utf-8", "surrogateescape")
-    return b"".join(entry + b"\0" for entry in _entries(listed) if entry.partition(b"\t")[2] != wanted)
-
-
-def _attribute_files(root: Path, index: Path | None = None) -> bytes:
-    """`git ls-files -s -z` of every `.gitattributes` in the index, or in the throwaway `index`."""
-    store = None if index is None else GitStore(index=index)
-    return run_git(root, ["ls-files", "-s", "-z", "--full-name", "--", _ATTRIBUTE_FILES], store=store)
-
-
-def _head(root: Path) -> str | None:
-    """The committed tree's id, None when `HEAD` names no commit yet."""
-    output = run_git(root, ["rev-parse", "--verify", "-q", "HEAD^{tree}"], accept=(0, 1))
-    return _object_id(output) if output else None
-
-
-def _built(root: Path, args: Sequence[str], index: Path, objects: Path, stdin: bytes = b"") -> None:
-    """An index-building call into the throwaway `index`: no system or user configuration (lead ruling 1)."""
-    store = GitStore(alternates=objects, index=index, user_config=False)
-    run_git(root, [*_NO_SPLIT_INDEX, *args], stdin=stdin, store=store)
-
-
-def _overlaid(root: Path, index: Path, entries: bytes, objects: Path) -> GitStore:
-    """`index` with `entries` added: the store a `--cached` question about it uses."""
-    if entries:
-        _built(root, ["update-index", "-z", "--index-info"], index, objects, entries)
-    return GitStore(alternates=objects, index=index)
-
-
-def attribute_views(
-    root: Path, prefix: str, paths: tuple[str, ...], managed: bytes, scratch: Scratch
-) -> list[Answers]:
-    """The answers of the working tree, the index and, when `HEAD` exists, the committed tree, the last two
-    with the managed `.gitattributes` added at `managed`, its managed content, where they hold none."""
-    views = [_answers(root, paths)]
-    objects = scratch.made()
-    top_managed = f"{prefix}{_MANAGED_ATTRIBUTES}"
-    managed_entry = _entry(_written(root, managed, objects), top_managed)
-    listed = _attribute_files(root)
-    added = b"" if _holds(listed, top_managed) else managed_entry
-    index = scratch.made() / "index"
-    views.append(_answers(root, paths, store=_overlaid(root, index, listed + added, objects)))
-    tree = _head(root)
-    if tree is not None:
-        committed = scratch.made() / "index"
-        _built(root, ["read-tree", tree], committed, objects)
-        added = b"" if _holds(_attribute_files(root, committed), top_managed) else managed_entry
-        views.append(_answers(root, paths, store=_overlaid(root, committed, added, objects)))
-    return views
-
-
-def route_view(root: Path, prefix: str, paths: tuple[str, ...], probe: bytes, scratch: Scratch) -> Answers:
-    """The answers of the index with `probe` in place of the managed `.gitattributes`, whatever the index holds
-    there: a question about which rules outrank the managed file's lines, never a view of what git will do."""
-    objects = scratch.made()
-    top_managed = f"{prefix}{_MANAGED_ATTRIBUTES}"
-    entries = _without(_attribute_files(root), top_managed) + _entry(
-        _written(root, probe, objects), top_managed
-    )
-    return _answers(root, paths, store=_overlaid(root, scratch.made() / "index", entries, objects))
+def probed(isolated: Isolation, view: View, probe: bytes, paths: tuple[str, ...]) -> Answers:
+    """The answers of `view` with `probe` in place of the managed `.gitattributes`, whatever the view holds there:
+    a question about which rules outrank the managed file's lines, never a view of what git will do."""
+    managed_path = f"{isolated.repository.prefix}{_MANAGED_ATTRIBUTES}"
+    return answers(isolated, _materialized(isolated, {**view.files, managed_path: probe}), paths)
 
 
 def state_drivers(root: Path) -> bool:
@@ -288,6 +531,9 @@ def state_drivers(root: Path) -> bool:
     check-attr` can't tell from none: `git config --get-regexp` exits 1 when it names none."""
     args = ["config", "-z", "--name-only", "--get-regexp", _STATE_DRIVERS]
     return bool(run_git(root, args, accept=(0, 1)))
+
+
+# --- the byte oracle ----------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -325,11 +571,36 @@ def _rewound(content: _Content) -> bytes | int:
     return content.stdin
 
 
-def _checked_out(root: Path, top_path: str, blob: str, content: _Content, objects: Path) -> bool:
-    """Whether git's checkout of `blob` at `top_path` gives back `content`; more bytes than it holds don't."""
-    args = [*_NO_DRIVERS, "cat-file", "--filters", f"--path={top_path}", blob]
+def _object_id(output: bytes) -> str:
+    if not _OBJECT_ID.fullmatch(output):
+        raise GitRunError(GitFailure.unreadable)
+    return output.decode().removesuffix("\n")
+
+
+def _blob(root: Path, content: _Content, objects: Path) -> tuple[str, Path]:
+    """The id of `content`'s bytes, unconverted, and `objects`, into which their blob is written and nowhere
+    else."""
+    raw_args = ["hash-object", "--no-filters", "--stdin"]
+    raw = _object_id(run_git(root, raw_args, stdin=_rewound(content), store=GitStore(user_config=False)))
+    store = GitStore(objects=objects, user_config=False)
+    written = _object_id(
+        run_git(root, ["hash-object", "-w", *raw_args[1:]], stdin=_rewound(content), store=store)
+    )
+    if written != raw:
+        raise GitRunError(GitFailure.unreadable)
+    return raw, objects
+
+
+def _checked_out(
+    isolated: Isolation, view: View, top: str, content: _Content, blob: tuple[str, Path]
+) -> bool:
+    """Whether git's checkout of the blob at `top` in `view` gives back `content`; more bytes than it holds
+    don't."""
+    raw, objects = blob
+    args = [*_NO_DRIVERS, *isolated.settings, "cat-file", "--filters", f"--path={top}", raw]
+    store = _store(isolated, view, alternates=objects)
     try:
-        found = digest_git(root, args, limit=content.size, store=GitStore(alternates=objects))
+        found = digest_git(view.tree, args, limit=content.size, store=store)
     except GitRunError as error:
         if error.reason is GitFailure.too_long:
             return False
@@ -337,40 +608,32 @@ def _checked_out(root: Path, top_path: str, blob: str, content: _Content, object
     return found == (content.size, content.digest)
 
 
-def _blob(root: Path, content: _Content, objects: Path) -> tuple[str, Path]:
-    """The id of `content`'s bytes, unconverted, and `objects`, into which their blob is written."""
-    raw = _object_id(run_git(root, ["hash-object", "--no-filters", "--stdin"], stdin=_rewound(content)))
-    if _written(root, _rewound(content), objects) != raw:
-        raise GitRunError(GitFailure.unreadable)
-    return raw, objects
-
-
-def _kept(root: Path, prefix: str, path: str, content: _Content, blob: tuple[str, Path]) -> bool:
-    raw, objects = blob
-    args = [*_NO_DRIVERS, "hash-object", f"--path={path}", "--stdin"]
-    checked_in = _object_id(run_git(root, args, stdin=_rewound(content)))
-    return checked_in == raw and _checked_out(root, f"{prefix}{path}", raw, content, objects)
-
-
-def _kept_file(root: Path, prefix: str, path: str, fd: int, scratch: Scratch) -> bool:
-    content = _measured(fd)
-    objects = scratch.made()
+def _kept_in(isolated: Isolation, view: View, top: str, content: _Content, blob: tuple[str, Path]) -> bool:
+    """Whether git keeps `content` at `top` in `view`, at checkin and at checkout. Git failing on them (`exit`)
+    is a change; any other failure is `GitRunError`."""
+    args = [*_NO_DRIVERS, *isolated.settings, "hash-object", f"--path={top}", "--stdin"]
     try:
-        return _kept(root, prefix, path, content, _blob(root, content, objects))
-    finally:
-        shutil.rmtree(objects, ignore_errors=True)  # one record file's blob at a time
-
-
-def kept(root: Path, prefix: str, path: str, fd: int | None, scratch: Scratch) -> bool:
-    """Whether git keeps the bytes at `path`, at checkin and at checkout: `PROBE`'s, or with `fd` the file's
-    open there. Git failing on them (`exit`) is a change; any other failure is `GitRunError`."""
-    try:
-        if fd is not None:
-            return _kept_file(root, prefix, path, fd, scratch)
-        if scratch.probe is None:
-            scratch.probe = _blob(root, _PROBE, scratch.made())
-        return _kept(root, prefix, path, _PROBE, scratch.probe)
+        checked_in = run_git(view.tree, args, stdin=_rewound(content), store=_store(isolated, view))
+        return _object_id(checked_in) == blob[0] and _checked_out(isolated, view, top, content, blob)
     except GitRunError as error:
         if error.reason is GitFailure.exit:
             return False
         raise
+
+
+def kept(isolated: Isolation, views: Sequence[View], path: str, fd: int | None) -> list[bool]:
+    """For each view, whether git keeps the bytes at `path` (relative to the project folder), at checkin and at
+    checkout: `PROBE`'s, or with `fd` the file's open there."""
+    top = f"{isolated.repository.prefix}{path}"
+    scratch = isolated.scratch
+    if fd is None:
+        if scratch.probe is None:
+            scratch.probe = _blob(isolated.root, _PROBE, scratch.made())
+        return [_kept_in(isolated, view, top, _PROBE, scratch.probe) for view in views]
+    content = _measured(fd)
+    objects = scratch.made()
+    try:
+        blob = _blob(isolated.root, content, objects)
+        return [_kept_in(isolated, view, top, content, blob) for view in views]
+    finally:
+        shutil.rmtree(objects, ignore_errors=True)  # one record file's blob at a time
