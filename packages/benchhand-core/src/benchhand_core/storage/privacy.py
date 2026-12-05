@@ -22,7 +22,8 @@ CWE-117, CWE-532).
   Write only the scheme, lower-case host (without a trailing dot) and path of what survives of a URL. A valid
   DNS-style name or IP literal is required, except for a hostless `file:` URI. Discard the port. Retain
   surrounding quotes and brackets only on successful validation and only if not already dropped. Malformed
-  or ambiguous URL tokens become `[credential removed]`. A `file:` path then takes the same home masking as
+  or ambiguous URL tokens become `[credential removed]`, from the URL start on: the token's text before it is
+  kept, with the `@` rule above applied to it. A `file:` path then takes the same home masking as
   other paths.
 - `home_spellings`, `canonical_home`: the home folder as it is given and as it resolves, so a home reached by a
   link is shown as `~` by either spelling.
@@ -221,28 +222,37 @@ def _masked_prefix(text: str, start: int, end: int) -> str:
     return prefix[: len(prefix) - len(prefix.lstrip(_OPENERS))] + REDACTED + text[at:end]
 
 
+def _placeholder_after(text: str, start: int, url_start: int) -> str:
+    """The text of a token before its URL start, D5-masked, then the placeholder for the URL onward."""
+    return _masked_prefix(text, start, url_start) + REDACTED
+
+
 def _ordinary_token(text: str, token: _Token) -> str:
     scheme = token.scheme
     if scheme is None:
         return _masked_prefix(text, token.start, token.kept_end)
     if token.nested:
-        return REDACTED
+        return _placeholder_after(text, token.start, scheme.start)
     shown = _shown(text[scheme.start : token.kept_end])
-    return REDACTED if shown is None else _masked_prefix(text, token.start, scheme.start) + shown
+    if shown is None:
+        return _placeholder_after(text, token.start, scheme.start)
+    return _masked_prefix(text, token.start, scheme.start) + shown
 
 
 def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
     # All indices still refer to original text: keep the original scheme prefix and the post-@ suffix that
     # survived the query and fragment drop, which already ends `tail.kept_end`. Never retry a dropped suffix.
+    # Each fallback keeps the token's text before the first URL start, D5-masked.
+    fallback = _placeholder_after(text, token.start, first.start)
     if not first.valid_absolute or token.scheme != first or last_at >= tail.kept_end - 1:
-        return REDACTED
+        return fallback
     start, end = last_at + 1, tail.kept_end
     if text[start] == "/" or _MALFORMED_ESCAPE.search(text, first.end, last_at):
-        return REDACTED
+        return fallback
     if next(_schemes(text, start, end), None) is not None:
-        return REDACTED
+        return fallback
     shown = _shown(text[first.start : first.end] + text[start:end])
-    return REDACTED if shown is None else _masked_prefix(text, token.start, first.start) + shown
+    return fallback if shown is None else _masked_prefix(text, token.start, first.start) + shown
 
 
 def _shown(url: str) -> str | None:

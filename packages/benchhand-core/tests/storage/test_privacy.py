@@ -12,6 +12,7 @@ import os
 import random
 import re
 import stat
+import string
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import quote
@@ -495,6 +496,51 @@ def test_a_query_or_fragment_after_a_url_start_drops_through_the_next_space(
     assert "SECRETMARK" not in written
     assert written == f"{escaped(expected)}\n"
     assert privacy.scrubbed(line, home) == escaped(expected)
+
+
+_FALLBACK_URLS = [
+    pytest.param("https://example.invalid:invalid", id="ordinary-invalid-port"),
+    pytest.param("https://https://example.invalid", id="ordinary-nested-scheme"),
+    pytest.param("://a@h.example.invalid", id="joined-no-valid-scheme"),
+    pytest.param("https://h@?SECRETMARK", id="joined-nothing-after-the-at"),
+    pytest.param("https://a@/p", id="joined-path-after-the-at"),
+    pytest.param("https://a%zz@h.example.invalid", id="joined-malformed-escape"),
+    pytest.param("https://a@http://h.example.invalid", id="joined-scheme-after-the-at"),
+    pytest.param("https://a@h.example.invalid:invalid", id="joined-unshowable-url"),
+]
+
+
+@pytest.mark.parametrize("url", _FALLBACK_URLS)
+def test_a_url_that_falls_back_to_the_placeholder_keeps_the_text_before_it(
+    url: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    line = f"u?{url}"
+    written = _logged(anchor, project, home, line)
+    assert "SECRETMARK" not in written
+    assert written == f"u?{REDACTED}\n"
+    assert privacy.scrubbed(line, home) == f"u?{REDACTED}"
+
+
+@pytest.mark.parametrize("url", _FALLBACK_URLS)
+def test_a_fallback_url_still_loses_userinfo_in_the_text_before_it(
+    url: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    line = f"u:SECRETMARK@{url}"
+    written = _logged(anchor, project, home, line)
+    assert "SECRETMARK" not in written
+    assert written == f"{REDACTED}@{REDACTED}\n"
+    assert privacy.scrubbed(line, home) == f"{REDACTED}@{REDACTED}"
+
+
+@settings(max_examples=300, derandomize=True, database=None)
+@given(
+    prefix=st.text(alphabet=string.ascii_letters + string.digits + " .-=,;", max_size=12),
+    url=st.sampled_from([param.values[0] for param in _FALLBACK_URLS]),
+)
+def test_the_text_before_a_fallback_url_is_kept_whatever_it_holds(prefix: str, url: str) -> None:
+    """A prefix without `@`, `://`, `?` or `#`, ended by a character no scheme holds, comes back whole."""
+    line = f"{prefix}_{url}"
+    assert privacy.scrubbed(line) == f"{prefix}_{REDACTED}"
 
 
 _RUNS = st.lists(st.sampled_from([*_CONTROL_CHARS, *"ux:/@=&.%'()[]?#"]), max_size=6).map("".join)
