@@ -1,9 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
+# SPDX-FileCopyrightText: 2019 Zachary Rice
 #
-# SPDX-License-Identifier: MPL-2.0
+# SPDX-License-Identifier: MPL-2.0 AND MIT
 
 """The credential forms a storage finding or a storage log line may not carry, beyond a URL's userinfo, query and
 fragment (spec 003, FR-065; CWE-532).
+
+Third-party notice: the rule ids of `RULES` and `NOT_COVERED`, and the keywords, prefixes and lengths each row
+holds, are taken from gitleaks' default rule set (gitleaks 8.30.1, `config/gitleaks.toml`,
+https://github.com/gitleaks/gitleaks), Copyright (c) 2019 Zachary Rice, under the MIT License
+(LICENSES/MIT.txt; NOTICE). None of its regular expressions is copied: each row is written here as code.
 
 `find` returns the spans of `text` that hold a credential: an API key or token in its provider's public format
 (a fixed prefix, an infix or a suffix, and a length), the value of a `key=value` or `key: value` pair whose key
