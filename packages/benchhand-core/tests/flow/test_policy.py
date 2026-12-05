@@ -1273,7 +1273,14 @@ def test_a_policy_change_after_a_killed_record_writer_reports_the_record_recover
     stays None."""
     product = documents.PRODUCT.path
     earlier = (lamp_arm / product).read_bytes()
-    command = [sys.executable, "-c", _KILLED_RECORD_WRITER, str(lamp_arm), product, earlier.decode() + "# lost\n"]
+    command = [
+        sys.executable,
+        "-c",
+        _KILLED_RECORD_WRITER,
+        str(lamp_arm),
+        product,
+        earlier.decode() + "# lost\n",
+    ]
     assert subprocess.run(command, check=False, timeout=60).returncode == 9
     assert (lamp_arm / store.TXN_JOURNAL).is_dir()
 

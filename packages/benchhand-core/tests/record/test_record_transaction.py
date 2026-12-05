@@ -1092,7 +1092,9 @@ def test_folders_an_interrupted_writer_made_are_flushed_before_the_first_replace
 
     def flushes(path: Path) -> list[int]:
         status = path.stat()
-        return [index for index, event in enumerate(events) if event == ("fsync", (status.st_dev, status.st_ino))]
+        return [
+            index for index, event in enumerate(events) if event == ("fsync", (status.st_dev, status.st_ino))
+        ]
 
     named = events.index(("rename", "journal"))
     first_replace = events.index(("rename", Path(part).name))
@@ -1253,7 +1255,9 @@ def test_the_boundary_recovers_a_journal_within_the_projects_lowered_bounds_only
     assert outcome.written
 
 
-def test_a_save_in_a_project_whose_settings_cant_be_read_is_refused_and_writes_nothing(lamp_arm: Path) -> None:
+def test_a_save_in_a_project_whose_settings_cant_be_read_is_refused_and_writes_nothing(
+    lamp_arm: Path,
+) -> None:
     """Failing closed (PR #184 review r2, medium): the project's benchhand.toml isn't valid TOML, so the journal
     bounds it may lower can't be known. A save is refused with the loader's settings.parse_error, naming only the
     file, and no record file or transaction state is written."""
@@ -1325,9 +1329,7 @@ def test_a_record_writer_and_the_boundary_started_at_once_never_share_a_decision
         for kind in (first, second):
             plan = {"kind": kind, "turns": turns, "source": SOURCE_DECISION}
             command = [sys.executable, "-c", _CONTENDER, str(lamp_arm), json.dumps(plan), str(start_read)]
-            process = subprocess.Popen(
-                command, stdout=subprocess.PIPE, text=True, pass_fds=(start_read,)
-            )
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, pass_fds=(start_read,))
             stack.callback(process.wait, WAIT)
             stack.callback(lambda process=process: process.poll() is None and process.kill())
             processes[kind] = process

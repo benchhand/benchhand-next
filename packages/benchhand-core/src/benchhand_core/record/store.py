@@ -1761,7 +1761,9 @@ def settle_journal(root: int, project: Path, limits: JournalLimits | None = None
             raise RecordError(TXN_LOCK, _write_failure(failure)) from None
         _hold(stack, file_fence(walk.folder, _LOCK_NAME, wait=False), TXN_LOCK)
         if limits is None:  # no journal: no bound is read, and `_recover` only clears leftovers
-            limits = journal_limits(project) if _exists(walk.folder, _JOURNAL_NAME) else JournalLimits.default()
+            limits = (
+                journal_limits(project) if _exists(walk.folder, _JOURNAL_NAME) else JournalLimits.default()
+            )
         return _recover(root, walk, True, limits)
 
 
