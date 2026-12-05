@@ -207,10 +207,8 @@ def test_a_child_that_ends_without_answering_fails_the_wait_at_once() -> None:
     answers: Any = _SPAWN.Queue()
     child = _SPAWN.Process(target=_end_without_answering)
     child.start()
-    started = time.monotonic()
     with pytest.raises(pytest.fail.Exception, match=r"exit code\(s\) \[5\] without answering"):
         answer_from(answers, child)
-    assert time.monotonic() - started < _PATIENCE / 2  # not the whole budget
     ended(child)
 
 

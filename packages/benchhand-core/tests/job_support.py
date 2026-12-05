@@ -53,12 +53,21 @@ LINGERER = textwrap.dedent("""
 
 # A command that leaves a grandchild behind and ends at once. It writes the pid the way the other
 # scripts do (a temp file, then os.replace), so a reader sees the file whole or not at all. The optional
-# second argument is a delay between opening the temp file and filling it: a test's injected slowness.
+# second argument is a handshake prefix: once the output file is open the command creates "<prefix>.opened"
+# (atomically), then waits for "<prefix>.go" before filling it. The test decides how long the file stays
+# open and empty, with no sleeps.
 LEAVER = textwrap.dedent("""
     import os, subprocess, sys, time
     grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     with open(sys.argv[1] + ".tmp", "w") as out:
-        time.sleep(float(sys.argv[2]) if len(sys.argv) > 2 else 0)
+        if len(sys.argv) > 2:
+            open(sys.argv[2] + ".opened.tmp", "w").close()
+            os.replace(sys.argv[2] + ".opened.tmp", sys.argv[2] + ".opened")
+            deadline = time.monotonic() + 120
+            while not os.path.exists(sys.argv[2] + ".go"):
+                if time.monotonic() > deadline:
+                    sys.exit("the test never said go")
+                time.sleep(0.01)
         out.write(str(grandchild.pid))
     os.replace(sys.argv[1] + ".tmp", sys.argv[1])
 """)
