@@ -166,8 +166,8 @@ def test_once_the_commit_is_fixed_recovery_settles_it(
     _HOSTILE[hostile](monkeypatch, entry)
     refused = attempt(make_boundary(lamp_arm).recover)
     monkeypatch.undo()
-    _private(entry)  # the operator's fix
     assert isinstance(refused, AncestryUnprotectedError), refused
+    _private(entry)  # the operator's fix
     recovery = make_boundary(lamp_arm).recover()
     assert recovery is not None and recovery.state is CommitState.done and recovery.findings == ()
     assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == text
@@ -217,6 +217,36 @@ def test_a_settled_folder_another_user_could_change_refuses_the_next_write_until
     assert write(lamp_arm, moved_text(lamp_arm, "the next write")).written
     assert not aside.exists()
     assert (kept / f"{PRODUCT}.flow-prev-{NEW_ID}").is_file()
+
+
+# --- the swap: a set-aside file a replay installs passes the guarded walk first ------------------------------
+
+
+@pytest.mark.parametrize("hostile", sorted(_HOSTILE))
+def test_a_set_aside_file_another_user_could_change_is_never_installed_until_it_is_fixed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hostile: str
+) -> None:
+    """A stop right after the swap set product.yaml aside leaves `product.yaml.flow-prev-DR-011` and no target;
+    the replay hashes the set-aside file and then installs and renames from it. A set-aside file another user
+    could change refuses the recovery with nothing installed: on 7ba72c56 the commit's text was installed beside
+    it. Once it is private again, the recovery settles."""
+    commit = _unsettled(lamp_arm, monkeypatch)
+    text = (commit / PRODUCT).read_text(encoding="utf-8")
+    aside = lamp_arm / f"{PRODUCT}.flow-prev-{NEW_ID}"
+    (lamp_arm / PRODUCT).rename(aside)
+    design = files_under(lamp_arm / "design")
+    _HOSTILE[hostile](monkeypatch, aside)
+    try:
+        refusal = attempt(make_boundary(lamp_arm).recover)
+    finally:
+        monkeypatch.undo()
+    assert files_under(lamp_arm / "design") == design
+    assert not (lamp_arm / PRODUCT).exists()
+    _findings_quote_nothing(refusal, lamp_arm)
+    aside.chmod(0o644)  # the operator's fix
+    recovery = make_boundary(lamp_arm).recover()
+    assert recovery is not None and recovery.state is CommitState.done
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == text
 
 
 # --- finding 4: prune counts each folder against the entry budget as it lists it -----------------------------

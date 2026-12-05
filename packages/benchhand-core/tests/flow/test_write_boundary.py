@@ -43,7 +43,7 @@ from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import flow_lock, read_decision
 from benchhand_core.storage.ancestry import Held
-from benchhand_core.storage.bounds import Budgets, WalkStopped
+from benchhand_core.storage.bounds import Budgets
 
 PRODUCT = documents.PRODUCT.path
 SOURCE = "DR-003-press-fit-pivot-pins.md"  # the lamp-arm decision each write records again, under a new id
@@ -720,11 +720,17 @@ def test_a_tree_past_the_removal_depth_refuses_the_prune_and_keeps_it_whole(
     (settled / "a" / "b" / "c").mkdir(parents=True)
     before = files_under(settled)
     later = time.time() + (SETTLED_RETENTION_DAYS + 1) * 86_400
-    with flow_lock(lamp_arm), pytest.raises(WalkStopped) as caught:
-        prune(lamp_arm, later)
-    assert caught.value.finding.code == "storage.budget_exceeded"
-    assert "storage.max_walk_depth" in caught.value.finding.message
+    with flow_lock(lamp_arm):
+        try:
+            prune(lamp_arm, later)
+        except Exception as stopped:  # checked below, after the bytes
+            refusal: Exception | None = stopped
+        else:
+            refusal = None
     assert files_under(settled) == before and (settled / "a" / "b" / "c").is_dir()
+    assert type(refusal).__name__ == "WalkStopped", refusal
+    finding = refusal.finding  # type: ignore[union-attr]
+    assert finding.code == "storage.budget_exceeded" and "storage.max_walk_depth" in finding.message
 
 
 def test_a_shared_effect_folder_supersedes_the_commit_with_the_finding(lamp_arm: Path) -> None:

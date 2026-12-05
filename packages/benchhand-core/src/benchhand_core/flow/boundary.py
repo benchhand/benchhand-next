@@ -463,13 +463,20 @@ class WriteBoundary:
             return WriteOutcome(commit.decision_id, findings, state.recovery)
         return WriteOutcome(None, findings, state.recovery)
 
-    def _complete(self, commit: Commit, message: str) -> tuple[CommitState, tuple[Finding, ...]]:
+    def _complete(
+        self, commit: Commit, message: str, *, recovering: bool = False
+    ) -> tuple[CommitState, tuple[Finding, ...]]:
         """Write each target of `commit` in order and mark it done. At the first conflict, or the first target
-        that is a link, isn't regular or is past its bound, supersede it."""
+        that is a link, isn't regular or is past its bound, supersede it. In recovery, a target or set-aside file
+        the guarded walk refuses raises its `AncestryUnprotectedError` and leaves the commit unsettled, never
+        superseded: a stop may have set the target aside already, so only the replay once the file is fixed puts
+        it back (PR #207 round 5)."""
         for path in commit.targets:
             try:
                 outcome = settle(self.root, commit, path)
             except _REFUSED as failure:
+                if recovering and isinstance(failure, AncestryUnprotectedError):
+                    raise
                 return self._supersede(commit, _refused(failure))
             if not outcome.ok:
                 return self._supersede(commit, _conflicts(outcome.involved, message))
@@ -558,17 +565,19 @@ class WriteBoundary:
     def _settle_unsettled(self, commit: Commit) -> Recovery:
         """Complete `commit` when every target holds its base or its text. Otherwise resolve each target the
         plan found in conflict by the swap's rules, never installing, name it, write nothing more, and
-        supersede the commit."""
+        supersede the commit. A file the guarded walk refuses raises, the commit left unsettled for the retry."""
         try:
             actions = {path: plan(self.root, commit, path) for path in commit.targets}
             if not CONFLICTING.intersection(actions.values()):
-                return Recovery(commit.decision_id, *self._complete(commit, _RECOVERED))
+                return Recovery(commit.decision_id, *self._complete(commit, _RECOVERED, recovering=True))
             involved = [
                 file
                 for path, action in actions.items()
                 if action in CONFLICTING
                 for file in resolve(self.root, commit, path, action)
             ]
+        except AncestryUnprotectedError:
+            raise
         except _REFUSED as failure:
             return Recovery(commit.decision_id, *self._supersede(commit, _refused(failure)))
         return Recovery(commit.decision_id, *self._supersede(commit, _conflicts(involved, _RECOVERED)))

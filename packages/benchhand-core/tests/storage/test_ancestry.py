@@ -286,6 +286,27 @@ def test_a_link_refuses_when_only_one_side_is_opened_up(project: Path, tmp_path:
             assert _tree(project) == before
 
 
+@pytest.mark.parametrize("mode", [0o666, 0o646], ids=["0666", "0646"])
+def test_a_link_from_a_file_others_can_write_is_refused_and_links_nothing(
+    project: Path, tmp_path: Path, mode: int
+) -> None:
+    """PR #207 round 5: a hard link shares the inode with what it installs, so the existing source file passes
+    the guarded walk of an existing child; one open to others is refused with nothing linked (on 7ba72c56 it was
+    linked into `sealed/`). Once it is private, the retry links it."""
+    with _anchor(project) as anchor, _root(anchor, RootName.staging) as staging:
+        with _root(anchor, RootName.sealed) as sealed, _held(staging) as source, _held(sealed) as target:
+            kept = project / ".benchhand" / "staging" / "kept"
+            kept.write_bytes(b"kept\n")
+            kept.chmod(mode)
+            before = _tree(project)
+            refused = source.link("kept", target, "linked")
+            assert _tree(project) == before
+            _unprotected(refused, tmp_path, ancestry.SHARED, ".benchhand/staging/kept")
+            kept.chmod(0o600)  # the operator's fix
+            assert source.link("kept", target, "linked") is None
+            assert (project / ".benchhand" / "sealed" / "linked").read_bytes() == b"kept\n"
+
+
 def test_an_assembly_cleanup_below_a_folder_opened_up_stops_and_leaves_the_folder(project: Path) -> None:
     """The cleanup's removals go through the choke point too (`_Owned.remove`): the build's refusal is kept first
     and the cleanup's `storage.ancestry_unprotected` beside it."""

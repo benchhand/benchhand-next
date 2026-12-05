@@ -768,8 +768,9 @@ DANGLING: dict[str, tuple[str, list[str]]] = {
     "target-folder": (str(Path(documents.part("LMP-0099").path).parent), ["written", "record.path_refused"]),
     # `_exists` (lstat) and `_read_journal`: whether a journal is there to restore
     "journal": (store.TXN_JOURNAL, ["record.transaction_unrecoverable", "record.path_refused"] * 2),
-    # `_read_regular` of the generation: a missing counter is 0
-    "generation": (store.TXN_GENERATION, ["record.transaction_unrecoverable", "record.path_refused"] * 2),
+    # `_read_regular` of the generation: a missing counter is 0. Since PR #207 round 5 every writer reads it through
+    # the guarded walk before its journal is written, so the link refuses that save with nothing to roll back
+    "generation": (store.TXN_GENERATION, ["record.path_refused"] * 2),
     # `walk_to` with create off: a project with no record-txn/ has no journal (`settle_journal`, the reader)
     "record-txn": (store.TXN_FOLDER, ["record.path_refused"] * 2),
 }
@@ -798,6 +799,7 @@ def test_a_dangling_link_where_a_journal_or_bound_read_meets_absence_is_refused_
     read = store.read_record(lamp_arm)
     if at.startswith(".benchhand/"):
         assert read.errors and read.product is None
+    if at.startswith(".benchhand/") and at != store.TXN_GENERATION:  # a refused generation leaves no journal
         held = ancestry.open_folder(lamp_arm)
         try:
             with pytest.raises(RecordError):  # the write boundary's settle, under its flow lock
@@ -839,14 +841,13 @@ def test_a_dangling_commits_folder_is_refused_by_the_allocator_never_listed_as_n
     assert commits.is_symlink() and not (commits.parent / f"gone-{commits.name}").exists()
 
 
-def test_a_dangling_generation_is_refused_at_the_first_bump_before_any_target_is_written(
+def test_a_dangling_generation_is_refused_before_the_journal_and_any_target_is_written(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PR #184 review r5, sweep (b) b6: `_bump_generation` reads the generation without following a link, and a
-    missing one counts as 0. A dangling link there is refused with record.path_refused at that read, in the
-    transaction's first bump: no replacement of the generation is even started (`_replace_through`, whose own
-    mode check would refuse the link one step later), no target is written, and no counter is written through the
-    link."""
+    """PR #184 review r5, sweep (b) b6: the generation is read without following a link, and a missing one counts
+    as 0. A dangling link there is refused with record.path_refused at that read, which every writer makes before
+    its journal is written (PR #207 round 5): the bump is never reached, no replacement of the generation is even
+    started (`_replace_through`), no target is written, and no counter is written through the link."""
     _write(lamp_arm, {documents.ASSEMBLY.path: (lamp_arm / documents.ASSEMBLY.path).read_text() + "\n"})
     generation = lamp_arm / store.TXN_GENERATION
     generation.unlink()
@@ -878,11 +879,13 @@ def test_a_dangling_generation_is_refused_at_the_first_bump_before_any_target_is
     monkeypatch.setattr(store, "_replace_through", replace_through)
     before = record_files(lamp_arm)
 
-    with pytest.raises(RecordError):
+    with pytest.raises(RecordError) as caught:
         _write(lamp_arm, changed_pair(lamp_arm))
 
-    assert bumps[0] == "record.path_refused", "the first bump refuses"
+    assert [finding.code for finding in caught.value.findings()] == ["record.path_refused"]
+    assert bumps == [], "the read before the journal refused it: the bump is never reached"
     assert written == [], "the read refused it: no generation replacement was started and no target written"
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
     assert record_files(lamp_arm) == before
     assert generation.is_symlink() and not (generation.parent / f"gone-{generation.name}").exists()
 

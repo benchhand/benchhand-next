@@ -117,7 +117,12 @@ class _Target:
         return "/".join((*self.walk.folders, name))
 
     def sha256(self, name: str) -> str | None:
-        data = read_in(self.walk.folder, name, self.shown(name))
+        """The hash of the file `name` beside the target. A set-aside file, which a replay or a roll-back renames
+        into the target's place, passes the guarded walk of an existing child first (`read_in` with `guard`), so
+        one another local user could change is never installed (PR #207 round 5); the target itself is the
+        user's record, hashed as it stands, and is only ever set aside, never installed from."""
+        guard = None if name == self.name else self.walk.held
+        data = read_in(self.walk.folder, name, self.shown(name), guard=guard)
         return None if data is None else sha256_hex(data)
 
     def found(self) -> Found:

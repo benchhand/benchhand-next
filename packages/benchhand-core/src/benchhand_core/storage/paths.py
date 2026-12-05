@@ -993,8 +993,22 @@ class Folder:
 
     def link(self, name: str, target: Folder, new_name: str) -> None | PathRefusal:
         """A hard link `new_name` in `target` to the regular file `name`; an existing `new_name` gives
-        `FileExistsError`, so the link never replaces a file."""
+        `FileExistsError`, so the link never replaces a file. The file shares its inode with what the link
+        installs, so it first passes the guarded walk of an existing child (`ancestry.check_child`): one another
+        local user could change is refused and never linked (PR #207 round 5)."""
         return self._move(name, target, new_name, link=True)
+
+    def _linked_source(self, part: str, shown: tuple[str, ...], found: os.stat_result) -> None:
+        """`ancestry.check_child` of the existing regular file `part`, the one `found` stat'ed, below this folder."""
+        with _Guard(shown, _NOT_REGULAR):
+            fd = os.open(part, _READ_FLAGS, dir_fd=self.fd)
+        try:
+            held = os.fstat(fd)
+            if (held.st_dev, held.st_ino) != (found.st_dev, found.st_ino):
+                raise _Breach(shown, _REPLACED)
+            ancestry.check_child(self._chain.held, fd, part)
+        finally:
+            _close(fd)
 
     def _move(self, name: str, target: Folder, new_name: str, *, link: bool) -> None | PathRefusal:
         """The rename or the link, under `ancestry.mutating` with both folders' chains."""
@@ -1008,6 +1022,8 @@ class Folder:
                 raise _Breach(shown, _NOT_REGULAR)
             if not link:
                 _plain_or_absent(target.fd, new_part, new_shown)
+            else:
+                self._linked_source(part, shown, found)
             with ancestry.mutating(self._chain.held, target._chain.held), _Guard(new_shown, _NOT_REGULAR):
                 if link:
                     os.link(part, new_part, src_dir_fd=self.fd, dst_dir_fd=target.fd, follow_symlinks=False)

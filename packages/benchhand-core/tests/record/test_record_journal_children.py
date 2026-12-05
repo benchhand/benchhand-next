@@ -18,6 +18,7 @@ lamp-arm record in tmp_path; the interrupted transaction is a real child process
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from collections.abc import Callable
@@ -75,6 +76,11 @@ def attempt(call: Callable[[], object]) -> Exception | None:
     return None
 
 
+def _names(folder: Path) -> list[str]:
+    """The names left in `folder`, none once it is removed."""
+    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+
 # --- finding 1: the journal folder, its manifest and its entry files -----------------------------------------
 
 
@@ -96,7 +102,8 @@ def test_a_journal_another_user_could_write_refuses_recovery_and_changes_no_reco
         refusal = attempt(lambda: store.recover(lamp_arm))
     finally:
         monkeypatch.undo()
-        (journal / child).chmod(0o700 if child == "." else 0o600)
+        with contextlib.suppress(FileNotFoundError):  # gone when the journal was consumed
+            (journal / child).chmod(0o700 if child == "." else 0o600)
     assert record_files(lamp_arm) == left
     assert FORGED not in record_files(lamp_arm).values()
     assert journal.is_dir()
@@ -115,8 +122,8 @@ def test_once_the_journal_is_fixed_the_next_store_open_restores_every_record_byt
     _HOSTILE[hostile](monkeypatch, journal)
     refused = attempt(lambda: store.recover(lamp_arm))
     monkeypatch.undo()
-    journal.chmod(0o700)  # the operator's fix
     assert isinstance(refused, AncestryUnprotectedError), refused
+    journal.chmod(0o700)  # the operator's fix
     recovered = store.recover(lamp_arm)
     assert [finding.code for finding in recovered] == [store.TRANSACTION_RECOVERED]
     assert record_files(lamp_arm) == before
@@ -134,7 +141,8 @@ def test_a_save_through_a_journal_another_user_could_write_is_refused_too(lamp_a
     try:
         refusal = attempt(lambda: store.save_document_text(lamp_arm, documents.ASSEMBLY, assembly))
     finally:
-        journal.chmod(0o700)
+        with contextlib.suppress(FileNotFoundError):  # gone when the journal was consumed
+            journal.chmod(0o700)
     assert record_files(lamp_arm) == left
     _refused(refusal, lamp_arm)
 
@@ -168,7 +176,7 @@ def test_a_leftover_another_user_could_change_is_refused_and_nothing_in_it_is_un
         refusal = attempt(lambda: store.recover(lamp_arm))
     finally:
         monkeypatch.undo()
-    assert sorted(path.name for path in folder.iterdir()) == ["0", "manifest.json"]
+    assert _names(folder) == ["0", "manifest.json"]
     assert (folder / "0").read_bytes() == b"kept\n"
     assert record_files(lamp_arm) == left
     _refused(refusal, lamp_arm)
@@ -201,7 +209,7 @@ def test_a_leftover_past_the_walk_entry_budget_is_refused_before_anything_in_it_
     taken = count_listings(monkeypatch, folder)
     lower_budgets(monkeypatch, max_walk_entries=3)
     refusal = attempt(lambda: store.recover(lamp_arm))
-    assert len(list(folder.iterdir())) == 11
+    assert len(_names(folder)) == 11
     assert taken == [4]
     assert isinstance(refusal, RecordError), refusal
     assert refusal.code == "storage.budget_exceeded"
