@@ -1,0 +1,267 @@
+{
+ "part": {
+  "PN": "GHA-0901",
+  "rev": "X1",
+  "title": "REF counterweight shaft 20 mm",
+  "material": "steel (customer equipment)",
+  "process": "purchased",
+  "finish": "as supplied",
+  "mass_target": null,
+  "make_buy": "buy",
+  "decisions": [
+   "DR-003"
+  ],
+  "procurement": {
+   "mode": "catalog",
+   "manufacturer": "Sky-Watcher",
+   "manufacturer_part_number": "S30914",
+   "designation": "Wave counterweight kit (20 x 314 mm bar, 164 mm extension, 5 kg weight); customer-furnished reference, not supplied",
+   "supplier_part_number": "20985"
+  },
+  "intent": {
+   "functions": [
+    {
+     "function": "other",
+     "description": "counterweight shaft, 20 mm reference (Wave 150i 20 x 314 mm)",
+     "requirements": [
+      "REQ-008"
+     ]
+    }
+   ],
+   "material_profile": {
+    "status": "not_applicable",
+    "reason": "customer-furnished reference geometry"
+   },
+   "service": {
+    "requirements": [
+     "REQ-008"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost at night"
+   },
+   "critical_surfaces": {
+    "status": "not_applicable",
+    "reason": "purchased catalogue item"
+   },
+   "route": [
+    {
+     "id": "purchase",
+     "kind": "purchased",
+     "title": "Purchase",
+     "purchase": {
+      "identity": {
+       "status": "known",
+       "value": "customer-furnished: Sky-Watcher S30914",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "First Light Optics, Sky-Watcher Wave counterweight kit",
+         "url": "https://www.firstlightoptics.com/sky-watcher-mount-accessories/sky-watcher-wave-counterweight-kit.html",
+         "accessed": "2026-11-23"
+        },
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        },
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        }
+       ],
+       "basis": "user_declared"
+      },
+      "specification": {
+       "status": "known",
+       "value": "stainless counterweight bar 20 x 314 mm (720 g) of the Sky-Watcher Wave counterweight kit, with a 20 x 164 mm extension; modelled as a 20 x 314 mm cylinder; thread not published",
+       "sources": [
+        {
+         "kind": "supplier",
+         "reference": "First Light Optics, Sky-Watcher Wave Counterweight Kit, Specifications (Part Number 20985)",
+         "url": "https://www.firstlightoptics.com/sky-watcher-mount-accessories/sky-watcher-wave-counterweight-kit.html",
+         "accessed": "2026-11-24"
+        }
+       ],
+       "basis": "supplier_typical"
+      },
+      "ratings": {
+       "status": "known",
+       "value": "no purchase rating applies: customer-furnished reference equipment; the design applies only the harness load to it",
+       "sources": [
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        }
+       ],
+       "basis": "user_declared"
+      },
+      "availability": {
+       "status": "known",
+       "value": "customer-furnished: the user's own equipment, already in hand; nothing is purchased",
+       "sources": [
+        {
+         "kind": "user",
+         "reference": "PARTS-gate answer 2026-11-24: fill the purchase fields of the customer-furnished reference envelopes",
+         "origin": "user (project owner)",
+         "date": "2026-11-24"
+        }
+       ],
+       "basis": "user_declared"
+      }
+     }
+    }
+   ]
+  }
+ },
+ "bom": {
+  "level": "1",
+  "PN": "GHA-0901",
+  "rev": "X1",
+  "qty": "1",
+  "title": "REF counterweight shaft 20 mm",
+  "material": "steel (customer equipment)",
+  "process": "purchased",
+  "make_buy": "buy",
+  "supplier": "",
+  "mass": "",
+  "unit": "pcs",
+  "designation": "Wave counterweight kit (20 x 314 mm bar, 164 mm extension, 5 kg weight); customer-furnished reference, not supplied",
+  "manufacturer": "Sky-Watcher",
+  "manufacturer_part_number": "S30914",
+  "supplier_part_number": "20985",
+  "specification_ref": "",
+  "specification_rev": ""
+ },
+ "params": {
+  "d": 20.0,
+  "length": 314.0,
+  "y_root": -9.0,
+  "z_axis": -1.979899
+ },
+ "interfaces": [
+  {
+   "id": "IF-001",
+   "from": "GHA-0001",
+   "to": "GHA-0901",
+   "type": "mounting",
+   "description": "Class S V-seat clamp (DR-043, DR-050, DR-051): the collar (GHA-0001) sits on the counterweight shaft in its printed 90 deg V, a line contact on each V face along the whole 27.4 mm from the standoff end face to the hub end, and four brass knurled thumbscrews (GHA-0112, DIN 653 M4 x 20, 16 x 3.5 mm head), turned by hand into four M4 heat-set inserts (GHA-0107, IF-007) opposite the V, push the shaft into it. The pair, @thumb-s1 (+x) and @thumb-s2 (-x), stands at one station at the V centre (13.8 mm from the mount face, collar y 15.8), each axis 25 deg to one side of the V bisector; the two axes meet on the bisector 3.80 mm below the collar axis, under every class S shaft. The two optional side knobs, @thumb-s3 (+x) and @thumb-s4 (-x), stand 14.0 mm from the mount face (collar y 16.0), horizontal, at the collar-axis height. Each pair flat end meets the shaft face-on (0 deg) at 18 and 20 mm and on its edge 2.6 deg off the shaft normal at 25 mm; its push leans 25 to 27.6 deg off the bisector, 44.3 deg at most with a friction coefficient of 0.3, inside the 45 deg half angle, so both V faces stay loaded (where the screw axis itself meets the shaft the angle is 1.1 to 10.4 deg). Each side flat end meets the shaft at or above its centre, so it seats the shaft and never lifts it: 10.8 deg off the equator point at 18 mm, 1.6 deg at 20 mm and square at 25 mm. The heads stand 10.7 mm apart across the pair (10.4 mm with the V printed 0.25 mm out), 15.1 mm (14.9) from the side knob next to them, 5.8 to 6.0 mm from the mount face and 8.5 to 8.7 mm from the ring (the model checks at least 8 mm of finger room across every head at 18 and 25 mm and both V print limits). One collar takes 18 to 25 mm shafts (DR-050: no threaded rods) with one screw length at every position, the M4 x 20, at least 0.5 mm under each head with the full insert engaged (computed for 8.1 mm; the 8.0 mm insert of DR-060 ends 0.1 mm nearer the face, so this holds) at every size. The V is centred on 22.8 mm (detail-vseat-s2, REQ-008 walls): a shaft of diameter d seats with its axis (d - 22.8) / 2 / sin 45 deg off the collar axis along the V bisector: +1.56 mm (25), -1.98 (20, the reference shaft GHA-0901), -3.39 (18), positive toward the thumbscrews. The bore beyond the hub clears every size by 0.7 mm and leaves at least 3.94 mm of wall under the journal (3.44 at the worst print). Standoff (DR-045): the mount side of the collar runs on as a 33 mm tube (1.74 mm over the cap arc, 1.24 mm at the worst print), to an end face square to the shaft that rests on the mount body; it only locates the collar along the shaft and carries no clamp load. With the end face on the mount body the hinge axis (J-002) stands 34.9 mm from it; the record models the end face 0.1 mm off the mount face, which keeps every horizontal face on the 0.2 mm layer grid, with the hinge at 35.0 mm (J-009). Both lie inside the DR-044 window of about 34.2 to 35.9 mm. The end face has two blind shim peg holes, 2.3 mm across and 2.0 mm deep, one on each side of the V plane (DR-052, for a later horseshoe shim; no shim at revision X1), and a right-triangle groove 2.0 mm long, 0.8 mm deep, with its faces normal to the frame axes, on the upper part of each V face at each end of the V (four notches), which later locate a drop-in V inset (DR-050); the notches lie beyond every shaft's contact line, so the contact length stays 27.4 mm. The pair alone holds the collar (the REQ-002 pull test uses the pair only); fit the pair first, in turn, then the side knobs, which are optional, lightly, then in turn, and check the pair again; loosen the side knobs first to remove the collar. It fits and comes off by hand with no tool, leaves no mark on the shaft (brass end, DR-043) and does not modify the mount. Screw travel and thread engagement over the size range: stack case if-001-clamp-stack. Class M is IF-017.",
+   "functional": {
+    "critical": {
+     "status": "known",
+     "value": true,
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "GROUND answer: snag consequence \"Major\"",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "functions": [
+     {
+      "function": "structural",
+      "description": "Holds the anchor on the shaft without axial slip or rotation (fixed variant) under the harness load, by the hand-tight thumbscrews pressing the shaft into the two V faces (ASM-013)",
+      "requirements": [
+       "REQ-002",
+       "REQ-007"
+      ]
+     },
+     {
+      "function": "locating",
+      "description": "Places the anchor at the shaft root, nearest the RA axis; the V locates the collar on any class S shaft without centring it",
+      "requirements": [
+       "REQ-001",
+       "REQ-008"
+      ]
+     }
+    ],
+    "requirements": [
+     "REQ-001",
+     "REQ-002",
+     "REQ-004",
+     "REQ-005",
+     "REQ-007",
+     "REQ-008"
+    ],
+    "failure_consequence": {
+     "status": "known",
+     "value": "The anchor slides or drops and the harness can snag.",
+     "sources": [
+      {
+       "kind": "user",
+       "reference": "GROUND failure answer",
+       "origin": "user (project owner)",
+       "date": "2026-11-23"
+      }
+     ],
+     "basis": "user_declared"
+    },
+    "loads": [
+     "harness_weight",
+     "harness_snag_pull"
+    ],
+    "environment": "-10 to 40 deg C, dew and frost on smooth steel.",
+    "variation": {
+     "stack_case": "if-001-clamp-stack",
+     "contributors": [
+      "manufacture",
+      "assembly",
+      "thermal"
+     ],
+     "method": "worst_case"
+    }
+   }
+  }
+ ],
+ "decisions": [
+  "DR-003",
+  "DR-048",
+  "DR-053",
+  "DR-055"
+ ],
+ "history": [
+  {
+   "version": "v1",
+   "change": "added",
+   "params": [
+    {
+     "name": "d",
+     "from": null,
+     "to": 20.0
+    },
+    {
+     "name": "length",
+     "from": null,
+     "to": 314.0
+    }
+   ]
+  },
+  {
+   "version": "v6",
+   "change": "changed",
+   "params": []
+  },
+  {
+   "version": "v17",
+   "change": "changed",
+   "params": [
+    {
+     "name": "y_root",
+     "from": null,
+     "to": -9.0
+    },
+    {
+     "name": "z_axis",
+     "from": null,
+     "to": -1.979899
+    }
+   ]
+  }
+ ]
+}

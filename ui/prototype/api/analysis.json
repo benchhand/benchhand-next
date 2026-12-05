@@ -1,0 +1,1351 @@
+{
+ "cases": [
+  {
+   "file": "hw/analysis/cases/if-001-clamp-stack/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-001",
+   "title": "IF-001 class S V-seat clamp, thumbscrew travel and thread engagement over the 18 to 25 mm shafts (GHA-0112 M4 x 20; the angled pair, which governs, and the side knobs)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-001"
+   },
+   "requirements": [
+    "REQ-008",
+    "REQ-002"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "loss_of_function",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "thermal"
+   ],
+   "note": "Revised by detail-layout3-s for DR-050 and DR-051: four thumbscrews, the angled pair at one station (axes 25 deg either side of the V bisector, meeting it 3.80 mm below the collar axis) and two horizontal side knobs at the collar-axis height, all M4 x 20 (GHA-0112); the shafts are 18, 20 and 25 mm (no threaded rods). Closing dimension = the length of thumbscrew the shaft asks for, measured along the screw axis: from the boss face (the insert's outer end, inserts set flush, the face square to the axis) to the plane of the flat end where it meets the shaft seated on both V faces. The stock M4 x 20 reaches the shaft with at least 0.5 mm under its head when this is at most 19.5 (the lead's head-clearance rule), and the thread spans the whole 8.1 mm insert when it is at least 8.1 (the end lies below the insert's inner end). This case stacks the angled pair, which governs both limits: the distance is the measured pair seat height (insp_vseat: along the pocket axis from the boss face to where the axis meets a 20 mm pin seated on both V faces) less the rise of the flat end for a shaft, relative to that meeting point of the 20 mm pin (-2.252 mm at 18 mm, +0.030 at 20 mm, +5.721 at 25 mm; GHA-0001 model.py _contact: the flat end meets the shaft face-on at 18 and 20 mm and on its edge at 25 mm). The side knobs stack the same way from their own boss face (24.36 mm out from the collar axis) to the flat end: 15.52 mm at 18 mm, 14.36 at 20 mm and 11.86 at 25 mm at the nominal print, inside the same limits, so the pair governs; model.py checks both stations at every listed size and both V print limits on every build. Stock length (M4 x 20 at every position; each figure takes the 0.25 mm boss face allowance): the pair keeps 1.32 mm under the head at the 18 mm shaft at the nominal print (1.00 mm with the V printed 0.25 mm out), the side knobs 4.23 mm (4.15); at 25 mm every flat end lies at least 1.8 mm below the insert's inner end (3.5 mm at the side knobs), so the full 8.1 mm insert is engaged. Not stacked: the insert's own set depth (flush by the s-insert acceptance) and the thread form.",
+   "requirement": {
+    "min": 8.1,
+    "max": 19.5,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "REQ-008 criteria (every thumbscrew reaches the shaft with the full insert length of thread engaged) with the GHA-0112 stock length 20 mm under the head less the lead's 0.5 mm head clearance, and the GHA-0107 insert length 8.1 mm (CNC Kitchen M4 x 8.1)",
+     "reason": "above 19.5 the head comes within 0.5 mm of the boss face before the end meets the smallest shaft; below 8.1 the end stops inside the insert at the largest shaft, so part of the insert thread is not engaged"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_seat_height",
+     "category": "manufacture",
+     "description": "GHA-0001 pair boss face to where the pocket axis meets a 20.000 mm pin seated on both V faces, along the pocket axis, 16.18 +/-0.6 (boss face 27.80 mm from the aim point along the axis, axis meets the pin 11.62 mm from it; a V face 0.25 in lifts the pin 0.354 along the bisector, 0.32 along the axis; the boss face within +/-0.25 of the DR-042 band); XY dimension of the print",
+     "subject": {
+      "PN": "GHA-0001",
+      "feature": "v_face_plus"
+     },
+     "state": "as_manufactured",
+     "nominal": 16.18,
+     "tol": 0.6,
+     "direction": 1,
+     "inspection": "insp_vseat",
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0001 critical surface v_seat (v_seat_height 15.58 to 16.78), enforced by insp_vseat",
+      "reason": "acceptance limits from the DR-042 band, not a calibration of the H2D: a print outside them is rejected at insp_vseat"
+     }
+    },
+    {
+     "id": "B_shaft_size",
+     "category": "assembly",
+     "description": "the shaft the user fits, 18 to 25 mm (REQ-008, class S range after DR-050), seated in the V: the plane of the pair's flat end rises -2.252 (18 mm) to +5.721 (25 mm) along the pocket axis relative to the 20 mm pin's meeting point, mid 1.735 +/-3.987",
+     "state": "assembled",
+     "nominal": 1.735,
+     "tol": 3.987,
+     "direction": -1,
+     "source": {
+      "kind": "calculation",
+      "reference": "DR-043 V seat and DR-051 pair geometry (90 deg V, shaft axis on the bisector at (d / 2 - 11.4) / sin 45 deg from the collar axis, pair axes 25 deg off it through the point 3.80 mm below the collar axis, flat end 3.4 mm across) over the REQ-008 class S shaft sizes, GHA-0001 model.py _contact",
+      "reason": "the listed nominal shaft diameters 18, 20 and 25 mm; a size range, not a tolerance"
+     }
+    },
+    {
+     "id": "C_shaft_tolerance",
+     "category": "manufacture",
+     "description": "the customer shaft's own diameter deviation from its nominal size (moves the flat end's plane by about 0.5 to 1.0 times the deviation along the pocket axis)",
+     "subject": {
+      "PN": "GHA-0901",
+      "feature": "bar"
+     },
+     "state": "as_manufactured",
+     "status": "unknown",
+     "reason": "customer equipment: no shaft tolerance class is published or measured (GHA-0901 specification); measure the user's shaft, or extend the size range by the deviation found"
+    },
+    {
+     "id": "D_screw_length",
+     "category": "manufacture",
+     "description": "GHA-0112 length under the head, its deviation from 20.0 (it moves the max limit)",
+     "subject": {
+      "PN": "GHA-0112",
+      "feature": "shank"
+     },
+     "state": "as_manufactured",
+     "status": "unknown",
+     "reason": "no supplier is chosen (DR-043, GHA-0112 procurement open), so the length tolerance is not sourced; at the 18 mm shaft 0.47 mm of this stack's head-clearance margin remains at the worst print at the pair"
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C over the ASA boss and the brass screw on a steel shaft; no thermal analysis and no sourced CTE of asa_generic_fdm in the record"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-006-coupling-gap/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-006",
+   "title": "IF-006 breakaway coupling, magnet face to magnet face gap through the tape shim (0.40 mm nominal)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-006"
+   },
+   "requirements": [
+    "REQ-007"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "loss_of_function",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "deformation",
+    "adhesive"
+   ],
+   "note": "Closing dimension = gap between the opposing magnet faces = tape shim + hanger magnet recess + tab magnet recess + the two coupling face flatness zones, where a recess is seat depth (standoff top below the coupling face) minus magnet height. The release force class follows this gap, so the pull tests of REQ-007 remain the acceptance; the numeric limit here is the part's own budget (one 80 um strip over the 0.40 nominal). The record states no lower limit. Z dimensions (coupling face up in the approved print pose).",
+   "requirement": {
+    "max": 0.48,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "GHA-0005 critical surface coupling_face: the two faces together may open the 0.40 mm gap by at most one 80 um strip",
+     "reason": "0.40 mm shim plus 0.08 mm; no requirement id or supplier release curve states a gap limit, REQ-007 is verified by pull test"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_shim",
+     "category": "assembly",
+     "description": "bought tape shim GHA-0011, 5 x 80 um tesa 50600, nominal 0.40 mm",
+     "subject": {
+      "PN": "GHA-0011"
+     },
+     "status": "unknown",
+     "reason": "no thickness tolerance of the tesa 50600 tape (80 um per strip) or of its stack under compression is sourced in the record; source it from the tesa 50600 technical data sheet or measure five strips with a micrometer"
+    },
+    {
+     "id": "B_hanger_seat",
+     "category": "manufacture",
+     "description": "GHA-0005 magnet standoff top below the coupling face, 5.0 with deviation 0/+0.1; orientation Z (coupling face up, standoffs printed first)",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "magnet_standoff"
+     },
+     "state": "as_manufactured",
+     "nominal": 5.0,
+     "tol_plus": 0.1,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0005 drawing seat_depth 0/+0.1 and critical surface magnet_seat >= 5.0",
+      "reason": "design-intent limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "C_hanger_magnet_height",
+     "category": "assembly",
+     "description": "generic N35 disc magnet (DR-061) height 5.0 (hanger magnets)",
+     "subject": {
+      "PN": "GHA-0102"
+     },
+     "status": "unknown",
+     "reason": "the height tolerance of the S-10-05-N disc magnet is not in the record (GHA-0102 gives 10 x 5 mm, N35, DR-061); source it from the supermagnete S-10-05-N page tolerance statement or measure the magnets before bonding"
+    },
+    {
+     "id": "D_tab_seat",
+     "category": "manufacture",
+     "description": "GHA-0006 magnet standoff top below the coupling face, 5.0 with deviation 0/+0.1; orientation Z",
+     "subject": {
+      "PN": "GHA-0006",
+      "feature": "magnet_standoff"
+     },
+     "state": "as_manufactured",
+     "nominal": 5.0,
+     "tol_plus": 0.1,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0006 drawing seat_depth 0/+0.1 and critical surface magnet_seat >= 5.0",
+      "reason": "design-intent limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "E_tab_magnet_height",
+     "category": "assembly",
+     "description": "generic N35 disc magnet (DR-061) height 5.0 (tab magnets)",
+     "subject": {
+      "PN": "GHA-0102"
+     },
+     "status": "unknown",
+     "reason": "the height tolerance of the S-10-05-N disc magnet is not in the record; source it from the supermagnete page tolerance statement or measure the magnets before bonding"
+    },
+    {
+     "id": "F_hanger_face_flatness",
+     "category": "deformation",
+     "description": "GHA-0005 coupling face flatness zone 0.04; orientation Z face, ironed top",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "coupling_face"
+     },
+     "state": "as_manufactured",
+     "nominal": 0.0,
+     "tol_plus": 0.04,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "warp"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0005 critical surface coupling_face flatness <= 0.04",
+      "reason": "design-intent flatness limit, not a calibration; no warp calibration exists"
+     }
+    },
+    {
+     "id": "G_tab_face_flatness",
+     "category": "deformation",
+     "description": "GHA-0006 coupling face flatness zone 0.04; orientation Z face, ironed top",
+     "subject": {
+      "PN": "GHA-0006",
+      "feature": "coupling_face"
+     },
+     "state": "as_manufactured",
+     "nominal": 0.0,
+     "tol_plus": 0.04,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "warp"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0006 critical surface coupling_face flatness <= 0.04",
+      "reason": "design-intent flatness limit, not a calibration; no warp calibration exists"
+     }
+    },
+    {
+     "id": "H_glue",
+     "category": "adhesive",
+     "status": "unknown",
+     "reason": "the epoxy bond line under each magnet (0.2 mm gap on the standoffs) can leave a magnet above its standoffs if the cure fixture does not hold it flush; no process evidence The wider pocket (DR-040) leaves up to 0.6 mm of epoxy around each magnet, which can raise a meniscus at the coupling face; the dry-fit and face-flatness checks catch it."
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-007-insert-depth/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-007",
+   "title": "IF-007 class S heat-set insert seats, pocket depth minus insert length (four M4 brass heat-set inserts, generic, OD 6.0, length 8.0, DR-060)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-007"
+   },
+   "requirements": [
+    "REQ-002"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "loss_of_function",
+   "relevant": [
+    "manufacture",
+    "joining",
+    "thermal"
+   ],
+   "note": "Revised by detail-layout3-s for DR-051: four pockets, the two angled ones at 25 deg and the two horizontal side-knob pockets (insert_seat_side_plus, insert_seat_side_minus), all with the same depth from their own boss face; the centre pocket of DR-045 is gone. Earlier revision by detail-vseat-s for the two radial pockets of the V-seat hub (DR-043); all pockets share the same depth. Closing dimension = pocket depth from the boss face to the pocket floor minus insert length: the insert must go in flush with the boss face without bottoming early, so the thumbscrew thread meets its whole length. The thumbscrew's push on the shaft now pulls the insert toward the boss face, so the floor is no longer the load seat; the grip is the melt-in knurl (IF-007 note: retention risk at the +0.5 pocket). The 5.4 +/-0.5 mm hole against the 6.0 mm insert OD is a designed melt-in interference, the 0.3 mm a side that the CNC Kitchen guideline gives its 6.3 mm insert in a 5.7 mm hole (DR-060); its diametral grip is not stacked here (it needs the hole_diameter_deviation calibration and a heat-set coupon). The two angled pockets sit at one station, their axes 25 deg either side of the V bisector, each depth measured square to its own boss face (insert_seat_plus and insert_seat_minus); the two side-knob pockets lie along the frame x axis at the collar-axis height and have the same depth from their flat boss faces (insert_seat_side_plus, insert_seat_side_minus). All four axes are horizontal in the DR-037 pose, so each depth is an XY dimension.",
+   "requirement": {
+    "min": 0.0,
+    "method": "worst_case",
+    "source": {
+     "kind": "decision",
+     "reference": "DR-008 heat-set inserts; IF-007 heat_set depth_min 8.1 mm (the pocket depth) for the M4 brass heat-set insert (generic, OD 6.0, length 8.0, DR-060)",
+     "decision": "DR-008"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_pocket_depth",
+     "category": "manufacture",
+     "description": "GHA-0001 insert pocket depth boss face to pocket floor 8.1 with deviation 0/+0.25, all four pockets (insert_seat_plus shown; insert_seat_minus its mirror and insert_seat_side_plus and insert_seat_side_minus the same depth); orientation XY (pocket axes in the layer plane)",
+     "subject": {
+      "PN": "GHA-0001",
+      "feature": "insert_seat_plus"
+     },
+     "state": "as_manufactured",
+     "nominal": 8.1,
+     "tol_plus": 0.25,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "inspection": "insp_insert_depth",
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0001 drawing insert_depth_plus, insert_depth_minus, insert_depth_side_plus and insert_depth_side_minus 0/+0.25 and critical surface insert_seat depth >= 8.1, enforced by insp_insert_depth",
+      "reason": "design-intent acceptance limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "B_insert_length",
+     "category": "joining",
+     "description": "M4 brass heat-set insert (generic, OD 6.0, length 8.0, DR-060) insert length 8.0 mm",
+     "subject": {
+      "PN": "GHA-0107"
+     },
+     "status": "unknown",
+     "reason": "the record gives the 8.0 mm nominal length (DR-060) without a tolerance; source the length tolerance from the insert supplier or measure the inserts"
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "heat-setting displaces melt and the ASA relaxes around the insert; the sink depth against the floor is not evidenced; the heat-set coupon on the H2D in ASA is the evidence"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-010-pocket-fit/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-010",
+   "title": "IF-010 GHA-0005 magnet pocket 10.6 +/-0.5 adhesive-filled clearance over the 10 mm disc magnet (DR-040)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-010"
+   },
+   "requirements": [
+    "REQ-007"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "critical_fit",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "adhesive"
+   ],
+   "note": "Closing dimension = pocket diameter minus magnet diameter (diametral). The magnet must enter (min 0); the radial gap is the epoxy bond line, which the Bison TDS quotes for a 1 mm layer (max 2.0 diametral). Pocket axis Z in the approved print pose.",
+   "requirement": {
+    "min": 0.0,
+    "max": 2.0,
+    "method": "worst_case",
+    "source": {
+     "kind": "datasheet",
+     "reference": "Bison Kombi Metaal TDS: gap filling very good, consumption quoted for a 1 mm layer",
+     "url": "https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf",
+     "accessed": "2026-11-25"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_pocket",
+     "category": "manufacture",
+     "description": "GHA-0005 magnet pocket 10.6 +/-0.5 (the FDM print band); hole axis Z",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "magnet_pocket"
+     },
+     "state": "as_manufactured",
+     "nominal": 10.6,
+     "tol_plus": 0.5,
+     "tol_minus": 0.5,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "hole_diameter_deviation"
+     },
+     "source": {
+      "kind": "decision",
+      "reference": "DR-040 adhesive-filled clearance pocket",
+      "decision": "DR-040"
+     }
+    },
+    {
+     "id": "B_magnet_od",
+     "category": "assembly",
+     "description": "generic N35 disc magnet (DR-061) diameter 10.0 +/-0.1 (ASM-007, assumed)",
+     "subject": {
+      "PN": "GHA-0102"
+     },
+     "state": "as_manufactured",
+     "nominal": 10.0,
+     "tol_plus": 0.1,
+     "tol_minus": 0.1,
+     "direction": -1,
+     "source": {
+      "kind": "estimate",
+      "reference": "ASM-007: supermagnete page summary, not verbatim",
+      "reason": "the tolerance was read through a page summary only"
+     }
+    },
+    {
+     "id": "C_adhesive",
+     "category": "adhesive",
+     "status": "unknown",
+     "reason": "the Bison TDS states no maximum bond line; the gap reaches 1.2 mm radial on the far side of a magnet against the wall. The magnet bond coupon (REQ-007) is a check before use, printed at 11.10 with the magnet against the wall"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-011-race-axial/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-011",
+   "title": "IF-011 class S outer race and threaded retaining ring, axial gap between the GHA-0114 flange and the GHA-0002 ring end",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-011"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "lost_function",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "thermal",
+    "deformation"
+   ],
+   "note": "detail-ring-thread: GHA-0114 is screwed hand tight onto the 6808DD outer race, which sits on the GHA-0002 lip. Closing dimension = gap between the GHA-0114 thread run-out face under its flange and the GHA-0002 ring end at the ring's thread crest = outer race width B (7.0) + GHA-0114 race face to run-out face there (5.49) - GHA-0002 lip face to ring end (12.2): nominal 0.29 mm (the flange underside itself clears by 0.4). It must stay above 0, or GHA-0114 would seat on the ring end instead of clamping the outer race and the race would keep axial play. The lock tooth engagement follows the same stack (0.4 to 0.72 mm, GHA-0114 _checks). Z-axis dimensions in the print poses (GHA-0002 lip face on the bed, DR-037; GHA-0114 top face on the bed).",
+   "requirement": {
+    "min": 0.05,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "GHA-0114 critical surface flange_gap and model.py _checks (detail-ring-thread, IF-011, IF-030)",
+     "reason": "GHA-0114 must clamp the outer race, never the ring end; 0.05 mm is kept as a running margin above contact"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_lip_to_end",
+     "category": "manufacture",
+     "description": "GHA-0002 lip face to ring end 12.2 (r8, ring end 46.7 on the 0.2 mm grid); orientation Z",
+     "subject": {
+      "PN": "GHA-0002",
+      "feature": "ring_end"
+     },
+     "state": "as_manufactured",
+     "nominal": 12.2,
+     "tol": 0.05,
+     "direction": -1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0002 r8 stations, both faces on the layer grid of one print",
+      "reason": "design-intent Z limit of two ledges of one print, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "B_race_width",
+     "category": "assembly",
+     "description": "NSK 6808DD outer ring width B 7.0, ISO 492 Normal 0/-0.12 mm for d over 30 to 50 mm",
+     "subject": {
+      "PN": "GHA-0101"
+     },
+     "state": "as_supplied",
+     "nominal": 7.0,
+     "tol_plus": 0.0,
+     "tol_minus": 0.12,
+     "direction": 1,
+     "source": {
+      "kind": "supplier",
+      "reference": "JTEKT bearing knowledge, tolerances of radial bearings (Tables 7-3/7-4): single width deviation 0/-0.120 mm for d over 30 to 50 mm, class Normal; read by study-retention 2026-11-27",
+      "url": "https://www.jtekt.co.jp/products/bearing/en/support/bearing-knowledge/7-1000.html",
+      "accessed": "2026-11-27"
+     }
+    },
+    {
+     "id": "C_race_to_flange",
+     "category": "manufacture",
+     "description": "GHA-0114 race face to its conical thread run-out face at the GHA-0002 crest radius 5.49, the face nearest the ring end (flange underside 5.6, critical surface flange_gap 5.5 to 5.7); orientation Z",
+     "subject": {
+      "PN": "GHA-0114",
+      "feature": "runout_face"
+     },
+     "state": "as_manufactured",
+     "nominal": 5.49,
+     "tol": 0.05,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0114 stations, both faces on the layer grid of one print",
+      "reason": "design-intent Z limit of two ledges of one print, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "D_lip_flatness",
+     "category": "deformation",
+     "description": "GHA-0002 lip face flatness 0.1; a high spot lifts the race and GHA-0114 away from the ring end",
+     "subject": {
+      "PN": "GHA-0002",
+      "feature": "lip_face"
+     },
+     "state": "as_manufactured",
+     "nominal": 0.0,
+     "tol_plus": 0.1,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "warp"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0002 critical surface race_stop flatness <= 0.1",
+      "reason": "design-intent flatness limit, not a calibration; no warp calibration exists"
+     }
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C over the 9.8 mm ASA ring height against the 7 mm steel race and the 3.2 mm ASA ring; no sourced CTE of asa_generic_fdm in the record"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-011-seat-fit/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-011-SEAT",
+   "title": "IF-011 class S radial fit of the 6808DD outer race in the GHA-0002 bearing seat (52 H7/h6 intent)",
+   "units": "mm",
+   "subject": {
+    "PN": "GHA-0002",
+    "feature": "bearing_seat"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "critical_fit",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "thermal"
+   ],
+   "note": "Closing dimension = seat bore minus bearing OD (diametral clearance). The record models the seat at 52.015 (mid H7). Hole axis Z in the approved print pose (DR-037). A negative closing dimension means the race does not enter the seat.",
+   "requirement": {
+    "min": 0.0,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "IF-011 locating_fit 52 H7/h6 and GHA-0002 critical surface seat_bore",
+     "reason": "the race must enter the seat by hand (clearance or line fit); no numeric requirement exists beyond the fit class"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_seat_bore",
+     "category": "manufacture",
+     "description": "GHA-0002 bearing seat bore 52 H7 [52.000, 52.030]; hole axis Z",
+     "subject": {
+      "PN": "GHA-0002",
+      "feature": "bearing_seat"
+     },
+     "state": "as_manufactured",
+     "nominal": 52.0,
+     "tol_plus": 0.03,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "hole_diameter_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "cad-fits fits.py 52 H7 (ISO 286-1:2010): 52.000 to 52.030",
+      "reason": "design-intent fit limits, not a calibration of the H2D; no hole_diameter_deviation calibration exists"
+     }
+    },
+    {
+     "id": "B_bearing_od",
+     "category": "assembly",
+     "description": "NSK 6808DD outer diameter 52 0/-0.013 (ISO Normal)",
+     "subject": {
+      "PN": "GHA-0101"
+     },
+     "nominal": 51.987,
+     "tol_plus": 0.013,
+     "tol_minus": 0.0,
+     "direction": -1,
+     "source": {
+      "kind": "standard",
+      "reference": "JTEKT bearing knowledge Table 7-3 (JIS B 1514-1 class 0 = ISO Normal), as cited in GHA-0101 part.yaml",
+      "url": "https://www.jtekt.co.jp/products/bearing/en/support/bearing-knowledge/7-1000.html",
+      "accessed": "2026-11-24",
+      "locator": "Table 7-3, outer diameter 0/-13 um for D over 50 to 80 mm"
+     }
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C, ASA seat against a steel race; no thermal analysis and no sourced CTE of asa_generic_fdm in the record"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-012-axial-play/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-012",
+   "title": "IF-012 class S inner-race axial play between flange shoulder and C-ring (0 to 0.45 mm, DR-038)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-012"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "loss_of_function",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "thermal",
+    "moisture",
+    "deformation"
+   ],
+   "note": "Closing dimension = axial play of the 6808DD inner race = (flange shoulder to outboard groove wall) - race width - C-ring thickness. Revised by detail-vseat-s with the 37.4 mm groove root; the axial stations are unchanged. Every face in this chain is horizontal in its print pose and lies on the 0.2 mm layer grid (ASM-006): the shoulder (layer 160 above the bed) and the outboard groove wall (layer 204) of GHA-0001, 8.8 mm = 44 layers apart, and the 1.6 mm ring, 8 layers, printed inboard face down. Z-tolerance assumption, stated here and not a capability: each Z length between two grid faces is taken to print at its nominal or up to half a layer (0.1 mm) short, never long; the bambu_h2d_owner profile has no Z or dimensional calibration (calibrations: []), so these are acceptance limits, enforced by insp_groove (shoulder to outboard wall 8.7 to 8.8) and ring_check (ring 1.5 to 1.6, largest reading), with the s-cring feeler check on the assembled play. The outboard wall is located directly from the shoulder (one -0.1/0 limit), not as a groove location plus a groove width. The flatness zones of the shoulder and of the ring's inboard face are not added: the race seats on the shoulder's high points, which also locate the outboard wall, and bears on the ring's high points, which the largest micrometer reading takes. With the race at 7.0 0/-0.12 (ISO 492 Normal, expected; not yet sourced, contributor B) the play is 0.10 to 0.42 mm.",
+   "requirement": {
+    "min": 0.0,
+    "max": 0.45,
+    "method": "worst_case",
+    "source": {
+     "kind": "decision",
+     "reference": "DR-038 C-ring axial play limit raised to 0.45 mm; 0 or more so the ring snaps in",
+     "decision": "DR-038"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_groove_outboard_wall",
+     "category": "manufacture",
+     "description": "GHA-0001 flange shoulder to outboard groove wall 8.8 -0.1/0 (44 layers); orientation Z (axial dimension of the vertical shaft axis, layer stacking direction)",
+     "subject": {
+      "PN": "GHA-0001",
+      "feature": "cring_abutment"
+     },
+     "state": "as_manufactured",
+     "nominal": 8.8,
+     "tol_plus": 0.0,
+     "tol_minus": 0.1,
+     "direction": 1,
+     "inspection": "insp_groove",
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0001 critical surface cring_seat outboard_wall_location 8.7 to 8.8, enforced by insp_groove",
+      "reason": "acceptance limits under the stated Z-tolerance assumption (half a layer short), not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "B_race_width",
+     "category": "assembly",
+     "description": "NSK 6808DD ring width B 7.0 (ISO 492 Normal 0/-0.12 mm, not in the record)",
+     "subject": {
+      "PN": "GHA-0101"
+     },
+     "status": "unknown",
+     "reason": "the record gives 40 x 52 x 7 mm only; the width tolerance (ISO 492 Normal, expected 0/-0.12 mm) has no cited source. Source it from the NSK 6808DD catalogue table or ISO 492:2014 delta Bs for class Normal, then add it as nominal 7.0 tol_minus 0.12"
+    },
+    {
+     "id": "C_cring_thickness",
+     "category": "manufacture",
+     "description": "GHA-0003 C-ring thickness t 1.6 -0.1/0 (8 layers); orientation Z (ring prints flat, thickness is the layer stacking direction)",
+     "subject": {
+      "PN": "GHA-0003",
+      "feature": "outboard_face"
+     },
+     "state": "as_manufactured",
+     "nominal": 1.6,
+     "tol_plus": 0.0,
+     "tol_minus": 0.1,
+     "direction": -1,
+     "inspection": "ring_thickness_check",
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0003 ring_thickness -0.1/0 and critical surface groove_wall_abutment 1.5 to 1.6, enforced by ring_thickness_check",
+      "reason": "acceptance limits under the stated Z-tolerance assumption, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "D_compliance",
+     "category": "deformation",
+     "status": "unknown",
+     "reason": "the ring and the outboard groove wall yield elastically under the REQ-002 axial pull at the pin, which opens the play under load; no stiffness analysis or test exists"
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C over the 8.8 mm ASA groove against the steel race and the ASA C-ring; no thermal analysis and no sourced CTE of asa_generic_fdm in the record"
+    },
+    {
+     "id": "M_moisture",
+     "category": "moisture",
+     "status": "unknown",
+     "reason": "dew and frost on an ASA part; no moisture-swelling value or test in the record"
+    },
+    {
+     "id": "S_assembly",
+     "category": "assembly",
+     "status": "unknown",
+     "reason": "seating of the C-ring against the groove wall and the race against the shoulder under hand assembly is not analysed"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-015-body-clearance/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-015",
+   "title": "IF-015 class S tongue body to fork lug clearance with a boss on the opposite lug (at least 0.35 mm)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-015"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "binding",
+   "relevant": [
+    "manufacture",
+    "thermal"
+   ],
+   "note": "Hanger pushed against one lug: its boss bears on that lug, so the far-side body clearance = fork gap - tongue width - one boss height (nominal 0.55). The near-side body clearance is the boss height itself (0.35 to 0.38), which meets 0.35 at its lower limit and is not a separate stack. All dimensions XY (fork gap, tongue sides and bosses stand in the layer plane).",
+   "requirement": {
+    "min": 0.35,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "IF-015 description and GHA-0005 critical surface body_clearance_px: tongue body keeps at least 0.35 mm from each lug",
+     "reason": "stated in the interface text and the part criterion; no requirement id carries the number"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_fork_gap",
+     "category": "manufacture",
+     "description": "GHA-0002 fork gap 9.8 H11 [9.800, 9.890]; orientation XY",
+     "subject": {
+      "PN": "GHA-0002",
+      "feature": "fork_side_plus"
+     },
+     "state": "as_manufactured",
+     "nominal": 9.8,
+     "tol_plus": 0.09,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "cad-fits fits.py 9.8 H11 (ISO 286-1:2010) and GHA-0002 drawing fork_slot 0/+0.09",
+      "reason": "design-intent limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "B_tongue_width",
+     "category": "manufacture",
+     "description": "GHA-0005 tongue width 8.9 h11 [8.81, 8.90]; orientation XY",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "tongue_side_px"
+     },
+     "state": "as_manufactured",
+     "nominal": 8.81,
+     "tol_plus": 0.09,
+     "tol_minus": 0.0,
+     "direction": -1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "cad-fits fits.py 8.9 h11 (ISO 286-1:2010) and GHA-0005 drawing tongue_width -0.09/0",
+      "reason": "design-intent limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "C_boss_height",
+     "category": "manufacture",
+     "description": "GHA-0005 thrust boss height 0.35 +0.03/0 on the lug side; orientation XY",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "boss_face_px"
+     },
+     "state": "as_manufactured",
+     "nominal": 0.35,
+     "tol_plus": 0.03,
+     "tol_minus": 0.0,
+     "direction": -1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0005 drawing boss_height_px 0/+0.03 and critical surface boss_height 0.35 to 0.38",
+      "reason": "design-intent limits, not a calibration of the H2D; a 0.35 mm proud boss is near the 0.4 mm nozzle width"
+     }
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C across a 9.8 mm ASA fork; no thermal analysis and no sourced CTE of asa_generic_fdm in the record"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-015-boss-running/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-015-BOSS",
+   "title": "IF-015 class S total axial side play of the hanger between the fork lugs over both bosses (boss running clearance 0.03 mm per side)",
+   "units": "mm",
+   "subject": {
+    "PN": "GHA-0005",
+    "feature": "boss_face_px"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "binding",
+   "relevant": [
+    "manufacture",
+    "thermal"
+   ],
+   "note": "Closing dimension = fork gap - tongue width - 2 boss heights = total side play of the hanger in the fork (nominal 0.20). The interface requires 0.03 mm per side with the hanger centred (the sweep pose), so the total is judged against 0.06. A hanger that slides to one lug leaves the whole play on the other side, so a per-side limit of 0.03 only describes the centred pose. XY dimensions.",
+   "requirement": {
+    "min": 0.06,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "IF-015 min_clearance_mm 0.03 per side (pair minimum) doubled for the two sides of a centred hanger",
+     "reason": "interpretation by the analyst: the record states 0.03 mm per side, the stack closes the sum of both sides"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_fork_gap",
+     "category": "manufacture",
+     "description": "GHA-0002 fork gap 9.8 H11 [9.800, 9.890]; orientation XY",
+     "subject": {
+      "PN": "GHA-0002",
+      "feature": "fork_side_plus"
+     },
+     "state": "as_manufactured",
+     "nominal": 9.8,
+     "tol_plus": 0.09,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "cad-fits fits.py 9.8 H11 (ISO 286-1:2010) and GHA-0002 drawing fork_slot 0/+0.09",
+      "reason": "design-intent limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "B_tongue_width",
+     "category": "manufacture",
+     "description": "GHA-0005 tongue width 8.9 h11 [8.81, 8.90]; orientation XY",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "tongue_side_px"
+     },
+     "state": "as_manufactured",
+     "nominal": 8.81,
+     "tol_plus": 0.09,
+     "tol_minus": 0.0,
+     "direction": -1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "cad-fits fits.py 8.9 h11 (ISO 286-1:2010) and GHA-0005 drawing tongue_width -0.09/0",
+      "reason": "design-intent limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "C_boss_plus",
+     "category": "manufacture",
+     "description": "GHA-0005 boss height on the plus side 0.35 +0.03/0; orientation XY",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "boss_face_px"
+     },
+     "state": "as_manufactured",
+     "nominal": 0.35,
+     "tol_plus": 0.03,
+     "tol_minus": 0.0,
+     "direction": -1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0005 drawing boss_height_px 0/+0.03",
+      "reason": "design-intent limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "D_boss_minus",
+     "category": "manufacture",
+     "description": "GHA-0005 boss height on the minus side 0.35 +0.03/0; orientation XY",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "boss_face_mx"
+     },
+     "state": "as_manufactured",
+     "nominal": 0.35,
+     "tol_plus": 0.03,
+     "tol_minus": 0.0,
+     "direction": -1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "dimensional_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0005 drawing boss_height_mx 0/+0.03",
+      "reason": "design-intent limits, not a calibration of the H2D"
+     }
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C across a 9.8 mm ASA fork; no thermal analysis and no sourced CTE of asa_generic_fdm in the record"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-018-hinge-fit/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-018",
+   "title": "IF-018 bush ID (assumed 5 H8) on the ISO 7379 shoulder 5 f9 (running fit, clearance 0.010 to 0.058)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-018"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "binding",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "thermal",
+    "wear"
+   ],
+   "note": "Closing dimension = bush bore minus shoulder diameter (diametral running clearance). The bush limits are an assumption, not supplier data (GHA-0118): ID 5 H8 as pressed in, 5.000 to 5.018. The ID after pressing into the crush ribs (IF-027) is not known and may close; this stack holds the free-state assumption only. The printed bore of GHA-0005 is no longer part of the fit (user decision 2026-11-27).",
+   "requirement": {
+    "min": 0.01,
+    "max": 0.058,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "cad-fits fits.py 5 H8/f9 (ISO 286-1:2010): clearance 10 to 58 um, IF-018 running_fit limits_mm",
+     "reason": "assumed bush ID class against the f9 shoulder; the only stated acceptance"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_bush_bore",
+     "category": "manufacture",
+     "description": "GHA-0118 bush ID 5 H8 [5.000, 5.018] as pressed in (assumed, unsourced)",
+     "subject": {
+      "PN": "GHA-0118",
+      "feature": "bore"
+     },
+     "nominal": 5.0,
+     "tol_plus": 0.018,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "source": {
+      "kind": "calculation",
+      "reference": "cad-fits fits.py 5 H8 (ISO 286-1:2010): 5.000 to 5.018",
+      "reason": "assumed class for a sintered ISO 2795 style bush; no supplier datasheet is in the record"
+     }
+    },
+    {
+     "id": "B_shoulder",
+     "category": "assembly",
+     "description": "J.W. Winco ISO 7379 shoulder d1 5 f9 [4.960, 4.990], ground",
+     "subject": {
+      "PN": "GHA-0103"
+     },
+     "nominal": 4.96,
+     "tol_plus": 0.03,
+     "tol_minus": 0.0,
+     "direction": -1,
+     "source": {
+      "kind": "supplier",
+      "reference": "J.W. Winco ISO 7379 stainless shoulder screws, catalogue p.1113: d1 5 f9",
+      "url": "https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf",
+      "accessed": "2026-11-24",
+      "locator": "metric table, d1 5 f9; limits 4.960 to 4.990 from ISO 286-1 via fits.py"
+     }
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C, sintered bronze bush on a stainless shoulder; no thermal analysis and no sourced bush grade or CTE in the record"
+    },
+    {
+     "id": "W_wear",
+     "category": "wear",
+     "status": "unknown",
+     "reason": "oiled sintered bronze on stainless over many swings and frost; no wear data, PV limit or test in the record"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-019-pocket-fit/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-019",
+   "title": "IF-019 GHA-0006 magnet pocket 10.6 +/-0.5 adhesive-filled clearance over the 10 mm disc magnet (DR-040)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-019"
+   },
+   "requirements": [
+    "REQ-007"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "critical_fit",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "adhesive"
+   ],
+   "note": "Closing dimension = pocket diameter minus magnet diameter (diametral). The magnet must enter (min 0); the radial gap is the epoxy bond line, which the Bison TDS quotes for a 1 mm layer (max 2.0 diametral). Pocket axis Z in the approved print pose.",
+   "requirement": {
+    "min": 0.0,
+    "max": 2.0,
+    "method": "worst_case",
+    "source": {
+     "kind": "datasheet",
+     "reference": "Bison Kombi Metaal TDS: gap filling very good, consumption quoted for a 1 mm layer",
+     "url": "https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf",
+     "accessed": "2026-11-25"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_pocket",
+     "category": "manufacture",
+     "description": "GHA-0006 magnet pocket 10.6 +/-0.5 (the FDM print band); hole axis Z",
+     "subject": {
+      "PN": "GHA-0006",
+      "feature": "magnet_pocket"
+     },
+     "state": "as_manufactured",
+     "nominal": 10.6,
+     "tol_plus": 0.5,
+     "tol_minus": 0.5,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "hole_diameter_deviation"
+     },
+     "source": {
+      "kind": "decision",
+      "reference": "DR-040 adhesive-filled clearance pocket",
+      "decision": "DR-040"
+     }
+    },
+    {
+     "id": "B_magnet_od",
+     "category": "assembly",
+     "description": "generic N35 disc magnet (DR-061) diameter 10.0 +/-0.1 (ASM-007, assumed)",
+     "subject": {
+      "PN": "GHA-0102"
+     },
+     "state": "as_manufactured",
+     "nominal": 10.0,
+     "tol_plus": 0.1,
+     "tol_minus": 0.1,
+     "direction": -1,
+     "source": {
+      "kind": "estimate",
+      "reference": "ASM-007: supermagnete page summary, not verbatim",
+      "reason": "the tolerance was read through a page summary only"
+     }
+    },
+    {
+     "id": "C_adhesive",
+     "category": "adhesive",
+     "status": "unknown",
+     "reason": "the Bison TDS states no maximum bond line; the gap reaches 1.2 mm radial on the far side of a magnet against the wall. The magnet bond coupon (REQ-007) is a check before use, printed at 11.10 with the magnet against the wall"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-022-lug-bore-fit/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-022",
+   "title": "IF-022 class S ring lug crush-rib bore on the ISO 7379 shoulder 5 f9 (locating fit, 0.01 to 1.04 mm interference)",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-022"
+   },
+   "requirements": [
+    "REQ-007",
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "critical_fit",
+   "relevant": [
+    "manufacture",
+    "assembly",
+    "thermal"
+   ],
+   "note": "detail-ring-thread: closing dimension = lug rib-tip circle minus shoulder diameter (negative is interference). The ribs must grip the shoulder at every print (closing at most 0) and crush at most 70 % of their 0.775 mm height on each side (closing at least -1.085). The rib-tip circle 4.45 carries the DR-042 band of +/-0.5 mm; the bore axis lies in the layer plane (XY).",
+   "requirement": {
+    "min": -1.085,
+    "max": 0.0,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "GHA-0002 critical surface lug_ribs and model.py _pin_checks (detail-ring-thread, IF-022 locating_fit limits_mm)",
+     "reason": "a light locating interference at every print, with at most 70 % of the rib height crushed so the displaced rib stays clear"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_rib_tips",
+     "category": "manufacture",
+     "description": "GHA-0002 lug rib-tip circle 4.45 +/-0.5 (DR-042 band); hole axis in the layer plane, orientation XY",
+     "subject": {
+      "PN": "GHA-0002",
+      "feature": "lug_rib_tip"
+     },
+     "state": "as_manufactured",
+     "nominal": 4.45,
+     "tol": 0.5,
+     "direction": 1,
+     "capability": {
+      "profile": "bambu_h2d_owner",
+      "characteristic": "hole_diameter_deviation"
+     },
+     "source": {
+      "kind": "calculation",
+      "reference": "GHA-0002 critical surface lug_ribs 3.95 to 4.95 (DR-042 print band)",
+      "reason": "design-intent limits, not a calibration of the H2D; no hole_diameter_deviation calibration exists"
+     }
+    },
+    {
+     "id": "B_shoulder",
+     "category": "assembly",
+     "description": "J.W. Winco ISO 7379 shoulder d1 5 f9 [4.960, 4.990], ground",
+     "subject": {
+      "PN": "GHA-0103"
+     },
+     "nominal": 4.96,
+     "tol_plus": 0.03,
+     "tol_minus": 0.0,
+     "direction": -1,
+     "source": {
+      "kind": "supplier",
+      "reference": "J.W. Winco ISO 7379 stainless shoulder screws, catalogue p.1113: d1 5 f9",
+      "url": "https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf",
+      "accessed": "2026-11-24",
+      "locator": "metric table, d1 5 f9; limits 4.960 to 4.990 from ISO 286-1 via fits.py"
+     }
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C, ASA ribs on a stainless shoulder; no thermal analysis and no sourced CTE of asa_generic_fdm in the record"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-023-cring-seat/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-023",
+   "title": "IF-023 class S C-ring 37.4 +/-0.5 on the 37.4 +/-0.5 groove root, overlap of the ring on the outboard groove wall",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-023"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "critical_fit",
+   "relevant": [
+    "manufacture",
+    "thermal"
+   ],
+   "note": "Rewritten by detail-vseat-s: no ISO class applies to the printed ring bore or the printed groove root (DR-042 band +/-0.5 mm on each), so the fit itself runs from 1.0 mm loose to 1.0 mm spread on the diameter. What the seat must keep is the ring's bearing on the outboard groove wall that backs it (the C-ring abutment of IF-012). Closing dimension = end land diameter minus ring bore diameter: the diametral overlap of the ring's outboard face on that wall with the ring centred. When the ring is spread over the root its inner edge lies on the root and the overlap is the full wall, land minus root, at least 1.0 mm (0.5 mm radially); when it is loose it can sit up to 0.5 mm off centre, which uses the overlap on one side only. Ring bore axis Z (ring prints flat); land and root are cylinders of the collar printed with the shaft axis vertical (XY sizes). The ring OD against the seal (da max 42.0) is an acceptance limit of GHA-0003 (ring_od_max), not stacked here.",
+   "requirement": {
+    "min": 0.0,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "IF-012 retaining ring: the C-ring must bear on the outboard groove wall all round to locate the inner race",
+     "reason": "a positive overlap with the ring centred keeps its outboard face on the wall all round; zero or less leaves the ring free to roll past the wall"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_end_land",
+     "category": "manufacture",
+     "description": "GHA-0001 end land 39.4 +/-0.5 (the top of the outboard groove wall); external cylinder, XY",
+     "subject": {
+      "PN": "GHA-0001",
+      "feature": "end_land"
+     },
+     "state": "as_manufactured",
+     "nominal": 39.4,
+     "tol": 0.5,
+     "direction": 1,
+     "inspection": "insp_land",
+     "source": {
+      "kind": "decision",
+      "reference": "GHA-0001 critical surface race_pass land_diameter 38.9 to 39.9, enforced by insp_land",
+      "decision": "DR-042"
+     }
+    },
+    {
+     "id": "B_ring_bore",
+     "category": "manufacture",
+     "description": "GHA-0003 C-ring bore 37.4 +/-0.5; hole axis Z (ring prints flat)",
+     "subject": {
+      "PN": "GHA-0003",
+      "feature": "ring_bore"
+     },
+     "state": "as_manufactured",
+     "nominal": 37.4,
+     "tol": 0.5,
+     "direction": -1,
+     "inspection": "ring_check",
+     "source": {
+      "kind": "decision",
+      "reference": "GHA-0003 critical surface groove_seat ring_bore_fit 36.9 to 37.9, enforced by ring_check",
+      "decision": "DR-042"
+     }
+    },
+    {
+     "id": "T_thermal",
+     "category": "thermal",
+     "status": "unknown",
+     "reason": "-10 to 40 deg C, ASA ring on an ASA groove; no thermal analysis and no sourced CTE of asa_generic_fdm in the record"
+    }
+   ]
+  },
+  {
+   "file": "hw/analysis/cases/if-027-bush-seat/case.yaml",
+   "intent_version": 2,
+   "id": "STK-IF-027",
+   "title": "IF-027 class S bush OD (assumed 8 s6) on the GHA-0005 crush-rib tips 7.523 +/-0.5, diametral interference",
+   "units": "mm",
+   "subject": {
+    "interface": "IF-027"
+   },
+   "requirements": [
+    "REQ-009"
+   ],
+   "dimension_state": "assembled",
+   "consequence": "critical_fit",
+   "relevant": [
+    "manufacture",
+    "assembly"
+   ],
+   "note": "DR-042 rule on the bush seat: no ISO class applies to the printed rib-tip circle (+/-0.5 mm band). Closing dimension = bush OD minus rib-tip circle: the diametral interference of the ribs on the bush. The bush OD limits are an assumption (8 s6, 8.023 to 8.032), not supplier data (GHA-0118). The model seat is built so the least bush meets the tips line to line at the +0.5 mm print (0.000) and the largest crushes them 1.009 mm at the -0.5 mm print, 68 % of the 0.739 mm rib height (the seat rule allows 70 %).",
+   "requirement": {
+    "min": 0.0,
+    "max": 1.05,
+    "method": "worst_case",
+    "source": {
+     "kind": "calculation",
+     "reference": "GHA-0005 model.py _check_seat: lower bound line to line, upper bound about 1.0 mm on the diameter (DR-042 seat rule)",
+     "reason": "the bush must be held at every print (no clearance) and the ribs must not be crushed beyond 70 % of their height"
+    }
+   },
+   "contributors": [
+    {
+     "id": "A_bush_od",
+     "category": "assembly",
+     "description": "GHA-0118 bush OD 8 s6 [8.023, 8.032] (assumed, unsourced)",
+     "subject": {
+      "PN": "GHA-0118",
+      "feature": "outer"
+     },
+     "nominal": 8.023,
+     "tol_plus": 0.009,
+     "tol_minus": 0.0,
+     "direction": 1,
+     "source": {
+      "kind": "calculation",
+      "reference": "cad-fits fits.py 8 s6 (ISO 286-1:2010): 8.023 to 8.032",
+      "reason": "assumed class for a sintered ISO 2795 style bush; no supplier datasheet is in the record"
+     }
+    },
+    {
+     "id": "B_rib_tip",
+     "category": "manufacture",
+     "description": "GHA-0005 rib-tip circle 7.523 +/-0.5; hole axis X in the layer plane (print pose DR-037)",
+     "subject": {
+      "PN": "GHA-0005",
+      "feature": "crush_rib_tip"
+     },
+     "state": "as_manufactured",
+     "nominal": 7.523,
+     "tol": 0.5,
+     "direction": -1,
+     "inspection": "bush_rib_tip_check",
+     "source": {
+      "kind": "decision",
+      "reference": "GHA-0005 critical surface bush_ribs rib_tip_circle 7.023 to 8.023, enforced by bush_rib_tip_check",
+      "decision": "DR-042"
+     }
+    }
+   ]
+  }
+ ]
+}

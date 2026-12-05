@@ -1,0 +1,1462 @@
+{
+ "decisions": [
+  {
+   "id": "DR-001",
+   "file": "hw/decisions/DR-001-intent-gate-shaft-root-anchor-with-dovetail-guide.md",
+   "title": "INTENT gate: shaft-root anchor with dovetail guide",
+   "status": "accepted",
+   "date": "2026-11-23",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": {
+    "from": "intent",
+    "to": "specify"
+   },
+   "gate": {
+    "gate": "intent",
+    "state": "approved",
+    "version": null
+   },
+   "summary": "The harness from the OTA power box to the battery under the tripod must not snag during slews or meridian flips and should move as little as possible. Research (Wave 150i manual, FLO listings, PHD2 manual) gave a \u00d820 mm x 314 mm counterweight shaft, a security-cap end stop and a 5 A saddle AUX PWR port. Every point on the counterweight shaft lies on the Dec axis, and the shaft root is nearest the RA axis (lead's geometric reasoning). selection.py assessed the candidates as conditional (.cad-work/selection-intent-3.json, input_sha256 1a15e91dc22574c2b5b2fc340f479eb928c9f024c41633b6364f7574e6154",
+   "refs": [
+    "REQ-001",
+    "REQ-006"
+   ]
+  },
+  {
+   "id": "DR-002",
+   "file": "hw/decisions/DR-002-flow-profile.md",
+   "title": "Flow profile",
+   "status": "accepted",
+   "date": "2026-11-23",
+   "makers": [],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The user answered the project-start questions (cad-flow `flow_profile.py questions`) at INTENT. `product.yaml` `flow.profile` records the answers. The lead showed the user each question with its default: `user` marks an answer the user gave, `asked-accepted-default` a default the user accepted, and `stated` the motion sweep, which runs once a joint moves and is never asked.",
+   "refs": []
+  },
+  {
+   "id": "DR-003",
+   "file": "hw/decisions/DR-003-controlled-breakaway-and-generic-mount-scope.md",
+   "title": "Controlled breakaway and generic-mount scope",
+   "status": "accepted",
+   "date": "2026-11-23",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "At the open VARIANT gate the user stated that the holder must suit any GEM with a counterweight shaft, so no Wave 150i fact may be relied on, and that any serious strain should cause a drop. That supersedes the earlier firm-hold answer to Q-015. A generic design cannot set a release force by cable friction, and the Wave 150i publishes no torque or overload figure (Q-024).",
+   "refs": [
+    "REQ-001",
+    "REQ-007",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-004",
+   "file": "hw/decisions/DR-004-variant-gate-d-shaft-root-swivel.md",
+   "title": "VARIANT gate: D shaft-root swivel",
+   "status": "accepted",
+   "date": "2026-11-23",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": {
+    "from": "concept",
+    "to": "layout"
+   },
+   "gate": {
+    "gate": "variant",
+    "state": "approved",
+    "version": null
+   },
+   "summary": "Two L0 concept variants of the generic breakaway harness holder were shown in the concept viewer (hw/concept/gem-harness-anchor.scene.json, close-up view of the counterweight shaft): D with a swivel ring and B with a fixed clamp, each with a magnetic drop cradle in a cone seat. The lead recommended D for the generic scope, because the swivel works whether or not a mount's shaft spins with Dec.",
+   "refs": [
+    "REQ-001",
+    "REQ-007",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-005",
+   "file": "hw/decisions/DR-005-gimbal-cradle-and-firm-dovetail-clamp.md",
+   "title": "Gimbal cradle and firm dovetail clamp",
+   "status": "accepted",
+   "date": "2026-11-23",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "source-release-magnets found that a magnet pair releases sideways at about 20 % of its pull-off force (SAFE-04/05), so a tilted shaft could drop the cradle under its own weight. The user proposed a free rotating ring captured on the shaft collar, with a print-in-place hinge hanging the magnet coupling, so the magnets always face the load. The lead's kinematic estimate (.cad-work/lead/gimbal_kinematics.py) gives a needed hinge swing of -19 to +70 deg for latitudes of 20 deg and above with up to 20 deg of past-meridian tracking, and a ring turn of 80 to 180 deg relative to the collar in a meridi",
+   "refs": [
+    "DR-004",
+    "REQ-007",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-006",
+   "file": "hw/decisions/DR-006-snap-ring-capture-and-pinned-hinge.md",
+   "title": "Snap-ring capture and pinned hinge",
+   "status": "accepted",
+   "date": "2026-11-23",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-005 left the ring capture and the hinge construction open. The lead proposed a one-print gimbal; the user asked how a snap ring and print-in-place would compare, and whether a print-in-place ball joint would be better. source-gimbal-joints found: print-in-place gaps of 0.3 to 0.5 mm with first-layer squish as the main fusion risk (Prusa KB, Hubs); printed pins under 5 mm are weak (Hubs); DIN 71802 ball joints rotate only 15 to 18 deg (Ganter); no ASA snap-fit strain allowable is published in the Bayer guide.",
+   "refs": [
+    "DR-005",
+    "REQ-007",
+    "REQ-009"
+   ]
+  },
+  {
+   "id": "DR-007",
+   "file": "hw/decisions/DR-007-ring-bearing-and-shaft-clamp-hub.md",
+   "title": "Ring bearing and shaft clamp hub",
+   "status": "accepted",
+   "date": "2026-11-23",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "Q-027: a printed plain bearing would hold the cradle about 9 to 14 deg off plumb (mu 0.5 to 0.78 transferred from moulded ABS data, 17 mm journal radius, 55 mm hang). The user has AXK3552 and AXK3047 needle thrust bearings with AS washers; those carry axial load only. The user then asked whether a bearing fits with the snap ring, whether one bearing is enough, and how the clamp can grip the shaft without distorting the bearing seat.",
+   "refs": [
+    "REQ-008",
+    "REQ-009"
+   ]
+  },
+  {
+   "id": "DR-008",
+   "file": "hw/decisions/DR-008-heat-set-inserts-for-threaded-joints.md",
+   "title": "Heat-set inserts for threaded joints",
+   "status": "accepted",
+   "date": "2026-11-23",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The L1 layout first used captive hex nuts for the collar pinch screw and the dovetail thumb screw. The user asked for heat-set inserts.",
+   "refs": [
+    "GHA-0107",
+    "GHA-0109",
+    "REQ-002",
+    "REQ-004"
+   ]
+  },
+  {
+   "id": "DR-009",
+   "file": "hw/decisions/DR-009-compact-gimbal-pendulum.md",
+   "title": "Compact gimbal pendulum",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The L1 layout's cradle bottom hung 70.5 mm below the hinge pin, so at +70 deg (20 deg latitude) the cradle reached about 105 mm from the mount face toward the counterweight. The lead offered three compaction options (estimates).",
+   "refs": [
+    "REQ-008",
+    "REQ-009"
+   ]
+  },
+  {
+   "id": "DR-010",
+   "file": "hw/decisions/DR-010-drop-the-dovetail-guide.md",
+   "title": "Drop the dovetail guide",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The layout carried a firm M5 dovetail clamp guide (DR-005). The user judged that users already have enough ways to strap cables to an OTA.",
+   "refs": [
+    "DR-005",
+    "DR-008",
+    "GHA-0008",
+    "GHA-0010",
+    "GHA-0108",
+    "GHA-0109",
+    "GHA-0111",
+    "GHA-0904",
+    "GHA-0906",
+    "GHA-0907",
+    "GHA-0908",
+    "IF-003",
+    "IF-004",
+    "IF-008"
+   ]
+  },
+  {
+   "id": "DR-011",
+   "file": "hw/decisions/DR-011-thin-printed-coupling-shim-with-a-wall-waiver.md",
+   "title": "Thin printed coupling shim with a wall waiver",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The user asked for solid printed shims to fine-tune the magnetic release force, removable to check magnet polarity. The L1 form check fails a 0.4 mm shim against the 1.2 mm structural-wall guideline for a 0.4 mm nozzle (fdm.nozzle.d0_4), and the additive check exempts only tooth tips, chamfers, fillets, decorations, text and knurls. The lead offered four options.",
+   "refs": [
+    "GHA-0011",
+    "REQ-007"
+   ]
+  },
+  {
+   "id": "DR-012",
+   "file": "hw/decisions/DR-012-shaft-size-classes-with-adapter-sleeves.md",
+   "title": "Shaft size classes with adapter sleeves",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "source-shaft-sizes found counterweight shafts from 18 to 50 mm over 27 GEMs: 26 % at 18 to 25 mm, 41 % at 26 to 32 mm, 15 % at 33 to 40 mm and 19 % above 40 mm (manufacturer and retailer pages; some inferred from counterweight bores). The user proposed designing one collar at the largest size and adapting smaller shafts with couplers or sleeves.",
+   "refs": [
+    "REQ-002",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-013",
+   "file": "hw/decisions/DR-013-class-s-on-a-6808-bearing.md",
+   "title": "Class S on a 6808 bearing",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-012 capped class S at 20 mm because a 25 mm shaft in the 6807 collar leaves no wall under the relief groove. The user asked why S could not reach 25 mm; the lead showed the wall table and offered a 6808 bearing or thinner walls.",
+   "refs": [
+    "DR-012",
+    "GHA-0012",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-014",
+   "file": "hw/decisions/DR-014-use-case-confirmed.md",
+   "title": "Use case confirmed",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The LAYOUT gate check (evidence.py check --stage layout on v1) reports intent.use_case@product as unresolved: a final material and process recommendation needs a confirmed use case. The lead summarised the recorded use case after correcting three stale lines to the accepted DR-003 (generic counterweight-shaft scope) and DR-010 (no dovetail guide).",
+   "refs": [
+    "DR-003",
+    "DR-010"
+   ]
+  },
+  {
+   "id": "DR-015",
+   "file": "hw/decisions/DR-015-class-m-on-a-6810-bearing-class-l-deferred.md",
+   "title": "Class M on a 6810 bearing, class L deferred",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-013 put class S on a 6808 and left the M and L bearings open (Q-029). The lead proposed M on a 6810 (50 x 65 x 7) and L on a 6813 (65 x 85 x 10) from the rule that the bearing bore is at least the largest shaft plus 15 mm, and recommended against splitting L: a second L bearing and print set would serve few mounts, while a thick sleeve at the small end of L is only clamped in compression. L costs a ring of about 92 mm and a hinge about 16 mm lower, so roughly 110 mm counterweight distance (lead estimate, not modelled).",
+   "refs": [
+    "DR-013",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-016",
+   "file": "hw/decisions/DR-016-evidence-policy-cad-and-simulation-claims-only.md",
+   "title": "Evidence policy: CAD and simulation claims only",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "Q-011 asks what a release may claim. The LAYOUT gate needs the use case final-ready, which needs the evidence policy. The release endpoint is CAD only (STEP AP242, drawings, EBOM, verification, docs), and other people will build it.",
+   "refs": []
+  },
+  {
+   "id": "DR-017",
+   "file": "hw/decisions/DR-017-provisional-layout-gate-on-v2.md",
+   "title": "Provisional LAYOUT gate on v2",
+   "status": "proposed",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "layout",
+    "to": "parts"
+   },
+   "gate": {
+    "gate": "layout_freeze",
+    "state": "provisional",
+    "version": "v2"
+   },
+   "summary": "Commit batch v2 lays out classes S (6808, 20 mm reference shaft with sleeve) and M (6810, 35 mm reference shaft) in one record (DR-015 and the user's 2026-11-24 answer to lay M out in the same record). The M joints J-003 and J-004 are coupled 1:1 to J-001 and J-002 so one sweep covers both stations over the same gimbal range; physically each kit moves on its own. Changes since v1: class M parts GHA-0021 to GHA-0024 and GHA-0121, references GHA-0911 and GHA-0913, a two-lobe mount face GHA-0902, shared coupling parts placed as occurrences per station, the revised tie tab (28 mm tie bands, tapere",
+   "refs": [
+    "DR-015",
+    "GHA-0012",
+    "GHA-0021",
+    "GHA-0024",
+    "GHA-0121",
+    "GHA-0902",
+    "GHA-0911",
+    "GHA-0913"
+   ]
+  },
+  {
+   "id": "DR-018",
+   "file": "hw/decisions/DR-018-provisional-layout-gate-on-v2-voided.md",
+   "title": "Provisional LAYOUT gate on v2 voided",
+   "status": "rejected",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "layout",
+    "to": "parts"
+   },
+   "gate": {
+    "gate": "layout_freeze",
+    "state": "void",
+    "version": "v2"
+   },
+   "summary": "The full check of v2 (evidence.py run --scope full --stage layout) failed at its form step, so DR-017 is void. Fail outcomes in the form packet: process.fdm.geometry@GHA-0011 (0.4 mm shim against the 1.2 mm wall guideline, DR-011); purchase.identity of the customer-furnished references GHA-0902, GHA-0903, GHA-0905, GHA-0911, GHA-0913 (no designation or part number); purchase.mounting of the occurrence-placed GHA-0102 to GHA-0107, GHA-0110 and GHA-0905 (no assembly operation names each occurrence). The full-check form step judges the packet's outcomes and does not read findings.yaml disposition",
+   "refs": [
+    "DR-011",
+    "DR-017",
+    "GHA-0011",
+    "GHA-0102",
+    "GHA-0107",
+    "GHA-0110",
+    "GHA-0902",
+    "GHA-0903",
+    "GHA-0905",
+    "GHA-0911",
+    "GHA-0913"
+   ]
+  },
+  {
+   "id": "DR-019",
+   "file": "hw/decisions/DR-019-bought-tape-shim-replaces-the-printed-shim.md",
+   "title": "Bought tape shim replaces the printed shim",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-011 chose a 0.4 mm printed ASA shim and waived its 1.2 mm wall fail. The full check of v2 cannot pass that fail: its form step judges the packet outcomes and does not read findings.yaml dispositions (DR-018, .cad-work/lead/tool-issues.md). The user asked for a bought shim instead. The sourcing researcher compared tesa 50600 (PET, silicone adhesive, 80 um), tesa 61126 (PET, 125 um) and Polyfluor PTFE tape SPF; all are non-magnetic.",
+   "refs": [
+    "DR-011",
+    "DR-018",
+    "GHA-0011",
+    "REQ-007"
+   ]
+  },
+  {
+   "id": "DR-020",
+   "file": "hw/decisions/DR-020-provisional-layout-gate-on-v3.md",
+   "title": "Provisional LAYOUT gate on v3",
+   "status": "proposed",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "layout",
+    "to": "parts"
+   },
+   "gate": {
+    "gate": "layout_freeze",
+    "state": "provisional",
+    "version": "v3"
+   },
+   "summary": "v3 fixes the causes that voided DR-017 (DR-018): the bought tesa 50600 tape shim replaces the printed shim (DR-019); assembly.yaml records 47 operations with acceptance features, so every occurrence of a bought part is mounted (Q-031), with fit interfaces IF-010 to IF-014 for the magnet pockets, the bearing housings and journals; the customer-furnished references carry an open order code. Geometry is unchanged from v2 apart from the flat 0.40 mm shim stack.",
+   "refs": [
+    "DR-017",
+    "DR-018",
+    "DR-019",
+    "GHA-0001",
+    "GHA-0006",
+    "GHA-0012",
+    "GHA-0021",
+    "GHA-0024",
+    "IF-010",
+    "IF-014"
+   ]
+  },
+  {
+   "id": "DR-021",
+   "file": "hw/decisions/DR-021-provisional-layout-gate-on-v3-voided.md",
+   "title": "Provisional LAYOUT gate on v3 voided",
+   "status": "rejected",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "layout",
+    "to": "parts"
+   },
+   "gate": {
+    "gate": "layout_freeze",
+    "state": "void",
+    "version": "v3"
+   },
+   "summary": "The full check of v3 passed validate, the form check and the static check over every pair, then failed in the full sweep: at J-001/J-003 = +-180 deg with J-002/J-004 = +70 deg the tie tab and tie-2 of each class intersect the collar's clamp boss, pinch screw and heat-set insert (S: tab vs GHA-0001 382 mm3; M: tab vs GHA-0021 333 mm3). The swivel reaches 180 deg because the collar may be clamped with its boss in any orientation and the shaft rolls under the hanging ring, so the boss can sit at the bottom where the tab swings toward the counterweight. The commit-stage smoke sweep does not pose t",
+   "refs": [
+    "DR-007",
+    "DR-020",
+    "GHA-0001",
+    "GHA-0021",
+    "IF-011",
+    "IF-013"
+   ]
+  },
+  {
+   "id": "DR-022",
+   "file": "hw/decisions/DR-022-provisional-layout-gate-on-v4.md",
+   "title": "Provisional LAYOUT gate on v4",
+   "status": "proposed",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "layout",
+    "to": "parts"
+   },
+   "gate": {
+    "gate": "layout_freeze",
+    "state": "provisional",
+    "version": "v4"
+   },
+   "summary": "v4 fixes the sweep collision that voided DR-020 (DR-021): each collar's clamp hub now sits on the mount side of the bearing (hub, relief groove, flange, bearing journal, C-ring groove, end shoulder), so at a +70 deg hinge pose the tie tab meets only the C-ring and journal end whatever the swivel angle; the collar, TPU ring and sleeve start 11.5 mm from the mount face and the pinch screw and insert move to y = 20.5 mm. The ring-to-bearing fit is the light press of DR-007 again (IF-011, IF-013, H7/n6). It keeps v3's bought tape shim (DR-019), the 47 assembly operations and the fit interfaces IF-",
+   "refs": [
+    "DR-007",
+    "DR-019",
+    "DR-020",
+    "DR-021",
+    "GHA-0002",
+    "GHA-0003",
+    "GHA-0005",
+    "GHA-0006",
+    "GHA-0022",
+    "GHA-0023",
+    "IF-010",
+    "IF-011",
+    "IF-013",
+    "IF-014"
+   ]
+  },
+  {
+   "id": "DR-023",
+   "file": "hw/decisions/DR-023-unproved-between-sample-intervals-of-the-v4-sweep-accepted.md",
+   "title": "Unproved between-sample intervals of the v4 sweep accepted",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The v4 full sweep (.cad-work/evidence-run/v4-full-5ab56fad/sweep.full.out, bundle hw/motion/v4/sweep) found no collision over 44 poses; its between-sample check (0.25 deg grid, conditional, not rigorous) proved 44,545 of 45,448 intervals and left 903 unproved, none with a finding. They involve 44 pairs: pairs that touch by design and move as one rigid group (magnets on the shims, nuts on washers, ties on tabs, screw in collar, C-rings on bearings) and moving pairs whose sampled minimum is 2.0 mm or more, plus the mount face and the 50 mm bundle stub (0.6 mm, a reference-geometry artifact). A p",
+   "refs": []
+  },
+  {
+   "id": "DR-024",
+   "file": "hw/decisions/DR-024-layout-freeze-on-v4.md",
+   "title": "LAYOUT freeze on v4",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": {
+    "from": "layout",
+    "to": "parts"
+   },
+   "gate": {
+    "gate": "layout_freeze",
+    "state": "approved",
+    "version": "v4"
+   },
+   "summary": "Human LAYOUT gate on v4, after the provisional gate DR-022 and its full check. v4 lays out the class S kit (6808, 20 mm reference shaft with sleeve) and the class M kit (6810, 35 mm reference shaft) with the shared hanger, bought tesa 50600 tape shim (DR-019), tie tab, magnets, hinge hardware and releasable ties; each collar's clamp hub sits on the mount side of the bearing (DR-021). Full check (.cad-work/lead/evidence-v4-full.json): validate, form, static check over every pair, full sweep and default motion render pass, and the layout gate passes (evidence.py check --stage layout). BOM: 27 PN",
+   "refs": [
+    "DR-019",
+    "DR-021",
+    "DR-022",
+    "DR-023",
+    "IF-001",
+    "IF-014",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-025",
+   "file": "hw/decisions/DR-025-bearing-outer-race-retained-by-a-printed-snap-in-plate.md",
+   "title": "Bearing outer race retained by a printed snap-in plate",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The ring holds the 6808/6810 outer race with a lip on its mount side. A load on the ring toward the counterweight (about 0.94 x the harness weight at a +70 deg hinge pose) runs lip, outer race, balls, inner race, C-ring and collar, so it is carried. A load toward the mount (about 0.26 x the weight at the -15 deg limit, plus snag components) would slide the ring off the outer race: the collar flange and C-ring (radius 21 mm) are smaller than the ring bore (24 mm), and the clamp boss would only stop it after about 7 mm. The light press fit cannot be counted on (catalogue OD 0/-13 um in an H7 bor",
+   "refs": [
+    "DR-007",
+    "GHA-0007",
+    "GHA-0027",
+    "IF-011",
+    "IF-013",
+    "REQ-009"
+   ]
+  },
+  {
+   "id": "DR-026",
+   "file": "hw/decisions/DR-026-magnets-bonded-in-epoxy.md",
+   "title": "Magnets bonded in epoxy",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "Each of the 8 magnets is pulled out of its pocket by its partner on every release, about 25 N at contact (supplier adhesive force, unverified, source-coupling SC-02). The 10 H7/n6 printed press fit is not shown to hold that, and the magnet tolerance is unrecorded.",
+   "refs": [
+    "DR-003",
+    "IF-010",
+    "REQ-007"
+   ]
+  },
+  {
+   "id": "DR-027",
+   "file": "hw/decisions/DR-027-provisional-parts-gate-on-v6.md",
+   "title": "Provisional PARTS gate on v6",
+   "status": "proposed",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "provisional",
+    "version": "v6"
+   },
+   "summary": "v6 integrates the L2 deliveries of part-collars (GHA-0001, 0021, 0003, 0023), part-shaft-adapters (GHA-0004, 0024, 0012) and part-gimbal / part-gimbal-r2 (GHA-0002, 0022, 0005, 0006, new retaining plates GHA-0007, 0027), the sourcing rounds for every bought part (NSK 6808DD/6810DDU, Fabory/RVS Paleis/J.W. Winco fasteners, CNC Kitchen TC-M4x8.1, tesa 50600, HellermannTyton RT250S replacing the discontinued REL250S), the user decisions DR-025 (snap-in bearing retaining plate) and DR-026 (epoxy-bonded magnets), and the customer-furnished reference facts. A full scratch sweep of this geometry (.ca",
+   "refs": [
+    "DR-025",
+    "DR-026",
+    "GHA-0001",
+    "GHA-0002",
+    "GHA-0004",
+    "GHA-0007"
+   ]
+  },
+  {
+   "id": "DR-028",
+   "file": "hw/decisions/DR-028-provisional-parts-gate-on-v6-voided.md",
+   "title": "Provisional PARTS gate on v6 voided",
+   "status": "rejected",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "void",
+    "version": "v6"
+   },
+   "summary": "The v6 full check passed (.cad-work/lead/evidence-v6-full.json), but the L2 DFM light review returned MAJOR: DFM-ASM-01, the recorded operations seat the bearing on the collar journal (s-bearing, m-bearing) before the ring goes over it (s-ring, m-ring), which cannot be assembled because the ring lip (48 / 61 mm) is smaller than the bearing outer diameter (52 / 65 mm) and the clamp boss blocks the ring from the mount side. Minor and unknown findings: the collar support plan names only part of the boss underside (DFM-SUP-01), the C-ring and retaining-plate fits have no clearance for FDM (DFM-RET",
+   "refs": [
+    "DR-027"
+   ]
+  },
+  {
+   "id": "DR-029",
+   "file": "hw/decisions/DR-029-provisional-parts-gate-on-v7.md",
+   "title": "Provisional PARTS gate on v7",
+   "status": "proposed",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "provisional",
+    "version": "v7"
+   },
+   "summary": "v7 fixes the findings that voided DR-027 (DR-028). DFM-ASM-01: the operations now fit the ring onto the collar first, then push the bearing onto the journal and into the ring together, then snap the retaining plate in and fit the C-ring. M-02: the collar's C-ring groove wall now has 1.7 to 2.2 mm of backing (0.5 mm lead-in, 2.2 mm end shoulder, collar end at y 45.6). DFM-RET-01 and M-04: a 1.9 mm C-ring groove (0.3 mm play) and retaining-plate tabs with 0.4 mm play and 1.0 to 1.2 mm engagement under a 1.6 mm window roof (with a 0.3 mm pad on the ring end over each window). M-05: a 10.6 mm boss",
+   "refs": [
+    "DR-027",
+    "DR-028",
+    "IF-001",
+    "IF-017",
+    "REQ-002"
+   ]
+  },
+  {
+   "id": "DR-030",
+   "file": "hw/decisions/DR-030-provisional-parts-gate-on-v7-voided.md",
+   "title": "Provisional PARTS gate on v7 voided",
+   "status": "rejected",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "void",
+    "version": "v7"
+   },
+   "summary": "The v7 full check passed (.cad-work/lead/evidence-v7-full.json) and the mechanical light review returned MINOR, but the DFM light review returned MAJOR: DFM-ASM-02, the recorded operations bond the magnets into the hanger after it is pinned (pockets facing down) and into the tab after it is tied to the harness, then load the bonds with no cure hold and no polarity check, so magnets can be pulled out or bonded the wrong way round. Minor: DFM-ASM-03 (TPU and collar fitting, shaft end stop), DFM-SUP-02 (plate brim removal), DFM-TQ-01 / MR-01 (no pinch torque and no insert coupon defined), MR-02 (",
+   "refs": [
+    "DR-029",
+    "REQ-002"
+   ]
+  },
+  {
+   "id": "DR-031",
+   "file": "hw/decisions/DR-031-provisional-parts-gate-on-v8.md",
+   "title": "Provisional PARTS gate on v8",
+   "status": "proposed",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "provisional",
+    "version": "v8"
+   },
+   "summary": "v8 fixes the findings that voided DR-029 (DR-030). DFM-ASM-02: the 61 operations now follow a build that the record's single-base order model accepts and that can be done: the collar is clamped (pinch screw to the insert-coupon torque) before the ring and bearing go on; the hanger magnets are bonded with the ring turned so the hanger sits on top with its pockets up, then a cure step; the tape shim goes on the hanger face; the tab-side magnets are set on the shim over the hanger magnets so their polarity is fixed by attraction, the tab is bonded onto them and cured; the ring is turned back, a r",
+   "refs": [
+    "DR-029",
+    "DR-030",
+    "REQ-002",
+    "REQ-007"
+   ]
+  },
+  {
+   "id": "DR-032",
+   "file": "hw/decisions/DR-032-provisional-parts-gate-on-v8-voided.md",
+   "title": "Provisional PARTS gate on v8 voided",
+   "status": "rejected",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "void",
+    "version": "v8"
+   },
+   "summary": "The v8 full check passed (.cad-work/lead/evidence-v8-full.json) and the mechanical light review returned MINOR (MR-01, MR-04 to MR-07, deferred to L3/L4), but the DFM light review returned MAJOR: DFM-ASM-02 remains open because the turned-up hanger is held only by hand through two epoxy cures (the ring turns freely and the hinge has no stop), and the epoxy, its cure time and its minimum cure temperature are not identified. Minor: DFM-ASM-04 (epoxy squeeze-out onto the tab and shim), DFM-FEAT-01 (1.5 mm wide, one-layer pocket standoffs), DFM-ASM-05 (insert coupon installation method), DFM-RET-0",
+   "refs": [
+    "DR-031"
+   ]
+  },
+  {
+   "id": "DR-033",
+   "file": "hw/decisions/DR-033-provisional-parts-gate-on-v9.md",
+   "title": "Provisional PARTS gate on v9",
+   "status": "proposed",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "provisional",
+    "version": "v9"
+   },
+   "summary": "v9 fixes the findings that voided DR-031 (DR-032). DFM-ASM-02: a hook-and-loop strap around the ring and the shaft holds the turned-up hanger through both cures, with a hold check, and the bonding and cure steps name Bison Kombi Metaal 2K epoxy (art. 6305951): hold 10 h, full cure 24 h at 20 deg C or warmer before the next step, no cure below +5 deg C, so the cure is indoors; the hanger bond is fully cured before the shim and partner magnets go on. DFM-ASM-04: metered epoxy (one drop per pocket) and a release film over the shim during the tab bond. DFM-FEAT-01: pocket standoffs 2.0 mm wide, 0.",
+   "refs": [
+    "DR-031",
+    "DR-032"
+   ]
+  },
+  {
+   "id": "DR-034",
+   "file": "hw/decisions/DR-034-provisional-parts-gate-on-v9-voided.md",
+   "title": "Provisional PARTS gate on v9 voided",
+   "status": "rejected",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "void",
+    "version": "v9"
+   },
+   "summary": "The v9 full check passed (.cad-work/lead/evidence-v9-full.json) and the mechanical light review returned MINOR (MR-03 to MR-09 deferred to L3/L4), but the DFM light review returned MAJOR: DFM-ASM-02 remains open because, with the ring turned up for the hanger-magnet bond, the free hinge J-002 lets the upside-down hanger tip over (the strap acts on the swivel axis only), no step holds the shaft level with the mount axes locked through about 2 x 34 h of cure, and the epoxy cure figures cite no datasheet. Minor: DFM-ASM-04 (release film laid after the magnets are set), DFM-ASM-06 (slit check befo",
+   "refs": [
+    "DR-033"
+   ]
+  },
+  {
+   "id": "DR-035",
+   "file": "hw/decisions/DR-035-provisional-parts-gate-on-v10.md",
+   "title": "Provisional PARTS gate on v10",
+   "status": "proposed",
+   "date": "2026-11-24",
+   "makers": [
+    "cad-flow lead"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "provisional",
+    "version": "v10"
+   },
+   "summary": "v10 records the real build that DR-034 could not express. It uses a local cad-record change: the operation kind `bench` (.cad-work/lead/tool-issues.md issue 5). The user asked for this change on 2026-11-24: \"edit the plugin locally here now and record the real build\".",
+   "refs": [
+    "DR-034"
+   ]
+  },
+  {
+   "id": "DR-036",
+   "file": "hw/decisions/DR-036-unproved-between-sample-intervals-of-the-v10-sweep-accepted.md",
+   "title": "Unproved between-sample intervals of the v10 sweep accepted",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The v10 full sweep (.cad-work/evidence-run/v10-full-bb74ce2a/sweep.full.out) found no collision at its 44 sampled poses. It gives the same result as v9, because the geometry is unchanged.",
+   "refs": []
+  },
+  {
+   "id": "DR-037",
+   "file": "hw/decisions/DR-037-parts-gate-on-v10.md",
+   "title": "PARTS gate on v10",
+   "status": "accepted",
+   "date": "2026-11-24",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": {
+    "from": "parts",
+    "to": "detail"
+   },
+   "gate": {
+    "gate": "parts",
+    "state": "approved",
+    "version": "v10"
+   },
+   "summary": "Human PARTS gate on v10, after the provisional gate DR-035.",
+   "refs": [
+    "DR-035",
+    "DR-036",
+    "GHA-0001",
+    "GHA-0110"
+   ]
+  },
+  {
+   "id": "DR-038",
+   "file": "hw/decisions/DR-038-c-ring-axial-play-limit-raised-to-0-45-mm.md",
+   "title": "C-ring axial play limit raised to 0.45 mm",
+   "status": "accepted",
+   "date": "2026-11-25",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The C-ring (GHA-0003 for class S, GHA-0023 for class M) locates the bearing inner race on the collar journal, between the flange shoulder and the outboard wall of the groove. It does not clamp. At L3 the groove became 1.8 mm wide, with its walls on the 0.2 mm layer grid. The shoulder to the outboard wall is 8.8 mm. That holds the 7.0 mm inner race, the 1.6 mm C-ring and 0.2 mm nominal play.",
+   "refs": [
+    "DR-037",
+    "GHA-0003",
+    "GHA-0023",
+    "IF-012",
+    "IF-014"
+   ]
+  },
+  {
+   "id": "DR-039",
+   "file": "hw/decisions/DR-039-service-class-working-prototype.md",
+   "title": "Service class working prototype",
+   "status": "accepted",
+   "date": "2026-11-25",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-016 limits what the release claims to CAD and simulation evidence: the physical tests are checks before use, not claims. The use case still recorded the service class as production. That class demands physically validated evidence: feature inspections and print trials at release, and creep, impact, wear and function evidence at analysis. Under DR-016 the release can never supply that evidence.",
+   "refs": [
+    "DR-016"
+   ]
+  },
+  {
+   "id": "DR-040",
+   "file": "hw/decisions/DR-040-magnet-pockets-relaxed-to-an-adhesive-filled-clearance.md",
+   "title": "Magnet pockets relaxed to an adhesive-filled clearance",
+   "status": "accepted",
+   "date": "2026-11-25",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "IF-010 and IF-019, frozen at LAYOUT (DR-024), toleranced the four magnet pockets of each class kit as 10 H11/h11, modelled at 10.08 mm. FDM printing holds about +/-0.5 mm, so that band cannot be met as printed.",
+   "refs": [
+    "DR-024",
+    "DR-026",
+    "GHA-0005",
+    "GHA-0006",
+    "IF-010",
+    "IF-019"
+   ]
+  },
+  {
+   "id": "DR-041",
+   "file": "hw/decisions/DR-041-printed-bores-finished-by-reaming.md",
+   "title": "Printed bores finished by reaming",
+   "status": "accepted",
+   "date": "2026-11-25",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "FDM printing holds about +/-0.5 mm. The collar shaft bores (29 H9 on GHA-0001, 39 H9 on GHA-0021) and the bearing seats (52 H7 on GHA-0002, 65 H7 on GHA-0022) cannot meet their ISO class as printed.",
+   "refs": [
+    "GHA-0001",
+    "GHA-0002",
+    "GHA-0021",
+    "GHA-0022"
+   ]
+  },
+  {
+   "id": "DR-042",
+   "file": "hw/decisions/DR-042-printable-fits-without-reaming.md",
+   "title": "Printable fits without reaming",
+   "status": "accepted",
+   "date": "2026-11-25",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-041 finished four printed bores by hand-reaming: the collar shaft bores and the bearing seats. That needs four large reamers, more stock than one hand pass should remove (Q-033), and a reamer capability that is not recorded (Q-032).",
+   "refs": [
+    "DR-041"
+   ]
+  },
+  {
+   "id": "DR-043",
+   "file": "hw/decisions/DR-043-v-seat-shaft-clamp-with-brass-thumbscrews.md",
+   "title": "V-seat shaft clamp with brass thumbscrews",
+   "status": "accepted",
+   "date": "2026-11-26",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-042 prints each fit of the clamp stack with clearance, from the collar bore through the TPU ring and the sleeve to the shaft. The pinch-screw slit and the TPU ring must take up that clearance. The detail units showed that they cannot do so at the +/-0.5 mm print band.",
+   "refs": [
+    "DR-007",
+    "DR-012",
+    "DR-039",
+    "DR-042",
+    "GHA-0004",
+    "GHA-0012",
+    "GHA-0024",
+    "GHA-0106",
+    "GHA-0112",
+    "REQ-002",
+    "REQ-004",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-044",
+   "file": "hw/decisions/DR-044-hinge-range-for-0-deg-latitude-with-the-counterweight-at-95-mm.md",
+   "title": "Hinge range for 0 deg latitude with the counterweight at 95 mm",
+   "status": "accepted",
+   "date": "2026-11-26",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "REQ-009 sets the cradle hinge to at least -15 to +70 deg, which covers latitudes of 20 deg and up. The user wants the anchor to work down to 0 deg latitude. The lead's kinematics (`.cad-work/lead/gimbal_kinematics.py`) give the hinge swing that latitude needs:",
+   "refs": [
+    "GHA-0113",
+    "GHA-0903",
+    "REQ-003",
+    "REQ-007",
+    "REQ-008",
+    "REQ-009"
+   ]
+  },
+  {
+   "id": "DR-045",
+   "file": "hw/decisions/DR-045-collar-standoff-on-the-mount-face-and-a-third-thumbscrew.md",
+   "title": "Collar standoff on the mount face and a third thumbscrew",
+   "status": "accepted",
+   "date": "2026-11-27",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-044 needs the hinge axis in a narrow window along the shaft. On 2026-11-27, detail-cradle-compact-r2 calculated the free length the compact cradle needs past the hinge axis (`.cad-work/lead/cradle-r2-free-lengths.md`). For a 35 mm bundle it needs 34.2 mm toward the mount at -20 deg and 59.1 mm toward the counterweight. With the counterweight 95 mm from the mount face, the hinge axis must sit 34.2 to 35.9 mm from the mount face. That window is 1.7 mm wide. DR-044 gave about 1.4 mm before the compact cradle.",
+   "refs": [
+    "DR-039",
+    "DR-042",
+    "DR-043",
+    "DR-044",
+    "GHA-0107",
+    "GHA-0112",
+    "REQ-002",
+    "REQ-004"
+   ]
+  },
+  {
+   "id": "DR-046",
+   "file": "hw/decisions/DR-046-sintered-bronze-bush-in-the-hanger-hinge-bore.md",
+   "title": "Sintered bronze bush in the hanger hinge bore",
+   "status": "accepted",
+   "date": "2026-11-27",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The hanger GHA-0005 turns on the 5 mm shoulder of the screw GHA-0103. Before this decision, the shoulder ran directly in a printed ASA bore in the hanger tongue. A printed bore has layer lines, and its diameter varies by the DR-042 print band of +/-0.5 mm. At the tight end of the band it binds on the shoulder. At the loose end the hanger rocks on the pin.",
+   "refs": [
+    "DR-039",
+    "DR-042",
+    "GHA-0005",
+    "GHA-0103",
+    "GHA-0118",
+    "IF-015",
+    "IF-018",
+    "IF-027",
+    "IF-028",
+    "IF-029",
+    "REQ-005",
+    "REQ-009"
+   ]
+  },
+  {
+   "id": "DR-047",
+   "file": "hw/decisions/DR-047-threaded-retaining-ring-with-a-snap-lock-for-the-bearing-outer-race.md",
+   "title": "Threaded retaining ring with a snap lock for the bearing outer race",
+   "status": "accepted",
+   "date": "2026-11-27",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-025 holds the bearing outer race in the rotating ring with a printed snap-in plate (GHA-0007, GHA-0027). The retention study (`.cad-work/study-retention/progress.md`) measured the v18 plates. A plate tab fails by bending at 52 to 67 N per tab. The pin-side tabs carry about 65 N under the 90 N pull: a margin of 1.03 nominal and 0.81 at the worst print (estimates). The outer race also had up to 0.72 mm of axial play.",
+   "refs": [
+    "DR-025",
+    "DR-039",
+    "DR-042",
+    "DR-044",
+    "GHA-0007",
+    "GHA-0027",
+    "GHA-0114",
+    "GHA-0115",
+    "GHA-0116",
+    "GHA-0117",
+    "IF-011",
+    "IF-013",
+    "IF-030",
+    "IF-031",
+    "REQ-002",
+    "REQ-004"
+   ]
+  },
+  {
+   "id": "DR-048",
+   "file": "hw/decisions/DR-048-provisional-detail-gate-on-v23.md",
+   "title": "Provisional DETAIL gate on v23",
+   "status": "accepted",
+   "date": "2026-11-27",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": {
+    "gate": "detail",
+    "state": "provisional",
+    "version": "v23"
+   },
+   "summary": "Human DETAIL gate review on v23. The design is complete in CAD, but the evidence check at stage detail cannot pass yet. It stops at the form check. Most of that check's open results wait on printer calibration. The H2D runs only its standard calibration. The plugin's PR 335 is to apply the FDM guideline defaults in that case (.cad-work/lead/tool-issues.md issues 11 and 15).",
+   "refs": [
+    "DR-043",
+    "GHA-0011",
+    "GHA-0101",
+    "GHA-0102",
+    "GHA-0103",
+    "GHA-0104",
+    "GHA-0105",
+    "GHA-0107",
+    "GHA-0112",
+    "GHA-0113",
+    "GHA-0114",
+    "GHA-0115",
+    "GHA-0116",
+    "GHA-0117",
+    "GHA-0118",
+    "GHA-0121",
+    "GHA-0901",
+    "GHA-0902",
+    "GHA-0903",
+    "GHA-0905",
+    "GHA-0911",
+    "GHA-0913",
+    "IF-018",
+    "IF-027",
+    "IF-029"
+   ]
+  },
+  {
+   "id": "DR-049",
+   "file": "hw/decisions/DR-049-socket-head-clamp-screws-turned-with-a-hex-key.md",
+   "title": "Socket-head clamp screws turned with a hex key",
+   "status": "deprecated",
+   "date": "2026-11-27",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-043 clamps the shaft in a printed V-seat with brass knurled thumbscrews, and DR-045 adds a third screw on the V center line. The user chose generic DIN 653 M4 thumbscrews on 2026-11-27 (DR-048).",
+   "refs": [
+    "DR-039",
+    "DR-043",
+    "DR-045",
+    "DR-048",
+    "GHA-0107",
+    "GHA-0112",
+    "REQ-002",
+    "REQ-004"
+   ]
+  },
+  {
+   "id": "DR-050",
+   "file": "hw/decisions/DR-050-size-classes-without-threaded-rods-with-seats-for-future-snap-in-saddles.md",
+   "title": "Size classes without threaded rods, with seats for future snap-in saddles",
+   "status": "accepted",
+   "date": "2026-11-27",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "REQ-008 lets class S take M10 to M16 threaded rods and 18 to 25 mm shafts (DR-012, DR-043). The rods came from option text the lead wrote for DR-012; no user asked for them. REQ-008's own source lists the shafts of real mounts as 18 to 31.5 mm. They are EQ6-R 18 mm, Wave and AM5 20 mm, CEM40 28 mm, and CGX-L 31.5 mm (unverified).",
+   "refs": [
+    "DR-012",
+    "DR-013",
+    "DR-015",
+    "DR-043",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-051",
+   "file": "hw/decisions/DR-051-clamp-layout-an-angled-thumbscrew-pair-and-two-optional-side-knobs.md",
+   "title": "Clamp layout: an angled thumbscrew pair and two optional side knobs",
+   "status": "accepted",
+   "date": "2026-11-27",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-043 clamps each collar with brass knurled thumbscrews that push the shaft into a printed 90 deg V. DR-045 added a third screw on the V center line, toward the mount. The record modeled the heads at 14 mm.",
+   "refs": [
+    "DR-039",
+    "DR-043",
+    "DR-044",
+    "DR-045",
+    "DR-049",
+    "DR-050",
+    "GHA-0107",
+    "GHA-0112",
+    "GHA-0119",
+    "REQ-002",
+    "REQ-004",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-052",
+   "file": "hw/decisions/DR-052-integral-collar-standoff-with-peg-holes-for-later-shims.md",
+   "title": "Integral collar standoff with peg holes for later shims",
+   "status": "accepted",
+   "date": "2026-11-27",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-045 gives each collar an integral standoff. Its end face rests on the mount body and puts the hinge axis 34.4 to 35.4 mm from the mount face. The user noted that many mounts have no flat face at the shaft root, such as the round tube body of the Wave 150i. The user asked if that is an issue at all, and named shims as the alternative.",
+   "refs": [
+    "DR-044",
+    "DR-045",
+    "REQ-004",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-053",
+   "file": "hw/decisions/DR-053-provisional-detail-gate-on-v26.md",
+   "title": "Provisional DETAIL gate on v26",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": {
+    "gate": "detail",
+    "state": "provisional",
+    "version": "v26"
+   },
+   "summary": "DR-048 recorded a provisional DETAIL gate on v23. Its main open blocker was the thumbscrew layout: with the real 16 mm DIN 653 heads, the class S heads clashed. DR-050, DR-051 and DR-052 settled the size classes, the clamp layout and the standoff, and v26 builds them. The evidence check at detail (`evidence.py check`) still cannot pass, for reasons outside the design.",
+   "refs": [
+    "DR-039",
+    "DR-043",
+    "DR-048",
+    "DR-050",
+    "DR-051",
+    "DR-052",
+    "GHA-0011",
+    "GHA-0101",
+    "GHA-0102",
+    "GHA-0103",
+    "GHA-0104",
+    "GHA-0105",
+    "GHA-0107",
+    "GHA-0112",
+    "GHA-0113",
+    "GHA-0114",
+    "GHA-0115",
+    "GHA-0116",
+    "GHA-0117",
+    "GHA-0118",
+    "GHA-0119",
+    "GHA-0121",
+    "GHA-0901",
+    "GHA-0902",
+    "GHA-0903",
+    "GHA-0905",
+    "GHA-0911",
+    "GHA-0913",
+    "IF-018",
+    "IF-027",
+    "IF-029"
+   ]
+  },
+  {
+   "id": "DR-054",
+   "file": "hw/decisions/DR-054-separate-class-s-and-class-m-projects.md",
+   "title": "Separate class S and class M projects",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "Since the L1 layout, one record has held both size classes. The class S and class M kits sit 190 mm apart on one shared mount face, although they are never assembled together. That causes three problems:",
+   "refs": [
+    "DR-053",
+    "GHA-0005",
+    "GHA-0006",
+    "GHA-0011",
+    "GHA-0102",
+    "GHA-0107",
+    "GHA-0112",
+    "GHA-0113",
+    "GHA-0118",
+    "GHA-0902",
+    "GHA-0905",
+    "REQ-002",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-055",
+   "file": "hw/decisions/DR-055-provisional-detail-gate-on-v27-class-s.md",
+   "title": "Provisional DETAIL gate on v27, class S",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": {
+    "gate": "detail",
+    "state": "provisional",
+    "version": "v27"
+   },
+   "summary": "DR-053 recorded a provisional DETAIL gate on v26, which held both size classes. DR-054 split the record. This project holds class S only, and class M is a separate project. v27 is the first build of this project after the split. The evidence check at detail (`evidence.py check`) still cannot pass, for reasons outside the design.",
+   "refs": [
+    "DR-048",
+    "DR-053",
+    "DR-054",
+    "GHA-0011",
+    "GHA-0101",
+    "GHA-0102",
+    "GHA-0103",
+    "GHA-0104",
+    "GHA-0105",
+    "GHA-0107",
+    "GHA-0112",
+    "GHA-0113",
+    "GHA-0114",
+    "GHA-0116",
+    "GHA-0118",
+    "GHA-0901",
+    "GHA-0902",
+    "GHA-0903",
+    "GHA-0905",
+    "IF-018",
+    "IF-022",
+    "IF-027",
+    "REQ-003",
+    "REQ-008"
+   ]
+  },
+  {
+   "id": "DR-056",
+   "file": "hw/decisions/DR-056-printed-bearing-push-tube-in-the-kit.md",
+   "title": "Printed bearing push tube in the kit",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The `s-ring` step presses the ring subassembly onto the collar journal. It pushes only on the inner race of the 6808DD bearing, through the bore of the retaining ring GHA-0114. The step names a push tube of about 41 mm bore and 44 mm outside. No common pipe or socket has that size, so the user asked whether the kit could include a printed one.",
+   "refs": [
+    "GHA-0114",
+    "GHA-0120",
+    "REQ-004"
+   ]
+  },
+  {
+   "id": "DR-057",
+   "file": "hw/decisions/DR-057-knurled-retaining-ring-with-a-tool-release.md",
+   "title": "Knurled retaining ring with a tool release",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "DR-047 holds the bearing outer race with the threaded retaining ring GHA-0114 and locks it with a flexure pawl in 36 slots. The ring is started by hand, but only about 1.6 mm of its flange stands above the ring face. So the steps finish the tightening and the lock click with the printed spanner GHA-0116. To remove the ring, the user lifts the pawl nose with a thumbnail while turning the spanner back. The ring comes off only for service, for example to replace the bearing.",
+   "refs": [
+    "DR-039",
+    "DR-047",
+    "GHA-0114",
+    "GHA-0116",
+    "REQ-004"
+   ]
+  },
+  {
+   "id": "DR-058",
+   "file": "hw/decisions/DR-058-thin-wall-waiver-for-the-push-tube-nose.md",
+   "title": "Thin-wall waiver for the push tube nose",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The push tube GHA-0120 (DR-056) presses on the inner race of the 6808DD (GHA-0101) bearing. NSK limits that contact to 42.0 mm across (da, `hw/parts/GHA-0101/sources/nsk-6808dd-product-page-2026-11-27.html`). The 39.4 mm collar end land sets the smallest bore of the tube. So the nose has a 40.4 mm bore and a 0.8 mm wall, two print lines.",
+   "refs": [
+    "DR-042",
+    "DR-056",
+    "GHA-0101",
+    "GHA-0120"
+   ]
+  },
+  {
+   "id": "DR-059",
+   "file": "hw/decisions/DR-059-four-magnet-pockets-in-every-hanger-and-tie-tab-print.md",
+   "title": "Four magnet pockets in every hanger and tie tab print",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "At LAYOUT, the hanger GHA-0005 and the tie tab GHA-0006 each had four magnet pockets in a row. The pockets were 6.5 mm and 18.5 mm either side of the plate center. More magnet pairs in the empty pockets raise the release force. Both models keep that layout behind the parameter `pairs` (`model.py` of each part), with the pocket positions `mag_xs`.",
+   "refs": [
+    "DR-026",
+    "DR-040",
+    "GHA-0005",
+    "GHA-0006",
+    "GHA-0102",
+    "REQ-007"
+   ]
+  },
+  {
+   "id": "DR-060",
+   "file": "hw/decisions/DR-060-generic-m4-heat-set-inserts-in-5-4-mm-collar-holes.md",
+   "title": "Generic M4 heat-set inserts in 5.4 mm collar holes",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The insert GHA-0107 was the CNC Kitchen M4 x 8.1, with a 6.3 mm knurl, in the 5.7 mm hole that CNC Kitchen recommends. That knurl melts 0.3 mm a side into the print. The user wants to buy generic inserts, M4 with a 6.0 mm knurl and 8.0 mm long. In a 5.7 mm hole, a 6.0 mm knurl melts only 0.15 mm a side. At the +0.5 mm edge of the print band (DR-042), the hole is 6.2 mm and the knurl does not grip.",
+   "refs": [
+    "DR-042",
+    "GHA-0001",
+    "GHA-0107",
+    "REQ-002"
+   ]
+  },
+  {
+   "id": "DR-061",
+   "file": "hw/decisions/DR-061-generic-n35-coupling-magnets.md",
+   "title": "Generic N35 coupling magnets",
+   "status": "accepted",
+   "date": "2026-11-28",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The coupling magnet GHA-0102 was the supermagnete S-10-05-N, an N42 disc 10 x 5 mm. The supermagnete shop gives it about 25.5 N of adhesive force. The user cannot find N42 magnets on the marketplace the user buys from, and N35 is the only alternative there (chat, 2026-11-28).",
+   "refs": [
+    "DR-019",
+    "DR-026",
+    "DR-059",
+    "GHA-0102",
+    "REQ-007"
+   ]
+  },
+  {
+   "id": "DR-062",
+   "file": "hw/decisions/DR-062-fork-gap-10-0-h11-in-the-class-s-ring.md",
+   "title": "Fork gap 10.0 H11 in the class S ring",
+   "status": "accepted",
+   "date": "2026-11-29",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The user printed the class S kit. The hinge hanger GHA-0005 is tight in the fork of the rotating ring GHA-0002 (chat, 2026-11-29). The fork gap was 9.8 H11, 9.800 to 9.890 mm. The hanger is 9.70 mm across its thrust bosses: the 9.0 mm tongue and two 0.35 mm bosses. That left 0.05 mm of side play a side at the nominal sizes. The user asked for a slightly wider fork gap.",
+   "refs": [
+    "DR-054",
+    "GHA-0002",
+    "GHA-0005",
+    "GHA-0022",
+    "GHA-0103",
+    "GHA-0118",
+    "IF-015",
+    "IF-022",
+    "IF-027",
+    "REQ-009"
+   ]
+  },
+  {
+   "id": "DR-063",
+   "file": "hw/decisions/DR-063-hanger-0-1-mm-narrower-with-the-bush-stop-face-kept.md",
+   "title": "Hanger 0.1 mm narrower with the bush stop face kept",
+   "status": "accepted",
+   "date": "2026-11-29",
+   "makers": [
+    "user (project owner)"
+   ],
+   "gate_edge": null,
+   "gate": null,
+   "summary": "The user printed the kit. The hinge hanger GHA-0005 is tight in the 9.8 H11 fork of the ring (chat, 2026-11-29). The hanger was 9.70 mm across its thrust bosses, so the side play was 0.05 mm a side at the nominal sizes. DR-062 widened the fork of the class S ring.",
+   "refs": [
+    "DR-054",
+    "DR-062",
+    "GHA-0002",
+    "GHA-0005",
+    "GHA-0022",
+    "GHA-0118",
+    "IF-015",
+    "REQ-009"
+   ]
+  }
+ ]
+}
