@@ -67,7 +67,7 @@ from .evidence.conftest import build, seal
 
 COMMON = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json"
 ASSEMBLY_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json"
-ASSEMBLY_YAML = "hw/assembly.yaml"
+ASSEMBLY_YAML = "design/assembly.yaml"
 TODAY = date(2026, 6, 1)
 
 PRESS = {
@@ -105,12 +105,12 @@ def tst_inventory(assembly: dict[str, Any]) -> Inventory:
 
 
 def read_yaml(root: Path, rel: str) -> Any:
-    return yaml.safe_load((root / "hw" / rel).read_text(encoding="utf-8"))
+    return yaml.safe_load((root / "design" / rel).read_text(encoding="utf-8"))
 
 
 def write_yaml(root: Path, rel: str, data: Any) -> None:
     text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
-    (root / "hw" / rel).write_text(text, encoding="utf-8")
+    (root / "design" / rel).write_text(text, encoding="utf-8")
 
 
 class TestNormalize:
@@ -487,7 +487,7 @@ class TestNeverInstalledPacket:
         sole installer, so removing it empties the list. Each run takes its own copy, as the pin's does."""
         pns = (HOUSING, BEARING)
         again = tmp_path / "again"
-        shutil.copytree(lamp_arm / "hw", again / "hw")
+        shutil.copytree(lamp_arm / "design", again / "design")
         full = self.assessed(lamp_arm, [self.SEAT], pns)[1]
         assert self.results(full)["assembly.order@product"] == "pass"
         _, result = self.assessed(again, [], pns)

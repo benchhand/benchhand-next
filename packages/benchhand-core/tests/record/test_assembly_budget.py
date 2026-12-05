@@ -45,7 +45,7 @@ from benchhand_core.record.validate import validate
 
 from .evidence.conftest import build
 
-ASSEMBLY = "hw/assembly.yaml"
+ASSEMBLY = "design/assembly.yaml"
 PN = "LMP-0001"
 TODAY = date(2026, 6, 1)
 
@@ -125,7 +125,10 @@ def test_a_refusal_names_counts_and_limits_and_no_record_value() -> None:
     assert refusal is not None
     assert "secret_step_name" not in refusal.message
     assert PN not in refusal.message
-    assert refusal.message == "hw/assembly.yaml has 2,001 steps, past the limit of 2,000 (assembly.max_steps)"
+    assert (
+        refusal.message
+        == "design/assembly.yaml has 2,001 steps, past the limit of 2,000 (assembly.max_steps)"
+    )
 
 
 def test_a_lower_limit_moves_the_bound() -> None:
@@ -162,7 +165,7 @@ def test_the_depth_refusal_names_the_longest_chain_not_a_bound() -> None:
     refusal = too_large(with_depth(40))
     assert refusal is not None
     assert refusal.message == (
-        "hw/assembly.yaml nests subassemblies 40 levels deep, past the limit of 32 (assembly.max_depth)"
+        "design/assembly.yaml nests subassemblies 40 levels deep, past the limit of 32 (assembly.max_depth)"
     )
     # s0 <- s1 <- s2 <- deep0 .. deep5 is 9 levels; three roots and a 2-level branch beside it are shallower.
     shallow_and_deep = [*chain(3), *(subassembly(f"root{index}") for index in range(3))]
@@ -250,7 +253,7 @@ def edit_yaml(file: Path, change: Callable[[dict[str, Any]], None]) -> None:
 
 
 def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
-    edit_yaml(root / "hw" / "assembly.yaml", change)
+    edit_yaml(root / "design" / "assembly.yaml", change)
 
 
 def occurrences_total(record: dict[str, Any]) -> int:
@@ -367,16 +370,16 @@ def test_retained_by_ids_in_the_file_one_past_the_bound_give_one_too_large(
     assert spy.calls == 0
     [refusal] = gated(findings)
     assert refusal.message == (
-        "hw/assembly.yaml has 10,001 retained_by ids in total, past the limit of 10,000 "
+        "design/assembly.yaml has 10,001 retained_by ids in total, past the limit of 10,000 "
         "(assembly.max_retained_by_ids)"
     )
 
 
 SIZE_SKIPS = [
-    "interface reference check skipped: hw/assembly.yaml is past its size budget, so no part resolves",
-    f"{UNUSED_CHECK} skipped: hw/assembly.yaml is past its size budget",
-    f"{BOM_ROW_CHECK} skipped: hw/assembly.yaml is past its size budget",
-    "BOM quantity check skipped: hw/assembly.yaml is past its size budget, so no occurrence is counted",
+    "interface reference check skipped: design/assembly.yaml is past its size budget, so no part resolves",
+    f"{UNUSED_CHECK} skipped: design/assembly.yaml is past its size budget",
+    f"{BOM_ROW_CHECK} skipped: design/assembly.yaml is past its size budget",
+    "BOM quantity check skipped: design/assembly.yaml is past its size budget, so no occurrence is counted",
 ]
 
 
@@ -401,7 +404,7 @@ def test_criteria_drift_still_runs_past_the_size_budget(lamp_arm: Path) -> None:
     """Criteria drift reads verification.csv and requirements.yaml, never the assembly, so the size refusal
     neither skips it nor names it as skipped."""
     edit_assembly(lamp_arm, occurrences_up_to(5_001))
-    edit_yaml(lamp_arm / "hw" / "requirements.yaml", edit_requirement_criteria)
+    edit_yaml(lamp_arm / "design" / "requirements.yaml", edit_requirement_criteria)
     findings = validate(lamp_arm)
     assert TOO_LARGE in {item.code for item in findings}
     drift = [
@@ -424,8 +427,8 @@ def describe_only(record: dict[str, Any]) -> None:
 
 def test_descriptive_interfaces_give_no_interface_skip(lamp_arm: Path) -> None:
     edit_assembly(lamp_arm, occurrences_up_to(5_001))
-    edit_yaml(lamp_arm / "hw" / "interfaces.yaml", describe_only)
-    assert not [item for item in validate(lamp_arm) if item.path == "hw/interfaces.yaml"]
+    edit_yaml(lamp_arm / "design" / "interfaces.yaml", describe_only)
+    assert not [item for item in validate(lamp_arm) if item.path == "design/interfaces.yaml"]
     assert skips(lamp_arm) == [(ASSEMBLY, message) for message in SIZE_SKIPS[1:]]
 
 
@@ -539,7 +542,7 @@ def test_a_snapshot_past_the_budget_leaves_the_staleness_not_computed_with_the_r
 ) -> None:
     """A version built past the budget, read with a current record within it: no fingerprint is formed over the
     snapshot, and the staleness names the refusal."""
-    file = lamp_arm / "hw" / "assembly.yaml"
+    file = lamp_arm / "design" / "assembly.yaml"
     within = file.read_text(encoding="utf-8")
     edit_assembly(lamp_arm, occurrences_up_to(5_001))
     build(lamp_arm)

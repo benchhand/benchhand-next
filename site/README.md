@@ -75,7 +75,7 @@ The design plan, the decision records and the architecture pages stay in the rep
 ### How the sync changes a page
 
 - The first H1 becomes the front matter `title`. Each `README.md` becomes its directory's index page.
-- A contract field page whose title names its file, such as `hw/parts/<PN>/part.yaml`, has that file name as its sidebar label.
+- A contract field page whose title names its file, such as `design/parts/<PN>/part.yaml`, has that file name as its sidebar label.
 - A relative link to a synced page becomes its site route, for example `../../common/finding.md` in a domain-model page becomes `/reference/contracts/common/finding/`. The heading anchor stays.
 - A relative link to any other file in the repository becomes its GitHub URL on `main`, for example `../design-plan.md` and `contracts/record/part.tsp`. An image becomes its raw URL.
 - A relative link to a file that doesn't exist fails the sync. Fix the link in the source doc; the sync has no exception list.

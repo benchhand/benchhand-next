@@ -61,7 +61,7 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 
 **Decided 2026-11-27: one transition tool.** The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change.
 
-- Which steps need an approval comes from the gate's `kind` in `flow.yaml` and its mode in `hw/policy.yaml`. A plain edge needs no approval.
+- Which steps need an approval comes from the gate's `kind` in `flow.yaml` and its mode in `design/policy.yaml`. A plain edge needs no approval.
 - The provisional step of a staged gate needs `version`. It is refused unless every fast check for that version passed and is current: their fingerprints match. Each fast check the step requires, `version.provisional_checks`, must be among them. The engine writes the provisional decision itself, with `channel: auto`, and cites the evidence. The step is idempotent per gate and version, and never takes an `approval`.
 - A human gate is refused without `approval {channel: chat|app, by, quote}`, unless its policy mode is `auto`. Then the engine records `channel: auto`.
 - A VOID the user names is `decision: void` with an approval, and cites the provisional decision.
@@ -69,7 +69,7 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 
 **Decided 2026-11-28: stages, key gates and the freeze digest.** The owner answered three questions of the Phase 2 specs, in the Inbox thread "benchhand-next build".
 
-- **Key gates are never `auto`.** The design-freeze gate and the release gate always need the user's explicit approval, so `hw/policy.yaml` can't set either to `auto` ([policy](policy.md#the-projects-policy-file)). Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file.
+- **Key gates are never `auto`.** The design-freeze gate and the release gate always need the user's explicit approval, so `design/policy.yaml` can't set either to `auto` ([policy](policy.md#the-projects-policy-file)). Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file.
 - **Tool calls and the stage.** Building and checking run at any stage, so the user can explore. Only a tool that seals, freezes or releases has a stage check, and an out-of-order call fails it with a reason and a next action, as an out-of-order transition does.
 - **A freeze needs its digest.** A freeze requires `evidence_sha256`. A refusal by the evidence assessment refuses the freeze.
 
@@ -114,7 +114,7 @@ The fixture holds the prototype's rules only. benchhand's `policy.mode == "auto"
 
 ## Stage outputs and stage checks
 
-- A stage may list its `outputs`: the record documents it produces, relative to `hw/`. Each is a file, such as `requirements.yaml`, or a directory that ends in `/`, such as `parts/`. Record validation reports a missing document only from the stage that produces it on.
+- A stage may list its `outputs`: the record documents it produces, relative to `design/`. Each is a file, such as `requirements.yaml`, or a directory that ends in `/`, such as `parts/`. Record validation reports a missing document only from the stage that produces it on.
 - `stage_checks` says at which stages a tool of each stage-gate class may run. It has one condition for each of `seal`, `freeze` and `release`, and no other key. Class `none` is never checked. Each condition sees the current stage and the gate state, and holds where the class may run. A flow without `stage_checks` refuses every seal, freeze and release, and so does a condition that can't be evaluated.
 
 ## Hybrid profile
@@ -159,7 +159,7 @@ The approval-scope selector and the design parameters have no scope yet. The sel
 - `GateActivation` and `StageCheckActivation` hold `commitments`, the state of each commitment on this version (FR-068, FR-069): its `kind`, `version` and `decision` as `$ref`s to `record/product`'s commitment, the derived `current`, `stale` and `unconfirmed`, `changed_count`, and `changed`. `changed` lists the basis items that changed since the commitment, as `$ref`s to `record/product`'s `basis_item_name`. A rule reads each item as a string ([CEL scopes](cel.md)). `changed` is optional, because a repeated field has no presence, so a rule reads an absent list as empty. A producer must supply the complete list whenever `changed_count` is above 0. A rule that relies on the list being complete checks it against the count, as in `c.changed.size() == c.changed_count`. The trials come from the 2026-11-30 amendment too, and join once their record contract is on `main` (`bhn-8vwk`).
 - `version.findings` holds the findings the runs gave on the version, with their dispositions (FR-070, FR-071). The lead settled the semantics on 2026-12-01:
   - The list has every finding of every result bundle on the version, a rerun's bundles included. The findings are append-only, so a rerun adds findings and never removes a fail.
-  - Each entry comes from the producer's finding row in its bundle, because a finding without a disposition has no row in `hw/manufacturing/findings.yaml`. Its `id`, `code`, `obligation`, `severity` and `outcome` are `$ref`s to `record/common`'s finding. Its `producer` and `status` are `$ref`s to `record/manufacturing-findings`'s `producer_bundle` and `finding_status`, and its `decision` is the `record/common` decision a disposition names. `producer` is the bundle and its manifest sha256, the key a disposition names.
+  - Each entry comes from the producer's finding row in its bundle, because a finding without a disposition has no row in `design/manufacturing/findings.yaml`. Its `id`, `code`, `obligation`, `severity` and `outcome` are `$ref`s to `record/common`'s finding. Its `producer` and `status` are `$ref`s to `record/manufacturing-findings`'s `producer_bundle` and `finding_status`, and its `decision` is the `record/common` decision a disposition names. `producer` is the bundle and its manifest sha256, the key a disposition names.
   - The effective disposition is the latest one that names the same finding id and the same producer. A finding that no disposition names reads `open`.
   - An `accepted_not_verified` disposition names a result row, not a finding. It sets no finding's status, and `finding_status` refuses it. It shows only as the row's `results[].accepted_not_verified`.
   - `activity` is the owning activity, from the first route of the flow's `finding_routes` whose `prefix` starts the code. It is absent when no route matches, or when the flow has no route table, as under the legacy profile.

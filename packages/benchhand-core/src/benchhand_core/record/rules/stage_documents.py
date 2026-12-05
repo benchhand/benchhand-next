@@ -31,7 +31,7 @@ from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.store import RecordRead
 
 StageOutputs = Mapping[str, Stage]
-"""Each record document, named relative to hw/ as `FlowStage.outputs` names it (a directory ends in /), to the
+"""Each record document, named relative to design/ as `FlowStage.outputs` names it (a directory ends in /), to the
 stage that produces it."""
 
 STAGES = list(Stage)
@@ -103,7 +103,7 @@ def _reached(stage: Stage, producer: Stage) -> bool:
 
 def _producer(path: str, outputs: StageOutputs) -> Stage | None:
     """The stage that produces `path`, or None when the map doesn't name it."""
-    name = path.removeprefix(f"{documents.HW}/")
+    name = path.removeprefix(f"{documents.DESIGN}/")
     return outputs.get(name, outputs.get(f"{name}/"))
 
 

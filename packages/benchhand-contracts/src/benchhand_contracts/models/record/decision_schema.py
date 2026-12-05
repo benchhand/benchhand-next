@@ -117,7 +117,7 @@ class MigratedGate(ContractModel):
 
 class GateDecision(ContractModel):
     """
-    A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
+    A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against design/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
     """
 
     model_config = ConfigDict(
@@ -126,7 +126,7 @@ class GateDecision(ContractModel):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["gate"]
     title: Annotated[
@@ -153,7 +153,7 @@ class GateDecision(ContractModel):
     The built version the gate decided on
     """
     evidence: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]] | None, Field(min_length=1)
+        list[Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]] | None, Field(min_length=1)
     ] = None
     """
     The result files the gate decided on
@@ -179,7 +179,7 @@ class DesignDecision(ContractModel):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["design"]
     title: Annotated[
@@ -248,7 +248,7 @@ class DesignDecision(ContractModel):
     """
 
 
-class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1(GateDecision):
+class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1(GateDecision):
     """
     The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
     """
@@ -258,12 +258,12 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1(GateDecision):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["gate"]
 
 
-class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2(DesignDecision):
+class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2(DesignDecision):
     """
     The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
     """
@@ -273,20 +273,20 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2(DesignDecision):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["design"]
 
 
-class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
+class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
     RootModel[
-        BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1
-        | BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2
+        BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1
+        | BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2
     ]
 ):
     root: Annotated[
-        BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1
-        | BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2,
+        BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1
+        | BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2,
         Field(
             discriminator="kind",
             examples=[
@@ -380,7 +380,7 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
                     "decision_makers": ["the user"],
                 },
             ],
-            title="benchhand decision record front matter (hw/decisions/DR-###-<slug>.md)",
+            title="benchhand decision record front matter (design/decisions/DR-###-<slug>.md)",
         ),
     ]
     """

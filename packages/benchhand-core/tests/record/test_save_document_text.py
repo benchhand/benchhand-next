@@ -51,7 +51,7 @@ def flow_style_text() -> str:
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     project = tmp_path / "project"
-    (project / documents.HW).mkdir(parents=True)
+    (project / documents.DESIGN).mkdir(parents=True)
     return project
 
 
@@ -89,15 +89,15 @@ def test_valid_flow_style_text_is_written_with_its_comments_and_key_order(root: 
 
     assert (root / documents.PRODUCT.path).read_bytes() == text.encode("utf-8")
     assert store.read_document(root, documents.PRODUCT).id == product_example()["id"]
-    assert sorted(os.listdir(root / documents.HW)) == ["product.yaml"]  # no temporary file is left
+    assert sorted(os.listdir(root / documents.DESIGN)) == ["product.yaml"]  # no temporary file is left
 
 
 def test_a_missing_folder_is_created_inside_the_root(root: Path) -> None:
-    spec = dataclasses.replace(documents.PRODUCT, path="hw/nested/product.yaml")
+    spec = dataclasses.replace(documents.PRODUCT, path="design/nested/product.yaml")
 
     store.save_document_text(root, spec, flow_style_text())
 
-    assert (root / "hw" / "nested" / "product.yaml").read_text(encoding="utf-8") == flow_style_text()
+    assert (root / "design" / "nested" / "product.yaml").read_text(encoding="utf-8") == flow_style_text()
 
 
 @pytest.fixture(params=[0o077, 0o000], ids=["umask-077", "umask-000"])
@@ -119,7 +119,7 @@ def test_the_temporary_file_is_private_and_the_file_gets_its_mode_at_the_rename(
     seen: list[int] = []
 
     def note_temporary_mode() -> None:
-        [temporary] = [entry for entry in (root / documents.HW).iterdir() if entry.name.endswith(".tmp")]
+        [temporary] = [entry for entry in (root / documents.DESIGN).iterdir() if entry.name.endswith(".tmp")]
         seen.append(temporary.stat().st_mode & 0o777)
 
     run_after(monkeypatch, "_write_private", note_temporary_mode)
@@ -160,7 +160,7 @@ def test_a_target_linked_outside_the_root_is_refused(root: Path, outside: Path, 
 def test_a_target_under_a_linked_folder_is_refused(tmp_path: Path, outside: Path) -> None:
     root = tmp_path / "project"
     root.mkdir()
-    (root / documents.HW).symlink_to(outside, target_is_directory=True)
+    (root / documents.DESIGN).symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(RecordError) as caught:
         store.save_document_text(root, documents.PRODUCT, flow_style_text())
@@ -191,7 +191,7 @@ def test_a_target_that_is_a_fifo_is_refused_without_blocking(root: Path, tmp_pat
         store.save_document_text(root, documents.PRODUCT, flow_style_text())
 
     assert_refused(caught, tmp_path)
-    assert sorted(os.listdir(root / documents.HW)) == ["product.yaml"]
+    assert sorted(os.listdir(root / documents.DESIGN)) == ["product.yaml"]
 
 
 def test_a_folder_where_the_file_should_be_is_refused(root: Path, tmp_path: Path) -> None:
@@ -207,17 +207,17 @@ def test_a_folder_where_the_file_should_be_is_refused(root: Path, tmp_path: Path
 def test_a_file_where_a_folder_should_be_is_refused(tmp_path: Path) -> None:
     root = tmp_path / "project"
     root.mkdir()
-    (root / documents.HW).write_bytes(b"not a folder\n")
+    (root / documents.DESIGN).write_bytes(b"not a folder\n")
 
     with pytest.raises(RecordError) as caught:
         store.save_document_text(root, documents.PRODUCT, flow_style_text())
 
     assert_refused(caught, tmp_path)
-    assert (root / documents.HW).read_bytes() == b"not a folder\n"
+    assert (root / documents.DESIGN).read_bytes() == b"not a folder\n"
 
 
 @pytest.mark.parametrize(
-    "path", ["../product.yaml", "/product.yaml", "hw//product.yaml", "hw/./product.yaml"]
+    "path", ["../product.yaml", "/product.yaml", "design//product.yaml", "design/./product.yaml"]
 )
 def test_a_path_that_is_not_plain_and_relative_is_refused_before_any_write(
     root: Path, tmp_path: Path, path: str
@@ -271,14 +271,14 @@ def swap_while_writing(monkeypatch: pytest.MonkeyPatch, swap: Callable[[], None]
 def test_a_folder_moved_out_of_the_root_before_the_temporary_file_is_made_is_refused_and_left_alone(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hw = root / documents.HW
-    (hw / "product.yaml").write_bytes(b"record_version: 3\n")
+    design = root / documents.DESIGN
+    (design / "product.yaml").write_bytes(b"record_version: 3\n")
     moved = tmp_path / "elsewhere"
     moved.mkdir()
 
     def move_out() -> None:
-        hw.rename(moved / "hw")
-        os.utime(moved / "hw", ns=(OUTSIDE_MTIME_NS, OUTSIDE_MTIME_NS))
+        design.rename(moved / "design")
+        os.utime(moved / "design", ns=(OUTSIDE_MTIME_NS, OUTSIDE_MTIME_NS))
 
     enter = store._enter_folder
 
@@ -294,19 +294,19 @@ def test_a_folder_moved_out_of_the_root_before_the_temporary_file_is_made_is_ref
         store.save_document_text(root, documents.PRODUCT, flow_style_text())
 
     assert_refused(caught, tmp_path)
-    assert files_under(moved / "hw") == {"product.yaml": b"record_version: 3\n"}
-    assert (moved / "hw").stat().st_mtime_ns == OUTSIDE_MTIME_NS  # no temporary file was made there
+    assert files_under(moved / "design") == {"product.yaml": b"record_version: 3\n"}
+    assert (moved / "design").stat().st_mtime_ns == OUTSIDE_MTIME_NS  # no temporary file was made there
 
 
 def test_a_folder_swapped_for_a_link_while_writing_is_refused_and_nothing_outside_changes(
     root: Path, outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hw = root / documents.HW
-    (hw / "product.yaml").write_bytes(b"record_version: 3\n")
+    design = root / documents.DESIGN
+    (design / "product.yaml").write_bytes(b"record_version: 3\n")
 
     def swap() -> None:
-        hw.rename(root / "moved")
-        hw.symlink_to(outside, target_is_directory=True)
+        design.rename(root / "moved")
+        design.symlink_to(outside, target_is_directory=True)
 
     swap_while_writing(monkeypatch, swap)
 
@@ -335,7 +335,7 @@ def test_a_target_swapped_for_a_link_while_writing_is_refused_and_the_file_outsi
 
     assert_refused(caught, tmp_path)
     assert untouched(outside)
-    assert sorted(os.listdir(root / documents.HW)) == ["product.yaml"] and target.is_symlink()
+    assert sorted(os.listdir(root / documents.DESIGN)) == ["product.yaml"] and target.is_symlink()
 
 
 def test_a_project_folder_that_cannot_be_opened_names_no_host_path(tmp_path: Path) -> None:
@@ -349,13 +349,13 @@ def test_a_project_folder_that_cannot_be_opened_names_no_host_path(tmp_path: Pat
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only folder")
 def test_a_refused_write_names_the_errno_and_not_the_system_text(root: Path) -> None:
-    hw = root / documents.HW
-    hw.chmod(0o500)
+    design = root / documents.DESIGN
+    design.chmod(0o500)
     try:
         with pytest.raises(RecordError) as caught:
             store.save_document_text(root, documents.PRODUCT, flow_style_text())
     finally:
-        hw.chmod(0o700)
+        design.chmod(0o700)
 
     [finding] = caught.value.findings()
     assert (finding.code, finding.message) == (
@@ -383,7 +383,7 @@ def test_a_temporary_name_already_taken_is_refused_and_left_alone(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(store.secrets, "token_hex", lambda _size: "0" * 16)
-    taken = root / documents.HW / f".product.yaml.{'0' * 16}.tmp"
+    taken = root / documents.DESIGN / f".product.yaml.{'0' * 16}.tmp"
     taken.write_bytes(b"another writer's bytes\n")
 
     with pytest.raises(RecordError) as caught:
@@ -391,7 +391,7 @@ def test_a_temporary_name_already_taken_is_refused_and_left_alone(
 
     [finding] = caught.value.findings()
     assert finding.message == "cannot be written: the system refused it (EEXIST)"
-    assert files_under(root) == {f"hw/{taken.name}": b"another writer's bytes\n", FLOW_LOCK: b""}
+    assert files_under(root) == {f"design/{taken.name}": b"another writer's bytes\n", FLOW_LOCK: b""}
 
 
 def fail_fsync(monkeypatch: pytest.MonkeyPatch, of_folder: bool) -> None:
@@ -433,14 +433,14 @@ def test_a_folder_that_cannot_be_flushed_after_the_rename_is_reported(
 
     assert caught.value.message == "cannot be written: the system refused it (EIO)"
     assert "/Users/someone" not in str(caught.value)
-    assert sorted(os.listdir(root / documents.HW)) == ["product.yaml"]
+    assert sorted(os.listdir(root / documents.DESIGN)) == ["product.yaml"]
 
 
 def test_a_folder_moved_out_of_the_root_is_refused_before_the_file_in_it_is_read(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hw = root / documents.HW
-    (hw / "product.yaml").write_bytes(b"record_version: 3\n")
+    design = root / documents.DESIGN
+    (design / "product.yaml").write_bytes(b"record_version: 3\n")
     moved = tmp_path / "elsewhere"
     moved.mkdir()
     reads: list[str] = []
@@ -453,7 +453,7 @@ def test_a_folder_moved_out_of_the_root_is_refused_before_the_file_in_it_is_read
     monkeypatch.setattr(store, "bounded_read", spy)
 
     def move_out() -> None:
-        hw.rename(moved / "hw")
+        design.rename(moved / "design")
 
     enter = store._enter_folder
 

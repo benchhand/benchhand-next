@@ -83,7 +83,7 @@ Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity
 
 ### `candidate_part`
 
-One part of a candidate: a declared part (hw/parts/\<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet
+One part of a candidate: a declared part (design/parts/\<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -106,7 +106,7 @@ One route step of a candidate part. A purchased step may carry the purchase crit
 
 ### `proposed_part`
 
-Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under hw/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it
+Marks a candidate part as proposed: a new purchased or made part the candidate's architecture introduces. Its PN must not be declared under design/parts; it is never an existing record, gets no check obligations, and becomes a part only when the approved change creates its part.yaml. A catalogue proposal is bought (its route is the purchase, whose criteria identify the item); a made or made-to-drawing proposal lists the operations that make it
 
 | Field | Type | Required | Description |
 |---|---|---|---|

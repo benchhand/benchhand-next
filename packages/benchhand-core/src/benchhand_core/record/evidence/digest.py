@@ -6,10 +6,10 @@
 
 A port of the prototype's evidence.py (skills/cad-record/scripts/evidence.py at release.toml reference_commit
 412b5d9): `acceptance_inventory` (lines 1283-1317), `acceptance_digest` (1320-1323), `expected_digest`
-(306-308) and the canonical JSON of layout.py:767. The inventory maps hw/<path> to sha256 for the
+(306-308) and the canonical JSON of layout.py:767. The inventory maps a project path to sha256 for the
 verification table, the evidence ledger and finding dispositions, every relied-on bundle manifest (cited
 evidence bundles, dispositioned producer bundles and the version's packets), every cited evidence artifact,
-every source artifact the record names and every file under hw/manufacturing/sources/. Workflow state,
+every source artifact the record names and every file under design/manufacturing/sources/. Workflow state,
 decision records, timestamps and the release itself are never part of it.
 """
 
@@ -20,14 +20,19 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.fingerprints import record_artifacts
 from benchhand_core.record.evidence.view import RecordView, items, mapping
 from benchhand_core.record.rules.assembly import refuse_too_large
 
 INVENTORY_SCHEMA = "cad-acceptance-inventory/1"
-LEDGER_FILES = ("hw/verification.csv", "hw/manufacturing/evidence.yaml", "hw/manufacturing/findings.yaml")
-SOURCES_DIR = "hw/manufacturing/sources"
+LEDGER_FILES = (
+    documents.VERIFICATION.path,
+    f"{documents.MANUFACTURING_DIR}/evidence.yaml",
+    f"{documents.MANUFACTURING_DIR}/findings.yaml",
+)
+SOURCES_DIR = f"{documents.MANUFACTURING_DIR}/sources"
 MANIFEST = "manifest.json"
 
 
@@ -62,7 +67,7 @@ def disposition_bundles(record: RecordView) -> set[str]:
 
 
 def cited_paths(record: RecordView, bundles: Iterable[str]) -> set[str]:
-    """The hw/ paths the inventory needs beside the ledger files and the sources directory: cited
+    """The project paths the inventory needs beside the ledger files and the sources directory: cited
     artifacts and bundle manifests, dispositioned and packet bundle manifests, and named source artifacts."""
     found: set[object] = set()
     for entry in record.evidence:
@@ -72,12 +77,12 @@ def cited_paths(record: RecordView, bundles: Iterable[str]) -> set[str]:
     for disposition in record.dispositions:
         found.add(f"{mapping(disposition.get('producer')).get('bundle')}/{MANIFEST}")
     found.update(f"{bundle}/{MANIFEST}" for bundle in bundles)
-    found.update(f"hw/{rel}" for rel in record_artifacts(record))
+    found.update(f"{documents.DESIGN}/{rel}" for rel in record_artifacts(record))
     return {path for path in found if isinstance(path, str)}
 
 
 def inventory_paths(record: RecordView, bundles: Iterable[str], files: Mapping[str, FileState]) -> set[str]:
-    """Every hw/ path of the acceptance inventory, given the files the reader found (it lists the ledger
+    """Every project path of the acceptance inventory, given the files the reader found (it lists the ledger
     files that exist and every file below the sources directory)."""
     present = {path for path in LEDGER_FILES if path in files}
     sources = {path for path in files if path == SOURCES_DIR or path.startswith(f"{SOURCES_DIR}/")}

@@ -51,7 +51,7 @@ from benchhand_core.record.evidence.guideline_files import Layer, holds_shipped_
 from benchhand_core.record.evidence.guideline_files import discover as discover_guidelines
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
 from benchhand_core.record.evidence.path_judge import judge_all
-from benchhand_core.record.evidence.paths import PathQuery, disposition_queries, entry_queries
+from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.migrate.sealed import (
@@ -162,8 +162,8 @@ def linked_on_the_way(root: Path, path: Path) -> str | None:
 def bundle_problems(root: Path, bundle: str) -> tuple[str, ...]:
     """Why the sealed bundle at project path `bundle` does not verify: a link on the way to it, or a payload
     file that is missing, changed or unlisted against its manifest. Empty when it verifies."""
-    if not bundle.startswith("hw/") or posixpath.normpath(bundle) != bundle or "\\" in bundle:
-        return (f"{bundle} is not a normalized path inside hw/",)
+    if not bundle.startswith(f"{SEALED_ROOT}/") or posixpath.normpath(bundle) != bundle or "\\" in bundle:
+        return (f"{bundle} is not a normalized path inside {SEALED_ROOT}/",)
     directory = root / bundle
     link = linked_on_the_way(root, directory)
     if link is not None:
@@ -239,7 +239,7 @@ def _collect(
     """collect_packets, with one typed refusal per packet finding: UNSEALED for a bundle behind a link, with no
     result.json or manifest, failing its seal or bound to another build; MALFORMED for a result.json that does
     not parse, is no packet, or breaks its contract."""
-    checks = f"hw/checks/{version}"
+    checks = f"{SEALED_ROOT}/checks/{version}"
     folder = root / checks
     link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None
     if link is not None:
@@ -328,11 +328,11 @@ def read_snapshot(snapshot: Path, current: Record) -> Record:
     )
 
 
-def current_geometry(hw: Path) -> dict[str, str | None]:
-    """PN -> sha256 of each current hw/parts/<PN>/model.py (impact.py:698)."""
+def current_geometry(design: Path) -> dict[str, str | None]:
+    """PN -> sha256 of each current design/parts/<PN>/model.py (impact.py:698)."""
     return {
         path.parent.name: _sha256(path)
-        for path in sorted((hw / "parts").glob("*/model.py"))
+        for path in sorted((design / "parts").glob("*/model.py"))
         if path.is_file() and not path.is_symlink()
     }
 
@@ -393,8 +393,9 @@ MISSING = "is missing"
 def file_state(root: Path, path: str) -> FileState:
     """The sha256 of the regular file at the project path `path`, or why it cannot be read: an unnormalized
     or escaping path, a link anywhere on the way, or a missing file (evidence.py:1261)."""
-    if not path.startswith("hw/") or "\\" in path or posixpath.normpath(path) != path:
-        return FileState(problem="is not a normalized path inside hw/")
+    inside = path.startswith((f"{documents.DESIGN}/", f"{SEALED_ROOT}/"))
+    if not inside or "\\" in path or posixpath.normpath(path) != path:
+        return FileState(problem=f"is not a normalized path inside {documents.DESIGN}/ or {SEALED_ROOT}/")
     current = root
     for part in path.split("/"):
         current = current / part
@@ -440,7 +441,7 @@ def ledger_queries(record: RecordView) -> set[PathQuery]:
 def _sealed_manifest(root: Path, version: str) -> str:
     """The sha256 of built `version`'s manifest.json. BuiltVersionError when it lies behind a link, is not
     built or fails its seal."""
-    folder = root / documents.HW / "versions" / version
+    folder = root / SEALED_ROOT / "versions" / version
     link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None
     if link is not None:
         message = f"{link} is a symbolic link; a seal read through it proves nothing"
@@ -477,7 +478,7 @@ def cited_bundle_seals(root: Path, record: RecordView) -> dict[str, tuple[str, .
 def _checks_refused(root: Path, version: str) -> bool:
     """Whether hw/checks or hw/checks/<V> is a link, even a dangling one, or exists as no directory: either
     would read as holding no packets."""
-    hw = root / documents.HW
+    hw = root / SEALED_ROOT
     parts = (hw / "checks", hw / "checks" / version)
     return any(part.is_symlink() or (part.exists() and not part.is_dir()) for part in parts)
 
@@ -534,12 +535,11 @@ def read_built_version(
     when the guideline catalog is ported (docs/design-plan.md, open items); until then the caller names
     the directory."""
     refuse_too_large(as_json(record.assembly))
-    hw = root / documents.HW
-    folder = hw / "versions" / version
+    folder = root / SEALED_ROOT / "versions" / version
     manifest_sha = _sealed_manifest(root, version)
     manifest, _ = _manifest(folder)
     assert manifest is not None
-    geometry = current_geometry(hw)
+    geometry = current_geometry(root / documents.DESIGN)
     packets, packet_findings, bound = collect_packets(root, version, manifest_sha)
     files = _acceptance_files(root, view(record), bound)
     bundles = cited_bundle_seals(root, view(record))
@@ -548,7 +548,7 @@ def read_built_version(
     shipped = [Layer(shipped_guidelines, "shipped", shipped=True)] if shipped_guidelines is not None else []
     layers += shipped
     guidelines = discover_guidelines(layers)
-    snapshot_guidelines = folder / "record" / documents.GUIDELINES_DIR.removeprefix(f"{documents.HW}/")
+    snapshot_guidelines = folder / "record" / documents.GUIDELINES_DIR.removeprefix(f"{documents.DESIGN}/")
     sides = _Sides(
         version_geometry(manifest),
         geometry,

@@ -769,7 +769,7 @@ class Calibration(ContractModel):
     ] = None
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -834,7 +834,7 @@ class Profile(ContractModel):
     source: common_schema.Source | None = None
 
 
-class BenchhandManufacturingCapabilityProfilesHwManufacturingCapabilitiesYaml(ContractModel):
+class BenchhandManufacturingCapabilityProfilesDesignManufacturingCapabilitiesYaml(ContractModel):
     """
     What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS
     """

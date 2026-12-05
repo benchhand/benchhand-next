@@ -156,7 +156,7 @@ def _entry(root: str | None, data: bytes) -> dict[str, str]:
 
 def _project(tmp_path: Path) -> Path:
     project = tmp_path / "project"
-    (project / "hw").mkdir(parents=True)
+    (project / "design").mkdir(parents=True)
     (project / "benchhand.toml").write_bytes(PROJECT_SETTINGS)
     return project
 
@@ -383,7 +383,7 @@ def test_a_user_config_folder_inside_the_project_is_reported_under_the_project_a
     reads: list[tuple[str, str]],
 ) -> None:
     """Where roots nest, the project names the file first, as the containment walk does (review r1, P1-2)."""
-    (tmp_path / "hw").mkdir()
+    (tmp_path / "design").mkdir()
     (tmp_path / "benchhand.toml").write_bytes(PROJECT_SETTINGS)
     (user_config_dir / "benchhand.toml").write_bytes(USER_SETTINGS)
     monkeypatch.chdir(tmp_path)

@@ -162,7 +162,7 @@ class Tool:
 
     @property
     def envelope_artifact(self) -> tuple[str, str] | None:
-        """(path below hw/, sha256) of the solid a known envelope cites, else None: a name has no geometry."""
+        """(path below design/, sha256) of the solid a known envelope cites, else None: a name has no geometry."""
         if not isinstance(self.envelope, Mapping) or self.envelope.get("status") != "known":
             return None
         for source in self.envelope.get("sources") or ():

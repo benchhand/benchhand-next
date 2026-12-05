@@ -88,7 +88,7 @@ Rules that apply to every hook:
 
 - **Reproducible.** The same request on the same inputs gives the same result, so the host may cache results by input digest. A result that depends on something the request doesn't carry (time, randomness, the network) must say so in `nondeterministic: true`.
 - **Coverage is honest.** A hook that can't assess something returns `status: "unknown"` with a reason. The conformance kit checks that a hook given an input outside its declared coverage returns `unknown`. When no provider implements a needed hook, the host reports UNKNOWN coverage itself.
-- **Writes stay in the output directory.** A hook may write files only under the `outDir` the request names. The host owns the design record (`hw/`); it accepts provider files only through `artifacts`.
+- **Writes stay in the output directory.** A hook may write files only under the `outDir` the request names. The host owns the design record (`design/`); it accepts provider files only through `artifacts`.
 
 ## 5. Notifications from the provider
 
@@ -103,7 +103,7 @@ Any other notification method from the provider is dropped and logged once. In v
 
 - Paths in requests are absolute. `projectRoot` and `outDir` are absolute directories.
 - A result that produces files lists them in `artifacts`, each with an absolute `path` under `outDir`, a `mediaType`, a `role` (for example `step`, `glb`, `png` or `report`), `bytes` and `sha256`. The host verifies that each path exists under `outDir` and that the size and digest match. A mismatch is `provider-output-invalid`.
-- The host moves accepted artifacts into the record, and is the only writer of `hw/`.
+- The host moves accepted artifacts into the record, and is the only writer of `design/`.
 
 ## 7. Provider manifest
 
