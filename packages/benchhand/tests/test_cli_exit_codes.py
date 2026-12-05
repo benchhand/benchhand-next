@@ -480,6 +480,84 @@ def test_a_refused_setting_outside_every_limit_table_leaves_the_command_running(
     assert "settings.unknown_key" in err
 
 
+NON_LIMIT_FIELDS = {
+    # A malformed value of a field the contract declares in a limit's table that isn't a registered limit, beside a
+    # valid value of each provider limit: the layer, the file's text, and the value as written.
+    "manifests-not-an-array": ("user", "[providers]\nmanifests = 5\nhook_timeout_s = 300\n", "5"),
+    "manifest-entry-malformed": (
+        "project",
+        "[providers]\nmanifests = [7]\nlong_hook_timeout_s = 3600\n",
+        "7",
+    ),
+    "timeouts-not-a-table": ("user", '[providers]\ntimeouts = "x"\n', '"x"'),
+    "timeout-entry-below-one": ("project", '[providers.timeouts]\n"solver/solve" = -9\n', "-9"),
+}
+
+
+@pytest.mark.parametrize("case", NON_LIMIT_FIELDS.values(), ids=NON_LIMIT_FIELDS.keys())
+def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_running(
+    case: tuple[str, str, str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #210 review r1, medium (spec 009, FR-063, FR-073): ``providers.manifests`` and the ``providers.timeouts``
+    overrides are fields of the providers table that aren't registered limits, so a refused value there leaves
+    providers.hook_timeout_s and providers.long_hook_timeout_s known. The loader's finding is printed and the command
+    runs, quoting no value."""
+    layer, text, written = case
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert out.startswith("0."), out
+    assert f"error settings.invalid_value: the {'project' if layer == 'project' else 'user'}'s " in err, err
+    assert written not in err
+
+
+@pytest.mark.parametrize(
+    ("layer", "text", "code"),
+    [
+        pytest.param(
+            "user", "[record]\nmax_journal_entires = 1\n", "settings.unknown_key", id="misspelt in [record]"
+        ),
+        pytest.param(
+            "project",
+            "[providers]\nhook_timeout_s_ = 1\n",
+            "settings.unknown_key",
+            id="misspelt in [providers]",
+        ),
+        pytest.param(
+            "project",
+            '[providers]\nhook_timeout_s = "30"\n',
+            "settings.invalid_value",
+            id="provider limit quoted",
+        ),
+        pytest.param(
+            "user",
+            "[providers]\nlong_hook_timeout_s = 99999999\n",
+            SETTINGS_LIMIT_OUT_OF_RANGE,
+            id="above ceiling",
+        ),
+    ],
+)
+def test_a_misspelt_key_or_a_bad_provider_limit_in_a_limit_table_refuses_the_command(
+    layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #184 review r3 and PR #210 review r1 (spec 009, FR-073): a key the limit table's contract doesn't declare
+    may be a limit spelt wrong, so it leaves the table's limits unknown, and a bad value at a provider limit's own
+    path is that limit's. Either refuses the command before dispatch with the loader's or the registry's finding,
+    quoting no value."""
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {code}: " in err
+    assert '"30"' not in err and "99999999" not in err
+    assert str(isolated_host.parent) not in err
+
+
 @pytest.mark.parametrize(
     ("layer", "text", "name"),
     [
