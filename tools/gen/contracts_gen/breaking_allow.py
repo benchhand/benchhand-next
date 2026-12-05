@@ -41,7 +41,10 @@ ALLOW_DIR = "tools/gen/breaking-allow"
 README = "README.md"
 """The one file in ``ALLOW_DIR`` that isn't an allowance file."""
 ALLOW_SUFFIX = ".toml"
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+MAX_VERSION_DIGITS = 9
+"""The most digits a part of an ``x-version`` may have, so a part never becomes a huge integer."""
+VERSION_PART = rf"(0|[1-9][0-9]{{0,{MAX_VERSION_DIGITS - 1}}})"
+VERSION = re.compile(rf"{VERSION_PART}\.{VERSION_PART}\.{VERSION_PART}")
 """An ``x-version``: MAJOR.MINOR.PATCH, with no pre-release or build part."""
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 CONTRACT = re.compile(rf"{SEGMENT}(/{SEGMENT})*{re.escape(SCHEMA_SUFFIX)}")
@@ -54,6 +57,22 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 ``str.splitlines`` breaks at."""
 SAFE_KEY_PLACEHOLDER = "<unknown key>"
 TOML_POSITION = re.compile(r"\(at line ([0-9]+), column ([0-9]+)\)$")
+NOT_A_CONTRACT = "not a contract path below the schemas directory (*.schema.json)"
+NOT_A_POINTER = "a JSON pointer is empty or starts with '/', with no control character"
+NOT_A_RULE = "not a rule ID (lowercase words joined by '-')"
+NOT_A_VERSION = f"an x-version is MAJOR.MINOR.PATCH, each part at most {MAX_VERSION_DIGITS} digits"
+NOT_A_FINGERPRINT = "a fingerprint is a sha256 digest: 64 lowercase hex digits"
+NOT_ONE_LINE = "one line with no control character, not blank"
+MAJOR_BUMP = "a major bump announces its breaking changes and needs no allowance"
+NOT_HIGHER = "to_version must be higher than from_version"
+NO_TABLE = "at least one [[allow]] table"
+VALIDATOR_MESSAGES = frozenset(
+    (NOT_A_CONTRACT, NOT_A_POINTER, NOT_A_RULE, NOT_A_VERSION, NOT_A_FINGERPRINT, NOT_ONE_LINE)
+    + (MAJOR_BUMP, NOT_HIGHER, NO_TABLE)
+)
+"""The validators' own fixed messages: the only error text passed through as it is."""
+NOT_TOML = "not valid TOML"
+NOT_PARSED = "not valid TOML, or a value past what the TOML parser can read"
 
 Key = tuple[str, str, str, str | None, str | None, str | None]
 """Contract path, JSON pointer, rule ID, from-version, to-version and fingerprint; a report's absent
@@ -88,51 +107,51 @@ class Allowance(BaseModel):
     @classmethod
     def _is_contract(cls, value: str) -> str:
         if not CONTRACT.fullmatch(value) or "/." in value:
-            raise ValueError("not a contract path below the schemas directory (*.schema.json)")
+            raise ValueError(NOT_A_CONTRACT)
         return value
 
     @field_validator("pointer")
     @classmethod
     def _is_pointer(cls, value: str) -> str:
         if (value and not value.startswith("/")) or CONTROL.search(value):
-            raise ValueError("a JSON pointer is empty or starts with '/', with no control character")
+            raise ValueError(NOT_A_POINTER)
         return value
 
     @field_validator("rule")
     @classmethod
     def _is_rule(cls, value: str) -> str:
         if not RULE.fullmatch(value):
-            raise ValueError("not a rule ID (lowercase words joined by '-')")
+            raise ValueError(NOT_A_RULE)
         return value
 
     @field_validator("from_version", "to_version")
     @classmethod
     def _is_version(cls, value: str) -> str:
         if not VERSION.fullmatch(value):
-            raise ValueError("an x-version is MAJOR.MINOR.PATCH")
+            raise ValueError(NOT_A_VERSION)
         return value
 
     @field_validator("fingerprint")
     @classmethod
     def _is_fingerprint(cls, value: str) -> str:
         if not FINGERPRINT.fullmatch(value):
-            raise ValueError("a fingerprint is a sha256 digest: 64 lowercase hex digits")
+            raise ValueError(NOT_A_FINGERPRINT)
         return value
 
     @field_validator("reason", "ruling")
     @classmethod
     def _one_line(cls, value: str) -> str:
         if CONTROL.search(value) or not value.strip():
-            raise ValueError("one line with no control character, not blank")
+            raise ValueError(NOT_ONE_LINE)
         return value
 
     @model_validator(mode="after")
     def _one_minor_transition(self) -> Self:
         before, after = _parts(self.from_version), _parts(self.to_version)
         if after[0] != before[0]:
-            raise ValueError("a major bump announces its breaking changes and needs no allowance")
+            raise ValueError(MAJOR_BUMP)
         if after <= before:
-            raise ValueError("to_version must be higher than from_version")
+            raise ValueError(NOT_HIGHER)
         return self
 
     @property
@@ -156,7 +175,7 @@ class AllowFile(BaseModel):
     @classmethod
     def _not_empty(cls, value: list[Allowance]) -> list[Allowance]:
         if not value:
-            raise ValueError("at least one [[allow]] table")
+            raise ValueError(NO_TABLE)
         return value
 
 
@@ -340,9 +359,11 @@ def _parse_file(name: str, content: bytes) -> list[Entry]:
     except UnicodeDecodeError as error:
         raise AllowlistError(f"{label}: malformed: not UTF-8 text") from error
     except tomllib.TOMLDecodeError as error:
-        raise AllowlistError(f"{label}: malformed: not valid TOML{_toml_position(error)}") from error
+        raise AllowlistError(f"{label}: malformed: {NOT_TOML}{_toml_position(error)}") from error
     except ValidationError as error:
         raise AllowlistError(f"{label}: malformed: {_validation_text(error)}") from error
+    except (ValueError, RecursionError) as error:  # past the parser's integer or nesting limit
+        raise AllowlistError(f"{label}: malformed: {NOT_PARSED}") from error
     for index, allowance in enumerate(parsed.allow):
         if allow_file_name(allowance.contract) != name:
             raise AllowlistError(
@@ -367,8 +388,9 @@ def _validation_text(error: ValidationError) -> str:
 
 
 def _fixed_message(detail: Any) -> str:
-    """The text of a pydantic error: a validator's own fixed message, or one from ``FIXED_MESSAGES``."""
-    if detail["type"] == "value_error":
+    """The text of a pydantic error: a validator's own fixed message, or one from ``FIXED_MESSAGES``;
+    anything else, such as Python's own text, is ``invalid value``."""
+    if detail["type"] == "value_error" and str(detail["ctx"]["error"]) in VALIDATOR_MESSAGES:
         return str(detail["ctx"]["error"])
     return FIXED_MESSAGES.get(detail["type"], "invalid value")
 

@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import posixpath
 import subprocess
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
@@ -139,32 +139,6 @@ def contracts_against(repo_root: Path, base: str) -> tuple[dict[str, Any], dict[
     path below the schemas directory."""
     new = {contract.rel_path: contract.schema for contract in load_contracts(repo_root / SCHEMAS_OUT)}
     return _contracts_at(repo_root, base), new
-
-
-def value_at(document: Any, pointer: str) -> tuple[bool, Any]:
-    """``(True, value)`` for the value at RFC 6901 JSON pointer ``pointer`` in ``document`` (``""`` is the
-    whole document), or ``(False, None)`` when the pointer names nothing."""
-    if pointer == "":
-        return True, document
-    tokens = _pointer_tokens(pointer)
-    if tokens is None:
-        return False, None
-    node = document
-    for token in tokens:
-        if isinstance(node, dict) and token in node:
-            node = node[token]
-        elif isinstance(node, list) and _is_array_index(token) and int(token) < len(node):
-            node = node[int(token)]
-        else:
-            return False, None
-    return True, node
-
-
-def resolve_ref(contracts: Mapping[str, Any], rel_path: str, ref: str) -> tuple[str, str, Any]:
-    """``(contract path, JSON pointer, target)`` of ``$ref`` ``ref`` in contract ``rel_path``, resolved as
-    the check resolves it; the target is ``None`` when the reference names nothing."""
-    target_path, fragment = _ref_target(rel_path, ref)
-    return target_path, fragment, _pointer_target(contracts.get(target_path), fragment)
 
 
 def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[ContractReport]:
@@ -660,8 +634,18 @@ def _pointer_target(schema: Any, pointer: str) -> Any:
     ``None`` when the pointer names nothing."""
     if pointer == ROOT:
         return _definition(schema, ROOT)
-    found, node = value_at(schema, pointer)
-    return node if found else None
+    tokens = _pointer_tokens(pointer)
+    if tokens is None:
+        return None
+    node = schema
+    for token in tokens:
+        if isinstance(node, dict) and token in node:
+            node = node[token]
+        elif isinstance(node, list) and _is_array_index(token) and int(token) < len(node):
+            node = node[int(token)]
+        else:
+            return None
+    return node
 
 
 def _is_array_index(token: str) -> bool:

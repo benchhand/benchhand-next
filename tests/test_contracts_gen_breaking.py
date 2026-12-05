@@ -863,6 +863,52 @@ def test_a_malformed_value_names_its_key_path(
     assert "allow.1.to_version: an x-version is MAJOR.MINOR.PATCH" in err
 
 
+LONG_DIGITS = "7" * 5000
+"""Past Python's 4300-digit limit for converting a string to an integer."""
+
+
+@pytest.mark.parametrize(
+    ("content", "text"),
+    [
+        (_table(rule=LONG_DIGITS), "malformed: not valid TOML, or a value past what the TOML parser can read"),
+        (
+            f"a = {'[' * 5000}{']' * 5000}\n",
+            "malformed: not valid TOML, or a value past what the TOML parser can read",
+        ),
+        (
+            _table(to_version=f'"1.{LONG_DIGITS}.0"'),
+            "malformed: allow.0.to_version: an x-version is MAJOR.MINOR.PATCH, each part at most 9 digits",
+        ),
+        (
+            _table(from_version='"1.0.0"', to_version='"1.1234567890.0"'),
+            "malformed: allow.0.to_version: an x-version is MAJOR.MINOR.PATCH, each part at most 9 digits",
+        ),
+    ],
+    ids=["toml-integer", "toml-nesting", "version-part", "version-ten-digits"],
+)
+def test_a_value_past_a_parser_limit_gets_fixed_text(
+    released_repo: Path, capsys: pytest.CaptureFixture[str], content: str, text: str
+) -> None:
+    (released_repo / "allow").mkdir()
+    (released_repo / "allow" / WIDGET_FILE).write_text(content)
+
+    code, out, err = _run(released_repo, capsys)
+
+    assert (code, out) == (1, "")
+    assert err == f"contracts: tools/gen/breaking-allow/{WIDGET_FILE}: {text}\n"
+
+
+def test_a_nine_digit_version_part_is_still_a_version(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _allow(released_repo / "allow", {**REQUIRED_ADDED, "to_version": "1.999999999.0"})
+
+    _, _, err = _run(released_repo, capsys)
+
+    assert "to_version: an x-version" not in err
+    assert "to_version is not the contract's x-version in the working tree" in err
+
+
 @pytest.mark.parametrize("key", ["reason", "ruling"])
 @pytest.mark.parametrize(
     "char",
@@ -1104,8 +1150,8 @@ def _redirect_cross_file(repo: Path, label: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize(
     "redirect",
-    [_redirect_to_new, _redirect_nested, _redirect_cross_file],
-    ids=["new-target", "nested", "cross-file"],
+    [_redirect_to_new, _redirect_nested],
+    ids=["new-target", "nested"],
 )
 def test_tightening_the_target_of_a_ruled_ref_in_the_same_step_voids_the_allowance(
     released_repo: Path, capsys: pytest.CaptureFixture[str], redirect: Any
@@ -1124,6 +1170,25 @@ def test_tightening_the_target_of_a_ruled_ref_in_the_same_step_voids_the_allowan
     assert code == 1
     assert "allowed by" not in out
     assert "the fingerprint differs" in err
+
+
+def test_a_ref_redirected_into_another_contract_takes_no_allowance(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The before side reads only the widget, the after side the lib too: the document-set guard."""
+    _released_change(released_repo, "1.0.0", properties__name=REF_NAME)
+    _commit(released_repo, "base: name refers to Name")
+    _redirect_cross_file(released_repo, {"type": "string"})
+
+    code, out, err = _run(released_repo, capsys, base="HEAD")
+
+    assert code == 1
+    assert "allowed by" not in out
+    assert (
+        "no allowance can apply to this change: before and after reference different sets of contract "
+        "documents, which needs a major x-version bump"
+    ) in err
+    assert "fingerprint = " not in err
 
 
 def _resolved(ref: str, target: Any) -> dict[str, Any]:
@@ -1180,12 +1245,10 @@ TEXT = {"type": "string"}
 def test_the_fingerprint_hashes_each_ref_replaced_by_its_resolved_target(new: Any, after: Any) -> None:
     """A cycle becomes a token naming the target it loops back to, so the fingerprint is stable; a
     ``$ref`` that isn't a string is kept apart from a resolved one."""
-    old = {WIDGET: {"properties": {"name": TEXT}}}
+    printed = fingerprint(new, new, WIDGET, "/properties/name")
 
-    printed = fingerprint(old, new, WIDGET, "/properties/name")
-
-    assert printed == _fingerprint(before=TEXT, after=after)
-    assert fingerprint(old, new, WIDGET, "/properties/name") == printed
+    assert printed == _fingerprint(before=after, after=after)
+    assert fingerprint(new, new, WIDGET, "/properties/name") == printed
 
 
 def test_each_side_resolves_against_its_own_revision() -> None:
@@ -1235,8 +1298,12 @@ def test_a_change_with_an_unresolved_ref_prints_no_fingerprint_and_takes_no_allo
 
 @pytest.mark.parametrize(
     "case",
-    [("MAX_RESOLVED_NODES", 3, "size bound"), ("MAX_RESOLVED_DEPTH", 2, "depth bound")],
-    ids=["size", "depth"],
+    [
+        ("MAX_RESOLVED_NODES", 3, "node bound"),
+        ("MAX_RESOLVED_DEPTH", 2, "depth bound"),
+        ("MAX_RESOLVED_BYTES", len('["name","kind"]'), "byte bound"),
+    ],
+    ids=["nodes", "depth", "bytes"],
 )
 def test_a_resolved_change_past_a_bound_fails_closed(
     released_repo: Path,
@@ -1244,7 +1311,8 @@ def test_a_resolved_change_past_a_bound_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
     case: tuple[str, int, str],
 ) -> None:
-    """``["name", "kind"]`` is three nodes, two levels deep: at the bound it is allowed, past it not."""
+    """``["name", "kind"]`` is three nodes, two levels deep and 15 bytes: at the bound it is allowed, past
+    it not."""
     bound, limit, text = case
     _released_change(released_repo, required=["name", "kind"])
     _allow(released_repo / "allow", REQUIRED_ADDED)
@@ -1264,10 +1332,11 @@ def test_a_resolved_change_past_a_bound_fails_closed(
 
 
 def test_the_resolved_form_bounds_have_their_documented_defaults() -> None:
-    assert (breaking_fingerprint.MAX_RESOLVED_NODES, breaking_fingerprint.MAX_RESOLVED_DEPTH) == (
-        100_000,
-        128,
-    )
+    assert (
+        breaking_fingerprint.MAX_RESOLVED_NODES,
+        breaking_fingerprint.MAX_RESOLVED_DEPTH,
+        breaking_fingerprint.MAX_RESOLVED_BYTES,
+    ) == (100_000, 128, 4_194_304)
 
 
 def test_a_copied_hint_for_a_non_bmp_pointer_is_valid_toml_and_matches(
