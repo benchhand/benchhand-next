@@ -643,7 +643,9 @@ IDENTITY_REFUSED = {
 @pytest.mark.parametrize(
     ("identity", "pointer", "schema_path"), IDENTITY_REFUSED.values(), ids=IDENTITY_REFUSED.keys()
 )
-def test_the_product_schema_refuses_an_identity(identity: dict[str, Any], pointer: str, schema_path: str) -> None:
+def test_the_product_schema_refuses_an_identity(
+    identity: dict[str, Any], pointer: str, schema_path: str
+) -> None:
     assert _product_violations(_product(**identity)) == [(pointer, schema_path)]
 
 
@@ -680,7 +682,10 @@ def _as_published_at_the_stack_base(lamp_arm: dict[str, Any]) -> dict[str, Any]:
 
 def test_every_product_example_published_before_still_validates() -> None:
     """FR-046: the two examples record/product published before this change keep their verdict."""
-    before = [_product_example("example-product"), _as_published_at_the_stack_base(_product_example("lamp-arm"))]
+    before = [
+        _product_example("example-product"),
+        _as_published_at_the_stack_base(_product_example("lamp-arm")),
+    ]
     assert [_product_violations(product) for product in before] == [[], []]
 
 
