@@ -337,3 +337,81 @@ def test_a_discard_a_killed_writer_left_unflushed_is_flushed_before_its_first_fi
     assert log.events[first_removal][1] == inside
     assert ("fsync", _ident(_txn(lamp_arm))) in log.events[:first_removal]
     assert sorted(tree(lamp_arm, store.TXN_FOLDER)) == [store.TXN_GENERATION, store.TXN_LOCK]
+
+
+# --- sweep (b): a dangling link on a journal, bound or recovery read is never an absence -------------------------
+
+
+def _dangle(path: Path) -> None:
+    """Make `path` a dangling link to a name beside it, after the folder it is in is made."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(f"gone-{path.name}")
+
+
+def _saves(root: Path, batches: list[dict[str, str]]) -> list[str]:
+    """The codes each batch of writes refuses with, each in its own transaction, or `written`."""
+    found = []
+    for writes in batches:
+        try:
+            _write(root, writes)
+        except RecordError as refusal:
+            found.extend(finding.code for finding in refusal.findings())
+        else:
+            found.append("written")
+    return found
+
+
+# Each absence branch of the store's reads, where a missing entry gives None, False or no names, and the dangling
+# link that would pass for that absence if the read followed it: what a save, the reader and the next recovery give.
+DANGLING: dict[str, tuple[str, list[str]]] = {
+    # `_open_regular` (no-follow open): the target's earlier bytes, journalled as absent when missing
+    "target": (PRODUCT, ["record.path_refused", "written"]),
+    # `_open_folder` (no-follow open of a folder): the walk to a target, `_earlier` and `_restore`
+    "target-folder": (str(Path(documents.part("LMP-0099").path).parent), ["written", "record.path_refused"]),
+    # `_exists` (lstat) and `_read_journal`: whether a journal is there to restore
+    "journal": (store.TXN_JOURNAL, ["record.transaction_unrecoverable", "record.path_refused"] * 2),
+    # `_read_regular` of the generation: a missing counter is 0
+    "generation": (store.TXN_GENERATION, ["record.transaction_unrecoverable", "record.path_refused"] * 2),
+    # `walk_to` with create off: a project with no record-txn/ has no journal (`settle_journal`, the reader)
+    "record-txn": (store.TXN_FOLDER, ["record.path_refused"] * 2),
+}
+
+
+@pytest.mark.parametrize("case", DANGLING.values(), ids=DANGLING.keys())
+def test_a_dangling_link_where_a_journal_or_bound_read_meets_absence_is_refused_never_absent(
+    lamp_arm: Path, case: tuple[str, list[str]]
+) -> None:
+    """PR #184 review r4, sweep (b), fail closed (FR-080, FR-081): each read of the journal lifecycle that takes a
+    missing entry for an absent file, folder or journal opens or stats it without following a link, so only an
+    entry that isn't there is absent. A dangling link at each of them is refused: the save that meets it writes
+    nothing through it, the reader reports the record unread rather than settled, and the link's target is never
+    created."""
+    at, refused = case
+    _write(lamp_arm, {documents.ASSEMBLY.path: (lamp_arm / documents.ASSEMBLY.path).read_text() + "\n"})
+    batches = [changed_pair(lamp_arm), dict([_new_part(lamp_arm)])]  # product.yaml and a new part
+    link = lamp_arm / at
+    if link.is_dir() and not link.is_symlink():
+        os.rename(link, lamp_arm / "moved-away")
+    elif link.exists():
+        link.unlink()
+    _dangle(link)
+
+    assert _saves(lamp_arm, batches) == refused
+    read = store.read_record(lamp_arm)
+    if at.startswith(".benchhand/"):
+        assert read.errors and read.product is None
+    assert link.is_symlink() and not (link.parent / f"gone-{link.name}").exists()
+
+
+def test_a_dangling_decision_folder_is_refused_by_the_allocator_never_listed_as_empty(lamp_arm: Path) -> None:
+    """PR #184 review r4, sweep (b): the allocator lists the decision files and the boundary's commits without
+    following a link (`_listing`), and an absent folder holds no id. A dangling link at design/decisions/ is
+    refused, so no id below the ones the link hides is reused."""
+    decisions = lamp_arm / documents.DECISIONS_DIR
+    os.rename(decisions, lamp_arm / "moved-away")
+    _dangle(decisions)
+
+    with pytest.raises(RecordError) as caught:
+        store.next_decision_id(lamp_arm)
+
+    assert [finding.code for finding in caught.value.findings()] == ["record.path_refused"]
