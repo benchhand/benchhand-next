@@ -115,9 +115,6 @@ JWT = _class(_ALNUM_CHARS + "_-/\\")
 JWT_TAIL = _class(_ALNUM_CHARS + "_-/\\.=")
 AZURE = _class(_ALNUM_CHARS + "_~.-")
 WEBHOOK = _class(_ALNUM_CHARS + "_-@/")
-VALUE = _class(_ALNUM_CHARS + "_-.=+/~:%")
-"""An `Authorization` scheme or a bearer credential: RFC 6750's b64token, plus the `:` and `%` a vendor's key or an
-encoded one holds; never a space, quote or `@`."""
 KEY_NAME = CharClass(frozenset(), re.compile("[A-Za-z0-9_.\\-\\[ \t\u0080-\U0010ffff]+"))
 """The rest of a key after its needle, read in the folded text: `_ACCESS_KEY` in `AWS_SECRET_ACCESS_KEY`, the
 words of a phrase, any letter beyond ASCII among them, or a subscript's `[` (`api_keys[0]`, whose `]` is a closer).
