@@ -7,6 +7,7 @@ IR-085's no-traceback part: no command prints a traceback, and none exits 2 exce
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Callable
 from dataclasses import replace
@@ -352,3 +353,229 @@ def test_a_limit_changed_from_its_default_refuses_the_command(
     assert text.rstrip().rsplit(" ", 1)[1] not in err
     assert str(isolated_host.parent) not in err
     assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("layer", "text", "code"),
+    [
+        pytest.param(
+            "user", '[record]\nmax_journal_entries = "5"\n', "settings.invalid_value", id="user quotes"
+        ),
+        pytest.param(
+            "project", '[record]\nmax_journal_bytes = "64"\n', "settings.invalid_value", id="project quotes"
+        ),
+        pytest.param("user", "record = 5\n", "settings.invalid_value", id="user record is not a table"),
+        pytest.param(
+            "user", "[record]\nmax_journal_entries = 0\n", "settings.limit_out_of_range", id="user below"
+        ),
+    ],
+)
+def test_a_journal_bound_a_file_leaves_unknown_refuses_the_command(
+    layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Failing closed (PR #184 review r3, medium): the user's or the project's file sets a record journal bound the
+    loader refuses, or one out of its range, so the bound in force would silently be its default. The edge refuses
+    the command before any call with the loader's or the resolver's own finding (FR-064): exit 2, stderr only,
+    quoting no value and no host path."""
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {code}: " in err
+    assert '"5"' not in err and '"64"' not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+def test_a_refused_setting_outside_the_record_table_leaves_the_command_running(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A refused value outside [record] says nothing about the journal bounds: the loader's finding is printed and
+    the command runs."""
+    _write_config(isolated_host, user='[flow]\nmax_issues = "3"\n')
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert out.startswith("0."), out
+    assert "settings.invalid_value" in err
+
+
+def _config_file(isolated_host: Path, layer: str) -> Path:
+    """Where the edge looks for the ``layer``'s ``benchhand.toml`` on this host."""
+    folder = user_config_path(edge_module.APP_NAME) if layer == "user" else isolated_host
+    return folder / edge_module.CONFIG_FILE
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_an_unreadable_config_file_refuses_the_command_and_never_takes_the_defaults(
+    layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spec 009, FR-063 and FR-065: a file that can't be read at all is the stronger case of one that doesn't
+    parse, and only a missing file gives the defaults. A file the user lowered a limit in, then made unreadable,
+    would otherwise run at the default: the edge refuses the command with the loader's own finding, which names
+    the file alone (FR-064: exit 2, stderr only)."""
+    _write_config(isolated_host, **{layer: "[flow]\nmax_issues = 37\n"})
+    file = _config_file(isolated_host, layer)
+    file.chmod(0o000)
+    try:
+        status, out, err = _run_main_split(["version"], capsys)
+    finally:
+        file.chmod(0o600)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert "  settings.unreadable: " in err
+    assert "(EACCES)" in err
+    assert "max_issues" not in err and "37" not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_a_dangling_config_link_inside_its_folder_refuses_the_command_and_never_takes_the_defaults(
+    layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #184 review r4, P1, fail closed (spec 009, FR-061, FR-063): the layer's benchhand.toml is a dangling link
+    to a file inside its own folder. It passes the containment check and its open finds no file, yet the entry is
+    there, so it is no missing file: the edge refuses the command with settings.unreadable and the errno's name,
+    naming the file alone and never the link's target (FR-064: exit 2, stderr only)."""
+    file = _config_file(isolated_host, layer)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.symlink_to("gone-settings.toml")
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert "  settings.unreadable: " in err
+    assert "(ENOENT)" in err
+    assert "gone-settings" not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_a_config_file_edited_while_it_is_read_refuses_the_command_and_never_takes_its_torn_bytes(
+    layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r6, F1, fail closed (spec 009, FR-061, FR-063): a hand edit in place lands in the layer's
+    benchhand.toml each time a descriptor of it has read its bytes, before the ``fstat`` that checks them (a spy on
+    ``os.fstat``). The bytes may be of neither state, so the limits it sets are unknown: the edge refuses the
+    command with settings.unreadable, naming the file alone and quoting none of its values (FR-064: exit 2, stderr
+    only). The file sets a limit at its default, so the same file read whole runs the command: only the torn read
+    refuses it."""
+    _write_config(isolated_host, **{layer: "[doctor]\nprobe_timeout_s = 5\n"})
+    file = _config_file(isolated_host, layer)
+    real_fstat = os.fstat
+    edits: list[int] = []
+
+    def fstat(fd: int) -> os.stat_result:
+        found, current = real_fstat(fd), os.stat(file)
+        if (found.st_dev, found.st_ino) != (current.st_dev, current.st_ino) or os.lseek(
+            fd, 0, os.SEEK_CUR
+        ) == 0:
+            return found
+        with file.open("ab") as writer:
+            writer.write(b"# edited while it was read\n")
+        edits.append(fd)
+        return real_fstat(fd)
+
+    monkeypatch.setattr(os, "fstat", fstat)
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert edits, "the spy tore the file's read"
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert "  settings.unreadable: " in err
+    assert "changed while it was read" in err
+    assert "probe_timeout_s" not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_an_unreadable_config_file_leaves_the_config_reporter_running(isolated_host: Path) -> None:
+    """``doctor`` reports each configuration finding itself, so the refusal never stops it: it is the one command
+    that reads a file the others refuse (FR-063)."""
+    _write_config(isolated_host, project="[flow]\nmax_issues = 37\n")
+    file = _config_file(isolated_host, "project")
+    file.chmod(0o000)
+    try:
+        edge = edge_module.build_edge(None, Host.current())
+    finally:
+        file.chmod(0o600)
+    edge_module.require_readable_settings(edge, ["doctor"])
+    with pytest.raises(edge_module.EdgeFailed):
+        edge_module.require_readable_settings(edge, ["version"])
+
+
+def test_a_missing_config_file_still_gives_the_defaults(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only a missing file gives the defaults, with no finding (FR-061)."""
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert out.startswith("0."), out
+    assert "settings." not in err
+
+
+LOWERED = "4321"
+"""The journal bound each broken file lowers, which no line of the refusal may quote."""
+
+# Each kind of file that exists and can't be used: its text, and the loader's own finding code.
+BROKEN_SETTINGS: dict[str, tuple[str, str]] = {
+    "toml-syntax": (f"[record\nmax_journal_entries = {LOWERED}\n", "settings.parse_error"),
+    "whole-file-check": (
+        f"[record]\nmax_journal_entries = {LOWERED}\n[providers]\nmanifests = [0x" + "f" * 5000 + "]\n",
+        "settings.invalid_value",
+    ),
+    "record-wrong-type": (f'[record]\nmax_journal_entries = "{LOWERED}"\n', "settings.invalid_value"),
+}
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("case", BROKEN_SETTINGS.values(), ids=BROKEN_SETTINGS.keys())
+def test_a_config_file_that_cant_be_parsed_or_checked_refuses_the_command_and_never_takes_the_defaults(
+    layer: str, case: tuple[str, str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #184 review r5, P1, fail closed (lead ruling 2026-12-05; spec 009 FR-063, spec 005 FR-081): the layer's
+    benchhand.toml exists but isn't valid TOML, fails its contract as a whole, or holds a wrong-typed [record]
+    value, so the journal bound it lowers can't be known. The edge refuses the command before it dispatches, with
+    the loader's own finding (FR-064: exit 2, stderr only), quoting no value of the file and no host path. It never
+    runs on the defaults in place of the file."""
+    text, code = case
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {code}: " in err
+    assert LOWERED not in err and "f" * 20 not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("kind", ["toml-syntax", "whole-file-check"])
+def test_a_config_file_that_cant_be_parsed_or_checked_leaves_the_config_reporter_running(
+    kind: str, isolated_host: Path
+) -> None:
+    """``doctor`` reports each configuration finding itself, so a file the loader dropped whole never stops it
+    (FR-063); every other command is refused."""
+    _write_config(isolated_host, project=BROKEN_SETTINGS[kind][0])
+    edge = edge_module.build_edge(None, Host.current())
+
+    edge_module.require_readable_settings(edge, ["doctor"])
+    with pytest.raises(edge_module.EdgeFailed) as refused:
+        edge_module.require_readable_settings(edge, ["version"])
+    assert [finding.code for finding in refused.value.findings] == [BROKEN_SETTINGS[kind][1]]

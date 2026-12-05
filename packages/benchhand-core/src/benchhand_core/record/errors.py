@@ -47,6 +47,21 @@ class RecordReadError(RecordError):
     code = "record.unreadable"
 
 
+class RecordTransactionError(RecordError):
+    """The record transaction state stops a read or a write (spec 005, FR-081): a transaction that is open or was
+    interrupted (`record.transaction_open`), a record that changed twice during a read (`record.read_inconsistent`),
+    or a journal that can't be restored (`record.transaction_unrecoverable`). A read that meets one reports it alone
+    and no validity. `cause`, when given, is the located error behind it, such as a refused restore target; its
+    findings follow this one's."""
+
+    def __init__(self, path: str, message: str, *, code: str, cause: RecordError | None = None) -> None:
+        super().__init__(path, message, code=code)
+        self.cause = cause
+
+    def findings(self) -> list[Finding]:
+        return [*super().findings(), *(self.cause.findings() if self.cause is not None else [])]
+
+
 @dataclass(frozen=True)
 class WorkLimit:
     """One of FR-041's work bounds: its registry entry (research R16), its value and what it counts, as its
