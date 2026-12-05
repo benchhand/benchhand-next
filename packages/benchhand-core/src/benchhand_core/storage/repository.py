@@ -2,32 +2,49 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Where a project's repository is, and whether git could fetch in it: the first questions `check_tracking` asks,
-before any git command that can read an object (spec 003, FR-071; lead ruling 2026-12-05, round 5,
-bhn-mol-9jv.8; CWE-78, CWE-693).
+"""Where a project's repository is, whether the tree git stages from is the project's own, and whether git could
+fetch in it: the first questions `check_tracking` asks, before any git command that can read an object (spec 003,
+FR-071; lead ruling 2026-12-05, round 5, bhn-mol-9jv.8; bhn-gqey.2; CWE-78, CWE-400, CWE-693).
 
 `repository` asks `git rev-parse` for the project's prefix, the top of its working tree, its git folder and its
-common git folder, each an absolute path. Rev-parse reads no object for these.
+common git folder, each an absolute path. Rev-parse reads no object for these. It then proves that the tree git
+stages from is the project's own (bhn-gqey.2, invariant 1): `git add` run in the project stages the files of the
+working tree git names, and a `core.worktree` that points at another folder makes that another folder's bytes.
+Before rev-parse, every `core.bare` and `core.worktree` value of every configuration file git reads for the
+repository (`git config -z --get-regexp`, which reads the system, global, repository and, under
+`extensions.worktreeConfig`, the linked worktree's `config.worktree` files, with includes; git-config(1), git
+2.39) is read: a `core.bare` that isn't false, and a `core.worktree` that is relative or empty (git resolves one
+from the git folder, a base the check doesn't pin), refuse. Then the top of the working tree joined with the
+prefix, and each `core.worktree` value, are opened as folders and compared with the project folder, and with the
+top, by `st_dev` and `st_ino` of the open descriptors: identity decides, not the spelling of a path, so a
+symlinked alias of the project passes and a sibling tree with other bytes at the same paths doesn't. Any other
+answer is `ForeignTree`.
 
 A partial clone fetches an object it lacks the moment a command reads it: git 2.39 starts `git fetch` as a
 subprocess (promisor-remote.c), which runs the configured transport, its helpers and `uploadpack`, and writes the
 object store. `GIT_NO_LAZY_FETCH` came in git 2.44, past the 2.39 floor, so no switch can stop it. The check
 therefore never reads an object in a repository that could fetch one. `partial` says whether git's configuration
 or the object folder marks the repository as one (any is enough): `extensions.partialClone` set, any
-`remote.<name>.promisor` or `remote.<name>.partialclonefilter` set, an `objects/info/promisor` entry, or a
+`remote.<name>.promisor` or `remote.<name>.partialclonefilter` set, an `objects/info/promisor` file, or a
 `*.promisor` pack marker in `objects/pack/`. `shallow` says whether a `shallow` file is in the git folder or the
 common one: a shallow clone lacks history, and the check refuses rather than reason about which command needs it.
-The configuration is read with `git config`, the markers with plain file reads; neither reads an object. A marker
-that can't be read is taken as present.
+The configuration is read with `git config`; neither reads an object.
 
 `replaced` says whether git could replace an object the check reads (round 6, finding 2). The check's isolated
 calls honour no replace ref (`GIT_NO_REPLACE_OBJECTS=1`), while the user's git does, so a replaced `HEAD` or blob
 could hold attributes no view shows. Any of these is enough: a ref below `refs/replace/` in the common git folder
-or the git folder (a loose ref, any entry that isn't a folder, or a `refs/replace/` line in `packed-refs`); a
-`reftable` folder or an `extensions.refStorage` setting, whose refs no plain read can list (reftable came in git
-2.45, past the floor); `core.useReplaceRefs` set to any value (git-config(1), git 2.39); or `GIT_REPLACE_REF_BASE`
-or `GIT_NO_REPLACE_OBJECTS` set in benchhand's own environment (git 2.39 `environment.c`, git-replace(1)), which
-move or switch off the replace refs of every git it starts. Read as the promisor markers are.
+or the git folder (any entry that isn't a folder, found by listing the folders without reading a ref, or a
+`refs/replace/` line in `packed-refs`); a `reftable` entry or an `extensions.refStorage` setting, whose refs no
+plain read can list (reftable came in git 2.45, past the floor); `core.useReplaceRefs` set to any value
+(git-config(1), git 2.39); or `GIT_REPLACE_REF_BASE` or `GIT_NO_REPLACE_OBJECTS` set in benchhand's own
+environment (git 2.39 `environment.c`, git-replace(1)), which move or switch off the replace refs of every git it
+starts.
+
+Every plain file read here (`packed-refs`, `shallow`, `objects/info/promisor`) is read through `storage.plain`
+(bhn-gqey.2, invariant 3): opened without blocking and without following a link, a regular file, at most
+`PLAIN_FILE_LIMIT` bytes. A file it can't read that way is `Unread`, naming the file by its fixed name and the
+reason by its fixed text; a folder that can't be listed counts as holding a ref, and an entry at `reftable` that
+can't be looked at counts as present.
 """
 
 from __future__ import annotations
@@ -38,8 +55,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_core.storage.git import GitFailure, GitRunError, run_git
+from benchhand_core.storage.plain import PlainRefused, read_plain
 
-__all__ = ["Repository", "partial", "replaced", "repository", "shallow"]
+__all__ = ["ForeignTree", "Repository", "Unread", "partial", "replaced", "repository", "shallow"]
 
 # git-config(1), git 2.39: what marks a promisor remote or a partial clone. Names are matched in git's canonical
 # form (section and key in lower case), a remote's name as it stands.
@@ -48,7 +66,27 @@ _PARTIAL = r"^(extensions\.partialclone|remote\..*\.promisor|remote\..*\.partial
 _REPLACING = r"^(core\.usereplacerefs|extensions\.refstorage)$"
 _REPLACING_VARIABLES = ("GIT_REPLACE_REF_BASE", "GIT_NO_REPLACE_OBJECTS")
 _PACKED_REPLACE = b" refs/replace/"
-_READ_CHUNK = 65536
+# git-config(1), git 2.39: what names the working tree git stages from, or says there is none.
+_TREE_KEYS = r"^core\.(worktree|bare)$"
+_WORKTREE = "core.worktree"
+_BARE = "core.bare"
+_FALSE = frozenset({"false", "no", "off", "0", ""})  # git-config(1): a boolean's false spellings
+_FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+
+
+class ForeignTree(Exception):
+    """The tree git stages from isn't proven to be the project folder: a `core.bare` that isn't false, a relative
+    or empty `core.worktree`, or a working tree, prefix or `core.worktree` whose folder isn't the project's own."""
+
+
+class Unread(Exception):
+    """A plain file of the repository's git folder couldn't be read as one; `name` is the file's fixed name and
+    `reason` fixed text (`storage.plain`)."""
+
+    def __init__(self, name: str, reason: str) -> None:
+        super().__init__(f"{name}: {reason}")
+        self.name = name
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -77,17 +115,80 @@ def _absolute(value: str) -> Path:
     return Path(value)
 
 
+def _tree_settings(root: Path) -> list[tuple[str, str | None]]:
+    """Every `core.worktree` and `core.bare` value of every configuration file git reads, in git's order; None
+    for a key with no value. `-z` gives `<key>\\n<value>\\0`, or `<key>\\0` for no value."""
+    entries = run_git(root, ["config", "-z", "--get-regexp", _TREE_KEYS], accept=(0, 1)).split(b"\0")
+    if entries.pop() != b"":
+        raise GitRunError(GitFailure.unreadable)
+    found: list[tuple[str, str | None]] = []
+    for entry in entries:
+        key, newline, value = entry.partition(b"\n")
+        name = key.decode("utf-8", "surrogateescape")
+        if name not in (_WORKTREE, _BARE):
+            raise GitRunError(GitFailure.unreadable)
+        found.append((name, value.decode("utf-8", "surrogateescape") if newline else None))
+    return found
+
+
+def _identity(folder: Path) -> tuple[int, int]:
+    """The `st_dev` and `st_ino` of `folder`, from a descriptor opened on it; one that can't be opened as a folder
+    is `ForeignTree`."""
+    try:
+        fd = os.open(folder, _FOLDER_FLAGS)
+    except OSError:
+        raise ForeignTree from None
+    try:
+        found = os.fstat(fd)
+    except OSError:
+        raise ForeignTree from None
+    finally:
+        os.close(fd)
+    return found.st_dev, found.st_ino
+
+
+def _unusable(settings: list[tuple[str, str | None]]) -> bool:
+    """Whether a `core.bare` isn't false, or a `core.worktree` is relative or empty."""
+    for key, value in settings:
+        if key == _BARE and (value is None or value.lower() not in _FALSE):
+            return True
+        if key == _WORKTREE and (value is None or not os.path.isabs(value)):
+            return True
+    return False
+
+
 def repository(root: Path) -> Repository:
-    """The repository `root` is in; no object is read."""
+    """The repository `root` is in, once the tree git stages from is proven to be `root` itself (the module
+    docstring); `ForeignTree` otherwise. No object is read."""
+    settings = _tree_settings(root)
+    if _unusable(settings):
+        raise ForeignTree
     prefix = _line(root, ["--show-prefix"])
     if prefix and not prefix.endswith("/"):
         raise GitRunError(GitFailure.unreadable)
-    return Repository(
+    found = Repository(
         top=_absolute(_line(root, ["--show-toplevel"])),
         git_dir=_absolute(_line(root, ["--absolute-git-dir"])),
         common_dir=_absolute(_line(root, ["--path-format=absolute", "--git-common-dir"])),
         prefix=prefix,
     )
+    top = _identity(found.top)
+    if _identity(found.top / prefix) != _identity(root):
+        raise ForeignTree
+    if any(
+        _identity(Path(value)) != top for key, value in settings if key == _WORKTREE and value is not None
+    ):
+        raise ForeignTree
+    return found
+
+
+def _read(folder: Path, name: str, shown: str) -> bytes | None:
+    """The plain file `name` of a git folder through `storage.plain`, None when absent; any other failure is
+    `Unread`, naming the file as `shown`."""
+    try:
+        return read_plain(folder / name)
+    except PlainRefused as refused:
+        raise Unread(shown, refused.reason) from None
 
 
 def _marked(path: Path) -> bool:
@@ -116,12 +217,15 @@ def partial(root: Path, found: Repository) -> bool:
     if run_git(root, ["config", "-z", "--name-only", "--get-regexp", _PARTIAL], accept=(0, 1)):
         return True
     objects = found.common_dir / "objects"
-    return _marked(objects / "info" / "promisor") or _promisor_pack(objects / "pack")
+    return _read(objects, "info/promisor", "objects/info/promisor") is not None or _promisor_pack(
+        objects / "pack"
+    )
 
 
 def shallow(found: Repository) -> bool:
     """Whether the repository is a shallow clone: a `shallow` file in its git folder or its common one."""
-    return _marked(found.git_dir / "shallow") or _marked(found.common_dir / "shallow")
+    folders = dict.fromkeys((found.git_dir, found.common_dir))
+    return any(_read(folder, "shallow", "shallow") is not None for folder in folders)
 
 
 def _holds_ref(folder: Path) -> bool:
@@ -142,21 +246,10 @@ def _holds_ref(folder: Path) -> bool:
     return False
 
 
-def _packed_replace(packed: Path) -> bool:
-    """Whether `packed-refs` names a ref below `refs/replace/`, read in chunks that overlap by the needle's
-    length; one that can't be read counts as naming one."""
-    tail = b""
-    try:
-        with packed.open("rb") as source:
-            while chunk := source.read(_READ_CHUNK):
-                if _PACKED_REPLACE in tail + chunk:
-                    return True
-                tail = chunk[-len(_PACKED_REPLACE) :]
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return False
+def _packed_replace(folder: Path) -> bool:
+    """Whether the folder's `packed-refs` names a ref below `refs/replace/`."""
+    packed = _read(folder, "packed-refs", "packed-refs")
+    return packed is not None and _PACKED_REPLACE in packed
 
 
 def replaced(root: Path, found: Repository, environ: Mapping[str, str]) -> bool:
@@ -169,6 +262,6 @@ def replaced(root: Path, found: Repository, environ: Mapping[str, str]) -> bool:
     folders = dict.fromkeys((found.common_dir, found.git_dir))
     return (
         any(_holds_ref(folder / "refs" / "replace") for folder in folders)
-        or any(_packed_replace(folder / "packed-refs") for folder in folders)
+        or any(_packed_replace(folder) for folder in folders)
         or _marked(found.common_dir / "reftable")
     )

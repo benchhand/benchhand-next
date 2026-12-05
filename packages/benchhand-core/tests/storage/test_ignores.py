@@ -588,7 +588,9 @@ def test_a_conversion_from_the_users_attributes_file_is_refused(
         (IGNORES_CONVERTED, "text"),
         (IGNORES_CONVERTED, "eol"),
     }
-    assert all("core.attributesFile" in message and str(tmp_path) not in message for _, message in findings)
+    # bhn-gqey.2, invariant 5: the finding names the source whose line git's lookup picked, the info/attributes
+    # line that applies the user's macro, not a list of possible sources; no host path appears.
+    assert all("info/attributes" in message and str(tmp_path) not in message for _, message in findings)
 
 
 @pytest.mark.usefixtures("own_home")
@@ -1557,12 +1559,16 @@ def test_the_managed_lfs_route_never_enters_the_oracle_and_runs_no_driver(
 @pytest.mark.parametrize(
     ("line", "named"),
     [
-        (b"*.step filter=lfs diff=lfs merge=lfs -text\n", {"filter", "diff", "merge", "text"}),
+        # bhn-gqey.2, invariant 4: `*.step` also gives a record snapshot's `.step` a driver, which refuses before
+        # any route probe view is built, so the route's `text` is never reached. The anchored lines below are.
+        (b"*.step filter=lfs diff=lfs merge=lfs -text\n", {"filter", "diff", "merge"}),
+        (f"/{_ROUTE} filter=lfs diff=lfs merge=lfs -text\n".encode(), {"filter", "diff", "merge", "text"}),
         (b"*.step merge=lfs\n", {"merge"}),
         (b"*.step diff=lfs\n", {"diff"}),
         (b"*.step -text\n", {"text"}),
         (b"*.step text=unset\n", {"text"}),
-        (b"*.step lfsy\n", {"filter", "diff", "merge", "text"}),
+        (b"*.step lfsy\n", {"filter", "diff", "merge"}),
+        (f"/{_ROUTE} lfsy\n".encode(), {"filter", "diff", "merge", "text"}),
     ],
 )
 def test_the_lfs_values_from_any_other_source_on_the_route_are_refused(
@@ -1592,6 +1598,11 @@ def test_the_lfs_diff_and_merge_values_off_the_route_are_refused(
     # Off the route a driver refuses; on it (`lfs`, the last path) git's answer is the managed line's, and the
     # route probe shows the rule that outranks it.
     assert _attributes(project) == {"diff", "merge"}
+    if choice is SealedBinaries.ignored and relative.endswith(".step"):
+        # bhn-gqey.2, invariant 4: the managed file ignores the planned binary, which refuses first, so no view
+        # is built for its attributes.
+        assert _codes(project, (relative,)) == {IGNORES_SHADOWED}
+        return
     assert _attributes(project, (relative,)) == {"diff", "merge"}
 
 
@@ -2284,10 +2295,14 @@ def test_attribute_files_past_the_byte_budget_are_refused(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Round 6, finding 8 (oracle.py:393; CWE-400): the files are counted and summed before any view is written.
+    # bhn-gqey.2, invariant 4: every copy is charged too, so the managed file the prospective view of the index
+    # adds (the index holds none) counts once more.
     parent = b"# parent rules\n"
     (project / GITATTRIBUTES).write_bytes(parent)
     _set_up(project, SealedBinaries.git)
-    total = len(parent) + len(_MANAGED_GIT)  # the two on disk; the index and `HEAD` hold none
+    total = len(parent) + 2 * len(
+        _MANAGED_GIT
+    )  # the checkin view's two copies and the prospective view's one
     monkeypatch.setattr(oracle_module, "ATTRIBUTE_BYTES_LIMIT", total, raising=False)
     assert _track(project) == []
     monkeypatch.setattr(oracle_module, "ATTRIBUTE_BYTES_LIMIT", total - 1, raising=False)
