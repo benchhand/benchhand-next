@@ -56,6 +56,7 @@ from benchhand_core.flow.limits import ENTRIES
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.store import DECISION_FILE, FolderWalk, byte_limit
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.bundles import rename_noreplace
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -146,18 +147,19 @@ def _flow(root: Root) -> str:
 
 
 def _own_folders(root: Root, walk: FolderWalk) -> None:
-    """Make `.benchhand/flow/` and every folder `walk` holds below it private."""
-    for fd in walk.fds[_flow(root).count("/") + 1 :]:
-        os.fchmod(fd, FOLDER_MODE)
+    """Make `.benchhand/flow/` and every folder `walk` holds below it private, under the choke point."""
+    with ancestry.mutating(walk.held):
+        for fd in walk.fds[_flow(root).count("/") + 1 :]:
+            os.fchmod(fd, FOLDER_MODE)
 
 
 @contextlib.contextmanager
-def _folder(root: Root, *parts: str, create: bool = True) -> Iterator[int]:
+def _folder(root: Root, *parts: str, create: bool = True) -> Iterator[FolderWalk]:
     """The folder `.benchhand/flow/<parts>`, reached without following a link; a folder it makes is private."""
     with confined_walk(root, flow_path(root, *parts, "entry"), create=create) as walk:
         if create:
             _own_folders(root, walk)
-        yield walk.folder
+        yield walk
 
 
 def _listing(root: Root, *parts: str) -> list[str]:
@@ -241,11 +243,15 @@ def mark(root: Root, commit_id: str, state: CommitState) -> None:
     name = _marker_name(state)
     with confined_walk(root, flow_path(root, "commits", commit_id, name), create=False) as walk:
         temporary = f"{_MARKING}{secrets.token_hex(8)}"
-        write_new_file(walk.folder, temporary, _marker_bytes(commit_id, state))
+        with ancestry.mutating(walk.held):
+            write_new_file(walk.folder, temporary, _marker_bytes(commit_id, state))
         try:
-            rename_noreplace(walk.folder, temporary, walk.folder, name)
+            rename_noreplace(walk.held, temporary, walk.held, name)
         except FileExistsError:
-            os.unlink(temporary, dir_fd=walk.folder)  # benchhand's own temporary marker, never a record file
+            with ancestry.mutating(walk.held):
+                os.unlink(
+                    temporary, dir_fd=walk.folder
+                )  # benchhand's own temporary marker, never a record file
             if _marker(walk, commit_id, state) is not _Marker.valid:
                 raise MarkerConflictError(flow_path(root, "commits", commit_id, name)) from None
         sync_chain(walk)
@@ -257,7 +263,7 @@ def mark(root: Root, commit_id: str, state: CommitState) -> None:
 def write_new_file(folder_fd: int, name: str, data: bytes, mode: int = FILE_MODE) -> None:
     """Create `name` in `folder_fd` with `data` and exactly `mode`, whatever the umask, flushed to disk. An
     existing name, a link included, gives FileExistsError and is left as it was; a failed write removes the
-    file it made."""
+    file it made. The caller holds `ancestry.mutating` with the folder's chain."""
     fd = os.open(name, _NEW_FILE, FILE_MODE, dir_fd=folder_fd)
     try:
         os.fchmod(fd, FILE_MODE)
@@ -279,7 +285,8 @@ def _write_in(root: Root, folder: tuple[str, ...], path: str, data: bytes) -> No
     and every folder up to the project folder."""
     with confined_walk(root, flow_path(root, *folder, path)) as walk:
         _own_folders(root, walk)
-        write_new_file(walk.folder, walk.name, data)
+        with ancestry.mutating(walk.held):
+            write_new_file(walk.folder, walk.name, data)
         sync_chain(walk)
 
 
@@ -335,19 +342,20 @@ def assemble(root: Root, commit: Commit) -> str:
 def publish(root: Root, assembly: str, commit_id: str) -> None:
     """Publish the assembly folder as `commits/<commit_id>/` by the no-replace rename, the commit point. A
     taken id gives FileExistsError; the assembly, which holds nothing in force, is then removed."""
-    with _folder(root, "commits") as commits:
+    with _folder(root, "commits") as walk:
         try:
-            rename_noreplace(commits, assembly, commits, commit_id)
+            rename_noreplace(walk.held, assembly, walk.held, commit_id)
         except FileExistsError:
-            _remove_tree(commits, assembly)
+            with ancestry.mutating(walk.held):
+                _remove_tree(walk.folder, assembly)
             raise
-        os.fsync(commits)
+        os.fsync(walk.folder)
 
 
 def discard_assembly(root: Root, assembly: str) -> None:
     """Remove an assembly folder that wasn't published; it holds nothing in force."""
-    with _folder(root, "commits") as commits:
-        _remove_tree(commits, assembly)
+    with _folder(root, "commits") as walk, ancestry.mutating(walk.held):
+        _remove_tree(walk.folder, assembly)
 
 
 def sync_published(root: Root, commit_id: str) -> None:
@@ -398,7 +406,7 @@ def keep_settled(root: Root, walk: FolderWalk, names: list[str], commit_id: str)
             with confined_walk(root, flow_path(root, "settled", commit_id, at)) as kept:
                 _own_folders(root, kept)
                 walk.check_still_placed()
-                rename_noreplace(walk.folder, name, kept.folder, name)
+                rename_noreplace(walk.held, name, kept.held, name)
                 sync_chain(kept)
                 os.fsync(walk.folder)
         except FileNotFoundError:  # moved already
@@ -410,7 +418,7 @@ def keep_settled(root: Root, walk: FolderWalk, names: list[str], commit_id: str)
 
 def _remove_tree(folder_fd: int, name: str) -> bool:
     """Remove the folder `name` and what it holds, without following a link; where the platform can't remove
-    a tree through folder handles, keep it."""
+    a tree through folder handles, keep it. The caller holds `ancestry.mutating` with the folder's chain."""
     if not shutil.rmtree.avoids_symlink_attacks:
         return False
     shutil.rmtree(name, dir_fd=folder_fd)
@@ -435,15 +443,15 @@ def prune(root: Root, now: float | None = None) -> tuple[str, ...]:
     removed: list[str] = []
     settled = [name for name in _listing(root, "settled") if _COMMIT.fullmatch(name)]
     if settled:
-        with _folder(root, "settled") as folder:
-            for name in _old_folders(folder, settled, now - SETTLED_RETENTION_DAYS * _SECONDS_PER_DAY):
-                if _remove_tree(folder, name):
+        with _folder(root, "settled") as walk, ancestry.mutating(walk.held):
+            for name in _old_folders(walk.folder, settled, now - SETTLED_RETENTION_DAYS * _SECONDS_PER_DAY):
+                if _remove_tree(walk.folder, name):
                     removed.append(name)
     assemblies = [name for name in _listing(root, "commits") if name.startswith(_ASSEMBLY)]
     if assemblies:
-        with _folder(root, "commits") as folder:
-            for name in _old_folders(folder, assemblies, now - ASSEMBLY_AGE_SECONDS):
-                _remove_tree(folder, name)
+        with _folder(root, "commits") as walk, ancestry.mutating(walk.held):
+            for name in _old_folders(walk.folder, assemblies, now - ASSEMBLY_AGE_SECONDS):
+                _remove_tree(walk.folder, name)
     return tuple(removed)
 
 

@@ -43,6 +43,7 @@ from benchhand_core.flow.records import safe_path
 from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.finding import error
 from benchhand_core.record.store import FolderWalk, bounded_read, byte_limit, walk_to
+from benchhand_core.storage import ancestry
 
 PATH_REFUSED = "record.path_refused"  # the record store walk's refusal of a link or a moved folder
 
@@ -140,10 +141,15 @@ def read_in(folder_fd: int, name: str, path: str, max_bytes: int | None = None) 
 
 @dataclass(frozen=True)
 class ProjectAnchor:
-    """The project folder at `path`, opened once as `fd`; a walk from it never reopens the path."""
+    """The project folder at `path`, reached once from `/` as `held` (spec 003, FR-063); a walk from it never
+    reopens the path."""
 
     path: Path
-    fd: int
+    held: ancestry.Held
+
+    @property
+    def fd(self) -> int:
+        return self.held.fd
 
 
 Root = Path | ProjectAnchor
@@ -155,15 +161,15 @@ def root_path(root: Root) -> Path:
 
 @contextlib.contextmanager
 def project_anchor(root: Root) -> Iterator[ProjectAnchor]:
-    """`root` opened once, or the anchor it already is."""
+    """`root` reached once from `/`, or the anchor it already is."""
     if isinstance(root, ProjectAnchor):
         yield root
         return
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    held = ancestry.open_folder(root)
     try:
-        yield ProjectAnchor(root, fd)
+        yield ProjectAnchor(root, held)
     finally:
-        os.close(fd)
+        held.close()
 
 
 @contextlib.contextmanager
@@ -172,7 +178,7 @@ def confined_walk(root: Root, path: str, *, create: bool = True) -> Iterator[Fol
     handle when `root` is one, with a path that leaves `root` or meets a link, at the walk or while the folders
     are held, refused as `OUTSIDE_ROOT`."""
     try:
-        with walk_to(root.fd if isinstance(root, ProjectAnchor) else root, path, create=create) as walk:
+        with walk_to(root.held if isinstance(root, ProjectAnchor) else root, path, create=create) as walk:
             yield walk
     except ValueError:  # an absolute path, or an empty, . or .. part
         raise FlowFileError(OUTSIDE_ROOT, path) from None

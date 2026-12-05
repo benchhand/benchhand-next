@@ -24,6 +24,8 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from benchhand_core.storage import ancestry
+
 PUBLISH_UNSUPPORTED = "storage.publish_unsupported"
 
 _RENAME_NOREPLACE = 1  # linux/fs.h
@@ -62,8 +64,10 @@ def _load() -> _Rename | None:
     return _bind(function, flag)
 
 
-def rename_noreplace(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str) -> None:
-    """Rename `src` in the folder `src_dir_fd` to `dst` in the folder `dst_dir_fd`, never over an existing `dst`.
+def rename_noreplace(source: ancestry.Held, src: str, target: ancestry.Held, dst: str) -> None:
+    """Rename `src` in the last folder of `source` to `dst` in the last folder of `target`, never over an existing
+    `dst`, under `ancestry.mutating` with both chains: below a folder another local user could change it raises
+    `ancestry.Breach` and nothing moves.
 
     An existing `dst`, a file or a folder, empty or not, gives `FileExistsError` and is left as it was. Any
     other failure gives `OSError` with its errno and no file name. A system without the call, or a file system
@@ -71,9 +75,10 @@ def rename_noreplace(src_dir_fd: int, src: str, dst_dir_fd: int, dst: str) -> No
     rename = _load()
     if rename is None:
         raise PublishUnsupportedError(errno.ENOSYS, "no no-replace rename on this system")
-    if rename(src_dir_fd, os.fsencode(src), dst_dir_fd, os.fsencode(dst)) == 0:
-        return
-    failure = ctypes.get_errno()
+    with ancestry.mutating(source, target):
+        if rename(source.fd, os.fsencode(src), target.fd, os.fsencode(dst)) == 0:
+            return
+        failure = ctypes.get_errno()
     if failure == errno.EEXIST:
         raise FileExistsError(failure, os.strerror(failure))
     if failure in _UNSUPPORTED_ERRNOS:

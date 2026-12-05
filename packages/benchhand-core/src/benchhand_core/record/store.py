@@ -10,9 +10,11 @@ validation can report them all. `load_record` is strict: it raises the first err
 atomically. A saved file keeps the key order it had, and a file whose content is unchanged is not rewritten.
 `save_document_text` writes one document's checked text inside the root, following no link (FR-080).
 Its containment re-checks each held folder before the temporary file is created and again before the rename.
-FR-080 asks that containment hold "while they use the file"; a process of the same user that moves an
-already-open folder out of the root between those checks is outside the single-user threat model of spec
-003's FR-063. The checks are the cooperative bound: they narrow that gap and do not close it.
+FR-080 asks that containment hold "while they use the file"; a process of the same user, or root, that moves an
+already-open folder out of the root between those checks isn't refused. No other local user can: every write
+here, the folders a walk makes and the flow lock included, runs under `storage.ancestry`'s choke point, which
+refuses below any folder from `/` down that another local user could change (spec 003, FR-063; ADR-0025). The
+checks are the cooperative bound for this user's own processes: they narrow that gap and do not close it.
 """
 
 from __future__ import annotations
@@ -24,7 +26,6 @@ import os
 import re
 import secrets
 import stat
-import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,6 +85,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.fences import fd_fence, file_fence, pass_fence, shared_file_fence
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -930,20 +932,13 @@ def _check_record(record: Record) -> None:
 
 
 def _replace(root: Path, path: str, text: str) -> None:
-    """Replace the file at `path` by `text`. A caller that writes a flow effect target holds `flow_lock`."""
-    if path == documents.TRIALS.path:  # STUB(bhn-cisl): every document joins the no-follow write
+    """Replace the file at `path` by `text`, through the no-follow write of `save_document_text` and under the
+    choke point. A caller that writes a flow effect target holds `flow_lock`."""
+    if path == documents.TRIALS.path:  # STUB(bhn-cisl): every document's preflight of its work bounds
         _save_text(root, documents.TRIALS, text)
         return
-    target = root / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    with walk_to(root, path) as walk, ancestry.mutating(walk.held):
+        _replace_through(list(walk.fds), list(walk.folders), walk.name, path, text)
 
 
 def save_document(root: Path, spec: DocumentSpec, document: Document) -> None:
@@ -953,7 +948,7 @@ def save_document(root: Path, spec: DocumentSpec, document: Document) -> None:
     creates the project folder and `.benchhand/flow/.lock` when missing."""
     _checked(spec, document)
     if _is_flow_effect_target(spec.path):
-        root.mkdir(parents=True, exist_ok=True)
+        _make_project(root)
     with _flow_locked(root, spec.path):
         text = _render(root, spec, document)
         if text is not None:
@@ -986,7 +981,8 @@ def _save_text(root: Path, spec: DocumentSpec, text: str) -> None:
     try:
         with walk_to(root, spec.path) as walk:
             _refuse_past_bounds(list(walk.fds), list(walk.folders), walk.name, spec)
-            _replace_through(list(walk.fds), list(walk.folders), walk.name, spec.path, text)
+            with ancestry.mutating(walk.held):
+                _replace_through(list(walk.fds), list(walk.folders), walk.name, spec.path, text)
     except OSError as failure:
         raise RecordError(spec.path, _write_failure(failure)) from None
 
@@ -1007,17 +1003,18 @@ def _is_flow_effect_target(path: str) -> bool:
 
 
 @contextlib.contextmanager
-def flow_lock(root: Path | int) -> Iterator[None]:
+def flow_lock(root: Path | ancestry.Held) -> Iterator[None]:
     """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
-    path or a handle to it already open. The file is reached without following a link and created when
-    missing; it names no owner and is never removed (spec 003, FR-070).
+    path or its chain from `/`, already held. The file is reached without following a link and created when
+    missing, under the choke point; it names no owner and is never removed (spec 003, FR-070).
 
     Before it waits for the lock, the writer holds its intent: an exclusive flock on its handle of the flow
     folder, kept until it releases the lock. A reader passes that fence before it takes the lock shared
     (`flow_read_lock`), so once a writer waits, no new reader joins the ones it waits for."""
     with walk_to(root, FLOW_LOCK_PATH) as walk:
-        os.fchmod(walk.folder, FLOW_FOLDER_MODE)
-        with fd_fence(walk.folder), file_fence(walk.folder, walk.name):
+        with ancestry.mutating(walk.held):
+            os.fchmod(walk.folder, FLOW_FOLDER_MODE)
+        with fd_fence(walk.folder), file_fence(walk.held, walk.name):
             yield
 
 
@@ -1026,7 +1023,7 @@ def _flow_locked(root: Path, path: str) -> contextlib.AbstractContextManager[Non
 
 
 @contextlib.contextmanager
-def flow_read_lock(root: Path | int) -> Iterator[bool]:
+def flow_read_lock(root: Path | ancestry.Held) -> Iterator[bool]:
     """Hold the flock on `.benchhand/flow/.lock` shared, waiting for it, and give True; give False, holding
     nothing, when the fence or a folder of its path is absent. A reader's lock: it creates nothing, changes no
     mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`.
@@ -1046,14 +1043,16 @@ def flow_read_lock(root: Path | int) -> Iterator[bool]:
 
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------
-# STUB(bhn-cisl): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay.
+# STUB(bhn-cisl): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay. The
+# ancestry part is enforced here already: the walk starts from `/` (`ancestry.open_folder`) and every folder it
+# makes, and every write through it, runs under `ancestry.mutating`.
 # Every folder is held open and is checked to be still linked by name from the root down; the module
 # docstring states the limit of that check.
 
 NEW_DOCUMENT_MODE = 0o644  # a record file is text the project shares, like a file git checks out
+_NEW_FOLDER = 0o755  # a folder the walk makes; not 0777, which a umask of 002 would leave group-writable
 _PRIVATE_MODE = 0o600  # the temporary file, whatever the umask, until it is renamed into place
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC  # the project folder itself, opened by the caller's path
 _TEMPORARY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 # what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
@@ -1069,36 +1068,87 @@ class FolderWalk:
     folders: tuple[str, ...]
     name: str  # the file's name in the last folder
     path: str
+    above: ancestry.Above  # the folders from `/` down to the root's parent, held while the walk is
 
     @property
     def folder(self) -> int:
         return self.fds[-1]
+
+    @property
+    def held(self) -> ancestry.Held:
+        """Every folder from `/` down to the file's folder, for `ancestry.mutating`."""
+        return self.above.join(self.fds, self.folders)
 
     def check_still_placed(self) -> None:
         _check_still_placed(list(self.fds), list(self.folders), self.path)
 
 
 @contextlib.contextmanager
-def walk_to(root: Path | int, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
+def walk_to(root: Path | ancestry.Held, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
     """The folders of the project-relative `path` below `root`, opened one at a time without following a link.
-    `root` is the project folder's path, or a handle to it already open, which the walk duplicates and so
-    leaves open. A missing folder is created, or with `create` off gives `FileNotFoundError`. A link at any
-    folder gives `record.path_refused`. Every handle the walk opens is closed on exit."""
+    `root` is the project folder's path, reached from `/` (`ancestry.open_folder`), or its chain already held,
+    which the walk borrows and so leaves open. A missing folder is created, 0755 before the umask, under the
+    choke point, or with `create` off gives `FileNotFoundError`. A link at any folder gives `record.path_refused`,
+    and a folder another local user could change, met by the walk or by a write in its body under
+    `ancestry.mutating`, gives `storage.ancestry_unprotected`. Every handle the walk opens is closed on exit."""
     *folders, name = _plain_parts(path)
+    if isinstance(root, Path):
+        anchor: ancestry.Held | None = ancestry.open_folder(root)
+        start = anchor
+    else:
+        anchor, start = None, root
+    above = start.above()
     fds: list[int] = []
     try:
-        fds.append(os.dup(root) if isinstance(root, int) else os.open(root, _ROOT))
+        fds.append(os.dup(start.fd))
         for index, folder in enumerate(folders):
-            shown = "/".join(folders[: index + 1])
-            opened = _enter_folder if create else _open_folder
-            fd = opened(fds[-1], folder, path, shown)
-            if fd is None:
-                raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
-            fds.append(fd)
-        yield FolderWalk(tuple(fds), tuple(folders), name, path)
+            fds.append(_walk_into(above.join(tuple(fds), tuple(folders[:index])), folder, path, create))
+        yield FolderWalk(tuple(fds), tuple(folders), name, path, above)
+    except ancestry.Breach as breach:
+        raise _breach_error(path, breach) from None
     finally:
         for fd in fds:
             os.close(fd)
+        if anchor is not None:
+            anchor.close()
+
+
+def _breach_error(path: str, breach: ancestry.Breach) -> RecordError:
+    """The `RecordError` of a breach the choke point raised: `record.path_refused` for a held folder moved, else
+    its own code, `storage.ancestry_unprotected`, each with a fixed message that names no host path."""
+    if breach.code is not None:
+        return RecordError(path, ancestry.describe(breach, "project folder"), code=breach.code)
+    if breach.above:
+        shown = "a folder above the project folder"
+    else:
+        shown = "/".join(breach.parts) or "the project folder"
+    return _path_refused(path, f"{shown} {breach.why}")
+
+
+def _walk_into(held: ancestry.Held, folder: str, path: str, create: bool) -> int:
+    """The next folder of `walk_to`, below the chain `held`; made when missing with `create`."""
+    shown = "/".join((*held.names[held.anchor :], folder))
+    if create:
+        with ancestry.mutating(held):
+            return _enter_folder(held.fd, folder, path, shown)
+    fd = _open_folder(held.fd, folder, path, shown)
+    if fd is None:
+        raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
+    return fd
+
+
+def _make_project(root: Path) -> None:
+    """The project folder at `root` and every missing folder above it, made from `/` under the choke point."""
+    ancestry.open_folder(root, make=ancestry.make_folder).close()
+
+
+def _make_folders(root: Path, folder: str) -> None:
+    """Every missing folder of the project-relative `folder`, made by `walk_to`'s walk."""
+    with walk_to(root, f"{folder}/{_ANY_NAME}"):
+        pass
+
+
+_ANY_NAME = "entry"  # `walk_to` takes a file's path; `_make_folders` names a file it never opens
 
 
 def _write_failure(failure: OSError) -> str:
@@ -1137,7 +1187,7 @@ def _enter_folder(parent: int, name: str, path: str, shown: str) -> int:
     fd = _open_folder(parent, name, path, shown)
     if fd is None:
         with contextlib.suppress(FileExistsError):
-            os.mkdir(name, dir_fd=parent)
+            os.mkdir(name, _NEW_FOLDER, dir_fd=parent)
         fd = _open_folder(parent, name, path, shown)
     if fd is None:
         raise _path_refused(path, f"{shown} was removed while it was opened")
@@ -1260,8 +1310,9 @@ def _flow_locked_save(root: Path) -> contextlib.AbstractContextManager[None]:
     """The flow lock a save holds from its checks that read live files through its last replace. It creates
     the project folder and `.benchhand/flow/.lock` when missing: a flock needs a file, and taking it after
     those checks would let a flow write publish the id they found free. STUB(bhn-cisl): the lock and the saves
-    reopen the project by its path; storage/paths.py's SafeRoot gives them one handle (spec 003, FR-063)."""
-    root.mkdir(parents=True, exist_ok=True)
+    reach the project from `/` once each (the ancestry part is enforced here); storage/paths.py's SafeRoot gives
+    them one handle (spec 003, FR-063)."""
+    _make_project(root)
     return flow_lock(root)
 
 
@@ -1286,7 +1337,7 @@ def save_record(root: Path, record: Record) -> None:
     _check_record(record)
     with _flow_locked_save(root):
         files = _record_files(root, record)
-        (root / documents.PARTS_DIR).mkdir(parents=True, exist_ok=True)
+        _make_folders(root, documents.PARTS_DIR)
         for path, text in files:
             if text is not None:
                 _replace(root, path, text)

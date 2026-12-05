@@ -334,7 +334,7 @@ class WriteBoundary:
 
         A caller that passes `read` reads each file with it instead of `read_confined`, and gets any exception
         of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061)."""
-        with project_anchor(self.root) as at, flow_lock(at.fd):
+        with project_anchor(self.root) as at, flow_lock(at.held):
             bound = dataclasses.replace(self, root=at)
             recovery = bound._recover()
             if read is None:
@@ -353,7 +353,7 @@ class WriteBoundary:
 
     def recover(self) -> Recovery | None:
         """Settle the newest commit under the flock, as a write's recovery does, and report it."""
-        with project_anchor(self.root) as at, flow_lock(at.fd):
+        with project_anchor(self.root) as at, flow_lock(at.held):
             return dataclasses.replace(self, root=at)._recover()
 
     def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:

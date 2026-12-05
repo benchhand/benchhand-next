@@ -33,6 +33,7 @@ from enum import Enum, auto
 from benchhand_core.flow.commits import Commit, keep_settled, write_new_file
 from benchhand_core.flow.files import Root, confined_walk, read_in, regular_status, sha256_hex, sync_chain
 from benchhand_core.record.store import NEW_DOCUMENT_MODE, FolderWalk
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.bundles import rename_noreplace
 
 
@@ -132,7 +133,7 @@ class _Target:
 
     def rename(self, source: str, destination: str) -> None:
         self.walk.check_still_placed()
-        rename_noreplace(self.walk.folder, source, self.walk.folder, destination)
+        rename_noreplace(self.walk.held, source, self.walk.held, destination)
         os.fsync(self.walk.folder)
 
 
@@ -143,11 +144,12 @@ def put_new_bytes(target: _Target) -> None:
     prev = regular_status(folder, target.prev, target.shown(target.prev))
     mode = NEW_DOCUMENT_MODE if prev is None else prev.st_mode & 0o7777
     temporary = f".{target.name}.{secrets.token_hex(8)}.tmp"
-    write_new_file(folder, temporary, target.commit.texts[target.path].encode("utf-8"), mode)
+    with ancestry.mutating(target.walk.held):
+        write_new_file(folder, temporary, target.commit.texts[target.path].encode("utf-8"), mode)
     try:
         target.rename(temporary, target.name)
     except BaseException:
-        with contextlib.suppress(FileNotFoundError):
+        with ancestry.mutating(target.walk.held), contextlib.suppress(FileNotFoundError):
             os.unlink(temporary, dir_fd=folder)  # benchhand's own temporary, never a set-aside file
         raise
     sync_chain(target.walk)  # the folders the walk made on the way are durable before .done

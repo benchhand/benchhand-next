@@ -13,18 +13,18 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from benchhand_core.storage import bundles
+from benchhand_core.storage import ancestry, bundles
 from benchhand_core.storage.bundles import PUBLISH_UNSUPPORTED, PublishUnsupportedError, rename_noreplace
 
 
 @pytest.fixture
-def folder(tmp_path: Path) -> Iterator[int]:
-    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
-    yield fd
-    os.close(fd)
+def folder(tmp_path: Path) -> Iterator[ancestry.Held]:
+    held = ancestry.open_folder(tmp_path)
+    yield held
+    held.close()
 
 
-def test_a_rename_to_a_free_name_moves_the_file(tmp_path: Path, folder: int) -> None:
+def test_a_rename_to_a_free_name_moves_the_file(tmp_path: Path, folder: ancestry.Held) -> None:
     (tmp_path / "assembly").write_bytes(b"bundle\n")
 
     rename_noreplace(folder, "assembly", folder, "published")
@@ -34,7 +34,9 @@ def test_a_rename_to_a_free_name_moves_the_file(tmp_path: Path, folder: int) -> 
 
 
 @pytest.mark.parametrize("kind", ["file", "empty folder"])
-def test_an_existing_target_is_refused_and_left_untouched(tmp_path: Path, folder: int, kind: str) -> None:
+def test_an_existing_target_is_refused_and_left_untouched(
+    tmp_path: Path, folder: ancestry.Held, kind: str
+) -> None:
     source = tmp_path / "assembly"
     source.mkdir()
     (source / "manifest.json").write_bytes(b"{}\n")
@@ -55,7 +57,7 @@ def test_an_existing_target_is_refused_and_left_untouched(tmp_path: Path, folder
 
 
 def test_a_system_without_the_call_is_refused_and_nothing_moves(
-    tmp_path: Path, folder: int, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, folder: ancestry.Held, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "assembly").write_bytes(b"bundle\n")
     monkeypatch.setattr(bundles, "_load", lambda: None)
@@ -69,7 +71,7 @@ def test_a_system_without_the_call_is_refused_and_nothing_moves(
 
 @pytest.mark.parametrize("failure", [errno.EINVAL, errno.ENOSYS])
 def test_a_file_system_that_refuses_the_flag_is_refused(
-    tmp_path: Path, folder: int, monkeypatch: pytest.MonkeyPatch, failure: int
+    tmp_path: Path, folder: ancestry.Held, monkeypatch: pytest.MonkeyPatch, failure: int
 ) -> None:
     (tmp_path / "assembly").write_bytes(b"bundle\n")
 

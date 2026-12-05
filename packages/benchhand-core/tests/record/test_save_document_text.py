@@ -113,6 +113,10 @@ def test_the_temporary_file_is_private_and_the_file_gets_its_mode_at_the_rename(
     root: Path, monkeypatch: pytest.MonkeyPatch, existing: int | None
 ) -> None:
     target = root / documents.PRODUCT.path
+    # Under umask 000 the fixture's folders are 0777, which storage refuses (FR-063; ADR-0025): give them the
+    # mode a checkout under umask 022 has, so the test sees the temporary file's mode, not that refusal.
+    root.chmod(0o755)
+    (root / documents.HW).chmod(0o755)
     if existing is not None:
         target.write_text("record_version: 3\n", encoding="utf-8")
         target.chmod(existing)

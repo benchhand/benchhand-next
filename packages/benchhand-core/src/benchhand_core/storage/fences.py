@@ -23,6 +23,8 @@ import os
 import stat
 from collections.abc import Iterator
 
+from benchhand_core.storage import ancestry
+
 FENCE_MODE = 0o600  # the fence file holds no data; only its owner opens it
 _OPEN = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -32,16 +34,22 @@ class FenceNotRegularError(OSError):
 
 
 @contextlib.contextmanager
-def file_fence(folder_fd: int, name: str) -> Iterator[None]:
-    """Hold an exclusive `flock` on the regular file `name` in the folder `folder_fd`, waiting for it.
+def file_fence(folder: ancestry.Held, name: str) -> Iterator[None]:
+    """Hold an exclusive `flock` on the regular file `name` in the last folder of `folder`, waiting for it.
 
-    The file is created, mode `FENCE_MODE`, when it is missing, and opened without following a link. A link
-    or a file that isn't regular gives `FenceNotRegularError`. The file is never removed."""
-    fd = os.open(name, _OPEN, FENCE_MODE, dir_fd=folder_fd)
+    The file is created, mode `FENCE_MODE`, when it is missing, and opened without following a link, under
+    `ancestry.mutating`: below a folder another local user could change it raises `ancestry.Breach` and nothing
+    is made. A link or a file that isn't regular gives `FenceNotRegularError`. The file is never removed."""
+    with ancestry.mutating(folder):
+        fd = os.open(name, _OPEN, FENCE_MODE, dir_fd=folder.fd)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise FenceNotRegularError("the fence is not a regular file")
+            os.fchmod(fd, FENCE_MODE)
+        except BaseException:
+            os.close(fd)
+            raise
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise FenceNotRegularError("the fence is not a regular file")
-        os.fchmod(fd, FENCE_MODE)
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
             yield

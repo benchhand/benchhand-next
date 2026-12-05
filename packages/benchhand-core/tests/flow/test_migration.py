@@ -59,6 +59,7 @@ from benchhand_core.flow.migration import (
 )
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
+from benchhand_core.record.errors import RecordError
 from benchhand_core.record.migrate import MigrationStatus
 from benchhand_core.record.migrate import migrate as record_migrate
 from benchhand_core.record.model import Decision, Record
@@ -454,7 +455,9 @@ def test_a_folder_swapped_in_after_the_anchor_never_supplies_the_judgment(
     legacy: Path, hybrid: Flow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The judgment reads through the folder the call anchored. A copy of the previewed state, put at the path
-    once the call holds the original, doesn't make the original's changed state pass for the preview."""
+    once the call holds the original, doesn't make the original's changed state pass for the preview: the
+    choke point finds the anchored folder no longer at its name and refuses before the lock is made (spec 003,
+    FR-063; ADR-0025), and neither folder changes."""
     facts = facts_of(legacy)
     shown = preview(legacy, hybrid, facts)
     stale = Path(shutil.copytree(legacy, tmp_path / "stale"))
@@ -462,16 +465,17 @@ def test_a_folder_swapped_in_after_the_anchor_never_supplies_the_judgment(
     held = tmp_path / "held"
     lock = boundary_module.flow_lock
 
-    def swap_then_lock(fd: int) -> Any:
+    def swap_then_lock(chain: Any) -> Any:
         if not held.exists():
             legacy.rename(held)
             stale.rename(legacy)
-        return lock(fd)
+        return lock(chain)
 
     monkeypatch.setattr(boundary_module, "flow_lock", swap_then_lock)
     original, swapped_in = record_files(legacy), record_files(stale)
-    outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
-    assert outcome.write is None and [f.code for f in outcome.findings] == [PREVIEW_CHANGED]
+    with pytest.raises(RecordError) as caught:
+        migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
+    assert caught.value.code == "record.path_refused"
     assert record_files(held) == original and record_files(legacy) == swapped_in
 
 

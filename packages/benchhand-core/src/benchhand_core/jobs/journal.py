@@ -33,7 +33,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from functools import partial
@@ -50,6 +50,7 @@ from benchhand_contracts.models.jobs.job_schema import (
 
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.layout import ProjectLayout
 
 # STUB(bhn-3hdo): the private names are spec 003's open path, reused by the stand-in for its no-link walk and its
@@ -242,17 +243,20 @@ class LocalStateDatabase:
         location = _location(self._layout, None)
         _make_private_folder(self._layout.machine)
         try:
-            folder_fd = _walk(location)
-        except _Refusal:
+            root = _walk(location)
+        except (_Refusal, ancestry.Breach):
             raise JournalUnavailable(JournalOffReason.folder_unavailable) from None
         try:
-            connection, _ = _shared_open(location, folder_fd, StateLimits(busy_timeout_s=wait_ms / 1000))
+            held = replace(location, held=root.held)
+            connection, _ = _shared_open(held, root.fd, StateLimits(busy_timeout_s=wait_ms / 1000))
         except _Refusal as refusal:
             raise _refused_open(refusal.reason) from None
+        except ancestry.Breach:  # a folder another local user could change (spec 003, FR-063)
+            raise JournalUnavailable(JournalOffReason.folder_unavailable) from None
         except _Reset:
             raise JournalUnavailable(JournalOffReason.torn) from None
         finally:
-            os.close(folder_fd)
+            root.close()
         try:
             _prepare(connection)
         except BaseException:

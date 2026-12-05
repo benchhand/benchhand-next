@@ -42,6 +42,7 @@ from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import flow_lock, read_decision
+from benchhand_core.storage.ancestry import Held
 
 PRODUCT = documents.PRODUCT.path
 SOURCE = "DR-003-press-fit-pivot-pins.md"  # the lamp-arm decision each write records again, under a new id
@@ -538,15 +539,15 @@ def _occupy_rename(
     seen = [0]
     occupied: list[str] = []
 
-    def occupying(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
+    def occupying(source: Held, src: str, target: Held, dst: str) -> None:
         seen[0] += 1
         before(seen[0])
         if seen[0] == call:
-            occupant = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=dst_fd)
+            occupant = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=target.fd)
             os.write(occupant, b"another writer's bytes\n")
             os.close(occupant)
             occupied.append(dst)
-        rename(src_fd, src, dst_fd, dst)
+        rename(source, src, target, dst)
 
     monkeypatch.setattr(swap_module, "rename_noreplace", occupying)
     return occupied
@@ -1143,10 +1144,10 @@ def _stopped_marking(root: Path, at: str) -> None:
             os._exit(_STOPPED)
         write_new_file(folder_fd, name, data, mode)
 
-    def publishing(src_fd: int, src: str, dst_fd: int, dst: str) -> None:
+    def publishing(source: Held, src: str, target: Held, dst: str) -> None:
         if dst == ".done" and at == "rename":
             os._exit(_STOPPED)
-        rename(src_fd, src, dst_fd, dst)
+        rename(source, src, target, dst)
 
     setattr(commits_module, "write_new_file", marker_file)  # noqa: B010 - this process only
     setattr(commits_module, "rename_noreplace", publishing)  # noqa: B010 - this process only
@@ -1208,19 +1209,21 @@ def test_recovery_syncs_the_publication_and_each_kept_target_before_done(
 
 
 def test_a_project_moved_and_replaced_mid_call_is_never_written(lamp_arm: Path, tmp_path: Path) -> None:
-    """Every walk of the call starts from the project folder opened once (spec 003, FR-063): a project moved
-    away and replaced at its path by another checkout gets the commit, and the other checkout is untouched."""
+    """Every walk of the call starts from the project folder reached once from `/` (spec 003, FR-063), and the
+    choke point checks every held folder still placed, the project folder's own name included (ADR-0025): a
+    project moved away and replaced at its path by another checkout refuses the commit, and neither checkout
+    is written."""
     decision, text = the_decision(lamp_arm), moved_text(lamp_arm)
     moved = tmp_path / "moved"
+    before = (lamp_arm / PRODUCT).read_text(encoding="utf-8")
     with make_boundary(lamp_arm).write([PRODUCT]) as session:
         lamp_arm.rename(moved)
         shutil.copytree(moved, lamp_arm, symlinks=True)  # another checkout at the original path
         replaced = files_under(lamp_arm)
         outcome = session.commit(decision, {PRODUCT: text})
 
-    assert outcome.decision_id == NEW_ID
-    assert (moved / PRODUCT).read_text(encoding="utf-8") == text
-    assert commit_states(moved) == {NEW_ID: CommitState.done}
+    assert outcome.decision_id is None and codes(outcome) == {OUTSIDE_ROOT}
+    assert (moved / PRODUCT).read_text(encoding="utf-8") == before != text
     assert files_under(lamp_arm) == replaced
 
 

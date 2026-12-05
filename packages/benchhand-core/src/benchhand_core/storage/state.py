@@ -29,7 +29,7 @@ import stat
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import quote
@@ -38,9 +38,11 @@ import platformdirs
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.storage import ancestry
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
+from benchhand_core.storage.paths import refusal as path_refusal
 
 __all__ = [
     "STORAGE_TABLES",
@@ -307,6 +309,14 @@ class _Location:
     name: str  # the database file in that folder
     project_file: str | None  # in a state subfolder, the file that records the project path
     project: bytes  # the resolved project path, as the project file holds it
+    # every folder from `/` down to the database's folder, once walked, for `ancestry.mutating`
+    held: ancestry.Held | None = field(default=None, compare=False)
+
+    @property
+    def chain(self) -> ancestry.Held:
+        if self.held is None:
+            raise RuntimeError("the database's folder hasn't been walked")
+        return self.held
 
     @property
     def in_project(self) -> bool:
@@ -499,18 +509,29 @@ def _sqlite_outcome(location: _Location, exc: sqlite3.Error) -> _Refusal | _Rese
 
 
 def _open(location: _Location, tables: _Tables, limits: StateLimits) -> StateOpening:
-    """Walk to the database's folder once, and keep its handle for every check, the open and a reset."""
+    """Walk to the database's folder once, and keep its handle, and the folders above it, for every check, the
+    open and a reset. Every change in the folder runs under `ancestry.mutating`: a folder another local user could
+    change gives `storage.ancestry_unprotected`, and nothing is opened."""
     findings: list[Finding] = []
     try:
-        folder_fd = _walk(location)
+        root = _walk(location)
     except _Refusal as refusal:
         return StateOpening(StateUnavailable(refusal.reason), (refusal.finding,))
+    except ancestry.Breach as breach:
+        return _unprotected(location, breach, findings)
     try:
-        return _open_in(location, folder_fd, tables, limits, findings)
+        return _open_in(replace(location, held=root.held), root.fd, tables, limits, findings)
     except _Refusal as refusal:
         return StateOpening(StateUnavailable(refusal.reason), (*findings, refusal.finding))
+    except ancestry.Breach as breach:
+        return _unprotected(location, breach, findings)
     finally:
-        os.close(folder_fd)
+        root.close()
+
+
+def _unprotected(location: _Location, breach: ancestry.Breach, findings: list[Finding]) -> StateOpening:
+    finding = path_refusal(breach, in_project=location.in_project).finding
+    return StateOpening(StateUnavailable(StateUnavailableReason.path_refused), (*findings, finding))
 
 
 def _open_in(
@@ -555,7 +576,7 @@ def _shared_open(
     A reset holds the lock exclusively from its check to the fresh file's create, so no opener checks or
     opens a name while a reset is deleting or making it.
     """
-    with _folder_lock(location, folder_fd, fcntl.LOCK_SH, limits):
+    with _folder_lock(location, folder_fd, fcntl.LOCK_SH, limits), ancestry.mutating(location.chain):
         if location.project_file is not None:
             _claim_subfolder(location, folder_fd, location.project_file, limits)
         file_id = _database_file(location, folder_fd)
@@ -663,7 +684,7 @@ def _read_whole(location: _Location, folder_fd: int, file_id: tuple[int, int]) -
 
 def _reset(location: _Location, folder_fd: int, file_id: tuple[int, int] | None, limits: StateLimits) -> None:
     """Under the folder's exclusive lock: check, unlink the sidecars, then the file, then create the fresh one."""
-    with _folder_lock(location, folder_fd, fcntl.LOCK_EX, limits):
+    with _folder_lock(location, folder_fd, fcntl.LOCK_EX, limits), ancestry.mutating(location.chain):
         _remove_database(location, folder_fd, file_id)
         _database_file(location, folder_fd)
 
@@ -707,24 +728,22 @@ def _confirm(location: _Location, checked: _Checked, connection: sqlite3.Connect
         raise _path_refused(location, shown, _CHANGED)
 
 
-def _walk(location: _Location) -> int:
+def _walk(location: _Location) -> SafeRoot:
     """The database's folder, reached by `storage.paths`' no-follow walk: from the project anchor to its `state`
     root, or from the state anchor to this project's subfolder, each absent folder made on the way (FR-063).
-    The handle is the caller's to close."""
+    The root, which holds every folder from `/` down, is the caller's to close."""
     with _guard(location, location.shown()):
         root = _state_root(location)
     if isinstance(root, PathRefusal):
+        if root.finding.code == ancestry.ANCESTRY_UNPROTECTED:
+            raise _Refusal(StateUnavailableReason.path_refused, root.finding)
         raise _path_refused(location, "/".join(root.parts) or location.shown())
     try:
-        fd = os.dup(root.fd)
-    finally:
-        root.close()
-    try:
-        _own_folder(location, fd)
+        _own_folder(location, root)
     except BaseException:
-        os.close(fd)
+        root.close()
         raise
-    return fd
+    return root
 
 
 def _state_root(location: _Location) -> SafeRoot | PathRefusal:
@@ -739,16 +758,16 @@ def _state_root(location: _Location) -> SafeRoot | PathRefusal:
         return anchor.subfolder(subfolder, create=True)
 
 
-def _own_folder(location: _Location, folder_fd: int) -> None:
+def _own_folder(location: _Location, root: SafeRoot) -> None:
     """The database's folder is this user's; a state subfolder is also made private (FR-065)."""
     shown = location.shown()
-    found = os.fstat(folder_fd)
+    found = os.fstat(root.fd)
     if found.st_uid != os.geteuid():
         raise _state_unsafe(location, shown, _NOT_OWNED)
     mode = stat.S_IMODE(found.st_mode)
     if not location.in_project and mode & ~_PRIVATE_FOLDER:
-        with _guard(location, shown):
-            os.fchmod(folder_fd, mode & _PRIVATE_FOLDER)
+        with _guard(location, shown), ancestry.mutating(root.held):
+            os.fchmod(root.fd, mode & _PRIVATE_FOLDER)
 
 
 def _existing_file(
