@@ -351,7 +351,9 @@ def _store_saves(root: Path) -> dict[str, Save]:
         "save_record": lambda limits: store.save_record(root, record, limits=limits),
         "save_decision": lambda limits: store.save_decision(root, decision, limits=limits),
         "save_document": lambda limits: store.save_document(root, documents.PRODUCT, product, limits=limits),
-        "save_document_text": lambda limits: store.save_document_text(root, documents.BOM, bom, limits=limits),
+        "save_document_text": lambda limits: store.save_document_text(
+            root, documents.BOM, bom, limits=limits
+        ),
         "recover": lambda limits: store.recover(root, limits=limits),
     }
 
