@@ -266,18 +266,28 @@ class LocalStateDatabase:
 
 
 def _make_private_folder(folder: Path) -> None:
-    """Create `folder` and set it to exactly 0700 through its handle, as `mkdir`'s mode passes through the umask.
-    A folder that exists keeps its mode; one that can't be made or opened is the walk's to name."""
+    """Create `folder` and set it to exactly 0700 through its handle, as `mkdir`'s mode passes through the umask,
+    from its parent reached from `/` and under the choke point (spec 003, FR-063): below a folder another local
+    user could change, nothing is made. A folder that exists keeps its mode; one that can't be made or opened,
+    or that the choke point refuses, is the walk's to name."""
     try:
-        os.mkdir(folder, _PRIVATE_FOLDER)
+        parent = ancestry.open_folder(folder.parent)
     except OSError:
         return
-    with suppress(OSError):
-        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            os.fchmod(descriptor, _PRIVATE_FOLDER)
-        finally:
-            os.close(descriptor)
+    try:
+        with ancestry.mutating(parent):
+            os.mkdir(folder.name, _PRIVATE_FOLDER, dir_fd=parent.fd)
+            descriptor = os.open(
+                folder.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent.fd
+            )
+            try:
+                os.fchmod(descriptor, _PRIVATE_FOLDER)
+            finally:
+                os.close(descriptor)
+    except (OSError, ancestry.Breach):
+        return
+    finally:
+        parent.close()
 
 
 def _refused_open(reason: StateUnavailableReason) -> JournalError:

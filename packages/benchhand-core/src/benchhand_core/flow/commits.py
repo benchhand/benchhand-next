@@ -243,15 +243,12 @@ def mark(root: Root, commit_id: str, state: CommitState) -> None:
     name = _marker_name(state)
     with confined_walk(root, flow_path(root, "commits", commit_id, name), create=False) as walk:
         temporary = f"{_MARKING}{secrets.token_hex(8)}"
-        with ancestry.mutating(walk.held):
-            write_new_file(walk.folder, temporary, _marker_bytes(commit_id, state))
+        write_new_file(walk.held, temporary, _marker_bytes(commit_id, state))
         try:
             rename_noreplace(walk.held, temporary, walk.held, name)
         except FileExistsError:
-            with ancestry.mutating(walk.held):
-                os.unlink(
-                    temporary, dir_fd=walk.folder
-                )  # benchhand's own temporary marker, never a record file
+            with ancestry.mutating(walk.held):  # benchhand's own temporary marker, never a record file
+                os.unlink(temporary, dir_fd=walk.folder)
             if _marker(walk, commit_id, state) is not _Marker.valid:
                 raise MarkerConflictError(flow_path(root, "commits", commit_id, name)) from None
         sync_chain(walk)
@@ -260,24 +257,25 @@ def mark(root: Root, commit_id: str, state: CommitState) -> None:
 # --- writing ------------------------------------------------------------------------------------------------
 
 
-def write_new_file(folder_fd: int, name: str, data: bytes, mode: int = FILE_MODE) -> None:
-    """Create `name` in `folder_fd` with `data` and exactly `mode`, whatever the umask, flushed to disk. An
-    existing name, a link included, gives FileExistsError and is left as it was; a failed write removes the
-    file it made. The caller holds `ancestry.mutating` with the folder's chain."""
-    fd = os.open(name, _NEW_FILE, FILE_MODE, dir_fd=folder_fd)
-    try:
-        os.fchmod(fd, FILE_MODE)
-        view = memoryview(data)
-        while view:
-            view = view[os.write(fd, view) :]
-        os.fchmod(fd, mode)
-        os.fsync(fd)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(name, dir_fd=folder_fd)
-        raise
-    finally:
-        os.close(fd)
+def write_new_file(folder: ancestry.Held, name: str, data: bytes, mode: int = FILE_MODE) -> None:
+    """Create `name` in the last folder of `folder` with `data` and exactly `mode`, whatever the umask, flushed
+    to disk, under the choke point (spec 003, FR-063). An existing name, a link included, gives FileExistsError
+    and is left as it was; a failed write removes the file it made."""
+    with ancestry.mutating(folder):
+        fd = os.open(name, _NEW_FILE, FILE_MODE, dir_fd=folder.fd)
+        try:
+            os.fchmod(fd, FILE_MODE)
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view) :]
+            os.fchmod(fd, mode)
+            os.fsync(fd)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(name, dir_fd=folder.fd)
+            raise
+        finally:
+            os.close(fd)
 
 
 def _write_in(root: Root, folder: tuple[str, ...], path: str, data: bytes) -> None:
@@ -285,8 +283,7 @@ def _write_in(root: Root, folder: tuple[str, ...], path: str, data: bytes) -> No
     and every folder up to the project folder."""
     with confined_walk(root, flow_path(root, *folder, path)) as walk:
         _own_folders(root, walk)
-        with ancestry.mutating(walk.held):
-            write_new_file(walk.folder, walk.name, data)
+        write_new_file(walk.held, walk.name, data)
         sync_chain(walk)
 
 

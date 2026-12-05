@@ -144,8 +144,7 @@ def put_new_bytes(target: _Target) -> None:
     prev = regular_status(folder, target.prev, target.shown(target.prev))
     mode = NEW_DOCUMENT_MODE if prev is None else prev.st_mode & 0o7777
     temporary = f".{target.name}.{secrets.token_hex(8)}.tmp"
-    with ancestry.mutating(target.walk.held):
-        write_new_file(folder, temporary, target.commit.texts[target.path].encode("utf-8"), mode)
+    write_new_file(target.walk.held, temporary, target.commit.texts[target.path].encode("utf-8"), mode)
     try:
         target.rename(temporary, target.name)
     except BaseException:

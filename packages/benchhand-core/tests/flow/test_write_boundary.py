@@ -1138,11 +1138,11 @@ def _stopped_marking(root: Path, at: str) -> None:
     write_new_file, rename = commits_module.write_new_file, commits_module.rename_noreplace
     marker = f"{NEW_ID} done\n".encode()
 
-    def marker_file(folder_fd: int, name: str, data: bytes, mode: int = commits_module.FILE_MODE) -> None:
+    def marker_file(folder: Held, name: str, data: bytes, mode: int = commits_module.FILE_MODE) -> None:
         if data == marker and at == "create":
-            os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder_fd))
+            os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder.fd))
             os._exit(_STOPPED)
-        write_new_file(folder_fd, name, data, mode)
+        write_new_file(folder, name, data, mode)
 
     def publishing(source: Held, src: str, target: Held, dst: str) -> None:
         if dst == ".done" and at == "rename":
