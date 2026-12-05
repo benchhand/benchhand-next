@@ -591,6 +591,7 @@ def test_the_ajv_capabilities_validator_agrees_on_each_calibration(tmp_path: Pat
 
 PRODUCT = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
 LINE_PATTERN = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/line/pattern"
+LINE_NOT = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/line/not"
 IDENTITY = {
     "title": "TST bracket",
     "maker": "TST Works",
@@ -626,28 +627,91 @@ def test_a_product_without_identity_validates() -> None:
 
 IDENTITY_REFUSED = {
     **{
-        f"blank-{field}": ({**IDENTITY, field: " \t\u00a0"}, f"/identity/{field}", LINE_PATTERN)
+        f"blank-{field}": ({**IDENTITY, field: " \t\u00a0"}, f"/identity/{field}", (LINE_PATTERN,))
         for field in IDENTITY
     },
-    "empty-maker": ({**IDENTITY, "maker": ""}, "/identity/maker", LINE_PATTERN),
-    "two-line-maker": ({**IDENTITY, "maker": "TST Works\nTST Labs"}, "/identity/maker", LINE_PATTERN),
-    "maker-with-a-final-newline": ({**IDENTITY, "maker": "TST Works\n"}, "/identity/maker", LINE_PATTERN),
+    "empty-maker": ({**IDENTITY, "maker": ""}, "/identity/maker", (LINE_PATTERN,)),
+    "two-line-maker": (
+        {**IDENTITY, "maker": "TST Works\nTST Labs"},
+        "/identity/maker",
+        (LINE_PATTERN, LINE_NOT),
+    ),
+    "maker-with-a-final-newline": ({**IDENTITY, "maker": "TST Works\n"}, "/identity/maker", (LINE_PATTERN, LINE_NOT)),
     "unknown-key": (
         {**IDENTITY, "website": "https://example.invalid"},
         "/identity",
-        f"{PRODUCT}#/properties/identity/additionalProperties",
+        (f"{PRODUCT}#/properties/identity/additionalProperties",),
     ),
 }
 
 
 @pytest.mark.parametrize(
-    ("identity", "pointer", "schema_path"), IDENTITY_REFUSED.values(), ids=IDENTITY_REFUSED.keys()
+    ("identity", "pointer", "schema_paths"), IDENTITY_REFUSED.values(), ids=IDENTITY_REFUSED.keys()
 )
 def test_the_product_schema_refuses_an_identity(
-    identity: dict[str, Any], pointer: str, schema_path: str
+    identity: dict[str, Any], pointer: str, schema_paths: tuple[str, ...]
 ) -> None:
-    assert _product_violations(_product(**identity)) == [(pointer, schema_path)]
+    assert _product_violations(_product(**identity)) == [(pointer, path) for path in schema_paths]
 
+
+# Every line break str.splitlines splits on: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS. Common.line refuses
+# each one wherever it stands (spec 005, FR-025).
+LINE_BREAKS = "\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"
+LINE_BREAK_PLACES = {"trailing": "TST Works{}", "embedded": "TST{}Works", "leading": "{}TST Works"}
+LINE_BREAK_CASES = {
+    f"{field}-{place}-U+{ord(char):04X}": (field, value.format(char))
+    for field in ("maker", "contact")
+    for place, value in LINE_BREAK_PLACES.items()
+    for char in LINE_BREAKS
+} | {"maker-trailing-CRLF": ("maker", "TST Works\r\n")}
+LINE_KEPT = {
+    "tab-inside": "TST\tWorks",
+    "no-break-space-inside": "TST\u00a0Works",
+    "unicode-letters": "Ærø Værksted",
+}
+
+
+def test_the_product_line_break_set_is_the_one_str_splitlines_splits_on() -> None:
+    assert {chr(code) for code in range(0x110000) if len(f"a{chr(code)}a".splitlines()) == 2} == set(LINE_BREAKS)
+
+
+def _line_break_class(pattern: str) -> set[str]:
+    """The characters of [...] or [^...] `pattern` holds, read by the Python engine over the break candidates."""
+    return {char for char in LINE_BREAKS + "a \t" if re.fullmatch(pattern, char)}
+
+
+def test_the_product_line_pattern_and_its_prohibition_read_the_same_break_set() -> None:
+    line = json.loads((CONTRACTS / "record/common.schema.json").read_text())["$defs"]["line"]
+    padding = re.fullmatch(r"\^(\[\^[^]]*\])\*(\[\^[^]]*\])(\[\^[^]]*\])\*\$", line["pattern"])
+    assert padding is not None, line["pattern"]
+    leading, nonblank, trailing = padding.groups()
+    assert leading == trailing
+    assert _line_break_class(leading) == {"a", " ", "\t"}
+    assert _line_break_class(nonblank) == {"a"}
+    assert _line_break_class(line["not"]["pattern"]) == set(LINE_BREAKS)
+
+
+def _product_schema_findings(product: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """The record service's findings on product.yaml holding `product`: each code and pointer."""
+    try:
+        check_document(documents.PRODUCT, product)
+    except RecordSchemaError as error:
+        return [(finding.code, finding.pointer) for finding in error.findings()]
+    return []
+
+
+@pytest.mark.parametrize(("field", "value"), LINE_BREAK_CASES.values(), ids=LINE_BREAK_CASES.keys())
+def test_a_product_identity_field_holding_a_line_break_is_refused(field: str, value: str) -> None:
+    product = _product(**{**IDENTITY, field: value})
+    assert {pointer for pointer, _ in _product_violations(product)} == {f"/identity/{field}"}
+    assert set(_product_schema_findings(product)) == {("record.schema", f"/identity/{field}")}
+
+
+@pytest.mark.parametrize("value", LINE_KEPT.values(), ids=LINE_KEPT.keys())
+def test_a_product_identity_field_of_one_line_validates(value: str) -> None:
+    product = _product(**{**IDENTITY, "maker": value})
+    assert _product_violations(product) == []
+    assert _product_schema_findings(product) == []
 
 def test_a_product_profile_without_storage_results_in_git_validates() -> None:
     """FR-087: recording no longer writes the boolean, so a profile without it is a valid profile."""
@@ -691,12 +755,19 @@ def test_every_product_example_published_before_still_validates() -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_product_validator_agrees_on_each_identity(tmp_path: Path) -> None:
-    valid = [_product(**IDENTITY), _product_example("example-product")]
-    instances = [*valid, *(_product(**identity) for identity, _, _ in IDENTITY_REFUSED.values())]
+    valid = [
+        _product(**IDENTITY),
+        _product_example("example-product"),
+        *(_product(**{**IDENTITY, "maker": value}) for value in LINE_KEPT.values()),
+    ]
+    refused = [
+        *(_product(**identity) for identity, _, _ in IDENTITY_REFUSED.values()),
+        *(_product(**{**IDENTITY, field: value}) for field, value in LINE_BREAK_CASES.values()),
+    ]
     runner = tmp_path / "run.mjs"
     runner.write_text(
         f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/product.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+        f"console.log(JSON.stringify({json.dumps([*valid, *refused])}.map((instance) => validate(instance))));\n"
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(valid) + [False] * len(IDENTITY_REFUSED)
+    assert json.loads(output) == [True] * len(valid) + [False] * len(refused)
