@@ -210,7 +210,8 @@ def test_an_apply_over_an_interrupted_record_journal_restores_it_and_moves_on_th
     """PR #184 review r4, P1: a record writer of product.yaml is killed after its replace, so its journal is left
     and a preview outside a write session is refused while it stands. An apply of the digest shown before the
     writer ran settles the journal first, restoring product.yaml; the preview it then judges is the one that digest
-    names, so it moves, and its result carries that same digest."""
+    names, so it moves, and its result carries that same digest. The recovery is reported in the call's `records`,
+    apart from its own findings and from the preview (PR #184 review r5, medium)."""
     target = _target(legacy, hybrid)
     digest = run_migration(legacy, PREVIEW, target, today=TODAY).result.preview.preview_sha256
     original = (legacy / documents.PRODUCT.path).read_text(encoding="utf-8")
@@ -221,6 +222,7 @@ def test_an_apply_over_an_interrupted_record_journal_restores_it_and_moves_on_th
     applied = run_migration(legacy, _apply(digest), target, today=TODAY)
 
     assert applied.result.applied and not applied.refused and applied.findings == ()
+    assert [finding.code for finding in applied.records] == ["record.transaction_recovered"]
     assert applied.result.preview.preview_sha256 == digest
     assert _profile(legacy) == {"id": HYBRID.id, "revision": HYBRID.revision}
     assert not (legacy / ".benchhand" / "record-txn" / "journal").exists()

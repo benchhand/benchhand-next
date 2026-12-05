@@ -131,6 +131,10 @@ class MigrationCall:
     result: CheckedMigrationResult
     findings: tuple[Finding, ...]
     refused: bool = False
+    records: tuple[Finding, ...] = ()
+    """What the write session's settle of a record journal found, `record.transaction_recovered` when it restored
+    one (spec 005, FR-081), reported apart from the call's own findings and from the preview, so it never changes
+    the preview's digest (PR #184 review r5, medium)."""
 
 
 def profile_unavailable() -> Finding:
@@ -210,7 +214,10 @@ def _apply(root: Path, target: MigrationTarget, digest: str | None, today: datet
         outcome.findings or outcome.preview.status is not PreviewStatus.migrated
     )
     return MigrationCall(
-        _result(outcome.preview, applied=outcome.written), outcome.findings, refused=bool(refused)
+        _result(outcome.preview, applied=outcome.written),
+        outcome.findings,
+        refused=bool(refused),
+        records=outcome.records,
     )
 
 
