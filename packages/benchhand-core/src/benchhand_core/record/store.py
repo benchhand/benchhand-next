@@ -1352,13 +1352,20 @@ def _replace_through(fds: list[int], folders: list[str], name: str, path: str, t
         _target_mode(folder, name, path)
         os.fchmod(fd, NEW_DOCUMENT_MODE if mode is None else mode)
         os.fsync(fd)
-        os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+        _renamed(folder, temporary, name)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temporary, dir_fd=folder)
         raise
     finally:
         os.close(fd)
+
+
+def _renamed(folder: int, source: str, destination: str) -> None:
+    """Rename `source` to `destination` in `folder`, then flush `folder`: the one rename of the journal lifecycle,
+    so a target, the generation, the journal or its discard is on disk under its new name before any step that
+    depends on it runs (PR #184 review r4, sweep (a))."""
+    os.rename(source, destination, src_dir_fd=folder, dst_dir_fd=folder)
     os.fsync(folder)
 
 
@@ -1897,11 +1904,10 @@ def _write_journal(folder: int, entries: list[Earlier], limits: JournalLimits) -
         os.mkdir(staging, TXN_FOLDER_MODE, dir_fd=folder)
         try:
             _fill_journal(folder, staging, entries, manifest)
-            os.rename(staging, _JOURNAL_NAME, src_dir_fd=folder, dst_dir_fd=folder)
+            _renamed(folder, staging, _JOURNAL_NAME)
         except BaseException:
             _remove_flat_folder(folder, staging)
             raise
-        os.fsync(folder)
     except OSError as failure:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
 
@@ -1959,8 +1965,7 @@ def _settle(walk: FolderWalk) -> None:
     _bump_generation(walk)
     discard = f"{_DISCARD_PREFIX}{secrets.token_hex(8)}"
     try:
-        os.rename(_JOURNAL_NAME, discard, src_dir_fd=walk.folder, dst_dir_fd=walk.folder)
-        os.fsync(walk.folder)
+        _renamed(walk.folder, _JOURNAL_NAME, discard)
     except OSError as failure:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
     _remove_flat_folder(walk.folder, discard)
@@ -2064,9 +2069,7 @@ def _recover(root: Path | int, walk: FolderWalk, flow: bool, limits: JournalLimi
     restore a journal's earlier bytes and report it. A journal that can't be read or restored, or one past
     `limits`, is never treated as absent: it refuses with `record.transaction_unrecoverable`."""
     try:
-        for name in os.listdir(walk.folder):
-            if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX)):
-                _remove_flat_folder(walk.folder, name)
+        _clear_leftovers(walk.folder)
         if not _exists(walk.folder, _JOURNAL_NAME):
             return []
         entries = _read_journal(walk.folder, limits)
@@ -2084,6 +2087,18 @@ def _recover(root: Path | int, walk: FolderWalk, flow: bool, limits: JournalLimi
         f"an interrupted record transaction was rolled back: {len(entries)} files are as they were before it"
     )
     return [info(TRANSACTION_RECOVERED, TXN_JOURNAL, message)]
+
+
+def _clear_leftovers(folder: int) -> None:
+    """Remove what an interrupted journal write or delete left in `folder`, `.benchhand/record-txn/`: a staging
+    folder, or a settled journal renamed away. `folder` is flushed first, before any of their files is removed, so
+    the rename a writer killed before its flush made is on disk: no power loss then leaves `journal` naming a
+    folder this removal half emptied (PR #184 review r4, P1)."""
+    leftovers = [name for name in os.listdir(folder) if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX))]
+    if leftovers:
+        os.fsync(folder)
+    for name in leftovers:
+        _remove_flat_folder(folder, name)
 
 
 def _read_journal(folder: int, limits: JournalLimits) -> list[Earlier]:
@@ -2133,7 +2148,9 @@ def _manifest_entries(data: bytes | None, limits: JournalLimits) -> list[tuple[s
 
 
 def _past(limit: WorkLimit) -> str:
-    return f"the journal is past the limit of {limit.value:,} {limit.counted} ({limit.name})"
+    """The journal past its bound `limit`, named by its registered name alone: the value in force can be one the
+    project's benchhand.toml set, which a finding never quotes (PR #184 review r4, low)."""
+    return f"the journal is past its bound {limit.name}"
 
 
 def _manifest_entry(entry: Any) -> tuple[str, int | None, str | None]:

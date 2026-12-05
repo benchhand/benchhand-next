@@ -1,0 +1,339 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The record transaction's crash ordering, swept (spec 005, FR-006, FR-081, SC-017; PR #184 review r4, sweep (a)).
+
+Every namespace change of the journal lifecycle is flushed into its folder before the step that depends on it: the
+journal's staging, naming and retirement, the generation's bump, each target's replacement, creation and removal,
+each folder made on the way, and the removal of what a killed writer left. Each test notes every `os.fsync`, rename,
+unlink, rmdir and mkdir, by the device and inode of the folder it acts in, and checks three orders (`unflushed`):
+
+- a change in `.benchhand/record-txn/` is flushed there before any change in another folder, so the journal is on
+  disk before the first target changes, and its retirement before anything inside the discard is removed;
+- every change in a target's folder is flushed there before the journal is retired, so no power loss keeps a target
+  change and loses the journal that undoes it;
+- a folder made is flushed into its parent before anything changes inside it.
+
+A writer is killed at each change, before its flush, by a fault injected at that exact call (`os._exit` in a child
+process), never by timing, and the next writer is checked the same way, starting from the change the killed one
+left unflushed. Every test runs on a copy of the migrated lamp-arm record in tmp_path."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_core.record import documents, store
+from benchhand_core.record.errors import RecordError
+
+from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
+
+Ident = tuple[int, int]  # a folder by its device and inode
+CRASHED = 17  # the exit status of a writer killed at its crash point
+_LEFTOVER = (store._DISCARD_PREFIX, store._STAGING_PREFIX)
+
+_CRASHER = r"""
+import json, os, sys
+from pathlib import Path
+
+from benchhand_core.record import store
+
+root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
+kind, name, when = plan["crash"]
+real = getattr(os, kind)
+
+def hit(args):
+    shown = os.path.basename(str(args[1] if kind == "rename" else args[0]))
+    return shown.startswith(name) if name.endswith("-") else shown == name
+
+def crashing(*args, **kwargs):
+    if hit(args) and when == "before":
+        os._exit(17)
+    found = real(*args, **kwargs)
+    if hit(args) and when == "after":
+        os._exit(17)
+    return found
+
+setattr(os, kind, crashing)
+with store.RecordTransaction(root, targets=list(plan["writes"])) as transaction:
+    for path, text in plan["writes"].items():
+        transaction.write(path, text)
+"""
+"""A writer of `plan["writes"]`, killed by `os._exit` right before or right after its first `os.<kind>` call on the
+name `plan["crash"]` gives (a name ending in `-` is a prefix), so before that change's own flush."""
+
+
+def _folder_of(dir_fd: int | None, path: Any) -> Ident:
+    """The folder a call of `path`, relative to `dir_fd` when given, acts in."""
+    found = os.fstat(dir_fd) if dir_fd is not None else os.stat(os.path.dirname(os.path.abspath(path)))
+    return found.st_dev, found.st_ino
+
+
+def _entry(dir_fd: int | None, path: Any) -> Ident:
+    """The entry `path` itself, relative to `dir_fd` when given, by a status that follows no link."""
+    found = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+    return found.st_dev, found.st_ino
+
+
+def _ident(path: Path) -> Ident:
+    found = path.stat()
+    return found.st_dev, found.st_ino
+
+
+@dataclass
+class NamespaceLog:
+    """Every flush, `("fsync", folder)`, and every namespace change, `(kind, folder, name, exempt, made)`, in order.
+    A change is `exempt` when no later step depends on it: a writer's own temporary, or a file or folder of a
+    staging folder or a discard. `made` is the folder an mkdir made. `transient` are the staging folders and
+    discards."""
+
+    events: list[tuple[Any, ...]] = field(default_factory=list)
+    transient: set[Ident] = field(default_factory=set)
+
+
+def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = ()) -> NamespaceLog:
+    """Note every `os.fsync`, `os.rename`, `os.unlink`, `os.rmdir` and `os.mkdir` of this process from now on.
+    `transient` are the leftovers of a killed writer, staging folders or discards, known before the log starts."""
+    log = NamespaceLog(transient=set(transient))
+    real = {kind: getattr(os, kind) for kind in ("fsync", "rename", "unlink", "rmdir", "mkdir")}
+
+    def fsync(fd: int) -> None:
+        log.events.append(("fsync", _folder_of(fd, None)))
+        real["fsync"](fd)
+
+    def rename(
+        source: Any, target: Any, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
+    ) -> None:
+        folder = _folder_of(dst_dir_fd, target)
+        real["rename"](source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+        name = os.path.basename(str(target))
+        if name.startswith(_LEFTOVER):
+            log.transient.add(_entry(dst_dir_fd, target))
+        log.events.append(("rename", folder, name, False, None))
+
+    def removal(kind: str) -> Any:
+        def removed(path: Any, *, dir_fd: int | None = None) -> None:
+            folder = _folder_of(dir_fd, path)
+            name = os.path.basename(str(path))
+            exempt = folder in log.transient or name.endswith(".tmp") or name.startswith(_LEFTOVER)
+            real[kind](path, dir_fd=dir_fd)
+            log.events.append((kind, folder, name, exempt, None))
+
+        return removed
+
+    def mkdir(path: Any, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        folder = _folder_of(dir_fd, path)
+        real["mkdir"](path, mode, dir_fd=dir_fd)
+        name, made = os.path.basename(str(path)), _entry(dir_fd, path)
+        if name.startswith(store._STAGING_PREFIX):
+            log.transient.add(made)
+        log.events.append(("mkdir", folder, name, False, made))
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(os, "unlink", removal("unlink"))
+    monkeypatch.setattr(os, "rmdir", removal("rmdir"))
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    return log
+
+
+def unflushed(log: NamespaceLog, txn: Ident, pending: Iterable[Ident] = ()) -> list[str]:
+    """Each change made before a change it depends on was flushed into its folder, by the three orders of the
+    module docstring. `txn` is `.benchhand/record-txn/`. `pending` are folders a killed writer changed and never
+    flushed, which the log starts with."""
+    waiting = set(pending)
+    made: dict[Ident, Ident] = {}  # a folder an unflushed mkdir made, to the folder it was made in
+    found = []
+    for event in log.events:
+        if event[0] == "fsync":
+            waiting.discard(event[1])
+            made = {new: parent for new, parent in made.items() if parent != event[1]}
+            continue
+        kind, folder, name, exempt, new = event
+        if txn in waiting and folder != txn:
+            found.append(f"{kind} of {name} before the flush of record-txn/")
+        if folder in made:
+            found.append(f"{kind} of {name} before its folder's flush into its parent")
+        if kind == "rename" and name.startswith(store._DISCARD_PREFIX) and waiting - {txn}:
+            found.append(f"the journal retired before the flush of {len(waiting - {txn})} target folder(s)")
+        if not exempt:
+            waiting.add(folder)
+        if new is not None:
+            made[new] = folder
+    return found
+
+
+def _new_part(root: Path) -> tuple[str, str]:
+    """A part file absent before the transaction, in a part folder the transaction creates."""
+    part = documents.part("LMP-0099").path
+    return part, (root / documents.part("LMP-0001").path).read_text(encoding="utf-8")
+
+
+def _writes(root: Path) -> dict[str, str]:
+    """product.yaml and requirements.yaml replaced, and a new part created in a new part folder."""
+    part, text = _new_part(root)
+    return changed_pair(root) | {part: text}
+
+
+def _txn(root: Path) -> Path:
+    return root / store.TXN_FOLDER
+
+
+def _write(root: Path, writes: dict[str, str]) -> None:
+    with store.RecordTransaction(root, targets=list(writes)) as transaction:
+        for path, text in writes.items():
+            transaction.write(path, text)
+
+
+def crash(root: Path, writes: dict[str, str], point: tuple[str, str, str]) -> None:
+    """Run a writer of `writes` in a child process that dies at `point`, and check that it did."""
+    plan = {"writes": writes, "crash": list(point)}
+    command = [sys.executable, "-c", _CRASHER, str(root), json.dumps(plan)]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=WAIT, check=False)
+    assert done.returncode == CRASHED, done.stderr[-2000:]
+
+
+def leftovers(root: Path) -> list[str]:
+    return sorted(name for name in os.listdir(_txn(root)) if name.startswith(_LEFTOVER))
+
+
+def renamed(log: NamespaceLog) -> list[str]:
+    return [event[2] for event in log.events if event[0] == "rename"]
+
+
+# --- a writer that isn't killed -------------------------------------------------------------------------------
+
+
+def test_a_commit_flushes_each_namespace_change_before_the_step_that_depends_on_it(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transaction that replaces product.yaml and requirements.yaml and creates a part in a new part folder, on a
+    project with no .benchhand/: every folder it makes, the journal, the generation, each target and the discard
+    is flushed into its folder before the step that depends on it, and the journal is named before the first
+    target is replaced and retired after the last."""
+    before = record_files(lamp_arm)
+    writes = _writes(lamp_arm)
+    log = namespace_log(monkeypatch)
+
+    _write(lamp_arm, writes)
+
+    assert unflushed(log, _ident(_txn(lamp_arm))) == []
+    names = renamed(log)
+    targets = [Path(path).name for path in writes]
+    assert names[0] == "journal" and names[-1].startswith(store._DISCARD_PREFIX)
+    assert [name for name in names if name in targets] == targets
+    assert record_files(lamp_arm) == before | {path: text.encode() for path, text in writes.items()}
+    assert leftovers(lamp_arm) == []
+
+
+def test_a_roll_back_flushes_each_restore_before_the_journal_is_retired(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transaction whose third write, the new part, fails at its rename after product.yaml and requirements.yaml
+    were replaced rolls back: each of the two by a rename of its earlier bytes, and the part, which never landed,
+    by a flush of its folder chain. Each restore is flushed into its folder before the journal is retired; the
+    failed write's own temporary, which nothing depends on, is removed unflushed."""
+    writes = _writes(lamp_arm)
+    before = record_files(lamp_arm)
+    part_name = Path(_new_part(lamp_arm)[0]).name
+    real_rename = os.rename
+
+    def failing(source: Any, target: Any, **folders: Any) -> None:
+        if os.path.basename(str(target)) == part_name:
+            raise OSError(errno.EIO, "the rename failed")
+        real_rename(source, target, **folders)
+
+    monkeypatch.setattr(os, "rename", failing)
+    log = namespace_log(monkeypatch)
+
+    with pytest.raises(RecordError):
+        _write(lamp_arm, writes)
+
+    assert unflushed(log, _ident(_txn(lamp_arm))) == []
+    names = renamed(log)
+    assert names.count(Path(PRODUCT).name) == 2 and names.count(Path(REQUIREMENTS).name) == 2
+    assert any(event[0] == "unlink" and event[2].endswith(".tmp") for event in log.events)
+    assert record_files(lamp_arm) == before
+    assert leftovers(lamp_arm) == [] and not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- the next writer, after a writer killed at each namespace change ------------------------------------------
+
+# Each crash point: the change the writer is killed at, before or after it; the folder it left unflushed; and
+# what the next writer finds: a journal it restores, a write that never reached a target, or a commit that stands.
+RESTORED, UNTOUCHED, COMMITTED = "restored", "untouched", "committed"
+CRASH_POINTS: dict[str, tuple[tuple[str, str, str], str | None, str]] = {
+    "staging-left-before-the-journal-is-named": (
+        ("rename", "journal", "before"),
+        store.TXN_FOLDER,
+        UNTOUCHED,
+    ),
+    "journal-named-before-its-flush": (("rename", "journal", "after"), store.TXN_FOLDER, RESTORED),
+    "generation-bumped-before-its-flush": (("rename", "generation", "after"), store.TXN_FOLDER, RESTORED),
+    "target-replaced-before-its-flush": (("rename", Path(PRODUCT).name, "after"), documents.DESIGN, RESTORED),
+    "folder-made-before-its-parent-flush": (("mkdir", "LMP-0099", "after"), documents.PARTS_DIR, RESTORED),
+    "journal-retired-before-its-flush": (
+        ("rename", store._DISCARD_PREFIX, "after"),
+        store.TXN_FOLDER,
+        COMMITTED,
+    ),
+    "discard-half-removed": (("unlink", store._MANIFEST_NAME, "after"), None, COMMITTED),
+}
+
+
+@pytest.mark.parametrize("point", CRASH_POINTS.values(), ids=CRASH_POINTS.keys())
+def test_the_next_writer_after_a_crash_flushes_what_the_killed_one_left_before_it_acts_on_it(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, point: tuple[tuple[str, str, str], str | None, str]
+) -> None:
+    """FR-081's durability (PR #184 review r4, P1 and sweep (a)): a writer of product.yaml, requirements.yaml and a
+    new part is killed at a namespace change, before that change's own flush. The next store open flushes the
+    folder that change left unflushed before the step that depends on it, a removal inside a leftover staging
+    folder or discard included, so no power loss can undo the killed writer's change under the next one's work.
+    It then leaves one committed state: every target as it was, from the journal it restores, or every target
+    new, when the killed writer had retired its journal; and no staging folder or discard."""
+    change, left_unflushed, found = point
+    before = record_files(lamp_arm)
+    writes = _writes(lamp_arm)
+    crash(lamp_arm, writes, change)
+    transient = [_ident(_txn(lamp_arm) / name) for name in leftovers(lamp_arm)]
+    pending = [] if left_unflushed is None else [_ident(lamp_arm / left_unflushed)]
+    log = namespace_log(monkeypatch, transient)
+
+    recovered = store.recover(lamp_arm)
+
+    assert unflushed(log, _ident(_txn(lamp_arm)), pending) == []
+    assert [finding.code for finding in recovered] == (
+        ["record.transaction_recovered"] if found == RESTORED else []
+    )
+    after = before | {path: text.encode() for path, text in writes.items()}
+    assert record_files(lamp_arm) == (after if found == COMMITTED else before)
+    assert leftovers(lamp_arm) == [] and not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_discard_a_killed_writer_left_unflushed_is_flushed_before_its_first_file_is_removed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r4, P1 (FR-081): a writer renames its settled journal to a discard and is killed before it
+    flushes that rename. The next writer flushes .benchhand/record-txn/ before it removes the first file of the
+    discard, so a power loss can never leave `journal` naming a folder it half emptied."""
+    crash(lamp_arm, _writes(lamp_arm), ("rename", store._DISCARD_PREFIX, "after"))
+    [discard] = leftovers(lamp_arm)
+    assert discard.startswith(store._DISCARD_PREFIX) and not (lamp_arm / store.TXN_JOURNAL).exists()
+    inside = _ident(_txn(lamp_arm) / discard)
+    log = namespace_log(monkeypatch, [inside])
+
+    assert store.recover(lamp_arm) == []
+
+    first_removal = next(index for index, event in enumerate(log.events) if event[0] == "unlink")
+    assert log.events[first_removal][1] == inside
+    assert ("fsync", _ident(_txn(lamp_arm))) in log.events[:first_removal]
+    assert sorted(tree(lamp_arm, store.TXN_FOLDER)) == [store.TXN_GENERATION, store.TXN_LOCK]
