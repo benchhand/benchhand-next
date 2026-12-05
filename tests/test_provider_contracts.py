@@ -110,19 +110,31 @@ REFUSED = {
         f"{SETTINGS}#/properties/long_hook_timeout_s/minimum",
     ),
     "unknown-key": Refused({"initialize_timeout_s": 60}, "", f"{SETTINGS}#/additionalProperties"),
+    "select-of-a-bad-name": Refused(
+        {"select": ["solver-casadi", "Solver"]},
+        "/select/1",
+        f"{CONTRACTS}provider/manifest.schema.json#/$defs/ProviderName/pattern",
+    ),
+    "select-of-a-string": Refused({"select": "solver-casadi"}, "/select", f"{SETTINGS}#/properties/select/type"),
 }
 
+DUPLICATE_SELECT = {"select": ["solver-casadi", "kernel-local", "solver-casadi"]}
+"""A selection that names one provider twice: the schema refuses it by ``uniqueItems``, which the generated
+model doesn't check, so the loader, which validates against the schema, refuses it."""
 
-def test_the_settings_contract_is_provisional_at_0_1_0() -> None:
+
+def test_the_settings_contract_is_provisional_at_0_2_0() -> None:
     published = _published()
-    assert (published["x-version"], published["x-status"]) == ("0.1.0", "provisional")
+    assert (published["x-version"], published["x-status"]) == ("0.2.0", "provisional")
 
 
 def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
     examples = _examples()
     assert examples[0] == {}
-    assert [type(item) for item in examples[1]["manifests"]] == [str, dict]
-    assert set(examples[2]["timeouts"]) == {"solver/solve", "solver-casadi:solver/solve"}
+    assert examples[1]["select"] == ["solver-casadi", "kernel-local"]
+    assert examples[2] == {"select": []}
+    assert [type(item) for item in examples[3]["manifests"]] == [str, dict]
+    assert set(examples[4]["timeouts"]) == {"solver/solve", "solver-casadi:solver/solve"}
     for instance in examples:
         assert violations(SETTINGS, instance) == []
         BenchhandProviderSettingsProvisional.model_validate(instance)
@@ -141,6 +153,8 @@ ACCEPTED = {
     "plain-manifest-path-above-the-file": {
         "manifests": ["../providers/kernel-local/benchhand-provider.toml"]
     },
+    "select-of-unique-names": {"select": ["solver-casadi", "kernel-local"]},
+    "select-of-none": {"select": []},
 }
 
 
@@ -164,17 +178,24 @@ def test_the_settings_model_refuses(case: Refused) -> None:
         BenchhandProviderSettingsProvisional.model_validate(case.instance)
 
 
+def test_the_settings_schema_refuses_a_selection_that_names_a_provider_twice() -> None:
+    found = violations(SETTINGS, DUPLICATE_SELECT)
+    assert {(violation.pointer, violation.schema_path) for violation in found} == {
+        ("/select", f"{SETTINGS}#/properties/select/uniqueItems")
+    }
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_with_the_schema(tmp_path: Path) -> None:
     valid = [*_examples(), *ACCEPTED.values()]
-    instances = [*valid, *(case.instance for case in REFUSED.values())]
+    instances = [*valid, *(case.instance for case in REFUSED.values()), DUPLICATE_SELECT]
     runner = tmp_path / "run.mjs"
     runner.write_text(
         f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/settings.validate.js').as_uri())});\n"
         f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(valid) + [False] * len(REFUSED)
+    assert json.loads(output) == [True] * len(valid) + [False] * (len(REFUSED) + 1)
 
 
 # --- provider/protocol 1.2.0 ---------------------------------------------------------------------------------
