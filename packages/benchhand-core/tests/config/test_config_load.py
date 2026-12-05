@@ -490,11 +490,12 @@ def test_each_file_read_keeps_the_identity_its_descriptor_gave(tmp_path: Path) -
     assert read.identity == (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
 
 
-def test_a_file_written_while_the_loader_reads_it_keeps_no_identity(
+def test_a_file_written_while_the_loader_reads_it_is_unreadable_and_gives_no_layer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A writer between the read and the ``fstat`` after it leaves the bytes tied to no identity, so the edge
-    reads them again before it reports them."""
+    """PR #184 review r6, F1, fail closed (FR-061, FR-063): a writer between the read and the ``fstat`` after it
+    leaves bytes that may be of neither state. They give no layer and no read; the file is refused as
+    settings.unreadable in ``unusable``, naming the file alone and quoting none of its values."""
     paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
     project_file = paths.project_file
     assert project_file is not None
@@ -509,11 +510,16 @@ def test_a_file_written_while_the_loader_reads_it_keeps_no_identity(
         return real_fstat(fd)
 
     monkeypatch.setattr(os, "fstat", fstat_after_a_write)
-    [read] = _load(paths).reads
+    loaded = _load(paths)
 
     assert len(calls) == 2
-    assert read.sha256 == _sha256(b"hook_timeout_s = 600\n")
-    assert read.identity is None
+    assert loaded.reads == () and loaded.layers == ()
+    assert [(finding.code, finding.path) for finding in loaded.unusable] == [
+        ("settings.unreadable", "benchhand.toml")
+    ]
+    assert list(loaded.findings) == list(loaded.unusable)
+    assert loaded.unusable[0].message == "benchhand.toml: changed while it was read"
+    assert loaded.config.hook_timeout_s != 600
 
 
 def test_a_missing_file_is_not_read(tmp_path: Path) -> None:

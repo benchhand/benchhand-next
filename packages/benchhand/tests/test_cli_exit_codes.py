@@ -461,6 +461,46 @@ def test_a_dangling_config_link_inside_its_folder_refuses_the_command_and_never_
     assert "Traceback" not in err
 
 
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_a_config_file_edited_while_it_is_read_refuses_the_command_and_never_takes_its_torn_bytes(
+    layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #184 review r6, F1, fail closed (spec 009, FR-061, FR-063): a hand edit in place lands in the layer's
+    benchhand.toml each time a descriptor of it has read its bytes, before the ``fstat`` that checks them (a spy on
+    ``os.fstat``). The bytes may be of neither state, so the limits it sets are unknown: the edge refuses the
+    command with settings.unreadable, naming the file alone and quoting none of its values (FR-064: exit 2, stderr
+    only). The file sets a limit at its default, so the same file read whole runs the command: only the torn read
+    refuses it."""
+    _write_config(isolated_host, **{layer: "[doctor]\nprobe_timeout_s = 5\n"})
+    file = _config_file(isolated_host, layer)
+    real_fstat = os.fstat
+    edits: list[int] = []
+
+    def fstat(fd: int) -> os.stat_result:
+        found, current = real_fstat(fd), os.stat(file)
+        if (found.st_dev, found.st_ino) != (current.st_dev, current.st_ino) or os.lseek(
+            fd, 0, os.SEEK_CUR
+        ) == 0:
+            return found
+        with file.open("ab") as writer:
+            writer.write(b"# edited while it was read\n")
+        edits.append(fd)
+        return real_fstat(fd)
+
+    monkeypatch.setattr(os, "fstat", fstat)
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert edits, "the spy tore the file's read"
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert "  settings.unreadable: " in err
+    assert "changed while it was read" in err
+    assert "probe_timeout_s" not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 def test_an_unreadable_config_file_leaves_the_config_reporter_running(isolated_host: Path) -> None:
     """``doctor`` reports each configuration finding itself, so the refusal never stops it: it is the one command

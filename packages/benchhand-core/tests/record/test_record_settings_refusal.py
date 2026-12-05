@@ -13,6 +13,7 @@ copy of the migrated lamp-arm record in tmp_path."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -127,3 +128,77 @@ def test_missing_settings_files_give_a_caller_the_default_journal_bounds_with_no
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
     recovered = store.recover(lamp_arm, limits=_caller_limits(paths))
     assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
+
+
+def edit_while_read(monkeypatch: pytest.MonkeyPatch, file: Path) -> list[int]:
+    """A spy on `os.fstat`: each time a descriptor of `file` has read some of its bytes, a hand edit in place lands
+    in `file` before that `fstat` looks, so every read of it is torn, however often it is read again. The list it
+    gives grows by one for each edit."""
+    real_fstat = os.fstat
+    edits: list[int] = []
+
+    def fstat(fd: int) -> os.stat_result:
+        found = real_fstat(fd)
+        try:
+            current = os.stat(file)
+        except FileNotFoundError:
+            return found
+        if (found.st_dev, found.st_ino) != (current.st_dev, current.st_ino) or os.lseek(
+            fd, 0, os.SEEK_CUR
+        ) == 0:
+            return found
+        with file.open("ab") as writer:
+            writer.write(b"# edited while it was read\n")
+        edits.append(fd)
+        return real_fstat(fd)
+
+    monkeypatch.setattr(os, "fstat", fstat)
+    return edits
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_a_save_and_a_recovery_under_a_settings_file_edited_while_it_is_read_are_refused_and_write_nothing(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer: str
+) -> None:
+    """PR #184 review r6, F1, fail closed (spec 005 FR-081; spec 009 FR-061, FR-063): the layer's file, which lowers
+    a journal bound, is edited in place each time it is read, between the read and the check of its descriptor's
+    identity. The bytes read may be of neither state, so the bound is unknown: a real save and a real recovery are
+    refused with settings.unreadable, quoting no value and no host path, and write nothing."""
+    paths = _paths(tmp_path, lamp_arm)
+    file = paths.user_file if layer == "user" else paths.project_file
+    assert file is not None
+    text = f"[record]\nmax_journal_entries = {LOWERED}\n"
+    file.write_text(text, encoding="utf-8")
+    edits = edit_while_read(monkeypatch, file)
+    new_product = changed_pair(lamp_arm)[PRODUCT]
+    before = record_files(lamp_arm)
+
+    saves = [
+        lambda: store.save_document_text(
+            lamp_arm, documents.PRODUCT, new_product, limits=_caller_limits(paths)
+        )
+    ]
+    if layer == "project":
+        saves.append(lambda: store.save_document_text(lamp_arm, documents.PRODUCT, new_product))
+    for save in saves:
+        with pytest.raises(RecordError) as on_save:
+            save()
+        _assert_refused(on_save, "settings.unreadable", tmp_path)
+        assert "changed while it was read" in str(on_save.value)
+        assert record_files(lamp_arm) == before
+        assert not (lamp_arm / store.TXN_FOLDER).exists()
+    assert len(edits) == len(saves), "each save's read of the file was torn"
+
+    file.unlink()
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    file.write_text(text, encoding="utf-8")
+    left = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+    recoveries = [lambda: store.recover(lamp_arm, limits=_caller_limits(paths))]
+    if layer == "project":
+        recoveries.append(lambda: store.recover(lamp_arm))
+    for recovery in recoveries:
+        with pytest.raises(RecordError) as on_recovery:
+            recovery()
+        _assert_refused(on_recovery, "settings.unreadable", tmp_path)
+    assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == left
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
