@@ -317,7 +317,9 @@ def run_check(repo_root: Path, base: str | None, allow_dir: Path) -> int:
         return _no_base(entries)
     commit = resolve_commit(repo_root, base)
     old, new = contracts_against(repo_root, commit)
-    comparison = Comparison(base_side(repo_root, commit, old), tree_side(repo_root, new), compare_contracts(old, new))
+    comparison = Comparison(
+        base_side(repo_root, commit, old), tree_side(repo_root, new), compare_contracts(old, new)
+    )
     verdict = apply_allowances(comparison, entries)
     _print_applied(verdict.applied)
     failed = _print_unallowed(comparison, verdict.reports, base)

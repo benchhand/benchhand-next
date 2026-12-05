@@ -41,6 +41,8 @@ TEXT = {"type": "string"}
 SECRET = "Zq7SECRETzq7"
 PROPERTY = settings(max_examples=200, deadline=None, database=None)
 """CI-fast, and nothing written into the repository."""
+CANONICAL_GROWTH = 6
+"""Canonical JSON is at most this many times the bytes it was read from (docs/contract/versioning.md)."""
 
 
 def _canonical(value: Any) -> str:
@@ -88,7 +90,9 @@ def test_the_digest_is_over_both_whole_doc_sets_by_path() -> None:
 
     old, new = _side(docs, AT_BASE), _side({**docs, WIDGET: {**widget, "required": ["a"]}})
 
-    assert transition_digest(WIDGET, old, new) == _digest(expected, {**expected, WIDGET: new.compared[WIDGET]})
+    assert transition_digest(WIDGET, old, new) == _digest(
+        expected, {**expected, WIDGET: new.compared[WIDGET]}
+    )
 
 
 @pytest.mark.parametrize(
@@ -198,7 +202,9 @@ def test_the_byte_bound_refuses_before_decoding(tmp_path: Path, monkeypatch: pyt
     _tree(tmp_path, {WIDGET: big})
     sizes: list[int] = []
     monkeypatch.setattr(breaking_digest, "MAX_FILE_BYTES", bound)
-    monkeypatch.setattr(breaking_digest, "os", _Os(fdopen=lambda fd, mode: _Recording(os.fdopen(fd, mode), sizes)))
+    monkeypatch.setattr(
+        breaking_digest, "os", _Os(fdopen=lambda fd, mode: _Recording(os.fdopen(fd, mode), sizes))
+    )
 
     text = _refusal(_side({WIDGET: json.loads(big)}, AT_BASE), tree_side(tmp_path, {WIDGET: json.loads(big)}))
 
@@ -221,7 +227,11 @@ def test_a_document_at_the_byte_bound_is_read(tmp_path: Path, monkeypatch: pytes
 
 def _committed(tmp_path: Path, content: bytes) -> None:
     _tree(tmp_path, {WIDGET: content})
-    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+    for args in (
+        ["init", "-q"],
+        ["add", "."],
+        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
+    ):
         subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
 
 
@@ -237,8 +247,8 @@ def test_the_base_side_reads_through_the_same_bound(tmp_path: Path, monkeypatch:
         read_blob(tmp_path, "HEAD", LIB)
 
 
-def test_the_byte_bound_and_growth_have_their_documented_defaults() -> None:
-    assert (breaking_digest.MAX_FILE_BYTES, breaking_digest.MAX_CANONICAL_GROWTH) == (1_048_576, 6)
+def test_the_byte_bound_has_its_documented_default() -> None:
+    assert (breaking_digest.MAX_FILE_BYTES, CANONICAL_GROWTH) == (1_048_576, 6)
 
 
 LARGEST_FILE = (72_484, "record/manufacturing-capabilities.schema.json")
@@ -261,8 +271,8 @@ def test_every_published_contract_has_a_digest_and_the_largest_is_recorded() -> 
 def test_canonical_json_grows_at_most_six_times_and_del_is_the_worst_case() -> None:
     raw = json.dumps({"a": "\x7f" * 1000}, ensure_ascii=False).encode()
 
-    assert len(_canonical(json.loads(raw))) <= breaking_digest.MAX_CANONICAL_GROWTH * len(raw)
-    assert len(_canonical(json.loads(raw))) > (breaking_digest.MAX_CANONICAL_GROWTH - 1) * len(raw)
+    assert len(_canonical(json.loads(raw))) <= CANONICAL_GROWTH * len(raw)
+    assert len(_canonical(json.loads(raw))) > (CANONICAL_GROWTH - 1) * len(raw)
 
 
 # Read failures map to fixed text: the documents and the allowance files.
@@ -331,7 +341,9 @@ def test_a_read_failure_on_an_allowance_file_gives_fixed_text(
     assert str(raised.value) == "tools/gen/breaking-allow/record%2Fwidget.toml: can't be read"
 
 
-def test_an_allowance_file_over_the_byte_bound_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_allowance_file_over_the_byte_bound_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (tmp_path / "record%2Fwidget.toml").write_text("[[allow]]\n" + "#" * 100 + "\n")
     monkeypatch.setattr(breaking_digest, "MAX_FILE_BYTES", 64)
 
@@ -341,7 +353,9 @@ def test_an_allowance_file_over_the_byte_bound_is_refused(tmp_path: Path, monkey
 
 # Properties over small generated documents.
 
-KEYS = st.text(alphabet="ab~/%$\u00e9\U0001d4b3", max_size=3).filter(lambda key: key not in ("$ref", "$dynamicRef"))
+KEYS = st.text(alphabet="ab~/%$\u00e9\U0001d4b3", max_size=3).filter(
+    lambda key: key not in ("$ref", "$dynamicRef")
+)
 SCALARS = (
     st.none()
     | st.booleans()
@@ -422,7 +436,7 @@ def test_any_edit_to_either_sides_doc_set_changes_the_digest(
 def test_canonical_json_is_within_the_growth_bound(value: Any) -> None:
     raw = json.dumps(value, ensure_ascii=False).encode()
 
-    assert len(_canonical(value)) <= breaking_digest.MAX_CANONICAL_GROWTH * len(raw)
+    assert len(_canonical(value)) <= CANONICAL_GROWTH * len(raw)
 
 
 POINTER_TEXT = st.text(alphabet="/~01a$%Cf9 -+\u00e9\x07\x7f\u2028\U0001d4b3", max_size=10)

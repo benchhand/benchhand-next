@@ -21,8 +21,9 @@ digest binds everything a side of the comparison could read: the sha256 hex dige
   tree, each document as raw bytes, at most ``MAX_FILE_BYTES``, charged before decoding: a read asks for
   one byte more than the bound and refuses when it gets it.
 - Canonical JSON is ``json.dumps(obj, sort_keys=True, separators=(",", ":"))`` with the default
-  ``ensure_ascii``, encoded as UTF-8. It is at most ``MAX_CANONICAL_GROWTH`` times the bytes read (``\\u007f``
-  for a one-byte DEL is the worst case), so no document is serialised past a known multiple of its bound.
+  ``ensure_ascii``, encoded as UTF-8. It is at most six times the bytes read (``\\u007f`` for a one-byte
+  DEL is the worst case; a property test checks the bound), so no document is serialised past a known
+  multiple of its bound.
 
 The digest binds JSON values, not bytes, so a document is refused unless its value has one reading: a
 repeated object key, a non-finite number, an integer or float literal other than Python's own form of its
@@ -55,8 +56,6 @@ from .sources import SCHEMA_SUFFIX, SCHEMAS_OUT
 MAX_FILE_BYTES = 1024 * 1024
 """The most bytes the check reads from one contract document or allowance file; over fourteen times the
 largest published contract."""
-MAX_CANONICAL_GROWTH = 6
-"""Canonical JSON is at most this many times the bytes it was read from."""
 REF_KEYWORDS = ("$ref", "$dynamicRef")
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 CONTRACT = re.compile(rf"{SEGMENT}(/{SEGMENT})*{re.escape(SCHEMA_SUFFIX)}")
@@ -178,7 +177,11 @@ def read_blob(repo_root: Path, commit: str, path: str) -> bytes:
     command = ["git", "cat-file", "blob", f"{commit}:{SCHEMAS_OUT}/{path}"]
     try:
         with subprocess.Popen(
-            command, cwd=repo_root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            command,
+            cwd=repo_root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         ) as process:
             if process.stdout is None:
                 raise ReadFault(CANT_READ)

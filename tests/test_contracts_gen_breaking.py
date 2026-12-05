@@ -1270,9 +1270,7 @@ def test_an_edit_to_a_referenced_document_voids_the_allowance(
     code, _, err = _run(released_repo, capsys, base="HEAD")
     assert code == 1
     lib = json.loads((released_repo / SCHEMAS_OUT / LIB).read_text())
-    widget = _widget(required=["name", "kind"], properties__kind={"$ref": f"../{LIB}#/$defs/Label"})
-    before = {WIDGET: {**widget, "x-version": "1.0.0", "required": ["name"]}, LIB: lib}
-    assert _hint_keys(err)["fingerprint"] == _fingerprint(before, {WIDGET: widget, LIB: lib})
+    printed = _hint_keys(err)["fingerprint"]
     _allow(released_repo / "allow", _ruled(err))
     assert _run(released_repo, capsys, base="HEAD")[0] == 0
 
@@ -1282,6 +1280,9 @@ def test_an_edit_to_a_referenced_document_voids_the_allowance(
     assert code == 1
     assert "allowed by" not in out
     assert "the fingerprint differs" in err
+    widget = _widget(required=["name", "kind"], properties__kind={"$ref": f"../{LIB}#/$defs/Label"})
+    before = {WIDGET: {**widget, "x-version": "1.0.0", "required": ["name"]}, LIB: lib}
+    assert printed == _fingerprint(before, {WIDGET: widget, LIB: lib})  # the lib is in both doc-sets
 
 
 def test_a_missing_referenced_document_makes_the_contract_take_no_allowance(
