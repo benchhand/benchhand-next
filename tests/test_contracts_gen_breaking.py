@@ -6,10 +6,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 from contracts_gen.breaking import check_against, compare, compare_contracts, last_release_tag
@@ -508,18 +512,28 @@ def test_no_release_tag_means_nothing_to_compare(tmp_path: Path) -> None:
 # The allowances (docs/contract/versioning.md, Allowed changes), on a synthetic allow directory.
 
 WIDGET = "record/widget.schema.json"
+WIDGET_FILE = "record%2Fwidget.toml"
+
+
+def _fingerprint(**sides: Any) -> str:
+    """The documented fingerprint, computed here independently of the code under test."""
+    text = json.dumps(sides, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 REQUIRED_ADDED: dict[str, str] = {
     "contract": WIDGET,
     "pointer": "/required",
     "rule": "required-added",
     "from_version": "1.0.0",
     "to_version": "1.1.0",
+    "fingerprint": _fingerprint(before=["name"], after=["name", "kind"]),
     "reason": "every released widget has a kind",
     "ruling": "review of PR #1",
 }
 
 
-def _allow(allow_dir: Path, *entries: dict[str, str], name: str = "record-widget.toml") -> None:
+def _allow(allow_dir: Path, *entries: dict[str, str], name: str = WIDGET_FILE) -> None:
     """Write ``entries`` as ``[[allow]]`` tables; a JSON string is a TOML basic string."""
     allow_dir.mkdir(exist_ok=True)
     tables = [
@@ -539,9 +553,17 @@ def _run(repo: Path, capsys: pytest.CaptureFixture[str], base: str | None = "v1.
     return code, out, err
 
 
-def test_the_allow_file_is_named_after_the_contract_path() -> None:
-    assert allow_file_name("record/decision.schema.json") == "record-decision.toml"
-    assert allow_file_name(WIDGET) == "record-widget.toml"
+def test_the_allow_file_is_named_after_the_contract_path_percent_encoded() -> None:
+    assert allow_file_name("record/decision.schema.json") == "record%2Fdecision.toml"
+    assert allow_file_name(WIDGET) == WIDGET_FILE
+
+
+def test_the_allow_file_name_is_injective_and_reversible() -> None:
+    contracts = ["record/a-b.schema.json", "record/a/b.schema.json", "record/a%2Fb.schema.json"]
+    names = [allow_file_name(contract) for contract in contracts]
+
+    assert len(set(names)) == len(contracts)
+    assert [unquote(name.removesuffix(".toml")) + ".schema.json" for name in names] == contracts
 
 
 def test_an_exact_allowance_allows_the_change_and_is_printed(
@@ -554,23 +576,24 @@ def test_an_exact_allowance_allows_the_change_and_is_printed(
 
     assert (code, err) == (0, "")
     assert (
-        "contracts: allowed by tools/gen/breaking-allow/record-widget.toml: "
+        f"contracts: allowed by tools/gen/breaking-allow/{WIDGET_FILE}: "
         "record/widget.schema.json /required required-added 1.0.0 -> 1.1.0: "
     ) in out
     assert "reason: every released widget has a kind; ruling: review of PR #1" in out
 
 
 @pytest.mark.parametrize(
-    ("key", "value"),
+    ("key", "value", "cause"),
     [
-        ("pointer", "/properties"),
-        ("rule", "schema-constrained"),
-        ("from_version", "1.0.1"),
-        ("to_version", "1.2.0"),
+        ("pointer", "/properties", "no change at that pointer with that rule"),
+        ("rule", "schema-constrained", "no change at that pointer with that rule"),
+        ("from_version", "1.0.1", "from_version is not the contract's x-version at the base"),
+        ("to_version", "1.2.0", "to_version is not the contract's x-version in the working tree"),
+        ("fingerprint", "0" * 64, "the fingerprint differs"),
     ],
 )
 def test_an_allowance_that_differs_in_one_key_allows_nothing(
-    released_repo: Path, capsys: pytest.CaptureFixture[str], key: str, value: str
+    released_repo: Path, capsys: pytest.CaptureFixture[str], key: str, value: str, cause: str
 ) -> None:
     _released_change(released_repo, required=["name", "kind"])
     _allow(released_repo / "allow", {**REQUIRED_ADDED, key: value})
@@ -581,7 +604,99 @@ def test_an_allowance_that_differs_in_one_key_allows_nothing(
     assert "allowed by" not in out
     assert "record/widget.schema.json: breaking change since v1.0.0" in err
     assert "  /required: required-added: " in err
-    assert "matches no change reported since v1.0.0; remove it" in err
+    assert f"matches no change reported since v1.0.0: {cause}" in err
+    assert f'fingerprint = "{REQUIRED_ADDED["fingerprint"]}"' in err  # the hint for the change
+
+
+def _commit(repo: Path, message: str) -> None:
+    _git(repo, "add", ".")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message)
+
+
+def test_an_edit_to_the_before_side_invalidates_the_allowance(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Another base with the same x-version but other content at the pointer can't reuse the ruling."""
+    _released_change(released_repo, "1.0.0", required=None)
+    _commit(released_repo, "other base, same version")
+    _released_change(released_repo, required=["name", "kind"])
+    _allow(released_repo / "allow", REQUIRED_ADDED)
+
+    assert _run(released_repo, capsys)[0] == 0  # against v1.0.0, whose /required is ["name"]
+    code, out, err = _run(released_repo, capsys, base="HEAD")
+
+    assert code == 1
+    assert "allowed by" not in out
+    assert "the fingerprint differs" in err
+
+
+def test_an_edit_to_the_after_side_invalidates_the_allowance(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _released_change(released_repo, required=["name", "count"])  # same pointer, rule and versions
+    _allow(released_repo / "allow", REQUIRED_ADDED)
+
+    code, out, err = _run(released_repo, capsys)
+
+    assert code == 1
+    assert "allowed by" not in out
+    assert "  /required: required-added: " in err
+    assert "the fingerprint differs" in err
+
+
+def test_an_unrelated_edit_elsewhere_in_the_contract_keeps_the_allowance(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _released_change(
+        released_repo,
+        required=["name", "kind"],
+        properties__name={"type": "string", "maxLength": 80, "description": "widened"},
+    )
+    _allow(released_repo / "allow", REQUIRED_ADDED)
+
+    code, out, err = _run(released_repo, capsys)
+
+    assert (code, err) == (0, "")
+    assert "allowed by" in out
+
+
+def test_the_printed_fingerprint_copied_into_an_allowance_makes_it_match(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _released_change(released_repo, required=["name", "kind", "count"])
+
+    code, _, err = _run(released_repo, capsys)
+    assert code == 1
+    hint = (
+        f'  allowance keys for tools/gen/breaking-allow/{WIDGET_FILE}: contract = "{WIDGET}", '
+        'pointer = "/required", rule = "required-added", from_version = "1.0.0", to_version = "1.1.0", '
+        'fingerprint = "'
+    )
+    assert hint in err
+    [printed] = re.findall(r'fingerprint = "([0-9a-f]{64})"', err)
+    assert printed == _fingerprint(before=["name"], after=["name", "kind", "count"])
+
+    _allow(released_repo / "allow", {**REQUIRED_ADDED, "fingerprint": printed})
+    assert _run(released_repo, capsys)[0] == 0
+
+
+def test_the_hint_carries_no_schema_content(released_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _released_change(released_repo, required=["name", "kind"])
+
+    _, _, err = _run(released_repo, capsys)
+    [hint] = [line for line in err.splitlines() if "allowance keys" in line]
+
+    assert "kind" not in hint
+
+
+def test_an_absent_side_is_left_out_of_the_fingerprint(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _released_change(released_repo, additionalProperties={"type": "string"})
+
+    _, _, err = _run(released_repo, capsys)
+
+    assert f'fingerprint = "{_fingerprint(after={"type": "string"})}"' in err
 
 
 def test_an_allowance_that_matches_no_change_is_an_error(
@@ -594,9 +709,10 @@ def test_an_allowance_that_matches_no_change_is_an_error(
 
     assert code == 1
     assert err == (
-        "contracts: tools/gen/breaking-allow/record-widget.toml: the allowance "
+        f"contracts: tools/gen/breaking-allow/{WIDGET_FILE}: the allowance "
         "record/widget.schema.json /required required-added 1.0.0 -> 1.1.0 "
-        "matches no change reported since v1.0.0; remove it\n"
+        "matches no change reported since v1.0.0: no change at that pointer with that rule; "
+        "update or remove it\n"
     )
     assert "no unannounced breaking change" not in out
 
@@ -610,7 +726,7 @@ def test_two_changes_with_one_allowed_are_still_unallowed(
     code, out, err = _run(released_repo, capsys)
 
     assert code == 1
-    assert "allowed by tools/gen/breaking-allow/record-widget.toml" in out
+    assert "allowed by tools/gen/breaking-allow/record%2Fwidget.toml" in out
     assert "  /additionalProperties: schema-constrained: " in err
     assert "/required: required-added" not in err
 
@@ -638,14 +754,18 @@ def test_an_unannounced_change_with_no_allow_directory_fails(
     ("entry", "message"),
     [
         ({key: value for key, value in REQUIRED_ADDED.items() if key != "ruling"}, "ruling"),
-        ({**REQUIRED_ADDED, "severity": "low"}, "severity"),
+        ({**REQUIRED_ADDED, "severity": "low"}, "allow.1.<unknown key>: not an allowance key"),
         ({**REQUIRED_ADDED, "to_version": "1.1"}, "MAJOR.MINOR.PATCH"),
         ({**REQUIRED_ADDED, "to_version": "1.1.0-rc.1"}, "MAJOR.MINOR.PATCH"),
         ({**REQUIRED_ADDED, "to_version": "1.0.0"}, "must be higher"),
         ({**REQUIRED_ADDED, "to_version": "2.0.0"}, "needs no allowance"),
         ({**REQUIRED_ADDED, "pointer": "required"}, "JSON pointer"),
         ({**REQUIRED_ADDED, "reason": ""}, "reason"),
-        ({**REQUIRED_ADDED, "contract": "record/other.schema.json"}, "belongs in record-other.toml"),
+        ({**REQUIRED_ADDED, "contract": "record/other.schema.json"}, "belongs in record%2Fother.toml"),
+        ({**REQUIRED_ADDED, "contract": "record/../widget.schema.json"}, "contract path"),
+        ({**REQUIRED_ADDED, "rule": "Required Added"}, "rule ID"),
+        ({**REQUIRED_ADDED, "fingerprint": "ABC"}, "sha256"),
+        ({key: value for key, value in REQUIRED_ADDED.items() if key != "fingerprint"}, "fingerprint"),
     ],
     ids=[
         "missing-key",
@@ -657,6 +777,10 @@ def test_an_unannounced_change_with_no_allow_directory_fails(
         "pointer",
         "blank-reason",
         "wrong-file",
+        "contract-path",
+        "rule-id",
+        "fingerprint-form",
+        "no-fingerprint",
     ],
 )
 def test_a_malformed_allowance_file_is_an_error(
@@ -668,19 +792,172 @@ def test_a_malformed_allowance_file_is_an_error(
     code, out, err = _run(released_repo, capsys)
 
     assert (code, out) == (1, "")
-    assert err.startswith("contracts: tools/gen/breaking-allow/record-widget.toml: ")
+    assert err.startswith(f"contracts: tools/gen/breaking-allow/{WIDGET_FILE}: ")
     assert message in err
+
+
+SECRET = "Zq7SECRETzq7"
+SECRET_NUMBER = 987654321
+
+
+def _table(**overrides: str) -> str:
+    """An ``[[allow]]`` table of REQUIRED_ADDED with ``overrides`` as raw TOML values."""
+    keys = {key: json.dumps(value) for key, value in REQUIRED_ADDED.items()} | overrides
+    return "[[allow]]\n" + "".join(f"{key} = {value}\n" for key, value in keys.items())
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _table(to_version=f'"1.1.0-{SECRET}"').encode(),
+        _table(reason=f'"{SECRET}\\n{SECRET}"').encode(),
+        _table(rule=str(SECRET_NUMBER)).encode(),
+        _table(contract=json.dumps(f"{SECRET}/../x.schema.json")).encode(),
+        _table(pointer=json.dumps(f"/{SECRET}\x1b")).encode(),
+        f"allow = {SECRET}\n".encode(),
+        f'[[allow]]\n"{SECRET}" = 1\n"{SECRET}" = 2\n'.encode(),
+        f'[[allow]]\n"{SECRET}\\u0007" = 1\n'.encode(),
+        b"\xff\xfe" + SECRET.encode(),
+    ],
+    ids=[
+        "version",
+        "reason",
+        "wrong-type",
+        "contract",
+        "pointer",
+        "not-toml",
+        "toml-duplicate-key",
+        "control-key",
+        "not-utf8",
+    ],
+)
+def test_an_error_never_echoes_a_rejected_value(
+    released_repo: Path, capsys: pytest.CaptureFixture[str], content: bytes
+) -> None:
+    (released_repo / "allow").mkdir()
+    (released_repo / "allow" / WIDGET_FILE).write_bytes(content)
+
+    code, out, err = _run(released_repo, capsys)
+
+    assert (code, out) == (1, "")
+    assert err.startswith(f"contracts: tools/gen/breaking-allow/{WIDGET_FILE}: malformed: ")
+    assert SECRET not in err
+    assert str(SECRET_NUMBER) not in err
+    assert "\x07" not in err
+    assert "\x1b" not in err
+
+
+def test_a_malformed_value_names_its_key_path(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _allow(released_repo / "allow", REQUIRED_ADDED, {**REQUIRED_ADDED, "to_version": f"1.1.0-{SECRET}"})
+
+    _, _, err = _run(released_repo, capsys)
+
+    assert "allow.1.to_version: an x-version is MAJOR.MINOR.PATCH" in err
+
+
+@pytest.mark.parametrize("key", ["reason", "ruling"])
+@pytest.mark.parametrize(
+    "char",
+    [
+        "\n",
+        "\v",
+        "\f",
+        "\r",
+        "\x1c",
+        "\x1d",
+        "\x1e",
+        "\x85",
+        "\u2028",
+        "\u2029",
+        "\x00",
+        "\x1b",
+        "\x7f",
+        "\x9b",
+        "\t",
+    ],
+)
+def test_a_text_field_refuses_every_line_break_and_control_character(
+    released_repo: Path, capsys: pytest.CaptureFixture[str], key: str, char: str
+) -> None:
+    _allow(released_repo / "allow", {**REQUIRED_ADDED, key: f"one{char}two"})
+
+    code, out, err = _run(released_repo, capsys)
+
+    assert (code, out) == (1, "")
+    assert f"allow.0.{key}: one line with no control character" in err
+
+
+def test_an_absent_allow_directory_means_no_allowances(
+    released_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _released_change(released_repo, properties__extra={"type": "string"})
+
+    assert _run(released_repo, capsys)[0] == 0
+
+
+def _symlinked_dir(allow: Path) -> None:
+    real = allow.with_name("real-allow")
+    _allow(real, REQUIRED_ADDED)
+    allow.symlink_to(real, target_is_directory=True)
+
+
+def _symlinked_file(allow: Path) -> None:
+    allow.mkdir()
+    _allow(allow.with_name("elsewhere"), REQUIRED_ADDED)
+    (allow / WIDGET_FILE).symlink_to(allow.with_name("elsewhere") / WIDGET_FILE)
+
+
+def _symlinked_readme(allow: Path) -> None:
+    allow.mkdir()
+    allow.with_name("README.md").write_text("# x\n")
+    (allow / "README.md").symlink_to(allow.with_name("README.md"))
+
+
+def _directory_entry(allow: Path) -> None:
+    (allow / WIDGET_FILE).mkdir(parents=True)
+
+
+def _fifo_entry(allow: Path) -> None:
+    allow.mkdir()
+    os.mkfifo(allow / WIDGET_FILE)
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (lambda allow: allow.write_text(""), "exists but is not a directory"),
+        (_symlinked_dir, "is a symlink"),
+        (_symlinked_file, "is a symlink"),
+        (_symlinked_readme, "is a symlink"),
+        (_directory_entry, "not a regular file"),
+        (_fifo_entry, "not a regular file"),
+    ],
+    ids=["dir-is-file", "symlinked-dir", "symlinked-file", "symlinked-readme", "dir-entry", "fifo-entry"],
+)
+def test_a_non_regular_allow_path_is_an_error(
+    released_repo: Path, capsys: pytest.CaptureFixture[str], make: Any, message: str
+) -> None:
+    _released_change(released_repo, required=["name", "kind"])
+    make(released_repo / "allow")
+
+    for base in ("v1.0.0", None):
+        code, out, err = _run(released_repo, capsys, base=base)
+        assert (code, out) == (1, "")
+        assert message in err
 
 
 @pytest.mark.parametrize(
     ("write", "message"),
     [
-        (lambda allow: (allow / "record-widget.toml").write_text("allow = []\n"), "malformed"),
-        (lambda allow: (allow / "record-widget.toml").write_text("[[allow]\n"), "malformed"),
+        (lambda allow: (allow / WIDGET_FILE).write_text("allow = []\n"), "malformed"),
+        (lambda allow: (allow / WIDGET_FILE).write_text("[[allow]\n"), "malformed: not valid TOML"),
         (lambda allow: (allow / "record-widget.tml").write_text(""), "not an allowance file"),
         (lambda allow: _allow(allow, REQUIRED_ADDED, REQUIRED_ADDED), "repeats the allowance"),
+        (lambda allow: _allow(allow, REQUIRED_ADDED, name="record-widget.toml"), "belongs in"),
     ],
-    ids=["no-entries", "not-toml", "other-suffix", "duplicate"],
+    ids=["no-entries", "not-toml", "other-suffix", "duplicate", "unencoded-name"],
 )
 def test_a_broken_allow_directory_is_an_error(
     released_repo: Path, capsys: pytest.CaptureFixture[str], write: Any, message: str
@@ -705,17 +982,54 @@ def test_the_readme_in_the_allow_directory_is_not_an_allowance(
     assert _run(released_repo, capsys)[0] == 0
 
 
-def test_with_no_release_tag_the_check_and_the_unused_entry_check_are_skipped(
+NO_TAG_WITH_ENTRIES = (
+    "contracts: tools/gen/breaking-allow holds 1 allowance(s), but there is no release tag reachable "
+    "from HEAD and no --base to compare with, so no allowance can be checked against a change; "
+    "tag a release or remove them\n"
+)
+NO_TAG_SKIP = (
+    "contracts: no release tag reachable from HEAD and no allowances in tools/gen/breaking-allow; "
+    "skipping the breaking-change check\n"
+)
+
+
+def test_with_no_release_tag_and_an_allowance_the_check_fails(
     released_repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _allow(released_repo / "allow", REQUIRED_ADDED)  # matches nothing: there is no comparison
+    _allow(released_repo / "allow", REQUIRED_ADDED)  # there is no comparison to match it against
 
-    assert _run(released_repo, capsys, base=None) == (
-        0,
-        "contracts: no release tag reachable from HEAD; skipping the breaking-change check, "
-        "and the unused-entry check on 1 allowance(s) in tools/gen/breaking-allow\n",
-        "",
-    )
+    assert _run(released_repo, capsys, base=None) == (1, "", NO_TAG_WITH_ENTRIES)
+
+
+@pytest.mark.parametrize("readme", [False, True], ids=["no-directory", "readme-only"])
+def test_with_no_release_tag_and_no_allowance_the_check_is_skipped(
+    released_repo: Path, capsys: pytest.CaptureFixture[str], readme: bool
+) -> None:
+    if readme:
+        (released_repo / "allow").mkdir()
+        (released_repo / "allow" / "README.md").write_text("# Allowances\n")
+
+    assert _run(released_repo, capsys, base=None) == (0, NO_TAG_SKIP, "")
+
+
+def test_the_first_release_tag_turns_the_check_on(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _git(tmp_path, "init", "-q")
+    _write_contract(tmp_path, {"$id": WIDGET_ID, "x-version": "1.0.0", **OBJECT})
+    _commit(tmp_path, "before the first release")
+    _released_change(tmp_path, required=["name", "kind"])
+    _allow(tmp_path / "allow", REQUIRED_ADDED)
+
+    assert _run(tmp_path, capsys, base=last_release_tag(tmp_path)) == (1, "", NO_TAG_WITH_ENTRIES)
+
+    _git(tmp_path, "tag", "v1.0.0")
+    code, out, err = _run(tmp_path, capsys, base=last_release_tag(tmp_path))
+    assert (code, err) == (0, "")
+    assert "allowed by" in out
+
+    _allow(tmp_path / "allow", {**REQUIRED_ADDED, "fingerprint": "f" * 64})
+    code, out, err = _run(tmp_path, capsys, base=last_release_tag(tmp_path))
+    assert code == 1
+    assert "the fingerprint differs" in err
 
 
 def test_with_no_release_tag_a_malformed_allowance_file_is_still_an_error(
@@ -726,4 +1040,4 @@ def test_with_no_release_tag_a_malformed_allowance_file_is_still_an_error(
     code, out, err = _run(released_repo, capsys, base=None)
 
     assert (code, out) == (1, "")
-    assert "severity" in err
+    assert "allow.0.<unknown key>: not an allowance key" in err

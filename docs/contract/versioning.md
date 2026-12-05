@@ -93,7 +93,7 @@ Values compare by JSON type, here and in every other rule: `true` is not `1`, an
 
 The check is conservative, so it reports some changes that refuse no old instance, such as a `schema-constrained` conditional whose `then` every released record already satisfies. When the contract owner rules such a report harmless, an allowance lets that one change through on a minor bump. Each allowance applies to exactly one reported change in exactly one version transition, and needs the contract owner's sign-off in review; the ruling it names is that sign-off.
 
-The allowances for a contract live in one TOML file under `tools/gen/breaking-allow/`, named after the contract path: drop `.schema.json`, write `/` as `-`, and add `.toml`, so `record/decision.schema.json` has `record-decision.toml`. Each `[[allow]]` table has exactly these keys (an illustration, not a real ruling):
+The allowances for a contract live in one TOML file under `tools/gen/breaking-allow/`, named after the contract path: drop `.schema.json`, percent-encode the rest with no safe characters (`urllib.parse.quote(path, safe="")`, so `/` is `%2F` and `%` is `%25`), and add `.toml`. `record/decision.schema.json` has `record%2Fdecision.toml`. The encoding is reversible (`urllib.parse.unquote`), so two contracts never share a file: `record/a-b` and `record/a/b` have `record%2Fa-b.toml` and `record%2Fa%2Fb.toml`. Each `[[allow]]` table has exactly these keys (an illustration, not a real ruling):
 
 ```toml
 [[allow]]
@@ -102,17 +102,23 @@ pointer = "/$defs/part/allOf/2"               # the exact JSON pointer of the ch
 rule = "schema-constrained"                    # the exact rule ID
 from_version = "1.2.0"                         # the x-version at the base of the comparison
 to_version = "1.3.0"                           # the x-version in the tree
+fingerprint = "<64 hex digits>"                # copied from the check's output for this change
 reason = "every released part already has a size"  # one line
 ruling = "PR #<n>, review comment by the contract owner"  # the PR, comment or decision that approved it
 ```
 
-To add one, copy the contract, pointer and rule from the check's output, and the two versions from its `(from -> to)` line. The rules:
+The fingerprint binds the allowance to the content the owner ruled on. It is the SHA-256 hex digest (lowercase) of the canonical JSON of `{"before": <value at the pointer in the contract at the base>, "after": <value at the pointer in the tree>}`, written as `json.dumps(obj, sort_keys=True, separators=(",", ":"))` with the default `ensure_ascii` and encoded as UTF-8. A side whose contract is absent, or where the pointer names nothing, is left out of the object rather than written as `null`. The pointer `""` names the whole document. So a later edit at the same pointer in the same version step, or a comparison with another base whose content at the pointer differs, invalidates the allowance; an edit elsewhere in the contract doesn't.
 
-- A change is allowed only by an allowance that matches all five of contract, pointer, rule, `from_version` and `to_version` exactly. A contract with any change left unallowed fails unless its major version went up, as before. A removed contract or a contract without an `x-version` can't be allowed.
-- An allowance that matches no reported change fails the check, so remove it once its transition is released, or when the change it names goes away.
-- A malformed file fails the check: a missing or unknown key, a blank or multi-line `reason` or `ruling`, a version that isn't `MAJOR.MINOR.PATCH`, a pointer that doesn't start with `/`, a `to_version` that isn't higher than `from_version` or has another major version (a major bump needs no allowance), a repeated allowance, an allowance in another contract's file, a file with no `[[allow]]` table, or any file there other than `*.toml` and the `README.md`.
+Don't compute the fingerprint by hand. For each unallowed change that an allowance could name (both versions `MAJOR.MINOR.PATCH`, one higher minor or patch step), the check prints a line `allowance keys for <file>: contract = "...", pointer = "...", rule = "...", from_version = "...", to_version = "...", fingerprint = "..."`. The line holds those six keys as TOML strings and no schema content. Copy them into the file and add `reason` and `ruling`. The rules:
+
+- A change is allowed only by an allowance that matches all six of contract, pointer, rule, `from_version`, `to_version` and `fingerprint` exactly. A contract with any change left unallowed fails unless its major version went up, as before. A removed contract or a contract without an `x-version` can't be allowed.
+- `from_version` is pinned to the base: with `--base` or the release tag, an allowance whose `from_version` isn't the contract's `x-version` at that base matches nothing, and fails as below.
+- An allowance that matches no reported change fails the check, so remove it once its transition is released, or when the change it names goes away. The error names the first key that differs: the contract is absent at the base, `from_version`, `to_version`, no change at that pointer with that rule, or the fingerprint.
+- A malformed file fails the check: a missing or unknown key, a `reason` or `ruling` that is blank or holds a line break or control character (any of `\n \v \f \r \x1c-\x1e \x85 \u2028 \u2029`, which `str.splitlines` breaks at, and every other C0 or C1 control character and DEL), a contract that isn't a `*.schema.json` path of plain segments, a pointer that doesn't start with `/` or holds a control character, a rule that isn't a lowercase hyphenated ID, a version that isn't `MAJOR.MINOR.PATCH`, a fingerprint that isn't 64 lowercase hex digits, a `to_version` that isn't higher than `from_version` or has another major version (a major bump needs no allowance), a repeated allowance, an allowance in another contract's file, a file with no `[[allow]]` table, or any file there other than `*.toml` and the `README.md`.
+- The error text is fixed. It names the file and the key path, such as `allow.1.to_version`, and never a value read from the file: an unknown key is shown as `<unknown key>`, a TOML syntax error by its line and column only, and a file name with an unprintable character as `<unprintable name>`.
+- The directory is read strictly. If it doesn't exist, there are no allowances. If the path exists but isn't a directory, or is a symlink, the check fails. So does any entry in it that is a symlink or not a regular file, the `README.md` included. Files are opened with `O_NOFOLLOW`.
 - Each applied allowance is printed in the check's output, as `contracts: allowed by <file>: <contract> <pointer> <rule> <from> -> <to>: <detail>; reason: <reason>; ruling: <ruling>`.
-- With no release tag reachable from `HEAD` there is nothing to compare, so the check skips, and skips the unused-allowance check with it, and says so. It still reads and validates every file, so a malformed one fails even then.
+- With no release tag reachable from `HEAD` and no `--base`, there is nothing to compare. With no allowance either, the check skips and says so. With any allowance, the check fails, because no allowance can be checked against the change it names: tag a release first, or remove the allowances. It reads and validates every file before that, so a malformed one fails either way.
 - Add an allowance in the same PR as the change it allows, never ahead of it.
 
 ## Version bumps

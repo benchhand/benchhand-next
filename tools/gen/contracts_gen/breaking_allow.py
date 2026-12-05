@@ -5,25 +5,36 @@
 """Named, exact allowances for the breaking-change check (docs/contract/versioning.md, Allowed changes).
 
 Each file under ``ALLOW_DIR`` holds the allowances for one contract, and each allowance names one
-reported change by five keys: the contract path, the JSON pointer, the rule ID, and the ``x-version``
-before and after. A reported change is allowed only by an allowance that matches all five exactly. An
-allowance that matches no reported change is an error, so that none outlives the transition it was
-written for. A malformed file is an error too, never skipped.
+reported change by six keys: the contract path, the JSON pointer, the rule ID, the ``x-version`` before
+and after, and the fingerprint of the content at the pointer on both sides (:func:`fingerprint`). A
+reported change is allowed only by an allowance that matches all six exactly. An allowance that matches
+no reported change is an error, so that none outlives the change it was written for. A malformed file is
+an error too, never skipped, and its diagnostics are fixed text: they name the file and the key path,
+never a value read from it.
+
+The allowance format is a tool-internal config of the contract generator, not a message or record
+shape, so ADR-0017's "contracts/ is the only source of shapes" doesn't cover it (ADR-0017,
+Consequences).
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
+import stat
 import sys
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
+from urllib.parse import quote
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 
-from .breaking import BreakingChange, ContractReport, check_against
+from .breaking import BreakingChange, ContractReport, compare_contracts, contracts_against, value_at
 from .sources import SCHEMA_SUFFIX
 
 ALLOW_DIR = "tools/gen/breaking-allow"
@@ -32,14 +43,25 @@ README = "README.md"
 ALLOW_SUFFIX = ".toml"
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 """An ``x-version``: MAJOR.MINOR.PATCH, with no pre-release or build part."""
+SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+CONTRACT = re.compile(rf"{SEGMENT}(/{SEGMENT})*{re.escape(SCHEMA_SUFFIX)}")
+"""A published contract path: ``/``-separated segments that don't start with a dot, ending in
+``.schema.json``."""
+RULE = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
+FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+"""Every C0 and C1 control character, DEL, and the line and paragraph separators: a superset of what
+``str.splitlines`` breaks at."""
+SAFE_KEY = re.compile(r"[A-Za-z0-9_]{1,32}")
+TOML_POSITION = re.compile(r"\(at line ([0-9]+), column ([0-9]+)\)$")
 
-Key = tuple[str, str, str, str | None, str | None]
-"""Contract path, JSON pointer, rule ID, from-version and to-version; a report's absent version is
-``None``, which no allowance has."""
+Key = tuple[str, str, str, str | None, str | None, str]
+"""Contract path, JSON pointer, rule ID, from-version, to-version and fingerprint; a report's absent
+version is ``None``, which no allowance has."""
 
 
 class AllowlistError(Exception):
-    """An allowance file is malformed, misnamed, or repeats an allowance."""
+    """An allowance file is malformed, misnamed, or repeats an allowance, or the directory isn't plain."""
 
 
 class Allowance(BaseModel):
@@ -47,23 +69,39 @@ class Allowance(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    contract: str = Field(min_length=1)
+    contract: str
     """The published path below the schemas directory, as the report names it."""
     pointer: str
     """The exact JSON pointer of the reported change; ``""`` is the whole schema."""
-    rule: str = Field(min_length=1)
+    rule: str
     from_version: str
     to_version: str
-    reason: str = Field(min_length=1)
+    fingerprint: str
+    """:func:`fingerprint` of the change, as the check prints it for an unallowed change."""
+    reason: str
     """One line: why the change refuses no instance that the old schema accepted."""
-    ruling: str = Field(min_length=1)
+    ruling: str
     """The PR, review comment or decision that approved it."""
+
+    @field_validator("contract")
+    @classmethod
+    def _is_contract(cls, value: str) -> str:
+        if not CONTRACT.fullmatch(value) or "/." in value:
+            raise ValueError("not a contract path below the schemas directory (*.schema.json)")
+        return value
 
     @field_validator("pointer")
     @classmethod
     def _is_pointer(cls, value: str) -> str:
-        if value and not value.startswith("/"):
-            raise ValueError("a JSON pointer is empty or starts with '/'")
+        if (value and not value.startswith("/")) or CONTROL.search(value):
+            raise ValueError("a JSON pointer is empty or starts with '/', with no control character")
+        return value
+
+    @field_validator("rule")
+    @classmethod
+    def _is_rule(cls, value: str) -> str:
+        if not RULE.fullmatch(value):
+            raise ValueError("not a rule ID (lowercase words joined by '-')")
         return value
 
     @field_validator("from_version", "to_version")
@@ -73,11 +111,18 @@ class Allowance(BaseModel):
             raise ValueError("an x-version is MAJOR.MINOR.PATCH")
         return value
 
+    @field_validator("fingerprint")
+    @classmethod
+    def _is_fingerprint(cls, value: str) -> str:
+        if not FINGERPRINT.fullmatch(value):
+            raise ValueError("a fingerprint is a sha256 digest: 64 lowercase hex digits")
+        return value
+
     @field_validator("reason", "ruling")
     @classmethod
     def _one_line(cls, value: str) -> str:
-        if "\n" in value or not value.strip():
-            raise ValueError("one non-blank line")
+        if CONTROL.search(value) or not value.strip():
+            raise ValueError("one line with no control character, not blank")
         return value
 
     @model_validator(mode="after")
@@ -91,13 +136,37 @@ class Allowance(BaseModel):
 
     @property
     def key(self) -> Key:
-        return (self.contract, self.pointer, self.rule, self.from_version, self.to_version)
+        return (
+            self.contract,
+            self.pointer,
+            self.rule,
+            self.from_version,
+            self.to_version,
+            self.fingerprint,
+        )
 
 
 class AllowFile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    allow: list[Allowance] = Field(min_length=1)
+    allow: list[Allowance]
+
+    @field_validator("allow")
+    @classmethod
+    def _not_empty(cls, value: list[Allowance]) -> list[Allowance]:
+        if not value:
+            raise ValueError("at least one [[allow]] table")
+        return value
+
+
+KNOWN_KEYS = frozenset(Allowance.model_fields) | frozenset(AllowFile.model_fields)
+FIXED_MESSAGES = {
+    "missing": "missing",
+    "extra_forbidden": "not an allowance key",
+    "string_type": "not a string",
+    "list_type": "not an array of tables",
+    "model_type": "not a table",
+}
 
 
 @dataclass(frozen=True)
@@ -115,37 +184,92 @@ class Verdict:
     unused: list[Entry]
 
 
-def allow_file_name(contract: str) -> str:
-    """The file for ``contract``: its path without ``.schema.json``, ``/`` as ``-``, and ``.toml``.
+@dataclass(frozen=True)
+class Comparison:
+    """The contracts at the base and in the working tree, and the reports comparing them."""
 
-    ``record/decision.schema.json`` is ``record-decision.toml``.
+    old: Mapping[str, Any]
+    new: Mapping[str, Any]
+    reports: list[ContractReport]
+
+    def key(self, report: ContractReport, change: BreakingChange) -> Key:
+        return (
+            report.rel_path,
+            change.pointer,
+            change.rule,
+            report.old_version,
+            report.new_version,
+            fingerprint(self.old, self.new, report.rel_path, change.pointer),
+        )
+
+
+def fingerprint(old: Mapping[str, Any], new: Mapping[str, Any], contract: str, pointer: str) -> str:
+    """The sha256 hex digest of what a change at ``pointer`` in ``contract`` changed.
+
+    It hashes ``{"before": <value at the pointer in the old contract>, "after": <value in the new>}``
+    as canonical JSON: ``json.dumps(obj, sort_keys=True, separators=(",", ":"))``, with the default
+    ``ensure_ascii``, encoded as UTF-8. A side whose contract is absent, or where the pointer names
+    nothing, is left out of the object rather than written as ``null``, so absence and a JSON ``null``
+    differ. ``""`` names the whole document.
     """
-    return contract.removesuffix(SCHEMA_SUFFIX).replace("/", "-") + ALLOW_SUFFIX
+    sides = {}
+    for side, contracts in (("before", old), ("after", new)):
+        if contract in contracts:
+            found, value = value_at(contracts[contract], pointer)
+            if found:
+                sides[side] = value
+    text = json.dumps(sides, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def allow_file_name(contract: str) -> str:
+    """The file for ``contract``: its path without ``.schema.json``, percent-encoded, and ``.toml``.
+
+    ``record/decision.schema.json`` is ``record%2Fdecision.toml``. Percent-encoding with no safe
+    characters (``urllib.parse.quote(path, safe="")``) encodes ``/`` and ``%`` itself, so the mapping is
+    injective and ``urllib.parse.unquote`` reverses it.
+    """
+    return quote(contract.removesuffix(SCHEMA_SUFFIX), safe="") + ALLOW_SUFFIX
 
 
 def load_allowances(allow_dir: Path) -> list[Entry]:
-    """Every allowance under ``allow_dir``; none when it doesn't exist."""
-    if not allow_dir.is_dir():
+    """Every allowance under ``allow_dir``; none when it doesn't exist.
+
+    A path there that exists but isn't a directory, a symlink, and an entry that isn't a regular file are
+    errors.
+    """
+    try:
+        mode = os.lstat(allow_dir).st_mode
+    except FileNotFoundError:
         return []
+    except OSError as error:
+        raise AllowlistError(f"{ALLOW_DIR}: can't be read") from error
+    if stat.S_ISLNK(mode):
+        raise AllowlistError(f"{ALLOW_DIR}: is a symlink, not a directory")
+    if not stat.S_ISDIR(mode):
+        raise AllowlistError(f"{ALLOW_DIR}: exists but is not a directory")
     entries: list[Entry] = []
-    for path in sorted(allow_dir.iterdir()):
-        if path.name == README:
-            continue
-        entries += _load_file(path)
+    try:
+        names = sorted(os.listdir(allow_dir))
+    except OSError as error:
+        raise AllowlistError(f"{ALLOW_DIR}: can't be listed") from error
+    for name in names:
+        content = _read_regular(allow_dir, name)
+        if name != README:
+            entries += _parse_file(_safe_name(name), content)
     _refuse_duplicates(entries)
     return entries
 
 
-def apply_allowances(reports: Iterable[ContractReport], entries: list[Entry]) -> Verdict:
+def apply_allowances(comparison: Comparison, entries: list[Entry]) -> Verdict:
     """Take each change that an entry matches exactly out of its report."""
     by_key = {entry.allowance.key: entry for entry in entries}
     used: set[Key] = set()
     remaining, applied = [], []
-    for report in reports:
+    for report in comparison.reports:
         kept = []
         for change in report.changes:
-            key: Key = (report.rel_path, change.pointer, change.rule, report.old_version, report.new_version)
-            entry = by_key.get(key)
+            entry = by_key.get(comparison.key(report, change))
             if entry is None:
                 kept.append(change)
                 continue
@@ -164,33 +288,110 @@ def run_check(repo_root: Path, base: str | None, allow_dir: Path) -> int:
         print(f"contracts: {error}", file=sys.stderr)
         return 1
     if base is None:
-        print(
-            "contracts: no release tag reachable from HEAD; skipping the breaking-change check, "
-            f"and the unused-entry check on {len(entries)} allowance(s) in {ALLOW_DIR}"
-        )
-        return 0
-    verdict = apply_allowances(check_against(repo_root, base), entries)
+        return _no_base(entries)
+    old, new = contracts_against(repo_root, base)
+    comparison = Comparison(old, new, compare_contracts(old, new))
+    verdict = apply_allowances(comparison, entries)
     _print_applied(verdict.applied)
-    failed = _print_unallowed(verdict.reports, base) | _print_unused(verdict.unused, base)
+    failed = _print_unallowed(comparison, verdict.reports, base)
+    failed |= _print_unused(comparison, verdict.unused, base)
     if not failed:
         print(f"contracts: no unannounced breaking change since {base}")
     return 1 if failed else 0
 
 
-def _load_file(path: Path) -> list[Entry]:
-    if path.suffix != ALLOW_SUFFIX or not path.is_file():
-        raise AllowlistError(f"{ALLOW_DIR}/{path.name}: not an allowance file (*{ALLOW_SUFFIX})")
+def _no_base(entries: list[Entry]) -> int:
+    """With nothing to compare: skip when there are no allowances, and fail when there are, since none
+    of them can be checked against the change it names."""
+    if entries:
+        print(
+            f"contracts: {ALLOW_DIR} holds {len(entries)} allowance(s), but there is no release tag "
+            "reachable from HEAD and no --base to compare with, so no allowance can be checked against "
+            "a change; tag a release or remove them",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        f"contracts: no release tag reachable from HEAD and no allowances in {ALLOW_DIR}; "
+        "skipping the breaking-change check"
+    )
+    return 0
+
+
+def _read_regular(allow_dir: Path, name: str) -> bytes:
+    """The bytes of regular file ``name``; a symlink or any other kind of entry is an error."""
+    label = f"{ALLOW_DIR}/{_safe_name(name)}"
+    if name != README and not name.endswith(ALLOW_SUFFIX):
+        raise AllowlistError(f"{label}: not an allowance file (*{ALLOW_SUFFIX})")
+    path = allow_dir / name
     try:
-        parsed = AllowFile.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
-    except (tomllib.TOMLDecodeError, ValidationError, UnicodeDecodeError) as error:
-        raise AllowlistError(f"{ALLOW_DIR}/{path.name}: malformed: {error}") from error
+        mode = os.lstat(path).st_mode
+    except OSError as error:
+        raise AllowlistError(f"{label}: can't be read") from error
+    if stat.S_ISLNK(mode):
+        raise AllowlistError(f"{label}: is a symlink, not a regular file")
+    if not stat.S_ISREG(mode):
+        raise AllowlistError(f"{label}: not a regular file")
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        raise AllowlistError(f"{label}: can't be opened as a regular file") from error
+    with os.fdopen(descriptor, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise AllowlistError(f"{label}: not a regular file")
+        return handle.read()
+
+
+def _parse_file(name: str, content: bytes) -> list[Entry]:
+    label = f"{ALLOW_DIR}/{name}"
+    try:
+        parsed = AllowFile.model_validate(tomllib.loads(content.decode("utf-8")))
+    except UnicodeDecodeError as error:
+        raise AllowlistError(f"{label}: malformed: not UTF-8 text") from error
+    except tomllib.TOMLDecodeError as error:
+        raise AllowlistError(f"{label}: malformed: not valid TOML{_toml_position(error)}") from error
+    except ValidationError as error:
+        raise AllowlistError(f"{label}: malformed: {_validation_text(error)}") from error
     for allowance in parsed.allow:
-        if allow_file_name(allowance.contract) != path.name:
+        if allow_file_name(allowance.contract) != name:
             raise AllowlistError(
-                f"{ALLOW_DIR}/{path.name}: an allowance for {allowance.contract} belongs in "
+                f"{label}: an allowance for {allowance.contract} belongs in "
                 f"{allow_file_name(allowance.contract)}"
             )
-    return [Entry(path.name, allowance) for allowance in parsed.allow]
+    return [Entry(name, allowance) for allowance in parsed.allow]
+
+
+def _toml_position(error: tomllib.TOMLDecodeError) -> str:
+    """The line and column from a ``tomllib`` error, without its message, which can quote the file."""
+    match = TOML_POSITION.search(str(error))
+    return f" (line {match[1]}, column {match[2]})" if match else ""
+
+
+def _validation_text(error: ValidationError) -> str:
+    """Each pydantic error as ``<key path>: <fixed text>``; never its input or its own message."""
+    parts = []
+    for detail in error.errors(include_url=False, include_input=False, include_context=True):
+        location = ".".join(_safe_key(part) for part in detail["loc"]) or "<file>"
+        parts.append(f"{location}: {_fixed_message(detail)}")
+    return "; ".join(parts)
+
+
+def _fixed_message(detail: Any) -> str:
+    """The text of a pydantic error: a validator's own fixed message, or one from ``FIXED_MESSAGES``."""
+    if detail["type"] == "value_error":
+        return str(detail["ctx"]["error"])
+    return FIXED_MESSAGES.get(detail["type"], "invalid value")
+
+
+def _safe_key(part: str | int) -> str:
+    if isinstance(part, int) or part in KNOWN_KEYS:
+        return str(part)
+    return "<unknown key>"
+
+
+def _safe_name(name: str) -> str:
+    """``name`` as printed: a file name with an unprintable character is shown as a placeholder."""
+    return name if name.isprintable() and not CONTROL.search(name) else "<unprintable name>"
 
 
 def _refuse_duplicates(entries: list[Entry]) -> None:
@@ -209,7 +410,7 @@ def _print_applied(applied: list[tuple[Entry, BreakingChange]]) -> None:
         )
 
 
-def _print_unallowed(reports: list[ContractReport], base: str) -> bool:
+def _print_unallowed(comparison: Comparison, reports: list[ContractReport], base: str) -> bool:
     failed = False
     for report in reports:
         if report.allowed:
@@ -222,17 +423,58 @@ def _print_unallowed(reports: list[ContractReport], base: str) -> bool:
         )
         for change in report.changes:
             print(f"  {change.pointer or '/'}: {change.rule}: {change.detail}", file=sys.stderr)
+            hint = _hint(comparison, report, change)
+            if hint:
+                print(hint, file=sys.stderr)
     return failed
 
 
-def _print_unused(unused: list[Entry], base: str) -> bool:
+def _hint(comparison: Comparison, report: ContractReport, change: BreakingChange) -> str | None:
+    """The keys an allowance for ``change`` needs, fingerprint included, when one can apply at all.
+
+    Fixed text and the six keys, each a TOML basic string; no schema content.
+    """
+    if not _allowable(report):
+        return None
+    names = ("contract", "pointer", "rule", "from_version", "to_version", "fingerprint")
+    keys = zip(names, comparison.key(report, change), strict=True)
+    text = ", ".join(f"{name} = {json.dumps(value)}" for name, value in keys)
+    return f"    allowance keys for {ALLOW_DIR}/{allow_file_name(report.rel_path)}: {text}"
+
+
+def _allowable(report: ContractReport) -> bool:
+    """Whether an allowance can name a change in ``report``: both versions valid, one minor step."""
+    old, new = report.old_version or "", report.new_version or ""
+    if not (VERSION.fullmatch(old) and VERSION.fullmatch(new) and CONTRACT.fullmatch(report.rel_path)):
+        return False
+    return _parts(new)[0] == _parts(old)[0] and _parts(new) > _parts(old)
+
+
+def _print_unused(comparison: Comparison, unused: list[Entry], base: str) -> bool:
     for entry in unused:
         print(
             f"contracts: {ALLOW_DIR}/{entry.file}: the allowance {_describe(entry)} matches no change "
-            f"reported since {base}; remove it",
+            f"reported since {base}: {_stale_cause(comparison, entry.allowance)}; update or remove it",
             file=sys.stderr,
         )
     return bool(unused)
+
+
+def _stale_cause(comparison: Comparison, allowance: Allowance) -> str:
+    """Why ``allowance`` matched nothing: the first of its keys that no reported change has."""
+    report = next((r for r in comparison.reports if r.rel_path == allowance.contract), None)
+    if report is None:
+        return "the contract doesn't exist at the base"
+    if report.old_version != allowance.from_version:
+        return "from_version is not the contract's x-version at the base"
+    if report.new_version != allowance.to_version:
+        return "to_version is not the contract's x-version in the working tree"
+    if not any((c.pointer, c.rule) == (allowance.pointer, allowance.rule) for c in report.changes):
+        return "no change at that pointer with that rule"
+    return (
+        "the fingerprint differs: the content at the pointer changed, or the base holds other content; "
+        "copy the fingerprint the check prints for the change"
+    )
 
 
 def _describe(entry: Entry) -> str:

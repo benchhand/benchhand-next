@@ -136,8 +136,33 @@ def last_release_tag(repo_root: Path) -> str | None:
 
 def check_against(repo_root: Path, base: str) -> list[ContractReport]:
     """Compare the published contracts in the working tree with those at git revision ``base``."""
+    return compare_contracts(*contracts_against(repo_root, base))
+
+
+def contracts_against(repo_root: Path, base: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(old, new)``: the published contracts at git revision ``base`` and in the working tree, keyed by
+    path below the schemas directory."""
     new = {contract.rel_path: contract.schema for contract in load_contracts(repo_root / SCHEMAS_OUT)}
-    return compare_contracts(_contracts_at(repo_root, base), new)
+    return _contracts_at(repo_root, base), new
+
+
+def value_at(document: Any, pointer: str) -> tuple[bool, Any]:
+    """``(True, value)`` for the value at RFC 6901 JSON pointer ``pointer`` in ``document`` (``""`` is the
+    whole document), or ``(False, None)`` when the pointer names nothing."""
+    if pointer == "":
+        return True, document
+    tokens = _pointer_tokens(pointer)
+    if tokens is None:
+        return False, None
+    node = document
+    for token in tokens:
+        if isinstance(node, dict) and token in node:
+            node = node[token]
+        elif isinstance(node, list) and _is_array_index(token) and int(token) < len(node):
+            node = node[int(token)]
+        else:
+            return False, None
+    return True, node
 
 
 def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[ContractReport]:
@@ -633,18 +658,8 @@ def _pointer_target(schema: Any, pointer: str) -> Any:
     ``None`` when the pointer names nothing."""
     if pointer == ROOT:
         return _definition(schema, ROOT)
-    tokens = _pointer_tokens(pointer)
-    if tokens is None:
-        return None
-    node = schema
-    for token in tokens:
-        if isinstance(node, dict) and token in node:
-            node = node[token]
-        elif isinstance(node, list) and _is_array_index(token) and int(token) < len(node):
-            node = node[int(token)]
-        else:
-            return None
-    return node
+    found, node = value_at(schema, pointer)
+    return node if found else None
 
 
 def _is_array_index(token: str) -> bool:

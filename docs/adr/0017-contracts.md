@@ -57,6 +57,7 @@ The spike's scores, of 29 fixtures, are the evidence for the routes, now and lat
 ## Consequences
 
 - Hand-written copies of message shapes are not allowed.
+- Exception, for tool-internal config: the breaking-check allowance format (`tools/gen/breaking-allow/*.toml`, validated by the Pydantic models `Allowance` and `AllowFile` in `tools/gen/contracts_gen/breaking_allow.py`) is a config of the contract generator itself, read by no other component and never sent or stored as a message or record. It is not a shape in this ADR's sense, so "`contracts/` is the only source of shapes" doesn't apply to it, and it is defined in Python next to the one tool that reads it. The format is documented in `docs/contract/versioning.md`, Allowed changes.
 - The hand-written JSON Schema moved to TypeSpec in Phase 1 without a shape change, apart from the `Timestamp` pattern. The generated models kept their public names, so the record service and tests didn't change. `tools/equiv/` holds the evidence: a decoded comparison with the hand-written schemas, and a replay of the tests' instances, the fixtures and their mutations in Python and Ajv.
 - The record additions of plan sections 12a and 12b are Phase 2 work, in the design plan's Phase 2 list. They are not deferred past it.
 - Rust and Go have no consumer in benchhand yet. If one appears, the spike's routes above are where to start.
