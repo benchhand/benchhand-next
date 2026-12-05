@@ -39,6 +39,7 @@ from benchhand_core.record import contracts, documents
 from benchhand_core.record.documents import DocumentSpec
 from benchhand_core.record.errors import (
     RECORD_VERSION,
+    AncestryUnprotectedError,
     RecordColumnError,
     RecordError,
     RecordMissingError,
@@ -1117,7 +1118,7 @@ def _breach_error(path: str, breach: ancestry.Breach) -> RecordError:
     """The `RecordError` of a breach the choke point raised: `record.path_refused` for a held folder moved, else
     its own code, `storage.ancestry_unprotected`, each with a fixed message that names no host path."""
     if breach.code is not None:
-        return RecordError(path, ancestry.describe(breach, "project folder"), code=breach.code)
+        return AncestryUnprotectedError(path, ancestry.describe(breach, "project folder"))
     if breach.above:
         shown = "a folder above the project folder"
     else:

@@ -30,7 +30,6 @@ import contextlib
 import os
 import re
 import secrets
-import shutil
 import stat
 import time
 from collections.abc import Iterator
@@ -343,16 +342,15 @@ def publish(root: Root, assembly: str, commit_id: str) -> None:
         try:
             rename_noreplace(walk.held, assembly, walk.held, commit_id)
         except FileExistsError:
-            with ancestry.mutating(walk.held):
-                _remove_tree(walk.folder, assembly)
+            remove_tree(walk.held, assembly)
             raise
         os.fsync(walk.folder)
 
 
 def discard_assembly(root: Root, assembly: str) -> None:
     """Remove an assembly folder that wasn't published; it holds nothing in force."""
-    with _folder(root, "commits") as walk, ancestry.mutating(walk.held):
-        _remove_tree(walk.folder, assembly)
+    with _folder(root, "commits") as walk:
+        remove_tree(walk.held, assembly)
 
 
 def sync_published(root: Root, commit_id: str) -> None:
@@ -412,14 +410,69 @@ def keep_settled(root: Root, walk: FolderWalk, names: list[str], commit_id: str)
 
 # --- pruning ------------------------------------------------------------------------------------------------
 
+REMOVE_DEPTH = 32
+"""STUB(bhn-ektj): the most folders below a removed folder's own that `remove_tree` descends; past it the rest
+is kept, never removed unchecked. A commit folder nests its targets' project paths, far fewer."""
 
-def _remove_tree(folder_fd: int, name: str) -> bool:
-    """Remove the folder `name` and what it holds, without following a link; where the platform can't remove
-    a tree through folder handles, keep it. The caller holds `ancestry.mutating` with the folder's chain."""
-    if not shutil.rmtree.avoids_symlink_attacks:
+_HELD_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+class _TooDeep(Exception):
+    """A tree deeper than `REMOVE_DEPTH`: the removal stops and keeps what is left."""
+
+
+def remove_tree(chain: ancestry.Held, name: str) -> bool:
+    """Remove the folder `name` in `chain`'s last folder and what it holds, descriptor by descriptor, never
+    following a link, every unlink and `rmdir` under the choke point with the chain of the folder it changes, so
+    nothing is removed from a folder below that another local user could change (spec 003, FR-063). A breach
+    raises and keeps what is left; past `REMOVE_DEPTH` the rest is kept and this gives False. An entry already
+    gone counts as removed; any other `OSError` raises, as `shutil.rmtree` did."""
+    try:
+        _empty(chain, name, 0)
+    except _TooDeep:
         return False
-    shutil.rmtree(name, dir_fd=folder_fd)
+    with ancestry.mutating(chain):
+        try:
+            os.rmdir(name, dir_fd=chain.fd)
+        except FileNotFoundError:
+            pass  # gone already: removed
     return True
+
+
+def _empty(chain: ancestry.Held, name: str, depth: int) -> None:
+    """Remove everything in the folder `name` of `chain`'s last folder, which is opened without following a link
+    and must be the entry its no-follow `stat` found; a folder already gone holds nothing to remove."""
+    if depth > REMOVE_DEPTH:
+        raise _TooDeep
+    try:
+        found = os.stat(name, dir_fd=chain.fd, follow_symlinks=False)
+        fd = os.open(name, _HELD_FOLDER, dir_fd=chain.fd)
+    except FileNotFoundError:
+        return
+    try:
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino) != (found.st_dev, found.st_ino):
+            raise ancestry.Breach(chain.names[chain.anchor :] + (name,), ancestry.MOVED)
+        held = chain.below((fd,), (name,))
+        for entry in os.listdir(fd):
+            _remove_entry(held, entry, depth)
+    finally:
+        os.close(fd)
+
+
+def _remove_entry(held: ancestry.Held, entry: str, depth: int) -> None:
+    """Remove `entry` of the folder `held`, a folder by `_empty` then `rmdir`; one already gone is left gone."""
+    try:
+        status = os.stat(entry, dir_fd=held.fd, follow_symlinks=False)
+        if stat.S_ISDIR(status.st_mode):
+            _empty(held, entry, depth + 1)
+            with ancestry.mutating(held):
+                os.rmdir(entry, dir_fd=held.fd)
+            return
+        with ancestry.mutating(held):
+            os.unlink(entry, dir_fd=held.fd)
+    except FileNotFoundError:
+        return
 
 
 def _old_folders(folder_fd: int, names: list[str], before: float) -> Iterator[str]:
@@ -440,15 +493,15 @@ def prune(root: Root, now: float | None = None) -> tuple[str, ...]:
     removed: list[str] = []
     settled = [name for name in _listing(root, "settled") if _COMMIT.fullmatch(name)]
     if settled:
-        with _folder(root, "settled") as walk, ancestry.mutating(walk.held):
+        with _folder(root, "settled") as walk:
             for name in _old_folders(walk.folder, settled, now - SETTLED_RETENTION_DAYS * _SECONDS_PER_DAY):
-                if _remove_tree(walk.folder, name):
+                if remove_tree(walk.held, name):
                     removed.append(name)
     assemblies = [name for name in _listing(root, "commits") if name.startswith(_ASSEMBLY)]
     if assemblies:
-        with _folder(root, "commits") as walk, ancestry.mutating(walk.held):
+        with _folder(root, "commits") as walk:
             for name in _old_folders(walk.folder, assemblies, now - ASSEMBLY_AGE_SECONDS):
-                _remove_tree(walk.folder, name)
+                remove_tree(walk.held, name)
     return tuple(removed)
 
 

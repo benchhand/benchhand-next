@@ -47,6 +47,13 @@ class RecordReadError(RecordError):
     code = "record.unreadable"
 
 
+class AncestryUnprotectedError(RecordError):
+    """A write refused because a folder from `/` down to it is one another local user could change (spec 003,
+    FR-063; ADR-0025). Its message is the choke point's fixed one: no host path, at most an errno's name."""
+
+    code = "storage.ancestry_unprotected"
+
+
 @dataclass(frozen=True)
 class WorkLimit:
     """One of FR-041's work bounds: its registry entry (research R16), its value and what it counts, as its
