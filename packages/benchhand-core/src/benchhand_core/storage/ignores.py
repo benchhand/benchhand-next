@@ -158,7 +158,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.storage.aliases import alias_key
-from benchhand_core.storage.git import GitFailure, GitRunError, run_git
+from benchhand_core.storage.git import GitFailure, GitRunError, GitStore, run_git
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.oracle import (
     ATTRIBUTES,
@@ -168,6 +168,7 @@ from benchhand_core.storage.oracle import (
     Isolation,
     Origin,
     Scratch,
+    Unconverted,
     Unjudged,
     Unsure,
     View,
@@ -183,6 +184,7 @@ from benchhand_core.storage.oracle import (
     probed,
     records,
     state_drivers,
+    unconverted,
 )
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
 from benchhand_core.storage.repository import (
@@ -1032,6 +1034,7 @@ class _Oracle:
     line_endings: bool
     exact: frozenset[str]  # the paths whose bytes on disk are the bytes git will be given
     ids: dict[str, str] = field(default_factory=dict)  # each existing file's unconverted blob, by path
+    routed_bytes: dict[str, Unconverted] = field(default_factory=dict)  # each existing routed file's, by path
 
     def _kept(self, path: str, fd: int | None) -> list[bool]:
         """For each view that judges `path`, whether git keeps `PROBE` and, when the file exists, its own bytes,
@@ -1040,6 +1043,15 @@ class _Oracle:
         if fd is None or not all(flags):
             return flags
         return kept(self.isolated, self.views, path, fd, self.ids)
+
+    def _flags(self, path: str, fd: int | None, *, routed: bool) -> list[bool]:
+        """`_kept`'s answer, or for a routed path, which never enters the oracle, a pass once its bytes are
+        measured for the stale-entry check (bhn-gqey.2, invariant 2)."""
+        if not routed:
+            return self._kept(path, fd)
+        if fd is not None:
+            self.routed_bytes[path] = unconverted(self.isolated.root, fd)
+        return [True]
 
     def _unproven(self, path: str, values: list[tuple[str, ...]], fd: int | None) -> int | None:
         """The first view that sets `working-tree-encoding` on `path` while the oracle can't run on the exact bytes
@@ -1062,7 +1074,7 @@ class _Oracle:
             encoded = None if routed else self._unproven(path, values, fd)
             if encoded is not None:
                 return [(_ENCODING, path, encoded)]
-            flags = [True] if routed else self._kept(path, fd)
+            flags = self._flags(path, fd, routed=routed)
         finally:
             if fd is not None:
                 os.close(fd)
@@ -1111,17 +1123,25 @@ class _Asked:
     exact: frozenset[str]
 
 
+@dataclass(frozen=True)
+class _Measured:
+    """The unconverted blob id of each file the oracle read, and what each routed file holds, by path."""
+
+    blobs: Mapping[str, str] = field(default_factory=dict)
+    routed: Mapping[str, Unconverted] = field(default_factory=dict)
+
+
 def _conversions(
     root: Path, found: Repository, asked: _Asked, lfs: bool, managed: bytes
-) -> tuple[list[Finding], dict[str, str]]:
+) -> tuple[list[Finding], _Measured]:
     """Attributes first, from `git check-attr` in each view, which runs no driver; a driver refuses before any
     oracle. Then the byte oracle, in each view that judges the path. Each attribute a finding names comes with the
-    source git's lookup picked for it. Also returns the unconverted blob id of each file the oracle read."""
+    source git's lookup picked for it. Also returns what the files on disk hold, unconverted."""
     paths = asked.paths
     if len(paths) > ORACLE_PATH_LIMIT:
-        return [_TOO_MANY_PATHS], {}
+        return [_TOO_MANY_PATHS], _Measured()
     if state_drivers(root):
-        return [_STATE_DRIVER], {}
+        return [_STATE_DRIVER], _Measured()
     with Scratch() as scratch:
         isolated = isolation(root, found, scratch)
         views = attribute_views(isolated, paths, managed)
@@ -1129,7 +1149,7 @@ def _conversions(
         values = {path: [view[path] for view in per_view if path in view] for path in paths}
         requests, routed = _refused(isolated, views, values, lfs)
         if requests:  # no oracle: it could run a driver
-            return _attributed(isolated, views, list(dict.fromkeys(requests))), {}
+            return _attributed(isolated, views, list(dict.fromkeys(requests))), _Measured()
         line_endings = bool(_LINE_ENDINGS & isolated.forwarded)
         oracle = _Oracle(isolated, views, line_endings, asked.exact)
         findings: list[Finding] = []
@@ -1140,7 +1160,7 @@ def _conversions(
                 else:
                     requests.append(item)
         findings += _attributed(isolated, views, requests)
-    return findings, oracle.ids
+    return findings, _Measured(oracle.ids, oracle.routed_bytes)
 
 
 def _dotgit(name: str) -> bool:
@@ -1362,14 +1382,46 @@ def _stat_dirty(root: Path) -> set[str]:
     return {decoded(name) for name in names}
 
 
-def _stale(root: Path, indexed: _Indexed, ids: Mapping[str, str]) -> list[Finding]:
-    """`_STALE` when a tracked file the oracle read has an index blob other than its bytes' own, while git's stat
-    data takes it for clean, so `git add` would keep the index's bytes (bhn-gqey.2, invariant 2). The oracle's
-    blob is the unconverted one, and git keeps the bytes unconverted in every view once the oracle passed."""
-    differing = {path for path, blob in indexed.blobs.items() if path in ids and ids[path] != blob}
+# A Git LFS pointer file (git-lfs spec v1): at most 1024 bytes, its first line the version, then sorted keys.
+_POINTER_LIMIT = 1024
+_POINTER_VERSION = b"version https://git-lfs.github.com/spec/v1"
+
+
+def _points_at(root: Path, blob: str, held: Unconverted) -> bool:
+    """Whether the index blob `blob` is a Git LFS pointer to the bytes `held` describes: its `oid sha256:` and
+    `size` lines name their sha256 and size. `git cat-file` reads the blob and runs no filter; the repository
+    was refused before any object read if it could fetch or replace one."""
+    store = GitStore(user_config=False)
+    size = run_git(root, ["cat-file", "-s", blob], store=store).removesuffix(b"\n")
+    if not size.isdigit():
+        raise GitRunError(GitFailure.unreadable)
+    if int(size) > _POINTER_LIMIT:
+        return False
+    lines = run_git(root, ["cat-file", "blob", blob], store=store).split(b"\n")
+    return (
+        lines[0] == _POINTER_VERSION
+        and f"oid sha256:{held.sha256}".encode() in lines
+        and f"size {held.size}".encode() in lines
+    )
+
+
+def _stale(root: Path, indexed: _Indexed, measured: _Measured) -> list[Finding]:
+    """`_STALE` when a tracked file on disk holds other bytes than its index entry while git's stat data takes it
+    for clean, so `git add` would keep the index's bytes (bhn-gqey.2, invariant 2). A file the oracle read is
+    compared by its unconverted blob, which is what git stores once the oracle passed. A file on the managed LFS
+    route, which git stores through the LFS filter, matches either by that blob or when its index blob is an
+    LFS pointer to its bytes. No filter runs."""
+    held = {**measured.blobs, **{path: found.blob for path, found in measured.routed.items()}}
+    differing = {path for path, blob in indexed.blobs.items() if path in held and held[path] != blob}
     if not differing:
         return []
-    return [_STALE] if differing - _stat_dirty(root) else []
+    clean = differing - _stat_dirty(root)
+    pointed = {
+        path
+        for path in clean
+        if path in measured.routed and _points_at(root, indexed.blobs[path], measured.routed[path])
+    }
+    return [_STALE] if clean - pointed else []
 
 
 def _judged(
@@ -1406,8 +1458,8 @@ def _judged(
     sealed = (path for path in real if path.startswith(_SEALED))
     exact = frozenset((*_MANAGED_PATHS, *(walk.files if planned is None else ())))
     judged = _Asked(tuple(dict.fromkeys((*tracked, *sealed))), exact)
-    findings, ids = _conversions(root, found, judged, lfs, managed)
+    findings, measured = _conversions(root, found, judged, lfs, managed)
     if findings:
         return findings
     stage[0] = IGNORES_SHADOWED
-    return _stale(root, indexed, ids)
+    return _stale(root, indexed, measured)

@@ -124,6 +124,7 @@ __all__ = [
     "Isolation",
     "Origin",
     "Scratch",
+    "Unconverted",
     "Unjudged",
     "Unsure",
     "View",
@@ -139,6 +140,7 @@ __all__ = [
     "probed",
     "records",
     "state_drivers",
+    "unconverted",
 ]
 
 # gitattributes(5): every attribute that changes bytes at checkin or checkout, and the two that name a driver git
@@ -1009,3 +1011,22 @@ def kept(
         return [_kept_in(isolated, view, top, content, blob) for view in views]
     finally:
         shutil.rmtree(objects, ignore_errors=True)  # one record file's blob at a time
+
+
+@dataclass(frozen=True)
+class Unconverted:
+    """What the bytes of a file on disk are, unconverted: the id of their blob in the repository's object format,
+    and their sha256 and size, which a Git LFS pointer to them names."""
+
+    blob: str
+    sha256: str
+    size: int
+
+
+def unconverted(root: Path, fd: int) -> Unconverted:
+    """The blob id, sha256 and size of the file open at `fd`, read from its start. `git hash-object
+    --no-filters` names the blob and writes nothing (git-hash-object(1), git 2.39), so no filter runs."""
+    content = _measured(fd)
+    args = ["hash-object", "--no-filters", "--stdin"]
+    blob = _object_id(run_git(root, args, stdin=_rewound(content), store=GitStore(user_config=False)))
+    return Unconverted(blob, content.digest.hex(), content.size)

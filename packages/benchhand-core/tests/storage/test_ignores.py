@@ -2522,6 +2522,52 @@ def test_a_stale_entry_the_stat_data_calls_clean_is_refused(
     assert _only(project, (record,), _STALE) == (IGNORES_SHADOWED,)
 
 
+# A stand-in for git-lfs's clean filter: the pointer the LFS spec (v1) defines for the bytes on its input.
+_POINTER_CLEAN = """import hashlib, sys
+data = sys.stdin.buffer.read()
+digest = hashlib.sha256(data).hexdigest()
+sys.stdout.write(f"version https://git-lfs.github.com/spec/v1\\noid sha256:{digest}\\nsize {len(data)}\\n")
+"""
+
+
+def _lfs_route(project: Path, tmp_path: Path, home: Path) -> None:
+    """The managed LFS route's binary committed as the user's git stores it, through an LFS clean filter, with an
+    old mtime."""
+    script = tmp_path / "clean.py"
+    script.write_text(_POINTER_CLEAN)
+    lfs = f'[filter "lfs"]\n\tclean = "{sys.executable}" "{script}"\n\tsmudge = cat\n\trequired = true\n'
+    (home / ".gitconfig").write_text(lfs)
+    _set_up(project, SealedBinaries.lfs)
+    _plant(project, _ROUTE, b"old binary\n")
+    os.utime(project / _ROUTE, ns=(_OLD_NS, _OLD_NS))
+    assert _user_git(project, home, "add", "--", *_TRACKED_TEXT[:2], _ROUTE).returncode == 0
+    assert _user_git(project, home, "commit", "-q", "-m", "c").returncode == 0
+    assert _stored(project, _ROUTE).startswith(b"version https://git-lfs.github.com/spec/v1\n")
+
+
+def test_an_lfs_pointer_to_the_bytes_on_disk_passes(project: Path, tmp_path: Path, own_home: Path) -> None:
+    # The route never enters the oracle; its index blob is a pointer, which names the bytes on disk.
+    _lfs_route(project, tmp_path, own_home)
+    assert _track(project) == []
+    assert _track(project, (_ROUTE,)) == []
+
+
+def test_a_stale_lfs_pointer_the_stat_data_calls_clean_is_refused(
+    project: Path, tmp_path: Path, own_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Invariant 2 for every tracked path, the route included: the pointer in the index names other bytes.
+    _lfs_route(project, tmp_path, own_home)
+    with (project / _ROUTE).open("r+b") as file:
+        file.write(b"new binary\n")
+    os.utime(project / _ROUTE, ns=(_OLD_NS, _OLD_NS))
+    assert _git(project, "config", "core.trustCtime", "false").returncode == 0
+    monkeypatch.setattr(ignores_module, "_weak_stat", lambda _root: False, raising=False)
+    assert _only(project, None, _STALE) == (IGNORES_SHADOWED,)
+    before = _stored(project, _ROUTE)
+    assert _user_git(project, own_home, "add", "--all").returncode == 0  # the failure this prevents
+    assert _stored(project, _ROUTE) == before
+
+
 _UNREAD = "isn't a plain file the check can read"
 _CHECK_SCRIPT = """
 import json, sys
