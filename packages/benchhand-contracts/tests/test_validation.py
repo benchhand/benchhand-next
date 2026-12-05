@@ -315,10 +315,34 @@ def test_schema_at_an_unknown_id_is_an_error() -> None:
         schema_at(f"{CONTRACTS}provider/settings.schema.json#/$defs/PinnedManifest/required/not-an-index")
 
 
-def _redacted(schema: dict[str, Any], *parts: str | int, union_labels: bool = False) -> str:
+def _redacted(
+    schema: dict[str, Any], *parts: str | int, union_labels: bool = False, branch_keys: bool = False
+) -> str:
     document = _synthetic_document(schema)
     fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(document))
-    return validation.redacted_pointer(SYNTHETIC, parts, registry=fresh, union_labels=union_labels)
+    return validation.redacted_pointer(
+        SYNTHETIC, parts, registry=fresh, union_labels=union_labels, branch_keys=branch_keys
+    )
+
+
+def test_branch_keys_shows_a_key_only_a_branch_names_and_keeps_a_map_key_masked() -> None:
+    """PR #210 review r1 (spec 009, FR-063, FR-065): ``branch_keys`` shows a key that a union branch names, which is
+    the contract's own name, and still masks a map's key, which is the instance's, and a key no schema names."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"sha": {}}}]},
+            },
+            "map": {"type": "object", "additionalProperties": {"type": "integer"}},
+        },
+        "additionalProperties": False,
+    }
+    assert _redacted(schema, "items", 0, "sha") == "/items/0/*"
+    assert _redacted(schema, "items", 0, "sha", branch_keys=True) == "/items/0/sha"
+    assert _redacted(schema, "map", "sha", branch_keys=True) == "/map/*"
+    assert _redacted(schema, "typo", branch_keys=True) == "/*"
 
 
 def test_an_allof_conjunct_that_declares_a_key_keeps_it_while_a_map_key_stays_masked() -> None:

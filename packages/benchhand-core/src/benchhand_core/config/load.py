@@ -7,8 +7,9 @@ of each finding (spec 009, FR-061 and FR-063; research R6).
 
 Each file is validated by itself as a partial config before the merge, so a valid project value can't hide a
 broken user value (critique C9). A value that fails the contract is dropped from its file, so the layer below
-gives the setting. A finding names the file, the line, the key and what the contract expects, and never copies
-the value, the source text or a full host path (security S3, FR-065)."""
+gives the setting. A finding names the file, the line, the key as far as the contract declares it and what the
+contract expects, and never copies the value, a key the user named, the source text or a full host path (security
+S3, FR-065)."""
 
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from typing import Any, overload
 from benchhand_contracts import ContractViolation, Finding, UnknownSchemaError, schema_at, violations
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.validation import redacted_pointer
 
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
 from benchhand_core.config.oserror import errno_name
@@ -60,6 +62,9 @@ _FINAL_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)\Z")
 _END_OF_DOCUMENT = "(at end of document)"
 _INDEX = re.compile(r"0|[1-9][0-9]*")
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+_SHOWN_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
+"""How a key the contract doesn't have must be spelt for a finding to name it: a bare TOML key of at most 64
+characters, which holds no path separator, dot, quote or space (FR-063, FR-065)."""
 _TYPE_NAMES = {
     "integer": "an integer",
     "number": "a number",
@@ -389,7 +394,9 @@ def _load_source(
             None,
         )
     values, reported = _layer_values(data, parsed, problems, limit_paths)
-    refusals = tuple((problem.parts, _problem_finding(source, problem, positions)) for problem in reported)
+    refusals = tuple(
+        (problem.parts, _problem_finding(source, problem, positions, schema_id)) for problem in reported
+    )
     layer = ConfigLayer(
         source.file,
         source.in_project,
@@ -548,11 +555,13 @@ def _problems(violation: ContractViolation, data: dict[str, Any]) -> list[_Probl
     if location.endswith("/propertyNames") and isinstance(owner, dict):
         bad = [key for key in owner if violations(location, key)]
         expected = "is not a valid key here: a key " + _expected(keyword, _schema_node(location))
-        return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), expected) for key in bad]
+        return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), expected, "propertyNames") for key in bad]
     if keyword == "additionalProperties" and isinstance(owner, dict):
         unknown = [key for key in owner if _is_additional(location, key, owner[key])]
         if unknown:
-            return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), "is not a setting") for key in unknown]
+            return [
+                _Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), "is not a setting", keyword) for key in unknown
+            ]
     return [_Problem(SETTINGS_INVALID_VALUE, parts, _expected(keyword, _schema_node(location)), keyword)]
 
 
@@ -597,15 +606,47 @@ def _expected(keyword: str, node: dict[str, Any] | None) -> str:
     return f"must meet the contract's {keyword} rule"
 
 
-def _problem_finding(source: _Source, problem: _Problem, positions: dict[KeyPath, Position]) -> Finding:
-    key = dotted_key(problem.parts) or "the file"
+def _problem_finding(
+    source: _Source, problem: _Problem, positions: dict[KeyPath, Position], schema_id: str
+) -> Finding:
+    """The loader's finding about ``problem``, at the line the file names its key on. It names a key only as far as
+    the contract declares it (``_declared_parts``): below a key the user named, such as a ``providers.timeouts``
+    override or a key the contract doesn't have, it names the safe parent key and says whether a key or a value
+    there was refused, so neither the key, which may hold a host path, nor the value is quoted (spec 009, FR-065;
+    PR #210 review r1). The line still points at the key itself."""
+    shown = _declared_parts(schema_id, problem)
+    parent = dotted_key(shown) or "the file"
+    if shown == problem.parts:
+        what = f"{parent} {problem.expected}"
+    else:
+        named = problem.code == SETTINGS_UNKNOWN_KEY and len(problem.parts) == len(shown) + 1
+        what = f"a {'key' if named else 'value'} in {parent} {problem.expected}"
     found = locate(positions, problem.parts)
     place = _Place(
         line=found.line if found else None,
         column=found.column if found else None,
-        pointer=_pointer(problem.parts),
+        pointer=_pointer(shown),
     )
-    return _finding(source, problem.code, f"{key} {problem.expected}", place)
+    return _finding(source, problem.code, what, place)
+
+
+def _declared_parts(schema_id: str, problem: _Problem) -> KeyPath:
+    """The leading part of the problem's key path that a finding may name: up to, not including, the first key
+    the contract at ``schema_id`` doesn't name, by the contracts' disclosure rule with each branch's keys shown
+    (``redacted_pointer``). A map's key, such as a ``providers.timeouts`` override, is the user's own name and may
+    hold a host path, so it and everything below it are cut. So is a key the contract doesn't have, unless it is
+    the problem's own key, refused as no setting of a closed table, and spelt as a bare key (``_SHOWN_KEY``), which
+    can hold no path separator, quote or space: FR-063 names it so the user can find a typo. Array indices stay."""
+    parts = problem.parts
+    masked = _pointer_parts(redacted_pointer(schema_id, parts, branch_keys=True))
+    last = len(parts) - 1
+    for index, (part, written) in enumerate(zip(parts, masked, strict=True)):
+        if not isinstance(part, str) or written != "*":
+            continue
+        typo = index == last and problem.keyword == "additionalProperties" and _SHOWN_KEY.fullmatch(part)
+        if not typo:
+            return parts[:index]
+    return parts
 
 
 def _finding(

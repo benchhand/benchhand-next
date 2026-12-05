@@ -558,6 +558,72 @@ def test_a_misspelt_key_or_a_bad_provider_limit_in_a_limit_table_refuses_the_com
     assert str(isolated_host.parent) not in err
 
 
+PATH_LIKE_KEY = "/home/someone/private/solver/solve"
+"""A key the user chose that holds a host path, which no finding may quote, in whole or in part."""
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_a_refusal_for_a_key_the_user_named_names_its_parent_and_line_and_never_the_key(
+    layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #210 review r1, medium (spec 009, FR-065): the providers table holds a key its contract doesn't declare,
+    named with a host path. It may be a provider limit spelt wrong, so the command is refused; the refusal names the
+    file's label, the line and the safe parent key, ``providers``, and quotes neither the key nor its value."""
+    _write_config(isolated_host, **{layer: f'[providers]\n"{PATH_LIKE_KEY}" = 4321\n'})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert (
+        f"  settings.unknown_key: {LAYER_LABELS[layer]} line 2: a key in providers is not a setting\n" in err
+    ), err
+    for shown in (out, err):
+        assert "/home/" not in shown and "someone" not in shown and "private" not in shown
+        assert "4321" not in shown
+
+
+USER_NAMED_TIMEOUTS = {
+    # A providers.timeouts override whose key the user chose: the file's text, the finding code, and what the
+    # finding says after the safe parent key.
+    "key-breaks-its-pattern": (
+        f'[providers.timeouts]\n"{PATH_LIKE_KEY}" = 30\n',
+        "settings.unknown_key",
+        "a key in providers.timeouts is not a valid key here",
+    ),
+    "valid-key-bad-value": (
+        '[providers.timeouts]\n"someone/private" = -4321\n',
+        "settings.invalid_value",
+        "a value in providers.timeouts must be at least 1",
+    ),
+}
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("case", USER_NAMED_TIMEOUTS.values(), ids=USER_NAMED_TIMEOUTS.keys())
+def test_a_finding_about_a_timeout_key_the_user_named_names_its_parent_and_line_and_never_the_key(
+    case: tuple[str, str, str], layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #210 review r1, medium (spec 009, FR-065): a providers.timeouts key is a name the user chooses, and may
+    hold a host path. The loader's finding, which ``doctor`` reports as it is, names the parent key and the line,
+    and no field of it quotes the key or the value; the command runs, since the override is no limit."""
+    text, code, said = case
+    _write_config(isolated_host, **{layer: text})
+    edge = edge_module.build_edge(None, Host.current())
+    [finding] = edge.loaded.findings
+
+    assert finding.code == code
+    assert finding.message.startswith(f"{LAYER_LABELS[layer]} line 2: {said}"), finding.message
+    assert finding.pointer in (None, "/providers/timeouts")
+    shown = finding.model_dump_json()
+    assert "someone" not in shown and "private" not in shown and "4321" not in shown
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert "someone" not in out + err and "private" not in out + err
+
+
 @pytest.mark.parametrize(
     ("layer", "text", "name"),
     [

@@ -424,6 +424,7 @@ def redacted_pointer(
     *,
     registry: Registry | None = None,
     union_labels: bool = False,
+    branch_keys: bool = False,
 ) -> str:
     """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key written
     as ``*`` unless a subschema that always applies at that depth names it under ``properties``: one reached
@@ -440,7 +441,12 @@ def redacted_pointer(
     the schema says nothing there. The one exception, only when ``union_labels`` says ``parts`` is a pydantic
     location, is the label pydantic writes for a union's branch, which is not in the instance: it is masked,
     and past it the walk stays at the union. An instance path holds no such label, so by default every
-    unmatched key clears the walk. Array indices stay. ``registry`` replaces the packaged contracts."""
+    unmatched key clears the walk. Array indices stay. ``registry`` replaces the packaged contracts.
+
+    ``branch_keys`` also shows a key that some branch at that depth names under ``properties``, an ``anyOf``/
+    ``oneOf`` branch or ``then``/``else`` included: such a key is the contract's own name, whichever branch applies,
+    so a settings file's finding can name it (spec 009, FR-063). A map's keys stay masked, and so does every key no
+    schema names."""
     nodes = _lookup((_registry() if registry is None else registry).resolver(), schema_id)
     fixed = nodes
     shown: list[str | int] = []
@@ -452,7 +458,9 @@ def redacted_pointer(
             nodes, fixed = _items_at(leaves, part), _items_at(always, part)
             continue
         named, mapped, below = _key_in(leaves, part)
-        declared = any(part in schema.get("properties", {}) for schema, _ in always)
+        declared = any(
+            part in schema.get("properties", {}) for schema, _ in (leaves if branch_keys else always)
+        )
         shown.append(part if declared else "*")
         if named or mapped:
             nodes, fixed = below, _key_in(always, part)[2]
