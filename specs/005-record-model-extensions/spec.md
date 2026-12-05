@@ -541,7 +541,7 @@ row's "none" holds whatever `model.py` is.
 - **FR-029**: When the sealed manifest of the decision's version is available, a hash that differs from it MUST give a
   finding of severity error that names both hashes. (Source: D-31; constitution V; Assumption A-7.)
 - **FR-030**: When no sealed manifest is available, the hash MUST be reported as unverified, never as matching. A
-  sealed manifest whose verification fails MUST give its own integrity finding, not the unverified one (FR-079).
+  sealed manifest whose verification fails MUST give its own integrity finding (FR-079) in place of the unverified one.
   (Source: RULE-05; Assumption A-7; security review S1.)
 
 **FreeCAD environment pins (User Story 6)**
