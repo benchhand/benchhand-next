@@ -17,6 +17,8 @@ import ctypes
 import errno
 import os
 import struct
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1001,12 +1003,110 @@ def test_an_acl_query_without_proc_refuses_and_is_never_taken_as_no_acl(
     assert list(project.iterdir()) == []
 
 
+def _macos_search_only_ancestor(macos: _FakeLibSystem, tmp_path: Path) -> Path:
+    """A project under a `shared` folder that the fake libSystem gives the ACL; returns the project."""
+    project = _shared(tmp_path, 0o755)
+    found = (tmp_path / "shared").stat()
+    macos.folder = (found.st_dev, found.st_ino)
+    return project
+
+
 @search_only
-def test_macos_a_search_only_ancestor_refuses_as_its_acl_is_read_only_through_a_handle_for_reading(
-    macos: _FakeLibSystem, project: Path, tmp_path: Path
+def test_macos_a_search_only_ancestor_with_no_acl_passes_through_its_own_handle(
+    macos: _FakeLibSystem, tmp_path: Path
 ) -> None:
-    """`acl_get_fd_np` is called only on a handle opened for reading through the held one; a folder that can't be
-    read refuses, as its answer on a search-only handle isn't established (fails closed)."""
-    with _searchable(tmp_path):
+    """The ACL of a folder the user can search but not read is read through the walk's own search handle, never
+    through a handle for reading, which this user can't open: a save under it succeeds."""
+    project = _macos_search_only_ancestor(macos, tmp_path)
+    macos.entries = []
+    macos.acl_errno = errno.ENOENT
+    with _searchable(tmp_path / "shared"):
+        assert isinstance(_write(project), int)
+
+
+@search_only
+def test_macos_a_search_only_ancestor_with_a_grant_to_another_user_refuses(
+    macos: _FakeLibSystem, tmp_path: Path
+) -> None:
+    project = _macos_search_only_ancestor(macos, tmp_path)
+    macos.entries.append(_Entry(_ALLOW, frozenset({_ACL_WRITE_DATA}), (_GID, 12)))
+    with _searchable(tmp_path / "shared"):
         refused = _write(project)
-    assert "(EACCES)" in _unprotected(refused, tmp_path, ancestry.ACL_UNCHECKED).finding.message
+    _unprotected(refused, tmp_path, ancestry.ACL_GRANTS)
+    assert list(project.iterdir()) == []
+
+
+@search_only
+def test_macos_a_search_only_ancestor_with_only_a_deny_entry_passes(
+    macos: _FakeLibSystem, tmp_path: Path
+) -> None:
+    project = _macos_search_only_ancestor(macos, tmp_path)
+    macos.entries.append(_Entry(_DENY, frozenset({_ACL_DELETE}), (_GID, 12)))
+    with _searchable(tmp_path / "shared"):
+        assert isinstance(_write(project), int)
+
+
+@search_only
+@pytest.mark.parametrize("code", [errno.EBADF, errno.EACCES, errno.EIO])
+def test_macos_a_search_only_ancestor_whose_acl_read_fails_refuses_naming_the_errno(
+    macos: _FakeLibSystem, tmp_path: Path, code: int
+) -> None:
+    """Only `ENOENT` is no ACL: `EBADF` and `EACCES` on the search handle refuse like any other errno."""
+    project = _macos_search_only_ancestor(macos, tmp_path)
+    macos.acl_errno = code
+    with _searchable(tmp_path / "shared"):
+        refused = _write(project)
+    assert (
+        f"({errno.errorcode[code]})"
+        in _unprotected(refused, tmp_path, ancestry.ACL_UNCHECKED).finding.message
+    )
+    assert list(project.iterdir()) == []
+
+
+# --- macOS, for real: `chmod +a` and `acl_get_fd_np` on the walk's `O_SEARCH` handle (run on a Mac) ----------
+
+darwin = pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs (acl_get_fd_np) are macOS's")
+
+
+@contextlib.contextmanager
+def _ace(folder: Path, entry: str) -> Iterator[None]:
+    """`folder` carries the ACE `entry` (as `chmod +a` takes it) while the block runs, removed after."""
+    subprocess.run(["/bin/chmod", "+a", entry, str(folder)], check=True)
+    try:
+        yield
+    finally:
+        folder.chmod(0o755)
+        subprocess.run(["/bin/chmod", "-N", str(folder)], check=True)
+
+
+@darwin
+@search_only
+def test_darwin_a_search_only_ancestor_with_no_acl_passes(tmp_path: Path) -> None:
+    """#184 ruling D on macOS: `acl_get_fd_np` on the `O_SEARCH` handle of a 0311 folder says `ENOENT`."""
+    project = _shared(tmp_path, 0o755)
+    with _searchable(tmp_path / "shared"):
+        assert isinstance(_write(project), int)
+    assert (project / ".benchhand" / "sealed" / "file").is_file()
+
+
+@darwin
+@search_only
+def test_darwin_a_search_only_ancestor_with_an_allow_write_entry_for_everyone_refuses(
+    tmp_path: Path,
+) -> None:
+    project = _shared(tmp_path, 0o755)
+    with _ace(tmp_path / "shared", "everyone allow add_file,add_subdirectory,delete_child"):
+        with _searchable(tmp_path / "shared"):
+            refused = _write(project)
+    _unprotected(refused, tmp_path, ancestry.ACL_GRANTS)
+    assert list(project.iterdir()) == []
+
+
+@darwin
+@search_only
+def test_darwin_a_search_only_ancestor_with_a_deny_entry_passes(tmp_path: Path) -> None:
+    """A deny entry only takes rights away, so the existing rules (lead ruling 1) accept it."""
+    project = _shared(tmp_path, 0o755)
+    with _ace(tmp_path / "shared", "everyone deny delete"):
+        with _searchable(tmp_path / "shared"):
+            assert isinstance(_write(project), int)

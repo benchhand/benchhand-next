@@ -624,10 +624,6 @@ def _refused_unwritable(caught: pytest.ExceptionInfo[RecordError], errno_name: s
 
 
 @_not_as_root
-@pytest.mark.skipif(
-    sys.platform == "darwin",
-    reason="macOS reads an ACL only through a handle for reading, so a search-only parent refuses (PR #207 r3)",
-)
 @pytest.mark.usefixtures("fresh_made")
 @pytest.mark.parametrize("save", ["save_record", "save_document"])
 def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(

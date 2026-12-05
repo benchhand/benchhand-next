@@ -44,8 +44,8 @@ The ACL check refuses wherever absence can't be established:
   read through the handle's `/proc/self/fd` magic link, which must stat as the handle does; without it the query
   refuses.
 - macOS: the file system must be local APFS or HFS+, not mounted `noowners` (`MNT_IGNORE_OWNERSHIP`, which shows
-  every account as the owner). `acl_get_fd_np`, on a handle opened for reading through the held one, with
-  `ENOENT` means no ACL; a folder that can't be opened for reading, and any other failure, refuses. Each entry's tag, permission set and qualifier must read; an allow entry that grants a
+  every account as the owner). `acl_get_fd_np`, on the walk's own `O_SEARCH` handle (the folder is never opened
+  again), with `ENOENT` means no ACL; any other failure, `EBADF` and `EACCES` included, refuses. Each entry's tag, permission set and qualifier must read; an allow entry that grants a
   write-like right to anyone but the folder's owner refuses, and a deny entry, which only takes rights away, is
   accepted (lead ruling 1, 2026-12-05). Inherited entries are checked as direct ones.
 - Any other platform, a C library or symbol that won't load, or a failed `fstatfs`, refuses.
@@ -654,16 +654,9 @@ def _darwin_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None
     unlisted = _darwin_unlisted(library, fd)
     if unlisted is not None:
         return unlisted
-    # `acl_get_fd_np` is read through a handle opened for reading, as `.` through `fd`, so it is the same folder:
-    # its answer on a search-only (`O_SEARCH`) handle isn't established, so a folder that can't be read refuses.
-    try:
-        readable = os.open(".", _FOLDER_FLAGS, dir_fd=fd)
-    except OSError as error:
-        return (ACL_UNCHECKED, _errno_name(error.errno) or "EIO")
-    try:
-        return _darwin_extended(library, readable, found)
-    finally:
-        _close(readable)
+    # The ACL is read through `fd`, the walk's own handle (`O_SEARCH` on a folder that can only be searched):
+    # `acl_get_fd_np` needs no read access, and the folder is never opened again, by path or otherwise.
+    return _darwin_extended(library, fd, found)
 
 
 def _darwin_extended(library: _LibSystem, fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
