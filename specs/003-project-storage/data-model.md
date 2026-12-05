@@ -34,6 +34,7 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
     ├── rules/                           the host's compiled project rule bundles (spec 002, lead decision 002-Q1)
     ├── flow/commits/<DR-NNN>/, flow/.lock   spec 001's flow commits and its fence; not in git, not collected (FR-070)
     ├── jobs/<job-id>.fence              spec 004's per-job fence files (FR-069); not in git, not collected (FR-063)
+    ├── anchored                         spec 005's proof that the project folder's chain was flushed; readers ignore it
     ├── work/<unit>/                     scratch workspaces, Phase 4, spec 48 (FR-025)
     └── logs/                            jobs/ for job result files (spec 004) and audit/ (spec 011) (FR-044)
 ```

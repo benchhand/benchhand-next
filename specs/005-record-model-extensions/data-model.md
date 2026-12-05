@@ -357,14 +357,23 @@ The next store open that finds a journal restores the earlier bytes and reports 
 the store that finds a journal while the lock is held reports `record.transaction_open` and reports no validity.
 `.benchhand/record-txn/` is recovery state, never a cache (plan M17).
 
-**The project folder** (FR-006; bead `bhn-9qao`). Before its transaction, every save puts each folder from the root of
-the file system that holds the project down to the project folder on disk. A folder the user can search but not read
-is skipped only when the folder below it carries no marker, so a project under such a folder still saves (spec 009,
-FR-011). A save that makes the project folder, or folders above it, builds them under a temporary name,
-`.benchhand-making-<hex>`, in the nearest folder that exists, and moves them into place with a rename that never
-replaces. Each new folder holds `.benchhand/linking`, an empty marker, until the folder that holds it is flushed. While
-the marker is there, a save that can't flush that folder is refused. A made folder above the project folder keeps its
-`.benchhand/` only while the marker is in it.
+**The project folder** (FR-006; bead `bhn-9qao`). Before its transaction, every save flushes each folder from the
+top of the project's file system down to the project folder, before it makes anything. It makes a missing folder in
+place, and flushes the folder that holds it, whoever made it. Only then does it write `.benchhand/anchored`, the
+proof, into the project folder: a flushed file that names the project folder's device and inode and its own inode.
+No folder above the project folder gets anything but the folder below it. On Linux, the top is the mount point that
+`/proc/self/mountinfo` gives for the project's mount, proven only when that mount shows its file system from `/`.
+On macOS, it is the highest folder on the same device. A save that would write the proof from a top it can't prove
+refuses: a bind mount of a subtree, a mount table that can't be read or matched, or a top it can't open. A folder
+the user can search but not read is skipped only when the project folder holds a valid proof, so a proven project
+under such a folder still saves (spec 009, FR-011). A crash before the proof leaves none, and a copy's proof names
+another folder, so neither one lets a flush be skipped. A text save (`save_document_text`) refuses a missing
+project folder.
+
+Stated limit, fail-closed: a project saved before this rule has no proof. Its first save under a readable chain
+writes one. One already under a folder the user can search but not read refuses once, with the fix: make that
+folder readable once and retry, or remove a new folder that was never used and retry. A project with no proof, or
+a new one, inside a bind mount of a subtree refuses the same way until a save from the real path proves it.
 
 **Consistent reads** (FR-081). The generation is a counter in `.benchhand/record-txn/generation`, which only a writer
 under the lock changes, once when its journal is written and once at commit. A multi-file read notes the generation
