@@ -142,6 +142,10 @@ class ConfigLayer:
     kept: dict[KeyPath, tuple[int, ...]] = field(default_factory=dict)
     """For each array the contract check removed an item from, by its path as written: the original index of
     each item left in ``values``, so a finding about an item points at its own line."""
+    refusals: tuple[tuple[KeyPath, Finding], ...] = ()
+    """Each value or key of this file the loader refused, by its key path as written, with the loader's own
+    finding about it, so a consumer can tell which settings a refusal leaves unknown by key path, never by a
+    finding's text: the user's file has no pointer in its findings (FR-065)."""
 
     def written_path(self, parts: KeyPath) -> KeyPath:
         """``parts`` into ``values`` as the path the file wrote, each array index mapped back through ``kept``."""
@@ -337,7 +341,7 @@ def _load_source(
             None,
         )
     values, reported = _layer_values(data, parsed, problems, limit_paths)
-    found = [_problem_finding(source, problem, positions) for problem in reported]
+    refusals = tuple((problem.parts, _problem_finding(source, problem, positions)) for problem in reported)
     layer = ConfigLayer(
         source.file,
         source.in_project,
@@ -346,7 +350,9 @@ def _load_source(
         positions,
         sha256,
         {parts: tuple(indices) for parts, indices in pruner.kept.items()},
+        refusals,
     )
+    found = [finding for _, finding in refusals]
     return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0)), layer
 
 

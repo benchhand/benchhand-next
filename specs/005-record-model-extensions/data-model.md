@@ -384,7 +384,14 @@ writes it through a temporary file and a rename.
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
 - **Journal bounds** (FR-081, ADR-0024): the registry limits `record.max_journal_entries` (10 000 files) and
   `record.max_journal_bytes` (64 MiB) bound a transaction's journal. A write past one gives `record.too_large`.
-  Recovery past one gives `record.transaction_unrecoverable`.
+  Recovery past one gives `record.transaction_unrecoverable`. A project's `benchhand.toml` may lower each bound.
+  Each case below refuses a write or a recovery with its `settings.*` finding, not the default:
+  - The loader gets no bytes or no TOML from the file.
+  - The file sets a value that fails its contract at a journal bound or anywhere in `[record]`: quoted,
+    wrong-typed or not a table.
+  - The file sets a bound out of its range.
+
+  The CLI edge stops a run when the user's file sets a value that fails its contract there, or a bound out of range.
 - **Safe text** (FR-082): a finding names a JSON Pointer, a code and safe labels (a PN, an id), and never the
   rejected value, a free-text answer, a URL or a host path. The rule `record/rules/urls.py` gives
   `record.url_credentials` (warning) for a `Common.url` value that carries userinfo, naming its pointer only.

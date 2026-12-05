@@ -62,6 +62,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.record.store import journal_bound_refusal
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
@@ -484,6 +485,22 @@ def _whose(finding: Finding) -> str:
 
 LIMIT_NOT_APPLIED_MESSAGE = "a limit is set to a value benchhand can't apply yet"
 """Fixed text of the refusal of a run whose limits aren't all at their defaults."""
+
+JOURNAL_SETTINGS_MESSAGE = "the record journal's bounds in force can't be known"
+"""Fixed text of the refusal of a run whose settings leave a record journal bound unknown."""
+
+
+def require_known_journal_bounds(edge: Edge) -> None:
+    """Raise ``EdgeFailed`` when the user's or the project's file sets a record journal bound that can't be
+    applied, by the store's own rule (``journal_bound_refusal``; spec 005, FR-081): a refused value at a journal
+    bound or in the ``[record]`` table, quoted, wrong-typed or malformed, or a journal bound out of its range. The
+    one finding is the loader's or the resolver's own, naming only the file, so no run takes the default for a
+    bound a file set (PR #184 review r3). A file the loader couldn't read at all keeps spec 009's FR-065 rule
+    here, a finding and the defaults; the store refuses every write and recovery under a project file it can't
+    read."""
+    refusal = journal_bound_refusal(edge.loaded.layers, edge.limits)
+    if refusal is not None:
+        raise EdgeFailed([refusal], JOURNAL_SETTINGS_MESSAGE)
 
 
 def require_default_limits(edge: Edge) -> None:

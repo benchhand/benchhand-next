@@ -352,3 +352,52 @@ def test_a_limit_changed_from_its_default_refuses_the_command(
     assert text.rstrip().rsplit(" ", 1)[1] not in err
     assert str(isolated_host.parent) not in err
     assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("layer", "text", "code"),
+    [
+        pytest.param(
+            "user", '[record]\nmax_journal_entries = "5"\n', "settings.invalid_value", id="user quotes"
+        ),
+        pytest.param(
+            "project", '[record]\nmax_journal_bytes = "64"\n', "settings.invalid_value", id="project quotes"
+        ),
+        pytest.param("user", "record = 5\n", "settings.invalid_value", id="user record is not a table"),
+        pytest.param(
+            "user", "[record]\nmax_journal_entries = 0\n", "settings.limit_out_of_range", id="user below"
+        ),
+    ],
+)
+def test_a_journal_bound_a_file_leaves_unknown_refuses_the_command(
+    layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Failing closed (PR #184 review r3, medium): the user's or the project's file sets a record journal bound the
+    loader refuses, or one out of its range, so the bound in force would silently be its default. The edge refuses
+    the command before any call with the loader's or the resolver's own finding (FR-064): exit 2, stderr only,
+    quoting no value and no host path."""
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {code}: " in err
+    assert '"5"' not in err and '"64"' not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+def test_a_refused_setting_outside_the_record_table_leaves_the_command_running(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A refused value outside [record] says nothing about the journal bounds: the loader's finding is printed and
+    the command runs."""
+    _write_config(isolated_host, user='[flow]\nmax_issues = "3"\n')
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert out.startswith("0."), out
+    assert "settings.invalid_value" in err

@@ -1428,3 +1428,99 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
         assert (status.st_dev, status.st_ino) in flushed, folder.relative_to(lamp_arm.parent).as_posix()
     assert record_files(lamp_arm) == before
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- round 3: a journal bound the loader refused is never taken as its default ------------------------------
+
+_UNKNOWN_BOUNDS = {
+    "quoted-entries": '[record]\nmax_journal_entries = "5"\n',
+    "quoted-bytes": '[record]\nmax_journal_bytes = "4096"\n',
+    "wrong-typed-entries": "[record]\nmax_journal_entries = true\n",
+    "wrong-typed-bytes": "[record]\nmax_journal_bytes = 409.6\n",
+    "table-is-a-number": "record = 5\n",
+    "table-is-an-array": "record = [1, 2]\n",
+    "misspelt-in-the-table": "[record]\nmax_journal_entires = 1\n",
+}
+
+
+@pytest.mark.parametrize("text", list(_UNKNOWN_BOUNDS.values()), ids=list(_UNKNOWN_BOUNDS))
+def test_a_save_and_a_recovery_under_a_refused_journal_bound_are_refused_and_write_nothing(
+    lamp_arm: Path, text: str
+) -> None:
+    """CWE-400, failing closed (PR #184 review r3, medium): the project's benchhand.toml sets a journal bound the
+    loader refuses, quoted, wrong-typed, as a [record] table that isn't a table, or a misspelt key in that table.
+    The loader prunes it and keeps the file, so the bound would resolve to its 10,000-entry default. A real save,
+    and a real recovery of a killed writer's journal, are each refused with the loader's own settings finding,
+    naming only the file and quoting no value; neither writes a record file or any transaction state."""
+    (lamp_arm / "benchhand.toml").write_text(text, encoding="utf-8")
+    loaded = load_config(ConfigPaths(None, lamp_arm / "benchhand.toml"), limit_paths=REGISTRY.key_paths())
+    [expected] = {finding.code for finding in loaded.findings}
+    assert expected.startswith("settings.") and len(loaded.layers) == 1  # pruned, not dropped
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordError) as on_save:
+        store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
+
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_FOLDER).exists()
+
+    (lamp_arm / "benchhand.toml").unlink()
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    (lamp_arm / "benchhand.toml").write_text(text, encoding="utf-8")
+    left = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+
+    with pytest.raises(RecordError) as on_recovery:
+        store.recover(lamp_arm)
+
+    for caught in (on_save, on_recovery):
+        assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+            (expected, "benchhand.toml")
+        ]
+        assert str(lamp_arm) not in str(caught.value)
+        for value in ('"5"', '"4096"', "true", "409.6", "[1, 2]"):
+            assert value not in str(caught.value)
+    assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == left
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+
+
+def test_a_project_without_benchhand_toml_keeps_the_default_journal_bounds_with_no_finding(
+    lamp_arm: Path,
+) -> None:
+    """A missing benchhand.toml is no refusal: the journal bounds are the registry defaults, and a save and the
+    recovery of a killed writer's journal both run, with no settings finding."""
+    assert not (lamp_arm / "benchhand.toml").exists()
+    assert store.journal_limits(lamp_arm) == store.JournalLimits.default()
+
+    assert (
+        store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n") == []
+    )
+    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+    assert [finding.code for finding in store.recover(lamp_arm)] == ["record.transaction_recovered"]
+
+
+@pytest.mark.parametrize(
+    "elsewhere",
+    ["[nonsense]\nkey = 1\n", '[flow]\nmax_issues = "3"\n'],
+    ids=["unknown-table", "quoted-flow-limit"],
+)
+def test_a_refused_setting_outside_the_record_table_leaves_the_lowered_journal_bound_in_force(
+    lamp_arm: Path, elsewhere: str
+) -> None:
+    """A refusal outside [record] says nothing about the journal bounds: the loader prunes only that value, and
+    the project's own lowered bound stays in force. A transaction of two files is refused with record.too_large at
+    that bound of 1, not by a settings finding and not at the default."""
+    (lamp_arm / "benchhand.toml").write_text(
+        "[record]\nmax_journal_entries = 1\n" + elsewhere, encoding="utf-8"
+    )
+    loaded = load_config(ConfigPaths(None, lamp_arm / "benchhand.toml"), limit_paths=REGISTRY.key_paths())
+    assert [finding.code for finding in loaded.findings] in (
+        ["settings.unknown_key"],
+        ["settings.invalid_value"],
+    )
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordTooLargeError) as caught:
+        commit(lamp_arm, changed_pair(lamp_arm))
+
+    assert (caught.value.limit.name, caught.value.limit.value) == ("record.max_journal_entries", 1)
+    assert record_files(lamp_arm) == before

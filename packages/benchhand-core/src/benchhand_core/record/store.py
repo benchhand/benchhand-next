@@ -92,12 +92,13 @@ import pydantic
 from benchhand_contracts import ContractViolation
 from benchhand_contracts.base import ContractModel
 
-from benchhand_core.config.limits import REGISTRY, SETTINGS_LIMIT_OUT_OF_RANGE, ResolvedLimits, resolve_limits
+from benchhand_core.config.limits import REGISTRY, ResolvedLimits, resolve_limits
 from benchhand_core.config.load import (
     CONFIG_FILE,
     SETTINGS_OUTSIDE_ROOTS,
     SETTINGS_PARSE_ERROR,
     SETTINGS_UNREADABLE,
+    ConfigLayer,
     ConfigPaths,
     LoadedConfig,
     load_config,
@@ -1493,32 +1494,49 @@ def journal_limits(root: Path) -> JournalLimits:
     user's file, such as the CLI edge, resolves both and passes `JournalLimits.resolved` instead."""
     loaded = load_config(ConfigPaths(None, root / CONFIG_FILE), limit_paths=REGISTRY.key_paths())
     resolved = resolve_limits(loaded.layers)
-    refusal = _settings_refusal(loaded, resolved)
+    refusal = journal_settings_refusal(loaded, resolved)
     if refusal is not None:
         raise RecordError(CONFIG_FILE, refusal.message, code=refusal.code)
     return JournalLimits.resolved(resolved)
 
 
-def _settings_refusal(loaded: LoadedConfig[Any], resolved: ResolvedLimits) -> Finding | None:
-    """The first finding that leaves a journal bound unknown: a file the loader couldn't read or dropped whole, or
-    a journal bound out of its range."""
+def journal_settings_refusal(loaded: LoadedConfig[Any], resolved: ResolvedLimits) -> Finding | None:
+    """Whether the journal bounds in force are known (spec 005, FR-081; spec 009, FR-072 to FR-074): the first
+    finding that leaves a journal bound unknown, or None. That is a file the loader couldn't read or dropped
+    whole, or a refused journal bound by `journal_bound_refusal`."""
     dropped = len(loaded.reads) > len(loaded.layers)
     for finding in loaded.findings:
         if finding.code in _SETTINGS_UNREAD or (dropped and finding.severity is Severity.error):
             return finding
-    pointers = {
-        "/" + "/".join(entry.key_path)
-        for entry in REGISTRY.entries()
-        if entry.name in (MAX_JOURNAL_ENTRIES.name, MAX_JOURNAL_BYTES.name)
-    }
-    return next(
-        (
-            finding
-            for finding in resolved.findings
-            if finding.code == SETTINGS_LIMIT_OUT_OF_RANGE and finding.pointer in pointers
-        ),
-        None,
-    )
+    return journal_bound_refusal(loaded.layers, resolved)
+
+
+def journal_bound_refusal(layers: Iterable[ConfigLayer], resolved: ResolvedLimits) -> Finding | None:
+    """The one rule for a journal bound a file that was read sets but that can't be applied, for the store and the
+    CLI edge alike: a value or key the loader refused at a journal bound, at a table or document that holds one,
+    or anywhere in the `[record]` table, quoted, wrong-typed or malformed (PR #184 review r3); or a journal bound
+    the registry refused as out of its range. Each is matched by its key path or limit name, never by a finding's
+    text, and given as the loader's or the resolver's own finding. A refusal elsewhere in the file leaves the
+    journal bounds as they resolve."""
+    entries = [entry for entry in REGISTRY.entries() if entry.name in _JOURNAL_BOUNDS]
+    for layer in layers:
+        for parts, finding in layer.refusals:
+            if any(_within_journal_settings(parts, entry.key_path) for entry in entries):
+                return finding
+    for entry in entries:
+        for finding in resolved.by_limit.get(entry.name, ()):
+            if finding.severity is Severity.error:
+                return finding
+    return None
+
+
+_JOURNAL_BOUNDS = frozenset({MAX_JOURNAL_ENTRIES.name, MAX_JOURNAL_BYTES.name})
+
+
+def _within_journal_settings(parts: tuple[str | int, ...], key_path: tuple[str, str]) -> bool:
+    """Whether a refused value at `parts` is the journal bound at `key_path`, the document or table that holds
+    it, or anything in that table."""
+    return key_path[: len(parts)] == parts or parts[: len(key_path) - 1] == key_path[:-1]
 
 
 class RecordTransaction:

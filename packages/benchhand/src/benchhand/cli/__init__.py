@@ -17,6 +17,7 @@ from benchhand.cli.edge import (
     print_config_findings,
     read_invocation,
     require_default_limits,
+    require_known_journal_bounds,
 )
 
 
@@ -33,6 +34,7 @@ def main(args: Sequence[str] | None = None) -> None:
         edge = build_edge(invocation.project, Host.current())
         print_config_findings(edge, argv)
         require_default_limits(edge)
+        require_known_journal_bounds(edge)
     except EdgeFailed as failed:
         # An edge failure before dispatch: the finding on stderr and exit 2 (FR-064).
         typer.echo(f"error {failed}", err=True)
