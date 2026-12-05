@@ -47,9 +47,10 @@ and, as every call of the runner, runs with `core.hooksPath` at an empty private
 `core.fsmonitor=false`. The user's conversion settings still reach it (lead ruling H3): `isolation` first reads the
 effective value of each key of `FORWARDED` from the real configuration (`git config -z --get-regexp`, which
 tells a key with no value from an empty one) and passes exactly those as `-c` to every call in a view. A
-`core.attributesFile` that names a relative path is read from wherever git runs, and a sparse checkout
-(`core.sparseCheckout`) skips the index's `.gitattributes` outside it, so either refuses (`Unjudged`). The
-repository's own configuration is read as it stands.
+`core.attributesFile` that names a relative path is read from wherever git runs, a sparse checkout
+(`core.sparseCheckout`) skips the index's `.gitattributes` outside it, and `attr.tree` (git 2.46 and later)
+reads every attribute from a tree in place of any `.gitattributes` file, so each refuses (`Unjudged`), from any
+configuration file. The repository's own configuration is read as it stands.
 
 No configured code runs: the caller refuses, before any oracle, every path whose `filter`, `diff` or `merge` is
 anything but `unspecified` or `unset` in any view, save the managed LFS route, which never enters the oracle.
@@ -143,7 +144,11 @@ _ATTRIBUTE_FILE = ".gitattributes"
 _MANAGED_ATTRIBUTES = f".benchhand/{_ATTRIBUTE_FILE}"
 _ATTRIBUTE_FILES = f":(top,glob)**/{_ATTRIBUTE_FILE}"
 _SPARSE = "core.sparsecheckout"
-_SETTINGS = "^(" + "|".join(re.escape(key) for key in (*FORWARDED, _SPARSE)) + ")$"
+# git-config(1), git 2.46: `attr.tree` names a tree git reads every attribute from instead of the working tree's
+# and the index's `.gitattributes`. Git 2.39 has no such key; any value refuses, the stricter side.
+_ATTRIBUTE_TREE = "attr.tree"
+_UNFORWARDED = (_SPARSE, _ATTRIBUTE_TREE)
+_SETTINGS = "^(" + "|".join(re.escape(key) for key in (*FORWARDED, *_UNFORWARDED)) + ")$"
 _FALSE = frozenset({"false", "no", "off", "0", ""})  # git-config(1): a boolean's false spellings
 _ATTRIBUTES_FILE_KEY = "core.attributesfile"
 _NO_SPLIT_INDEX = (
@@ -170,6 +175,7 @@ class Unsure(enum.Enum):
     attribute_file = "attribute_file"  # a `.gitattributes` git reads that can't be copied as git reads it
     attributes_file_setting = "attributes_file_setting"  # `core.attributesFile` names a relative path
     sparse = "sparse"  # a sparse checkout, in which git skips the index's `.gitattributes` outside it
+    attribute_tree = "attribute_tree"  # `attr.tree`: git 2.46 and later read attributes from that tree
 
 
 class Unjudged(Exception):
@@ -260,14 +266,17 @@ def _settings(output: bytes) -> dict[str, str | None]:
     for entry in entries:
         key, newline, value = entry.partition(b"\n")
         name = decoded(key)
-        if name not in (*FORWARDED, _SPARSE):
+        if name not in (*FORWARDED, *_UNFORWARDED):
             raise GitRunError(GitFailure.unreadable)
         found[name] = decoded(value) if newline else None
     return found
 
 
 def _usable(values: Mapping[str, str | None]) -> None:
-    """Refuses a sparse checkout, and a `core.attributesFile` git would read relative to where it runs."""
+    """Refuses a sparse checkout, an attribute tree, and a `core.attributesFile` git would read relative to where
+    it runs."""
+    if _ATTRIBUTE_TREE in values:
+        raise Unjudged(Unsure.attribute_tree)
     if _SPARSE in values:
         value = values[_SPARSE]
         if value is None or value.lower() not in _FALSE:

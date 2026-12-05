@@ -96,7 +96,9 @@ git's precedence (gitignore(5), gitattributes(5)).
     committed view makes is worded as views that differ.
   What the managed file switches off can only come back from a source that outranks it:
   `$GIT_DIR/info/attributes`, a macro, or a `.gitattributes` below `.benchhand/` (found as for `.gitignore`).
-  `core.autocrlf` and `core.eol` are read with the forwarded settings, only to word a line-ending finding.
+  `core.autocrlf` and `core.eol` are read with the forwarded settings, only to word a line-ending finding. A
+  `core.attributesFile` that names a relative path, a sparse checkout and `attr.tree` (git 2.46 and later read
+  every attribute from that tree) refuse, from any configuration file: no view can show what git then reads.
 - `ignores.shadowed` for names that alias (lead ruling 3, round 5): two record file names, or a record file and
   an entry the index (in any case) or the disk holds below `.benchhand/sealed/`, that differ but share an alias
   key (`storage.aliases.alias_key`: NFC, then casefold, per component) for some leading run of components. A
@@ -619,6 +621,12 @@ _UNJUDGED = {
         "This working tree is a sparse checkout, in which git skips .gitattributes files outside it, so the "
         "check can't see the rules git will apply.",
         "Turn the sparse checkout off with `git sparse-checkout disable`, then try again.",
+    ),
+    Unsure.attribute_tree: _finding(
+        IGNORES_CONVERTED,
+        "Git's attr.tree names a tree git reads attributes from in place of every .gitattributes file, the "
+        "managed one included, so the check can't see the rules git will apply.",
+        "Remove attr.tree from this repository's git configuration and from yours, then try again.",
     ),
 }
 

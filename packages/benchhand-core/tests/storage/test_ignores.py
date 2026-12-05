@@ -1872,6 +1872,51 @@ def test_a_setting_the_views_cant_reproduce_is_refused(
     assert _only(project, None, fragment) == (IGNORES_CONVERTED,)
 
 
+def _git_at_least(major: int, minor: int) -> bool:
+    words = subprocess.run(["git", "--version"], capture_output=True, text=True, check=True).stdout.split()
+    found = tuple(int(part) for part in words[2].split(".")[:2])
+    return found >= (major, minor)
+
+
+_ATTRIBUTE_TREE = "attr.tree names a tree git reads attributes from"
+
+
+@pytest.mark.parametrize("where", ["user", "repository"])
+def test_an_attribute_tree_setting_is_refused(project: Path, own_home: Path, where: str) -> None:
+    # Git 2.46 and later read every attribute from the tree `attr.tree` names in place of the working tree's and
+    # the index's `.gitattributes`, the managed one included; git 2.39 ignores it. A view holds files, so it can't
+    # show that, and the user's setting never reached a view at all: the stricter side refuses it on any git.
+    _set_up(project, SealedBinaries.git)
+    blob = subprocess.run(
+        ["git", "-C", str(project), "hash-object", "-w", "--stdin"],
+        input="* text eol=crlf\n",
+        capture_output=True,
+        text=True,
+        env=_GIT_ENV,
+        check=True,
+    )
+    listed = subprocess.run(
+        ["git", "-C", str(project), "mktree"],
+        input=f"100644 blob {blob.stdout.strip()}\t.gitattributes\n",
+        capture_output=True,
+        text=True,
+        env=_GIT_ENV,
+        check=True,
+    )
+    tree = listed.stdout.strip()
+    record, _ = _crlf_record(project)
+    assert _track(project) == []  # no setting yet: git keeps the bytes
+    if where == "user":
+        (own_home / ".gitconfig").write_text(f"[attr]\n\ttree = {tree}\n")
+    else:
+        assert _git(project, "config", "attr.tree", tree).returncode == 0
+    assert _only(project, None, _ATTRIBUTE_TREE) == (IGNORES_CONVERTED,)
+    assert _only(project, (record,), _ATTRIBUTE_TREE) == (IGNORES_CONVERTED,)
+    if _git_at_least(2, 46):  # the failure this prevents: the tree's `* text eol=crlf` normalises the record
+        assert _user_git(project, own_home, "add", "--", record).returncode == 0
+        assert _stored(project, record) == b"a\nb\n"
+
+
 @pytest.mark.parametrize("choice", [*_CHOICES, None])
 def test_first_setup_then_a_seal_on_a_fresh_repository_passes(
     tmp_path: Path, own_home: Path, choice: SealedBinaries | None
