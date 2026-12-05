@@ -111,6 +111,7 @@ __all__ = [
 ]
 
 PATH_REFUSED = "storage.path_refused"
+_CLEANUP_FAILED = "storage.cleanup_failed"  # as `storage.bounds.CLEANUP_FAILED`, which imports this module
 
 _SUBJECT = "project storage path"
 _CONTRACTS = "https://benchhand.github.io/benchhand/contracts"
@@ -149,6 +150,9 @@ _MODE_REMOVED = (
 )
 _NO_ACCESS = "lies outside its root's access"
 _NOT_A_ROOT = "is not an allowed root"
+_TAKEN = "already exists"
+# The operator's recovery from a folder a refused or interrupted creation left, which blocks a retry (FR-065).
+_RECOVERY = " If it is an empty folder that a refused or interrupted creation left, remove that empty folder, then retry."
 
 
 class RootName(StrEnum):
@@ -184,10 +188,12 @@ _WRITES = frozenset({_Op.create, _Op.write})
 @dataclass(frozen=True)
 class PathRefusal:
     """A breach of FR-063: the `storage.path_refused` finding, and the parts from the anchor to the part that
-    was refused, empty for a path refused before any walk. Returned, never raised."""
+    was refused, empty for a path refused before any walk, with the `storage.cleanup_failed` finding of a cleanup
+    after it that stopped on an error, if one did. Returned, never raised."""
 
     finding: Finding
     parts: tuple[str, ...]
+    cleanup: Finding | None = None
 
 
 # A breach unwinds a walk to the public call, which returns it as a `PathRefusal`; `storage.ancestry` raises the
@@ -195,21 +201,60 @@ class PathRefusal:
 _Breach = ancestry.Breach
 
 
+def _breach(
+    parts: tuple[str, ...],
+    why: str,
+    errno_name: str | None = None,
+    *,
+    recovery: bool = False,
+    cleanup: str | None = None,
+) -> _Breach:
+    """A `storage.path_refused` breach. With `recovery`, the finding gives the operator's recovery from a folder a
+    refused creation left; `cleanup` is the errno name of a cleanup after the breach that failed, empty when the
+    error has none."""
+    breach = _Breach(parts, why, errno_name)
+    breach.recovery = recovery
+    breach.cleanup = cleanup
+    return breach
+
+
 def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
-    suffix = f" ({breach.errno_name})" if breach.errno_name else ""
-    message = f"A storage path {breach.why}, so it wasn't used{suffix}."
-    if breach.code is not None:
-        message = ancestry.describe(breach, "project folder" if in_project else "state folder")
     fields: dict[str, object] = {
         "code": breach.code or PATH_REFUSED,
         "severity": Severity.error,
         "subject": _SUBJECT,
-        "message": message,
+        "message": _message(breach, in_project),
     }
     shown = _escaped("/".join(breach.parts))
     if in_project and shown and not violations(_PROJECT_PATH, shown):
         fields["path"] = shown
-    return PathRefusal(Finding.model_validate(fields), breach.parts)
+    return PathRefusal(Finding.model_validate(fields), breach.parts, _cleanup_failed(breach.cleanup))
+
+
+def _message(breach: _Breach, in_project: bool) -> str:
+    """The refusal's fixed message, with at most an errno's name. A folder left outside the project is named only as
+    the state directory's, as its path is a host path (FR-065). An ancestry refusal has `storage.ancestry`'s own
+    message (ADR-0025)."""
+    if breach.code is not None:
+        return ancestry.describe(breach, "project folder" if in_project else "state folder")
+    suffix = f" ({breach.errno_name})" if breach.errno_name else ""
+    if not breach.recovery:
+        return f"A storage path {breach.why}, so it wasn't used{suffix}."
+    where = "" if in_project else " of the state directory"
+    return f"A storage path{where} {breach.why}, so it wasn't used{suffix}.{_RECOVERY}"
+
+
+def _cleanup_failed(name: str | None) -> Finding | None:
+    """`storage.cleanup_failed` for the removal of a made folder that stopped on an error, by the errno's name only."""
+    if name is None:
+        return None
+    suffix = f" ({name})" if name else ""
+    return Finding(
+        code=_CLEANUP_FAILED,
+        severity=Severity.warning,
+        subject=_SUBJECT,
+        message=f"The assembly folder's cleanup stopped on an error, so the folder was left{suffix}.",
+    )
 
 
 def refusal(breach: ancestry.Breach, *, in_project: bool) -> PathRefusal:
@@ -338,6 +383,7 @@ class _Made:
     @classmethod
     def taken(cls, parent: int, name: str, parts: tuple[str, ...], *, removable: bool) -> _Made:
         """The folder `name` just made in `parent`, by a no-follow `stat`; a breach if the name is already gone."""
+        # Same-owner identity is where this check stops: a same-user process counts as the user (FR-063).
         try:
             found = os.stat(name, dir_fd=parent, follow_symlinks=False)
         except FileNotFoundError:
@@ -406,24 +452,27 @@ def _set_mode(fd: int, made: _Made, mode: int) -> None:
 def _unset(made: _Made, code: int | None, *, checked: bool) -> _Breach:
     """The breach for `made`, whose mode couldn't be set, `code` the errno of the step that failed, if any. A
     removable one `checked` through its handle (`_check_made`) is removed again by `_remove_made`; every other is
-    left. The finding says whether the folder was removed or left."""
+    left. The finding says whether the folder was removed or left, and an `OSError` of that removal is kept beside
+    it by its errno's name (`storage.cleanup_failed`), never in its place."""
     shown = errno.errorcode.get(code) if code is not None else None
-    if made.removable and checked and _remove_made(made):
-        return _Breach(made.parts, _MODE_REMOVED, shown)
-    return _Breach(made.parts, _MODE_LEFT, shown)
+    if not (made.removable and checked):
+        return _Breach(made.parts, _MODE_LEFT, shown)
+    try:
+        removed = _remove_made(made)
+    except OSError as error:
+        return _breach(made.parts, _MODE_LEFT, shown, cleanup=errno.errorcode.get(error.errno or 0, ""))
+    return _Breach(made.parts, _MODE_REMOVED if removed else _MODE_LEFT, shown)
 
 
 def _remove_made(made: _Made) -> bool:
     """Whether the assembly child `made` was removed: by `rmdir` relative to its parent, which follows no link and
     removes only an empty folder, and only while `fstat` shows the parent this user's and exactly 0700 and a
-    no-follow `stat` shows the folder made, by device and inode. A check that fails, or an `rmdir` or `stat` that
-    fails, leaves it."""
-    try:
-        if not (_private_to_me(made.parent) and made.placed()):
-            return False
-        os.rmdir(made.name, dir_fd=made.parent)
-    except OSError:
+    no-follow `stat` shows the folder made, by device and inode. A check that fails leaves it; an `rmdir` or `stat`
+    that fails leaves it and raises its `OSError`."""
+    if not (_private_to_me(made.parent) and made.placed()):
         return False
+    # Same-owner identity is where this check stops: a same-user process counts as the user (FR-063).
+    os.rmdir(made.name, dir_fd=made.parent)
     return True
 
 
@@ -437,15 +486,18 @@ def _open_private(parent: int, name: str, parts: tuple[str, ...]) -> int:
     try:
         return _open_folder(parent, name, parts)
     except PermissionError as error:
-        raise _Breach(parts, _UNOPENABLE, errno.errorcode.get(error.errno or 0)) from None
+        raise _breach(parts, _UNOPENABLE, errno.errorcode.get(error.errno or 0), recovery=True) from None
 
 
 def _make_private_child(parent: int, name: str, parts: tuple[str, ...]) -> int:
     """A new folder `name` in `parent`, the staging root, made by an exclusive `mkdir` with mode 0700 and held through
     `_hold_made`: its exact mode is set through the handle of the folder made, and one whose mode can't be set is
     removed again only by `_remove_made`. A replacement found at the name is refused and never adopted. An
-    existing name raises `FileExistsError`."""
-    os.mkdir(name, _PRIVATE_FOLDER, dir_fd=parent)
+    existing name is refused with the operator's recovery, as a folder a refused creation left blocks a retry."""
+    try:
+        os.mkdir(name, _PRIVATE_FOLDER, dir_fd=parent)
+    except FileExistsError:
+        raise _breach(parts, _TAKEN, recovery=True) from None
     return _hold_made(_Made.taken(parent, name, parts, removable=True), _PRIVATE_FOLDER)
 
 
@@ -874,9 +926,9 @@ class Folder:
         it and the held folders checked still placed before anything is made, then it is made by an exclusive
         `mkdir` with mode 0700 relative to this folder's handle, opened from that same handle without following a
         link, checked to be the folder made by device, inode and owner, and set to exactly 0700 through that handle,
-        whatever the umask, which is never read (`_hold_made`). An existing name, a link included, raises
-        `FileExistsError`. The folder given borrows this folder's handles, so this folder stays open while it is
-        held.
+        whatever the umask, which is never read (`_hold_made`). An existing name, a link included, is refused with the
+        operator's recovery from a folder a refused creation left. The folder given borrows this folder's handles, so
+        this folder stays open while it is held.
 
         Another folder found at the name after the `mkdir`, before or after the open, is refused: the handle is
         closed and that folder is never adopted, chmodded or removed. A folder made whose mode can't be set is
@@ -1159,12 +1211,18 @@ class StateAnchor(_Anchor):
     @classmethod
     def open(cls, state_dir: Path) -> StateAnchor | PathRefusal:
         """The folder `state_dir`, its absent parts made; a link met at a part this call made is refused, as is a
-        part made below a folder another local user could change, and a folder that can't be reached or made
+        part made below a folder another local user could change, and a folder on its path this process can't
+        search or open, as one a refused creation left, with the operator's recovery. A folder that can't be made
         raises its `OSError`."""
         try:
             return cls(ancestry.open_folder(state_dir, make=_make_state_part))
         except _Breach as breach:
             return _refusal(breach, in_project=False)
+        except _Unmade as unmade:
+            raise unmade.error from None
+        except PermissionError as error:
+            unopenable = _breach((), _UNOPENABLE, errno.errorcode.get(error.errno or 0), recovery=True)
+            return _refusal(unopenable, in_project=False)
 
     def subfolder(self, name: str, *, create: bool = True) -> SafeRoot | PathRefusal:
         """This project's subfolder `name` (FR-042), made exactly 0700 when absent with `create`."""
@@ -1176,7 +1234,19 @@ class StateAnchor(_Anchor):
             return _refusal(breach, in_project=False)
 
 
+class _Unmade(Exception):
+    """Carries the `OSError` of a state part that couldn't be made past `StateAnchor.open`'s refusal of a folder
+    it can't search or open, so that error is raised as itself."""
+
+    def __init__(self, error: OSError) -> None:
+        super().__init__(error)
+        self.error = error
+
+
 def _make_state_part(chain: ancestry.Held, name: str) -> None:
     """`ancestry.open_folder`'s `make` for a state directory: `name` made exactly 0700 in the chain's last folder."""
     with ancestry.mutating(chain):
-        _close(_enter_exact(chain.fd, name, (), _PRIVATE_FOLDER))
+        try:
+            _close(_enter_exact(chain.fd, name, (), _PRIVATE_FOLDER))
+        except PermissionError as error:
+            raise _Unmade(error) from None

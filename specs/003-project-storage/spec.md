@@ -725,8 +725,10 @@ seal the same label, merge them, and validate.
   (both folders of a rename or a link), and changes nothing (ADR-0025). A folder storage makes in the project
   is 0755 before the umask, so a umask of 002 doesn't make storage refuse its own folders; a project folder
   checked out 0775 under a umask of 002 is refused, with "remove group and other write from the project folder
-  and its parents" in the message, because group membership can't be established. The allowed roots, with
-  their access, are:
+  and its parents" in the message, because group membership can't be established. These checks protect the
+  project from other users and from a process that crashes or stops part-way; a process running as the same user
+  counts as the user, and a change it makes to the project folder while benchhand runs is outside this guarantee.
+  The allowed roots, with their access, are:
   - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066), and spec 001's flow
     write boundary writes its effect targets, `product.yaml`, `policy.yaml` and `decisions/`, by the swap
     of FR-070;

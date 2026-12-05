@@ -427,6 +427,31 @@ def test_a_umask_that_leaves_a_state_folder_unopenable_is_refused_and_the_folder
     assert os.listdir(outer) == []
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+def test_a_retry_over_a_state_folder_a_refused_creation_left_is_refused_and_removing_it_recovers(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """Round 8, medium (durability, `paths.py:1120`): the 0000 state folder a umask of 700 left is kept, so a retry
+    under a usable umask can't look below it. The retry is the path refusal, never a raised `PermissionError` or an
+    unavailable database; once that empty folder is removed, the next retry opens the database."""
+    outer = project.parent / "outer"
+    previous = os.umask(0o700)
+    try:
+        _open(opened, project, outer / "state")
+    finally:
+        os.umask(previous)
+    try:
+        retried = _open(opened, project, outer / "state")
+        _refusal(retried, StateUnavailableReason.path_refused)
+        assert _codes(retried) == [("storage.path_refused", "error")]
+        outer.rmdir()  # the recovery the finding gives: the empty folder left is removed
+    finally:
+        if outer.exists():
+            outer.chmod(0o700)
+    _database(_open(opened, project, outer / "state"))
+    assert _mode(outer) == 0o700
+
+
 @pytest.mark.usefixtures("narrow_umask")
 def test_the_state_directory_and_its_marker_are_exact_under_a_narrow_umask(
     project: Path, opened: list[StateOpening]

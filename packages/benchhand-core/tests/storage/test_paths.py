@@ -653,6 +653,41 @@ def test_a_folder_the_umask_leaves_unopenable_is_refused_and_left(
         (parent / name).chmod(0o700)
 
 
+_RECOVERY = "If it is an empty folder that a refused or interrupted creation left, remove that empty folder, then retry."
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+@pytest.mark.parametrize("route", _ALL_PRIVATE_ROUTES)
+def test_a_retry_over_a_folder_a_refused_creation_left_is_refused_naming_it_and_its_recovery(
+    anchor: ProjectAnchor, tmp_path: Path, route: str
+) -> None:
+    """Round 8, medium (durability, `paths.py:351,425,1120`): the 0000 folder a umask of 700 leaves is kept, so a retry
+    under a usable umask meets it: a private folder it can't open on the logs/, staging and state subfolder routes, an
+    anchor it can't open on the state anchor, and an existing name for the fixed-name assembly child. Each retry is
+    refused, never raised: the finding names the folder, by its project path or as the state directory's, and the
+    operator's recovery. Once that empty folder is removed, as the finding says, the next retry makes it 0700."""
+    parent, name, shown = _private_route(tmp_path, route)
+    previous = os.umask(0o700)
+    try:
+        _refused(_make_by_route(anchor, tmp_path, route), tmp_path, shown)
+    finally:
+        os.umask(previous)
+    previous = os.umask(0o077)
+    try:
+        retried = _refused(_make_by_route(anchor, tmp_path, route), tmp_path, shown)
+        assert retried.finding.message.endswith(_RECOVERY)
+        assert ("of the state directory" in retried.finding.message) is route.startswith("state-")
+        assert os.listdir(parent) == [name]
+        (parent / name).rmdir()  # the recovery the finding gives: the empty folder left is removed
+        made = _make_by_route(anchor, tmp_path, route)
+    finally:
+        os.umask(previous)
+        if (parent / name).exists():
+            (parent / name).chmod(0o700)
+    assert not isinstance(made, PathRefusal), made
+    assert stat.S_IMODE((parent / name).stat().st_mode) == 0o700
+
+
 def _swap(parent: Path, name: str) -> os.stat_result:
     """The folder at `parent / name` moved to `<name>.old` and an empty folder of this user's, mode 0500, put in its
     place: within 0700, so only its device and inode tell it from the folder made. Its `stat`."""
@@ -820,6 +855,7 @@ def test_a_mode_that_cant_be_set_is_refused_and_only_the_assembly_child_is_remov
         assert "(EPERM)" in refused.finding.message
     if route == "assembly":
         assert _REMOVED in refused.finding.message
+        assert refused.cleanup is None
         assert os.listdir(parent) == []
     else:
         assert _LEFT in refused.finding.message
@@ -840,6 +876,36 @@ def test_an_assembly_child_in_a_staging_folder_that_is_not_0700_is_left(
     refused = _refused(made, tmp_path, shown)
     assert _LEFT in refused.finding.message and "(EPERM)" in refused.finding.message
     _closed(opened[0])
+    assert os.listdir(parent) == [name]
+
+
+def test_a_cleanup_error_after_a_mode_refusal_is_kept_beside_it_by_its_errno_name_only(
+    anchor: ProjectAnchor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 8, medium (`paths.py:412`): the assembly child whose mode can't be set is removed again, and that `rmdir`
+    fails with `EIO`. The mode refusal stays the finding and says the folder was left, and the cleanup's error is
+    attached beside it as `storage.cleanup_failed`, a warning that names the errno only: no path and no OS text."""
+    parent, name, shown = _private_route(tmp_path, "assembly")
+    _failing_fchmod(monkeypatch, name, errno.EPERM)
+    real_rmdir = os.rmdir
+
+    def rmdir(path: str, *, dir_fd: int | None = None) -> None:
+        if path == name:
+            raise OSError(errno.EIO, "rmdir failed on the disk")
+        real_rmdir(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "rmdir", rmdir)
+    made = _make_by_route(anchor, tmp_path, "assembly")
+    monkeypatch.undo()
+    refused = _refused(made, tmp_path, shown)
+    assert _LEFT in refused.finding.message and "(EPERM)" in refused.finding.message
+    cleanup = refused.cleanup
+    assert cleanup is not None
+    assert (cleanup.code, cleanup.severity.value, cleanup.path) == ("storage.cleanup_failed", "warning", None)
+    assert cleanup.message.endswith("(EIO).")
+    shown_json = cleanup.model_dump_json()
+    assert "rmdir failed" not in shown_json and os.strerror(errno.EIO) not in shown_json
+    assert str(tmp_path) not in shown_json and name not in shown_json
     assert os.listdir(parent) == [name]
 
 
@@ -1240,7 +1306,8 @@ _GUARDED = _NEVER | {"utime"}  # a literal `getattr` of one is a finding too
 class _Bindings:
     """What the names of one module are bound to: `functions` maps a local name to the guarded function it holds,
     by `from os import chmod as x` or `x = os.chmod`, and `getattrs` holds each local name of the builtin `getattr`,
-    by `from builtins import getattr as g`, `g = getattr` or `g = builtins.getattr`, chained assignments included."""
+    by `from builtins import getattr as g`, `g = getattr`, `g: T = getattr` or `g = builtins.getattr`, chained
+    assignments included."""
 
     functions: dict[str, str]
     getattrs: set[str]
@@ -1252,17 +1319,28 @@ def _bindings(tree: ast.AST) -> _Bindings:
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 _bind(bound, alias.asname or alias.name, alias.name)
-    assigned = [
-        (node.targets[0].id, node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-    ]
+    assigned = _assigned(tree)
     for _ in assigned:  # each pass resolves one more link of a chain `h = g`, `g = getattr`
         for name, value in assigned:
             source = _reached(value, bound)
             if source is not None:
                 _bind(bound, name, source)
     return bound
+
+
+def _assigned(tree: ast.AST) -> list[tuple[str, ast.expr]]:
+    """Each local name bound by `name = value` or, annotated, by `name: T = value` (round 8, low), with its value."""
+    pairs: list[tuple[str, ast.expr]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
+            continue
+        if isinstance(target, ast.Name):
+            pairs.append((target.id, value))
+    return pairs
 
 
 def _bind(bound: _Bindings, name: str, source: str) -> None:
@@ -1397,6 +1475,13 @@ _BY_NAME_CASES = [
     ("c = os.chmod\nc(p, 0o700)", True),
     ("u = os.utime\nu(p)", True),
     ("u = os.utime\nu(fd)", False),
+    # round 8, low: an annotated alias of `getattr` (bhn-fn9s, round 9)
+    ("from typing import Any, Callable\ng: Callable[..., Any] = getattr\ng(p, 'chmod')", True),
+    ("import builtins\ng: object = builtins.getattr\ng(os, 'lchown')(p, 1, 1)", True),
+    ("g: object = getattr\nh: object = g\nh(p, 'touch')(mode=0o600)", True),
+    ("c: object = os.chmod\nc(p, 0o700)", True),
+    ("g: object = getattr\ng(os, 'name')", False),
+    ("g: object\ng(os, 'chmod')", False),
     # lead ruling B: storage never reads or changes the umask, in any form
     ("os.umask(0o077)", True),
     ("previous = os.umask(0)\nos.umask(previous)", True),
@@ -1427,8 +1512,10 @@ def _scan(package: Path) -> list[str]:
     [
         "import os\n\n\ndef f() -> None:\n    os.umask(0o077)\n",
         "import os\nfrom builtins import getattr as g\n\n\ndef f() -> None:\n    g(os, 'chmod')('p', 0o700)\n",
+        "import os\nfrom collections.abc import Callable\nfrom typing import Any\n\ng: Callable[..., Any] = getattr\n\n\n"
+        "def f() -> None:\n    g(os, 'chmod')('p', 0o700)\n",
     ],
-    ids=["umask", "getattr-alias"],
+    ids=["umask", "getattr-alias", "annotated-getattr-alias"],
 )
 def test_the_storage_scan_finds_a_planted_call(tmp_path: Path, planted: str) -> None:
     """The scan the next test runs on `storage/` finds a planted `os.umask` call and a `getattr` alias's reach."""

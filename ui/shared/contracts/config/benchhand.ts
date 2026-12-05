@@ -312,6 +312,14 @@ export interface RecordSettings {
    */
   max_part_folders?: number;
   /**
+   * The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
+   */
+  max_journal_entries?: number;
+  /**
+   * The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
+   */
+  max_journal_bytes?: number;
+  /**
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
   quote_max_chars?: number;
@@ -533,6 +541,14 @@ export interface RecordSettings1 {
    * The most part folders a record may hold (spec 007, FR-041)
    */
   max_part_folders?: number;
+  /**
+   * The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
+   */
+  max_journal_entries?: number;
+  /**
+   * The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
+   */
+  max_journal_bytes?: number;
   /**
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */

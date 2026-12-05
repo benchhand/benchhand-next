@@ -18,7 +18,9 @@ an absolute target restarts from `/`, `..` pops the held stack, so the stack is 
 folder looked in is checked before its entry is trusted, and the first one that isn't protected is recorded on
 the `Held` chain the walk gives: a read still works, and every mutation through that chain refuses. Past
 `MAX_LINK_HOPS` links the walk fails with `ELOOP`, as the kernel's own lookup does. With `make`, an absent part
-is made through the callback and opened again.
+is made through the callback and opened again. Each folder above the last is held search-only where the platform
+has the flag (Linux `O_PATH`, macOS `O_SEARCH`), so one the user can search but not read is reached and checked
+like any other, never skipped; where it has neither, such a folder fails its open and the walk raises.
 
 `mutating` is the choke point. Every call in `storage/` and in `record/store.py` that creates, writes, replaces,
 removes, renames or links a name, or changes a mode, runs lexically inside `with ancestry.mutating(...)`; a
@@ -38,10 +40,12 @@ The ACL check refuses wherever absence can't be established:
   group, a named group or others that carries the write bit refuses, as does a value that doesn't parse.
   `system.nfs4_acl` present refuses, unparsed. A POSIX ACL name is absent only on `ENODATA`; `ENOTSUP` or
   `EOPNOTSUPP` there (ACLs off at mount) refuses. The NFSv4 name has no handler on a listed file system, so its
-  `ENOTSUP` proves that namespace absent. Any other errno refuses with its name.
+  `ENOTSUP` proves that namespace absent. Any other errno refuses with its name, `EBADF` included. The xattrs are
+  read through the handle's `/proc/self/fd` magic link, which must stat as the handle does; without it the query
+  refuses.
 - macOS: the file system must be local APFS or HFS+, not mounted `noowners` (`MNT_IGNORE_OWNERSHIP`, which shows
-  every account as the owner). `acl_get_fd_np` with `ENOENT` means no ACL; any other
-  failure refuses. Each entry's tag, permission set and qualifier must read; an allow entry that grants a
+  every account as the owner). `acl_get_fd_np`, on a handle opened for reading through the held one, with
+  `ENOENT` means no ACL; a folder that can't be opened for reading, and any other failure, refuses. Each entry's tag, permission set and qualifier must read; an allow entry that grants a
   write-like right to anyone but the folder's owner refuses, and a deny entry, which only takes rights away, is
   accepted (lead ruling 1, 2026-12-05). Inherited entries are checked as direct ones.
 - Any other platform, a C library or symbol that won't load, or a failed `fstatfs`, refuses.
@@ -113,6 +117,11 @@ OWNERS_IGNORED = (
 )
 
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+# The walk's open of each folder it passes: search-only where the platform has the flag (Linux `O_PATH`, macOS
+# `O_SEARCH`), so a folder the user can search but not read is still reached and checked, never skipped; plain
+# `O_RDONLY` elsewhere, where such a folder fails the open and the walk raises its `OSError`.
+_SEARCH_ONLY = getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0)
+_WALK_FLAGS = (_SEARCH_ONLY or os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 # What a no-follow open of a folder part that is a link gives: ELOOP (Linux, macOS), EMLINK (FreeBSD), ENOTDIR.
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
 _GROUP_OR_OTHER_WRITE = stat.S_IWGRP | stat.S_IWOTH
@@ -122,7 +131,10 @@ _NEW_FOLDER = 0o755  # a folder `make_folder` makes; the umask may narrow it, ne
 class Breach(Exception):
     """A refusal that unwinds to the public call, which returns it as its finding: the parts below the anchor of
     the folder refused (none for one above it), the fixed reason and at most an errno's name. `code` is None for
-    `storage.path_refused`, `ANCESTRY_UNPROTECTED` for an unprotected folder."""
+    `storage.path_refused`, `ANCESTRY_UNPROTECTED` for an unprotected folder. `recovery` and `cleanup` start
+    unset; `storage.paths` sets them on its own breaches: with `recovery`, a `storage.path_refused` finding gives the
+    operator's recovery from a folder a refused creation left, and `cleanup` is the errno name of a cleanup after the
+    breach that failed, empty when the error has none."""
 
     def __init__(
         self,
@@ -139,6 +151,8 @@ class Breach(Exception):
         self.errno_name = errno_name
         self.code = code
         self.above = above
+        self.recovery = False
+        self.cleanup: str | None = None
 
 
 def describe(breach: Breach, anchor: str) -> str:
@@ -311,10 +325,17 @@ def open_folder(path: str | os.PathLike[str], make: Callable[[Held, str], None] 
     """The folder at `path`, made absolute against the working folder, reached from `/` without following a
     link at any part (links are resolved by the walk itself). With `make`, an absent part is made by
     `make(chain, name)`, `chain` the folders held so far, and opened again. The caller owns and closes every
-    descriptor (`Held.close`). A part that can't be opened raises its `OSError`."""
+    descriptor (`Held.close`). A part that can't be opened raises its `OSError`.
+
+    Every folder above the last is held search-only where the platform allows it (`_WALK_FLAGS`): its mode,
+    owner, mount and ACL are checked through that handle like any other (`check`), so a folder the user can
+    search but not read is reached and checked, never skipped. The last folder is opened again for reading
+    through its own handle, as `.`, so it stays the folder the walk checked; one that can't be read raises that
+    open's `OSError`."""
     walk = _Walk(make)
     try:
         walk.follow(os.path.join(os.getcwd(), os.fspath(path)))
+        walk.readable()
     except BaseException:
         walk.close()
         raise
@@ -347,7 +368,7 @@ class _Walk:
             _close(fd)
 
     def follow(self, path: str) -> None:
-        self.fds.append(os.open("/", _FOLDER_FLAGS))
+        self.fds.append(os.open("/", _WALK_FLAGS))
         pending = deque(path.split("/"))
         while pending:
             part = pending.popleft()
@@ -359,6 +380,14 @@ class _Walk:
             target = self._step(part)
             if target is not None:
                 self._link(target, pending)
+
+    def readable(self) -> None:
+        """Replace the last held folder's search-only handle by one opened for reading through it, as `.`."""
+        if not _SEARCH_ONLY:
+            return
+        fd = os.open(".", _FOLDER_FLAGS, dir_fd=self.fds[-1])
+        _close(self.fds[-1])
+        self.fds[-1] = fd
 
     def _up(self) -> None:
         """`..`: the held folder's own parent, the one below it on the stack; `/` stays `/`."""
@@ -399,12 +428,12 @@ class _Walk:
 
     def _open(self, parent: int, part: str) -> int:
         try:
-            return os.open(part, _FOLDER_FLAGS, dir_fd=parent)
+            return os.open(part, _WALK_FLAGS, dir_fd=parent)
         except FileNotFoundError:
             if self.make is None:
                 raise
         self.make(self.held(len(self.fds)), part)
-        return os.open(part, _FOLDER_FLAGS, dir_fd=parent)
+        return os.open(part, _WALK_FLAGS, dir_fd=parent)
 
     def _looked_in(self, owner: int) -> None:
         """Record the last held folder if it isn't protected, `owner` owning the entry just found in it."""
@@ -463,9 +492,12 @@ def _linux_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
         return (ACL_UNCHECKED, kind)
     if kind not in _LINUX_LISTED:
         return (FS_UNLISTED, None)
+    target = _proc_target(fd, found)
+    if isinstance(target, tuple):
+        return target
     for name in (*_POSIX_ACLS, _NFS4_ACL):
         try:
-            value = os.getxattr(fd, name)
+            value = os.getxattr(target, name)
         except OSError as error:
             if error.errno in (_NFS4_ABSENT if name == _NFS4_ACL else _POSIX_ABSENT):
                 continue
@@ -474,6 +506,22 @@ def _linux_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
         if why is not None:
             return (why, None)
     return None
+
+
+def _proc_target(fd: int, found: os.stat_result) -> str | tuple[str, str | None]:
+    """The path the ACL xattrs of the folder held as `fd` are read through: its `/proc/self/fd` magic link, as a
+    search-only (`O_PATH`) handle can't be read with `fgetxattr` (`EBADF`). `getxattr` follows that link, which
+    gives the very inode the handle holds, not a path lookup; `lgetxattr` would read the link itself. The link must
+    stat as `found`, by device and inode, else the query refuses: no `/proc`, or a `/proc` that isn't the kernel's,
+    never counts as no ACL."""
+    target = f"/proc/self/fd/{fd}"
+    try:
+        linked = os.stat(target)
+    except OSError as error:
+        return (ACL_UNCHECKED, _errno_name(error.errno) or "EIO")
+    if (linked.st_dev, linked.st_ino) != (found.st_dev, found.st_ino):
+        return (ACL_UNCHECKED, None)
+    return target
 
 
 def _posix_acl(value: bytes, owner: int) -> str | None:
@@ -606,6 +654,19 @@ def _darwin_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None
     unlisted = _darwin_unlisted(library, fd)
     if unlisted is not None:
         return unlisted
+    # `acl_get_fd_np` is read through a handle opened for reading, as `.` through `fd`, so it is the same folder:
+    # its answer on a search-only (`O_SEARCH`) handle isn't established, so a folder that can't be read refuses.
+    try:
+        readable = os.open(".", _FOLDER_FLAGS, dir_fd=fd)
+    except OSError as error:
+        return (ACL_UNCHECKED, _errno_name(error.errno) or "EIO")
+    try:
+        return _darwin_extended(library, readable, found)
+    finally:
+        _close(readable)
+
+
+def _darwin_extended(library: _LibSystem, fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
     ctypes.set_errno(0)
     acl = library.acl_get_fd_np(fd, _ACL_TYPE_EXTENDED)
     if not acl:

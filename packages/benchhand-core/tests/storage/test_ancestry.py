@@ -611,12 +611,15 @@ def _raises(code: int) -> Callable[[str], bytes]:
 
 
 @linux
+@pytest.mark.parametrize("code", [errno.EIO, errno.EBADF], ids=["EIO", "EBADF"])
 def test_a_failed_acl_query_refuses_and_is_never_taken_as_no_acl(
-    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
 ) -> None:
-    _getxattr_on(monkeypatch, project, _raises(errno.EIO))
+    """`EBADF`, what `fgetxattr` gives on a search-only (`O_PATH`) handle, is a failed query like any other errno
+    but a proven `ENODATA` (PR #207 round 3, lead ruling)."""
+    _getxattr_on(monkeypatch, project, _raises(code))
     refused = _unprotected(_write(project), tmp_path, ancestry.ACL_UNCHECKED)
-    assert "(EIO)" in refused.finding.message
+    assert f"({errno.errorcode[code]})" in refused.finding.message
 
 
 @linux
@@ -913,3 +916,100 @@ def test_macos_without_libsystem_refuses(
     monkeypatch.setattr(ancestry, "_platform", lambda: "darwin")
     monkeypatch.setattr(ancestry, "_darwin", lambda: None)
     _unprotected(_write(project), tmp_path, ancestry.ACL_UNCHECKED)
+
+
+# --- a search-only ancestor (PR #207 round 3, lead ruling) -------------------------------------------------
+# The walk holds each folder it passes search-only (Linux `O_PATH`, macOS `O_SEARCH`), so a folder the user can
+# search but not read, as spec 009's ruling D lets a project's parent be, is reached and checked, never skipped.
+
+_SEARCH_ONLY = 0o311
+search_only = pytest.mark.skipif(
+    not ancestry._SEARCH_ONLY or os.geteuid() == 0,
+    reason="no search-only open on this platform, or root, who reads a folder whatever its mode",
+)
+
+
+@contextlib.contextmanager
+def _searchable(folder: Path, mode: int = _SEARCH_ONLY) -> Iterator[None]:
+    """`folder` at `mode`, searchable but not readable by this user, while the block runs; 0755 again after."""
+    folder.chmod(mode)
+    try:
+        yield
+    finally:
+        folder.chmod(0o755)
+
+
+@search_only
+@linux
+def test_a_search_only_ancestor_that_is_protected_is_reached_and_written_through(tmp_path: Path) -> None:
+    project = _shared(tmp_path, 0o755)
+    with _searchable(tmp_path / "shared"):
+        assert isinstance(_write(project), int)
+    assert (project / ".benchhand" / "sealed" / "file").is_file()
+
+
+@search_only
+@pytest.mark.parametrize(
+    ("mode", "owner", "why"),
+    [
+        (0o333, None, ancestry.SHARED),
+        (0o313, None, ancestry.SHARED),
+        (0o311, 1, ancestry.OWNED),
+    ],
+    ids=["group-and-world-write", "world-write", "another-users"],
+)
+def test_a_search_only_ancestor_another_user_could_change_still_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, owner: int | None, why: str
+) -> None:
+    """The ruling's pin: a folder above the project that the user can search but not read is checked like any
+    other, never skipped, so one writable by group or others, or another user's, still refuses and nothing is
+    made."""
+    project = _shared(tmp_path, 0o755)
+    if owner is not None:
+        _foreign(monkeypatch, tmp_path / "shared", os.geteuid() + owner)
+    with _searchable(tmp_path / "shared", mode):
+        refused = _write(project)
+    _unprotected(refused, tmp_path, why)
+    assert list(project.iterdir()) == []
+
+
+@search_only
+@linux
+def test_an_acl_on_a_search_only_ancestor_is_read_through_its_handle_and_refuses(tmp_path: Path) -> None:
+    """A search-only (`O_PATH`) handle can't be read with `fgetxattr` (`EBADF`): the ACL is read through its
+    `/proc/self/fd` link, so a grant on such a folder is found."""
+    project = _shared(tmp_path, 0o755)
+    _set_acl(tmp_path / "shared", "system.posix_acl_access", _grant_other_user())
+    with _searchable(tmp_path / "shared"):
+        refused = _write(project)
+    _unprotected(refused, tmp_path, ancestry.ACL_GRANTS)
+    assert list(project.iterdir()) == []
+
+
+@linux
+def test_an_acl_query_without_proc_refuses_and_is_never_taken_as_no_acl(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Monkeypatched: `/proc/self/fd` is absent, so no folder's ACL can be read, which refuses."""
+    real = os.stat
+
+    def stat_(target: object, *args: object, **kwargs: object) -> os.stat_result:
+        if isinstance(target, str) and target.startswith("/proc/self/fd/"):
+            raise FileNotFoundError(errno.ENOENT, "no /proc")
+        return real(target, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ancestry.os, "stat", stat_)
+    refused = _unprotected(_write(project), tmp_path, ancestry.ACL_UNCHECKED)
+    assert "(ENOENT)" in refused.finding.message
+    assert list(project.iterdir()) == []
+
+
+@search_only
+def test_macos_a_search_only_ancestor_refuses_as_its_acl_is_read_only_through_a_handle_for_reading(
+    macos: _FakeLibSystem, project: Path, tmp_path: Path
+) -> None:
+    """`acl_get_fd_np` is called only on a handle opened for reading through the held one; a folder that can't be
+    read refuses, as its answer on a search-only handle isn't established (fails closed)."""
+    with _searchable(tmp_path):
+        refused = _write(project)
+    assert "(EACCES)" in _unprotected(refused, tmp_path, ancestry.ACL_UNCHECKED).finding.message

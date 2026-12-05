@@ -31,6 +31,8 @@ def tree(root: Path) -> dict[str, bytes]:
 
 
 FLOW_LOCK = ".benchhand/flow/.lock"  # a save that checks live files holds the flow write boundary's flock
+TXN_LOCK = ".benchhand/record-txn/lock"  # and, after it, the record transaction lock (005 FR-081)
+LOCKS = {FLOW_LOCK: b"", TXN_LOCK: b""}
 
 
 def write_yaml(path: Path, document: object) -> None:
@@ -57,7 +59,7 @@ def test_the_lamp_arm_record_round_trips_through_save_and_load(lamp_arm: Path, t
 def test_saving_what_was_loaded_leaves_every_file_as_it_was(lamp_arm: Path) -> None:
     before = tree(lamp_arm)
     store.save_record(lamp_arm, store.load_record(lamp_arm))
-    assert tree(lamp_arm) == before | {FLOW_LOCK: b""}  # the lock its checks of the live files held
+    assert tree(lamp_arm) == before | LOCKS  # the locks its checks of the live files held
 
 
 def test_a_saved_change_keeps_the_file_key_order_and_adds_new_keys_after_it(lamp_arm: Path) -> None:
@@ -369,7 +371,7 @@ def test_a_decision_saved_under_a_new_slug_beside_its_old_file_touches_no_file(l
     record.decisions["DR-001"] = renamed
     with pytest.raises(RecordError, match="DR-001 is also the id of DR-001-"):
         store.save_record(lamp_arm, record)
-    assert tree(lamp_arm) == before | {FLOW_LOCK: b""}  # the id check reads the live folder under the lock
+    assert tree(lamp_arm) == before | LOCKS  # the id check reads the live folder under the locks
 
 
 def test_save_document_and_save_decision_check_the_file_identity_first(lamp_arm: Path) -> None:
@@ -500,7 +502,7 @@ def test_saving_an_unchanged_matrix_in_another_column_order_with_a_byte_order_ma
         lamp_arm, documents.VERIFICATION, store.read_document(lamp_arm, documents.VERIFICATION)
     )
 
-    assert tree(lamp_arm) == before | {FLOW_LOCK: b""}  # save_record's checks of the live files held it
+    assert tree(lamp_arm) == before | LOCKS  # save_record's checks of the live files held them
 
 
 def test_a_bom_row_without_the_procurement_columns_another_row_states_is_not_saved(tmp_path: Path) -> None:

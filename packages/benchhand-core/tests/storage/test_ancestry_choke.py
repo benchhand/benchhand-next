@@ -101,7 +101,18 @@ _GUARDED_HELPERS = {
         }
     ),
     "bounds.py": frozenset({"_remove"}),
-    "store.py": frozenset({"_enter_folder", "_replace_through", "_create_temporary", "_write_private"}),
+    "store.py": frozenset(
+        {
+            "_enter_folder",
+            "_replace_through",
+            "_create_temporary",
+            "_write_private",
+            "_renamed",
+            "_fill_journal",
+            "_write_new",
+            "_remove_flat_folder",
+        }
+    ),
     "journal.py": frozenset({"_prepare", "_jobs_statements"}),
     "state.py": frozenset(
         {
@@ -251,13 +262,31 @@ def _flag_writes(expr: ast.expr, constants: dict[str, ast.expr], depth: int) -> 
     if depth > 8:
         return True
     for node in ast.walk(expr):
+        if isinstance(node, ast.Call) and _name(node.func) == "getattr":
+            flag = _os_flag(node)
+            if flag is None or flag in _OPEN_WRITES:
+                return True
         if isinstance(node, ast.Attribute) and node.attr in _OPEN_WRITES:
             return True
-        if isinstance(node, ast.Name) and node.id not in ("os",):
+        if isinstance(node, ast.Name) and node.id not in ("os", "getattr"):
             value = constants.get(node.id)
             if value is None or _flag_writes(value, constants, depth + 1):
                 return True
     return False
+
+
+def _os_flag(node: ast.Call) -> str | None:
+    """The flag `getattr(os, "O_...", default)` reads, a platform's optional flag; None for any other `getattr`."""
+    if len(node.args) < 2 or node.keywords:
+        return None
+    owner, name = node.args[0], node.args[1]
+    if not (isinstance(owner, ast.Name) and owner.id == "os"):
+        return None
+    if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
+        return None
+    if any(not isinstance(default, ast.Constant) for default in node.args[2:]):
+        return None
+    return name.value
 
 
 def _scan(path: Path) -> _Scan:
@@ -297,7 +326,6 @@ _OUTSIDE_THE_SCAN = frozenset(
         "middleware/logs_zone.py",
         "record/migrate/inventory.py",
         "record/migrate/service.py",
-        "record/rules/evidence_cells.py",
     }
 )
 
@@ -332,6 +360,8 @@ def test_the_scan_finds_a_mutation_outside_the_choke_point() -> None:
         "os.write(fd, b'x')",
         "os.ftruncate(fd, 0)",
         "os.open('a', flags=os.O_WRONLY, dir_fd=fd)",
+        "os.open('a', getattr(os, 'O_WRONLY', 0), dir_fd=fd)",
+        "os.open('a', getattr(os, name, 0), dir_fd=fd)",
         "os.open('a', *spec)",
         "Path('x').rename('y')",
         "Path('x').replace('y')",
@@ -344,6 +374,7 @@ def test_the_scan_finds_a_mutation_outside_the_choke_point() -> None:
         assert _found(inside) == [], call
     assert _found("def f():\n    os.open('a', os.O_RDONLY, dir_fd=fd)\n") == []
     assert _found("def f():\n    os.open('a', flags=os.O_RDONLY, dir_fd=fd)\n") == []
+    assert _found("def f():\n    os.open('a', getattr(os, 'O_PATH', 0) | os.O_DIRECTORY, dir_fd=fd)\n") == []
     assert _found("def f():\n    name.replace('a', 'b')\n") == []
 
 

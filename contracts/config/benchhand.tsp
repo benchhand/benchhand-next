@@ -20,7 +20,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -222,6 +222,14 @@ model RecordSettings {
   /** The most part folders a record may hold (spec 007, FR-041) */
   @minValue(1)
   max_part_folders?: integer = 5000;
+
+  /** The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081) */
+  @minValue(1)
+  max_journal_entries?: integer = 10000;
+
+  /** The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081) */
+  @minValue(1)
+  max_journal_bytes?: integer = 67108864;
 
   /** The most characters of a quote a finding shows (spec 007, FR-040) */
   @minValue(1)

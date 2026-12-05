@@ -16,6 +16,7 @@ import dataclasses
 import io
 import os
 import shutil
+import stat
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
@@ -393,7 +394,14 @@ def test_a_file_whose_size_is_reported_short_is_refused_one_byte_past_its_limit(
     """A file that grows after its size is taken: the read itself stops one byte past the limit and refuses."""
     (lamp_arm / path).write_bytes(b"#" * (2 * MAX_DOCUMENT_BYTES.value))
     opened = _count_reads(monkeypatch, lamp_arm / path)
-    monkeypatch.setattr(os, "fstat", lambda _fd: SimpleNamespace(st_size=0))
+    real_fstat = os.fstat
+
+    def fstat(fd: int) -> Any:
+        """A size of 0 for every regular file; a folder, which the walk from `/` checks, is real."""
+        found = real_fstat(fd)
+        return found if stat.S_ISDIR(found.st_mode) else SimpleNamespace(st_size=0)
+
+    monkeypatch.setattr(os, "fstat", fstat)
     findings = validate(lamp_arm)
     monkeypatch.undo()
     limit = {MATRIX: MAX_MATRIX_BYTES, BOM: MAX_BOM_BYTES}.get(path, MAX_DOCUMENT_BYTES)
@@ -926,12 +934,21 @@ def test_an_oversize_trials_file_refuses_the_save_before_an_earlier_file_is_repl
     assert {path: path.read_bytes() for path in (lamp_arm / "design").rglob("*") if path.is_file()} == before
 
 
-def test_a_write_only_matrix_is_replaced_by_an_in_bounds_text_save(lamp_arm: Path) -> None:
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
+def test_a_write_only_matrix_is_refused_since_its_earlier_bytes_cant_be_journalled(lamp_arm: Path) -> None:
+    """A save is one record transaction, which journals each target's earlier bytes before its first write (005
+    FR-081): a file this user may not read can't be put back, so it is refused, unchanged."""
     target = lamp_arm / MATRIX
+    before = target.read_bytes()
     text = target.read_text(encoding="utf-8") + "REQ-001,T,x,planned,\n"
     target.chmod(0o200)
     try:
-        store.save_document_text(lamp_arm, documents.VERIFICATION, text)
+        with pytest.raises(RecordError) as caught:
+            store.save_document_text(lamp_arm, documents.VERIFICATION, text)
     finally:
         target.chmod(0o644)
-    assert target.read_text(encoding="utf-8") == text
+    assert (caught.value.path, caught.value.message) == (
+        MATRIX,
+        "cannot be read: the system refused it (EACCES)",
+    )
+    assert target.read_bytes() == before
