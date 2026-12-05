@@ -16,6 +16,8 @@ import fcntl
 import os
 import shutil
 import stat
+import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -60,7 +62,7 @@ from benchhand_core.flow.policy import (
     Source,
     check_rigor,
 )
-from benchhand_core.record import store
+from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.storage import fences as fences_module
@@ -1237,3 +1239,50 @@ def test_a_stream_of_overlapping_loads_lets_a_waiting_writer_in_within_one_load_
     assert all(load.policy is not None for load in loads), [load.findings for load in loads]
     [change] = changes
     assert change.decision_id is not None
+
+
+# --- PR #184 round 2: the record journal's recovery reaches the policy outcome ------------------------------
+
+_KILLED_RECORD_WRITER = r"""
+import os, sys
+from pathlib import Path
+
+from benchhand_core.record import store
+
+root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+real = store._replace_through
+
+def replaced_then_killed(fds, folders, name, at, data):
+    real(fds, folders, name, at, data)
+    if at == path:
+        os._exit(9)  # killed after its first write: the journal stays, and no roll-back runs
+
+store._replace_through = replaced_then_killed
+with store.RecordTransaction(root, targets=[path]) as transaction:
+    transaction.write(path, text)
+"""
+"""A record writer that dies, without a roll-back, right after it replaces `path` by `text`."""
+
+
+def test_a_policy_change_after_a_killed_record_writer_reports_the_record_recovery_beside_its_success(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    """PR #184 review r2, P2 (spec 005 FR-081 with spec 001 FR-061): a record writer is killed after it replaced
+    product.yaml, leaving its journal. A policy change then restores the journal in its write session and
+    succeeds; its outcome carries the record recovery apart from its own result, and the flow's own recovery
+    stays None."""
+    product = documents.PRODUCT.path
+    earlier = (lamp_arm / product).read_bytes()
+    command = [sys.executable, "-c", _KILLED_RECORD_WRITER, str(lamp_arm), product, earlier.decode() + "# lost\n"]
+    assert subprocess.run(command, check=False, timeout=60).returncode == 9
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+
+    outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    assert outcome.decision_id is not None and outcome.findings == ()
+    assert [(finding.code, finding.path) for finding in outcome.records] == [
+        ("record.transaction_recovered", store.TXN_JOURNAL)
+    ]
+    assert outcome.recovery is None
+    assert (lamp_arm / product).read_bytes() == earlier
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()

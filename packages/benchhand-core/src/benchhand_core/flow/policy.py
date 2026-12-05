@@ -243,6 +243,10 @@ class PolicyChangeOutcome:
     recovery: Recovery | None = None
     """What the call's recovery did to the newest commit before it judged the request, apart from the call's
     own outcome (FR-061), on every path, a refusal included."""
+    records: tuple[Finding, ...] = ()
+    """What the write session's settle of a record journal did before it (spec 005, FR-081), apart from the call's
+    own outcome on every path its session ran: `record.transaction_recovered` when it restored one, beside a
+    success too, or the errors that refused the call."""
 
 
 @dataclass(frozen=True)
@@ -546,22 +550,37 @@ class PolicyService:
             bound = dataclasses.replace(self.boundary, root=at)
             try:
                 with bound.write([POLICY], read=_policy_bytes(self.limits)) as session:
-                    recovery = session.state.recovery
-                    if recovery is not None and recovery.findings:
-                        return PolicyChangeOutcome(None, None, recovery.findings, recovery=recovery)
-                    refused = (
-                        *_override_refusals(self.mode_override, declared),
-                        *_change_refusals(change, declared),
-                    )
-                    if refused:
-                        return PolicyChangeOutcome(None, None, refused, recovery=recovery)
-                    return self._commit(at, session, change, today, recovery)
+                    outcome = self._judged(at, session, change, today, declared)
+                    return dataclasses.replace(outcome, records=session.state.records)
             except SnapshotReadError as refusal:  # the session's read of the policy only, never its commit
                 recovered = refusal.recovery
                 if recovered is not None and recovered.findings:  # a recovery conflict is the primary result
-                    return PolicyChangeOutcome(None, None, recovered.findings, recovery=recovered)
+                    return PolicyChangeOutcome(
+                        None, None, recovered.findings, recovery=recovered, records=refusal.records
+                    )
                 findings = _capped(_read_refusal(refusal.failure, self.limits), self.limits)
-                return PolicyChangeOutcome(None, None, findings, recovery=recovered)
+                return PolicyChangeOutcome(None, None, findings, recovery=recovered, records=refusal.records)
+
+    def _judged(
+        self,
+        at: ProjectAnchor,
+        session: WriteSession,
+        change: PolicyChange,
+        today: datetime.date,
+        declared: Mapping[str, bool],
+    ) -> PolicyChangeOutcome:
+        """The outcome of `change` in `session`: a recovery conflict first, then the change's refusals, then its
+        one commit."""
+        recovery = session.state.recovery
+        if recovery is not None and recovery.findings:
+            return PolicyChangeOutcome(None, None, recovery.findings, recovery=recovery)
+        refused = (
+            *_override_refusals(self.mode_override, declared),
+            *_change_refusals(change, declared),
+        )
+        if refused:
+            return PolicyChangeOutcome(None, None, refused, recovery=recovery)
+        return self._commit(at, session, change, today, recovery)
 
     def _commit(
         self,
