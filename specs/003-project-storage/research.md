@@ -568,10 +568,14 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   folders above the anchor stay held with it. Every mutation runs inside `ancestry.mutating(*chains)`, which
   checks each folder of each chain, from `/` down: its `fstat` owner and mode (this user's or root's, no
   group or other write unless sticky with the next folder this user's or root's), its ACL, and that the next
-  folder's name in it still gives the held folder. A rename or a link passes both chains. The ACL probe is
+  folder's name in it still gives the held folder. A rename or a link passes both chains, the state database's
+  WAL and schema preparation runs inside it too, and a tree is removed folder by folder, each folder's chain
+  checked before every unlink and `rmdir` in it. A state directory is walked as the user gave it, never resolved
+  first, and SQLite opens the database by the checked chain's names from `/`. The ACL probe is
   per platform and fails closed: on Linux, `fstatfs` must give ext2/3/4, XFS, Btrfs or tmpfs, the POSIX ACL
-  xattrs are parsed and refused on a write bit in any entry but the owner's and the mask, and a
-  `system.nfs4_acl` refuses; on macOS, through `ctypes`, the file system must be local APFS or HFS+, a deny
+  xattrs must parse as whole ACLs and are refused on a write bit in any entry but the owner's and the mask, a
+  POSIX ACL name is absent only on `ENODATA`, and a `system.nfs4_acl` refuses; on macOS, through `ctypes`, the
+  file system must be local APFS or HFS+ and not mounted `noowners`, a deny
   entry passes, and an allow entry that grants a write-like right to anyone but the owner, or one that can't
   be read, refuses; any other platform, and any query that is unavailable or fails, refuses. A refusal is
   `storage.ancestry_unprotected`. `tests/storage/test_ancestry_choke.py` proves, over the source, that every
