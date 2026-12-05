@@ -565,7 +565,7 @@ class PolicyService:
                     return PolicyChangeOutcome(None, None, recovered.findings, recovery=recovered)
                 findings = _capped(_read_refusal(refusal.failure, self.limits), self.limits)
                 return PolicyChangeOutcome(None, None, findings, recovery=recovered)
-            except FenceError as refusal:  # FR-069: the flow fence not taken, nothing written, finding unchanged
+            except FenceError as refusal:  # FR-069: the fence not taken, nothing written
                 return PolicyChangeOutcome(None, None, (refusal.refusal.finding,))
 
     def _commit(
