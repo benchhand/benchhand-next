@@ -879,7 +879,9 @@ _S, _X = _SECRET_PIECE, _X_PIECE
 
 RECIPES: dict[str, Case] = {
     # Finding 1: a leading `@` outside a URL, a compatibility separator, a short value under an explicit label.
-    "leading-at-without-a-url": _whole(f"token: @{_S} {_X}"),
+    "leading-at-without-a-url": _whole(f"note token=@{_S}{_X} end"),
+    "leading-at-after-a-colon": _whole(f"handle token:@{_S}{_X}"),
+    "leading-at-after-a-blank": _whole(f"token: @{_S} {_X}"),
     "leading-at-after-equals": _whole(f"api_key=@{_S}{_X}"),
     "fullwidth-colon": _whole(f"token\uff1a{_S} {_X}"),
     "fullwidth-equals-and-ideographic-spaces": _whole(f"client_secret\u3000\uff1d\u3000{_S} {_X}"),
