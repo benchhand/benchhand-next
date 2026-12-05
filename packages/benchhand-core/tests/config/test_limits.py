@@ -35,6 +35,7 @@ from benchhand_core.config import (
     LimitUnit,
     LimitValue,
     ResolvedLimits,
+    limit_refusals,
     load_config,
     resolve_limits,
 )
@@ -148,11 +149,14 @@ def test_each_layer_overrides_the_ones_below(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("value", [4801, -5], ids=["over the ceiling", "under the minimum"])
-def test_a_user_value_out_of_range_is_refused_and_the_default_holds(tmp_path: Path, value: int) -> None:
+def test_a_user_value_out_of_range_refuses_a_reader_of_the_limit(tmp_path: Path, value: int) -> None:
+    """FR-073 (owner ruling REFUSE, 2026-12-05): the finding refuses every reader of the limit through
+    ``limit_refusals``; the default resolved under it is only what a reporter shows."""
     found, resolved = _resolve(tmp_path, user=f"# timeouts\nhook_timeout_s = {value}\n")
 
     assert resolved.values[HOOK.name] == LimitValue(HOOK.name, 300, LimitSource.default)
     finding = _only(found + resolved.findings)
+    assert limit_refusals((), resolved, [HOOK.name], registry=_registry()) == (finding,)
     assert (finding.code, finding.severity, finding.host_path) == (
         SETTINGS_LIMIT_OUT_OF_RANGE,
         Severity.error,
@@ -165,13 +169,15 @@ def test_a_user_value_out_of_range_is_refused_and_the_default_holds(tmp_path: Pa
 
 
 @pytest.mark.parametrize("value", [4801, -5], ids=["over the ceiling", "under the minimum"])
-def test_a_project_value_out_of_range_is_refused_and_the_user_value_holds(tmp_path: Path, value: int) -> None:
+def test_a_project_value_out_of_range_refuses_a_reader_of_the_limit(tmp_path: Path, value: int) -> None:
+    """FR-073: as for the user's file; the user's value resolved under it is only what a reporter shows."""
     found, resolved = _resolve(
         tmp_path, user="hook_timeout_s = 600\n", project=f"\nhook_timeout_s = {value}\n"
     )
 
     assert resolved.values[HOOK.name] == LimitValue(HOOK.name, 600, LimitSource.user, USER_DISPLAY)
     finding = _only(found + resolved.findings)
+    assert limit_refusals((), resolved, [HOOK.name], registry=_registry()) == (finding,)
     assert (finding.code, finding.path, finding.line, finding.pointer) == (
         SETTINGS_LIMIT_OUT_OF_RANGE,
         "benchhand.toml",
@@ -186,12 +192,15 @@ def test_a_project_value_out_of_range_is_refused_and_the_user_value_holds(tmp_pa
 
 
 @pytest.mark.parametrize("value", [4801, -5], ids=["over the ceiling", "under the minimum"])
-def test_a_cli_value_out_of_range_is_refused_and_the_project_value_holds(tmp_path: Path, value: int) -> None:
+def test_a_cli_value_out_of_range_refuses_a_reader_of_the_limit(tmp_path: Path, value: int) -> None:
+    """FR-073 and FR-064: a ``--limit`` out of range refuses as well; the project's value resolved under it is
+    only what a reporter shows."""
     found, resolved = _resolve(tmp_path, project="hook_timeout_s = 200\n", cli={HOOK.name: value})
 
     assert found == ()
     assert resolved.values[HOOK.name] == LimitValue(HOOK.name, 200, LimitSource.project, "benchhand.toml")
     finding = _only(resolved.findings)
+    assert limit_refusals((), resolved, [HOOK.name], registry=_registry()) == (finding,)
     assert (finding.code, finding.subject, finding.path, finding.host_path) == (
         SETTINGS_LIMIT_OUT_OF_RANGE,
         "--limit",
@@ -539,7 +548,8 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
 def test_a_project_may_lower_a_record_journal_limit_and_never_raise_it(tmp_path: Path, name: str) -> None:
     """Spec 005 FR-081's journal bounds under spec 009 FR-073 and FR-074: a project's value below the default
     takes effect, one above it is ignored with settings.limit_project_raise, and one below the minimum of 1 is
-    refused with settings.limit_out_of_range. The default holds in the last two."""
+    refused with settings.limit_out_of_range, which refuses a reader of the bound (``limit_refusals``). The default
+    is what a reporter shows in the last two."""
     entry = next(entry for entry in limits_module.REGISTRY.entries() if entry.name == name)
     registry = _registry(entry)
     key = name.removeprefix("record.")
@@ -563,3 +573,5 @@ def test_a_project_may_lower_a_record_journal_limit_and_never_raise_it(tmp_path:
             (code, f"/record/{key}") for code in codes
         ], case
         assert resolved.values[name] == in_force, case
+        refused = limit_refusals(loaded.layers, resolved, [name], registry=registry)
+        assert [f.code for f in refused] == [c for c in codes if c == SETTINGS_LIMIT_OUT_OF_RANGE], case
