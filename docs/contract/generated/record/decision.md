@@ -199,11 +199,11 @@ Example:
 
 ### `title`
 
-One line of text
+One line of text: at least one character that isn't whitespace, and no line break of any kind
 
 Type: string
 
-Constraints: `pattern: "^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"`
+Constraints: `pattern: "^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"`, `not: {"pattern": "[\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]"}`
 
 ### `decisions`
 

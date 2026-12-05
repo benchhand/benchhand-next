@@ -418,13 +418,25 @@ def test_a_guideline_key_is_one_file_name(stem: str) -> None:
         documents.guideline(stem)
 
 
-def test_a_gate_title_that_is_one_line_with_a_visible_character_loads(lamp_arm: Path) -> None:
-    # U+0085 is whitespace to Python's re but not to ECMAScript; the contract's class is ECMAScript's.
-    gate = 'kind: gate\nstatus: provisional\ngate: layout_freeze\nstage: layout\ntitle: "\\N"\n'
-    (lamp_arm / "design/decisions/DR-021-nel.md").write_text(
+def _gate_titled(lamp_arm: Path, escaped: str) -> None:
+    gate = f'kind: gate\nstatus: provisional\ngate: layout_freeze\nstage: layout\ntitle: "{escaped}"\n'
+    (lamp_arm / "design/decisions/DR-021-title.md").write_text(
         f"---\nid: DR-021\ndate: '2026-11-21'\n{gate}---\n", encoding="utf-8"
     )
-    assert store.load_record(lamp_arm).decisions["DR-021"].front.title == "\x85"
+
+
+def test_a_gate_title_that_is_one_line_with_a_visible_character_loads(lamp_arm: Path) -> None:
+    # U+001F is whitespace to Python's re but not to ECMAScript, and isn't a line break; the class is ECMAScript's.
+    _gate_titled(lamp_arm, "\\x1f")
+    assert store.load_record(lamp_arm).decisions["DR-021"].front.title == "\x1f"
+
+
+def test_a_gate_title_holding_a_next_line_is_refused(lamp_arm: Path) -> None:
+    # U+0085 (NEL) is a line break to str.splitlines, so a one-line title refuses it (record/decision 1.3.0).
+    _gate_titled(lamp_arm, "\\N")
+    with pytest.raises(RecordSchemaError) as raised:
+        store.load_record(lamp_arm)
+    assert {finding.code for finding in raised.value.findings()} == {"record.schema"}
 
 
 # --- the verification matrix's reason and decision columns ---------------------------------------------------

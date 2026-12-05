@@ -136,11 +136,11 @@ class GateDecision(ContractModel):
     title: Annotated[
         str,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ]
     """
-    One line of text
+    One line of text: at least one character that isn't whitespace, and no line break of any kind
     """
     date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
     status: Status
@@ -189,11 +189,11 @@ class DesignDecision(ContractModel):
     title: Annotated[
         str,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ]
     """
-    One line of text
+    One line of text: at least one character that isn't whitespace, and no line break of any kind
     """
     date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
     status: Status1
@@ -205,7 +205,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]
@@ -217,7 +217,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]
@@ -229,7 +229,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]

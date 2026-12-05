@@ -20,7 +20,7 @@ export type GateDecision = {
   id: string;
   kind: "gate";
   /**
-   * One line of text
+   * One line of text: at least one character that isn't whitespace, and no line break of any kind
    */
   title: string;
   date: string;
@@ -71,7 +71,7 @@ export type Decisions = [string, ...string[]];
 /**
  * @minItems 1
  *
- * Items: One line of text
+ * Items: One line of text: at least one character that isn't whitespace, and no line break of any kind
  */
 export type People = [string, ...string[]];
 /**
@@ -739,7 +739,7 @@ export interface DesignDecision {
   id: string;
   kind: "design";
   /**
-   * One line of text
+   * One line of text: at least one character that isn't whitespace, and no line break of any kind
    */
   title: string;
   date: string;

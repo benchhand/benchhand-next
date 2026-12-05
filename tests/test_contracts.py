@@ -21,11 +21,14 @@ from typing import Annotated, Any
 
 import pytest
 import regress
+from benchhand_contracts.models.record.decision_schema import (
+    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
+)
 from benchhand_contracts.validation import ContractValidator, violations
 from benchhand_core.record.errors import RecordSchemaError
 from benchhand_core.record.store import decision_from_text
 from jsonschema import Draft202012Validator
-from pydantic import Field, TypeAdapter
+from pydantic import Field, TypeAdapter, ValidationError
 from referencing import Registry, Resource
 
 CONTRACTS = (
@@ -644,3 +647,112 @@ def test_the_ajv_decision_validator_agrees_on_the_manifest_hash(tmp_path: Path) 
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [True, True, True, False, False]
+
+
+# --- record/decision 1.3.0: a title is one line and refuses every line break (#204 review r2) --------------
+
+# The characters str.splitlines breaks a line at: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS.
+LINE_BREAKS = "\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"
+TITLE_TEXTS = [
+    (f"U+{ord(char):04X}-{where}", text)
+    for char in LINE_BREAKS
+    for where, text in (
+        ("trailing", f"Layout freeze{char}"),
+        ("embedded", f"Layout{char}freeze"),
+        ("leading", f"{char}Layout freeze"),
+    )
+] + [("CRLF-trailing", "Layout freeze\r\n")]
+TITLE_PROBES = [pytest.param(text, id=label) for label, text in TITLE_TEXTS]
+TITLE_KEPT = [
+    "Layout\tfreeze of v3",
+    "Layout\u00a0freeze of v3",
+    "Gelöste Größe für Ünterteil",
+    "版本三的布局冻结",
+]
+
+
+def _decision_title_schema() -> dict[str, Any]:
+    return json.loads((CONTRACTS / "record/decision.schema.json").read_text())["$defs"]["title"]
+
+
+def _decision_with_title(title: str) -> dict[str, Any]:
+    return copy.deepcopy(_decision_examples()["DR-013"]) | {"title": title}
+
+
+def _decision_with_person(person: str) -> dict[str, Any]:
+    return copy.deepcopy(_decision_examples()["DR-020"]) | {"decision_makers": [person]}
+
+
+def _ajv_decision_verdicts(instances: list[dict[str, Any]], tmp_path: Path) -> list[bool]:
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/decision.validate.js').as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    return json.loads(
+        subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    )
+
+
+def test_the_decision_title_refuses_exactly_the_line_breaks_of_str_splitlines() -> None:
+    # The schema-level prohibition and the pattern's padding classes name one set, the set str.splitlines uses.
+    title = _decision_title_schema()
+    breaks = re.compile(title["not"]["pattern"])
+    refused = {chr(code) for code in range(0x110000) if breaks.search(chr(code))}
+    splits = {chr(code) for code in range(0x110000) if len(f"a{chr(code)}a".splitlines()) > 1}
+    assert refused == splits == set(LINE_BREAKS)
+    padding = f"[^{title['not']['pattern'][1:-1]}]*"
+    assert title["pattern"].startswith(f"^{padding}[^") and title["pattern"].endswith(f"]{padding}$")
+
+
+@pytest.mark.parametrize("text", TITLE_PROBES)
+def test_a_gate_decision_title_holding_a_line_break_is_refused_as_record_schema(text: str) -> None:
+    decision = _decision_with_title(text)
+    # The root oneOf's best match names /kind for any refused gate field (best_match ranks the design branch's
+    # kind const first), so the field's pointer is read from the gate branch, where pattern and not both refuse.
+    gate = ContractValidator({"$ref": f"{DECISION}#/$defs/gate_decision"}, registry=_registry())
+    found = {
+        ("/".join(["", *map(str, error.absolute_path)]), error.validator)
+        for error in gate.iter_errors(decision)
+    }
+    assert found == {("/title", "pattern"), ("/title", "not")}
+    assert violations(DECISION, decision) != []
+    with pytest.raises(RecordSchemaError) as refused:
+        _read_front(decision)
+    assert {finding.code for finding in refused.value.findings()} == {"record.schema"}
+    with pytest.raises(ValidationError):
+        DecisionFront.model_validate(decision)
+
+
+@pytest.mark.parametrize("char", list(LINE_BREAKS))
+def test_a_design_decision_person_holding_a_line_break_is_refused(char: str) -> None:
+    decision = _decision_with_person(f"A.{char}Owner")
+    assert {violation.pointer for violation in violations(DECISION, decision)} == {"/decision_makers/0"}
+    with pytest.raises(ValidationError):
+        DecisionFront.model_validate(decision)
+
+
+@pytest.mark.parametrize("text", TITLE_KEPT)
+def test_a_decision_title_with_a_tab_a_no_break_space_or_unicode_letters_still_validates(text: str) -> None:
+    assert violations(DECISION, _decision_with_title(text)) == []
+    assert violations(DECISION, _decision_with_person(text)) == []
+    DecisionFront.model_validate(_decision_with_title(text))
+    DecisionFront.model_validate(_decision_with_person(text))
+
+
+@pytest.mark.parametrize("decision_id", sorted(_decision_examples()))
+def test_every_decision_example_still_validates_under_the_one_line_title(decision_id: str) -> None:
+    assert violations(DECISION, _decision_examples()[decision_id]) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the generated Ajv validator")
+def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_person(tmp_path: Path) -> None:
+    refused = [_decision_with_title(text) for _, text in TITLE_TEXTS]
+    refused += [_decision_with_person(f"A.{char}Owner") for char in LINE_BREAKS]
+    kept = [_decision_with_title(text) for text in TITLE_KEPT] + [
+        _decision_with_person(text) for text in TITLE_KEPT
+    ]
+    verdicts = _ajv_decision_verdicts(refused + kept, tmp_path)
+    labels = [label for label, _ in TITLE_TEXTS] + [f"person-U+{ord(char):04X}" for char in LINE_BREAKS]
+    assert [label for label, ok in zip(labels, verdicts, strict=False) if ok] == []
+    assert verdicts == [False] * len(refused) + [True] * len(kept)
