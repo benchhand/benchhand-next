@@ -65,6 +65,20 @@ def _assert_refused(caught: pytest.ExceptionInfo[RecordError], code: str, tmp_pa
     assert str(tmp_path) not in shown
 
 
+def _given_limits(
+    paths: ConfigPaths, layer: str, code: str, tmp_path: Path
+) -> list[store.JournalLimits | None]:
+    """The limits a save or a recovery is given while the `layer`'s file is bad, each built before the call, so a
+    test fails only if the store itself fails to refuse (PR #210 review r3, low). A caller that holds both files is
+    refused as it resolves them, with the finding `code`, so it never reaches the store. When the project's file is
+    the bad one, which the store reads itself, the call is given the registry defaults, which never stand in for the
+    store's own check (PR #210 review r3, P1), and no limits."""
+    with pytest.raises(RecordError) as on_resolve:
+        _caller_limits(paths)
+    _assert_refused(on_resolve, code, tmp_path)
+    return [store.JournalLimits.default(), None] if layer == "project" else []
+
+
 @pytest.mark.parametrize("layer", ["user", "project"])
 @pytest.mark.parametrize("case", BROKEN_SETTINGS.values(), ids=BROKEN_SETTINGS.keys())
 def test_a_save_and_a_recovery_under_a_settings_file_that_cant_be_used_are_refused_and_write_nothing(
@@ -116,26 +130,19 @@ def test_a_save_and_a_recovery_under_a_journal_bound_out_of_its_range_are_refuse
 def _assert_save_and_recovery_refused(
     lamp_arm: Path, tmp_path: Path, layer: str, text: str, code: str
 ) -> None:
-    """The ``layer``'s file holds ``text``. A save that resolves its bounds from both files, and for the project's
-    file also a save that reads it itself, is refused with the finding ``code`` before anything is written; so is
-    the recovery of a killed writer's journal, which stays as it was for the next writer."""
+    """The ``layer``'s file holds ``text``. A caller that resolves its bounds from both files is refused with the
+    finding ``code``; for the project's file, a save given the registry defaults or no limits is refused with it too,
+    before anything is written, and so is the recovery of a killed writer's journal, which stays as it was for the
+    next writer (`_given_limits`)."""
     paths = _paths(tmp_path, lamp_arm)
     file = paths.user_file if layer == "user" else paths.project_file
     assert file is not None
     new_product = changed_pair(lamp_arm)[PRODUCT]
     before = record_files(lamp_arm)
-    in_project = layer == "project"
 
-    saves = [
-        lambda: store.save_document_text(
-            lamp_arm, documents.PRODUCT, new_product, limits=_caller_limits(paths)
-        )
-    ]
-    if in_project:
-        saves.append(lambda: store.save_document_text(lamp_arm, documents.PRODUCT, new_product))
-    for save in saves:
+    for limits in _given_limits(paths, layer, code, tmp_path):
         with pytest.raises(RecordError) as on_save:
-            save()
+            store.save_document_text(lamp_arm, documents.PRODUCT, new_product, limits=limits)
         _assert_refused(on_save, code, tmp_path)
         assert record_files(lamp_arm) == before
         assert not (lamp_arm / store.TXN_FOLDER).exists()
@@ -144,12 +151,9 @@ def _assert_save_and_recovery_refused(
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
     file.write_text(text, encoding="utf-8")
     left = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-    recoveries = [lambda: store.recover(lamp_arm, limits=_caller_limits(paths))]
-    if in_project:
-        recoveries.append(lambda: store.recover(lamp_arm))
-    for recovery in recoveries:
+    for limits in _given_limits(paths, layer, code, tmp_path):
         with pytest.raises(RecordError) as on_recovery:
-            recovery()
+            store.recover(lamp_arm, limits=limits)
         _assert_refused(on_recovery, code, tmp_path)
     assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == left
     assert (lamp_arm / store.TXN_JOURNAL).is_dir()
@@ -216,32 +220,23 @@ def test_a_save_and_a_recovery_under_a_settings_file_edited_while_it_is_read_are
     new_product = changed_pair(lamp_arm)[PRODUCT]
     before = record_files(lamp_arm)
 
-    saves = [
-        lambda: store.save_document_text(
-            lamp_arm, documents.PRODUCT, new_product, limits=_caller_limits(paths)
-        )
-    ]
-    if layer == "project":
-        saves.append(lambda: store.save_document_text(lamp_arm, documents.PRODUCT, new_product))
-    for save in saves:
+    given = _given_limits(paths, layer, "settings.unreadable", tmp_path)
+    for limits in given:
         with pytest.raises(RecordError) as on_save:
-            save()
+            store.save_document_text(lamp_arm, documents.PRODUCT, new_product, limits=limits)
         _assert_refused(on_save, "settings.unreadable", tmp_path)
         assert "changed while it was read" in str(on_save.value)
         assert record_files(lamp_arm) == before
         assert not (lamp_arm / store.TXN_FOLDER).exists()
-    assert len(edits) == len(saves), "each save's read of the file was torn"
+    assert len(edits) == 1 + len(given), "the caller's read and each save's read of the file were torn"
 
     file.unlink()
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
     file.write_text(text, encoding="utf-8")
     left = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-    recoveries = [lambda: store.recover(lamp_arm, limits=_caller_limits(paths))]
-    if layer == "project":
-        recoveries.append(lambda: store.recover(lamp_arm))
-    for recovery in recoveries:
+    for limits in _given_limits(paths, layer, "settings.unreadable", tmp_path):
         with pytest.raises(RecordError) as on_recovery:
-            recovery()
+            store.recover(lamp_arm, limits=limits)
         _assert_refused(on_recovery, "settings.unreadable", tmp_path)
     assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == left
     assert (lamp_arm / store.TXN_JOURNAL).is_dir()
@@ -286,15 +281,6 @@ def _limit_findings(paths: ConfigPaths) -> list[str]:
     return [finding.code for finding in (*loaded.findings, *ranged)]
 
 
-def _limit_choices(paths: ConfigPaths, layer: str) -> list[Callable[[], store.JournalLimits | None]]:
-    """How a save gets its limits: from a caller that holds both files, and, when the project's file is the bad
-    one, also from the store's own read of it."""
-    choices: list[Callable[[], store.JournalLimits | None]] = [lambda: _caller_limits(paths)]
-    if layer == "project":
-        choices.append(lambda: None)
-    return choices
-
-
 BAD_BOM_ROW_BOUNDS = {
     "quoted": ('[record]\nmax_bom_rows = "4321"\n', "settings.invalid_value"),
     "below-minimum": ("[record]\nmax_bom_rows = -4321\n", "settings.limit_out_of_range"),
@@ -318,9 +304,9 @@ def test_a_bom_save_under_a_bad_bom_row_bound_is_refused_with_its_finding_before
     new_bom = _bom_texts(lamp_arm)[bom]
     before = _whole(lamp_arm)
 
-    for limits in _limit_choices(paths, layer):
+    for limits in _given_limits(paths, layer, code, tmp_path):
         with pytest.raises(RecordError) as on_save:
-            store.save_document_text(lamp_arm, documents.BOM, new_bom, limits=limits())
+            store.save_document_text(lamp_arm, documents.BOM, new_bom, limits=limits)
         _assert_refused(on_save, code, tmp_path)
         assert _whole(lamp_arm) == before
 
@@ -373,9 +359,9 @@ def test_every_save_and_a_recovery_under_a_bad_work_bound_are_refused_with_its_f
     before = _whole(lamp_arm)
 
     for name, save in saves.items():
-        for limits in _limit_choices(paths, layer):
+        for limits in _given_limits(paths, layer, code, tmp_path):
             with pytest.raises(RecordError) as on_save:
-                save(limits())
+                save(limits)
             _assert_refused(on_save, code, tmp_path)
             assert _whole(lamp_arm) == before, name
     _assert_save_and_recovery_refused(lamp_arm, tmp_path, layer, text, code)
