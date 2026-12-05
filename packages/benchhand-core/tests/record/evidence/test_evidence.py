@@ -170,7 +170,10 @@ def waived_entry(root: Path, manifest_sha: str, target: str, **waiver_fields: An
 
 def test_lamp_arm_obligations_match_the_prototype(lamp_arm: Path) -> None:
     """manufacturing_intent.py:2642 required_checks, on the same record before and after conversion. The
-    one difference is v3's heat-set key rename (hole_d -> hole_diameter_mm) in the basis text."""
+    one difference is v3's heat-set key rename (hole_d -> hole_diameter_mm) in the basis text.
+
+    The golden holds one row the 412b5d9 prototype lacks: cad.product_exports@product (cad_valid, release),
+    added for prototype #337 (2e840b64) and spec 006 FR-049, research R17. Nothing else differs."""
     golden = json.loads((Path(__file__).parent / "lamp_arm_obligations.412b5d9.json").read_text())
     ours = [as_json(o) for o in required_checks(view(load_record(lamp_arm))).obligations]
     theirs = [
@@ -1269,6 +1272,131 @@ def test_a_joint_temperature_needs_a_valid_temperature(
         assert "temperature" not in reason
     else:
         assert shown in reason
+
+
+# Product exports (spec 006 FR-049)
+
+PRODUCT_EXPORTS = "cad.product_exports@product"
+MOVED = ("translation_mm: [0, 0, 21.495]", "translation_mm: [5, 0, 21.495]")
+
+
+def move_ring_base(root: Path) -> None:
+    """Move one placed occurrence (ring-base of LMP-0011) 5 mm along x, touching no part or interface."""
+    assembly = root / "hw/assembly.yaml"
+    text = assembly.read_text(encoding="utf-8")
+    assert MOVED[0] in text
+    assembly.write_text(text.replace(*MOVED), encoding="utf-8")
+
+
+def test_the_product_owes_its_product_exports_at_release(lamp_arm: Path) -> None:
+    """Ported from prototype #337 (merge 2e840b64) skills/cad-record/tests/test_manufacturing_intent.py
+    test_a_catalogue_only_product_owes_its_product_exports: the product-level cad.product_exports row, level
+    cad_valid, family and subject as there. Stage differs: #337 has `layout`; spec 006 governs with `release`
+    (data-model.md "Evidence rows", FR-049). No Phase 2 producer decides it, so its status stays open."""
+    owed = expected(lamp_arm)[PRODUCT_EXPORTS]
+    assert (owed["family"], owed["subject"], owed["level"], owed["stage"]) == (
+        "cad.product_exports",
+        {"product": True},
+        "cad_valid",
+        "release",
+    )
+
+
+def test_the_product_exports_stay_open_without_a_producer(built: tuple[Path, str]) -> None:
+    """Spec 006 FR-049, research R17: no Phase 2 producer decides cad.product_exports, so its status is
+    open (unknown), never a pass."""
+    root, _ = built
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "unknown"
+
+
+def test_moving_a_product_occurrence_stales_the_product_exports(built: tuple[Path, str]) -> None:
+    """Ported from prototype #337 (merge 2e840b64) skills/cad-record/tests/test_impact.py
+    test_moving_a_delivered_occurrence_stales_the_product_exports: a placement-only edit leaves the verdict
+    stale in its `occurrences` domain, though no part's model or interface changed (geometry stays)."""
+    root, version_sha = built
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    entry = ledger_entry(
+        root,
+        version_sha,
+        obligation=PRODUCT_EXPORTS,
+        subject=subject,
+        fingerprints=before,
+    )
+    move_ring_base(root)
+    after = current_fingerprints(root, subject)
+    changed = {d for d in before if before[d] != after[d]}
+    assert "occurrences" in changed
+    assert "geometry" not in changed
+    write_ledger(root, entry)
+    found = statuses(run(root))[PRODUCT_EXPORTS]
+    assert found["result"] == "stale"
+    assert "occurrences" in found["reasons"][0]
+
+
+def edit_assembly(root: Path, edit: Any) -> None:
+    """Load hw/assembly.yaml, apply `edit` to the parsed data and write it back."""
+    path = root / "hw/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    edit(data)
+    write_yaml(path, data)
+
+
+def test_an_instructions_edit_leaves_the_product_exports_fresh(built: tuple[Path, str]) -> None:
+    """Spec 006 FR-027: a change to a step's `instructions` makes only the build guide and the assembly sheets
+    stale; no check's fingerprint domain changes, so a recorded cad.product_exports verdict stays fresh."""
+    root, version_sha = built
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(root, lambda data: data["operations"][0].update(instructions=["Seat the bushing flush."]))
+    assert current_fingerprints(root, subject) == before
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] != "stale"
+
+
+def test_editing_a_profile_named_instructions_stales_the_product_exports(built: tuple[Path, str]) -> None:
+    """Spec 006 FR-027, review round 2: only an assembly operation's `instructions` field is display text. A
+    profile may be named `instructions` (^[a-z][a-z0-9_-]*$), and editing it must still stale the row."""
+    root, version_sha = built
+    profile = {
+        "input_unit": "deg",
+        "output_unit": "mm",
+        "period_deg": 360,
+        "interpolation": "linear",
+        "samples": [[0, 0], [180, 1]],
+    }
+    edit_assembly(root, lambda data: data.update(profiles={"instructions": profile}))
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(root, lambda data: data["profiles"]["instructions"]["samples"].__setitem__(1, [180, 2]))
+    assert current_fingerprints(root, subject) != before
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
+
+
+def test_moving_a_context_or_tooling_occurrence_stales_the_product_exports(built: tuple[Path, str]) -> None:
+    """Intentional, stated limit (spec 006 FR-027, review round 1): the product row's `occurrences` value
+    covers every occurrence, not only product ones, so moving a tooling placement stales it too. That fails
+    toward stale; role-aware narrowing is later work."""
+    root, version_sha = built
+    edit_assembly(root, lambda data: data["occurrences"][2].update(role="tooling"))
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(
+        root, lambda data: data["occurrences"][2]["placement"].update(translation_mm=[361, -8.505, 40])
+    )
+    assert current_fingerprints(root, subject)["occurrences"] != before["occurrences"]
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
 
 
 # Waivers

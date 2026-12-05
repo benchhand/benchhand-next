@@ -116,14 +116,33 @@ class _Stated:
     context_group: ContextGroup | None = None
 
 
-_CONTEXT_CATEGORY = {
-    ContextGroup.existing: FilterCategory.existing_and_external,
-    ContextGroup.reference: FilterCategory.existing_and_external,
-    ContextGroup.mounting: FilterCategory.mounting,
-    ContextGroup.neighbours: FilterCategory.neighbours,
-}
-_PRODUCT_CATEGORY = {MakeBuy.make: FilterCategory.made_parts, MakeBuy.buy: FilterCategory.bought_components}
-_ROLE_CATEGORY = {Role.kit: FilterCategory.kit_items, Role.tooling: FilterCategory.tooling}
+@dataclass(frozen=True)
+class CategoryRow:
+    """One row of research R5's table: the resolution it applies to and the category it gives. A group or sourcing
+    left None matches any."""
+
+    role: Role
+    category: FilterCategory
+    group: ContextGroup | None = None
+    sourcing: MakeBuy | None = None
+
+    def matches(self, role: Role, group: ContextGroup | None, sourcing: MakeBuy | None) -> bool:
+        return role is self.role and self.group in (None, group) and self.sourcing in (None, sourcing)
+
+
+# The roles whose occurrences place a part number on the BOM (FR-048).
+BOM_ROLES = frozenset({Role.product, Role.kit})
+# Research R5's table, one row each. The rows are disjoint, so a resolution maps to at most one category.
+CATEGORY_ROWS = (
+    CategoryRow(Role.product, FilterCategory.made_parts, sourcing=MakeBuy.make),
+    CategoryRow(Role.product, FilterCategory.bought_components, sourcing=MakeBuy.buy),
+    CategoryRow(Role.kit, FilterCategory.kit_items),
+    CategoryRow(Role.tooling, FilterCategory.tooling),
+    CategoryRow(Role.context, FilterCategory.existing_and_external, group=ContextGroup.existing),
+    CategoryRow(Role.context, FilterCategory.existing_and_external, group=ContextGroup.reference),
+    CategoryRow(Role.context, FilterCategory.mounting, group=ContextGroup.mounting),
+    CategoryRow(Role.context, FilterCategory.neighbours, group=ContextGroup.neighbours),
+)
 
 
 def _inherited(assembly: Assembly, nested: Nesting) -> dict[str, _Stated]:
@@ -168,12 +187,20 @@ def _context_group(own: ContextGroup | None, sourcing: MakeBuy | None) -> Contex
     return ContextGroup.existing if sourcing is MakeBuy.existing else ContextGroup.reference
 
 
+def categories(
+    role: Role,
+    group: ContextGroup | None,
+    sourcing: MakeBuy | None,
+    rows: Iterable[CategoryRow] = CATEGORY_ROWS,
+) -> tuple[FilterCategory, ...]:
+    """Every category of `rows` that the resolution maps to: none for a resolution with no row, two or more when
+    rows overlap. FR-051 wants exactly one."""
+    return tuple(row.category for row in rows if row.matches(role, group, sourcing))
+
+
 def _category(role: Role, group: ContextGroup | None, sourcing: MakeBuy | None) -> FilterCategory | None:
-    if role is Role.context and group is not None:
-        return _CONTEXT_CATEGORY[group]
-    if role is Role.product:
-        return _PRODUCT_CATEGORY.get(sourcing) if sourcing is not None else None
-    return _ROLE_CATEGORY.get(role)
+    found = categories(role, group, sourcing)
+    return found[0] if len(found) == 1 else None
 
 
 def _role(stated: _Stated, part: Part | None) -> Role:

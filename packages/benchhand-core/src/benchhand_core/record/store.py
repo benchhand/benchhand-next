@@ -352,7 +352,7 @@ def decoded_text(path: str, data: bytes) -> str:
 
 
 def _optional_text(root: Path, path: str) -> str | None:
-    """The text of an optional file, None when it is absent. STUB(bhn-kumu): the read still follows a link and
+    """The text of an optional file, None when it is absent. STUB(bhn-cisl): the read still follows a link and
     opens a special file, as read_text does."""
     try:
         data = _bounded_bytes(root / path, path, byte_limit(path))
@@ -762,7 +762,7 @@ def _on_disk(root: Path, spec: DocumentSpec) -> Any:
     design/trials.yaml is read only by `_refuse_past_bounds`, which refuses it past a work bound; it is never compared,
     so it always reaches save_document_text's no-follow walk. A file past a work bound is not absent: its
     RecordTooLargeError is raised, so a save never replaces a file it couldn't read."""
-    if spec == documents.TRIALS:  # STUB(bhn-kumu): a guarded read lets trials compare as every document does
+    if spec == documents.TRIALS:  # STUB(bhn-cisl): a guarded read lets trials compare as every document does
         _preflight_existing(root, spec)
         return None
     try:
@@ -931,7 +931,7 @@ def _check_record(record: Record) -> None:
 
 def _replace(root: Path, path: str, text: str) -> None:
     """Replace the file at `path` by `text`. A caller that writes a flow effect target holds `flow_lock`."""
-    if path == documents.TRIALS.path:  # STUB(bhn-kumu): every document joins the no-follow write
+    if path == documents.TRIALS.path:  # STUB(bhn-cisl): every document joins the no-follow write
         _save_text(root, documents.TRIALS, text)
         return
     target = root / path
@@ -1046,7 +1046,7 @@ def flow_read_lock(root: Path | int) -> Iterator[bool]:
 
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------
-# STUB(bhn-kumu): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay.
+# STUB(bhn-cisl): storage/paths.py's SafeRoot replaces this walk; the tests of save_document_text stay.
 # Every folder is held open and is checked to be still linked by name from the root down; the module
 # docstring states the limit of that check.
 
@@ -1063,7 +1063,7 @@ _NOT_REGULAR = "is a symbolic link or not a regular file"
 @dataclass(frozen=True)
 class FolderWalk:
     """The folders from the root down to a file's folder, each held open, reached without following a link.
-    STUB(bhn-kumu): storage/paths.py's SafeRoot replaces it."""
+    STUB(bhn-cisl): storage/paths.py's SafeRoot replaces it."""
 
     fds: tuple[int, ...]  # the root, then each folder of `folders`
     folders: tuple[str, ...]
@@ -1259,7 +1259,7 @@ def _replace_through(fds: list[int], folders: list[str], name: str, path: str, t
 def _flow_locked_save(root: Path) -> contextlib.AbstractContextManager[None]:
     """The flow lock a save holds from its checks that read live files through its last replace. It creates
     the project folder and `.benchhand/flow/.lock` when missing: a flock needs a file, and taking it after
-    those checks would let a flow write publish the id they found free. STUB(bhn-kumu): the lock and the saves
+    those checks would let a flow write publish the id they found free. STUB(bhn-cisl): the lock and the saves
     reopen the project by its path; storage/paths.py's SafeRoot gives them one handle (spec 003, FR-063)."""
     root.mkdir(parents=True, exist_ok=True)
     return flow_lock(root)

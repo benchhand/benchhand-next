@@ -81,7 +81,7 @@ def _enter(fd: int, part: str) -> int | _Found:
 def _anchor(root: Path) -> int | None:
     """The project folder, opened once for the whole matrix without following a link; None when it cannot be.
 
-    STUB(bhn-kumu): storage/paths.py's `ProjectAnchor` replaces this open."""
+    STUB(bhn-cisl): storage/paths.py's `ProjectAnchor` replaces this open."""
     try:
         return os.open(root, _FOLDER | os.O_NOFOLLOW)
     except OSError:
@@ -92,7 +92,7 @@ def _probe(anchor: int | None, parts: tuple[str, ...]) -> _Found:
     """What `parts` names below the project folder `anchor`, reached one part at a time from the folder before
     it, following no link and reading no file.
 
-    STUB(bhn-kumu): storage/paths.py's `SafeRoot` replaces this walk; the tests that refuse a link at each part
+    STUB(bhn-cisl): storage/paths.py's `SafeRoot` replaces this walk; the tests that refuse a link at each part
     stay."""
     if anchor is None:
         return _Found.UNCHECKED

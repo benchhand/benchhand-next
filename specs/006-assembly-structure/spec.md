@@ -366,7 +366,9 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
 **Subassemblies**
 
 - **FR-011**: The record MUST be able to nest a subassembly in another. Validate MUST refuse a nesting that
-  names an unknown subassembly or makes a cycle. (Source: owner decision 2026-11-28, product tree item 1.)
+  names an unknown subassembly or makes a cycle. Validate MUST also refuse a subassembly id defined twice: each
+  repeat gets `assembly.subassembly_duplicate` and the inventory is refused. (Source: owner decision
+  2026-11-28, product tree item 1.)
 - **FR-012**: A subassembly MUST accept its own placement, applied to every member by the pose and the
   static checks. (Source: IR-029, deferred to this capability by `docs/specs/record-validation.md`.)
 - **FR-013**: The product tree's subassemblies MUST be the record's subassemblies. At most one subassembly MAY
@@ -572,7 +574,10 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   `[Envelopes]`, `[Findings]` and `[Construction]` are categories of scene items, which aren't occurrences. The
   mapping MUST come from the resolved role, `make_buy` and the group fields, by the same rules as the trees of
   FR-036 to FR-042. Validate MUST give `assembly.category_ambiguous` for an occurrence that maps to no category or
-  to two. (Source: owner requirement 2026-11-28, viewer filters; lead decision 006-Q2.)
+  to two. An occurrence whose part number has no part record yet isn't categorised: an explicit one gives
+  `assembly.unknown_part`, and the template's implicit placeholder is covered by `record.no_parts` from the parts
+  stage on. A part record that doesn't read isn't categorised either; the reader's finding on it blocks. (Source:
+  owner requirement 2026-11-28, viewer filters; lead decision 006-Q2.)
 - **FR-052**: Each part definition and each occurrence MUST carry a stable identity in the product file, the
   scene file and the GLB files: the part number for a definition, and `PN@occurrence` for an occurrence. Each
   item of `[Joints]`, `[Poses]`, `[Envelopes]` and `[Findings]` MUST carry its own stable id. An identity MUST

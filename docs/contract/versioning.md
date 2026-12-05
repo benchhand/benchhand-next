@@ -393,6 +393,24 @@ Two seals of one label leave two claims with different file names. A git merge k
 
 The generated Python model drops the `not` rules and `uniqueItems`, so `benchhand_contracts.SealIntent` checks each intent it builds against the published schema. The seal writes `carried` in order of `kind`, then `subject`, with each pair once: a tool rule, not a schema rule. Spec 003 owns it. Migration note: none, because no file of this shape existed before.
 
+`version/parts.schema.json` (version `0.1.0`) is provisional. Its root, `VersionPartsInput`, is the arguments of `version.parts`: an optional `version` and an optional `pn`, and no other key (spec 003, FR-054). Its `$defs` hold the payload, `VersionPartsPayload`, which requires `version`, `path`, `manifest_sha256` and `parts`, with `build_digest` and `assembly_outputs` optional. `path` is a sealed version folder, `.benchhand/sealed/versions/<V>`, or a prototype version's `hw/versions/<V>`, which `version.parts` reads where it lies with the `record-migration` flag on (FR-005, FR-050). An `if` requires `build_digest` for a sealed folder and refuses it for a prototype one, whose manifest names none. Each part requires `pn` and `outputs`, with `rev` and `source_sha256` optional. Each output, in a part's `outputs` or in `assembly_outputs`, requires three fields:
+
+- `path`, under `build/` within the version folder, with no `..` and no NUL
+- `sha256`, the output's sha256 in the version's `manifest.json`
+- `present`, false when the storage choice keeps the bytes out of the clone
+
+That `assembly_outputs` is absent exactly when the call gave a `pn`, and that a prototype version's parts have empty `outputs`, are tool rules, not schema rules. The `x-tool` descriptor isn't in this version; it joins once spec 011's descriptor contract lands. The contract goes to `1.0.0` when spec 24 registers the tool in phase 3. Spec 003 owns it. Migration note: none, because no message of this shape existed before.
+
+`version/seal.schema.json` (version `0.1.0`) is provisional. Its root, `VersionSealInput`, is the arguments of `version.seal`, and takes no key yet: `idempotency_key` and the `x-tool` descriptor join together once spec 004's `IdempotencyKey` scalar lands (analyze C6). Its `$defs` hold the payload, `VersionSealPayload` (spec 003, FR-030, FR-050, FR-057, FR-058, FR-060 and FR-064). It requires `version`, `path`, `manifest_sha256`, `build_digest`, `carried`, `not_carried`, `managed_files_restored`, `staging_removed` and `staging_retained_bytes`, with `recovered` optional. Its `path` is only ever `.benchhand/sealed/versions/<V>`, the `version_folder` pattern, so a payload naming `hw/versions/<V>` is refused:
+
+- A `carried` entry is a seal intent's carried check, its `kind` from `record/bundle-manifest`'s `BundleKind`, with its `sealed_path` under `.benchhand/sealed/`. An object-level `if` refuses `kind` `versions`, so `kind` stays a plain `$ref`.
+- A `not_carried` entry is a carried check's three fields with a `reason`: `other_build`, `changed_input`, `manifest_unverified` or `writer_unverified`. An `if` in its `allOf` refuses `kind` `versions`, as in a `carried` entry. An `if` requires `changed_inputs` when the reason is `changed_input` and refuses it otherwise, and a `not` refuses a changed input that holds a NUL.
+- `managed_files_restored` lists `.benchhand/.gitignore` or `.benchhand/.gitattributes`, each at most once.
+- `staging_removed` lists job ids, and `staging_retained_bytes` is a non-negative integer.
+- `recovered` names the version label of the interrupted seal this seal completed. What recovery completed is a stub until the spec names its identifiers.
+
+The generated Python models of both payloads drop the `if`, `then`, `else` and `not` rules: datamodel-code-generator translates none of them, and enforcing `kind` in the model would mean a narrowed copy of `BundleKind`. The published schema refuses what the models drop, and `tests/test_contracts.py` pins that refusal for the prototype `path`, for `kind` `versions` and for the `build_digest` rule. Nothing checks a payload at run time yet: middleware validates only a registered output bundle, and this provisional tool has none. Runtime enforcement arrives when the tool's descriptor registers its payload. The contract goes to `1.0.0` when spec 24 registers the tool in phase 3. Spec 003 owns it. Migration note: none, because no message of this shape existed before.
+
 `record/service-scope.schema.json` (version `0.1.0`) is provisional. It is the service-class table, which ships once as package data, `benchhand_core/record/evidence/data/service-scope.yaml` (spec 007, FR-032, research R2). It requires `always_in_scope`, a list of obligation family prefixes, and `classes`, which maps each service class to a `ServiceClassPolicy`. A policy requires five fields and refuses any other key:
 
 - `families`, a list of family prefixes, or `all`

@@ -55,6 +55,7 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | Dependency vulnerabilities | `audit` | | | | `security` workflow |
 | Misconfiguration | none (`trivy-action`) | | | | `trivy` workflow |
 | Prose on changed Markdown | none (`uvx slopvac`) | | | | `prose` job, pull requests only |
+| Release gate, command items ([docs/release/readiness-gate.md](release/readiness-gate.md)) | `release-gate-ci` | | | | `release-gate` workflow: pull requests that change the gate, and every release tag (`release-candidate`) |
 
 The duplicates removed:
 
@@ -269,7 +270,7 @@ Trivy's SARIF upload puts the findings in the Security tab. osv-scanner can emit
 - ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, on pull requests and nightly.
 - Semgrep or Opengrep. The container image scan (`trivy image`) waits for the Phase 7 image.
 - Mutation testing. The steering puts it in a scheduled job. It would be slow on this suite.
-- SLSA provenance, an SBOM and OIDC publishing, once a release exists.
+- An SBOM and OIDC publishing, with the Phase 7 publishing steps. Release candidates attest their build provenance already (`actions/attest` in `release-candidate.yml`, [docs/release/candidates.md](release/candidates.md)).
 - Code scanning must be enabled on the repository for the Trivy SARIF upload. The API reports it as configured.
 - The dependency licence allowlist (`osv-scanner --licenses` or `pip-licenses`), now that the repo's own licence is set.
 - A commit-msg hook and a PR-range commit check.

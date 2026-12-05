@@ -40,6 +40,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.limits import ENTRIES
+from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
 
 __all__ = [
     "STORAGE_TABLES",
@@ -60,7 +61,6 @@ _SUBJECT = "state database"
 _SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 _PRIVATE_FOLDER = 0o700
 _PRIVATE_FILE = 0o600
-_FOLDER = 0o777
 _TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _NO_FOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC
 # SQLite's primary result codes (https://sqlite.org/rescode.html). `sqlite_errorcode` is the extended code;
@@ -312,10 +312,6 @@ class _Location:
     def in_project(self) -> bool:
         """Findings name a project path; outside the project only the state subfolder's hex name."""
         return self.project_file is None
-
-    @property
-    def folder_mode(self) -> int:
-        return _FOLDER if self.in_project else _PRIVATE_FOLDER
 
     def shown(self, *names: str) -> str:
         return "/".join((*self.folder, *names))
@@ -712,20 +708,17 @@ def _confirm(location: _Location, checked: _Checked, connection: sqlite3.Connect
 
 
 def _walk(location: _Location) -> int:
-    """Open the database's folder from the anchor one part at a time, creating each, following no link.
-
-    STUB(bhn-kumu): storage/paths.py's `SafeRoot`, with its project and state anchors, replaces this walk;
-    the tests in tests/storage/test_state.py that refuse a link at each part stay.
-    """
-    _make_anchor(location)
+    """The database's folder, reached by `storage.paths`' no-follow walk: from the project anchor to its `state`
+    root, or from the state anchor to this project's subfolder, each absent folder made on the way (FR-063).
+    The handle is the caller's to close."""
     with _guard(location, location.shown()):
-        fd = os.open(location.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    for index, part in enumerate(location.folder):
-        try:
-            child = _open_folder(location, fd, part, "/".join(location.folder[: index + 1]))
-        finally:
-            os.close(fd)
-        fd = child
+        root = _state_root(location)
+    if isinstance(root, PathRefusal):
+        raise _path_refused(location, "/".join(root.parts) or location.shown())
+    try:
+        fd = os.dup(root.fd)
+    finally:
+        root.close()
     try:
         _own_folder(location, fd)
     except BaseException:
@@ -734,80 +727,16 @@ def _walk(location: _Location) -> int:
     return fd
 
 
-def _make_anchor(location: _Location) -> None:
-    """A state directory that doesn't exist yet is created; the project folder must exist.
-
-    Each folder this call creates is made exactly 0700 through its own handle, whatever the umask (FR-065);
-    a folder that was already there keeps its mode.
-    """
+def _state_root(location: _Location) -> SafeRoot | PathRefusal:
     if location.in_project:
-        return
-    with _guard(location, location.shown()):
-        existing = location.anchor
-        missing: list[str] = []
-        while not _exists(existing):
-            missing.append(existing.name)
-            existing = existing.parent
-        fd = os.open(existing, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        try:
-            for name in reversed(missing):
-                child = _create_folder(fd, name, _PRIVATE_FOLDER)
-                os.close(fd)
-                fd = child
-        finally:
-            os.close(fd)
-
-
-def _exists(path: Path) -> bool:
-    try:
-        os.stat(path, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def _create_folder(parent_fd: int, name: str, mode: int) -> int:
-    """Create folder `name` in `parent_fd` and open it without following a link; its handle.
-
-    A folder this call created gets exactly `mode`, whatever the umask (FR-065). A folder that was already
-    there, whoever made it, keeps its mode.
-    """
-    created = True
-    try:
-        os.mkdir(name, mode, dir_fd=parent_fd)
-    except FileExistsError:
-        created = False
-    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | _NO_FOLLOW, dir_fd=parent_fd)
-    if created:
-        try:
-            os.fchmod(fd, mode)
-        except BaseException:
-            os.close(fd)
-            raise
-    return fd
-
-
-def _open_folder(location: _Location, parent_fd: int, name: str, shown: str) -> int:
-    created = True
-    with _guard(location, shown):
-        try:
-            os.mkdir(name, location.folder_mode, dir_fd=parent_fd)
-        except FileExistsError:
-            created = False
-        before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-        if not stat.S_ISDIR(before.st_mode):
-            raise _path_refused(location, shown)
-        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | _NO_FOLLOW, dir_fd=parent_fd)
-    try:
-        if _identity(os.fstat(fd)) != _identity(before):
-            raise _path_refused(location, shown)
-        if created and not location.in_project:
-            with _guard(location, shown):
-                os.fchmod(fd, _PRIVATE_FOLDER)  # exactly 0700, whatever the umask (FR-065)
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
+        with ProjectAnchor.open(ProjectLayout(location.anchor)) as project:
+            return project.root(RootName.state, create=True)
+    anchor = StateAnchor.open(location.anchor)
+    if isinstance(anchor, PathRefusal):
+        return anchor
+    with anchor:
+        (subfolder,) = location.folder
+        return anchor.subfolder(subfolder, create=True)
 
 
 def _own_folder(location: _Location, folder_fd: int) -> None:
