@@ -1348,3 +1348,83 @@ def test_a_record_writer_and_the_boundary_started_at_once_never_share_a_decision
     assert held == sorted(ids)
     assert sorted(commit_states(lamp_arm)) == sorted(found["boundary"])
     assert store.read_record(lamp_arm).errors == []
+
+
+# --- round 3: a restore found already done is flushed before the journal is deleted -------------------------
+
+
+def fsync_fails_after(monkeypatch: pytest.MonkeyPatch, change: str, name: str) -> list[str]:
+    """The first `os.fsync` after the `os.rename` onto, or the `os.unlink` of, the file `name` raises EIO, as a
+    recovery killed between its namespace change and that change's flush stops there. It gives what failed."""
+    armed: list[str] = []
+    failed: list[str] = []
+    real_fsync, real_change = os.fsync, getattr(os, change)
+
+    def changed(*args: Any, **kwargs: Any) -> None:
+        real_change(*args, **kwargs)
+        if (args[1] if change == "rename" else args[0]) == name:
+            armed.append(name)
+
+    def fsync(fd: int) -> None:
+        if armed:
+            failed.append(armed.pop())
+            raise OSError(errno.EIO, "the flush failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, change, changed)
+    monkeypatch.setattr(os, "fsync", fsync)
+    return failed
+
+
+def _part_target(root: Path) -> tuple[dict[str, str], str, str]:
+    """A new part file, absent before its transaction, which a roll-back removes by `os.unlink`."""
+    part = documents.part("LMP-0099").path
+    text = (root / documents.part("LMP-0001").path).read_text(encoding="utf-8")
+    return {part: text}, part, "unlink"
+
+
+def _product_target(root: Path) -> tuple[dict[str, str], str, str]:
+    """product.yaml, whose earlier bytes a roll-back puts back by `os.rename`."""
+    return changed_pair(root), PRODUCT, "rename"
+
+
+@pytest.mark.parametrize("target", [_product_target, _part_target], ids=["earlier-bytes", "absent-before"])
+def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journal_is_deleted(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, target: Callable[[Path], tuple[dict[str, str], str, str]]
+) -> None:
+    """FR-081's durability (PR #184 review r3, P1): a writer is killed after its first write, and the recovery
+    that follows puts the target back, by a rename of its earlier bytes or an unlink of a file it created, then
+    fails before it flushes that change. The target is as it was in memory only, and the journal stays. The next
+    recovery finds it so and changes nothing, yet flushes every folder of the target's chain before it deletes
+    the journal, so no power loss brings the uncommitted target back with no journal left to undo it."""
+    before = record_files(lamp_arm)
+    writes, path, change = target(lamp_arm)
+    interrupted(lamp_arm, writes, path)
+    assert record_files(lamp_arm) != before
+
+    with monkeypatch.context() as patched:
+        failed = fsync_fails_after(patched, change, Path(path).name)
+        with pytest.raises(RecordTransactionError) as caught:
+            store.recover(lamp_arm)
+    assert failed == [Path(path).name]
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert record_files(lamp_arm) == before  # put back, but not yet flushed
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+
+    events = flush_and_rename_events(monkeypatch)
+    recovered = store.recover(lamp_arm)
+
+    assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
+    assert not [event for event in events if event == ("rename", Path(path).name)]  # nothing left to change
+    [deleted] = [
+        index
+        for index, (kind, name) in enumerate(events)
+        if kind == "rename" and str(name).startswith(store._DISCARD_PREFIX)
+    ]
+    flushed = {event[1] for event in events[:deleted] if event[0] == "fsync"}
+    chain = [lamp_arm, *[lamp_arm / parent for parent in Path(path).parents if parent != Path()]]
+    for folder in chain:
+        status = folder.stat()
+        assert (status.st_dev, status.st_ino) in flushed, folder.relative_to(lamp_arm.parent).as_posix()
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()

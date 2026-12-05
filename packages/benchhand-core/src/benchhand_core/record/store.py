@@ -1974,25 +1974,48 @@ def _restore(root: Path | int, path: str, earlier: bytes | None) -> None:
     """Put the target at `path` back as it was: its earlier bytes, replaced whole unless it holds them already,
     or, for a target that was absent, no file. It is resolved again under the root without following a link; a
     link or a file that isn't regular is refused with `record.path_refused`, and nothing outside the root is read
-    or changed (FR-080)."""
+    or changed (FR-080).
+
+    Every path flushes the target's folder chain before it returns, a target found already as it was included:
+    a recovery killed after its rename or unlink and before that flush leaves the change in memory only, and the
+    retry that finds it done must make it durable before the journal that undoes it can be deleted (PR #184
+    review r3, P1)."""
     if earlier is not None:
         with walk_to(root, path) as walk:
             walk.check_still_placed()
             with contextlib.suppress(RecordTooLargeError):  # past its bound: not the earlier bytes
                 if _read_regular(walk.folder, walk.name, path, byte_limit(path)) == earlier:
+                    _flush_chain(walk.fds)
                     return
             _replace_through(list(walk.fds), list(walk.folders), walk.name, path, earlier)
             _flush_chain(walk.fds[:-1])
         return
     try:
         with walk_to(root, path, create=False) as walk:
-            if _target_mode(walk.folder, walk.name, path) is None:
-                return
-            walk.check_still_placed()
-            os.unlink(walk.name, dir_fd=walk.folder)
-            os.fsync(walk.folder)
-    except FileNotFoundError:
-        return
+            if _target_mode(walk.folder, walk.name, path) is not None:
+                walk.check_still_placed()
+                os.unlink(walk.name, dir_fd=walk.folder)
+            _flush_chain(walk.fds)
+    except FileNotFoundError:  # a folder of the path is gone: flush the part of the chain that is there
+        _flush_present_chain(root, path)
+
+
+def _flush_present_chain(root: Path | int, path: str) -> None:
+    """Flush the folders of `path`'s chain from the root down to the last one that exists, each opened without
+    following a link, so a folder removed since the journal was written is durably gone, and with it the target,
+    before the journal is deleted."""
+    *folders, _ = _plain_parts(path)
+    fds = [os.dup(root) if isinstance(root, int) else os.open(root, _ROOT)]
+    try:
+        for index, folder in enumerate(folders):
+            fd = _open_folder(fds[-1], folder, path, "/".join(folders[: index + 1]))
+            if fd is None:
+                break
+            fds.append(fd)
+        _flush_chain(fds)
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 
 def _unrecoverable(message: str, cause: RecordError | None = None) -> RecordTransactionError:
