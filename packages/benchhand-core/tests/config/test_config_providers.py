@@ -10,6 +10,7 @@ spec 010, FR-074; security S1). These tests stop at the loader's handoff; the la
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from benchhand_core.config import (
     SETTINGS_PROVIDER_UNAUTHORIZED,
     SETTINGS_PROVIDER_UNRESOLVED,
     AuthorizedLocation,
+    ConfigLayer,
     ConfigPaths,
     LoadedConfig,
     ProviderLocations,
@@ -29,6 +31,8 @@ from benchhand_core.config import (
     UnauthorizedReason,
     load_config,
 )
+from benchhand_core.config.lines import Position
+from benchhand_core.config.providers import layer_selection
 from benchhand_core.record.finding import Severity
 
 PIN = "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
@@ -557,3 +561,114 @@ def test_conflicting_pins_through_an_alias_authorize_neither(tmp_path: Path, ali
     ]
     assert [finding.code for finding in loaded.findings] == [SETTINGS_PROVIDER_PIN_CONFLICT] * 2
     _assert_no_location_quoted(loaded, str(manifest), PIN, OTHER_PIN)
+
+
+# --- providers.select: a project narrows the authorized providers by name (spec 009 FR-061; lead ruling A) ---
+
+
+def _select(*names: str) -> str:
+    return "[providers]\nselect = [" + ", ".join(f'"{name}"' for name in names) + "]\n"
+
+
+def _selected_in_config(loaded: LoadedConfig[Any]) -> list[str] | None:
+    assert loaded.config.providers is not None
+    return loaded.config.providers.select
+
+
+def test_no_file_sets_select_so_nothing_narrows(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, user="[providers]\nhook_timeout_s = 600\n", project=""))
+
+    assert loaded.findings == ()
+    assert loaded.providers.selected is None
+
+
+def test_the_user_files_select_stands_when_the_project_sets_none(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, user=_select("solver-casadi", "kernel-local"), project=""))
+
+    assert loaded.providers.selected == {"solver-casadi", "kernel-local"}
+
+
+def test_the_projects_select_overrides_the_users(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, user=_select("solver-casadi"), project=_select("kernel-local")))
+
+    assert loaded.findings == ()
+    assert loaded.providers.selected == {"kernel-local"}
+    assert _selected_in_config(loaded) == ["kernel-local"]
+
+
+def test_an_empty_select_selects_none(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, user=_select("solver-casadi"), project=_select()))
+
+    assert loaded.findings == ()
+    assert loaded.providers.selected == frozenset()
+
+
+def test_select_only_narrows_and_never_authorizes_a_project_location(tmp_path: Path) -> None:
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    _manifest(user_dir / "providers" / "kernel-local")
+    _manifest(tmp_path / "project" / "providers" / "solver-casadi")
+    user = f'[providers]\nmanifests = ["providers/kernel-local/{MANIFEST}"]\n'
+    written = f"providers/solver-casadi/{MANIFEST}"
+    listed = f'[providers]\nmanifests = ["{written}"]\n'
+    baseline = load_config(_paths(tmp_path, user=user, project=listed))
+
+    loaded = load_config(_paths(tmp_path, user=user, project=f'{listed}select = ["solver-casadi"]\n'))
+
+    assert loaded.providers.selected == {"solver-casadi"}
+    assert loaded.providers.authorized == baseline.providers.authorized
+    assert [location.location for location in loaded.providers.authorized] == [
+        f"providers/kernel-local/{MANIFEST}"
+    ]
+    assert loaded.providers.unauthorized == (
+        UnauthorizedLocation(
+            written, _project_file(tmp_path), "benchhand.toml", UnauthorizedReason.PROJECT_ONLY
+        ),
+    )
+    assert [finding.code for finding in loaded.findings] == [SETTINGS_PROVIDER_UNAUTHORIZED]
+
+
+def test_a_refused_select_item_is_dropped_and_never_widens(tmp_path: Path) -> None:
+    project = '[providers]\nselect = [\n  "Not_A_Name",\n  "kernel-local",\n]\n'
+
+    loaded = load_config(_paths(tmp_path, user=_select("solver-casadi", "kernel-local"), project=project))
+
+    assert loaded.providers.selected == {"kernel-local"}
+    assert _selected_in_config(loaded) == ["kernel-local"]
+    (finding,) = loaded.findings
+    assert (finding.code, finding.line, finding.pointer) == (SETTINGS_INVALID_VALUE, 3, "/providers/select/0")
+    assert finding.message.startswith("benchhand.toml line 3: providers.select[0] ")
+    _assert_no_location_quoted(loaded, "Not_A_Name")
+
+
+WHOLE_SELECT_REFUSED = {
+    "a-string": ('[providers]\nselect = "kernel-local"\n', "/providers/select"),
+    "a-name-twice": (_select("kernel-local", "kernel-local"), "/providers/select"),
+    "a-table-that-is-no-table": ("providers = 1\n", "/providers"),
+}
+
+
+@pytest.mark.parametrize(("project", "pointer"), WHOLE_SELECT_REFUSED.values(), ids=WHOLE_SELECT_REFUSED.keys())
+def test_a_select_refused_as_a_whole_selects_none(tmp_path: Path, project: str, pointer: str) -> None:
+    loaded = load_config(_paths(tmp_path, user=_select("solver-casadi", "kernel-local"), project=project))
+
+    assert loaded.providers.selected == frozenset()
+    assert _selected_in_config(loaded) == []
+    assert [(finding.code, finding.pointer) for finding in loaded.findings] == [(SETTINGS_INVALID_VALUE, pointer)]
+    _assert_no_location_quoted(loaded, "kernel-local")
+
+
+def test_a_project_file_that_gives_no_layer_selects_none(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, user=_select("solver-casadi"), project='[providers\nselect = ["x"]\n'))
+
+    assert [finding.code for finding in loaded.unusable] == ["settings.parse_error"]
+    assert loaded.providers.selected == frozenset()
+
+
+def test_a_layer_that_wrote_select_but_lost_it_selects_none(tmp_path: Path) -> None:
+    # The contract check's last resort clears a whole document it can't prune; the key the file wrote still counts.
+    layer = ConfigLayer(
+        _project_file(tmp_path), True, "benchhand.toml", {}, {("providers", "select"): Position(2, 1)}, PIN
+    )
+
+    assert layer_selection(layer) == frozenset()
+    assert layer_selection(replace(layer, positions={("providers",): Position(1, 1)})) is None

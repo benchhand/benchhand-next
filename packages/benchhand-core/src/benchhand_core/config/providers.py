@@ -14,8 +14,15 @@ never among the locations handed to discovery. So is a user location that leaves
 link, or that can't be resolved. Entries count as one manifest file by its device and inode, not by how they
 spell its path. A finding names the key, never the location or a host path (FR-065).
 
-Limit: a project's provider list doesn't narrow the user-authorized set yet. The spec has no selection field
-(gap bhn-fw0s)."""
+The handoff also carries the project's selection, ``providers.select``: the provider names a file narrows the
+authorized providers to. It is an ordinary setting, so the project's value overrides the user's, and no key in
+any file means no selection. The loader reads no manifest, so it can't tell which names exist: spec 010's
+discovery applies the selection after precedence, by the registered manifest's name, and gives
+``settings.provider_not_selectable`` and ``provider.unselected`` (spec 010, FR-043, FR-074; bead bhn-j2yg). A
+selection only narrows and never authorizes: a project location stays unauthorized even when ``select`` names
+its provider. It fails closed: a refused item is dropped and the key still counts as set in its file, a refusal
+of the key as a whole, or of a table that holds it, selects none, and a file that exists but gave no layer
+selects none, so a refusal never lets the layer below widen the selection (lead ruling, 2026-12-06)."""
 
 from __future__ import annotations
 
@@ -39,6 +46,9 @@ _TABLE = "providers"
 _KEY = "manifests"
 MANIFESTS: KeyPath = (_TABLE, _KEY)
 """Where ``benchhand.toml`` lists the manifest locations: ``providers.manifests``."""
+_SELECT_KEY = "select"
+SELECT: KeyPath = (_TABLE, _SELECT_KEY)
+"""Where ``benchhand.toml`` narrows the providers by name: ``providers.select``."""
 
 SETTINGS_PROVIDER_UNAUTHORIZED = "settings.provider_unauthorized"
 """A manifest location that only the project's file names, so it stays unstarted until the user's file names it."""
@@ -105,10 +115,14 @@ class UnauthorizedLocation:
 @dataclass(frozen=True)
 class ProviderLocations:
     """The loader's handoff to spec 010's discovery: the authorized locations, user file order, and apart from
-    them the read-only list of the locations it didn't authorize, each with its reason."""
+    them the read-only list of the locations it didn't authorize, each with its reason, and the selection."""
 
     authorized: tuple[AuthorizedLocation, ...] = ()
     unauthorized: tuple[UnauthorizedLocation, ...] = ()
+    selected: frozenset[str] | None = None
+    """The provider names of ``providers.select``, the project's over the user's, which discovery applies by the
+    registered manifest's name; ``None`` when no file sets the key, so every authorized provider is used. An
+    empty set selects none. It narrows the authorized providers and authorizes none (spec 009, FR-061)."""
 
 
 @dataclass(frozen=True)
@@ -142,6 +156,48 @@ def without_project_manifests(data: dict[str, Any], *, in_project: bool) -> dict
     return {**data, _TABLE: kept}
 
 
+def layer_selection(layer: ConfigLayer) -> frozenset[str] | None:
+    """The provider names ``layer``'s file selects, or ``None`` when it doesn't set ``providers.select``. The
+    contract check dropped each refused item, so what is left is selected. A file that wrote the key, or a table
+    holding it, but has no list left there, because the contract refused it as a whole, selects none: a refusal
+    is never absent (fail closed)."""
+    table = layer.values.get(_TABLE)
+    items = table.get(_SELECT_KEY) if isinstance(table, dict) else None
+    if isinstance(items, list):
+        return frozenset(item for item in items if isinstance(item, str))
+    refused = any(_on_select(parts) for parts, _ in layer.refusals)
+    written = any(parts[: len(SELECT)] == SELECT for parts in layer.positions)
+    return frozenset() if refused or written else None
+
+
+def with_closed_selection(data: dict[str, Any], layer: ConfigLayer | None) -> dict[str, Any]:
+    """``data`` for the merge with a refused ``providers.select`` standing as an empty list, so the merged config
+    never shows the layer below's wider list in its place, as the handoff never does."""
+    table = data.get(_TABLE)
+    has_list = isinstance(table, dict) and _SELECT_KEY in table
+    if layer is None or has_list or layer_selection(layer) is None:
+        return data
+    kept = table if isinstance(table, dict) else {}
+    return {**data, _TABLE: {**kept, _SELECT_KEY: []}}
+
+
+def _on_select(parts: KeyPath) -> bool:
+    """Whether a refusal at ``parts`` is of ``providers.select``, an item of it, or a table that holds it."""
+    return parts[: len(SELECT)] == SELECT[: len(parts)]
+
+
+def _selection(layers: Sequence[ConfigLayer], *, unusable: bool) -> frozenset[str] | None:
+    """The selection of the last layer that sets ``providers.select``, the project's over the user's. A file that
+    exists but gave no layer may have set it, so then nothing is selected (fail closed)."""
+    if unusable:
+        return frozenset()
+    selected: frozenset[str] | None = None
+    for layer in layers:
+        chosen = layer_selection(layer)
+        selected = selected if chosen is None else chosen
+    return selected
+
+
 @dataclass
 class _Handoff:
     """The handoff being built: the user's resolved entries by manifest file identity, in file order, and what was
@@ -165,9 +221,12 @@ class _Named:
     location: AuthorizedLocation
 
 
-def provider_locations(layers: Sequence[ConfigLayer]) -> tuple[ProviderLocations, list[Finding]]:
-    """The handoff from each layer's valid ``providers.manifests``, and a finding for each refused location. The
-    user's layers authorize; a project location is handed over only as the user's location it resolves to."""
+def provider_locations(
+    layers: Sequence[ConfigLayer], *, unusable: bool = False
+) -> tuple[ProviderLocations, list[Finding]]:
+    """The handoff from each layer's valid ``providers.manifests`` and ``providers.select``, and a finding for each
+    refused location. The user's layers authorize; a project location is handed over only as the user's location
+    it resolves to. ``unusable`` says a file exists that gave no layer, so its selection is unknown."""
     handoff = _Handoff()
     for layer in (layer for layer in layers if not layer.in_project):
         for entry in _entries(layer):
@@ -182,7 +241,8 @@ def provider_locations(layers: Sequence[ConfigLayer]) -> tuple[ProviderLocations
         for entry in _entries(layer):
             _select(handoff, layer, entry)
     found = tuple(location for location in authorized if location is not None)
-    return ProviderLocations(found, tuple(handoff.unauthorized)), handoff.findings
+    selected = _selection(layers, unusable=unusable)
+    return ProviderLocations(found, tuple(handoff.unauthorized), selected), handoff.findings
 
 
 def _select(handoff: _Handoff, layer: ConfigLayer, entry: _Entry) -> None:

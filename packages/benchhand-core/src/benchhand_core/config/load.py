@@ -7,7 +7,8 @@ of each finding (spec 009, FR-061 and FR-063; research R6).
 
 Each file is validated by itself as a partial config before the merge, so a valid project value can't hide a
 broken user value (critique C9). A value that fails the contract is dropped from its file, so the layer below
-gives the setting. A finding names the file, the line, the key and what the contract expects, and never copies
+gives the setting; ``providers.select`` is the exception, which a refusal never lets the layer below widen
+(``providers.py``). A finding names the file, the line, the key and what the contract expects, and never copies
 the value, the source text or a full host path (security S3, FR-065)."""
 
 from __future__ import annotations
@@ -30,7 +31,12 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
 from benchhand_core.config.oserror import errno_name
-from benchhand_core.config.providers import ProviderLocations, provider_locations, without_project_manifests
+from benchhand_core.config.providers import (
+    ProviderLocations,
+    provider_locations,
+    with_closed_selection,
+    without_project_manifests,
+)
 from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.record.finding import Severity
 
@@ -106,8 +112,9 @@ class LoadedConfig[ModelT: ContractModel]:
     layers: tuple[ConfigLayer, ...] = ()
     providers: ProviderLocations = ProviderLocations()
     """The handoff to spec 010's discovery: the manifest locations the user's file authorized, each resolved
-    under its root, and the read-only list of those the loader didn't authorize (FR-061; spec 010, FR-074).
-    Discovery reads this, never ``config.providers.manifests``."""
+    under its root, the read-only list of those the loader didn't authorize, and the selection of
+    ``providers.select`` (FR-061; spec 010, FR-074). Discovery reads this, never ``config.providers.manifests``
+    or ``config.providers.select``."""
     reads: tuple[ConfigRead, ...] = ()
     unusable: tuple[Finding, ...] = ()
     """The loader's finding for each file that exists and gave no layer: it couldn't be read, was refused before
@@ -246,12 +253,13 @@ def load_config(
         reads.append(read)
         data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
-        merged = _merge(merged, without_project_manifests(data, in_project=source.in_project))
+        own = with_closed_selection(without_project_manifests(data, in_project=source.in_project), layer)
+        merged = _merge(merged, own)
         if layer is not None:
             layers.append(layer)
         else:
             unusable.extend(found)
-    handoff, refused = provider_locations(layers)
+    handoff, refused = provider_locations(layers, unusable=bool(unusable))
     findings.extend(refused)
     return LoadedConfig(
         config=model.model_validate(merged),
