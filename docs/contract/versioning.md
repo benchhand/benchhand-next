@@ -119,7 +119,7 @@ So any edit to the contract or its doc-set within the version step, and a compar
 
 Each document is read as raw bytes, at most `MAX_FILE_BYTES` = 1048576 (1 MiB), charged before any decoding: a read asks for one byte more than the bound and refuses when it gets it. The bound covers every file the check reads, the allowance files included. The largest published contract, `record/manufacturing-capabilities.schema.json`, is 72484 bytes; `tests/test_contracts_gen_breaking_digest.py` records it. Canonical JSON is at most six times the bytes read (a raw DEL becomes `\u007f`), which a property test checks, so nothing is serialised past a known multiple of the bound.
 
-The digest binds JSON values, not bytes, so a document must have one reading. No allowance can apply to any change in a contract when a document of its doc-set, on either side:
+The digest hashes each document's JSON value, so a document must have exactly one reading. No allowance can apply to any change in a contract when a document of its doc-set, on either side:
 
 - can't be found, opened or read, or isn't a regular file;
 - is over the byte bound;
