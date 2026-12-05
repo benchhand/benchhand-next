@@ -5,13 +5,14 @@
 """Named, exact allowances for the breaking-change check (docs/contract/versioning.md, Allowed changes).
 
 Each file under ``ALLOW_DIR`` holds the allowances for one contract, and each allowance names one
-reported change by six keys: the contract path, the JSON pointer, the rule ID, the ``x-version`` before
-and after, and the fingerprint of the resolved content at the pointer on both sides
-(:mod:`contracts_gen.breaking_fingerprint`). A reported change is allowed only by an allowance that
-matches all six exactly; a change that has no fingerprint takes none. An allowance that matches
-no reported change is an error, so that none outlives the change it was written for. A malformed file is
-an error too, never skipped, and its diagnostics are fixed text: they name the file, the entry index and
-the key path, never a value read from it.
+reported change by six match keys: the contract path, the JSON pointer, the rule ID, the ``x-version``
+before and after, and the fingerprint, the digest of the contract's whole version transition: its document
+and every document it references, on both sides (:mod:`contracts_gen.breaking_digest`). Two more keys,
+``reason`` and ``ruling``, record why and who approved it. A reported change is allowed only by an
+allowance that matches all six exactly; a contract whose transition has no digest takes none. An allowance
+that matches no reported change is an error, so that none outlives the change it was written for. A
+malformed file is an error too, never skipped, and its diagnostics are fixed text: they name the file, the
+entry index and the key path, never a value read from it.
 
 The allowance format is a tool-internal config of the contract generator, not a message or record
 shape, so ADR-0017's "contracts/ is the only source of shapes" doesn't cover it (ADR-0017,
@@ -25,8 +26,7 @@ import re
 import stat
 import sys
 import tomllib
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Self
 from urllib.parse import quote
@@ -34,7 +34,17 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 
 from .breaking import BreakingChange, ContractReport, compare_contracts, contracts_against
-from .breaking_fingerprint import Unfingerprintable, fingerprint
+from .breaking_digest import (
+    CONTRACT,
+    Inapplicable,
+    ReadFault,
+    Side,
+    base_side,
+    read_regular,
+    resolve_commit,
+    transition_digest,
+    tree_side,
+)
 from .sources import SCHEMA_SUFFIX
 
 ALLOW_DIR = "tools/gen/breaking-allow"
@@ -46,10 +56,9 @@ MAX_VERSION_DIGITS = 9
 VERSION_PART = rf"(0|[1-9][0-9]{{0,{MAX_VERSION_DIGITS - 1}}})"
 VERSION = re.compile(rf"{VERSION_PART}\.{VERSION_PART}\.{VERSION_PART}")
 """An ``x-version``: MAJOR.MINOR.PATCH, with no pre-release or build part."""
-SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
-CONTRACT = re.compile(rf"{SEGMENT}(/{SEGMENT})*{re.escape(SCHEMA_SUFFIX)}")
-"""A published contract path: ``/``-separated segments that don't start with a dot, ending in
-``.schema.json``."""
+POINTER = re.compile(r"(/([^~/]|~[01])*)*")
+"""An RFC 6901 JSON pointer: ``""``, or ``/``-prefixed reference tokens whose only escapes are ``~0`` and
+``~1``. Its syntax only: an allowance's pointer matches a report's by exact string."""
 RULE = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
 FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
@@ -58,7 +67,9 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 SAFE_KEY_PLACEHOLDER = "<unknown key>"
 TOML_POSITION = re.compile(r"\(at line ([0-9]+), column ([0-9]+)\)$")
 NOT_A_CONTRACT = "not a contract path below the schemas directory (*.schema.json)"
-NOT_A_POINTER = "a JSON pointer is empty or starts with '/', with no control character"
+NOT_A_POINTER = (
+    "a JSON pointer is empty or starts with '/', escapes '~' only as ~0 or ~1, and has no control character"
+)
 NOT_A_RULE = "not a rule ID (lowercase words joined by '-')"
 NOT_A_VERSION = f"an x-version is MAJOR.MINOR.PATCH, each part at most {MAX_VERSION_DIGITS} digits"
 NOT_A_FINGERPRINT = "a fingerprint is a sha256 digest: 64 lowercase hex digits"
@@ -76,7 +87,7 @@ NOT_PARSED = "not valid TOML, or a value past what the TOML parser can read"
 
 Key = tuple[str, str, str, str | None, str | None, str | None]
 """Contract path, JSON pointer, rule ID, from-version, to-version and fingerprint; a report's absent
-version, and the fingerprint of a change that has none, is ``None``, which no allowance has."""
+version, and the digest of a transition that has none, is ``None``, which no allowance has."""
 
 
 class AllowlistError(Exception):
@@ -96,8 +107,8 @@ class Allowance(BaseModel):
     from_version: str
     to_version: str
     fingerprint: str
-    """:func:`~contracts_gen.breaking_fingerprint.fingerprint` of the change, as the check prints it for
-    an unallowed change."""
+    """:func:`~contracts_gen.breaking_digest.transition_digest` of the contract's transition, as the check
+    prints it for an unallowed change."""
     reason: str
     """One line: why the change refuses no instance that the old schema accepted."""
     ruling: str
@@ -113,7 +124,7 @@ class Allowance(BaseModel):
     @field_validator("pointer")
     @classmethod
     def _is_pointer(cls, value: str) -> str:
-        if (value and not value.startswith("/")) or CONTROL.search(value):
+        if CONTROL.search(value) or not POINTER.fullmatch(value):
             raise ValueError(NOT_A_POINTER)
         return value
 
@@ -208,28 +219,33 @@ class Verdict:
 
 @dataclass(frozen=True)
 class Comparison:
-    """The contracts at the base and in the working tree, and the reports comparing them."""
+    """Where each side reads its documents, and the reports comparing them."""
 
-    old: Mapping[str, Any]
-    new: Mapping[str, Any]
+    before: Side
+    after: Side
     reports: list[ContractReport]
+    digests: dict[str, str | Inapplicable] = field(default_factory=dict)
+    """Each contract's transition digest, or why it has none, once computed."""
 
     def key(self, report: ContractReport, change: BreakingChange) -> Key:
+        digest = self.digest(report.rel_path)
         return (
             report.rel_path,
             change.pointer,
             change.rule,
             report.old_version,
             report.new_version,
-            self.digest(report.rel_path, change.pointer),
+            digest if isinstance(digest, str) else None,
         )
 
-    def digest(self, contract: str, pointer: str) -> str | None:
-        """The change's fingerprint, or ``None`` when it has none (fail closed)."""
-        try:
-            return fingerprint(self.old, self.new, contract, pointer)
-        except Unfingerprintable:
-            return None
+    def digest(self, contract: str) -> str | Inapplicable:
+        """The contract's transition digest, or why it has none (fail closed)."""
+        if contract not in self.digests:
+            try:
+                self.digests[contract] = transition_digest(contract, self.before, self.after)
+            except Inapplicable as error:
+                self.digests[contract] = error
+        return self.digests[contract]
 
 
 def allow_file_name(contract: str) -> str:
@@ -299,8 +315,9 @@ def run_check(repo_root: Path, base: str | None, allow_dir: Path) -> int:
         return 1
     if base is None:
         return _no_base(entries)
-    old, new = contracts_against(repo_root, base)
-    comparison = Comparison(old, new, compare_contracts(old, new))
+    commit = resolve_commit(repo_root, base)
+    old, new = contracts_against(repo_root, commit)
+    comparison = Comparison(base_side(repo_root, commit, old), tree_side(repo_root, new), compare_contracts(old, new))
     verdict = apply_allowances(comparison, entries)
     _print_applied(verdict.applied)
     failed = _print_unallowed(comparison, verdict.reports, base)
@@ -343,13 +360,9 @@ def _read_regular(allow_dir: Path, name: str) -> bytes:
     if not stat.S_ISREG(mode):
         raise AllowlistError(f"{label}: not a regular file")
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError as error:
-        raise AllowlistError(f"{label}: can't be opened as a regular file") from error
-    with os.fdopen(descriptor, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            raise AllowlistError(f"{label}: not a regular file")
-        return handle.read()
+        return read_regular(path)
+    except ReadFault as fault:
+        raise AllowlistError(f"{label}: {fault}") from None
 
 
 def _parse_file(name: str, content: bytes) -> list[Entry]:
@@ -446,15 +459,15 @@ def _print_unallowed(comparison: Comparison, reports: list[ContractReport], base
 def _hint(comparison: Comparison, report: ContractReport, change: BreakingChange) -> str | None:
     """The keys an allowance for ``change`` needs, fingerprint included, when one can apply at all.
 
-    Fixed text and the six keys, each an ASCII TOML basic string; no schema content. A change with no
-    fingerprint, or whose pointer no TOML string can hold, gets fixed text and no keys.
+    Fixed text and the six keys, each an ASCII TOML basic string; no schema content. A change whose
+    contract's transition has no digest, or whose pointer no TOML string can hold, gets fixed text and no
+    keys.
     """
     if not _allowable(report):
         return None
-    try:
-        printed = fingerprint(comparison.old, comparison.new, report.rel_path, change.pointer)
-    except Unfingerprintable as error:
-        return f"    no allowance can apply to this change: {error}"
+    printed = comparison.digest(report.rel_path)
+    if isinstance(printed, Inapplicable):
+        return f"    no allowance can apply to this change: {printed}"
     names = ("contract", "pointer", "rule", "from_version", "to_version", "fingerprint")
     values = (report.rel_path, change.pointer, change.rule, report.old_version, report.new_version, printed)
     strings = [_toml_string(value or "") for value in values]
@@ -515,13 +528,12 @@ def _stale_cause(comparison: Comparison, allowance: Allowance) -> str:
         return "to_version is not the contract's x-version in the working tree"
     if not any((c.pointer, c.rule) == (allowance.pointer, allowance.rule) for c in report.changes):
         return "no change at that pointer with that rule"
-    try:
-        fingerprint(comparison.old, comparison.new, allowance.contract, allowance.pointer)
-    except Unfingerprintable as error:
-        return f"no allowance can apply to this change: {error}"
+    digest = comparison.digest(allowance.contract)
+    if isinstance(digest, Inapplicable):
+        return f"no allowance can apply to this change: {digest}"
     return (
-        "the fingerprint differs: the content at the pointer changed, or the base holds other content; "
-        "copy the fingerprint the check prints for the change"
+        "the fingerprint differs: the contract, or a document it references, changed since the allowance "
+        "was written, or the base holds other content; copy the fingerprint the check prints for the change"
     )
 
 
