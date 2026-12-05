@@ -77,6 +77,7 @@ __all__ = [
     "Breach",
     "Held",
     "check",
+    "check_child",
     "describe",
     "make_folder",
     "mutating",
@@ -262,6 +263,19 @@ def check(chain: Held) -> None:
             raise _breach(chain, index, *refused)
         if below is not None:
             _placed(chain, index, below)
+
+
+def check_child(chain: Held, fd: int, name: str) -> Held:
+    """The guarded walk of an EXISTING child (PR #207 round 5): `chain` with the entry `name`, held as `fd` (a folder
+    or a file, opened without following a link), below its last folder, after `check` of the whole of it: every
+    folder from `/` down, then the child's own owner, mode, ACL and mount, and that `name` in its folder still gives
+    `fd`, by device and inode. Every route that reads, replays, installs from, unlinks in or prunes a child that it
+    didn't just make calls this on the child, and on each folder and file nested in it, before any byte of it is
+    read, installed or unlinked: a child another local user could change raises `Breach` with
+    `ANCESTRY_UNPROTECTED` and is never skipped. The chain borrows `fd`; the caller closes it."""
+    child = chain.below((fd,), (name,))
+    check(child)
+    return child
 
 
 def _breach(chain: Held, index: int, why: str, errno_name: str | None) -> Breach:
@@ -462,6 +476,7 @@ _USER_OBJ, _USER, _GROUP_OBJ, _GROUP, _MASK, _OTHER = 0x01, 0x02, 0x04, 0x08, 0x
 _TAGS = frozenset({_USER_OBJ, _USER, _GROUP_OBJ, _GROUP, _MASK, _OTHER})
 _ONCE = (_USER_OBJ, _GROUP_OBJ, _OTHER)  # a valid POSIX ACL holds each exactly once
 _ACL_WRITE = 0x02
+_ACL_PERMS = 0o7  # read, write and execute: the only bits an entry's permission field holds
 
 
 @functools.cache
@@ -537,14 +552,17 @@ def _posix_acl(value: bytes, owner: int) -> str | None:
 
 
 def _posix_shape(value: bytes) -> list[tuple[int, int, int]] | None:
-    """The entries of `value`, None unless it is a whole POSIX ACL as the kernel stores one: version 2, known
-    tags, the owner, owning-group and other entries exactly once each, at most one mask, and a mask whenever a
-    named user or group entry is present. A header with no entries is no ACL the kernel writes, so it refuses."""
+    """The entries of `value`, None unless it is a whole POSIX ACL as the kernel stores one: version 2, a size of
+    the header and whole 8-byte entries, known tags, permission bits within `0o7`, the owner, owning-group and other
+    entries exactly once each, at most one mask, and a mask whenever a named user or group entry is present. A
+    header with no entries is no ACL the kernel writes, so it refuses."""
     if len(value) < 4 or (len(value) - 4) % 8:
         return None
     if struct.unpack_from("<I", value)[0] != _ACL_VERSION:
         return None
     entries = list(struct.iter_unpack("<HHI", value[4:]))
+    if any(perm & ~_ACL_PERMS for _tag, perm, _ident in entries):
+        return None
     tags = [tag for tag, _perm, _ident in entries]
     if any(tag not in _TAGS for tag in tags) or any(tags.count(tag) != 1 for tag in _ONCE):
         return None

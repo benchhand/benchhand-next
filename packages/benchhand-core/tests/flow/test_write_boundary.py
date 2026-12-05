@@ -43,6 +43,7 @@ from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import flow_lock, read_decision
 from benchhand_core.storage.ancestry import Held
+from benchhand_core.storage.bounds import Budgets, WalkStopped
 
 PRODUCT = documents.PRODUCT.path
 SOURCE = "DR-003-press-fit-pivot-pins.md"  # the lamp-arm decision each write records again, under a new id
@@ -55,6 +56,16 @@ _SPAWN = multiprocessing.get_context("spawn")
 
 def make_boundary(root: Path) -> WriteBoundary:
     return WriteBoundary(root, RecordStoreDecisionWriter())
+
+
+def small_budgets(monkeypatch: pytest.MonkeyPatch, **values: int) -> None:
+    """Lower the registry's walk budgets `values` for every `Budgets.from_registry` call from now on."""
+    real = Budgets.from_registry
+
+    def from_registry(*args: Any, **kwargs: Any) -> Budgets:
+        return dataclasses.replace(real(*args, **kwargs), **values)
+
+    monkeypatch.setattr(Budgets, "from_registry", from_registry)
 
 
 def the_decision(root: Path) -> Decision:
@@ -697,17 +708,23 @@ def test_a_protected_settled_tree_is_still_pruned_whole(lamp_arm: Path) -> None:
     assert not settled.exists()
 
 
-def test_a_tree_past_the_removal_depth_is_kept(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Past the registry's `storage.max_walk_depth` (monkeypatched to 1) the rest is kept, never removed
-    unchecked."""
-    monkeypatch.setattr(commits_module, "_remove_depth", lambda: 1)
+def test_a_tree_past_the_removal_depth_refuses_the_prune_and_keeps_it_whole(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the registry's `storage.max_walk_depth` (lowered to 1 through `Budgets.from_registry`) the prune
+    refuses with `storage.budget_exceeded` naming the budget, and removes nothing: the whole tree is counted
+    before anything in it is unlinked (PR #207 round 5, finding 4)."""
     assert write(lamp_arm, moved_text(lamp_arm)).written
+    small_budgets(monkeypatch, max_walk_depth=1)
     settled = lamp_arm / FLOW / "settled" / NEW_ID
     (settled / "a" / "b" / "c").mkdir(parents=True)
+    before = files_under(settled)
     later = time.time() + (SETTLED_RETENTION_DAYS + 1) * 86_400
-    with flow_lock(lamp_arm):
-        assert prune(lamp_arm, later) == ()
-    assert (settled / "a" / "b").is_dir()
+    with flow_lock(lamp_arm), pytest.raises(WalkStopped) as caught:
+        prune(lamp_arm, later)
+    assert caught.value.finding.code == "storage.budget_exceeded"
+    assert "storage.max_walk_depth" in caught.value.finding.message
+    assert files_under(settled) == before and (settled / "a" / "b" / "c").is_dir()
 
 
 def test_a_shared_effect_folder_supersedes_the_commit_with_the_finding(lamp_arm: Path) -> None:

@@ -126,9 +126,12 @@ __all__ = [
     "CancelToken",
     "OperationCancelled",
     "Tree",
+    "WalkStopped",
     "assemble",
     "disk_full",
+    "listed",
     "read_manifest",
+    "remove_folder",
     "walk",
 ]
 
@@ -255,6 +258,13 @@ def _changed() -> Finding:
     return _finding(
         PATH_REFUSED,
         "An entry of the assembly folder was moved or replaced while it was held, so the cleanup stopped there.",
+    )
+
+
+def _moved() -> Finding:
+    return _finding(
+        PATH_REFUSED,
+        "An entry of a folder being removed was moved or replaced while it was held, so nothing more was removed.",
     )
 
 
@@ -915,17 +925,48 @@ class _Removal:
         self.seen = 0
 
     def empty(self, held: ancestry.Held, depth: int) -> Finding | None:
-        """Remove every entry of the last folder of `held`, `depth` levels below the assembly folder, under
-        `ancestry.mutating` with that folder's chain."""
-        names = self._names(held.fd)
-        if isinstance(names, Finding):
-            return names
+        """Remove every entry of the last folder of `held`, `depth` levels below the folder removed, under
+        `ancestry.mutating` with that folder's chain, which checks it before it is listed."""
         with ancestry.mutating(held):
+            names = self._names(held.fd)
+            if isinstance(names, Finding):
+                return names
             for name in names:
                 stopped = self._remove(held, name, depth)
                 if stopped is not None:
                     return stopped
         return None
+
+    def count(self, held: ancestry.Held, depth: int) -> Finding | None:
+        """Walk the tree below the last folder of `held` against the budgets and remove nothing: each folder passes
+        the guarded walk (`ancestry.check`) before it is listed, each listing counts its entries as it takes them and
+        stops at the first past `max_walk_entries`, and a folder past `max_walk_depth` stops it."""
+        ancestry.check(held)
+        names = self._names(held.fd)
+        if isinstance(names, Finding):
+            return names
+        for name in names:
+            stopped = self._count_entry(held, name, depth)
+            if stopped is not None:
+                return stopped
+        return None
+
+    def _count_entry(self, held: ancestry.Held, name: str, depth: int) -> Finding | None:
+        try:
+            found = os.stat(name, dir_fd=held.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISDIR(found.st_mode):
+            return None
+        if depth + 1 > self.budgets.max_walk_depth:
+            return _exceeded(MAX_WALK_DEPTH, "removal").finding
+        child = os.open(name, _FOLDER_FLAGS, dir_fd=held.fd)
+        try:
+            if _identity(os.fstat(child)) != _identity(found):
+                return _moved()
+            return self.count(held.below((child,), (name,)), depth + 1)
+        finally:
+            os.close(child)
 
     def _names(self, fd: int) -> list[str] | Finding:
         names: list[str] = []
@@ -959,3 +1000,52 @@ class _Removal:
         # Same-owner identity is where this check stops: a same-user process counts as the user (FR-063).
         os.rmdir(name, dir_fd=fd)
         return None
+
+
+class WalkStopped(Exception):
+    """A bounded walk of an existing folder that stopped, `remove_folder` or `listed`: `finding` is
+    `storage.budget_exceeded`, naming the budget, or `storage.path_refused` for an entry moved while it was held,
+    each with a fixed message. A stop at a budget comes before anything is removed."""
+
+    def __init__(self, finding: Finding) -> None:
+        super().__init__(finding.message)
+        self.finding = finding
+
+
+def listed(chain: ancestry.Held, budgets: Budgets) -> list[str]:
+    """The names in the last folder of `chain`, an existing folder of storage's own state, after `ancestry.check`
+    of the chain: counted as they are taken, and stopped with `WalkStopped` at the first past
+    `storage.max_walk_entries`, so no listing of it is unbounded. A breach raises `ancestry.Breach`."""
+    ancestry.check(chain)
+    names = _Removal(budgets)._names(chain.fd)
+    if isinstance(names, Finding):
+        raise WalkStopped(names)
+    return names
+
+
+def remove_folder(chain: ancestry.Held, name: str, budgets: Budgets) -> None:
+    """Remove the existing folder `name` in the last folder of `chain` and everything in it, through the bounded
+    descriptor walker (`_Removal`); a name already gone is left gone. The folder is opened without following a
+    link, must be the entry its no-follow `stat` found, and passes the guarded walk of an existing child
+    (`ancestry.check_child`) before it is listed. The whole tree is then walked and counted against `budgets`, the
+    registry's `storage.max_walk_entries` and `storage.max_walk_depth`, each folder checked before it is listed
+    and each listing stopped at the first entry past the entry budget, and only a tree inside both is removed,
+    every unlink and `rmdir` under `ancestry.mutating` with the chain of the folder it changes. A folder another
+    local user could change raises `ancestry.Breach`; a budget, or an entry moved while it was held, raises
+    `WalkStopped`. Either way what is left stays, so a retry once the folder is fixed removes it."""
+    try:
+        found = os.stat(name, dir_fd=chain.fd, follow_symlinks=False)
+        fd = os.open(name, _FOLDER_FLAGS, dir_fd=chain.fd)
+    except FileNotFoundError:
+        return
+    try:
+        if _identity(os.fstat(fd)) != _identity(found):
+            raise WalkStopped(_moved())
+        held = ancestry.check_child(chain, fd, name)
+        stopped = _Removal(budgets).count(held, 0) or _Removal(budgets).empty(held, 0)
+        if stopped is not None:
+            raise WalkStopped(stopped)
+    finally:
+        os.close(fd)
+    with ancestry.mutating(chain), contextlib.suppress(FileNotFoundError):
+        os.rmdir(name, dir_fd=chain.fd)

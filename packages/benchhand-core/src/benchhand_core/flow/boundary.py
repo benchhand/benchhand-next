@@ -111,6 +111,7 @@ from benchhand_core.record.store import (
     next_decision_id,
     settle_journal,
 )
+from benchhand_core.storage.bounds import WalkStopped
 
 _CHANGED = "this file changed after the call read it"
 _STALE_PARENT = "another flow write settled after the call read the record"
@@ -459,7 +460,7 @@ class WriteBoundary:
             return WriteOutcome(None, taken, state.recovery)
         settled, findings = self._complete(commit, _SWAP)
         if settled is CommitState.done:
-            return WriteOutcome(commit.decision_id, (), state.recovery)
+            return WriteOutcome(commit.decision_id, findings, state.recovery)
         return WriteOutcome(None, findings, state.recovery)
 
     def _complete(self, commit: Commit, message: str) -> tuple[CommitState, tuple[Finding, ...]]:
@@ -478,8 +479,7 @@ class WriteBoundary:
             return self._supersede(commit, _conflicts([occupied.path], _MARKER))
         except AncestryUnprotectedError as refused:
             return self._supersede(commit, tuple(refused.findings()))
-        self._keep_aside(commit)
-        return CommitState.done, ()
+        return CommitState.done, self._keep_aside(commit)
 
     def _supersede(
         self, commit: Commit, findings: tuple[Finding, ...]
@@ -495,15 +495,28 @@ class WriteBoundary:
             return CommitState.unsettled, (*findings, *refused.findings())
         return CommitState.superseded, findings
 
-    def _keep_aside(self, commit: Commit) -> None:
-        """Move a done commit's set-aside files to `settled/`, then prune; a set-aside name that is a link
-        stays where it is, and so does anything below a folder the choke point refuses: the commit is done, and
-        the next recovery moves or prunes it once the folder is protected again."""
+    def _keep_aside(self, commit: Commit) -> tuple[Finding, ...]:
+        """Move a done commit's set-aside files to `settled/`, then prune, and give what refused either. A set-aside
+        name that is a link stays where it is. A folder the guarded walk refuses, or a tree past a walk budget, is
+        never skipped: its finding is given, the commit stays done, and the next recovery gives it again, refusing
+        that call's commit, until the folder is fixed and the move or prune settles (PR #207 round 5)."""
+        findings: list[Finding] = []
         for path in commit.targets:
-            with contextlib.suppress(FlowFileError, AncestryUnprotectedError):
+            try:
                 keep_aside(self.root, commit, path)
-        with contextlib.suppress(AncestryUnprotectedError):
+            except FlowFileError:
+                continue
+            except AncestryUnprotectedError as refused:
+                findings.extend(refused.findings())
+        if findings:
+            return tuple(findings)
+        try:
             prune(self.root)
+        except AncestryUnprotectedError as refused:
+            return tuple(refused.findings())
+        except WalkStopped as stopped:
+            return (stopped.finding,)
+        return ()
 
     def _recover(self) -> Recovery | None:
         """Settle the newest commit; only the newest can be unsettled. A done one's set-aside files a crash
@@ -521,8 +534,8 @@ class WriteBoundary:
         except _UNREADABLE:
             return self._recover_damaged(key, state)
         if state is CommitState.done:
-            self._keep_aside(commit)
-            return None
+            findings = self._keep_aside(commit)
+            return Recovery(key, state, findings) if findings else None
         if state is CommitState.superseded:
             return None
         if state is CommitState.conflicted:

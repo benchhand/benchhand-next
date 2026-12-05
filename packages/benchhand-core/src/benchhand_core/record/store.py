@@ -158,6 +158,7 @@ from benchhand_core.record.model import (
     as_json,
 )
 from benchhand_core.storage import ancestry
+from benchhand_core.storage.bounds import Budgets, WalkStopped, listed, remove_folder
 from benchhand_core.storage.fences import (
     FenceNotRegularError,
     fd_fence,
@@ -1836,22 +1837,30 @@ def _taken_decision_ids(root: Path | ancestry.Held) -> set[str]:
     taken = {
         found[0] for name in _listing(root, documents.DECISIONS_DIR) if (found := DECISION_ID.match(name))
     }
-    return taken | {name for name in _listing(root, FLOW_COMMITS) if _DECISION_ONLY.fullmatch(name)}
+    return taken | {name for name in _listing(root, FLOW_COMMITS, guard=True) if _DECISION_ONLY.fullmatch(name)}
 
 
-def _listing(root: Path | ancestry.Held, path: str) -> list[str]:
-    """The names in the folder at `path`, reached without following a link; none when it is absent."""
+def _listing(root: Path | ancestry.Held, path: str, *, guard: bool = False) -> list[str]:
+    """The names in the folder at `path`, reached without following a link; none when it is absent. With `guard`,
+    for the flow's own commits, whose names decide the next decision id a writer takes, the folder passes the
+    guarded walk of an existing child before it is listed and the listing is bounded by `storage.max_walk_entries`
+    (`storage.bounds.listed`). The decisions folder is the user's record, which reads take as it stands (FR-063):
+    a decision written there passes the choke point."""
     try:
         with walk_to(root, path, create=False) as walk:
             fd = _open_folder(walk.folder, walk.name, path, path)
             if fd is None:
                 return []
             try:
-                return os.listdir(fd)
+                if not guard:
+                    return os.listdir(fd)
+                return listed(_check_child(walk.held, fd, walk.name, path), Budgets.from_registry())
             finally:
                 os.close(fd)
     except FileNotFoundError:
         return []
+    except WalkStopped as stopped:
+        raise RecordError(path, stopped.finding.message, code=stopped.finding.code) from None
     except OSError as failure:
         raise RecordError(path, _read_failure(failure)) from None
 
@@ -1866,7 +1875,7 @@ def _transaction_state(root: Path) -> tuple[bytes | None, bool]:
     try:
         with walk_to(root, TXN_LOCK, create=False) as walk:
             present = _exists(walk.folder, _JOURNAL_NAME)
-            generation = _read_regular(walk.folder, _GENERATION_NAME, TXN_GENERATION, _GENERATION_LIMIT)
+            generation = _read_child(walk.held, _GENERATION_NAME, TXN_GENERATION, _GENERATION_LIMIT)
     except FileNotFoundError:
         return None, False
     except RecordError as refusal:
@@ -2069,7 +2078,9 @@ def _write_journal(walk: FolderWalk, entries: list[Earlier], limits: JournalLimi
                 _fill_journal(folder, staging, entries, manifest)
                 _renamed(folder, staging, _JOURNAL_NAME)
             except BaseException:
-                _remove_flat_folder(folder, staging)
+                # this call's own staging folder; one the walk refuses stays, and the next open refuses it
+                with contextlib.suppress(RecordError):
+                    _remove_flat_folder(walk.held, staging)
                 raise
     except OSError as failure:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
@@ -2113,7 +2124,7 @@ def _write_new(folder: int, name: str, data: bytes) -> None:
 def _bump_generation(walk: FolderWalk) -> None:
     """Add one to `.benchhand/record-txn/generation`, replaced whole; an unreadable counter refuses the write."""
     try:
-        data = _read_regular(walk.folder, _GENERATION_NAME, TXN_GENERATION, _GENERATION_LIMIT)
+        data = _read_child(walk.held, _GENERATION_NAME, TXN_GENERATION, _GENERATION_LIMIT)
         if data is not None and _GENERATION_TEXT.fullmatch(data) is None:
             message = "the generation can't be read, so writes are refused until it is repaired by hand"
             raise RecordTransactionError(TXN_GENERATION, message, code=TRANSACTION_UNRECOVERABLE)
@@ -2135,7 +2146,7 @@ def _settle(walk: FolderWalk) -> None:
     except OSError as failure:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
     with ancestry.mutating(walk.held):
-        _remove_flat_folder(walk.folder, discard)
+        _remove_flat_folder(walk.held, discard)
 
 
 def _roll_back(root: Path | ancestry.Held, walk: FolderWalk, entries: list[Earlier]) -> None:
@@ -2218,20 +2229,43 @@ def _unrecoverable(message: str, cause: RecordError | None = None) -> RecordTran
     return RecordTransactionError(TXN_JOURNAL, shown, code=TRANSACTION_UNRECOVERABLE, cause=cause)
 
 
-def _remove_flat_folder(folder: int, name: str) -> None:
-    """Remove the folder `name` in `folder` and the files in it, without following a link; a journal holds only
-    files. A folder that can't be removed stays, and the next writer tries again. The caller holds
-    `ancestry.mutating` for `folder`."""
+def _remove_flat_folder(chain: ancestry.Held, name: str) -> None:
+    """Remove the existing folder `name` in the last folder of `chain`, a journal or what one left, and what it
+    holds, through storage's bounded descriptor walker (`storage.bounds.remove_folder`): the folder passes the
+    guarded walk of an existing child before it is listed, the listing is bounded by `storage.max_walk_entries` and
+    every unlink runs under the choke point. A folder another local user could change refuses with
+    `storage.ancestry_unprotected`, and one past a walk budget with `storage.budget_exceeded`, each before anything
+    in it is unlinked, so it is never skipped and a retry once it is fixed removes it. A folder that can't be removed
+    for another reason stays, and the next writer tries again. The caller holds `ancestry.mutating` for `chain`."""
     try:
-        fd = os.open(name, _FOLDER, dir_fd=folder)
-        try:
-            for entry in os.listdir(fd):
-                os.unlink(entry, dir_fd=fd)
-        finally:
-            os.close(fd)
-        os.rmdir(name, dir_fd=folder)
+        remove_folder(chain, name, Budgets.from_registry())
+    except ancestry.Breach as breach:
+        raise _breach_error(TXN_JOURNAL, breach) from None
+    except WalkStopped as stopped:
+        raise RecordError(TXN_JOURNAL, stopped.finding.message, code=stopped.finding.code) from None
     except OSError:
         return
+
+
+def _check_child(chain: ancestry.Held, fd: int, name: str, path: str) -> ancestry.Held:
+    """`ancestry.check_child` of the existing entry `name`, held as `fd` below `chain`, for a route that reads,
+    restores from or unlinks in it: a breach gives its `RecordError` (`_breach_error`), shown as `path`."""
+    try:
+        return ancestry.check_child(chain, fd, name)
+    except ancestry.Breach as breach:
+        raise _breach_error(path, breach) from None
+
+
+def _read_child(chain: ancestry.Held, name: str, path: str, limit: WorkLimit) -> bytes | None:
+    """The bytes of the existing regular file `name` in the last folder of `chain`, None when it is absent, opened
+    as `_read_regular` opens it and read within `limit` only after the file and its chain pass the guarded walk of
+    an existing child (`_check_child`): recovery state another local user could change is never read."""
+    stream = _open_regular(chain.fd, name, path)
+    if stream is None:
+        return None
+    with stream:
+        _check_child(chain, stream.fileno(), name, path)
+        return bounded_read(stream, path, limit)
 
 
 # --- recovery: the next store open
@@ -2247,7 +2281,7 @@ def _recover(
         _clear_leftovers(walk)
         if not _exists(walk.folder, _JOURNAL_NAME):
             return []
-        entries = _read_journal(walk.folder, limits)
+        entries = _read_journal(walk.held, limits)
     except OSError as failure:
         raise _unrecoverable(f"the journal {_read_failure(failure)}") from None
     if not flow and any(_is_flow_effect_target(path) for path, _ in entries):
@@ -2270,31 +2304,43 @@ def _clear_leftovers(walk: FolderWalk) -> None:
     renamed away. The flush is unconditional and comes before any removal or restore, so the rename a writer killed
     before its flush made is on disk: no power loss then leaves `journal` naming a folder this removal half emptied
     (PR #184 review r4, P1), or keeps a part of a recovery's restores and loses the journal they finish (review r5,
-    P1)."""
+    P1). Each leftover, whatever its name, goes through `_remove_flat_folder`, so one that fails the guarded walk of
+    an existing child refuses the open before anything in it is unlinked, and the listing of `record-txn/` itself is
+    bounded (`storage.bounds.listed`)."""
     _flush_chain(walk.fds)
-    folder = walk.folder
-    leftovers = [name for name in os.listdir(folder) if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX))]
-    for name in leftovers:
-        with ancestry.mutating(walk.held):
-            _remove_flat_folder(folder, name)
-
-
-def _read_journal(folder: int, limits: JournalLimits) -> list[Earlier]:
-    """The journal's entries, each checked against its manifest entry (FR-081), within `limits`. Any fault
-    refuses."""
     try:
-        fd = _open_folder(folder, _JOURNAL_NAME, TXN_JOURNAL, TXN_JOURNAL)
+        names = listed(walk.held, Budgets.from_registry())
+    except ancestry.Breach as breach:
+        raise _breach_error(TXN_FOLDER, breach) from None
+    except WalkStopped as stopped:
+        raise RecordError(TXN_FOLDER, stopped.finding.message, code=stopped.finding.code) from None
+    for name in names:
+        if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX)):
+            with ancestry.mutating(walk.held):
+                _remove_flat_folder(walk.held, name)
+
+
+def _read_journal(chain: ancestry.Held, limits: JournalLimits) -> list[Earlier]:
+    """The journal's entries, each checked against its manifest entry (FR-081), within `limits`. Any fault
+    refuses. The journal folder, in the last folder of `chain`, and then its manifest and each entry file pass
+    the guarded walk of an existing child before any byte is read (`_check_child`, `_read_child`): a journal
+    another local user could change refuses with `storage.ancestry_unprotected`, so none of its bytes or hashes
+    reach a restore."""
+    try:
+        fd = _open_folder(chain.fd, _JOURNAL_NAME, TXN_JOURNAL, TXN_JOURNAL)
     except RecordError as refusal:
         raise _unrecoverable("the journal is not a folder", refusal) from None
     if fd is None:
         raise _unrecoverable("the journal is gone")
     try:
-        manifest = _read_regular(fd, _MANIFEST_NAME, TXN_JOURNAL, limits.total_bytes)
-        listed = _manifest_entries(manifest, limits)
+        journal = _check_child(chain, fd, _JOURNAL_NAME, TXN_JOURNAL)
+        manifest = _read_child(journal, _MANIFEST_NAME, TXN_JOURNAL, limits.total_bytes)
+        listed_entries = _manifest_entries(manifest, limits)
         return [
-            (path, _entry_bytes(fd, index, size, digest)) for index, (path, size, digest) in enumerate(listed)
+            (path, _entry_bytes(journal, index, size, digest))
+            for index, (path, size, digest) in enumerate(listed_entries)
         ]
-    except RecordTransactionError:
+    except (RecordTransactionError, AncestryUnprotectedError):
         raise
     except RecordTooLargeError:
         raise _unrecoverable(_past(limits.total_bytes)) from None
@@ -2348,13 +2394,14 @@ def _manifest_entry(entry: Any) -> tuple[str, int | None, str | None]:
     return path, size, digest
 
 
-def _entry_bytes(fd: int, index: int, size: int | None, digest: str | None) -> bytes | None:
-    """The earlier bytes of entry `index`, read within its recorded size and checked against its sha256."""
+def _entry_bytes(journal: ancestry.Held, index: int, size: int | None, digest: str | None) -> bytes | None:
+    """The earlier bytes of entry `index` in the journal held as `journal`'s last folder, read within its recorded
+    size, after the guarded walk of the file (`_read_child`), and checked against its sha256."""
     if size is None:
         return None
     damaged = "an entry of the journal is missing or damaged"
     try:
-        data = _read_regular(fd, str(index), TXN_JOURNAL, WorkLimit(MAX_JOURNAL_BYTES.name, size, "bytes"))
+        data = _read_child(journal, str(index), TXN_JOURNAL, WorkLimit(MAX_JOURNAL_BYTES.name, size, "bytes"))
     except RecordTooLargeError:
         raise _unrecoverable(damaged) from None
     if data is None or len(data) != size or hashlib.sha256(data).hexdigest() != digest:

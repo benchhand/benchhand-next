@@ -45,7 +45,7 @@ from benchhand_core.flow.files import (
     FlowFileError,
     Root,
     confined_walk,
-    read_confined,
+    read_guarded,
     read_in,
     root_path,
     sha256_hex,
@@ -56,7 +56,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.store import DECISION_FILE, FolderWalk, byte_limit
 from benchhand_core.storage import ancestry
-from benchhand_core.storage.bounds import Budgets
+from benchhand_core.storage.bounds import Budgets, listed, remove_folder
 from benchhand_core.storage.bundles import rename_noreplace
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -163,7 +163,9 @@ def _folder(root: Root, *parts: str, create: bool = True) -> Iterator[FolderWalk
 
 
 def _listing(root: Root, *parts: str) -> list[str]:
-    return _names(root, flow_path(root, *parts))
+    """The names in `.benchhand/flow/<parts>`, a folder of the flow's own state, which passes the guarded walk of
+    an existing child before it is listed: its names decide which commit recovery settles and what prune removes."""
+    return _names(root, flow_path(root, *parts), guard=True)
 
 
 # --- markers ------------------------------------------------------------------------------------------------
@@ -193,7 +195,7 @@ def _marker(walk: FolderWalk, commit_id: str, state: CommitState) -> _Marker:
     if not stat.S_ISREG(status.st_mode):
         return _Marker.invalid
     try:
-        data = read_in(walk.folder, name, "/".join((*walk.folders, name)))
+        data = read_in(walk.folder, name, "/".join((*walk.folders, name)), guard=walk.held)
     except (FlowFileError, RecordTooLargeError):
         return _Marker.invalid
     return _Marker.valid if data == _marker_bytes(commit_id, state) else _Marker.invalid
@@ -201,10 +203,13 @@ def _marker(walk: FolderWalk, commit_id: str, state: CommitState) -> _Marker:
 
 def marker_conflicts(root: Root, commit_id: str) -> tuple[str, ...]:
     """The paths of the marker names of `commit_id` that hold something other than their marker, or the
-    commit's own path when it no longer reaches a folder; none for a commit whose markers are sound."""
+    commit's own path when it no longer reaches a folder; none for a commit whose markers are sound. The commit
+    folder, and each marker read, passes the guarded walk of an existing child first: one another local user
+    could change gives `AncestryUnprotectedError`, so its markers never settle it."""
     commit = flow_path(root, "commits", commit_id)
     try:
         with confined_walk(root, f"{commit}/{MANIFEST}", create=False) as walk:
+            ancestry.check(walk.held)
             found = {state: _marker(walk, commit_id, state) for state in SETTLED}
     except (FlowFileError, FileNotFoundError):  # the commit's name holds a link, a file, or nothing now
         return (commit,)
@@ -363,9 +368,12 @@ def sync_published(root: Root, commit_id: str) -> None:
 
 
 def read_commit(root: Root, commit_id: str) -> Commit:
-    """The published commit `commit_id`, checked against its manifest."""
+    """The published commit `commit_id`, checked against its manifest. The manifest and every file it lists, in
+    `prior/` too, are read through the guarded walk of an existing child (`read_guarded`): a commit folder, a folder
+    nested in it or a file another local user could change gives `AncestryUnprotectedError` before any byte of it
+    is read, so recovery never replays or installs from it."""
     base = flow_path(root, "commits", commit_id)
-    raw = read_confined(root, f"{base}/{MANIFEST}")
+    raw = read_guarded(root, f"{base}/{MANIFEST}")
     if raw is None:
         raise CommitDamagedError("a flow commit has no manifest")
     try:
@@ -374,7 +382,7 @@ def read_commit(root: Root, commit_id: str) -> Commit:
         raise CommitDamagedError("a flow commit's manifest doesn't meet its contract") from None
     held: dict[str, bytes] = {}
     for path, digest in manifest.files.items():
-        data = read_confined(root, f"{base}/{path}")
+        data = read_guarded(root, f"{base}/{path}")
         if data is None or sha256_hex(data) != digest:
             raise CommitDamagedError("a flow commit's file doesn't match its manifest")
         held[path] = data
@@ -411,72 +419,16 @@ def keep_settled(root: Root, walk: FolderWalk, names: list[str], commit_id: str)
 
 # --- pruning ------------------------------------------------------------------------------------------------
 
-_HELD_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
-
-def _remove_depth() -> int:
-    """The most folders below a removed folder's own that `remove_tree` descends: the registry's
-    `storage.max_walk_depth` (research R17, R18), read on each call. Past it the rest is kept, never removed
-    unchecked."""
-    return Budgets.from_registry().max_walk_depth
-
-
-class _TooDeep(Exception):
-    """A tree deeper than `_remove_depth`: the removal stops and keeps what is left."""
-
-
-def remove_tree(chain: ancestry.Held, name: str) -> bool:
-    """Remove the folder `name` in `chain`'s last folder and what it holds, descriptor by descriptor, never
-    following a link, every unlink and `rmdir` under the choke point with the chain of the folder it changes, so
-    nothing is removed from a folder below that another local user could change (spec 003, FR-063). A breach
-    raises and keeps what is left; past `_remove_depth` the rest is kept and this gives False. An entry already
-    gone counts as removed; any other `OSError` raises, as `shutil.rmtree` did."""
-    try:
-        _empty(chain, name, 0, _remove_depth())
-    except _TooDeep:
-        return False
-    with ancestry.mutating(chain):
-        try:
-            os.rmdir(name, dir_fd=chain.fd)
-        except FileNotFoundError:
-            pass  # gone already: removed
-    return True
-
-
-def _empty(chain: ancestry.Held, name: str, depth: int, deepest: int) -> None:
-    """Remove everything in the folder `name` of `chain`'s last folder, which is opened without following a link
-    and must be the entry its no-follow `stat` found; a folder already gone holds nothing to remove."""
-    if depth > deepest:
-        raise _TooDeep
-    try:
-        found = os.stat(name, dir_fd=chain.fd, follow_symlinks=False)
-        fd = os.open(name, _HELD_FOLDER, dir_fd=chain.fd)
-    except FileNotFoundError:
-        return
-    try:
-        opened = os.fstat(fd)
-        if (opened.st_dev, opened.st_ino) != (found.st_dev, found.st_ino):
-            raise ancestry.Breach(chain.names[chain.anchor :] + (name,), ancestry.MOVED)
-        held = chain.below((fd,), (name,))
-        for entry in os.listdir(fd):
-            _remove_entry(held, entry, depth, deepest)
-    finally:
-        os.close(fd)
-
-
-def _remove_entry(held: ancestry.Held, entry: str, depth: int, deepest: int) -> None:
-    """Remove `entry` of the folder `held`, a folder by `_empty` then `rmdir`; one already gone is left gone."""
-    try:
-        status = os.stat(entry, dir_fd=held.fd, follow_symlinks=False)
-        if stat.S_ISDIR(status.st_mode):
-            _empty(held, entry, depth + 1, deepest)
-            with ancestry.mutating(held):
-                os.rmdir(entry, dir_fd=held.fd)
-            return
-        with ancestry.mutating(held):
-            os.unlink(entry, dir_fd=held.fd)
-    except FileNotFoundError:
-        return
+def remove_tree(chain: ancestry.Held, name: str) -> None:
+    """Remove the folder `name` in `chain`'s last folder and what it holds through storage's bounded descriptor
+    walker (`storage.bounds.remove_folder`): the folder and each folder in it pass the guarded walk of an existing
+    child before they are listed, the whole tree is counted against the registry's `storage.max_walk_entries` and
+    `storage.max_walk_depth` before anything is removed, and every unlink and `rmdir` runs under the choke point
+    with the chain of the folder it changes (spec 003, FR-063, FR-064). A breach raises `ancestry.Breach` and a
+    budget `WalkStopped`, each removing nothing more; what is left stays for a retry. An entry already gone
+    counts as removed."""
+    remove_folder(chain, name, Budgets.from_registry())
 
 
 def _old_folders(folder_fd: int, names: list[str], before: float) -> Iterator[str]:
@@ -490,7 +442,9 @@ def _old_folders(folder_fd: int, names: list[str], before: float) -> Iterator[st
 def prune(root: Root, now: float | None = None) -> tuple[str, ...]:
     """Remove each `settled/<DR-NNN>/` older than the retention period, and each assembly folder a crash
     left, only while the flow is idle: the caller holds the flock, and every commit is settled. Gives the
-    settled folders it removed."""
+    settled folders it removed. Each folder goes through `remove_tree`, so one that fails the guarded walk, or
+    a tree past a walk budget, refuses the prune (`AncestryUnprotectedError`, `WalkStopped`) and is never
+    skipped."""
     if not SETTLED.issuperset(commit_states(root).values()):
         return ()
     now = time.time() if now is None else now
@@ -499,8 +453,8 @@ def prune(root: Root, now: float | None = None) -> tuple[str, ...]:
     if settled:
         with _folder(root, "settled") as walk:
             for name in _old_folders(walk.folder, settled, now - SETTLED_RETENTION_DAYS * _SECONDS_PER_DAY):
-                if remove_tree(walk.held, name):
-                    removed.append(name)
+                remove_tree(walk.held, name)
+                removed.append(name)
     assemblies = [name for name in _listing(root, "commits") if name.startswith(_ASSEMBLY)]
     if assemblies:
         with _folder(root, "commits") as walk:
@@ -527,10 +481,14 @@ def decision_files(root: Root) -> tuple[str, ...]:
     return tuple(documents.decision_path(name) for name in names)
 
 
-def _names(root: Root, folder: str) -> list[str]:
-    """The entries of the project folder `folder`, reached without following a link; none when it's absent."""
+def _names(root: Root, folder: str, *, guard: bool = False) -> list[str]:
+    """The entries of the project folder `folder`, reached without following a link; none when it's absent. With
+    `guard`, the folder and its chain from `/` pass `ancestry.check` first, and the listing is bounded by
+    `storage.max_walk_entries` (`storage.bounds.listed`)."""
     try:
         with confined_walk(root, f"{folder}/entry", create=False) as walk:
+            if guard:
+                return listed(walk.held, Budgets.from_registry())
             return os.listdir(walk.folder)
     except FileNotFoundError:
         return []

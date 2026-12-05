@@ -103,9 +103,20 @@ def regular_status(folder_fd: int, name: str, path: str) -> os.stat_result | Non
     return status
 
 
-def read_in(folder_fd: int, name: str, path: str, max_bytes: int | None = None) -> bytes | None:
+def read_in(
+    folder_fd: int,
+    name: str,
+    path: str,
+    max_bytes: int | None = None,
+    *,
+    guard: ancestry.Held | None = None,
+) -> bytes | None:
     """The bytes of the regular file `name` in the folder `folder_fd`, None when it is absent. It is read
     unbuffered under the record store's byte bound for `path`, so a file past it gives RecordTooLargeError.
+
+    With `guard`, the chain from `/` to `folder_fd`, the file opened and that chain pass the guarded walk of an
+    existing child (`ancestry.check_child`) before any byte is read: a file or folder another local user could
+    change raises `ancestry.Breach`.
 
     With the caller's bound `max_bytes`, the read is bounded by the larger of the two, checked on the open file's
     size first and then on the read, and nothing is parsed. A file past the caller's bound gives
@@ -124,19 +135,26 @@ def read_in(folder_fd: int, name: str, path: str, max_bytes: int | None = None) 
     with io.FileIO(fd, "rb", closefd=True) as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FlowFileError(NOT_REGULAR, path)
-        record = byte_limit(path)
-        if max_bytes is None:
-            return bounded_read(stream, path, record)
-        larger = WorkLimit(record.name, max(max_bytes, record.value), record.counted)
-        try:
-            data = bounded_read(stream, path, larger)
-        except RecordTooLargeError:  # past the larger bound, so past both: the caller's wins
-            raise FileOverBoundError(path, max_bytes) from None
-        if len(data) > max_bytes:
-            raise FileOverBoundError(path, max_bytes)
-        if len(data) > record.value:
-            raise RecordTooLargeError(path, record)
-        return data
+        if guard is not None:
+            ancestry.check_child(guard, fd, name)
+        return _bounded(stream, path, max_bytes)
+
+
+def _bounded(stream: io.FileIO, path: str, max_bytes: int | None) -> bytes:
+    """`read_in`'s read of the open file `stream` under the record store's bound for `path` and the caller's."""
+    record = byte_limit(path)
+    if max_bytes is None:
+        return bounded_read(stream, path, record)
+    larger = WorkLimit(record.name, max(max_bytes, record.value), record.counted)
+    try:
+        data = bounded_read(stream, path, larger)
+    except RecordTooLargeError:  # past the larger bound, so past both: the caller's wins
+        raise FileOverBoundError(path, max_bytes) from None
+    if len(data) > max_bytes:
+        raise FileOverBoundError(path, max_bytes)
+    if len(data) > record.value:
+        raise RecordTooLargeError(path, record)
+    return data
 
 
 @dataclass(frozen=True)
@@ -195,5 +213,17 @@ def read_confined(root: Root, path: str, *, max_bytes: int | None = None) -> byt
     try:
         with confined_walk(root, path, create=False) as walk:
             return read_in(walk.folder, walk.name, path, max_bytes)
+    except FileNotFoundError:
+        return None
+
+
+def read_guarded(root: Root, path: str) -> bytes | None:
+    """The bytes of the regular file at the relative `path` inside `root`, as `read_confined` reads them, for the
+    flow's own recovery state, a commit's files and markers: every folder of its chain from `/` and the file itself
+    pass the guarded walk of an existing child on the handles opened (`ancestry.check_child`) before any byte is
+    read. One another local user could change gives `AncestryUnprotectedError`, never its bytes."""
+    try:
+        with confined_walk(root, path, create=False) as walk:
+            return read_in(walk.folder, walk.name, path, guard=walk.held)
     except FileNotFoundError:
         return None
