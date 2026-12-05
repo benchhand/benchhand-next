@@ -372,17 +372,14 @@ def _stand_in_reporter(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]
     stand_in = typer.Typer()
     seen: list[tuple[str, ...]] = []
 
-    @stand_in.command("doctor")
-    def doctor(ctx: typer.Context) -> None:
+    def report(ctx: typer.Context) -> None:
         edge = ctx.find_object(Edge)
         assert edge is not None
         found = (*edge.loaded.findings, *edge.limits.findings)
         seen.append(tuple(finding.code for finding in found if finding.severity.value == "error"))
 
-    @stand_in.command("version")
-    def version() -> None:
-        typer.echo("stand-in")
-
+    stand_in.command("doctor")(report)
+    stand_in.command("version")(lambda: typer.echo("stand-in"))
     monkeypatch.setattr(cli_package, "cli_app", stand_in)
     return seen
 
