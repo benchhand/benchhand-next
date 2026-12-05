@@ -2,15 +2,18 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Non-URL credentials in storage log lines and findings (spec 003, FR-065; CWE-532): each gitleaks default rule's
-credential form, written by `StorageLog.write` and planted in a file name and a state directory, reaches neither the
-written bytes nor a finding; a line without one is written whole; and the scan's work is linear.
+"""Non-URL credentials in storage log lines and findings (spec 003, FR-065; CWE-532): each credential form a
+gitleaks default rule id names, written by `StorageLog.write` and planted in a file name and a state directory,
+reaches neither the written bytes nor a finding; a line without one is written whole; and the scan's work is
+linear.
 
 Every credential-shaped value here is built at run time from `SECRETMARK` and `X` (or the digits and hex letters a
-format needs), so no source line holds one."""
+format needs), so no source line holds one. Each form follows the vendor's public format, at the row's floor; its
+near miss is one character short of the floor, or misses the format's marker."""
 
 from __future__ import annotations
 
+import base64
 import string
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -31,6 +34,7 @@ HEX = string.hexdigits
 DIGITS = string.digits
 WORD = ALNUM + "_-"
 B64 = ALNUM + "+/="
+V = rules.VENDOR_LEAST
 GITLEAKS_RULES = 222
 """How many rules gitleaks' default rule set holds at the version `mise.toml` pins (8.30.1)."""
 
@@ -57,11 +61,11 @@ class Case:
 
 
 def tok(prefix: str, chars: str, size: int) -> Case:
-    """A token in a provider's format: a prefix and `size` characters; one fewer is no token."""
+    """A token in a vendor's format: a prefix and `size` characters; one fewer is no token."""
     return Case(prefix + fill(chars, size), (fill(chars, size),), prefix + fill(chars, size - 1))
 
 
-def kv(key: str, size: int, chars: str = ALNUM, clean: int | None = None) -> Case:
+def kv(key: str, size: int = V, chars: str = ALNUM, clean: int | None = None) -> Case:
     """A `key = value` pair whose value is `size` characters long; with one fewer, or `clean`, it is no secret."""
     value = fill(chars, size)
     return Case(f"{key} = {value}", (value,), f"{key} = {fill(chars, size - 1 if clean is None else clean)}")
@@ -72,36 +76,43 @@ def parts(*pieces: str, clean: str) -> Case:
     return Case("".join(pieces), tuple(piece for piece in pieces if isinstance(piece, Filled)), clean)
 
 
+def lead(text: str) -> str:
+    """The base64 characters `text` fixes at the start of its encoding: how a vendor's base64 token starts."""
+    raw = text.encode()
+    return base64.b64encode(raw).decode()[: len(raw) * 8 // 6]
+
+
 def _pem(label: str) -> str:
     return f"{'-' * 5}{label}{'-' * 5}"
 
 
-_BEDROCK = "bedrock-api-key-" + "YmVkcm9jay5hbWF6b25hd3MuY29t"
-_DASHES = "-" * 5
+_BEDROCK = "bedrock-api-key-" + lead("bedrock.amazonaws.com")
+_NUGET_KEY = "ClearText" + "Pass" + "word"
+"""NuGet's own key name, joined here."""
 
 # Each id of gitleaks' default rule set that a row covers, with one line that holds its form and one that holds
-# none: what gitleaks flags, written here from the provider's public format.
+# none, written from the vendor's public format.
 CASES: dict[str, Case] = {
-    "1password-secret-key": tok("A3-", WORD, 36),
-    "1password-service-account-token": tok("ops_eyJ", B64, 250),
-    "adafruit-api-key": kv("adafruit", 32),
-    "adobe-client-id": kv("adobe", 32),
+    "1password-secret-key": tok("A3-", WORD, 30),
+    "1password-service-account-token": tok("ops_", B64, 100),
+    "adafruit-api-key": kv("adafruit"),
+    "adobe-client-id": kv("adobe"),
     "adobe-client-secret": tok("p8e-", ALNUM, 32),
     "age-secret-key": tok("AGE-SECRET-KEY-1", UPPER, 58),
-    "airtable-api-key": kv("airtable", 17),
+    "airtable-api-key": kv("airtable"),
     "airtable-personnal-access-token": parts(
         "pat", fill(ALNUM, 14), ".", fill(HEX, 64), clean=f"pat{fill(ALNUM, 14)}-{fill(HEX, 64)}"
     ),
-    "algolia-api-key": kv("algolia", 32),
-    "alibaba-access-key-id": tok("LTAI", ALNUM, 20),
-    "alibaba-secret-key": kv("alibaba", 30),
-    "anthropic-admin-api-key": tok("sk-ant-admin01-", WORD, 95),
-    "anthropic-api-key": tok("sk-ant-api03-", WORD, 95),
-    "artifactory-api-key": tok("AKCp", ALNUM, 69),
-    "artifactory-reference-token": tok("cmVmd", ALNUM, 59),
-    "asana-client-id": kv("asana", 16, DIGITS),
-    "asana-client-secret": kv("asana", 32, clean=15),
-    "atlassian-api-token": kv("jira", 24),
+    "algolia-api-key": kv("algolia"),
+    "alibaba-access-key-id": tok("LTAI", ALNUM, 12),
+    "alibaba-secret-key": kv("aliyun"),
+    "anthropic-admin-api-key": tok("sk-ant-admin01-", WORD, 32),
+    "anthropic-api-key": tok("sk-ant-api03-", WORD, 34),
+    "artifactory-api-key": tok("AKCp", ALNUM, 60),
+    "artifactory-reference-token": tok(lead("reftkn"), ALNUM, 50),
+    "asana-client-id": kv("asana", 16, DIGITS, clean=V - 1),
+    "asana-client-secret": kv("asana", 32, clean=V - 1),
+    "atlassian-api-token": kv("jira"),
     "authress-service-client-access-key": parts(
         "sc_",
         fill(ALNUM, 5),
@@ -114,32 +125,32 @@ CASES: dict[str, Case] = {
         clean=f"sc_{fill(ALNUM, 5)}.{fill(ALNUM, 4)}.acx_{fill(ALNUM, 10)}.{fill(ALNUM, 30)}",
     ),
     "aws-access-token": tok("AKIA", UPPER, 16),
-    "aws-amazon-bedrock-api-key-long-lived": tok("ABSK", B64, 109),
+    "aws-amazon-bedrock-api-key-long-lived": tok("ABSK", B64, 64),
     "aws-amazon-bedrock-api-key-short-lived": Case(
         _BEDROCK + fill(B64, 20), (_BEDROCK, fill(B64, 20)), f"bedrock-api-key-{fill(B64, 20)}"
     ),
     "azure-ad-client-secret": parts(
-        fill(ALNUM, 3), "8Q~", fill(ALNUM, 31), clean=f"{fill(ALNUM, 3)}8Q~{fill(ALNUM, 30)}"
+        fill(ALNUM, 3), "8Q~", fill(ALNUM, 30), clean=f"{fill(ALNUM, 3)}8Q~{fill(ALNUM, 29)}"
     ),
-    "beamer-api-token": kv("beamer", 46),
-    "bitbucket-client-id": kv("bitbucket", 32),
-    "bitbucket-client-secret": kv("bitbucket", 64, clean=31),
-    "bittrex-access-key": kv("bittrex", 32),
-    "bittrex-secret-key": kv("bittrex", 32),
-    "cisco-meraki-api-key": kv("meraki", 40, HEX),
-    "clickhouse-cloud-api-secret-key": tok("4b1d", ALNUM, 38),
-    "clojars-api-token": tok("CLOJARS_", ALNUM, 60),
-    "cloudflare-api-key": kv("cloudflare", 40, clean=36),
-    "cloudflare-global-api-key": kv("cloudflare", 37, HEX),
+    "beamer-api-token": kv("beamer"),
+    "bitbucket-client-id": kv("bitbucket"),
+    "bitbucket-client-secret": kv("bitbucket", 64, clean=V - 1),
+    "bittrex-access-key": kv("bittrex"),
+    "bittrex-secret-key": kv("bittrex", 32, clean=V - 1),
+    "cisco-meraki-api-key": kv("meraki", 40, HEX, clean=V - 1),
+    "clickhouse-cloud-api-secret-key": tok("4b1d", ALNUM, 36),
+    "clojars-api-token": tok("CLOJARS_", ALNUM, 40),
+    "cloudflare-api-key": kv("cloudflare", 40, clean=V - 1),
+    "cloudflare-global-api-key": kv("cloudflare", 37, HEX, clean=V - 1),
     "cloudflare-origin-ca-key": parts(
-        "v1.0-", fill(HEX, 24), "-", fill(HEX, 146), clean=f"v1.0-{fill(HEX, 24)}-{fill(HEX, 145)}"
+        "v1.0-", fill(HEX, 24), "-", fill(HEX, 64), clean=f"v1.0-{fill(HEX, 24)}-{fill(HEX, 63)}"
     ),
-    "codecov-access-token": kv("codecov", 32),
-    "cohere-api-token": kv("cohere", 40),
-    "coinbase-access-token": kv("coinbase", 64),
-    "confluent-access-token": kv("confluent", 16),
-    "confluent-secret-key": kv("confluent", 64, clean=15),
-    "contentful-delivery-api-token": kv("contentful", 43),
+    "codecov-access-token": kv("codecov"),
+    "cohere-api-token": kv("cohere"),
+    "coinbase-access-token": kv("coinbase"),
+    "confluent-access-token": kv("confluent"),
+    "confluent-secret-key": kv("confluent", 64, clean=V - 1),
+    "contentful-delivery-api-token": kv("contentful"),
     "curl-auth-header": Case(
         f"curl -H 'Authorization: Bearer {fill(ALNUM, 16)}'",
         (fill(ALNUM, 16),),
@@ -147,78 +158,82 @@ CASES: dict[str, Case] = {
     ),
     "curl-auth-user": Case(f"curl -u tok-EXAMPLE:{fill(ALNUM, 12)}", (fill(ALNUM, 12),), "sort -u names.txt"),
     "databricks-api-token": tok("dapi", HEX, 32),
-    "datadog-access-token": kv("datadog", 40),
-    "defined-networking-api-token": kv("dnkey", 85, clean=7),
+    "datadog-access-token": kv("datadog"),
+    "defined-networking-api-token": tok("dnkey-", WORD, 20),
     "digitalocean-access-token": tok("doo_v1_", HEX, 64),
     "digitalocean-pat": tok("dop_v1_", HEX, 64),
     "digitalocean-refresh-token": tok("dor_v1_", HEX, 64),
-    "discord-api-token": kv("discord", 64, HEX, clean=17),
-    "discord-client-id": kv("discord", 18, DIGITS),
-    "discord-client-secret": kv("discord", 32, clean=17),
-    "doppler-api-token": tok("dp.pt.", ALNUM, 43),
-    "droneci-access-token": kv("droneci", 32),
-    "dropbox-api-token": kv("dropbox", 15),
-    "dropbox-long-lived-api-token": kv("dropbox", 64, clean=14),
-    "dropbox-short-lived-api-token": kv("dropbox", 138, clean=14),
-    "duffel-api-token": tok("duffel_test_", WORD, 43),
+    "discord-api-token": kv("discord", 64, HEX, clean=V - 1),
+    "discord-client-id": kv("discord", 18, DIGITS, clean=V - 1),
+    "discord-client-secret": kv("discord", 32, clean=V - 1),
+    "doppler-api-token": tok("dp.pt.", ALNUM, 40),
+    "droneci-access-token": kv("droneci"),
+    "dropbox-api-token": kv("dropbox"),
+    "dropbox-long-lived-api-token": kv("dropbox", 64, clean=V - 1),
+    "dropbox-short-lived-api-token": kv("dropbox", 138, clean=V - 1),
+    "duffel-api-token": tok("duffel_test_", WORD, 40),
     "dynatrace-api-token": parts(
         "dt0c01.", fill(ALNUM, 24), ".", fill(ALNUM, 64), clean=f"dt0c01.{fill(ALNUM, 24)}.{fill(ALNUM, 63)}"
     ),
-    "easypost-api-token": tok("EZAK", ALNUM, 54),
-    "easypost-test-api-token": tok("EZTK", ALNUM, 54),
-    "etsy-access-token": kv("etsy", 24),
+    "easypost-api-token": tok("EZAK", ALNUM, 40),
+    "easypost-test-api-token": tok("EZTK", ALNUM, 40),
+    "etsy-access-token": kv("etsy"),
     "facebook-access-token": parts(
-        fill(DIGITS, 15), "|", fill(WORD, 27), clean=f"{fill(DIGITS, 14)}|{fill(WORD, 27)}"
+        fill(DIGITS, 15), "|", fill(WORD, 24), clean=f"{fill(DIGITS, 14)}|{fill(WORD, 24)}"
     ),
-    "facebook-page-access-token": tok("EAAM", ALNUM, 100),
-    "facebook-secret": kv("facebook", 32, HEX),
-    "fastly-api-token": kv("fastly", 32),
-    "finicity-api-token": kv("finicity", 32, HEX, clean=19),
-    "finicity-client-secret": kv("finicity", 20),
-    "finnhub-access-token": kv("finnhub", 20),
-    "flickr-access-token": kv("flickr", 32),
-    "flutterwave-encryption-key": tok("FLWSECK_TEST-", HEX, 12),
-    "flutterwave-public-key": tok("FLWPUBK_TEST-", WORD, 32),
+    "facebook-page-access-token": tok("EAA", ALNUM, 100),
+    "facebook-secret": kv("facebook", 32, HEX, clean=V - 1),
+    "fastly-api-token": kv("fastly"),
+    "finicity-api-token": kv("finicity", 32, HEX, clean=V - 1),
+    "finicity-client-secret": kv("finicity", 20, clean=V - 1),
+    "finnhub-access-token": kv("finnhub"),
+    "flickr-access-token": kv("flickr"),
+    "flutterwave-encryption-key": Case(
+        f"FLWSECK_TEST{fill(HEX, 12)}", (fill(HEX, 12),), f"FLWSECK_TEST{fill(HEX, 6)}"
+    ),
+    "flutterwave-public-key": Case(f"FLWPUBK_TEST-{fill(HEX, 32)}-X", (fill(HEX, 32),), "FLWPUBK_TEST"),
     "flutterwave-secret-key": Case(
-        f"FLWSECK_TEST-{fill(HEX, 32)}-X", (fill(HEX, 32),), f"FLWSECK_TEST-{fill(HEX, 11)}"
+        f"FLWSECK_TEST-{fill(HEX, 32)}-X", (fill(HEX, 32),), f"FLWSECK_TEST-{fill(HEX, 5)}"
     ),
-    "flyio-access-token": tok("fo1_", WORD, 43),
-    "frameio-api-token": tok("fio-u-", WORD, 64),
+    "flyio-access-token": tok("fo1_", WORD, 40),
+    "frameio-api-token": tok("fio-u-", WORD, 40),
     "freemius-secret-key": Case(
         f'"secret_key" => "sk_{fill(ALNUM, 29)}"',
         (fill(ALNUM, 29),),
         f'"secret_key" => "sk_{fill(ALNUM, 4)}"',
     ),
-    "freshbooks-access-token": kv("freshbooks", 64),
+    "freshbooks-access-token": kv("freshbooks"),
     "gcp-api-key": tok("AIza", WORD, 35),
-    "generic-api-key": kv("client_secret", 10),
+    "generic-api-key": kv("client_secret", 8),
     "github-app-token": tok("ghu_", ALNUM, 36),
-    "github-fine-grained-pat": tok("github_pat_", WORD, 82),
+    "github-fine-grained-pat": tok("github_pat_", WORD, 22),
     "github-oauth": tok("gho_", ALNUM, 36),
     "github-pat": tok("ghp_", ALNUM, 36),
     "github-refresh-token": tok("ghr_", ALNUM, 36),
-    "gitlab-cicd-job-token": tok("glcbt-", WORD, 22),
+    "gitlab-cicd-job-token": tok("glcbt-", WORD, 20),
     "gitlab-deploy-token": tok("gldt-", WORD, 20),
     "gitlab-feature-flag-client-token": tok("glffct-", WORD, 20),
     "gitlab-feed-token": tok("glft-", WORD, 20),
-    "gitlab-incoming-mail-token": tok("glimt-", WORD, 25),
-    "gitlab-kubernetes-agent-token": tok("glagent-", WORD, 50),
-    "gitlab-oauth-app-secret": tok("gloas-", WORD, 64),
+    "gitlab-incoming-mail-token": tok("glimt-", WORD, 20),
+    "gitlab-kubernetes-agent-token": tok("glagent-", WORD, 20),
+    "gitlab-oauth-app-secret": tok("gloas-", WORD, 20),
     "gitlab-pat": tok("glpat-", WORD, 20),
     "gitlab-pat-routable": parts(
         "glpat-", fill(WORD, 27), ".", fill(ALNUM, 9), clean=f"glpat-{fill(WORD, 19)}"
     ),
-    "gitlab-ptt": tok("glptt-", HEX, 40),
+    "gitlab-ptt": tok("glptt-", HEX, 20),
     "gitlab-rrt": tok("GR1348941", WORD, 20),
     "gitlab-runner-authentication-token": tok("glrt-", WORD, 20),
     "gitlab-runner-authentication-token-routable": parts(
         "glrt-t1_", fill(WORD, 27), ".", fill(ALNUM, 9), clean=f"glrt-{fill(WORD, 19)}"
     ),
     "gitlab-scim-token": tok("glsoat-", WORD, 20),
-    "gitlab-session-cookie": tok("_gitlab_session=", ALNUM, 32),
-    "gitter-access-token": kv("gitter", 40),
-    "gocardless-api-token": kv("gocardless", 45),
-    "grafana-api-key": tok("eyJrIjoi", ALNUM, 70),
+    "gitlab-session-cookie": Case(
+        f"_gitlab_session={fill(ALNUM, 20)}", (fill(ALNUM, 20),), f"_gitlab_session={fill(ALNUM, 7)}"
+    ),
+    "gitter-access-token": kv("gitter"),
+    "gocardless-api-token": kv("gocardless"),
+    "grafana-api-key": tok(lead('{"k":"'), ALNUM, 40),
     "grafana-cloud-api-token": tok("glc_", ALNUM, 32),
     "grafana-service-account-token": parts(
         "glsa_", fill(ALNUM, 32), "_", fill(HEX, 8), clean=f"glsa_{fill(ALNUM, 32)}_{fill(HEX, 7)}"
@@ -233,90 +248,92 @@ CASES: dict[str, Case] = {
         clean=f"pat.{fill(WORD, 22)}.{fill(ALNUM, 24)}.{fill(ALNUM, 19)}",
     ),
     "hashicorp-tf-api-token": parts(
-        fill(ALNUM, 14), ".atlasv1.", fill(WORD, 60), clean=f"{fill(ALNUM, 13)}.atlasv1.{fill(WORD, 60)}"
+        fill(ALNUM, 14), ".atlasv1.", fill(WORD, 40), clean=f"{fill(ALNUM, 13)}.atlasv1.{fill(WORD, 40)}"
     ),
     "hashicorp-tf-password": Case(
-        f'password = "{fill(ALNUM, 8)}"', (fill(ALNUM, 8),), f'password = "{fill(ALNUM, 7)}"'
+        f'admin_passwd = "{fill(ALNUM, 8)}"', (fill(ALNUM, 8),), f'admin_passwd = "{fill(ALNUM, 7)}"'
     ),
-    "heroku-api-key": kv("heroku", 36, HEX),
-    "heroku-api-key-v2": tok("HRKU-AA", WORD, 58),
-    "hubspot-api-key": kv("hubspot", 36, HEX),
-    "huggingface-access-token": tok("hf_", ALNUM, 34),
-    "huggingface-organization-api-token": tok("api_org_", ALNUM, 34),
+    "heroku-api-key": kv("heroku", 36, HEX, clean=V - 1),
+    "heroku-api-key-v2": tok("HRKU-AA", WORD, 38),
+    "hubspot-api-key": kv("hubspot", 36, HEX, clean=V - 1),
+    "huggingface-access-token": tok("hf_", ALNUM, 30),
+    "huggingface-organization-api-token": tok("api_org_", ALNUM, 30),
     "infracost-api-token": tok("ico-", ALNUM, 32),
-    "intercom-api-key": kv("intercom", 60),
+    "intercom-api-key": kv("intercom"),
     "intra42-client-secret": tok("s-s4t2ud-", HEX, 64),
-    "jfrog-api-key": kv("jfrog", 73, clean=63),
-    "jfrog-identity-token": kv("artifactory", 64),
+    "jfrog-api-key": kv("jfrog", 73, clean=V - 1),
+    "jfrog-identity-token": kv("artifactory", 64, clean=V - 1),
     "jwt": parts(
         "ey",
-        fill(ALNUM, 17),
+        fill(ALNUM, 10),
         ".ey",
-        fill(ALNUM, 17),
+        fill(ALNUM, 10),
         ".",
         fill(ALNUM, 10),
-        clean=f"ey{fill(ALNUM, 17)}.ab{fill(ALNUM, 17)}",
+        clean=f"ey{fill(ALNUM, 10)}.ab{fill(ALNUM, 10)}",
     ),
-    "jwt-base64": tok("ZXlK", ALNUM, 46),
-    "kraken-access-token": kv("kraken", 80),
+    "jwt-base64": tok(lead("eyJ"), ALNUM, 40),
+    "kraken-access-token": Case(
+        f"kraken = +{fill(ALNUM, V - 1)}", (fill(ALNUM, V - 1),), f"kraken = +{fill(ALNUM, V - 2)}"
+    ),
     "kubernetes-secret-yaml": Case(
         f"kind: Secret\ndata:\n  db: {fill(B64, 16)}",
         (fill(B64, 16),),
         f"kind: ConfigMap\ndata:\n  db: {fill(B64, 16)}",
     ),
-    "kucoin-access-token": kv("kucoin", 24, HEX),
-    "kucoin-secret-key": kv("kucoin", 36, HEX, clean=23),
-    "launchdarkly-access-token": kv("launchdarkly", 40),
-    "linear-api-key": tok("lin_api_", ALNUM, 40),
-    "linear-client-secret": kv("linear", 32, HEX),
-    "linkedin-client-id": kv("linkedin", 14),
-    "linkedin-client-secret": kv("linked_in", 16, clean=13),
-    "lob-api-key": kv("lob", 40),
-    "lob-pub-api-key": kv("lob", 40),
-    "looker-client-id": kv("looker", 20),
-    "looker-client-secret": kv("looker", 24, clean=19),
-    "mailchimp-api-key": kv("mailchimp", 37),
-    "mailgun-private-api-token": kv("mailgun", 36),
-    "mailgun-pub-key": kv("mailgun", 39, clean=35),
-    "mailgun-signing-key": kv("mailgun", 50, clean=35),
-    "mapbox-api-token": kv("mapbox", 86, clean=84),
-    "mattermost-access-token": kv("mattermost", 26),
+    "kucoin-access-token": kv("kucoin", 24, HEX, clean=V - 1),
+    "kucoin-secret-key": kv("kucoin", 36, HEX, clean=V - 1),
+    "launchdarkly-access-token": kv("launch_darkly"),
+    "linear-api-key": tok("lin_api_", ALNUM, 32),
+    "linear-client-secret": kv("linear", 32, HEX, clean=V - 1),
+    "linkedin-client-id": kv("linkedin"),
+    "linkedin-client-secret": kv("linked_in", 16, clean=V - 1),
+    "lob-api-key": kv("lob"),
+    "lob-pub-api-key": kv("lob", 40, clean=V - 1),
+    "looker-client-id": kv("looker"),
+    "looker-client-secret": kv("looker", 24, clean=V - 1),
+    "mailchimp-api-key": kv("mailchimp"),
+    "mailgun-private-api-token": kv("mailgun"),
+    "mailgun-pub-key": kv("mailgun", 39, clean=V - 1),
+    "mailgun-signing-key": kv("mailgun", 50, clean=V - 1),
+    "mapbox-api-token": kv("mapbox", 86, clean=V - 1),
+    "mattermost-access-token": kv("mattermost"),
     "maxmind-license-key": parts(
-        fill(ALNUM, 6), "_", fill(ALNUM, 29), "_mmk", clean=f"{fill(ALNUM, 5)}_{fill(ALNUM, 29)}_mmk"
+        fill(ALNUM, 6), "_", fill(ALNUM, 29), "_mmk", clean=f"{fill(ALNUM, 29)}_mmk"
     ),
-    "messagebird-api-token": kv("messagebird", 25),
-    "messagebird-client-id": kv("message_bird", 36, HEX, clean=24),
-    "microsoft-teams-webhook": tok("webhook.office.com/webhookb2/", WORD, 73),
-    "netlify-access-token": kv("netlify", 40),
-    "new-relic-browser-api-token": kv("newrelic", 24),
-    "new-relic-insert-key": kv("new-relic", 37, clean=23),
-    "new-relic-user-api-id": kv("new_relic", 64, clean=23),
-    "new-relic-user-api-key": kv("newrelic", 32, clean=23),
-    "notion-api-token": tok("ntn_", ALNUM, 46),
+    "messagebird-api-token": kv("messagebird"),
+    "messagebird-client-id": kv("message_bird", 36, HEX, clean=V - 1),
+    "microsoft-teams-webhook": tok("webhook.office.com/webhookb2/", WORD, 36),
+    "netlify-access-token": kv("netlify"),
+    "new-relic-browser-api-token": kv("newrelic"),
+    "new-relic-insert-key": kv("new-relic", 37, clean=V - 1),
+    "new-relic-user-api-id": kv("new_relic", 64, clean=V - 1),
+    "new-relic-user-api-key": kv("newrelic", 32, clean=V - 1),
+    "notion-api-token": tok("ntn_", ALNUM, 40),
     "npm-access-token": tok("npm_", ALNUM, 36),
     "nuget-config-password": Case(
-        f'<add key="ClearTextPassword" value="{fill(ALNUM, 8)}">',
+        f'<add key="{_NUGET_KEY}" value="{fill(ALNUM, 8)}">',
         (fill(ALNUM, 8),),
         f'<add key="User" value="{fill(ALNUM, 8)}">',
     ),
-    "nytimes-access-token": kv("nytimes", 32),
-    "octopus-deploy-api-key": tok("API-", UPPER, 26),
-    "okta-access-token": kv("okta", 42),
+    "nytimes-access-token": kv("nytimes"),
+    "octopus-deploy-api-key": tok("API-", UPPER, 20),
+    "okta-access-token": kv("okta"),
     "openai-api-key": parts(
         "sk-proj-",
-        fill(ALNUM, 20),
-        "T3BlbkFJ",
-        fill(ALNUM, 20),
-        clean=f"sk-proj-{fill(ALNUM, 20)}T3BlbkFJ{fill(ALNUM, 19)}",
+        fill(ALNUM, 16),
+        lead("OpenAI"),
+        fill(ALNUM, 16),
+        clean=f"sk-proj-{fill(ALNUM, 16)}{lead('OpenAI')}{fill(ALNUM, 15)}",
     ),
-    "openshift-user-token": tok("sha256~", WORD, 43),
-    "perplexity-api-key": tok("pplx-", ALNUM, 48),
-    "plaid-api-token": kv("plaid", 60, clean=23),
-    "plaid-client-id": kv("plaid", 24),
-    "plaid-secret-key": kv("plaid", 30, clean=23),
-    "planetscale-api-token": tok("pscale_tkn_", WORD, 32),
-    "planetscale-oauth-token": tok("pscale_oauth_", WORD, 32),
-    "planetscale-password": tok("pscale_pw_", WORD, 32),
+    "openshift-user-token": tok("sha256~", WORD, 40),
+    "perplexity-api-key": tok("pplx-", ALNUM, 40),
+    "plaid-api-token": kv("plaid", 60, clean=V - 1),
+    "plaid-client-id": kv("plaid", 24, clean=V - 1),
+    "plaid-secret-key": kv("plaid", 30, clean=V - 1),
+    "planetscale-api-token": tok("pscale_tkn_", WORD, 30),
+    "planetscale-oauth-token": tok("pscale_oauth_", WORD, 30),
+    "planetscale-password": tok("pscale_pw_", WORD, 30),
     "postman-api-token": parts(
         "PMAK-", fill(HEX, 24), "-", fill(HEX, 34), clean=f"PMAK-{fill(HEX, 24)}-{fill(HEX, 33)}"
     ),
@@ -326,22 +343,24 @@ CASES: dict[str, Case] = {
         (fill(B64, 64),),
         f"{_pem('BEGIN PUBLIC KEY')}{fill(B64, 64)}{_pem('END PUBLIC KEY')}",
     ),
-    "privateai-api-token": kv("privateai", 32),
+    # `private` names a secret too, so the near miss is short of that floor as well.
+    "privateai-api-token": kv("private_ai", clean=7),
     "pulumi-api-token": tok("pul-", HEX, 40),
-    "pypi-upload-token": tok("pypi-AgEIcHlwaS5vcmc", WORD, 50),
-    "rapidapi-access-token": kv("rapidapi", 50, clean=9),
-    "readme-api-token": tok("rdme_", ALNUM, 70),
+    "pypi-upload-token": tok("pypi-Ag", WORD, 60),
+    # `api` names a secret too, so the near miss is short of that floor as well.
+    "rapidapi-access-token": kv("rapidapi", 50, clean=7),
+    "readme-api-token": tok("rdme_", ALNUM, 40),
     "rubygems-api-token": tok("rubygems_", HEX, 48),
-    "scalingo-api-token": tok("tk-us-", WORD, 48),
-    "sendbird-access-id": kv("sendbird", 36, HEX),
-    "sendbird-access-token": kv("sendbird", 40, HEX, clean=35),
-    "sendgrid-api-token": tok("SG.", WORD, 66),
+    "scalingo-api-token": tok("tk-us-", WORD, 40),
+    "sendbird-access-id": kv("sendbird", 36, HEX, clean=V - 1),
+    "sendbird-access-token": kv("sendbird", 40, HEX, clean=V - 1),
+    "sendgrid-api-token": tok("SG.", WORD, 50),
     "sendinblue-api-token": parts(
-        "xkeysib-", fill(HEX, 64), "-", fill(ALNUM, 16), clean=f"xkeysib-{fill(HEX, 64)}-{fill(ALNUM, 15)}"
+        "xkeysib-", fill(HEX, 64), "-", fill(ALNUM, 16), clean=f"xkeysib-{fill(HEX, 63)}"
     ),
-    "sentry-access-token": kv("sentry", 64, HEX),
-    "sentry-org-token": tok("sntrys_eyJpYXQiO", B64, 36),
-    "sentry-user-token": tok("sntryu_", HEX, 64),
+    "sentry-access-token": kv("sentry", 64, HEX, clean=V - 1),
+    "sentry-org-token": tok("sntrys_", B64, 40),
+    "sentry-user-token": tok("sntryu_", HEX, 40),
     "settlemint-application-access-token": tok("sm_aat_", ALNUM, 16),
     "settlemint-personal-access-token": tok("sm_pat_", ALNUM, 16),
     "settlemint-service-access-token": tok("sm_sat_", ALNUM, 16),
@@ -362,56 +381,62 @@ CASES: dict[str, Case] = {
     ),
     "slack-app-token": tok("xapp-", WORD, 7),
     "slack-bot-token": parts(
-        "xoxb-", fill(DIGITS, 10), "-", fill(DIGITS, 10), fill(ALNUM, 4), clean=f"xoxb-{fill(WORD, 20)}"
+        "xoxb-", fill(DIGITS, 10), "-", fill(DIGITS, 10), fill(ALNUM, 4), clean=f"xoxb-{fill(WORD, 6)}"
     ),
     "slack-config-access-token": Case(
-        f"xoxe.xoxb-{fill(WORD, 165)}", (fill(WORD, 165),), f"xoxe.xoxb-{fill(WORD, 20)}"
+        f"xoxe.xoxb-{fill(WORD, 165)}", (fill(WORD, 165),), f"xoxe.{fill(WORD, 6)}"
     ),
     "slack-config-refresh-token": Case(
-        f"xoxe-{fill(WORD, 148)}", (fill(WORD, 148),), f"xoxe-{fill(WORD, 60)}"
+        f"xoxe-{fill(WORD, 148)}", (fill(WORD, 148),), f"xoxe-{fill(WORD, 6)}"
     ),
-    "slack-legacy-bot-token": Case(f"xoxb-{fill(WORD, 27)}", (fill(WORD, 27),), f"xoxb-{fill(WORD, 20)}"),
+    "slack-legacy-bot-token": Case(f"xoxb-{fill(WORD, 27)}", (fill(WORD, 27),), f"xoxb-{fill(WORD, 6)}"),
     "slack-legacy-token": tok("xoxs-", WORD, 7),
-    "slack-legacy-workspace-token": tok("xoxa-", WORD, 8),
-    "slack-user-token": tok("xoxp-", WORD, 61),
-    "slack-webhook-url": tok("hooks.slack.com/services/", B64, 43),
-    "snyk-api-token": kv("snyk", 36, HEX),
-    "sonar-api-token": kv("sonar", 40),
+    "slack-legacy-workspace-token": tok("xoxa-", WORD, 7),
+    "slack-user-token": tok("xoxp-", WORD, 7),
+    "slack-webhook-url": tok("hooks.slack.com/services/", B64, 20),
+    "snyk-api-token": kv("snyk", 36, HEX, clean=V - 1),
+    "sonar-api-token": kv("sonar"),
     "sourcegraph-access-token": tok("sgp_", WORD, 40),
     "square-access-token": tok("sq0atp-", WORD, 22),
-    "squarespace-access-token": kv("squarespace", 36, HEX),
+    "squarespace-access-token": kv("squarespace", 36, HEX, clean=V - 1),
     "stripe-access-token": tok("sk_live_", ALNUM, 10),
-    "sumologic-access-id": kv("sumo", 14),
-    "sumologic-access-token": kv("sumo", 64, clean=13),
+    "sumologic-access-id": kv("sumo", 14, clean=V - 1),
+    "sumologic-access-token": kv("sumo", 64, clean=V - 1),
     "telegram-bot-api-token": parts(
         "telegram = ",
-        fill(DIGITS, 5),
-        ":A",
-        fill(ALNUM, 34),
-        clean=f"telegram = {fill(DIGITS, 5)}:A{fill(ALNUM, 33)}",
+        fill(DIGITS, 9),
+        ":",
+        fill(ALNUM, 35),
+        clean=f"telegram = {fill(DIGITS, 5)}:{fill(ALNUM, 5)}",
     ),
-    "travisci-access-token": kv("travis", 22),
+    "travisci-access-token": kv("travis"),
     "twilio-api-key": tok("SK", HEX, 32),
-    "twitch-api-token": kv("twitch", 30),
-    "twitter-access-secret": kv("twitter", 45, clean=24),
-    "twitter-access-token": kv("twitter", 36, clean=24),
-    "twitter-api-key": kv("twitter", 25),
-    "twitter-api-secret": kv("twitter", 50, clean=24),
-    "twitter-bearer-token": kv("twitter", 102, clean=24),
-    "typeform-api-token": kv("typeform", 63),
-    "vault-batch-token": tok("hvb.", WORD, 138),
-    "vault-service-token": tok("hvs.", WORD, 90),
-    "yandex-access-token": kv("yandex", 92, clean=38),
-    "yandex-api-key": kv("yandex", 39),
-    "yandex-aws-access-token": kv("yandex", 40, clean=38),
-    "zendesk-secret-key": kv("zendesk", 40),
+    "twitch-api-token": kv("twitch"),
+    "twitter-access-secret": kv("twitter", 45, clean=V - 1),
+    "twitter-access-token": kv("twitter", 36, clean=V - 1),
+    "twitter-api-key": kv("twitter"),
+    "twitter-api-secret": kv("twitter", 50, clean=V - 1),
+    "twitter-bearer-token": parts(
+        "twitter = ", fill(ALNUM, 10), "%2B", fill(ALNUM, 10), clean=f"twitter = {fill(ALNUM, V - 1)}"
+    ),
+    "typeform-api-token": kv("typeform"),
+    "vault-batch-token": tok("hvb.", WORD, 24),
+    "vault-service-token": tok("hvs.", WORD, 24),
+    "yandex-access-token": kv("yandex", 92, clean=V - 1),
+    "yandex-api-key": kv("yandex"),
+    "yandex-aws-access-token": kv("yandex", 40, clean=V - 1),
+    "zendesk-secret-key": kv("zendesk"),
 }
 
 # More forms of rules with more than one: each must be written without its credential too.
 FORMS: dict[str, Case] = {
-    "atlassian-prefix": tok("ATATT3", WORD, 186),
-    "aws-a3t": Case(f"A3T{fill(UPPER, 17)}", (fill(UPPER, 17),), f"A3T{fill(UPPER, 15)}"),
-    "flyio-machine": tok("fm2_", B64, 100),
+    "atlassian-prefix": tok("ATATT", WORD, 60),
+    "aws-temporary": tok("ASIA", UPPER, 16),
+    "flyio-machine": tok("fm2_", B64, 40),
+    "netlify-prefix": tok("nfp_", ALNUM, 36),
+    "notion-legacy": tok("secret_", ALNUM, 40),
+    "square-eaaa": tok("EAAA", WORD, 22),
+    "stripe-restricted": tok("rk_test_", ALNUM, 10),
     "vault-legacy": tok("s.", ALNUM, 24),
     "sourcegraph-mentioned": Case(
         f"sourcegraph returned {fill(HEX, 40)}", (fill(HEX, 40),), f"sourcegraph returned {fill(HEX, 39)}"
@@ -429,7 +454,18 @@ FORMS: dict[str, Case] = {
         f"Authorization: Bearer{' ' * 8}{fill(ALNUM, 4)}", (fill(ALNUM, 4),), "Authorization: Bearer"
     ),
     "api-key-header": Case(f"X-Api-Key: {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"X-Api-Key: {fill(ALNUM, 7)}"),
+    "make-assign": Case(
+        f"API_TOKEN := {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"API_TOKEN := {fill(ALNUM, 7)}"
+    ),
+    "xml-element": Case(
+        f"<client_secret>{fill(ALNUM, 8)}</client_secret>",
+        (fill(ALNUM, 8),),
+        f"<client_secret>{fill(ALNUM, 7)}</client_secret>",
+    ),
     "bearer": Case(f"sent bearer {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"sent bearer {fill(ALNUM, 7)}"),
+    "comparison": Case(
+        f'if api_key == "{fill(ALNUM, 8)}":', (fill(ALNUM, 8),), f'if api_key == "{fill(ALNUM, 7)}":'
+    ),
     "curl-user-quoted": Case(
         f'curl --user "tok-EXAMPLE:{fill(ALNUM, 6)} {fill(ALNUM, 6)}"',
         (fill(ALNUM, 6),),
@@ -439,6 +475,21 @@ FORMS: dict[str, Case] = {
         f"{_pem('BEGIN OPENSSH PRIVATE KEY')}{fill(B64, 20)}",
         (fill(B64, 20),),
         _pem("BEGIN OPENSSH PUBLIC KEY"),
+    ),
+    "private-key-encrypted": Case(
+        f"{_pem('BEGIN ENCRYPTED PRIVATE KEY')}\n{fill(B64, 20)}\n{_pem('END ENCRYPTED PRIVATE KEY')}",
+        (fill(B64, 20),),
+        f"{_pem('BEGIN CERTIFICATE')}\n{fill(B64, 20)}\n{_pem('END CERTIFICATE')}",
+    ),
+    "private-key-pgp": Case(
+        f"{_pem('BEGIN PGP PRIVATE KEY BLOCK')}{fill(B64, 20)}{_pem('END PGP PRIVATE KEY BLOCK')}",
+        (fill(B64, 20),),
+        f"{_pem('BEGIN PGP PUBLIC KEY BLOCK')}{fill(B64, 20)}{_pem('END PGP PUBLIC KEY BLOCK')}",
+    ),
+    "kubernetes-string-data": Case(
+        f"kind: Secret\nstringData:\n  db: {fill(ALNUM, 16)}",
+        (fill(ALNUM, 16),),
+        f"kind: Secrets\nstringData:\n  db: {fill(ALNUM, 16)}",
     ),
 }
 
@@ -494,6 +545,13 @@ def test_each_rule_finds_its_form_and_not_a_near_miss(rule_id: str) -> None:
     """A row that names the id finds its form; no row finds the near miss."""
     case = CASES[rule_id]
     assert any(rule_id in match.ids for match in rules.find(case.line).matches), case.line
+    assert rules.find(case.clean).matches == (), case.clean
+
+
+@pytest.mark.parametrize("case_id", sorted(FORMS))
+def test_each_further_form_is_found_and_its_near_miss_is_not(case_id: str) -> None:
+    case = FORMS[case_id]
+    assert rules.find(case.line).matches, case.line
     assert rules.find(case.clean).matches == (), case.clean
 
 

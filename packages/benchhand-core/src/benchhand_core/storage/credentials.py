@@ -1,46 +1,48 @@
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
-# SPDX-FileCopyrightText: 2019 Zachary Rice
 #
-# SPDX-License-Identifier: MPL-2.0 AND MIT
+# SPDX-License-Identifier: MPL-2.0
 
 """The credential forms a storage finding or a storage log line may not carry, beyond a URL's userinfo, query and
 fragment (spec 003, FR-065; CWE-532).
 
-Third-party notice: the rule ids of `RULES` and `NOT_COVERED`, and the keywords, prefixes and lengths each row
-holds, are taken from gitleaks' default rule set (gitleaks 8.30.1, `config/gitleaks.toml`,
-https://github.com/gitleaks/gitleaks), Copyright (c) 2019 Zachary Rice, under the MIT License
-(LICENSES/MIT.txt; NOTICE). None of its regular expressions is copied: each row is written here as code.
+`find` returns the spans of `text` that hold a credential: a vendor's token in the format the vendor publishes
+(its fixed prefix, a marker inside it, and its alphabet), the value of a `key=value` or `key: value` pair whose
+key names a secret or a vendor, an `Authorization` header's credential and a bearer token (RFC 9110, RFC 6750), a
+`curl -u` user and secret, the body of a PEM or PGP private key (RFC 7468, RFC 4880), a Kubernetes Secret's data
+and a NuGet source credential. `storage.privacy.redacted` replaces each span on top of its URL rules.
 
-`find` returns the spans of `text` that hold a credential: an API key or token in its provider's public format
-(a fixed prefix, an infix or a suffix, and a length), the value of a `key=value` or `key: value` pair whose key
-names a secret or a provider, an `Authorization` header's credential, a bearer token, a `curl -u` user and
-password, the body of a private key after its `-----BEGIN ... PRIVATE KEY-----` header, a Kubernetes secret's
-`data:` and a NuGet password. `storage.privacy.redacted` replaces each span on top of its URL rules.
+The rows are this project's own, each written from the public format the comment above it names. Each row lists
+the ids of gitleaks' default rule set (v8.30.1, the version `mise.toml` pins) whose credential form it removes,
+so the coverage test can check the table against that list; `NOT_COVERED` names the one id no row covers, with
+its reason. No row's text comes from gitleaks.
 
-Coverage: each row of `RULES` names the ids of gitleaks' default rule set (the version `mise.toml` pins) whose
-credential form it removes; `NOT_COVERED` names the one id no row covers, with its reason. Each row's form is
-written here from the provider's public token format, as the most-redacting shape that still holds the form:
-a run takes every following character of its class, not only the format's exact length, so a longer token goes
-too; a row asks for no entropy, no stop word and no file name; a `key=value` row redacts any value at least as
-long as the shortest one its provider issues.
+Each row is the most-redacting shape that still holds its form:
+
+- a run takes every following character of its alphabet, so a longer token goes too, and its floor is the
+  format's documented length or less;
+- a row asks for no entropy, no stop word and no file name;
+- a vendor that issues its key with no prefix is found by the key it is set under: a key whose name holds the
+  vendor's name, its value at least `VENDOR_LEAST` characters, fewer than any of those vendors' keys hold.
 
 Linear time: no row is a regular expression. Each row finds its fixed needles with `str.find`, then reads a run
 of one character class by a lookup in a table built once per class and text, from one pass of a single-class
-pattern, which can't backtrack; every other step reads a bounded number of characters. So a row's work is
-linear in the text, whatever it holds: `Found.work` counts it, and the tests bound it.
+pattern, which can't backtrack; every other step reads a bounded number of characters, and the two searches
+ahead (a PEM footer, a vendor's name) reuse their last answer while it still holds. So a row's work is linear
+in the text, whatever it holds: `Found.work` counts it, and the tests bound it.
 
 The text is the original line, before any URL rule or escape, so a span refers to the line's own offsets.
 """
 
 from __future__ import annotations
 
+import base64
 import re
 import string
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Protocol
 
-__all__ = ["NOT_COVERED", "RULES", "Found", "Match", "Rule", "find"]
+__all__ = ["NOT_COVERED", "RULES", "VENDOR_LEAST", "Found", "Match", "Rule", "find"]
 
 Span = tuple[int, int]
 
@@ -62,45 +64,76 @@ def _class(chars: str, *, negated: bool = False) -> CharClass:
 _ALNUM_CHARS = string.ascii_letters + string.digits
 _WHITESPACE = " \t\n\r\f\v"
 ALNUM = _class(_ALNUM_CHARS)
+"""Base62: what most vendors write a token's random part in."""
 UPPER_ALNUM = _class(string.ascii_uppercase + string.digits)
 DIGITS = _class(string.digits)
 HEX = _class(string.hexdigits)
 HEX_COLON = _class(string.hexdigits + ":")
 WORD = _class(_ALNUM_CHARS + "_-")
+"""Base64url without padding, or a token whose parts `_` or `-` join."""
 TOKEN = _class(_ALNUM_CHARS + "_-.")
 TOKEN_EQ = _class(_ALNUM_CHARS + "_-.=")
 B64 = _class(_ALNUM_CHARS + "+/=")
 B64URL = _class(_ALNUM_CHARS + "_-+/=")
+"""Either base64 alphabet, with padding."""
 B64ALL = _class(_ALNUM_CHARS + "_-+/=.")
 B64JWT = _class(_ALNUM_CHARS + "_-+/=\\")
 JWT = _class(_ALNUM_CHARS + "_-/\\")
+"""A JWT part: base64url, with the `\\/` a JSON string escapes `/` to."""
 JWT_TAIL = _class(_ALNUM_CHARS + "_-/\\.=")
 AZURE = _class(_ALNUM_CHARS + "_~.-")
 WEBHOOK = _class(_ALNUM_CHARS + "_-@/")
 VALUE = _class(_ALNUM_CHARS + "_-.=+/~:%")
-"""An `Authorization` or bearer credential: what a token, a base64 text or a provider's key is written in; never a
-space, quote or `@`."""
+"""An `Authorization` or bearer credential: RFC 6750's b64token, plus the `:` and `%` a vendor's key or an
+encoded one holds; never a space, quote or `@`."""
 ASSIGNED = _class(_ALNUM_CHARS + "_-.=+/")
 """A `key=value` value: a word, a token or a base64 text."""
-ASSIGNED_FIRST = _class(_ALNUM_CHARS + "_-.=")
-"""What a `key=value` value starts with, so a path or a URL's `//` is no value."""
-IDENT = _class(_ALNUM_CHARS + "_-. \t")
+VALUE_START = _class(_ALNUM_CHARS + "_-.")
+"""What a `key=value` value starts with, so a path, a URL's `//` or a `+`/`/` that only base64 holds is no value."""
+KEY_NAME = _class(_ALNUM_CHARS + "_-. \t")
+"""The rest of a key after its needle: `_ACCESS_KEY` in `AWS_SECRET_ACCESS_KEY`, or the words of a phrase."""
+COLON_VALUE = _class(_ALNUM_CHARS + "_-.=+/:")
+"""A value that holds a `:`, as Telegram's `<bot id>:<secret>` and Sidekiq's `<user>:<secret>` do."""
+PERCENT_VALUE = _class(_ALNUM_CHARS + "_-.=+/%")
+"""A value that holds a `%`, as a percent-encoded X (Twitter) bearer token does."""
 BLANK = _class(" \t")
 SPACE = _class(_WHITESPACE)
 NONSPACE = _class(_WHITESPACE, negated=True)
 PEM_LABEL = _class(_ALNUM_CHARS + " _-")
+"""An RFC 7468 label: letters, digits, spaces and single hyphens, `_` among them for a vendor's own label."""
+_DASH = _class("-")
 _WORD_CHARS = frozenset(_ALNUM_CHARS + "_")
-_QUOTES_AND_SPACE = frozenset("'\"" + _WHITESPACE)
-_VALUE_OPENERS = frozenset("`'\"=" + _WHITESPACE)
-_OPERATORS = (":::=", "::=", ":=", "||", "=>", "?=", "=", ">", ":", ",")
-"""What sets a key apart from its value, the longer first."""
-_SCHEMES = frozenset(("basic", "bearer", "token", "api-token"))
-"""The `Authorization` schemes whose next word is the credential."""
+_KEY_TAIL = 32
+"""The most name characters a key may hold after its needle."""
+_GAP = 4
+"""The most quotes, brackets or blanks between a key and its operator, or between the operator and the value."""
+_CLOSERS = frozenset("\"'`])" + _WHITESPACE)
+"""What may close a key: its quote, the bracket or parenthesis of `env["KEY"]` or `getenv("KEY")`, a blank."""
+_OPENERS = frozenset("\"'`=" + _WHITESPACE)
+"""What may open a value: its quote, a blank, the second `=` of a comparison's `==`."""
+_OPERATORS = (":::=", "::=", ":=", "?=", "+=", "=>", "||", "=", ":", ">", ",")
+"""What sets a key apart from its value, a longer one before any it starts with: shell, INI, TOML and HCL `=`;
+YAML, JSON and an HTTP header's `:`; make's `:=`, `::=`, `:::=`, `?=` and `+=`; PHP's and Ruby's `=>`; a JavaScript
+default's `||`; an XML element's `>`; a call's or a tuple's `,` (`setenv("KEY", value)`)."""
+_SCHEMES = frozenset(
+    "basic bearer digest hoba mutual negotiate oauth scram-sha-1 scram-sha-256 vapid token aws4-hmac-sha256".split()
+)
+"""The `Authorization` schemes whose next word is the credential: IANA's HTTP authentication scheme registry,
+GitHub's `token` and AWS Signature Version 4's `AWS4-HMAC-SHA256`. Any other first word is a credential too."""
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 _LONGEST_SCHEME = max(len(scheme) for scheme in _SCHEMES)
-_BEDROCK_SHORT_LIVED = "bedrock-api-key-" + "YmVkcm9jay5hbWF6b25hd3MuY29t"
-"""A short-lived Bedrock key's fixed start, the base64 of its service's host (joined here, so no source line holds
-it whole)."""
+
+VENDOR_LEAST = 12
+"""The shortest value a key named after a vendor may hold and still be redacted: below the shortest key or id
+any of those vendors issues."""
+
+
+def _b64_lead(text: str, *, fold: bool = False) -> str:
+    """The base64 characters `text` alone fixes at the start of any base64 text that starts with it: a vendor
+    whose token is base64 of a fixed start shows it this way."""
+    raw = text.encode()
+    lead = base64.b64encode(raw).decode()[: len(raw) * 8 // 6]
+    return lead.lower() if fold else lead
 
 
 class Scan:
@@ -268,16 +301,16 @@ class Around:
 
 
 def _assigned(scan: Scan, at: int) -> int | None:
-    """Where the value starts, when a key that ends at `at` (plus up to 20 more name characters) is followed by
-    up to three quotes or spaces, an operator and up to five quotes, spaces or `=`; None otherwise."""
-    name_end = scan.run_end(IDENT, at)
-    if name_end - at > 23:  # 20 name characters, and up to three spaces or tabs before the operator
+    """Where the value starts, when the key whose needle ends at `at` goes on for at most `_KEY_TAIL` name
+    characters, then at most `_GAP` closers, an operator and at most `_GAP` openers; None otherwise."""
+    name_end = scan.run_end(KEY_NAME, at)
+    if name_end - at > _KEY_TAIL:
         return None
-    at = scan.skip(name_end, _QUOTES_AND_SPACE, 3)
+    at = scan.skip(name_end, _CLOSERS, _GAP)
     operator = next((op for op in _OPERATORS if scan.text.startswith(op, at)), None)
     if operator is None:
         return None
-    return scan.skip(at + len(operator), _VALUE_OPENERS, 5)
+    return scan.skip(at + len(operator), _OPENERS, _GAP)
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,7 +322,7 @@ class Assign:
     needles: tuple[str, ...]
     least: int
     value: CharClass = ASSIGNED
-    first: CharClass = ASSIGNED_FIRST
+    first: CharClass = VALUE_START
 
     def spans(self, scan: Scan) -> Iterator[Span]:
         for needle in self.needles:
@@ -304,8 +337,8 @@ class Assign:
 
 @dataclass(frozen=True, slots=True)
 class Authorization:
-    """An `Authorization` header's credential: the word after a known scheme, or else the first word and the
-    one after it."""
+    """An `Authorization` header's credential (RFC 9110): the word after a known scheme, or else the first word
+    and the one after it."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = ("authorization",)
@@ -328,33 +361,34 @@ class Authorization:
 
 @dataclass(frozen=True, slots=True)
 class PrivateKey:
-    """A private key's body: from the end of its `-----BEGIN ... PRIVATE KEY-----` header to its `-----END`, or
-    to the end of the text when it has none."""
+    """A private key's body: after its `-----BEGIN <label>-----` line, whose label holds `PRIVATE KEY` (RFC 7468's
+    `PRIVATE KEY`, `RSA PRIVATE KEY`, `ENCRYPTED PRIVATE KEY`, ...; RFC 4880's `PGP PRIVATE KEY BLOCK`), up to
+    its `-----END`, or to the end of the text when it has none. Each label runs to the next `-----`, so no two
+    overlap and reading them is linear."""
 
     ids: tuple[str, ...]
-    needles: tuple[str, ...] = ("-----begin", "private key", "-----end")
+    needles: tuple[str, ...] = ("-----begin", "-----", "private key", "-----end")
 
     def spans(self, scan: Scan) -> Iterator[Span]:
-        begin, label, footer = self.needles
+        begin, dashes, label, footer = self.needles
         for at in scan.occurrences(begin, True):
             start = at + len(begin)
-            found = scan.folded.find(label, start, start + 100 + len(label))
-            scan.work += 100 + len(label)
-            if found < 0 or scan.run_end(PEM_LABEL, start) < found:
+            close = scan.next(dashes, start, False)
+            if close < 0 or scan.run_end(PEM_LABEL, start) < close:
+                continue  # no closing dashes, or a label that isn't one
+            scan.work += close - start
+            if scan.folded.find(label, start, close) < 0:
                 continue
-            end = found + len(label)
-            if scan.folded.startswith(" block", end):
-                end += len(" block")
-            end = scan.skip(end, frozenset("-"), 5)
-            stop = scan.next(footer, end, True)
+            body = scan.run_end(_DASH, close)
+            stop = scan.next(footer, body, True)
             stop = len(scan.text) if stop < 0 else stop
-            if stop > end:
-                yield end, stop
+            if stop > body:
+                yield body, stop
 
 
 @dataclass(frozen=True, slots=True)
 class KubernetesSecret:
-    """In a text that holds `kind: Secret`, everything after its first `data:`."""
+    """In a text that holds a Kubernetes `kind: Secret`, everything after its first `data:` or `stringData:`."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = ("kind:", "secret", "data:")
@@ -364,7 +398,8 @@ class KubernetesSecret:
         if not any(self._secret(scan, at + len(kind), secret) for at in scan.occurrences(kind, True)):
             return
         for at in scan.occurrences(data, True):
-            if not scan.word_before(at) and at + len(data) < len(scan.text):
+            plain = not scan.word_before(at) or scan.folded.endswith("string", 0, at)
+            if plain and at + len(data) < len(scan.text):
                 yield at + len(data), len(scan.text)
                 return
 
@@ -378,8 +413,9 @@ class KubernetesSecret:
 
 
 @dataclass(frozen=True, slots=True)
-class NugetPassword:
-    """The `value` of a NuGet `<add key="Password" ...>` or `ClearTextPassword` entry."""
+class NugetCredential:
+    """The `value` of a NuGet `packageSourceCredentials` entry whose `key` names the secret (NuGet's
+    `nuget.config` reference: `<add key="ClearTextPassword" value="..." />`, or its encrypted `Password`)."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = ("<add key=",)
@@ -407,7 +443,8 @@ class NugetPassword:
 
 @dataclass(frozen=True, slots=True)
 class CurlUser:
-    """A `-u` or `--user` option's `user:password`, after whitespace, quoted or not."""
+    """A curl `-u` or `--user` option's `user:secret` (curl's manual: `-u, --user <user:password>`), after `=` or
+    blanks, quoted or not."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = ("-u", "--user")
@@ -419,7 +456,7 @@ class CurlUser:
                 if at > 0 and text[at - 1] not in _WHITESPACE:
                     continue
                 at += len(needle)
-                at = at + 1 if text.startswith("=", at) else scan.skip(at, BLANK.chars, 5)
+                at = at + 1 if text.startswith("=", at) else scan.run_end(BLANK, at)
                 start, end = self._value(scan, at)
                 scan.work += end - start
                 if ":" in text[start:end]:
@@ -448,287 +485,433 @@ class Mentioned:
             yield from (span for span in scan.runs(self.cls) if span[1] - span[0] >= self.least)
 
 
-def _tok(ids: str, needles: tuple[str, ...], *parts: Part) -> Token:
-    return Token(tuple(ids.split()), needles, parts)
-
-
-def _word(ids: str, needles: tuple[str, ...], *parts: Part) -> Token:
-    """A token whose needle starts a word."""
-    return Token(tuple(ids.split()), needles, parts, bounded=True)
-
-
-def _folded(ids: str, needles: tuple[str, ...], *parts: Part, bounded: bool = False) -> Token:
-    return Token(tuple(ids.split()), needles, parts, fold=True, bounded=bounded)
-
-
-def _kv(
-    ids: str,
-    needles: tuple[str, ...],
-    least: int,
-    value: CharClass = ASSIGNED,
-    first: CharClass = ASSIGNED_FIRST,
-) -> Assign:
-    return Assign(tuple(ids.split()), needles, least, value, first)
-
-
-_COLON = _class(_ALNUM_CHARS + "_-.=+/:")
-_PERCENT = _class(_ALNUM_CHARS + "_-.=+/%")
-
-
 def _r(cls: CharClass, least: int) -> Run:
     return Run(cls, least)
 
 
-_TOKENS: tuple[Rule, ...] = (
-    _word("1password-secret-key", ("A3-",), _r(WORD, 36)),
-    _tok("1password-service-account-token", ("ops_eyJ",), _r(B64, 250)),
-    _word("adobe-client-secret", ("p8e-",), _r(ALNUM, 32)),
-    _tok("age-secret-key", ("AGE-SECRET-KEY-1",), _r(UPPER_ALNUM, 58)),
-    _word("airtable-personnal-access-token", ("pat",), _r(ALNUM, 14), ".", _r(HEX, 64)),
-    _word("alibaba-access-key-id", ("LTAI",), _r(ALNUM, 20)),
-    _word("anthropic-admin-api-key", ("sk-ant-admin01-",), _r(WORD, 95)),
-    _word("anthropic-api-key", ("sk-ant-api03-",), _r(WORD, 95)),
-    _word("artifactory-api-key", ("AKCp",), _r(ALNUM, 69)),
-    _word("artifactory-reference-token", ("cmVmd",), _r(ALNUM, 59)),
-    _word("atlassian-api-token", ("ATATT3",), _r(B64URL, 186)),
-    _word(
-        "authress-service-client-access-key",
-        ("sc_", "ext_", "scauth_", "authress_"),
-        *(_r(ALNUM, 5), ".", _r(ALNUM, 4), ".acc", _r(WORD, 11), ".", _r(B64URL, 30)),
-    ),
-    _word("aws-access-token", ("AKIA", "ASIA", "ABIA", "ACCA", "A3T"), _r(UPPER_ALNUM, 16)),
-    _word("aws-amazon-bedrock-api-key-long-lived", ("ABSK",), _r(B64, 109)),
+def _prefixed(
+    ids: str, needles: tuple[str, ...], *parts: Part, word: bool = True, fold: bool = False
+) -> Token:
+    """A token that starts with one of `needles` (at the start of a word, unless `word` is False), then `parts`.
+    `fold`: in any case; its needles and literals are written lower-case."""
+    return Token(tuple(ids.split()), needles, parts, fold=fold, bounded=word)
+
+
+def _names(*names: str) -> tuple[str, ...]:
+    """How a key spells each vendor name: a name of two or more words also with `_` or `-` between them, or
+    none (`new relic`: `newrelic`, `new_relic`, `new-relic`)."""
+    return tuple(dict.fromkeys(sep.join(name.split()) for name in names for sep in ("", "_", "-")))
+
+
+def _vendor(
+    ids: str,
+    *names: str,
+    least: int = VENDOR_LEAST,
+    value: CharClass = ASSIGNED,
+    first: CharClass = VALUE_START,
+) -> Assign:
+    """A key set under a vendor's name, for a vendor that issues its key with no prefix of its own."""
+    return Assign(tuple(ids.split()), _names(*names), least, value, first)
+
+
+# Each row: the public format it follows, then the row. A floor below a format's own length says so.
+
+_CLOUD: tuple[Rule, ...] = (
+    # AWS IAM unique-ID prefixes for access keys (AKIA long-term, ASIA temporary, ABIA STS bearer, ACCA
+    # context-specific) + 16 upper-case base32.
+    _prefixed("aws-access-token", ("AKIA", "ASIA", "ABIA", "ACCA"), _r(UPPER_ALNUM, 16)),
+    # Amazon Bedrock long-term API key: `ABSK` + base64; floor 64.
+    _prefixed("aws-amazon-bedrock-api-key-long-lived", ("ABSK",), _r(B64, 64)),
+    # Amazon Bedrock short-term API key: `bedrock-api-key-` + a base64 presigned URL of the service's host.
     Token(
         ("aws-amazon-bedrock-api-key-short-lived",),
-        (_BEDROCK_SHORT_LIVED,),
+        ("bedrock-api-key-" + _b64_lead("bedrock.amazonaws.com"),),
         (),
         tail=B64ALL,
     ),
-    _word("clickhouse-cloud-api-secret-key", ("4b1d",), _r(ALNUM, 38)),
-    _folded("clojars-api-token", ("clojars_",), _r(ALNUM, 60)),
-    _word("cloudflare-origin-ca-key", ("v1.0-",), _r(HEX, 24), "-", _r(HEX, 146)),
-    Token(("databricks-api-token",), ("dapi",), (_r(HEX, 32),), bounded=True, tail=WORD),
-    _word("digitalocean-access-token", ("doo_v1_",), _r(HEX, 64)),
-    _word("digitalocean-pat", ("dop_v1_",), _r(HEX, 64)),
-    _folded("digitalocean-refresh-token", ("dor_v1_",), _r(HEX, 64), bounded=True),
-    _tok("doppler-api-token", ("dp.pt.",), _r(ALNUM, 43)),
-    _tok("duffel-api-token", ("duffel_test_", "duffel_live_"), _r(B64URL, 43)),
-    _tok("dynatrace-api-token", ("dt0c01.",), _r(ALNUM, 24), ".", _r(ALNUM, 64)),
-    _word("easypost-api-token", ("EZAK",), _r(ALNUM, 54)),
-    _word("easypost-test-api-token", ("EZTK",), _r(ALNUM, 54)),
-    _word("facebook-page-access-token", ("EAAM", "EAAC"), _r(ALNUM, 100)),
-    _tok("flutterwave-encryption-key flutterwave-secret-key", ("FLWSECK_TEST-",), _r(WORD, 12)),
-    _tok("flutterwave-public-key", ("FLWPUBK_TEST-",), _r(WORD, 32)),
-    _word("flyio-access-token", ("fo1_",), _r(WORD, 43)),
-    _word("flyio-access-token", ("fm1a_", "fm1r_", "fm2_"), _r(B64, 100)),
-    _folded("frameio-api-token", ("fio-u-",), _r(B64URL, 64)),
-    _word("gcp-api-key", ("AIza",), _r(WORD, 35)),
-    _tok("github-app-token", ("ghu_", "ghs_"), _r(ALNUM, 36)),
-    _tok("github-fine-grained-pat", ("github_pat_",), _r(WORD, 82)),
-    _tok("github-oauth", ("gho_",), _r(ALNUM, 36)),
-    _tok("github-pat", ("ghp_",), _r(ALNUM, 36)),
-    _tok("github-refresh-token", ("ghr_",), _r(ALNUM, 36)),
-    _tok("gitlab-cicd-job-token", ("glcbt-",), _r(WORD, 22)),
-    _tok("gitlab-deploy-token", ("gldt-",), _r(WORD, 20)),
-    _tok("gitlab-feature-flag-client-token", ("glffct-",), _r(WORD, 20)),
-    _tok("gitlab-feed-token", ("glft-",), _r(WORD, 20)),
-    _tok("gitlab-incoming-mail-token", ("glimt-",), _r(WORD, 25)),
-    _tok("gitlab-kubernetes-agent-token", ("glagent-",), _r(WORD, 50)),
-    _tok("gitlab-oauth-app-secret", ("gloas-",), _r(WORD, 64)),
-    _tok("gitlab-pat gitlab-pat-routable", ("glpat-",), _r(TOKEN, 20)),
-    _tok("gitlab-ptt", ("glptt-",), _r(HEX, 40)),
-    _tok("gitlab-rrt", ("GR1348941",), _r(WORD, 20)),
-    _tok(
-        "gitlab-runner-authentication-token gitlab-runner-authentication-token-routable",
-        ("glrt-",),
-        _r(TOKEN, 20),
+    # Google Cloud API key: `AIza` + 35 base64url (39 in all).
+    _prefixed("gcp-api-key", ("AIza",), _r(WORD, 35)),
+    # Alibaba Cloud AccessKey ID: `LTAI` + base62; floor 12.
+    _prefixed("alibaba-access-key-id", ("LTAI",), _r(ALNUM, 12)),
+    # Microsoft Entra client secret: 3 characters, a digit, `Q~`, then 34; floors 3 and 30.
+    Around(("azure-ad-client-secret",), ("Q~",), _r(AZURE, 3), _r(AZURE, 30)),
+    # Cloudflare Origin CA key: `v1.0-` + hex + `-` + hex; floors 24 and 64.
+    _prefixed("cloudflare-origin-ca-key", ("v1.0-",), _r(HEX, 24), "-", _r(HEX, 64), word=False),
+    # DigitalOcean token prefixes: `doo_v1_` OAuth, `dop_v1_` personal, `dor_v1_` refresh, + 64 hex.
+    _prefixed(
+        "digitalocean-access-token digitalocean-pat digitalocean-refresh-token",
+        ("doo_v1_", "dop_v1_", "dor_v1_"),
+        _r(HEX, 64),
+        fold=True,
     ),
-    _tok("gitlab-scim-token", ("glsoat-",), _r(WORD, 20)),
-    _tok("gitlab-session-cookie", ("_gitlab_session=",), _r(ALNUM, 32)),
-    _folded("grafana-api-key", ("eyjrijoi",), _r(B64, 70), bounded=True),
-    _folded("grafana-cloud-api-token", ("glc_",), _r(B64, 32), bounded=True),
-    _folded("grafana-service-account-token", ("glsa_",), _r(ALNUM, 32), "_", _r(HEX, 8), bounded=True),
-    _tok("harness-api-key", ("pat.", "sat."), _r(WORD, 22), ".", _r(ALNUM, 24), ".", _r(ALNUM, 20)),
-    _word("heroku-api-key-v2", ("HRKU-AA",), _r(WORD, 58)),
-    _word("huggingface-access-token", ("hf_",), _r(ALNUM, 34)),
-    _word("huggingface-organization-api-token", ("api_org_",), _r(ALNUM, 34)),
-    _word("infracost-api-token", ("ico-",), _r(ALNUM, 32)),
-    _folded("intra42-client-secret", ("s-s4t2ud-", "s-s4t2af-"), _r(HEX, 64), bounded=True),
-    Token(("jwt",), ("ey",), (_r(ALNUM, 17), ".ey", _r(JWT, 17)), bounded=True, tail=JWT_TAIL),
-    _word("jwt-base64", ("ZXlK",), _r(B64JWT, 46)),
-    _folded("linear-api-key", ("lin_api_",), _r(ALNUM, 40)),
-    _tok("microsoft-teams-webhook", ("webhook.office.com/webhookb2/",), _r(WEBHOOK, 73)),
-    _word("notion-api-token", ("ntn_",), _r(ALNUM, 46)),
-    _folded("npm-access-token", ("npm_",), _r(ALNUM, 36), bounded=True),
-    _word("octopus-deploy-api-key", ("API-",), _r(UPPER_ALNUM, 26)),
-    _word("openshift-user-token", ("sha256~",), _r(WORD, 43)),
-    _word("perplexity-api-key", ("pplx-",), _r(ALNUM, 48)),
-    _folded(
+    # Heroku API key, new format: `HRKU-` + base64url; floor 40.
+    _prefixed("heroku-api-key-v2", ("HRKU-",), _r(WORD, 40)),
+    # HCP Terraform API token: 14 base62 + `.atlasv1.` + base64url; right floor 40.
+    Around(("hashicorp-tf-api-token",), (".atlasv1.",), _r(ALNUM, 14), _r(B64URL, 40)),
+    # Vault token prefixes (1.10 on): `hvs.` service, `hvb.` batch, `hvr.` recovery; floor 24.
+    _prefixed("vault-service-token vault-batch-token", ("hvs.", "hvb.", "hvr."), _r(WORD, 24)),
+    # Vault tokens before 1.10: `s.` service, `b.` batch, + 24 base62.
+    _prefixed("vault-service-token vault-batch-token", ("s.", "b."), _r(ALNUM, 24)),
+    # OpenShift OAuth access token: `sha256~` + 43 base64url; floor 40.
+    _prefixed("openshift-user-token", ("sha256~",), _r(WORD, 40)),
+    # Databricks personal access token: `dapi` + 32 hex, then an optional `-N` suffix.
+    Token(("databricks-api-token",), ("dapi",), (_r(HEX, 32),), bounded=True, tail=WORD),
+    # Doppler token prefixes: `dp.pt.` personal, `dp.st.` service, `dp.ct.` CLI, `dp.sa.` service account,
+    # `dp.scim.`, `dp.audit.`; floor 40.
+    _prefixed(
+        "doppler-api-token",
+        ("dp.pt.", "dp.st.", "dp.ct.", "dp.sa.", "dp.scim.", "dp.audit."),
+        _r(ALNUM, 40),
+        word=False,
+    ),
+    # Pulumi access token: `pul-` + 40 hex.
+    _prefixed("pulumi-api-token", ("pul-",), _r(HEX, 40)),
+    # Scalingo API token: `tk-us-` + base64url; floor 40.
+    _prefixed("scalingo-api-token", ("tk-us-",), _r(WORD, 40)),
+    # Fly.io tokens: `fo1_` personal, `fm1a_`, `fm1r_`, `fm2_` macaroons (flyctl's prefixes); floor 40.
+    _prefixed("flyio-access-token", ("fo1_", "fm1a_", "fm1r_", "fm2_"), _r(B64URL, 40)),
+    # Netlify personal access token: `nfp_` + base62; floor 36. Without its prefix, `_VENDORS` takes it.
+    _prefixed("netlify-access-token", ("nfp_",), _r(ALNUM, 36)),
+    # PlanetScale: `pscale_tkn_` service token, `pscale_oauth_` OAuth token, `pscale_pw_` database secret;
+    # floor 30.
+    _prefixed(
         "planetscale-api-token planetscale-oauth-token planetscale-password",
         ("pscale_tkn_", "pscale_oauth_", "pscale_pw_"),
-        _r(TOKEN_EQ, 32),
-        bounded=True,
+        _r(TOKEN_EQ, 30),
+        fold=True,
     ),
-    _word("postman-api-token", ("PMAK-",), _r(HEX, 24), "-", _r(HEX, 34)),
-    _word("prefect-api-token", ("pnu_",), _r(ALNUM, 36)),
-    _word("pulumi-api-token", ("pul-",), _r(HEX, 40)),
-    _tok("pypi-upload-token", ("pypi-AgEIcHlwaS5vcmc",), _r(WORD, 50)),
-    _word("readme-api-token", ("rdme_",), _r(ALNUM, 70)),
-    _word("rubygems-api-token", ("rubygems_",), _r(HEX, 48)),
-    _word("scalingo-api-token", ("tk-us-",), _r(WORD, 48)),
-    _word("sendgrid-api-token", ("SG.",), _r(TOKEN_EQ, 66)),
-    _word("sendinblue-api-token", ("xkeysib-",), _r(HEX, 64), "-", _r(ALNUM, 16)),
-    _word("sentry-org-token", ("sntrys_eyJpYXQiO",), _r(B64, 36)),
-    _word("sentry-user-token", ("sntryu_",), _r(HEX, 64)),
-    _word("settlemint-application-access-token", ("sm_aat_",), _r(ALNUM, 16)),
-    _word("settlemint-personal-access-token", ("sm_pat_",), _r(ALNUM, 16)),
-    _word("settlemint-service-access-token", ("sm_sat_",), _r(ALNUM, 16)),
-    _word("shippo-api-token", ("shippo_live_", "shippo_test_"), _r(HEX, 40)),
-    _tok("shopify-access-token", ("shpat_",), _r(HEX, 32)),
-    _tok("shopify-custom-access-token", ("shpca_",), _r(HEX, 32)),
-    _tok("shopify-private-app-access-token", ("shppa_",), _r(HEX, 32)),
-    _tok("shopify-shared-secret", ("shpss_",), _r(HEX, 32)),
-    _folded("slack-app-token", ("xapp-",), _r(WORD, 7)),
-    _tok("slack-bot-token slack-legacy-bot-token", ("xoxb-",), _r(WORD, 21)),
-    _folded("slack-config-access-token", ("xoxe.xoxb-", "xoxe.xoxp-"), _r(WORD, 165)),
-    _folded("slack-config-refresh-token", ("xoxe-",), _r(WORD, 148)),
-    _tok("slack-legacy-token", ("xoxo-", "xoxs-"), _r(WORD, 7)),
-    _tok("slack-legacy-workspace-token", ("xoxa-", "xoxr-"), _r(WORD, 8)),
-    _tok("slack-user-token", ("xoxp-", "xoxe-"), _r(WORD, 61)),
-    _tok(
+    # ClickHouse Cloud API key secret: `4b1d` + base62; floor 36.
+    _prefixed("clickhouse-cloud-api-secret-key", ("4b1d",), _r(ALNUM, 36)),
+    # Octopus Deploy API key: `API-` + upper-case base32; floor 20.
+    _prefixed("octopus-deploy-api-key", ("API-",), _r(UPPER_ALNUM, 20)),
+    # Harness personal or service-account token: `pat.` or `sat.` + account id (22) + `.` + token id (24) +
+    # `.` + secret (20).
+    _prefixed(
+        "harness-api-key",
+        ("pat.", "sat."),
+        *(_r(WORD, 22), ".", _r(ALNUM, 24), ".", _r(ALNUM, 20)),
+        word=False,
+    ),
+    # Dynatrace API token: `dt0c01.` + 24-character public part + `.` + 64-character secret.
+    _prefixed("dynatrace-api-token", ("dt0c01.",), _r(ALNUM, 24), ".", _r(ALNUM, 64), word=False),
+    # SettleMint tokens: `sm_aat_` application, `sm_pat_` personal, `sm_sat_` service; floor 16.
+    _prefixed(
+        "settlemint-application-access-token settlemint-personal-access-token settlemint-service-access-token",
+        ("sm_aat_", "sm_pat_", "sm_sat_"),
+        _r(ALNUM, 16),
+    ),
+    # Defined Networking API key: `dnkey-` + base32 groups joined by `-`; floor 20.
+    _prefixed("defined-networking-api-token", ("dnkey-",), _r(WORD, 20)),
+    # Infracost API key: `ico-` + base62; floor 32.
+    _prefixed("infracost-api-token", ("ico-",), _r(ALNUM, 32)),
+)
+"""Cloud, infrastructure and deployment platforms."""
+
+_CODE: tuple[Rule, ...] = (
+    # GitHub token formats: `ghp_` personal, `gho_` OAuth, `ghu_` user-to-server, `ghs_` server-to-server,
+    # `ghr_` refresh, + 36 base62.
+    _prefixed(
+        "github-pat github-oauth github-app-token github-refresh-token",
+        ("ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+        _r(ALNUM, 36),
+        word=False,
+    ),
+    # GitHub fine-grained personal access token: `github_pat_` + 22 base62 + `_` + 59 base62; floor 22.
+    _prefixed("github-fine-grained-pat", ("github_pat_",), _r(WORD, 22), word=False),
+    # GitLab token prefixes: `glpat-` personal, project and group, `gloas-` OAuth application secret, `gldt-`
+    # deploy, `glrt-` runner, `GR1348941` runner registration, `glcbt-` CI/CD job, `glptt-` pipeline trigger,
+    # `glft-` feed, `glimt-` incoming mail, `glagent-` agent for Kubernetes, `glsoat-` SCIM, `glffct-` feature
+    # flag client; + at least 20 base64url, a routable token's `.`-joined parts included.
+    _prefixed(
+        "gitlab-pat gitlab-pat-routable gitlab-oauth-app-secret gitlab-deploy-token"
+        " gitlab-runner-authentication-token gitlab-runner-authentication-token-routable gitlab-rrt"
+        " gitlab-cicd-job-token gitlab-ptt gitlab-feed-token gitlab-incoming-mail-token"
+        " gitlab-kubernetes-agent-token gitlab-scim-token gitlab-feature-flag-client-token",
+        ("glpat-", "gloas-", "gldt-", "glrt-", "GR1348941", "glcbt-", "glptt-", "glft-", "glimt-")
+        + ("glagent-", "glsoat-", "glffct-"),
+        _r(TOKEN, 20),
+        word=False,
+    ),
+    # GitLab session cookie: `_gitlab_session=` + a 32-hex session id; floor 20.
+    _prefixed("gitlab-session-cookie", ("_gitlab_session=",), _r(ALNUM, 20), word=False),
+    # npm access token: `npm_` + 36 base62.
+    _prefixed("npm-access-token", ("npm_",), _r(ALNUM, 36), fold=True),
+    # PyPI API token: `pypi-` + a base64url macaroon, version 2 (`Ag`); floor 60.
+    _prefixed("pypi-upload-token", ("pypi-Ag",), _r(WORD, 60), word=False),
+    # RubyGems API key: `rubygems_` + 48 hex.
+    _prefixed("rubygems-api-token", ("rubygems_",), _r(HEX, 48)),
+    # Clojars deploy token: `CLOJARS_` + base62; floor 40.
+    _prefixed("clojars-api-token", ("clojars_",), _r(ALNUM, 40), word=False, fold=True),
+    # JFrog Artifactory API key: `AKCp` + base62; floor 60.
+    _prefixed("artifactory-api-key", ("AKCp",), _r(ALNUM, 60)),
+    # JFrog reference token: base64 of `reftkn:...`; floor 50 after its lead.
+    _prefixed("artifactory-reference-token", (_b64_lead("reftkn"),), _r(ALNUM, 50)),
+    # Atlassian API token: `ATATT` + base64url; floor 60.
+    _prefixed("atlassian-api-token", ("ATATT",), _r(B64URL, 60)),
+    # Sourcegraph access token: `sgp_` + hex (with a `_`-joined instance id in the new format); floor 40.
+    _prefixed("sourcegraph-access-token", ("sgp_",), _r(WORD, 40), fold=True),
+    # Sentry auth tokens: `sntrys_` organization, `sntryu_` user; floor 40.
+    _prefixed("sentry-org-token sentry-user-token", ("sntrys_", "sntryu_"), _r(B64, 40)),
+    # Grafana API key, legacy: base64 of `{"k":"`; floor 40 after it.
+    _prefixed("grafana-api-key", (_b64_lead('{"k":"', fold=True),), _r(B64, 40), fold=True),
+    # Grafana Cloud access policy token: `glc_` + base64; floor 32.
+    _prefixed("grafana-cloud-api-token", ("glc_",), _r(B64, 32), fold=True),
+    # Grafana service account token: `glsa_` + 32 base62 + `_` + 8-hex checksum.
+    _prefixed("grafana-service-account-token", ("glsa_",), _r(ALNUM, 32), "_", _r(HEX, 8), fold=True),
+    # ReadMe API key: `rdme_` + base62; floor 40.
+    _prefixed("readme-api-token", ("rdme_",), _r(ALNUM, 40)),
+    # Postman API key: `PMAK-` + 24 hex + `-` + 34 hex.
+    _prefixed("postman-api-token", ("PMAK-",), _r(HEX, 24), "-", _r(HEX, 34)),
+    # Prefect API key: `pnu_` user, `pnb_` service account, + 36 base62.
+    _prefixed("prefect-api-token", ("pnu_", "pnb_"), _r(ALNUM, 36)),
+    # Linear API key: `lin_api_` personal, `lin_oauth_` OAuth, + base62; floor 32.
+    _prefixed("linear-api-key", ("lin_api_", "lin_oauth_"), _r(ALNUM, 32), word=False, fold=True),
+    # Notion integration token: `ntn_` + base62, or before 2024 `secret_` + 43 base62; floor 40.
+    _prefixed("notion-api-token", ("ntn_", "secret_"), _r(ALNUM, 40)),
+    # Frame.io developer token: `fio-u-` + base64url; floor 40.
+    _prefixed("frameio-api-token", ("fio-u-",), _r(B64URL, 40), word=False, fold=True),
+    # age X25519 identity: Bech32 `AGE-SECRET-KEY-1` + 58 upper-case characters.
+    _prefixed("age-secret-key", ("AGE-SECRET-KEY-1",), _r(UPPER_ALNUM, 58), word=False),
+    # 1Password Secret Key: `A3-` + `-`-joined base32 groups; floor 30.
+    _prefixed("1password-secret-key", ("A3-",), _r(WORD, 30)),
+    # 1Password service account token: `ops_` + base64 JSON; floor 100.
+    _prefixed("1password-service-account-token", ("ops_",), _r(B64, 100), word=False),
+)
+"""Code hosting, CI, package registries, observability and developer tools."""
+
+_AI: tuple[Rule, ...] = (
+    # Anthropic API keys: `sk-ant-` + a kind and version (`api03-`, `admin01-`) + base64url; floor 40.
+    _prefixed("anthropic-api-key anthropic-admin-api-key", ("sk-ant-",), _r(WORD, 40)),
+    # OpenAI API key: `sk-` (`sk-proj-`, ...) + base62 around base64 of `OpenAI`; floors 16 and 16.
+    Around(("openai-api-key",), (_b64_lead("OpenAI"),), _r(WORD, 16), _r(WORD, 16)),
+    # Perplexity API key: `pplx-` + base62; floor 40.
+    _prefixed("perplexity-api-key", ("pplx-",), _r(ALNUM, 40)),
+    # Hugging Face tokens: `hf_` user, `api_org_` organization, + base62; floor 30.
+    _prefixed(
+        "huggingface-access-token huggingface-organization-api-token", ("hf_", "api_org_"), _r(ALNUM, 30)
+    ),
+)
+"""AI model providers."""
+
+_COMMERCE: tuple[Rule, ...] = (
+    # Stripe API keys: `sk_` secret or `rk_` restricted + a mode (`live`, `test`) + `_` + base62; floor 10.
+    _prefixed("stripe-access-token", ("sk_", "rk_"), _r(ALNUM, 4), "_", _r(ALNUM, 10)),
+    # Square: `EAAA` access token, `sq0atp-` legacy access token, `sq0csp-` application secret; floor 22.
+    _prefixed("square-access-token", ("EAAA", "sq0atp-", "sq0csp-"), _r(WORD, 22)),
+    # Shopify token prefixes: `shpat_` admin, `shpca_` custom app, `shppa_` private app, `shpss_` shared
+    # secret, + 32 hex.
+    _prefixed(
+        "shopify-access-token shopify-custom-access-token shopify-private-app-access-token shopify-shared-secret",
+        ("shpat_", "shpca_", "shppa_", "shpss_"),
+        _r(HEX, 32),
+        word=False,
+    ),
+    # Shippo API token: `shippo_live_` or `shippo_test_` + 40 hex.
+    _prefixed("shippo-api-token", ("shippo_live_", "shippo_test_"), _r(HEX, 40)),
+    # Duffel access token: `duffel_live_` or `duffel_test_` + base64url; floor 40.
+    _prefixed("duffel-api-token", ("duffel_live_", "duffel_test_"), _r(B64URL, 40), word=False),
+    # EasyPost API key: `EZAK` production, `EZTK` test, + base62; floor 40.
+    _prefixed("easypost-api-token easypost-test-api-token", ("EZAK", "EZTK"), _r(ALNUM, 40)),
+    # Flutterwave keys: `FLWSECK` secret and encryption, `FLWPUBK` public, then `_TEST-` in test mode, hex and
+    # `-X`; floor 12 after the prefix.
+    _prefixed(
+        "flutterwave-secret-key flutterwave-encryption-key flutterwave-public-key",
+        ("FLWSECK", "FLWPUBK"),
+        _r(WORD, 12),
+        word=False,
+    ),
+    # Adobe OAuth client secret: `p8e-` + base62; floor 32.
+    _prefixed("adobe-client-secret", ("p8e-",), _r(ALNUM, 32)),
+    # Airtable personal access token: `pat` + 14 base62 + `.` + 64 hex.
+    _prefixed("airtable-personnal-access-token", ("pat",), _r(ALNUM, 14), ".", _r(HEX, 64)),
+    # Authress service client access key: `<client id>.<key id>.acc_<account id>.<base64 private key>`;
+    # floors 8 and 30.
+    Around(("authress-service-client-access-key",), (".acc_",), _r(TOKEN, 8), _r(B64ALL, 30)),
+    # MaxMind license key: base62 groups joined by `_`, ending `_mmk`; floor 30.
+    Around(("maxmind-license-key",), ("_mmk",), _r(WORD, 30)),
+    # 42 API application secret: `s-s4t2ud-` or `s-s4t2af-` + 64 hex.
+    _prefixed("intra42-client-secret", ("s-s4t2ud-", "s-s4t2af-"), _r(HEX, 64), fold=True),
+)
+"""Payments, commerce and business services."""
+
+_MESSAGING: tuple[Rule, ...] = (
+    # Slack token types: `xoxb-` bot, `xoxp-` user, `xoxa-` and `xoxr-` workspace app access and refresh,
+    # `xoxs-` and `xoxo-` legacy, `xoxe.xoxb-`/`xoxe.xoxp-` rotating access, `xoxe-` refresh, `xapp-`
+    # app-level; floor 7.
+    _prefixed(
+        "slack-bot-token slack-user-token slack-app-token slack-legacy-token slack-legacy-bot-token"
+        " slack-legacy-workspace-token slack-config-access-token slack-config-refresh-token",
+        ("xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "xoxo-", "xoxe.", "xoxe-", "xapp-"),
+        _r(TOKEN, 7),
+        word=False,
+        fold=True,
+    ),
+    # Slack incoming webhook and workflow URL: `hooks.slack.com/services/`, `/workflows/` or `/triggers/` +
+    # `/`-joined ids and a secret; floor 20.
+    _prefixed(
         "slack-webhook-url",
         ("hooks.slack.com/services/", "hooks.slack.com/workflows/", "hooks.slack.com/triggers/"),
-        _r(B64, 43),
+        _r(B64, 20),
+        word=False,
     ),
-    _folded("sourcegraph-access-token", ("sgp_",), _r(WORD, 40), bounded=True),
-    _word("square-access-token", ("EAAA", "sq0atp-"), _r(WORD, 22)),
-    _word(
-        "stripe-access-token",
-        ("sk_test_", "sk_live_", "sk_prod_", "rk_test_", "rk_live_", "rk_prod_"),
-        _r(ALNUM, 10),
-    ),
-    _tok("twilio-api-key", ("SK",), _r(HEX, 32)),
-    _word("vault-batch-token", ("hvb.",), _r(WORD, 138)),
-    _word("vault-service-token", ("hvs.",), _r(WORD, 90)),
-    _word("vault-service-token", ("s.",), _r(ALNUM, 24)),
-)
-"""Tokens in a provider's format, by its prefix."""
-
-_AROUND: tuple[Rule, ...] = (
-    Around(("azure-ad-client-secret",), ("Q~",), _r(AZURE, 4), _r(AZURE, 31)),
-    Around(("facebook-access-token",), ("|", "%"), _r(DIGITS, 15), _r(WORD, 27)),
-    Around(("hashicorp-tf-api-token",), (".atlasv1.",), _r(ALNUM, 14), _r(B64URL, 60)),
-    Around(("maxmind-license-key",), ("_mmk",), _r(WORD, 36)),
-    Around(("openai-api-key",), ("T3BlbkFJ",), _r(WORD, 20), _r(WORD, 20)),
+    # Microsoft Teams incoming webhook URL: `webhook.office.com/webhookb2/` + a GUID, `@`, a GUID and
+    # `/IncomingWebhook/...`; floor 36.
+    _prefixed("microsoft-teams-webhook", ("webhook.office.com/webhookb2/",), _r(WEBHOOK, 36), word=False),
+    # Twilio API key SID: `SK` + 32 hex.
+    _prefixed("twilio-api-key", ("SK",), _r(HEX, 32), word=False),
+    # Brevo (Sendinblue) API key: `xkeysib-`, SMTP key `xsmtpsib-`, + 64 hex + `-` + 16 base62; floor 64.
+    _prefixed("sendinblue-api-token", ("xkeysib-", "xsmtpsib-"), _r(WORD, 64)),
+    # SendGrid API key: `SG.` + 22 base64url + `.` + 43 base64url; floor 50.
+    _prefixed("sendgrid-api-token", ("SG.",), _r(TOKEN_EQ, 50)),
+    # Meta (Facebook) access token: `EAA` + base62; floor 100.
+    _prefixed("facebook-page-access-token", ("EAA",), _r(ALNUM, 100)),
+    # Meta (Facebook) app access token: `<app id>|<app secret>`, the `|` also as `%7C`; floors 15 and 24.
+    Around(("facebook-access-token",), ("|", "%7c"), _r(DIGITS, 15), _r(WORD, 24), fold=True),
+    # Sidekiq Enterprise and Pro gem source URL: `<user>:<secret>@gems.contribsys.com` or
+    # `@enterprise.contribsys.com`, each 8 hex.
     Around(
         ("sidekiq-sensitive-url",),
         ("@gems.contribsys.com", "@enterprise.contribsys.com"),
         _r(HEX_COLON, 17),
         fold=True,
     ),
+    # JSON Web Token (RFC 7519): base64url header `.` payload `.` signature; a JSON object's base64url starts
+    # `ey`; floors 10 and 10.
+    Token(("jwt",), ("ey",), (_r(WORD, 10), ".ey", _r(JWT, 10)), bounded=True, tail=JWT_TAIL),
+    # A JWT base64-encoded once more: base64 of `eyJ`; floor 40.
+    _prefixed("jwt-base64", (_b64_lead("eyJ"),), _r(B64JWT, 40)),
 )
-"""Tokens in a provider's format, by a marker inside or at the end."""
+"""Messaging, social and web tokens."""
 
-_ASSIGNED: tuple[Rule, ...] = (
-    _kv(
-        "generic-api-key freemius-secret-key",
-        ("access", "auth", "api", "credential", "creds", "key", "password", "passwd", "secret", "token"),
-        10,
+_SECRET_WORDS = ("secret", "token", "passw", "pwd", "key", "auth", "cred", "api", "access", "private")
+"""The words a key names a secret with, in any case: `passw` holds `passwd` and `password`, `cred` holds
+`creds` and `credential`, `auth` holds `oauth` and `authorization`."""
+
+_KEY_VALUES: tuple[Rule, ...] = (
+    # A key that names a secret, in a config file, an environment, a header or code: `SECRET=...`,
+    # `api_key: ...`, `X-Api-Key: ...`, `"token" => "..."`, `<secret>...`; floor 8.
+    Assign(
+        ("generic-api-key", "freemius-secret-key", "hashicorp-tf-password", "curl-auth-header"),
+        (*_SECRET_WORDS, "session", "signature", "cookie"),
+        8,
     ),
-    _kv("hashicorp-tf-password", ("password",), 8),
-    _kv("curl-auth-header", ("key", "token"), 8),
-    _kv("adafruit-api-key", ("adafruit",), 32),
-    _kv("adobe-client-id", ("adobe",), 32),
-    _kv("airtable-api-key", ("airtable",), 17),
-    _kv("algolia-api-key", ("algolia",), 32),
-    _kv("alibaba-secret-key", ("alibaba",), 30),
-    _kv("asana-client-id asana-client-secret", ("asana",), 16),
-    _kv("atlassian-api-token", ("atlassian", "confluence", "jira"), 24),
-    _kv("beamer-api-token", ("beamer",), 46),
-    _kv("bitbucket-client-id bitbucket-client-secret", ("bitbucket",), 32),
-    _kv("bittrex-access-key bittrex-secret-key", ("bittrex",), 32),
-    _kv("cisco-meraki-api-key", ("meraki",), 40),
-    _kv("cloudflare-api-key cloudflare-global-api-key", ("cloudflare",), 37),
-    _kv("codecov-access-token", ("codecov",), 32),
-    _kv("cohere-api-token", ("cohere", "co_api_key"), 40),
-    _kv("coinbase-access-token", ("coinbase",), 64),
-    _kv("confluent-access-token confluent-secret-key", ("confluent",), 16),
-    _kv("contentful-delivery-api-token", ("contentful",), 43),
-    _kv("datadog-access-token", ("datadog",), 40),
-    _kv("defined-networking-api-token", ("dnkey",), 85),
-    _kv("discord-api-token discord-client-id discord-client-secret", ("discord",), 18),
-    _kv("droneci-access-token", ("droneci",), 32),
-    _kv("dropbox-api-token dropbox-long-lived-api-token dropbox-short-lived-api-token", ("dropbox",), 15),
-    _kv("etsy-access-token", ("etsy",), 24),
-    _kv("facebook-secret", ("facebook",), 32),
-    _kv("fastly-api-token", ("fastly",), 32),
-    _kv("finicity-api-token finicity-client-secret", ("finicity",), 20),
-    _kv("finnhub-access-token", ("finnhub",), 20),
-    _kv("flickr-access-token", ("flickr",), 32),
-    _kv("freshbooks-access-token", ("freshbooks",), 64),
-    _kv("gitter-access-token", ("gitter",), 40),
-    _kv("gocardless-api-token", ("gocardless",), 45),
-    _kv("heroku-api-key", ("heroku",), 36),
-    _kv("hubspot-api-key", ("hubspot",), 36),
-    _kv("intercom-api-key", ("intercom",), 60),
-    _kv("jfrog-api-key jfrog-identity-token", ("jfrog", "artifactory", "bintray", "xray"), 64),
-    _kv("kraken-access-token", ("kraken",), 80, ASSIGNED, ASSIGNED),
-    _kv("kucoin-access-token kucoin-secret-key", ("kucoin",), 24),
-    _kv("launchdarkly-access-token", ("launchdarkly",), 40),
-    _kv("linear-client-secret", ("linear",), 32),
-    _kv("linkedin-client-id linkedin-client-secret", ("linkedin", "linked_in", "linked-in"), 14),
-    _kv("lob-api-key lob-pub-api-key", ("lob",), 40),
-    _kv("looker-client-id looker-client-secret", ("looker",), 20),
-    _kv("mailchimp-api-key", ("mailchimp",), 37),
-    _kv("mailgun-private-api-token mailgun-pub-key mailgun-signing-key", ("mailgun",), 36),
-    _kv("mapbox-api-token", ("mapbox",), 85),
-    _kv("mattermost-access-token", ("mattermost",), 26),
-    _kv("messagebird-api-token messagebird-client-id", ("messagebird", "message_bird", "message-bird"), 25),
-    _kv("netlify-access-token", ("netlify",), 40),
-    _kv(
-        "new-relic-browser-api-token new-relic-insert-key new-relic-user-api-id new-relic-user-api-key",
-        ("new-relic", "newrelic", "new_relic"),
-        24,
+    # Sidekiq gem source credential in Bundler's config: `BUNDLE_GEMS__CONTRIBSYS__COM` or
+    # `BUNDLE_ENTERPRISE__CONTRIBSYS__COM` = `<8 hex>:<8 hex>`.
+    Assign(("sidekiq-secret",), ("contribsys__com",), 17, COLON_VALUE),
+    # Telegram Bot API token, under its vendor's name: `<bot id>:<35 base64url>`.
+    _vendor("telegram-bot-api-token", "telegram", value=COLON_VALUE),
+    # X (Twitter) keys and tokens under its vendor's name; a bearer token is percent-encoded.
+    _vendor(
+        "twitter-api-key twitter-api-secret twitter-access-token twitter-access-secret twitter-bearer-token",
+        "twitter",
+        value=PERCENT_VALUE,
     ),
-    _kv("nytimes-access-token", ("nytimes", "new-york-times", "newyorktimes"), 32),
-    _kv("okta-access-token", ("okta",), 42),
-    _kv("plaid-api-token plaid-client-id plaid-secret-key", ("plaid",), 24),
-    _kv("privateai-api-token", ("privateai", "private_ai", "private-ai"), 32),
-    _kv("rapidapi-access-token", ("rapidapi",), 50),
-    _kv("sendbird-access-id sendbird-access-token", ("sendbird",), 36),
-    _kv("sentry-access-token", ("sentry",), 64),
-    _kv("sidekiq-secret", ("bundle_enterprise__contribsys__com", "bundle_gems__contribsys__com"), 17, _COLON),
-    _kv("snyk-api-token", ("snyk",), 36),
-    _kv("sonar-api-token", ("sonar",), 40),
-    _kv("squarespace-access-token", ("squarespace",), 36),
-    _kv("sumologic-access-id sumologic-access-token", ("sumo",), 14),
-    _kv("telegram-bot-api-token", ("telegr",), 41, _COLON),
-    _kv("travisci-access-token", ("travis",), 22),
-    _kv("twitch-api-token", ("twitch",), 30),
-    _kv(
-        "twitter-access-secret twitter-access-token twitter-api-key twitter-api-secret twitter-bearer-token",
-        ("twitter",),
-        25,
-        _PERCENT,
-    ),
-    _kv("typeform-api-token", ("typeform",), 63),
-    _kv("yandex-access-token yandex-api-key yandex-aws-access-token", ("yandex",), 39),
-    _kv("zendesk-secret-key", ("zendesk",), 40),
+    # Kraken API secret under its vendor's name: base64, so it may start with `+` or `/`.
+    _vendor("kraken-access-token", "kraken", first=ASSIGNED),
+    # Sourcegraph access token before its `sgp_` prefix: 40 hex, in a text that names Sourcegraph.
     Mentioned(("sourcegraph-access-token",), ("sourcegraph",), HEX, 40),
 )
-"""Values of a key that names a secret or a provider."""
+"""Values of a key that names a secret, and vendor keys with a shape of their own."""
+
+_VENDORS: tuple[Rule, ...] = (
+    # Vendors that issue a key or a client id and secret with no prefix of their own: the value of a key whose
+    # name holds the vendor's name (`ALGOLIA_API_KEY=...`, `datadog: {api_key: ...}`), at least `VENDOR_LEAST`
+    # characters.
+    _vendor("adafruit-api-key", "adafruit"),
+    _vendor("adobe-client-id", "adobe"),
+    _vendor("airtable-api-key", "airtable"),
+    _vendor("algolia-api-key", "algolia"),
+    _vendor("alibaba-secret-key", "alibaba", "aliyun"),
+    _vendor("asana-client-id asana-client-secret", "asana"),
+    _vendor("atlassian-api-token", "atlassian", "jira", "confluence"),
+    _vendor("beamer-api-token", "beamer"),
+    _vendor("bitbucket-client-id bitbucket-client-secret", "bitbucket"),
+    _vendor("bittrex-access-key bittrex-secret-key", "bittrex"),
+    _vendor("cisco-meraki-api-key", "meraki"),
+    _vendor("cloudflare-api-key cloudflare-global-api-key", "cloudflare"),
+    _vendor("codecov-access-token", "codecov"),
+    _vendor("cohere-api-token", "cohere"),
+    _vendor("coinbase-access-token", "coinbase"),
+    _vendor("confluent-access-token confluent-secret-key", "confluent"),
+    _vendor("contentful-delivery-api-token", "contentful"),
+    _vendor("datadog-access-token", "datadog"),
+    _vendor("discord-api-token discord-client-id discord-client-secret", "discord"),
+    _vendor("droneci-access-token", "drone"),
+    _vendor("dropbox-api-token dropbox-long-lived-api-token dropbox-short-lived-api-token", "dropbox"),
+    _vendor("etsy-access-token", "etsy"),
+    _vendor("facebook-secret", "facebook", "meta app"),
+    _vendor("fastly-api-token", "fastly"),
+    _vendor("finicity-api-token finicity-client-secret", "finicity"),
+    _vendor("finnhub-access-token", "finnhub"),
+    _vendor("flickr-access-token", "flickr"),
+    _vendor("freshbooks-access-token", "fresh books"),
+    _vendor("gitter-access-token", "gitter"),
+    _vendor("gocardless-api-token", "go cardless"),
+    _vendor("heroku-api-key", "heroku"),
+    _vendor("hubspot-api-key", "hub spot"),
+    _vendor("intercom-api-key", "intercom"),
+    _vendor("jfrog-api-key jfrog-identity-token", "jfrog", "artifactory", "xray"),
+    _vendor("kucoin-access-token kucoin-secret-key", "kucoin"),
+    _vendor("launchdarkly-access-token", "launch darkly"),
+    _vendor("linear-client-secret", "linear"),
+    _vendor("linkedin-client-id linkedin-client-secret", "linked in"),
+    _vendor("lob-api-key lob-pub-api-key", "lob"),
+    _vendor("looker-client-id looker-client-secret", "looker"),
+    _vendor("mailchimp-api-key", "mail chimp"),
+    _vendor("mailgun-private-api-token mailgun-pub-key mailgun-signing-key", "mailgun"),
+    _vendor("mapbox-api-token", "mapbox"),
+    _vendor("mattermost-access-token", "mattermost"),
+    _vendor("messagebird-api-token messagebird-client-id", "message bird"),
+    _vendor("netlify-access-token", "netlify"),
+    _vendor(
+        "new-relic-user-api-key new-relic-user-api-id new-relic-browser-api-token new-relic-insert-key",
+        "new relic",
+    ),
+    _vendor("nytimes-access-token", "nytimes", "new york times"),
+    _vendor("okta-access-token", "okta"),
+    _vendor("plaid-client-id plaid-secret-key plaid-api-token", "plaid"),
+    _vendor("privateai-api-token", "private ai"),
+    _vendor("rapidapi-access-token", "rapid api"),
+    _vendor("sendbird-access-id sendbird-access-token", "send bird"),
+    _vendor("sentry-access-token", "sentry"),
+    _vendor("snyk-api-token", "snyk"),
+    _vendor("sonar-api-token", "sonar"),
+    _vendor("squarespace-access-token", "squarespace"),
+    _vendor("sumologic-access-id sumologic-access-token", "sumo"),
+    _vendor("travisci-access-token", "travis"),
+    _vendor("twitch-api-token", "twitch"),
+    _vendor("typeform-api-token", "typeform"),
+    _vendor("yandex-api-key yandex-access-token yandex-aws-access-token", "yandex"),
+    _vendor("zendesk-secret-key", "zendesk"),
+)
+"""Vendor keys set under the vendor's name."""
 
 _STRUCTURED: tuple[Rule, ...] = (
+    # RFC 9110 `Authorization: <scheme> <credentials>`.
     Authorization(("curl-auth-header",)),
+    # RFC 6750 `Bearer <b64token>`, wherever it is written; floor 8.
     Token(("curl-auth-header",), ("bearer",), (_r(BLANK, 1), _r(VALUE, 8)), fold=True, bounded=True, keep=1),
+    # curl's `-u`/`--user <user:secret>`.
     CurlUser(("curl-auth-user",)),
+    # RFC 7468 and RFC 4880 private keys.
     PrivateKey(("private-key",)),
+    # A Kubernetes Secret manifest's `data:` or `stringData:`.
     KubernetesSecret(("kubernetes-secret-yaml",)),
-    NugetPassword(("nuget-config-password",)),
+    # A `nuget.config` source credential.
+    NugetCredential(("nuget-config-password",)),
 )
 """Headers, options and documents that hold a credential."""
 
-RULES: tuple[Rule, ...] = (*_TOKENS, *_AROUND, *_ASSIGNED, *_STRUCTURED)
+RULES: tuple[Rule, ...] = (
+    *_CLOUD,
+    *_CODE,
+    *_AI,
+    *_COMMERCE,
+    *_MESSAGING,
+    *_KEY_VALUES,
+    *_VENDORS,
+    *_STRUCTURED,
+)
 """Every row."""
 
 NOT_COVERED: dict[str, str] = {
