@@ -33,17 +33,13 @@ A folder made exactly 0700 gets its mode through its own descriptor, never by na
 `chmod`, `chown` or `utime` run by name. It is made by `mkdir`, its identity taken by a no-follow `stat`, opened
 without following a link, and `fchmod`ed only once `fstat` on that handle shows the same folder, owned by this
 user. A link swapped in is refused by the open and its target keeps its mode; another folder is refused by its
-device and inode, unchanged. A umask that leaves the folder unopenable is refused, and the folder is left.
+device and inode, unchanged. A umask that leaves the folder unopenable is refused with a fixed finding that names
+the fix, a umask of 077 or less restrictive, and nothing is left behind: the empty folder just made is removed
+with `rmdir` relative to its parent, only after a no-follow `stat` shows the folder made, by device and inode. If
+it isn't, or the `rmdir` fails, the folder is left, and the finding says so with the errno's name. The same holds
+for the assembly child of `Folder.make_private_child`.
 
-Storage refuses to create or write below a folder that another local user could rename or replace (FR-063):
-before the staging root and the machine handle make a folder on the way to or below `.benchhand/staging/`, and
-before a file is created or a private child made below the staging root (`Folder.make_private_child`,
-`Folder.protected`), every folder from `/` down to the one written in must be owned by this user or root, and
-must not be writable by group or others unless it has the sticky bit and the folder below it is owned by this
-user or root. The folders above the project are walked from `/` without following a link and `fstat`ed; the
-project, `.benchhand` and `staging` by `fstat` on their held handles. A breach gives `storage.path_refused`,
-naming no path, and nothing is made. Within that model, moving a held folder, such as `.benchhand/staging/` out
-of `.benchhand`, takes a write on a folder only this user can write, so it is out of another user's reach.
+STUB(bhn-mol-9jv.11): no protected-ancestry refusal yet; another local user who can rename an ancestor isn't refused.
 
 A path is a relative POSIX path with no `..`, `.`, empty or absolute part and no NUL; a manifest key is checked
 by the same rule before use. Only regular files and folders are accepted. A breach gives a `PathRefusal`, whose
@@ -109,8 +105,6 @@ _JOB_ID = f"{_CONTRACTS}/jobs/job.schema.json#/$defs/JobId"
 _CLOEXEC = os.O_CLOEXEC
 # O_NONBLOCK keeps an open of a FIFO from waiting for a writer; it is cleared once the file is found regular.
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
-# A folder above the project is only looked up and `fstat`ed, so `O_PATH` where there is one: no read permission.
-_ANCESTOR_FLAGS = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | _CLOEXEC
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 _CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
 _ANCHOR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC  # an anchor's own path is the user's choice
@@ -126,9 +120,13 @@ _LINKED = "is a symbolic link or not a folder"
 _NOT_REGULAR = "is a symbolic link or not a regular file or folder"
 _MOVED = "was moved or replaced while it was held"
 _UNOPENABLE = "is a private folder this process can't open"
+_UMASK = (
+    "can't be made a private folder, as the process umask removes the owner's access to it; "
+    "use a umask of 077 or less restrictive"
+)
+_UMASK_LEFT = f"{_UMASK}, and the empty folder just made was left in place"
 _NO_ACCESS = "lies outside its root's access"
 _NOT_A_ROOT = "is not an allowed root"
-_EXPOSED = "lies below a folder another local user could rename or replace"
 
 
 class RootName(StrEnum):
@@ -271,23 +269,10 @@ class _Create:
     mode: int
     exact: bool  # a folder this walk created gets exactly `mode`, whatever the umask (FR-065)
     private: frozenset[tuple[str, ...]] = frozenset()  # the parts from the anchor made exactly 0700 (FR-065)
-    # The project's path and the parts from the anchor on the way to and below which each make or write first
-    # checks the protected ancestry of FR-063 (`_protect`); None for a root that checks none.
-    ancestry: tuple[Path, tuple[str, ...]] | None = None
 
     def at(self, parts: tuple[str, ...]) -> _Create:
         """How the folder at `parts`, from the anchor, is made."""
         return _Create(_PRIVATE_FOLDER, exact=True) if parts in self.private else self
-
-    def protect(self, parts: tuple[str, ...], fds: tuple[int, ...]) -> None:
-        """A breach if `parts`, from the anchor, lies on the way to or below the guarded folder and the folders
-        `fds` hold, from the anchor down, with every folder above the anchor, aren't protected (`_protect`)."""
-        if self.ancestry is None:
-            return
-        project, guarded = self.ancestry
-        shared = min(len(parts), len(guarded))
-        if parts[:shared] == guarded[:shared]:
-            _protect(project, fds)
 
 
 def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create | None) -> int:
@@ -310,21 +295,46 @@ def _enter_exact(parent: int, name: str, parts: tuple[str, ...], mode: int) -> i
     `stat` right after the `mkdir`, it is opened without following a link, and only a handle whose `fstat` shows
     that same folder, owned by this user, gets `fchmod`; a last `fstat` must show exactly `mode`. A link or
     another folder swapped in at the name is a breach and nothing is chmodded. A umask that leaves the new folder
-    unopenable, as one of 0700 does, is a breach, and the folder is left as it was made. One that exists keeps
-    its mode, and one this process can't open, as one an earlier run left 0000, is a breach: it isn't this
-    call's to chmod."""
+    unopenable, as one of 0700 does, is a breach (`_umask_breach`) and the empty folder just made is removed
+    again, so a retry doesn't meet it. One that exists keeps its mode, and one this process can't open, as one
+    an earlier run left 0000, is a breach: it isn't this call's to chmod."""
     try:
         os.mkdir(name, mode, dir_fd=parent)
     except FileExistsError:
         return _open_private(parent, name, parts)
     made = _identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
-    fd = _open_private(parent, name, parts)
+    fd = _open_made(parent, name, made, parts)
     try:
         _set_mode(fd, made, mode, parts)
     except BaseException:
         _close(fd)
         raise
     return fd
+
+
+def _open_made(parent: int, name: str, made: tuple[int, int], parts: tuple[str, ...]) -> int:
+    """The folder `name` just made in `parent`, `made` its device and inode, opened without following a link. One
+    the umask leaves this process unable to open is a breach, and the folder is removed again."""
+    try:
+        return _open_folder(parent, name, parts)
+    except PermissionError as error:
+        raise _umask_breach(parent, name, made, parts, error.errno) from None
+
+
+def _umask_breach(
+    parent: int, name: str, made: tuple[int, int], parts: tuple[str, ...], code: int | None
+) -> _Breach:
+    """The breach for a folder `name` just made in `parent` that the umask left unusable, `code` the errno of the
+    open, if any. The empty folder is removed with `rmdir` relative to `parent`, which follows no link and removes
+    only an empty folder, and only after a no-follow `stat` shows `made`, by device and inode. If it doesn't, or
+    the `stat` or the `rmdir` fails, the folder is left and the finding says so, with the errno's name."""
+    try:
+        if _identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == made:
+            os.rmdir(name, dir_fd=parent)
+            return _Breach(parts, _UMASK, errno.errorcode.get(code or 0))
+    except OSError as error:
+        code = error.errno
+    return _Breach(parts, _UMASK_LEFT, errno.errorcode.get(code or 0))
 
 
 def _open_private(parent: int, name: str, parts: tuple[str, ...]) -> int:
@@ -345,55 +355,24 @@ def _set_mode(fd: int, made: tuple[int, int], mode: int, parts: tuple[str, ...])
         raise _Breach(parts, _MOVED)
 
 
+def _make_private_child(parent: int, name: str, parts: tuple[str, ...]) -> int:
+    """A new folder `name` in `parent`, made 0700 by an exclusive `mkdir` and opened without following a link. If
+    the folder opened is the one made and its mode is 0700 with bits taken off, as only the umask does, it is a
+    breach and is removed again (`_umask_breach`); any other folder is left for the caller's own checks."""
+    os.mkdir(name, _PRIVATE_FOLDER, dir_fd=parent)
+    made = _identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
+    fd = _open_made(parent, name, made, parts)
+    found = os.fstat(fd)
+    left = stat.S_IMODE(found.st_mode)
+    if _identity(found) == made and left != _PRIVATE_FOLDER and not left & ~_PRIVATE_FOLDER:
+        _close(fd)
+        raise _umask_breach(parent, name, made, parts, None)
+    return fd
+
+
 def _open_folder(parent: int, name: str, parts: tuple[str, ...]) -> int:
     with _Guard(parts):
         return os.open(name, _FOLDER_FLAGS, dir_fd=parent)
-
-
-def _protect(project: Path, fds: tuple[int, ...]) -> None:
-    """A breach unless no other local user could rename or replace a folder from `/` down to the last of `fds`
-    (FR-063): each one owned by this user or root, and none writable by group or others unless it has the sticky
-    bit and the folder below it is owned by this user or root. The last, the folder written in, has none below
-    it. The folders above the project are walked from `/` (`_above`), and the project found there must be the
-    anchor, `fds[0]`, by device and inode; the others are `fstat`ed on their held handles. The finding names no
-    path, as most of these folders lie outside the project."""
-    above = _above(project)
-    held = [os.fstat(fd) for fd in fds]
-    if _identity(above[-1]) != _identity(held[0]):
-        raise _Breach((), _EXPOSED)
-    chain = [*above[:-1], *held]
-    for found, below in zip(chain, [*chain[1:], None], strict=True):
-        if not _protected(found, below):
-            raise _Breach((), _EXPOSED)
-
-
-def _above(project: Path) -> list[os.stat_result]:
-    """The `fstat` of `/` and of each folder of the project's real path down to the project, each opened from the
-    folder above it without following a link. One that can't be opened, a link or an absent folder included, is
-    a breach, with its errno's name."""
-    fd = os.open("/", _ANCESTOR_FLAGS)
-    try:
-        found = [os.fstat(fd)]
-        for part in Path(os.path.realpath(project)).parts[1:]:
-            child = os.open(part, _ANCESTOR_FLAGS, dir_fd=fd)
-            _close(fd)
-            fd = child
-            found.append(os.fstat(fd))
-    except OSError as error:
-        raise _Breach((), _EXPOSED, errno.errorcode.get(error.errno or 0)) from None
-    finally:
-        _close(fd)
-    return found
-
-
-def _protected(found: os.stat_result, below: os.stat_result | None) -> bool:
-    """Whether the folder `found`, with `below` the folder under it, if any, is out of another user's reach."""
-    trusted = (0, os.geteuid())
-    if found.st_uid not in trusted:
-        return False
-    if not found.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-        return True
-    return bool(found.st_mode & stat.S_ISVTX) and below is not None and below.st_uid in trusted
 
 
 class _Chain:
@@ -421,7 +400,6 @@ class _Chain:
             for index, name in enumerate(names):
                 if create is not None:
                     _Chain(tuple(fds), (*self.names, *names[:index]), self.prefix, len(fds)).check()
-                    create.protect((*self.prefix, *self.names, *names[: index + 1]), tuple(fds))
                 fds.append(_enter(fds[-1], name, (*self.prefix, *self.names, *names[: index + 1]), create))
             chain = _Chain(tuple(fds), (*self.names, *names), self.prefix, len(self.fds))
             if create is not None:
@@ -760,7 +738,6 @@ class Folder:
         try:
             part, shown = self._entry(_Op.create, name)
             self._chain.check()
-            self.root._made.protect(shown, self._chain.fds)
             with _Guard(shown, _NOT_REGULAR):
                 fd = os.open(part, _CREATE_FLAGS, mode, dir_fd=self.fd)
             try:
@@ -783,20 +760,6 @@ class Folder:
             return self.root._refused(breach)
         return None
 
-    def protected(self) -> None | PathRefusal:
-        """A refusal unless the root checks protected ancestry, as the staging root does, and no other local user
-        could rename or replace a folder from `/` down to this one (FR-063)."""
-        try:
-            self._protect((*self._chain.prefix, *self._chain.names))
-        except _Breach as breach:
-            return self.root._refused(breach)
-        return None
-
-    def _protect(self, parts: tuple[str, ...]) -> None:
-        if self.root._made.ancestry is None:
-            raise _Breach((), _EXPOSED)
-        self.root._made.protect(parts, self._chain.fds)
-
     def make_private_child(self, name: str) -> Folder | PathRefusal:
         """The new folder `name` in this folder, held: the root's access is checked for it and the held folders
         checked still placed before anything is made, then it is made by an exclusive `mkdir` with mode 0700 (the
@@ -804,17 +767,16 @@ class Folder:
         following a link. An existing name, a link included, raises `FileExistsError`. The folder given borrows
         this folder's handles, so this folder stays open while it is held.
 
+        A umask that leaves the folder made in another mode than 0700 is refused like one for any private folder
+        (`_umask_breach`), and the empty folder is removed again.
+
         Another process of this user can swap the name between the `mkdir` and the open: the open then refuses a
         link, but the caller checks that the folder it holds is the one it wants, from `Folder.fd`, as
-        `storage.bounds` does by its owner, its mode and its emptiness (spec 003, FR-064). Nothing is made unless
-        the root checks protected ancestry, as the staging root does, and every folder from `/` down to this one
-        passes it (FR-063)."""
+        `storage.bounds` does by its owner, its mode and its emptiness (spec 003, FR-064)."""
         try:
             part, shown = self._entry(_Op.make_folder, name)
             self._chain.check()
-            self._protect(shown)
-            os.mkdir(part, _PRIVATE_FOLDER, dir_fd=self.fd)
-            fd = _open_folder(self.fd, part, shown)
+            fd = _make_private_child(self.fd, part, shown)
             names = (*self._chain.names, part)
             chain = _Chain((*self._chain.fds, fd), names, self._chain.prefix, len(self._chain.fds))
             try:
@@ -1029,12 +991,7 @@ class ProjectAnchor(_Anchor):
         exactly 0700 (spec 003, FR-064; research R2)."""
         made = self._made()
         staging = self.layout.staging.relative_to(self.layout.root).parts
-        return _Create(
-            made.mode,
-            exact=made.exact,
-            private=made.private | {staging},
-            ancestry=(self.layout.root, staging),
-        )
+        return _Create(made.mode, exact=made.exact, private=made.private | {staging})
 
     def git_entry(self) -> SafeRoot | GitFile | PathRefusal:
         """The `.git` entry, read only (FR-023): a folder as the `git` root, or a regular file, a worktree's

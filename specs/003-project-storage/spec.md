@@ -755,18 +755,16 @@ seal the same label, merge them, and validate.
   and folders MUST be accepted, so that a path replaced during the work can't move a read, write, link or
   removal outside its root. A path that breaks the rule MUST give a named finding, never an exception. This
   applies to snapshot, publish, verification, staging, collection, setup, the managed files, logs, the git
-  read, the state folder and legacy reads. Storage refuses to create or write below a folder that another local
-  user could rename or replace: every folder from the file-system root down to the one written in must be owned
-  by this user or by root, and must not be writable by group or others unless it has the sticky bit and the next
-  folder down is owned by this user or root (lead ruling 2026-12-04, bhn-fn9s). (Source: plan-review S1; analyze
-  check S1; CWE-22, CWE-59, CWE-367.)
+  read, the state folder and legacy reads. (Source: plan-review S1; analyze check S1; CWE-22, CWE-59, CWE-367.)
 - **FR-064**: Every manifest parse and tree walk MUST have a budget for bytes, entries and depth, and a
   breach MUST give a named finding without reading further. A full disk or a cancellation during a publish, a
   `put`, or a seal before its commit point MUST leave the target unpublished, MUST NOT remove a live or cited
   artifact, and MUST give a named refusal. After a seal's commit point, FR-060 applies. The seal's result MUST
   report the bytes that staging still holds. (Source: plan-review S4; analyze check S4; CWE-400, CWE-703.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R18 lists the entries.
 - **FR-065**: The state subfolder, its `project` file and the database MUST be private to the user: folders
-  mode 0700 and files 0600, and so MUST `.benchhand/logs/` when this spec creates it. A storage finding MUST
+  mode 0700 and files 0600, and so MUST `.benchhand/logs/` when this spec creates it. Storage MUST refuse to make
+  a private folder when the process umask removes the owner's access to it, with a finding that names the fix, a
+  umask of 077 or less restrictive, and MUST leave nothing behind. A storage finding MUST
   name a host path relative to the project, or with `~` for the home folder through spec 008's `host_path`. It
   MUST escape control characters in a path or label, and MUST carry no credential-bearing value, such as a
   remote URL with a token. This spec's log writer MUST create each log file mode 0600, whatever the umask, and

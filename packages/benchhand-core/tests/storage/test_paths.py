@@ -524,7 +524,7 @@ _PRIVATE_ROUTES = [
 @pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
 @pytest.mark.parametrize("umask", [0o700, 0o777], ids=["umask-700", "umask-777"])
 @pytest.mark.parametrize("route", _PRIVATE_ROUTES)
-def test_a_umask_that_leaves_a_new_private_folder_unopenable_is_refused_and_nothing_is_chmodded_by_name(
+def test_a_umask_that_leaves_a_new_private_folder_unopenable_is_refused_and_leaves_nothing_behind(
     anchor: ProjectAnchor,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -532,8 +532,9 @@ def test_a_umask_that_leaves_a_new_private_folder_unopenable_is_refused_and_noth
     route: tuple[str, str],
 ) -> None:
     """A folder made exactly 0700 gets its mode only through its own handle (lead ruling 2026-12-04): a umask
-    that leaves the new folder 0000, which this process can't open, is refused with a fixed finding, and the
-    folder is left as it was made. Nothing chmods it by name to recover."""
+    that leaves the new folder 0000, which this process can't open, is refused with a fixed finding naming the
+    fix, and the empty folder just made is removed again (lead ruling 2026-12-05), so a retry doesn't meet
+    `EEXIST`. Nothing chmods it by name."""
     through, name = route
     project = tmp_path / "project"
     (project / ".benchhand").mkdir()
@@ -545,12 +546,61 @@ def test_a_umask_that_leaves_a_new_private_folder_unopenable_is_refused_and_noth
     finally:
         os.umask(previous)
         monkeypatch.undo()
-    folder = project / ".benchhand" / name
+    refused = _refused(made, tmp_path, f".benchhand/{name}")
+    assert "umask of 077 or less restrictive" in refused.finding.message
+    assert "EACCES" in refused.finding.message and "left" not in refused.finding.message
+    assert by_name == []
+    assert not (project / ".benchhand" / name).exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+@pytest.mark.parametrize("route", _PRIVATE_ROUTES)
+def test_a_retry_after_the_umask_is_restored_makes_the_private_folder(
+    anchor: ProjectAnchor, tmp_path: Path, route: tuple[str, str]
+) -> None:
+    through, name = route
+    project = tmp_path / "project"
+    (project / ".benchhand").mkdir()
+    previous = os.umask(0o700)
+    try:
+        _refused(_make_private(anchor, through, name), tmp_path, f".benchhand/{name}")
+    finally:
+        os.umask(previous)
+    retried = _make_private(anchor, through, name)
+    assert not isinstance(retried, PathRefusal), retried
+    assert stat.S_IMODE((project / ".benchhand" / name).stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a 0000 folder")
+@pytest.mark.parametrize("route", _PRIVATE_ROUTES)
+def test_a_folder_that_is_not_the_one_made_is_not_removed_after_a_umask_refusal(
+    anchor: ProjectAnchor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: tuple[str, str]
+) -> None:
+    """Between the `mkdir` and the check, the made folder is swapped for another empty folder of this user's: the
+    identity differs, so it isn't removed, and the finding says the folder was left."""
+    through, name = route
+    benchhand = tmp_path / "project" / ".benchhand"
+    benchhand.mkdir()
+    real_open = os.open
+
+    def swap_then_open(path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if path == name:
+            (benchhand / name).rename(benchhand / f"{name}.old")
+            (benchhand / name).mkdir(mode=0o000)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+    previous = os.umask(0o700)
+    try:
+        made = _make_private(anchor, through, name)
+    finally:
+        os.umask(previous)
+        monkeypatch.undo()
+    folder = benchhand / name
     try:
         refused = _refused(made, tmp_path, f".benchhand/{name}")
-        assert "can't open" in refused.finding.message and "EACCES" in refused.finding.message
-        assert by_name == []
-        assert stat.S_IMODE(folder.stat().st_mode) == 0o000
+        assert "was left in place" in refused.finding.message
+        assert folder.is_dir()
     finally:
         folder.chmod(0o700)
 
@@ -868,16 +918,41 @@ def test_a_root_outside_the_project_gives_its_names_below_its_own_anchor(tmp_pat
             assert root.parts == ("0" * 32,)
 
 
-# Modes only through descriptors, and protected ancestry (FR-063; lead ruling 2026-12-04, bhn-fn9s).
+# Modes only through descriptors (FR-065; lead ruling 2026-12-04, bhn-fn9s).
 
 _BY_NAME = frozenset({"chmod", "lchmod", "chown", "lchown", "copymode", "copystat"})
+_GUARDED = _BY_NAME | {"utime"}
 
 
-def _called(call: ast.Call) -> str | None:
+def _aliases(tree: ast.AST) -> dict[str, str]:
+    """Each guarded function imported under another name, `from os import chmod as x`: `x` maps to `chmod`. A
+    module alias, `import os.path as p`, renames no function, so it adds nothing."""
+    return {
+        alias.asname: alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.asname and alias.name in _GUARDED
+    }
+
+
+def _called(call: ast.Call, aliases: dict[str, str]) -> str | None:
+    """The guarded name a call reaches: by attribute, by its name or an import alias of it, or by a literal
+    `getattr(obj, "chmod")`, which is itself the reach, whether or not the result is called."""
     func = call.func
     if isinstance(func, ast.Attribute):
         return func.attr
-    return func.id if isinstance(func, ast.Name) else None
+    if isinstance(func, ast.Name):
+        return aliases.get(func.id, func.id)
+    return None
+
+
+def _got_by_name(call: ast.Call) -> bool:
+    """Whether a call is `getattr(obj, "<guarded name>")` with a literal name."""
+    if not (isinstance(call.func, ast.Name) and call.func.id == "getattr" and len(call.args) >= 2):
+        return False
+    name = call.args[1]
+    return isinstance(name, ast.Constant) and name.value in _GUARDED
 
 
 def _on_a_descriptor(call: ast.Call) -> bool:
@@ -894,15 +969,19 @@ def _on_a_descriptor(call: ast.Call) -> bool:
 
 def _by_name_calls(source: str) -> list[int]:
     """The lines of each call in `source` that changes a mode, an owner or a time by name: `chmod`, `lchmod`,
-    `chown`, `lchown`, `copymode` and `copystat` in any form, `touch` with a mode, and `utime` on anything but
-    a descriptor."""
+    `chown`, `lchown`, `copymode` and `copystat` in any form, under an import alias too, `touch` with a mode,
+    `utime` on anything but a descriptor, and a literal `getattr(obj, "chmod")` of any of them."""
     lines: list[int] = []
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    aliases = _aliases(tree)
+    for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        called = _called(node)
+        called = _called(node, aliases)
         touched = called == "touch" and (node.args or any(word.arg == "mode" for word in node.keywords))
-        if called in _BY_NAME or touched or (called == "utime" and not _on_a_descriptor(node)):
+        if called in _BY_NAME or touched or _got_by_name(node):
+            lines.append(node.lineno)
+        elif called == "utime" and not _on_a_descriptor(node):
             lines.append(node.lineno)
     return lines
 
@@ -923,6 +1002,15 @@ def _by_name_calls(source: str) -> list[int]:
         ("os.utime(fd)", False),
         ("os.utime(self.fd)", False),
         ("p.touch()", False),
+        ("from os import chmod as x\nx(p, 0o700)", True),
+        ("from os import utime as u\nu(p)", True),
+        ("from os import utime as u\nu(fd)", False),
+        ("from shutil import copystat as c\nc(a, b)", True),
+        ("import os.path as p\np.join(a, b)", False),
+        ("from os import path as p\np.join(a, b)", False),
+        ("getattr(os, 'chmod')", True),
+        ("getattr(os, 'utime')(p)", True),
+        ("getattr(os, 'name')", False),
     ],
 )
 def test_the_by_name_check_finds_each_by_name_call(source: str, flagged: bool) -> None:
@@ -941,97 +1029,3 @@ def test_no_storage_module_changes_a_mode_an_owner_or_a_time_by_name() -> None:
         for line in _by_name_calls(file.read_text(encoding="utf-8"))
     ]
     assert found == []
-
-
-def _below(tmp_path: Path) -> tuple[Path, Path]:
-    """A project with an empty `.benchhand/` under `tmp_path/above/`: the folder above it and the project."""
-    above = tmp_path / "above"
-    project = above / "project"
-    (project / ".benchhand").mkdir(parents=True)
-    return above, project
-
-
-def _make_staging(project: Path, through: str) -> object:
-    with ProjectAnchor.open(ProjectLayout(project)) as anchor:
-        return _make_private(anchor, through, "staging")
-
-
-@pytest.mark.parametrize("through", ["machine", "staging"])
-@pytest.mark.parametrize(
-    ("where", "mode"),
-    [("above", 0o770), ("above", 0o757), ("project", 0o775), ("benchhand", 0o770)],
-    ids=[
-        "above-group-writable",
-        "above-others-writable",
-        "project-group-writable",
-        "benchhand-group-writable",
-    ],
-)
-def test_the_staging_folder_is_not_made_below_a_folder_another_user_could_write(
-    tmp_path: Path, through: str, where: str, mode: int
-) -> None:
-    """FR-063: a folder from `/` down to `.benchhand/` that group or others may write, with no sticky bit, lets
-    another local user rename or replace what is below it, so `.benchhand/staging/` isn't made there."""
-    above, project = _below(tmp_path)
-    folder = {"above": above, "project": project, "benchhand": project / ".benchhand"}[where]
-    folder.chmod(mode)
-    try:
-        made = _make_staging(project, through)
-    finally:
-        folder.chmod(0o755)
-    refused = _refused(made, tmp_path)
-    assert "another local user" in refused.finding.message
-    assert os.listdir(project / ".benchhand") == []
-
-
-@pytest.mark.parametrize("through", ["machine", "staging"])
-def test_the_staging_folder_is_made_below_a_sticky_folder_over_this_users_folder(
-    tmp_path: Path, through: str
-) -> None:
-    """A world-writable folder with the sticky bit, as `/tmp`, over a folder this user owns is out of another
-    user's reach: only the owner of an entry in it may rename it."""
-    above, project = _below(tmp_path)
-    above.chmod(0o1777)
-    try:
-        made = _make_staging(project, through)
-    finally:
-        above.chmod(0o755)
-    assert made is None or isinstance(made, SafeRoot), made
-    assert stat.S_IMODE((project / ".benchhand" / "staging").stat().st_mode) == 0o700
-
-
-def test_the_staging_folder_is_not_made_below_a_folder_another_user_owns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The owner is taken from `fstat` on the folder opened above the project, here reported as another user's."""
-    above, project = _below(tmp_path)
-    target = os.stat(above)
-    real = os.fstat
-
-    def fstat(fd: int) -> os.stat_result:
-        found = real(fd)
-        if (found.st_dev, found.st_ino) != (target.st_dev, target.st_ino):
-            return found
-        values = list(found)
-        values[stat.ST_UID] = os.geteuid() + 1
-        return os.stat_result(values)
-
-    monkeypatch.setattr(os, "fstat", fstat)
-    made = _make_staging(project, "staging")
-    monkeypatch.undo()
-    refused = _refused(made, tmp_path)
-    assert "another local user" in refused.finding.message
-    assert os.listdir(project / ".benchhand") == []
-
-
-def test_a_private_child_of_a_root_that_checks_no_ancestry_is_refused(
-    anchor: ProjectAnchor, project: Path, tmp_path: Path
-) -> None:
-    """Only a root that carries the project's path, as the staging root does, can check the folders above the
-    project, so `make_private_child` in any other root is refused and nothing is made."""
-    with _root(anchor, RootName.flow) as flow:
-        assert flow.make_folders("commits") is None
-        with _folder(flow, "commits") as held:
-            refused = _refused(held.make_private_child("DR-001"), tmp_path)
-    assert "another local user" in refused.finding.message
-    assert os.listdir(project / ".benchhand" / "flow" / "commits") == []

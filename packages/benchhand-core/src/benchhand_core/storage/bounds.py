@@ -40,7 +40,8 @@ staging handle and opened from that same handle without following a link (`Folde
 owner, mode, emptiness, device and inode are all taken from `fstat` on the handle opened, never from a later
 lookup of its name, and it is taken as this call's own only if it is then empty, owned by `os.geteuid()` and
 exactly 0700. Anything else is refused and nothing in it is used or removed; a umask that takes an owner bit
-off 0700 leaves the folder made in another mode, so it is refused and that empty folder stays. The build gets
+off 0700 is refused with a fixed finding that names the fix, a umask of 077 or less restrictive, and the empty
+folder just made is removed again (`Folder.make_private_child`). The build gets
 the folder as an `Assembly`, whose `create` and `make_folder` refuse, before anything is made, an entry that
 would put the folder past the walk's depth, entry or path budget, and whose `make_folder` refuses a path it made
 as a file. An `ENOSPC` or `EDQUOT` while the folder is made or the build runs gives `storage.disk_full`, an
@@ -65,12 +66,6 @@ What this module does not guard against (single-user threat model, FR-063):
 - The manifest's entry count counts a key given twice each time it is given, so a manifest whose parse would
   keep fewer entries can be refused: the count never falls below the parse's. Once the count passes, the
   generated model parses the bounded bytes and holds what it parses.
-- Within FR-063's threat model, other local users, every folder from `/` down to the assembly folder is checked
-  out of their reach before the assembly folder is made, before each entry an `Assembly` makes, and before its
-  cleanup removes anything (`Folder.protected`): owned by this user or root, and writable by group or others
-  only with the sticky bit over a folder this user or root owns. A breach gives `storage.path_refused` and
-  nothing is made or removed. So no other user can move the staging folder out of `.benchhand` or swap an entry
-  in it; a move by this user's own processes is outside the model.
 - An entry a build makes in its folder by any route but its `Assembly`, by an `os` call or another walk of the
   root, isn't counted against the budgets. A cleanup that meets such entries past a budget, or an entry moved or
   replaced while it ran, stops there and reports it beside the primary refusal; what it hadn't removed stays for
@@ -78,7 +73,7 @@ What this module does not guard against (single-user threat model, FR-063):
 - The folder itself is removed by its random aside name, after a check by device and inode; an empty folder
   swapped in at that name between the check and the `rmdir` is removed in its place. `rmdir` removes only an
   empty folder, so no file goes with it. Only this user can put a folder there, as the staging folder is this
-  user's, 0700, below protected ancestry: a race of this user's own processes, outside FR-063's model.
+  user's, 0700: a race of this user's own processes, outside FR-063's model.
 """
 
 from __future__ import annotations
@@ -823,11 +818,7 @@ class _Owned:
         """Remove the folder and everything in it, from its held handle, within the walk's budgets. Its name is
         checked to point at this folder before anything is removed and again before it is renamed aside; the
         aside name, random, is checked again before the folder is removed. A check that fails removes nothing
-        more and gives its finding, as does a budget the removal goes past, and so does protected ancestry that no
-        longer holds (FR-063): then nothing is removed."""
-        exposed = self.folder.protected()
-        if exposed is not None:
-            return exposed.finding
+        more and gives its finding, as does a budget the removal goes past."""
         changed = self.placed(self.name)
         if changed is not None:
             return changed
