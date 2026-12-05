@@ -94,6 +94,7 @@ from typing import Any
 import pydantic
 from benchhand_contracts import ContractViolation
 from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.config.limits_schema import LimitSource
 
 from benchhand_core.config.limits import REGISTRY, ResolvedLimits, limit_refusals, resolve_limits
 from benchhand_core.config.load import (
@@ -1614,16 +1615,42 @@ def journal_limits(root: Path) -> JournalLimits:
     and can't be read, parsed or checked, or any limit the store reads that can't be applied there, refuses the
     write with the loader's or the resolver's own finding, naming only the file, since a bound the project may have
     set is never taken as the default. A caller that also has the user's file, such as the CLI edge, loads both and
-    passes `JournalLimits.resolved` of that load instead."""
+    passes `JournalLimits.resolved` of that load as well; the store still runs this check (`_store_limits`)."""
+    return _project_limits(root)[0]
+
+
+def _project_limits(root: Path) -> tuple[JournalLimits, ResolvedLimits]:
+    """The project's own bounds (`journal_limits`) and the resolution of its file alone they were taken from."""
     loaded = load_config(ConfigPaths(None, root / CONFIG_FILE), limit_paths=REGISTRY.key_paths())
-    return JournalLimits.resolved(loaded, resolve_limits(loaded.layers))
+    resolved = resolve_limits(loaded.layers)
+    return JournalLimits.resolved(loaded, resolved), resolved
 
 
 def _store_limits(root: Path, limits: JournalLimits | None) -> JournalLimits:
     """The store's limit gate, which every save and `recover` passes first, before it checks what it was given and
-    before it makes anything: a caller's `limits`, which `JournalLimits.resolved` already gated, or the project's
-    own (`journal_limits`), which refuses for a bad value of any limit the store reads (spec 009, FR-073)."""
-    return limits if limits is not None else journal_limits(root)
+    before it makes anything (spec 009, FR-073; PR #210 review r3, P1). It always reads the project's own file and
+    refuses for a bad value of any limit the store reads (`journal_limits`, the one rule `config.limit_refusals`),
+    whatever the caller gives: a caller's `limits` never stands in for that check.
+
+    Lower only: each bound of a caller's `limits` is the smaller of its value and the project's cap, which is the
+    value the project's own file sets for it (a raise FR-074 ignores sets none), or else the registry ceiling, the
+    most any layer could set. So a caller may lower the project's bound and never raise it, and the user's layer a
+    caller such as the CLI edge resolved, which a project may only lower, is kept. With no `limits`, the project's
+    own bounds are in force."""
+    project, resolved = _project_limits(root)
+    if limits is None:
+        return project
+    return JournalLimits(
+        _lowered(limits.entries, MAX_JOURNAL_ENTRIES, resolved),
+        _lowered(limits.total_bytes, MAX_JOURNAL_BYTES, resolved),
+    )
+
+
+def _lowered(given: WorkLimit, bound: WorkLimit, project: ResolvedLimits) -> WorkLimit:
+    """`given`, a caller's value of the journal bound `bound`, lowered to the project's cap (`_store_limits`)."""
+    in_force = project.values[bound.name]
+    cap = in_force.value if in_force.source is LimitSource.project else ENTRIES[bound.name].ceiling
+    return WorkLimit(bound.name, min(given.value, cap), bound.counted)
 
 
 class RecordTransaction:

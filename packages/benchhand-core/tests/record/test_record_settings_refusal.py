@@ -382,6 +382,59 @@ def test_every_save_and_a_recovery_under_a_bad_work_bound_are_refused_with_its_f
     _assert_save_and_recovery_refused(lamp_arm, tmp_path, layer, text, code)
 
 
+@pytest.mark.parametrize("path", ["save_document_text", "save_record", "recover"])
+def test_a_callers_explicit_default_limits_never_stand_in_for_the_projects_own_check(
+    lamp_arm: Path, tmp_path: Path, path: str
+) -> None:
+    """PR #210 review r3, P1 (spec 009, FR-073, owner ruling REFUSE of 2026-12-05): the project's file sets
+    `record.max_bom_rows`, which a save reads, to a quoted value. A caller that passes the registry defaults, a
+    plain `JournalLimits` no settings file gave, to the BOM's `save_document_text`, to `save_record` or to the
+    recovery of a killed writer's journal is refused with the loader's own finding, quoting no value and no host
+    path; the target, the journal and the project folder are left exactly as they were."""
+    text, code = BAD_BOM_ROW_BOUNDS["quoted"]
+    saves = _store_saves(lamp_arm)
+    if path == "recover":
+        interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
+        assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+    paths = _bad_file(tmp_path, lamp_arm, "project", text)
+    assert code in _limit_findings(paths), "the case's value is a bad one"
+    defaults = store.JournalLimits.default()
+    before = _whole(lamp_arm)
+
+    with pytest.raises(RecordError) as refused:
+        saves[path](defaults)
+    _assert_refused(refused, code, tmp_path)
+    assert _whole(lamp_arm) == before
+
+
+# The journal byte bound a file lowers to: far below the earlier bytes of any record file a save journals.
+ONE_BYTE = "[record]\nmax_journal_bytes = 1\n"
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+def test_a_callers_limits_lower_the_projects_bound_and_keep_the_users_layer(
+    lamp_arm: Path, tmp_path: Path, layer: str
+) -> None:
+    """Lower only (`_store_limits`): the `layer`'s file lowers `record.max_journal_bytes` to one byte. With the
+    project's file, a caller's registry defaults are lowered to it; with the user's file, which the store never
+    reads, the bound a caller such as the CLI edge resolved from both files is kept. Either way the BOM save,
+    whose journal holds the BOM's earlier bytes, is refused as past the journal's byte bound; the record is left
+    as it was and no journal is made."""
+    paths = _bad_file(tmp_path, lamp_arm, layer, ONE_BYTE)
+    assert _limit_findings(paths) == [], "the lowered bound is a valid one"
+    limits = _caller_limits(paths) if layer == "user" else store.JournalLimits.default()
+    new_bom = _bom_texts(lamp_arm)["valid"]
+    before = record_files(lamp_arm)
+
+    with pytest.raises(RecordError) as refused:
+        store.save_document_text(lamp_arm, documents.BOM, new_bom, limits=limits)
+    assert [(finding.code, finding.subject) for finding in refused.value.findings()] == [
+        ("record.too_large", "record.max_journal_bytes")
+    ]
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
 NOT_READ_BY_THE_STORE = {
     "flow-limit-quoted": ('[flow]\nmax_issues = "4321"\n', "settings.invalid_value"),
     "provider-limit-below-minimum": ("[providers]\nhook_timeout_s = -4321\n", "settings.limit_out_of_range"),
