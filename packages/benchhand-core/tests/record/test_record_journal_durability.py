@@ -27,7 +27,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -573,6 +573,152 @@ def test_a_save_that_finds_a_project_folder_another_writer_made_and_hasnt_flushe
 
     assert _parent_flushed_before_first_use(log, _ident(tmp_path), _ident(root))
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
+
+
+# --- r7, ruling D: a project under a parent the user can search but not read ---------------------------------
+
+_SEARCH_ONLY = 0o311
+_not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
+
+
+@pytest.fixture
+def fresh_made(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No folder recorded as made by an earlier test's refused save."""
+    monkeypatch.setattr(store, "_MADE_UNFLUSHED", set(), raising=False)
+
+
+@contextlib.contextmanager
+def search_only(folder: Path) -> Iterator[None]:
+    """`folder` searchable but not readable while the block runs, its mode restored after so cleanup works."""
+    mode = folder.stat().st_mode & 0o7777
+    folder.chmod(_SEARCH_ONLY)
+    try:
+        yield
+    finally:
+        folder.chmod(mode)
+
+
+def _refused_unwritable(caught: pytest.ExceptionInfo[RecordError], errno_name: str) -> bool:
+    """Whether the refusal is the fixed project-folder finding with `errno_name`, naming no host path."""
+    (finding,) = caught.value.findings()
+    return (finding.code, finding.path, finding.message) == (
+        "record.error",
+        documents.DESIGN,
+        f"cannot be written: the system refused it ({errno_name})",
+    )
+
+
+@_not_as_root
+@pytest.mark.usefixtures("fresh_made")
+@pytest.mark.parametrize("save", ["save_record", "save_document"])
+def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(
+    lamp_arm: Path, tmp_path: Path, save: str
+) -> None:
+    """PR #184 review r7, ruling D rule 2 (spec 009 FR-011): a project saved once, whose parent then becomes
+    searchable but not readable, still saves. Only the flush of that parent is skipped."""
+    saves = _new_root_saves(lamp_arm)
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    root = parent / "project"
+    saves["save_decision"](root)
+
+    with search_only(parent):
+        saves[save](root)
+        if save == "save_record":
+            assert store.load_record(root) == store.load_record(lamp_arm)
+        else:
+            assert store.read_document(root, documents.PRODUCT) == store.read_document(
+                lamp_arm, documents.PRODUCT
+            )
+        assert not (root / store.TXN_JOURNAL).exists()
+
+
+@_not_as_root
+@pytest.mark.usefixtures("fresh_made")
+@pytest.mark.parametrize("where", ["in-it", "below-it"])
+def test_a_save_that_makes_its_project_folder_under_a_search_only_folder_is_refused_and_makes_nothing(
+    lamp_arm: Path, tmp_path: Path, where: str
+) -> None:
+    """Ruling D rule 1: a save whose project folder doesn't exist, made in a search-only folder (`in-it`) or in a
+    readable folder that a search-only one holds (`below-it`), can't flush its chain. It is refused with the fixed
+    finding and makes nothing."""
+    saves = _new_root_saves(lamp_arm)
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    holder = locked if where == "in-it" else locked / "holder"
+    holder.mkdir(exist_ok=True)
+    root = holder / "project"
+
+    with search_only(locked), pytest.raises(RecordError) as caught:
+        saves["save_record"](root)
+
+    assert _refused_unwritable(caught, "EACCES")
+    assert os.listdir(holder) == []
+
+
+@pytest.mark.usefixtures("fresh_made")
+@pytest.mark.parametrize("failing", ["open", "fsync"])
+def test_a_save_into_an_existing_project_whose_parent_fails_otherwise_is_refused(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """Ruling D rule 2 skips only EACCES or EPERM from opening the parent: EIO from that open, or from its flush,
+    refuses the save with the fixed finding before anything is made inside."""
+    saves = _new_root_saves(lamp_arm)
+    root = tmp_path / "project"
+    root.mkdir()
+    parent = _ident(tmp_path)
+    real_open, real_fsync = os.open, os.fsync
+
+    def open_(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if failing == "open" and dir_fd is None and Path(path) == tmp_path:
+            raise OSError(errno.EIO, "the open failed")
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    def fsync(fd: int) -> None:
+        if failing == "fsync" and _folder_of(fd, None) == parent:
+            raise OSError(errno.EIO, "the flush failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "open", open_)
+    monkeypatch.setattr(os, "fsync", fsync)
+
+    with pytest.raises(RecordError) as caught:
+        saves["save_record"](root)
+
+    assert _refused_unwritable(caught, "EIO")
+    assert os.listdir(root) == []
+
+
+@_not_as_root
+@pytest.mark.usefixtures("fresh_made")
+def test_a_retry_of_a_save_whose_new_project_folder_wasnt_flushed_is_refused_once_its_parent_is_search_only(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ruling D rule 3: the first save makes the project folder and the flush of its parent fails. The parent then
+    becomes search-only. The retry finds the folder, but this process made it and never linked it durably, so it
+    is not a project that already existed: it is refused with EACCES and makes nothing inside."""
+    saves = _new_root_saves(lamp_arm)
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    root = parent / "project"
+    held = _ident(parent)
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        if _folder_of(fd, None) == held:
+            raise OSError(errno.EIO, "the flush failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    with pytest.raises(RecordError):
+        saves["save_record"](root)
+    monkeypatch.setattr(os, "fsync", real_fsync)
+
+    with search_only(parent), pytest.raises(RecordError) as caught:
+        saves["save_record"](root)
+
+    assert _refused_unwritable(caught, "EACCES")
+    assert os.listdir(root) == []
 
 
 # --- sweep (b): a dangling link on a journal, bound or recovery read is never an absence -------------------------

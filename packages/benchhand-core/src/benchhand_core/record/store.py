@@ -1410,33 +1410,96 @@ def _make_folder(root: Path, path: str) -> None:
         raise RecordError(path, _write_failure(failure)) from None
 
 
+_UNREADABLE_PARENT = frozenset(
+    {errno.EACCES, errno.EPERM}
+)  # an existing project's parent the user can't read
+_MADE_UNFLUSHED: set[tuple[int, int]] = set()
+"""The device and inode of each folder a save in this process made, or found where it was making one, and refused
+before a flush linked it durably: its retry is not a project that already existed (`_make_project_folder`, rule
+3). One is removed once a save flushes the folder that holds it."""
+
+
 def _make_project_folder(root: Path) -> None:
     """Make the project folder `root`, and every missing folder above it, as the save that needs it starts, then
-    flush the chain from the folder that holds the nearest folder that existed down to `root`, whether or not any
-    folder was made (`_flush_chain`), before anything is made inside. Each folder whose entry `lstat` proves missing
-    is made through `_enter_folder`, which flushes the folder it is made in before it goes on. A folder found
-    present may be one an earlier save made and failed to flush, or one another writer made and hasn't flushed
-    yet: the chain flush links it durably, so no power loss keeps a record or a journal written in the project and
-    loses the project folder's own entry (PR #184 review r5, sweep (a) a16; r6). A flush that fails refuses the
-    save before anything is made inside. STUB(bhn-cisl): the nearest folder that exists, and the one that holds
-    it, are opened by their paths, following a link, as `Path.mkdir` did."""
+    flush the chain from the folder that holds the nearest folder that existed down to `root` (`_flush_chain`),
+    before anything is made inside. Each folder whose entry `lstat` proves missing is made through `_enter_folder`,
+    which flushes the folder it is made in before it goes on (PR #184 review r5, sweep (a) a16; r6; r7, ruling D):
+
+    1. When this save makes a folder (`lstat` proved one missing), the whole chain is flushed, and a folder of it
+       that can't be opened or flushed refuses the save before anything is made inside.
+    2. When `root` already existed, its parent is still opened and flushed, so a folder another writer made and
+       hasn't flushed yet is linked durably. If that parent can't be opened with EACCES or EPERM, a parent the user
+       can search but not read, only that one flush is skipped: the entry predates this save and isn't its to make
+       durable. Every other errno from that open, and every flush error, EIO included, refuses. The flush of `root`
+       itself is never skipped.
+    3. A folder an earlier save in this process made, or found where it was making one, and was refused before
+       its flush succeeded, is recorded by device and inode (`_MADE_UNFLUSHED`). Its retry is not a project that
+       already existed: it takes rule 1, so EACCES or EPERM on its parent refuses. Stated limits, where the retry
+       takes rule 2 instead: a retry in another process, which never saw the record; and a folder the refused
+       save can't `stat` from the folder it holds open, as when another writer removes its search permission
+       between the failure and the record.
+
+    A refusal is the fixed message with the errno's name. STUB(bhn-cisl): the nearest folder that exists, and the
+    one that holds it, are opened by their paths, following a link, as `Path.mkdir` did."""
     missing: list[str] = []
     top = root
+    fds: list[int] = []
     try:
         while top.parent != top and _entry_missing(top):
             missing.append(top.name)
             top = top.parent
-        fds = [os.open(top.parent, _ROOT)]
         try:
-            fds.append(os.open(top, _ROOT))
-            for name in reversed(missing):
-                fds.append(_enter_folder(fds[-1], name, documents.DESIGN, "the project folder"))
+            _open_project_chain(fds, top, missing)
             _flush_chain(fds)
-        finally:
-            for fd in fds:
-                os.close(fd)
+        except OSError:
+            _note_unflushed(fds, missing)
+            raise
+        _MADE_UNFLUSHED.difference_update(_folder_identity(fd) for fd in fds[1:])
     except OSError as failure:
         raise RecordError(documents.DESIGN, _write_failure(failure)) from None
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def _open_project_chain(fds: list[int], top: Path, missing: list[str]) -> None:
+    """Open into `fds` the chain `_make_project_folder` flushes: the folder that holds `top`, `top`, then each
+    folder of `missing` below it, made through `_enter_folder`. Only rule 2 leaves the first out: `top` is the
+    project folder, it already existed and isn't recorded as made by this process, and its parent can't be opened
+    with EACCES or EPERM."""
+    try:
+        fds.append(os.open(top.parent, _ROOT))
+    except OSError as failure:
+        if failure.errno not in _UNREADABLE_PARENT or missing:
+            raise
+        fds.append(os.open(top, _ROOT))
+        if _folder_identity(fds[0]) in _MADE_UNFLUSHED:
+            raise
+        return
+    fds.append(os.open(top, _ROOT))
+    for name in reversed(missing):
+        fds.append(_enter_folder(fds[-1], name, documents.DESIGN, "the project folder"))
+
+
+def _note_unflushed(fds: list[int], missing: list[str]) -> None:
+    """Record, for rule 3 of `_make_project_folder`, each folder of `missing` a refused save holds open in `fds`,
+    after the folder that holds `top` and `top`, and the one it was making when it was refused, if that one is
+    there. A folder another writer made is recorded too, which only makes its retry refuse where it could have
+    gone on."""
+    made = fds[2:]
+    _MADE_UNFLUSHED.update(_folder_identity(fd) for fd in made)
+    if len(fds) < 2 or len(made) >= len(missing):
+        return
+    try:
+        status = os.stat(missing[-1 - len(made)], dir_fd=fds[-1], follow_symlinks=False)
+    except OSError:  # a stated limit of rule 3: nothing there, or nothing this save can reach
+        return
+    _MADE_UNFLUSHED.add((status.st_dev, status.st_ino))
+
+
+def _folder_identity(fd: int) -> tuple[int, int]:
+    status = os.fstat(fd)
+    return (status.st_dev, status.st_ino)
 
 
 def _entry_missing(path: Path) -> bool:
