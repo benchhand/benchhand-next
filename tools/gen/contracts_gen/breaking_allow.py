@@ -52,7 +52,7 @@ FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 """Every C0 and C1 control character, DEL, and the line and paragraph separators: a superset of what
 ``str.splitlines`` breaks at."""
-SAFE_KEY = re.compile(r"[A-Za-z0-9_]{1,32}")
+SAFE_KEY_PLACEHOLDER = "<unknown key>"
 TOML_POSITION = re.compile(r"\(at line ([0-9]+), column ([0-9]+)\)$")
 
 Key = tuple[str, str, str, str | None, str | None, str]
@@ -386,7 +386,7 @@ def _fixed_message(detail: Any) -> str:
 def _safe_key(part: str | int) -> str:
     if isinstance(part, int) or part in KNOWN_KEYS:
         return str(part)
-    return "<unknown key>"
+    return SAFE_KEY_PLACEHOLDER
 
 
 def _safe_name(name: str) -> str:

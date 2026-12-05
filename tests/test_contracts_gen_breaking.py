@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import pytest
-from contracts_gen.breaking import check_against, compare, compare_contracts, last_release_tag
+from contracts_gen.breaking import compare, compare_contracts, contracts_against, last_release_tag
 from contracts_gen.breaking_allow import allow_file_name, run_check
 from contracts_gen.sources import SCHEMAS_OUT
 from jsonschema import Draft202012Validator
@@ -484,13 +484,17 @@ def test_a_breaking_change_needs_a_major_bump_over_the_release_tag(released_repo
     breaking = {"$id": WIDGET_ID, **_with(required=["name", "kind"])}
 
     _write_contract(released_repo, {**breaking, "x-version": "1.1.0"})
-    [report] = check_against(released_repo, "v1.0.0")
+    [report] = _check_against(released_repo, "v1.0.0")
     assert not report.allowed
     assert [change.rule for change in report.changes] == ["required-added"]
 
     _write_contract(released_repo, {**breaking, "x-version": "2.0.0"})
-    [report] = check_against(released_repo, "v1.0.0")
+    [report] = _check_against(released_repo, "v1.0.0")
     assert report.allowed
+
+
+def _check_against(repo: Path, base: str) -> list[Any]:
+    return compare_contracts(*contracts_against(repo, base))
 
 
 def test_removing_a_released_contract_is_breaking(released_repo: Path) -> None:
@@ -498,7 +502,7 @@ def test_removing_a_released_contract_is_breaking(released_repo: Path) -> None:
     (released_repo / SCHEMAS_OUT / "record" / "other.schema.json").write_text(
         json.dumps({"$id": "https://example.invalid/other.schema.json", **OBJECT})
     )
-    [report] = check_against(released_repo, "v1.0.0")
+    [report] = _check_against(released_repo, "v1.0.0")
     assert not report.allowed
     assert [change.rule for change in report.changes] == ["schema-removed"]
 
