@@ -78,19 +78,16 @@ def die_at_flush(source: Path, root: Path, folder: Path) -> None:
     assert done.returncode == CRASHED, done.stderr[-2000:]
 
 
-def anchored(folder: Path) -> list[Ident]:
-    """The folders above `folder`, from the root of its file system down: the flushes asked for before anything is
-    made in `folder`. The oracle, worked out apart from the store's walk; it needs every one readable."""
-    device, found = folder.stat().st_dev, []
-    above = folder.parent
-    while above.stat().st_dev == device:
-        found.append(above)
-        if above.parent == above:
-            break
-        above = above.parent
-    if not all(os.access(path, os.R_OK) for path in found):
-        pytest.skip("tmp_path needs every folder above it readable")
-    return [_ident(path) for path in reversed(found)]
+def anchored(top: Path, folder: Path) -> list[Ident]:
+    """The folders from `top`, the mount point the faked mount table gives (`mounted_at`), down to `folder` itself:
+    the flushes asked for, top-down, before anything is made in `folder`. The oracle, worked out apart from the
+    store's walk."""
+    return [_ident(path) for path in [*reversed(folder.parents), folder] if path.is_relative_to(top)]
+
+
+def mounted_at(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, top: Path) -> None:
+    """A controlled mount boundary: the mount that holds `tmp_path` shows its file system from its root at `top`."""
+    fake_mounts(monkeypatch, tmp_path, {_ROOT_FIELD: b"/", _POINT_FIELD: os.fsencode(top)})
 
 
 def inside(root: Path) -> set[Ident]:
@@ -150,71 +147,80 @@ def _proof(root: Path) -> tuple[bytes, int]:
 # --- item 1: the anchor gap ---------------------------------------------------------------------------------------
 
 
+@_linux
 @pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
 def test_a_retry_after_two_writers_died_making_the_chain_flushes_every_folder_from_the_anchor_down_first(
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
 ) -> None:
     """The bead's case. Writer A makes a higher folder, `high`, and dies right before it flushes `holder`, the
     folder that holds it. Writer B finds `high` and dies right before its own flush of `holder`. The retry, by each
-    save that makes its folder, flushes every folder from the top of the file system down, `holder` included,
-    before it makes or writes anything inside the project folder, and only then writes the proof."""
+    save that makes its folder, flushes every folder from the top of the file system (a mount at `top`) down,
+    `holder` and the project folder itself included, before it makes or writes anything inside the project
+    folder, and only then writes the proof."""
     saves = _new_root_saves(lamp_arm)
-    holder = tmp_path / "holder"
-    holder.mkdir()
+    top = tmp_path / "top"
+    holder = top / "holder"
+    holder.mkdir(parents=True)
     high = holder / "high"
     root = high / "project"
     die_at_flush(lamp_arm, root, holder)
     assert high.is_dir()
     die_at_flush(lamp_arm, root, holder)
+    mounted_at(monkeypatch, tmp_path, top)
     log = namespace_log(monkeypatch)
 
     saves[save](root)
 
-    chain = anchored(root)
-    assert _ident(holder) in chain
+    chain = anchored(top, root)
+    assert chain[0] == _ident(top) and chain[-1] == _ident(root) and _ident(holder) in chain
     assert flushed_first(log, root, chain) == chain
     assert (root / documents.DESIGN).is_dir() and holds_its_proof(root)
     assert os.listdir(holder) == ["high"] and os.listdir(high) == ["project"]
 
 
+@_linux
 @pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision", "save_document_text"])
 def test_every_save_flushes_every_folder_from_the_anchor_down_before_its_first_write_in_the_project(
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
 ) -> None:
     """The anchor rule is one helper every save path goes through: a project folder made, with two folders above
     it, by a writer that never flushed them (`os.makedirs`, as a killed writer or the user leaves it) gets every
-    folder from the anchor down flushed, top-down, before the first change inside it, by each save path."""
+    folder from the top (a mount at `top`) down, the project folder itself last, flushed top-down before the first
+    change inside it, by each save path."""
     saves: dict[str, Callable[[Path], object]] = _new_root_saves(lamp_arm)
     text = (lamp_arm / documents.PRODUCT.path).read_text(encoding="utf-8")
     saves["save_document_text"] = lambda root: store.save_document_text(root, documents.PRODUCT, text)
-    root = tmp_path / "holder" / "high" / "project"
+    top = tmp_path / "top"
+    root = top / "holder" / "high" / "project"
     os.makedirs(root)
+    mounted_at(monkeypatch, tmp_path, top)
     log = namespace_log(monkeypatch)
 
     saves[save](root)
 
-    chain = anchored(root)
-    assert flushed_first(log, root, chain) == chain
+    chain = anchored(top, root)
+    assert len(chain) == 4 and flushed_first(log, root, chain) == chain
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
     assert holds_its_proof(root)
 
 
+@_linux
 @pytest.mark.parametrize("where", ["anchor", "above-the-holder", "holder", "project"])
 def test_an_eio_from_any_flush_of_the_chain_refuses_the_save_with_the_fixed_text(
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
     """No flush is skipped but by ruling D's EACCES or EPERM from the open, with the proof: EIO from the flush of
-    the anchor, of a folder above the one that holds the project folder, of that one, or of the project folder
-    itself refuses the save with the fixed message and `EIO`, and no record folder and no proof is made."""
+    the top (a mount at `top`), of a folder above the one that holds the project folder, of that one, or of the
+    project folder itself refuses the save with the fixed message and `EIO`, and no record folder and no proof is
+    made."""
     saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "project"
-    anchor = tmp_path
-    while anchor.parent != anchor and anchor.parent.stat().st_dev == tmp_path.stat().st_dev:
-        anchor = anchor.parent
-    above = tmp_path.parent.parent
-    if not (os.access(anchor, os.R_OK) and above.is_relative_to(anchor) and above != anchor):
-        pytest.skip("tmp_path needs a readable anchor and a folder between it and tmp_path's parent")
-    folder = {"anchor": anchor, "above-the-holder": above, "holder": tmp_path, "project": root}[where]
+    top = tmp_path / "top"
+    above = top / "above"
+    holder = above / "holder"
+    holder.mkdir(parents=True)
+    root = holder / "project"
+    mounted_at(monkeypatch, tmp_path, top)
+    folder = {"anchor": top, "above-the-holder": above, "holder": holder, "project": root}[where]
     failing_flush(monkeypatch, folder)
 
     with pytest.raises(RecordError) as caught:
@@ -639,6 +645,7 @@ def test_off_linux_the_top_is_the_highest_folder_on_the_device_on_macos_and_unpr
     saves = _new_root_saves(lamp_arm)
     root = tmp_path / "holder" / "project"
     monkeypatch.setattr(store, "_PLATFORM", platform, raising=False)
+    firmlinks(monkeypatch, tmp_path, f"{tmp_path / 'elsewhere'}\tUsers\n")
 
     if platform == "darwin":
         saves["save_record"](root)
@@ -647,3 +654,344 @@ def test_off_linux_the_top_is_the_highest_folder_on_the_device_on_macos_and_unpr
     with pytest.raises(RecordError) as caught:
         saves["save_record"](root)
     assert _refused_unproven(caught, None) and not root.parent.exists()
+
+
+# --- r2 review, F1: the project folder replaced between the walk and the transaction ---------------------------------
+
+
+def firmlinks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str | None) -> None:
+    """Point the store's macOS firmlinks file at `text`, or at a missing file when None."""
+    fake = tmp_path / ("firmlinks" if text is not None else "no-firmlinks")
+    if text is not None:
+        fake.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(store, "_FIRMLINKS", str(fake), raising=False)
+
+
+_REPLACED = (
+    "cannot be written: the project folder was moved or replaced while the save started; retry the save"
+)
+
+
+def _text_saves(lamp_arm: Path) -> dict[str, Callable[[Path], object]]:
+    saves: dict[str, Callable[[Path], object]] = _new_root_saves(lamp_arm)
+    text = (lamp_arm / documents.PRODUCT.path).read_text(encoding="utf-8")
+    saves["save_document_text"] = lambda root: store.save_document_text(root, documents.PRODUCT, text)
+    return saves
+
+
+@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision", "save_document_text"])
+@pytest.mark.parametrize("when", ["before-the-locks", "under-the-locks"])
+def test_a_project_folder_replaced_after_the_walk_proved_it_refuses_the_save_and_gets_no_record_file(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str, when: str
+) -> None:
+    """r2 review, F1. Another thread renames the proven project folder away and puts a new, unproven folder in its
+    place, after the save's walk and before its transaction takes its locks, or while it takes them. The save is
+    refused with the fixed text and writes no record file into the replacement, and before the locks not even a
+    lock file. The project it proved is unchanged."""
+    saves = _text_saves(lamp_arm)
+    root = tmp_path / "project"
+    shutil.copytree(lamp_arm, root)
+    moved = tmp_path / "moved"
+    before = record_files(root)
+    reached, swapped = threading.Event(), threading.Event()
+
+    def swap() -> None:
+        if reached.wait(WAIT):
+            os.rename(root, moved)
+            os.mkdir(root)
+        swapped.set()
+
+    def pause() -> None:
+        reached.set()
+        assert swapped.wait(WAIT)
+
+    real_anchor, real_locks = store._anchor_project, store._writer_locks
+    if when == "before-the-locks":
+        monkeypatch.setattr(store, "_anchor_project", lambda *a, **k: (real_anchor(*a, **k), pause())[0])
+    else:
+
+        def locks(*args: object) -> object:
+            pause()
+            return real_locks(*args)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(store, "_writer_locks", locks)
+    other = threading.Thread(target=swap)
+    other.start()
+    try:
+        with pytest.raises(RecordError) as caught:
+            saves[save](root)
+    finally:
+        reached.set()
+        other.join(WAIT)
+
+    (finding,) = caught.value.findings()
+    assert (finding.code, finding.path, finding.message) == ("record.error", documents.DESIGN, _REPLACED)
+    left = {str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()}
+    assert left == set() if when == "before-the-locks" else left <= {store.FLOW_LOCK_PATH, store.TXN_LOCK}
+    assert record_files(moved) == before
+
+
+# --- r2 review, F2: the proof records the proven ancestry ------------------------------------------------------------
+
+
+@_not_as_root
+@pytest.mark.parametrize("what", ["project", "ancestor", "renamed"])
+def test_a_proven_project_moved_under_a_search_only_parent_is_refused_and_under_a_readable_one_is_proven_again(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """r2 review, F2. A `mv` keeps the project folder's inode, so a proof that named it alone stayed valid. The
+    proof records the proven ancestry, so after the project folder, or a folder above it, is moved into another
+    parent, or the project folder is renamed in its own, the ancestry no longer matches. Under a parent the user
+    can search but not read, the save is refused with the fix and EACCES, and changes nothing. Once it can be
+    read, the save proves the chain again with no skip, flushes that parent, rewrites the proof and saves."""
+    saves = _new_root_saves(lamp_arm)
+    a, b = tmp_path / "a", tmp_path / "b"
+    old = a / "g" / "project"
+    b.mkdir()
+    saves["save_record"](old)
+    proof = _proof(old)
+    if what == "project":
+        os.rename(old, b / "project")
+        root, parent = b / "project", b
+    elif what == "ancestor":
+        os.rename(a / "g", b / "g")
+        root, parent = b / "g" / "project", b
+    else:
+        os.rename(old, old.parent / "renamed")
+        root, parent = old.parent / "renamed", old.parent
+    before = record_files(root)
+
+    with search_only(parent), pytest.raises(RecordError) as caught:
+        saves["save_document"](root)
+
+    assert _refused_unreadable(caught, "EACCES")
+    assert record_files(root) == before and _proof(root) == proof
+    log = namespace_log(monkeypatch)
+    saves["save_document"](root)
+    assert ("fsync", _ident(parent)) in log.events
+    assert _proof(root) != proof and holds_its_proof(root)
+    with search_only(parent):
+        saves["save_document"](root)
+    assert store.load_record(root) == store.load_record(lamp_arm)
+
+
+# --- r2 review, F3: macOS firmlinks, through one seam ---------------------------------------------------------------
+
+
+def _mac(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
+    """A faked macOS: a system volume folder `system` with the firmlink `system/Users`, whose target is `Users`
+    below the faked Data volume's root `data`. Gives the firmlink's `alice` and the Data volume's root."""
+    system, data = tmp_path / "system", tmp_path / "data"
+    (system / "Users" / "alice").mkdir(parents=True)
+    (data / "Users" / "alice").mkdir(parents=True)
+    monkeypatch.setattr(store, "_PLATFORM", "darwin", raising=False)
+    monkeypatch.setattr(store, "_DATA_ROOT", str(data), raising=False)
+    firmlinks(
+        monkeypatch, tmp_path, f"{system / 'Users'}\tUsers\n{system / 'Library' / 'Caches'}\tLibrary/Caches\n"
+    )
+    return system / "Users" / "alice", data
+
+
+def test_on_macos_a_folder_a_firmlink_leads_to_is_walked_from_the_data_volume_s_root(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """r2 review, F3. `/`, `/Users` and the Data volume's root share one device, so a walk up while the device
+    holds ends at the sealed system volume. A project below a firmlink is walked on its Data volume path: the Data
+    volume's root, then each folder down, is flushed before the first change in the project folder, and no folder
+    above the Data volume's root, nor the system volume's, is flushed. The proof's ancestry starts at the Data
+    volume's root."""
+    saves = _new_root_saves(lamp_arm)
+    alice, data = _mac(monkeypatch, tmp_path)
+    root = alice / "project"
+    log = namespace_log(monkeypatch)
+
+    saves["save_record"](root)
+
+    chain = [_ident(data), _ident(data / "Users"), _ident(alice), _ident(root)]
+    assert flushed_first(log, root, chain) == chain
+    flushed = {event[1] for event in log.events if event[0] == "fsync"}
+    assert not flushed & {_ident(tmp_path), _ident(tmp_path / "system"), _ident(alice.parent)}
+    first = (root / store._MACHINE / store._ANCHORED).read_text(encoding="ascii").splitlines()[1]
+    assert first.startswith(f"{data.stat().st_dev} {data.stat().st_ino} ")
+
+
+@pytest.mark.parametrize("table", ["unreadable", "unparsable", "empty"])
+def test_on_macos_a_firmlinks_file_that_can_t_be_read_or_parsed_refuses_and_makes_nothing(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table: str
+) -> None:
+    """r2 review, F3: with no firmlinks to follow, no top is proven. A missing (ENOENT), unparsable or empty
+    firmlinks file refuses the save with the fixed finding, and nothing is made."""
+    saves = _new_root_saves(lamp_arm)
+    alice, _ = _mac(monkeypatch, tmp_path)
+    firmlinks(monkeypatch, tmp_path, {"unreadable": None, "unparsable": "/Users Users\n", "empty": ""}[table])
+
+    with pytest.raises(RecordError) as caught:
+        saves["save_record"](alice / "project")
+
+    assert _refused_unproven(caught, "ENOENT" if table == "unreadable" else None)
+    assert os.listdir(alice) == []
+
+
+# --- btrfs, and the whole mountinfo row ------------------------------------------------------------------------------
+
+
+def fake_mount(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **fields: bytes) -> None:
+    """Point the store's mount table at a copy of this process's own, in which the line of the mount that holds
+    `tmp_path` has the `root`, `point`, `kind` and `options` given, or is `line` whole."""
+    mount, lines = _mount_id(tmp_path), []
+    for line in Path("/proc/self/mountinfo").read_bytes().splitlines(keepends=True):
+        parts = line.rstrip(b"\n").split(b" ")
+        if parts[0] == mount:
+            dash = parts.index(b"-", 6)
+            parts[3], parts[4] = fields.get("root", parts[3]), fields.get("point", parts[4])
+            parts[dash + 1] = fields.get("kind", parts[dash + 1])
+            parts[dash + 3] = fields.get("options", parts[dash + 3])
+            line = fields.get("line", b" ".join(parts) + b"\n")
+        lines.append(line)
+    fake_table(monkeypatch, tmp_path, b"".join(lines))
+
+
+@_linux
+@pytest.mark.parametrize(
+    "case",
+    [
+        (b"/home", b"rw,ssd,subvolid=257,subvol=/home", True),
+        (b"/my\\040home", b"rw,subvolid=258,subvol=/my\\040home", True),
+        (b"/home/sub", b"rw,ssd,subvolid=257,subvol=/home", False),
+        (b"/home", b"rw,ssd,subvolid=257", False),
+    ],
+    ids=["subvolume", "escaped-subvolume", "bind-of-a-subfolder", "no-subvol"],
+)
+def test_a_btrfs_subvolume_s_own_root_is_a_top_and_a_bind_of_its_subfolder_is_not(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: tuple[bytes, bytes, bool]
+) -> None:
+    """The lead's btrfs ruling. A mounted btrfs subvolume (Fedora's `/home`) shows its root field as the
+    subvolume's path, which equals its `subvol=` super option, decoded: it is a top, and a new project saves with
+    its proof. A bind of a subfolder of it (its root isn't `subvol=`), or one with no `subvol=`, refuses with the
+    fixed finding and makes nothing."""
+    root, options, saves = case
+    save = _new_root_saves(lamp_arm)["save_record"]
+    holder = tmp_path / "holder"
+    holder.mkdir()
+    fake_mount(monkeypatch, tmp_path, root=root, kind=b"btrfs", options=options)
+
+    if saves:
+        save(holder / "project")
+        assert holds_its_proof(holder / "project")
+        return
+    with pytest.raises(RecordError) as caught:
+        save(holder / "project")
+    assert _refused_unproven(caught, None) and os.listdir(holder) == []
+
+
+@_linux
+def test_a_mount_point_with_an_escaped_space_is_decoded_and_is_the_top(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kernel writes a space in a mount point as `\\040`: the decoded folder is the top, flushed first."""
+    top = tmp_path / "my top"
+    root = top / "project"
+    top.mkdir()
+    fake_mount(monkeypatch, tmp_path, root=b"/", point=os.fsencode(top).replace(b" ", b"\\040"))
+    log = namespace_log(monkeypatch)
+
+    _new_root_saves(lamp_arm)["save_record"](root)
+
+    assert flushed_first(log, root, [_ident(top), _ident(root)]) == [_ident(top), _ident(root)]
+    assert _ident(tmp_path) not in {event[1] for event in log.events if event[0] == "fsync"}
+
+
+@_linux
+@pytest.mark.parametrize("row", ["no-separator", "truncated", "no-newline", "bad-escape", "extra-field"])
+def test_a_malformed_or_truncated_matching_mountinfo_row_refuses_with_the_fixed_text(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: str
+) -> None:
+    """r2 review, medium (a). The whole matching row is checked: a row with no `-` separator, one cut short after
+    its mount point, one with no closing newline, one with a backslash that isn't the kernel's four escapes
+    (`\\777`), and one with a field too many after the separator prove no top. A new project's save is refused
+    with the fixed finding, never a raw ValueError, and nothing is made."""
+    holder = tmp_path / "holder"
+    holder.mkdir()
+    mount = _mount_id(tmp_path)
+    line = next(
+        line
+        for line in Path("/proc/self/mountinfo").read_bytes().splitlines(keepends=True)
+        if line.split(b" ")[0] == mount
+    )
+    parts = line.rstrip(b"\n").split(b" ")
+    dash = parts.index(b"-", 6)
+    parts[3] = b"/"
+    broken = {
+        "no-separator": parts[:dash] + parts[dash + 1 :],
+        "truncated": parts[:5],
+        "no-newline": parts,
+        "bad-escape": [*parts[:3], b"/\\777", *parts[4:]],
+        "extra-field": [*parts, b"more"],
+    }[row]
+    fake_mount(monkeypatch, tmp_path, line=b" ".join(broken) + (b"" if row == "no-newline" else b"\n"))
+
+    with pytest.raises(RecordError) as caught:
+        _new_root_saves(lamp_arm)["save_record"](holder / "project")
+
+    assert _refused_unproven(caught, None) and os.listdir(holder) == []
+
+
+# --- r2 review, medium (b): a dead writer's proof temporaries are reclaimed under the lock --------------------------
+
+_DIES_IN_PROOF = r"""
+import os, sys
+from pathlib import Path
+
+from benchhand_core.record import store
+
+source, root, where = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+real_fsync, real_rename, renamed = os.fsync, os.rename, []
+
+def fsync(fd):
+    name = os.path.basename(os.readlink(f"/proc/self/fd/{fd}"))
+    if where == "file" and name.startswith(".anchored."):
+        os._exit(17)
+    if where == "folder" and renamed and name == ".benchhand":
+        os._exit(17)
+    real_fsync(fd)
+
+def rename(source, target, **folders):
+    if target == "anchored" and where == "rename":
+        os._exit(17)
+    real_rename(source, target, **folders)
+    if target == "anchored":
+        renamed.append(target)
+
+os.fsync, os.rename = fsync, rename
+store.save_record(root, store.load_record(source))
+"""
+"""A save of the record at `source` into `root`, killed by `os._exit` in its proof's write: at the flush of the
+temporary file (`file`), at its rename (`rename`), or at the flush of `.benchhand/` after it (`folder`)."""
+
+
+@_linux
+@pytest.mark.parametrize("where", ["file", "rename", "folder"])
+def test_a_writer_that_died_writing_the_proof_leaves_temporaries_the_next_save_reclaims_and_proves(
+    lamp_arm: Path, tmp_path: Path, where: str
+) -> None:
+    """r2 review, medium (b). A writer dies at the flush of the proof's temporary file, at its rename or at the
+    flush of `.benchhand/` after it. The second such death has already removed the first one's temporary: it held
+    the record transaction lock, the only place a proof is written. The next save removes what is left and still
+    proves the chain. A death after the rename leaves the proof itself, which the next save keeps."""
+    root = tmp_path / "project"
+    command = [sys.executable, "-c", _DIES_IN_PROOF, str(lamp_arm), str(root), where]
+    machine = root / store._MACHINE
+    found: list[list[str]] = []
+    for _ in range(1 if where == "folder" else 2):
+        done = subprocess.run(command, capture_output=True, text=True, timeout=WAIT, check=False)
+        assert done.returncode == CRASHED, done.stderr[-2000:]
+        found.append([name for name in os.listdir(machine) if name.startswith(".anchored.")])
+    if where != "folder":  # the second writer, which held the lock, reclaimed the first one's
+        assert len(found[0]) == len(found[1]) == 1 and found[0] != found[1]
+    else:
+        assert found == [[]] and (machine / store._ANCHORED).is_file()
+
+    _new_root_saves(lamp_arm)["save_record"](root)
+
+    assert [name for name in os.listdir(machine) if "anchored" in name] == [store._ANCHORED]
+    assert holds_its_proof(root) and store.load_record(root) == store.load_record(lamp_arm)
