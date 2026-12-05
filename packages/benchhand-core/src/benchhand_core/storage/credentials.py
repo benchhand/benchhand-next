@@ -312,7 +312,7 @@ class Authorization:
             first = scan.run_end(VALUE, start)
             if first == start:
                 continue
-            after = scan.skip(first, BLANK.chars, 5)
+            after = scan.run_end(BLANK, first)
             second = scan.run_end(VALUE, after) if after > first else after
             if first - start > _LONGEST_SCHEME or scan.folded[start:first] not in _SCHEMES:
                 yield start, first

@@ -225,7 +225,8 @@ def redacted(text: str) -> str:
             pieces.append(_ordinary_token(shown, token))
             done = token.end
     pieces.append(shown[done:])
-    return _MASKED_RUN.sub(REDACTED, "".join(pieces))
+    # Once more on what is shown, so no display the URL rules build, a lower-cased host among them, holds one.
+    return _MASKED_RUN.sub(REDACTED, _masked("".join(pieces)))
 
 
 @dataclass(frozen=True, slots=True)

@@ -425,6 +425,9 @@ FORMS: dict[str, Case] = {
     "authorization-other-scheme": Case(
         f"Authorization: Digest {fill(ALNUM, 12)}", (fill(ALNUM, 12),), "Authorization header missing"
     ),
+    "authorization-wide-gap": Case(
+        f"Authorization: Bearer{' ' * 8}{fill(ALNUM, 4)}", (fill(ALNUM, 4),), "Authorization: Bearer"
+    ),
     "api-key-header": Case(f"X-Api-Key: {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"X-Api-Key: {fill(ALNUM, 7)}"),
     "bearer": Case(f"sent bearer {fill(ALNUM, 8)}", (fill(ALNUM, 8),), f"sent bearer {fill(ALNUM, 7)}"),
     "curl-user-quoted": Case(
@@ -520,6 +523,11 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
         ),
         pytest.param(
             f"https://AKIA{fill(UPPER, 16)}.example.invalid/p", REDACTED, id="in-a-host-the-url-lowers"
+        ),
+        pytest.param(
+            f"https://DAPI{fill(HEX, 32)}.example.invalid/p",
+            f"https://{REDACTED}.example.invalid/p",
+            id="a-form-the-lowered-host-makes",
         ),
         pytest.param(
             f"client_secret={fill(ALNUM, 12)}@example.invalid",
