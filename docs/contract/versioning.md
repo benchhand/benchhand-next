@@ -45,7 +45,7 @@ A variant is kept only if the schema rejects it, so every `invalid` entry is kno
 1. **Format.** `tsp format --check` on every `.tsp` file.
 2. **Schemas.** The Sourcemeta `jsonschema metaschema` on the bundle and the published schemas, and `jsonschema lint` on the published schemas. The `contracts-lint` recipe in the `justfile` lists each rule it leaves out, and why. The `required_properties_in_properties` findings that stay are listed by location in `tools/gen/contracts_gen/lint.py`, and any other finding fails.
 3. **Drift.** The generator writes every output into a temporary directory, and the check fails if any file there is missing from the tree, differs from it, or is absent while the tree has it. Fix it with `just contracts` and commit the result.
-4. **Breaking changes.** Each published schema is compared with its version at the release tag, which is the nearest `v*` tag reachable from `HEAD`. With no such tag, the check prints that it is skipping and passes. `python -m contracts_gen breaking --base <rev>` compares with another revision.
+4. **Breaking changes.** Each published schema is compared with its version at the release tag, which is the nearest `v*` tag reachable from `HEAD`. With no such tag, the check prints that it is skipping and passes. A reported change can be allowed by a named, exact allowance (see [Allowed changes](#allowed-changes)). `python -m contracts_gen breaking --base <rev>` compares with another revision.
 
 CI also runs `just contracts-drift`: it regenerates in place and fails if `git status --porcelain` lists a generated file.
 
@@ -83,11 +83,37 @@ A `$defs` entry referenced from under a strict keyword, and every entry it refer
 
 Additive changes are minor: a new schema file, a new `$defs` entry, a new optional property, a new `enum` value, a wider type or a looser bound. A new optional property counts as additive even when the object accepted unknown properties before, unless `additionalProperties` gave those a schema. This matches the compatibility rule of the [provider protocol](provider-protocol.md#9-compatibility): a new hook, feature, optional field or error code is a minor change.
 
-The check doesn't follow `$ref`s into other definitions outside strict keywords, so a change inside a definition is reported where the definition is, not where it is used. A change it reports may be harmless in context; announce it with a major bump anyway, or argue it in review.
+The check doesn't follow `$ref`s into other definitions outside strict keywords, so a change inside a definition is reported where the definition is, not where it is used. A change it reports may be harmless in context; announce it with a major bump anyway, or argue it in review and record the ruling as an allowance (below).
 
 One rule follows a `$ref`: the alias rule (spec 005, lead decision 005-Q2). A schema replaced by a bare `$ref`, a schema whose only validation keyword is the `$ref`, is unchanged when the schema it ends at equals the old one apart from annotations. The rule holds for a `$defs` entry and for an inline schema such as a property. The `$ref` resolves as a full JSON Pointer, with `~1` and `~0` unescaped, so it may name a property inside a definition. The `$ref`s inside both are compared by the schema they end at. A target that differs in any keyword is reported as usual, and a `$ref` that names no schema is `ref-unresolved`. This is how `record/common` moved `quantity` and `units` to `common/quantity` and kept both names.
 
 Values compare by JSON type, here and in every other rule: `true` is not `1`, and `1` is not `1.0`. A `const` or `enum` value that changes type is reported.
+
+## Allowed changes
+
+The check is conservative, so it reports some changes that refuse no old instance, such as a `schema-constrained` conditional whose `then` every released record already satisfies. When the contract owner rules such a report harmless, an allowance lets that one change through on a minor bump. Each allowance applies to exactly one reported change in exactly one version transition, and needs the contract owner's sign-off in review; the ruling it names is that sign-off.
+
+The allowances for a contract live in one TOML file under `tools/gen/breaking-allow/`, named after the contract path: drop `.schema.json`, write `/` as `-`, and add `.toml`, so `record/decision.schema.json` has `record-decision.toml`. Each `[[allow]]` table has exactly these keys (an illustration, not a real ruling):
+
+```toml
+[[allow]]
+contract = "record/widget.schema.json"        # the path the report names
+pointer = "/$defs/part/allOf/2"               # the exact JSON pointer of the change; "" is the whole schema
+rule = "schema-constrained"                    # the exact rule ID
+from_version = "1.2.0"                         # the x-version at the base of the comparison
+to_version = "1.3.0"                           # the x-version in the tree
+reason = "every released part already has a size"  # one line
+ruling = "PR #<n>, review comment by the contract owner"  # the PR, comment or decision that approved it
+```
+
+To add one, copy the contract, pointer and rule from the check's output, and the two versions from its `(from -> to)` line. The rules:
+
+- A change is allowed only by an allowance that matches all five of contract, pointer, rule, `from_version` and `to_version` exactly. A contract with any change left unallowed fails unless its major version went up, as before. A removed contract or a contract without an `x-version` can't be allowed.
+- An allowance that matches no reported change fails the check, so remove it once its transition is released, or when the change it names goes away.
+- A malformed file fails the check: a missing or unknown key, a blank or multi-line `reason` or `ruling`, a version that isn't `MAJOR.MINOR.PATCH`, a pointer that doesn't start with `/`, a `to_version` that isn't higher than `from_version` or has another major version (a major bump needs no allowance), a repeated allowance, an allowance in another contract's file, a file with no `[[allow]]` table, or any file there other than `*.toml` and the `README.md`.
+- Each applied allowance is printed in the check's output, as `contracts: allowed by <file>: <contract> <pointer> <rule> <from> -> <to>: <detail>; reason: <reason>; ruling: <ruling>`.
+- With no release tag reachable from `HEAD` there is nothing to compare, so the check skips, and skips the unused-allowance check with it, and says so. It still reads and validates every file, so a malformed one fails even then.
+- Add an allowance in the PR that makes the change, never ahead of it.
 
 ## Version bumps
 

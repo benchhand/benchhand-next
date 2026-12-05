@@ -211,7 +211,7 @@ contracts: contracts-toolchain contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen generate
 
 # Fail on unformatted TypeSpec, a schema that fails meta-validation or lint, generated files that differ
-# from a fresh run, and a breaking change without a major bump.
+# from a fresh run, and a breaking change without a major bump or an exact allowance (tools/gen/breaking-allow).
 contracts-check: contracts-validate contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen check
     PYTHONPATH=tools/gen uv run python -m contracts_gen breaking
