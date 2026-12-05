@@ -62,6 +62,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
@@ -77,8 +78,8 @@ if TYPE_CHECKING:
 
 APP_NAME = "benchhand"
 CONFIG_FILE = "benchhand.toml"
-RECORD_FOLDER = "hw"
-"""The record folder that marks a project; it stays ``hw/`` until bhn-aef."""
+RECORD_FOLDER = ProjectLayout(Path()).design.as_posix()
+"""The record folder that marks a project, ``design/`` (spec 003, FR-001)."""
 PROJECT_OPTION = "--project"
 PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
@@ -98,7 +99,7 @@ ProjectOption = Annotated[
     typer.Option(
         PROJECT_OPTION,
         metavar="DIR",
-        help="The project folder, which holds hw/; default: the working directory.",
+        help="The project folder, which holds design/; default: the working directory.",
     ),
 ]
 """The ``--project DIR`` option of a command that works on a project. ``main()`` reads the same option before

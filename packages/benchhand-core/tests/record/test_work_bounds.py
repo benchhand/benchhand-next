@@ -104,7 +104,7 @@ def test_the_small_limits_reach_the_reader() -> None:
 
 TOO_LARGE = "record.too_large"
 SKIPPED = "record.check_skipped"
-MATRIX = "hw/verification.csv"
+MATRIX = "design/verification.csv"
 HEADER = "requirement_id,method,criteria,result,evidence\n"
 
 
@@ -224,11 +224,11 @@ def test_a_matrix_the_system_refuses_names_the_errno_and_no_host_path(lamp_arm: 
 # --- record YAML documents ----------------------------------------------------------------------------------
 
 YAML_DOCUMENTS = [
-    "hw/interfaces.yaml",
-    "hw/assembly.yaml",
-    "hw/parts/LMP-0001/part.yaml",
-    "hw/trials.yaml",
-    "hw/decisions/DR-001-three-link-revolute-lamp-arm-layout.md",
+    "design/interfaces.yaml",
+    "design/assembly.yaml",
+    "design/parts/LMP-0001/part.yaml",
+    "design/trials.yaml",
+    "design/decisions/DR-001-three-link-revolute-lamp-arm-layout.md",
 ]
 
 
@@ -383,10 +383,10 @@ def _count_reads(monkeypatch: pytest.MonkeyPatch, target: Path) -> list[_Counted
     return opened
 
 
-BOM = "hw/bom.csv"
+BOM = "design/bom.csv"
 
 
-@pytest.mark.parametrize("path", ["hw/interfaces.yaml", MATRIX, BOM])
+@pytest.mark.parametrize("path", ["design/interfaces.yaml", MATRIX, BOM])
 def test_a_file_whose_size_is_reported_short_is_refused_one_byte_past_its_limit(
     lamp_arm: Path, path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -402,7 +402,7 @@ def test_a_file_whose_size_is_reported_short_is_refused_one_byte_past_its_limit(
 
 
 def test_a_yaml_document_of_exactly_its_byte_limit_is_read(lamp_arm: Path) -> None:
-    path = lamp_arm / "hw/interfaces.yaml"
+    path = lamp_arm / "design/interfaces.yaml"
     text = path.read_text(encoding="utf-8")
     path.write_text(text + "#" * (MAX_DOCUMENT_BYTES.value - len(text.encode())), encoding="utf-8")
     assert path.stat().st_size == MAX_DOCUMENT_BYTES.value
@@ -412,7 +412,7 @@ def test_a_yaml_document_of_exactly_its_byte_limit_is_read(lamp_arm: Path) -> No
 # --- bom.csv (FR-041, owner decision of 2026-12-02) ---------------------------------------------------------
 
 BOM_CHECKS = ("BOM-row check", "BOM check")
-BOM_SKIP_REASON = "hw/bom.csv is past a work limit, so it was not read"
+BOM_SKIP_REASON = "design/bom.csv is past a work limit, so it was not read"
 
 
 def _lamp_arm_bom_rows(lamp_arm: Path) -> tuple[str, list[str]]:
@@ -573,17 +573,17 @@ def test_a_typed_save_never_writes_a_bom_the_next_read_refuses(
         store.save_document(lamp_arm, documents.BOM, rows(record))
     assert refused.value.path == BOM and refused.value.limit.name == limit
     assert (lamp_arm / BOM).read_bytes() == before
-    assert not [path for path in (lamp_arm / "hw").iterdir() if path.name.endswith(".tmp")]
+    assert not [path for path in (lamp_arm / "design").iterdir() if path.name.endswith(".tmp")]
 
 
 def test_save_record_with_a_bom_past_its_limit_writes_no_file(lamp_arm: Path) -> None:
     record = store.load_record(lamp_arm)
     product = record.product.model_copy(update={"general_tolerance": "ISO 2768-f"})  # a change to write
     record = dataclasses.replace(record, product=product, bom=_typed_bom_past_rows(record))  # type: ignore[arg-type]
-    before = {path: path.read_bytes() for path in (lamp_arm / "hw").rglob("*") if path.is_file()}
+    before = {path: path.read_bytes() for path in (lamp_arm / "design").rglob("*") if path.is_file()}
     with pytest.raises(RecordTooLargeError):
         store.save_record(lamp_arm, record)
-    assert {path: path.read_bytes() for path in (lamp_arm / "hw").rglob("*") if path.is_file()} == before
+    assert {path: path.read_bytes() for path in (lamp_arm / "design").rglob("*") if path.is_file()} == before
 
 
 def test_a_typed_save_of_a_matrix_past_its_limits_is_refused_and_keeps_its_bytes(lamp_arm: Path) -> None:
@@ -604,12 +604,12 @@ def test_a_typed_save_of_a_yaml_document_past_its_byte_limit_is_refused_and_keep
     lamp_arm: Path,
 ) -> None:
     record = store.load_record(lamp_arm)
-    before = (lamp_arm / "hw/product.yaml").read_bytes()
+    before = (lamp_arm / "design/product.yaml").read_bytes()
     product = record.product.model_copy(update={"general_tolerance": "t" * MAX_DOCUMENT_BYTES.value})
     with pytest.raises(RecordTooLargeError) as refused:
         store.save_document(lamp_arm, documents.PRODUCT, product)
     assert refused.value.limit.name == "record.max_document_bytes"
-    assert (lamp_arm / "hw/product.yaml").read_bytes() == before
+    assert (lamp_arm / "design/product.yaml").read_bytes() == before
 
 
 def test_a_typed_save_of_a_decision_past_its_byte_limit_is_refused_and_keeps_its_bytes(
@@ -626,8 +626,8 @@ def test_a_typed_save_of_a_decision_past_its_byte_limit_is_refused_and_keeps_its
 
 def _without_assembly(lamp_arm: Path) -> None:
     """No assembly.yaml and no part record: the completeness rule has no inventory and no part to judge."""
-    (lamp_arm / "hw/assembly.yaml").unlink()
-    for folder in (lamp_arm / "hw/parts").iterdir():
+    (lamp_arm / "design/assembly.yaml").unlink()
+    for folder in (lamp_arm / "design/parts").iterdir():
         shutil.rmtree(folder)
 
 
@@ -637,7 +637,7 @@ def test_a_refused_bom_keeps_its_bom_row_skip_when_the_assembly_is_unavailable(
 ) -> None:
     _oversize_bom(lamp_arm)
     if parts:
-        (lamp_arm / "hw/assembly.yaml").unlink()
+        (lamp_arm / "design/assembly.yaml").unlink()
     else:
         _without_assembly(lamp_arm)
     skips = [found.message.split(" skipped:")[0] for found in validate(lamp_arm) if found.code == SKIPPED]
@@ -657,7 +657,7 @@ def test_a_refused_bom_past_the_part_folder_limit_is_skipped_once_per_check(lamp
 
 
 def _add_part_folders(root: Path, total: int) -> None:
-    parts = root / "hw/parts"
+    parts = root / "design/parts"
     have = sum(1 for entry in parts.iterdir() if entry.is_dir())
     for index in range(total - have):
         (parts / f"EXTRA-{index:05d}").mkdir()
@@ -682,23 +682,23 @@ def test_part_folders_past_their_limit_are_one_refusal_and_each_part_rule_is_ski
     _add_part_folders(lamp_arm, MAX_PART_FOLDERS.value + 1)
     read_paths = _read_paths(monkeypatch)
     findings = validate(lamp_arm)
-    _refused_once(findings, "hw/parts", "record.max_part_folders")
-    assert not [path for path in read_paths if path.startswith("hw/parts/")]
+    _refused_once(findings, "design/parts", "record.max_part_folders")
+    assert not [path for path in read_paths if path.startswith("design/parts/")]
     skips = [found for found in findings if found.code == SKIPPED]
-    assert [found.path for found in skips] == ["hw/parts"] * len(PART_CHECKS)
+    assert [found.path for found in skips] == ["design/parts"] * len(PART_CHECKS)
     assert [found.message.split(" skipped:")[0] for found in skips] == list(PART_CHECKS)
     assert len(findings) == 1 + len(PART_CHECKS)  # no unknown_part, no unused part folder, no BOM-row finding
 
 
 def test_past_the_part_folder_limit_product_drawing_findings_still_hold(lamp_arm: Path) -> None:
-    product = lamp_arm / "hw/product.yaml"
+    product = lamp_arm / "design/product.yaml"
     text = product.read_text(encoding="utf-8")
     product.write_text(
         text.replace("general_tolerance_policy: machining", "general_tolerance_policy: unlisted")
     )
     _add_part_folders(lamp_arm, MAX_PART_FOLDERS.value + 1)
     findings = validate(lamp_arm)
-    assert [found.code for found in findings if found.path == "hw/product.yaml"] == ["drawing.policy"]
+    assert [found.code for found in findings if found.path == "design/product.yaml"] == ["drawing.policy"]
 
 
 class _ScanThenAdd:
@@ -726,7 +726,7 @@ def test_a_part_folder_made_after_the_scan_is_never_read(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _add_part_folders(lamp_arm, MAX_PART_FOLDERS.value)
-    parts = lamp_arm / "hw/parts"
+    parts = lamp_arm / "design/parts"
     late = parts / "ZZZ-LATE"
     real_scandir = os.scandir
 
@@ -743,8 +743,8 @@ def test_a_part_folder_made_after_the_scan_is_never_read(
     read_paths = _read_paths(monkeypatch)
     validate(lamp_arm)
     assert late.exists()
-    assert "hw/parts/ZZZ-LATE/part.yaml" not in read_paths
-    assert len([path for path in read_paths if path.startswith("hw/parts/")]) <= MAX_PART_FOLDERS.value
+    assert "design/parts/ZZZ-LATE/part.yaml" not in read_paths
+    assert len([path for path in read_paths if path.startswith("design/parts/")]) <= MAX_PART_FOLDERS.value
 
 
 @pytest.mark.parametrize(
@@ -768,8 +768,8 @@ def test_part_folders_at_their_limit_are_read(lamp_arm: Path) -> None:
 
 # --- a refused decision or policy is never read as absent (FR-026) -------------------------------------------
 
-PROFILE_DECISION = "hw/decisions/DR-010-flow-profile.md"  # product.yaml's flow profile cites DR-010
-POLICY = "hw/policy.yaml"
+PROFILE_DECISION = "design/decisions/DR-010-flow-profile.md"  # product.yaml's flow profile cites DR-010
+POLICY = "design/policy.yaml"
 OVERSIZE = "#" * (MAX_DOCUMENT_BYTES.value + 1)
 TOO_DEEP = _nested(MAX_DOCUMENT_DEPTH.value + 1)
 
@@ -805,13 +805,13 @@ def _trial_citing(decision: str) -> str:
 def test_a_trial_citing_a_refused_decision_has_the_findings_of_one_citing_a_readable_one(
     lamp_arm: Path,
 ) -> None:
-    (lamp_arm / "hw/trials.yaml").write_text(_trial_citing("DR-010"), encoding="utf-8")
-    readable = [found for found in validate(lamp_arm) if found.path == "hw/trials.yaml"]
+    (lamp_arm / "design/trials.yaml").write_text(_trial_citing("DR-010"), encoding="utf-8")
+    readable = [found for found in validate(lamp_arm) if found.path == "design/trials.yaml"]
     assert readable  # the unsealed version still gives findings, so the comparison isn't of two empty lists
     (lamp_arm / PROFILE_DECISION).write_text(OVERSIZE, encoding="utf-8")
     findings = validate(lamp_arm)
     _refused_once(findings, PROFILE_DECISION, "record.max_document_bytes")
-    assert [found for found in findings if found.path == "hw/trials.yaml"] == readable
+    assert [found for found in findings if found.path == "design/trials.yaml"] == readable
     assert not [found for found in findings if found.code == "decision.reference"]
 
 
@@ -826,7 +826,7 @@ def test_a_refused_policy_assumes_no_gate_mode(lamp_arm: Path, text: str, limit:
     gate = {"id": "DR-021", "title": "Parts", "date": "2026-11-21", "kind": "gate", "status": "approved"}
     gate |= {"gate": "parts", "stage": "parts"}
     decision = f"---\n{yaml.safe_dump(gate, sort_keys=False)}---\n\n# Parts\n"
-    (lamp_arm / "hw/decisions/DR-021-parts.md").write_text(decision, encoding="utf-8")
+    (lamp_arm / "design/decisions/DR-021-parts.md").write_text(decision, encoding="utf-8")
     (lamp_arm / POLICY).write_text(text, encoding="utf-8")
     findings = validate(lamp_arm)
     refusal = _refused_once(findings, POLICY, limit)
@@ -846,7 +846,7 @@ def test_a_refused_policy_still_reports_a_key_gate_decision_through_channel_auto
     gate = {"id": "DR-021", "title": "Freeze", "date": "2026-11-21", "kind": "gate", "status": "approved"}
     gate |= {"gate": "design_freeze", "stage": "design_freeze", "approval": {"channel": "auto"}}
     decision = f"---\n{yaml.safe_dump(gate, sort_keys=False)}---\n\n# Freeze\n"
-    (lamp_arm / "hw/decisions/DR-021-freeze.md").write_text(decision, encoding="utf-8")
+    (lamp_arm / "design/decisions/DR-021-freeze.md").write_text(decision, encoding="utf-8")
     (lamp_arm / POLICY).write_text(text, encoding="utf-8")
     findings = validate(lamp_arm)
     refusal = _refused_once(findings, POLICY, limit)
@@ -910,20 +910,20 @@ def test_a_typed_save_never_writes_a_bom_the_reader_cannot_read_back(
     assert not isinstance(refused.value, RecordTooLargeError)
     assert refused.value.path == BOM
     assert (lamp_arm / BOM).read_bytes() == before
-    assert not [path for path in (lamp_arm / "hw").iterdir() if path.name.endswith(".tmp")]
+    assert not [path for path in (lamp_arm / "design").iterdir() if path.name.endswith(".tmp")]
 
 
 def test_an_oversize_trials_file_refuses_the_save_before_an_earlier_file_is_replaced(lamp_arm: Path) -> None:
-    trials = lamp_arm / "hw/trials.yaml"
+    trials = lamp_arm / "design/trials.yaml"
     trials.write_text(_trial_citing("DR-010"), encoding="utf-8")
     record = store.load_record(lamp_arm)
     trials.write_text("#" * (MAX_DOCUMENT_BYTES.value + 1), encoding="utf-8")
     product = record.product.model_copy(update={"general_tolerance": "ISO 2768-f"})  # a change to write
-    before = {path: path.read_bytes() for path in (lamp_arm / "hw").rglob("*") if path.is_file()}
+    before = {path: path.read_bytes() for path in (lamp_arm / "design").rglob("*") if path.is_file()}
     with pytest.raises(RecordTooLargeError) as refused:
         store.save_record(lamp_arm, dataclasses.replace(record, product=product))
-    assert refused.value.path == "hw/trials.yaml"
-    assert {path: path.read_bytes() for path in (lamp_arm / "hw").rglob("*") if path.is_file()} == before
+    assert refused.value.path == "design/trials.yaml"
+    assert {path: path.read_bytes() for path in (lamp_arm / "design").rglob("*") if path.is_file()} == before
 
 
 def test_a_write_only_matrix_is_replaced_by_an_in_bounds_text_save(lamp_arm: Path) -> None:

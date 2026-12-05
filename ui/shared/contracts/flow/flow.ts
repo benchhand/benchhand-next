@@ -6,7 +6,7 @@
  */
 export type FlowGuideFragment = string;
 /**
- * A record document, relative to hw/ and so never starting with hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/
+ * A record document, relative to design/ and so never starting with design/ or hw/: a file such as requirements.yaml, or a directory that ends in /, such as parts/
  */
 export type FlowRecordDocument = string;
 export type FlowGate = FlowSingleHumanGate | FlowStagedGate;
@@ -435,7 +435,7 @@ export interface GateDecisionRequest {
    */
   quote?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   provisional?: string;
 }
@@ -466,7 +466,7 @@ export interface ApprovedItemState {
   kind: ApprovedItemKind;
   id: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   status: ApprovedItemStatus;

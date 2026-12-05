@@ -440,8 +440,8 @@ def test_docs_keep_every_placeholder_in_a_path_visible(tmp_path: Path) -> None:
         for line in _unescaped_tags(page.read_text())
     ] == []
     part = (tmp_path / "record" / "part.md").read_text()
-    assert part.startswith(r"# benchhand part record (hw/parts/\<PN>/part.yaml)")
-    assert r"hw/parts/\<PN>/part.yaml" in (tmp_path / "domain-model" / "record" / "part.md").read_text()
+    assert part.startswith(r"# benchhand part record (design/parts/\<PN>/part.yaml)")
+    assert r"design/parts/\<PN>/part.yaml" in (tmp_path / "domain-model" / "record" / "part.md").read_text()
 
 
 def test_docs_say_which_branch_requires_a_property(tmp_path: Path) -> None:

@@ -10,10 +10,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/interfaces/")
 namespace Records.Interfaces;
 
-/** The interfaces record, hw/interfaces.yaml: each interface between two parts, from one to the other, with its type and description. */
-@summary("benchhand interfaces record (hw/interfaces.yaml)")
+/** The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description. */
+@summary("benchhand interfaces record (design/interfaces.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json")
-@extension("x-version", "1.0.0")
+@extension("x-version", "1.0.1")
 model Interfaces {
   interfaces: InterfacesInterfacesItem[];
 }
@@ -152,7 +152,7 @@ model functional {
   @extension("if", #{ properties: #{ method: #{ `const`: "justified_rss" } } })
   @extension("then", #{ required: #["decision"] })
   variation?: {
-    /** an hw/analysis/cases/<ID> case id */
+    /** a design/analysis/cases/<ID> case id */
     @pattern("^[a-z][a-z0-9_-]*$")
     stack_case: string;
 
@@ -205,7 +205,7 @@ model functional {
       angular?: Common.quantity_fact;
     };
 
-    /** hw/motion/cases/<ID> case ids */
+    /** design/motion/cases/<ID> case ids */
     @minItems(1)
     @uniqueItems
     scenario_cases?: @pattern("^[a-z][a-z0-9_-]*$") scalar extends string[];

@@ -22,7 +22,7 @@ namespace Tool.Provenance;
 /** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by tool_sha256, the sha256 of the UTF-8 name the caller sent, with no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached */
 @summary("benchhand provenance stamp, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/tool/provenance.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.1.1")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
@@ -101,11 +101,11 @@ model ProvenanceProvider {
     arguments_sha256: "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
     inputs: #[
       #{
-        path: "hw/parts/LMP-0001/part.yaml",
+        path: "design/parts/LMP-0001/part.yaml",
         sha256: "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
       },
       #{
-        path: "hw/product.yaml",
+        path: "design/product.yaml",
         sha256: "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
       },
       #{

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Read and write a project's hw/ record, validated against the record contracts on every read and write.
+"""Read and write a project's design/ record, validated against the record contracts on every read and write.
 
 `read_record` is lenient: it reads every document it can and keeps each problem as a typed error, so
 validation can report them all. `load_record` is strict: it raises the first error. `save_record` and
@@ -165,18 +165,18 @@ class RecordRead:
     )
     parts: dict[str, Part] = field(default_factory=dict)
     decisions: dict[str, Decision] = field(default_factory=dict)
-    # the ids of hw/decisions/DR-###-*.md files that didn't read; each keeps its reader error
+    # the ids of design/decisions/DR-###-*.md files that didn't read; each keeps its reader error
     unreadable_decisions: set[str] = field(default_factory=set)
     manufacturing: dict[str, ContractModel] = field(default_factory=dict)
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
     trials: Trials | None = None
-    # hw/parts holds more part folders than MAX_PART_FOLDERS, so no part.yaml was read
+    # design/parts holds more part folders than MAX_PART_FOLDERS, so no part.yaml was read
     parts_too_large: bool = False
     # the part folders whose part.yaml is past a work bound; each keeps its record.too_large, and no rule reports
     # its part number as unknown (FR-026)
     refused_parts: set[str] = field(default_factory=set)
-    # the ids of hw/decisions/DR-###-*.md files past a work bound; a citation of one is no unknown decision
+    # the ids of design/decisions/DR-###-*.md files past a work bound; a citation of one is no unknown decision
     refused_decisions: set[str] = field(default_factory=set)
     # the path of every document or folder past a work bound, each with its one record.too_large (FR-026): a rule
     # never reads such a document as absent and never assumes its default
@@ -723,7 +723,7 @@ class _Reader:
 
 
 def read_record(root: Path) -> RecordRead:
-    """Every record document under `root/hw` that reads and meets its contract, and every error met."""
+    """Every record document under `root/design` that reads and meets its contract, and every error met."""
     reader = _Reader(root)
     read = reader.read
     read.product = reader.attempt(documents.PRODUCT)
@@ -742,8 +742,8 @@ def read_record(root: Path) -> RecordRead:
 
 def load_record(root: Path) -> Record:
     """The record of the project at `root`; raises the first RecordError (record_version problems first)."""
-    if not (root / documents.HW).is_dir():
-        raise RecordMissingError(documents.HW, "the project has no hw/ directory")
+    if not (root / documents.DESIGN).is_dir():
+        raise RecordMissingError(documents.DESIGN, "the project has no design/ directory")
     return read_record(root).record()
 
 
@@ -759,7 +759,7 @@ def _as_data(spec: DocumentSpec, document: Document) -> Any:
 def _on_disk(root: Path, spec: DocumentSpec) -> Any:
     """What the file at `spec` states now, or None if it is absent or unreadable. The matrix is read by header
     name, so a file in another column order or with a byte-order mark that states the same rows is unchanged.
-    hw/trials.yaml is read only by `_refuse_past_bounds`, which refuses it past a work bound; it is never compared,
+    design/trials.yaml is read only by `_refuse_past_bounds`, which refuses it past a work bound; it is never compared,
     so it always reaches save_document_text's no-follow walk. A file past a work bound is not absent: its
     RecordTooLargeError is raised, so a save never replaces a file it couldn't read."""
     if spec == documents.TRIALS:  # STUB(bhn-cisl): a guarded read lets trials compare as every document does
@@ -1278,7 +1278,7 @@ def save_decision(root: Path, decision: Decision) -> None:
 
 
 def save_record(root: Path, record: Record) -> None:
-    """Write every document of `record` under `root/hw`. Every document is checked first, so a violation
+    """Write every document of `record` under `root/design`. Every document is checked first, so a violation
     leaves every file as it was. Files the record does not hold are left alone; nothing is deleted. The checks
     that read no file come first and create nothing; the ones that read live files (whether a file already
     states its document, and that no other file holds a decision's id) and the replaces run under the flow

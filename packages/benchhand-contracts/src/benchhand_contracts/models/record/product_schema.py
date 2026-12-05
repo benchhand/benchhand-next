@@ -304,7 +304,7 @@ class Frozen(ContractModel):
     manifest_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     evidence_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
 
@@ -320,7 +320,7 @@ class Change(ContractModel):
     )
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     baseline_version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
     """
@@ -509,7 +509,7 @@ class EvidencePolicy(ContractModel):
     obligations: Annotated[list[Obligations | Obligations1], Field(min_length=1)]
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -532,7 +532,7 @@ class Profile(ContractModel):
     )
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     fea: Fea
     stack_up: StackUp
@@ -590,7 +590,7 @@ class Invalidation(ContractModel):
                 ),
             ]
             | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
-            | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+            | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
         ],
         Field(min_length=1),
     ]
@@ -707,7 +707,7 @@ class UseCase(ContractModel):
     status: Status
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     service_class: ServiceClass | common_schema.FactUnknown
     purpose: Annotated[
@@ -752,7 +752,7 @@ class BasisItem(ContractModel):
             ),
         ]
         | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
-        | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
     )
     """
     A basis item's name: a named item of a brief or approach, or a sealed file of a freeze or issue, by its project-relative path
@@ -776,7 +776,7 @@ class Commitment(ContractModel):
     """
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     basis: Annotated[list[BasisItem], Field(min_length=1)]
     migrated_from: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
@@ -814,9 +814,9 @@ class Flow(ContractModel):
     release_purpose: ReleasePurpose | None = None
 
 
-class BenchhandProductRecordHwProductYaml(ContractModel):
+class BenchhandProductRecordDesignProductYaml(ContractModel):
     """
-    The product record, hw/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
+    The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
     """
 
     model_config = ConfigDict(
