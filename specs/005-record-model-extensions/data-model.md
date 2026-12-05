@@ -357,6 +357,15 @@ The next store open that finds a journal restores the earlier bytes and reports 
 the store that finds a journal while the lock is held reports `record.transaction_open` and reports no validity.
 `.benchhand/record-txn/` is recovery state, never a cache (plan M17).
 
+**The project folder** (FR-006; bead `bhn-9qao`). Before its transaction, every save puts each folder from the root of
+the file system that holds the project down to the project folder on disk. A folder the user can search but not read
+is skipped only when the folder below it carries no marker, so a project under such a folder still saves (spec 009,
+FR-011). A save that makes the project folder, or folders above it, builds them under a temporary name,
+`.benchhand-making-<hex>`, in the nearest folder that exists, and moves them into place with a rename that never
+replaces. Each new folder holds `.benchhand/linking`, an empty marker, until the folder that holds it is flushed. While
+the marker is there, a save that can't flush that folder is refused. A made folder above the project folder keeps its
+`.benchhand/` only while the marker is in it.
+
 **Consistent reads** (FR-081). The generation is a counter in `.benchhand/record-txn/generation`, which only a writer
 under the lock changes, once when its journal is written and once at commit. A multi-file read notes the generation
 and whether a journal exists before its first file, and compares them after its last. A change means a
