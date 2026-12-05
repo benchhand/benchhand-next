@@ -1631,7 +1631,7 @@ def test_an_encoding_that_keeps_ascii_is_refused_for_a_planned_file(project: Pat
     (project / ".git" / "info" / "attributes").write_bytes(b"*.txt working-tree-encoding=ISO-8859-1\n")
     planned = f"{_RECORD}/notes.txt"
     assert _attributes(project, (planned,)) == {"working-tree-encoding"}
-    data = "caf\u00e9\n".encode()  # the failure this prevents: git stores other bytes
+    data = "r\u00e9sum\u00e9\n".encode()  # the failure this prevents: git stores other bytes
     _plant(project, planned, data)
     assert _git(project, "add", "--", planned).returncode == 0
     assert _stored(project, planned) != data
@@ -1754,8 +1754,8 @@ _ALIAS = "differ only in letter case or Unicode normalisation"
     [
         ("A.txt", "a.txt"),
         ("Stra\u00dfe.json", "STRASSE.json"),
-        ("caf\u00e9.md", "cafe\u0301.md"),
-        ("cafe\u0301.md", "caf\u00e9.md"),
+        ("r\u00e9sum\u00e9.md", "re\u0301sume\u0301.md"),
+        ("re\u0301sume\u0301.md", "r\u00e9sum\u00e9.md"),
         ("Sub/a.json", "sub/b.json"),
     ],
     ids=["case", "casefold", "nfc-nfd", "nfd-nfc", "folder"],
@@ -1773,7 +1773,11 @@ def test_planned_names_that_alias_each_other_are_refused(project: Path, names: t
 @pytest.mark.parametrize("where", ["index", "disk"])
 @pytest.mark.parametrize(
     ("existing", "planned"),
-    [("Model.py", "model.py"), ("caf\u00e9.md", "cafe\u0301.md"), ("cafe\u0301.md", "caf\u00e9.md")],
+    [
+        ("Model.py", "model.py"),
+        ("r\u00e9sum\u00e9.md", "re\u0301sume\u0301.md"),
+        ("re\u0301sume\u0301.md", "r\u00e9sum\u00e9.md"),
+    ],
     ids=["case", "nfc-nfd", "nfd-nfc"],
 )
 def test_a_planned_name_that_aliases_an_existing_entry_is_refused(
