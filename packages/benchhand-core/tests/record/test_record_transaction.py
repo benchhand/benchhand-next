@@ -1282,78 +1282,95 @@ def test_a_save_in_a_project_whose_settings_cant_be_read_is_refused_and_writes_n
     assert not (lamp_arm / store.TXN_FOLDER).exists()
 
 
-# --- round 2: the shared allocator under real contention ----------------------------------------------------
+# --- rounds 2 and 3: the shared allocator under real contention, each lock order forced ----------------------
 
 _CONTENDER = r"""
-import dataclasses, json, os, sys
+import dataclasses, json, sys
 from pathlib import Path
 
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.record import documents, store
 
-root, plan, go = Path(sys.argv[1]), json.loads(sys.argv[2]), int(sys.argv[3])
+root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
 source = store.read_decision(root, plan["source"])
 product = documents.PRODUCT.path
-print("ready", flush=True)
-while os.read(go, 1):  # the start: the parent closes the pipe's one write end once every contender is ready
-    pass
-found = []
-for turn in range(plan["turns"]):
+turn = 0
+while sys.stdin.readline() == "go\n":  # one turn per line; the parent closes the input at the end
     slug = f"{plan['kind']}-{turn}"
+    turn += 1
     if plan["kind"] == "record":
         with store.RecordTransaction(root, allocates=True) as transaction:
+            print("held", flush=True)
             key = transaction.allocate_decision_id()
             mine = dataclasses.replace(source, slug=slug, front=source.front.model_copy(update={"id": key}))
             transaction.write(*store.render_new_decision(mine))
-        found.append(key)
     else:
         with WriteBoundary(root, RecordStoreDecisionWriter()).write([product]) as session:
+            print("held", flush=True)
             text = session.state.files[product].decode() + f"# {slug}\n"
             outcome = session.commit(source, {product: text})
         if outcome.findings:
-            sys.exit("refused: " + " ".join(finding.code for finding in outcome.findings))
-        found.append(outcome.decision_id)
-print(json.dumps(found), flush=True)
+            print("refused " + " ".join(finding.code for finding in outcome.findings), flush=True)
+            sys.exit(1)
+        key = outcome.decision_id
+    print("done " + json.dumps(key), flush=True)
 """
-"""A contender: it says `ready`, waits until the start pipe reaches its end, then makes `plan["turns"]` new
-decisions, through a record transaction that allocates or through the real write boundary, and gives their ids."""
+"""A contender: for each `go` line it reads, it makes one new decision, through a record transaction that
+allocates or through the real write boundary. It says `held` once it holds the flow lock, its allocator's lock,
+and `done` with the id once its locks are released."""
+
+
+def _release_turn(process: subprocess.Popen[str]) -> None:
+    """Release `process` for one turn: it then waits for the flow lock, and says `held` once it holds it."""
+    assert process.stdin is not None
+    process.stdin.write("go\n")
+    process.stdin.flush()
 
 
 @pytest.mark.parametrize("first", ["record", "boundary"])
-def test_a_record_writer_and_the_boundary_started_at_once_never_share_a_decision_id(
+def test_a_record_writer_and_the_boundary_in_either_forced_lock_order_never_share_a_decision_id(
     lamp_arm: Path, first: str
 ) -> None:
-    """PR #184 review r2, P2 (spec 001 FR-061, spec 012 FR-005): a record writer and the real write boundary, each
-    in its own process, started in either order, both block on one start pipe and are released at once, when its
-    one write end closes. Each makes three decisions while the other runs. Every decision gets its own id, the
-    next ones after the record's, each held by one file, and the boundary's each by one commit."""
-    turns = 3
+    """PR #184 review r2, P2, and r3 (spec 001 FR-061, spec 012 FR-005): a record writer and the real write
+    boundary, each in its own process, take the flow lock in turns, `first` first, four decisions in all. Each
+    order is forced, not left to start-up: the next writer is released only once the one before it says it holds
+    the lock, so it waits on that lock, and takes it only after it. So the boundary allocates both with a flow
+    parent older than the record writer's id and, `first` the record, with none. Every decision gets the next
+    id, held by one file, the boundary's each by one commit, and none is reused."""
     second = "boundary" if first == "record" else "record"
-    start_read, start_write = os.pipe()
+    order = [first, second, first, second]
     with contextlib.ExitStack() as stack:
         processes = {}
         for kind in (first, second):
-            plan = {"kind": kind, "turns": turns, "source": SOURCE_DECISION}
-            command = [sys.executable, "-c", _CONTENDER, str(lamp_arm), json.dumps(plan), str(start_read)]
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, pass_fds=(start_read,))
+            plan = {"kind": kind, "source": SOURCE_DECISION}
+            command = [sys.executable, "-c", _CONTENDER, str(lamp_arm), json.dumps(plan)]
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             stack.callback(process.wait, WAIT)
             stack.callback(lambda process=process: process.poll() is None and process.kill())
             processes[kind] = process
-        os.close(start_read)
+        _release_turn(processes[order[0]])
+        assert _line(processes[order[0]]) == "held\n"
+        ids = []
+        for turn, kind in enumerate(order):
+            following = order[turn + 1] if turn + 1 < len(order) else None
+            if following is not None:
+                _release_turn(processes[following])  # it waits on the lock `kind` holds now
+            line = _line(processes[kind])
+            assert line.startswith("done "), (turn, kind, line)
+            ids.append(json.loads(line.removeprefix("done ")))
+            if following is not None:
+                assert _line(processes[following]) == "held\n", (turn + 1, following)
         for process in processes.values():
-            assert _line(process) == "ready\n"
-        os.close(start_write)  # the start: both contenders read the pipe's end at once
-        found = {kind: json.loads(_line(process)) for kind, process in processes.items()}
-        for process in processes.values():
+            assert process.stdin is not None
+            process.stdin.close()
             assert process.wait(WAIT) == 0
 
-    ids = found["record"] + found["boundary"]
-    assert len(ids) == len(set(ids)) == 2 * turns
-    assert sorted(ids) == [f"DR-{number:03d}" for number in range(11, 11 + 2 * turns)]
+    assert ids == ["DR-011", "DR-012", "DR-013", "DR-014"]
     held = sorted(path.name[:6] for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[1-9]-*.md"))
-    assert held == sorted(ids)
-    assert sorted(commit_states(lamp_arm)) == sorted(found["boundary"])
+    assert held == ids
+    boundary_ids = [ids[turn] for turn, kind in enumerate(order) if kind == "boundary"]
+    assert sorted(commit_states(lamp_arm)) == boundary_ids
     assert store.read_record(lamp_arm).errors == []
 
 
