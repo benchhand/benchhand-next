@@ -10,18 +10,20 @@ CWE-117, CWE-532).
   it.
 - `home_relative`: a host path outside the project shown with `~` for the home folder, for spec 008's
   `host_path`; a path outside the home folder has no display, and its finding names none.
-- `redacted`: whitespace and controls delimit tokens; quotes and brackets do not. All drops refer to the
-  original log line. Every `://` starts a URL. Its scheme is the longest suffix of the preceding run of
-  RFC 3986 scheme characters starting with an ASCII letter. Any earlier prefix is plain text. Without a
-  valid suffix, the URL still triggers the drops but is shown as the fixed placeholder. Drop everything
-  after the first `://` through the last later `@`, even across whitespace. Independently, drop every URL's
-  original query or fragment through the next whitespace. Where drops overlap, neither can restore
-  characters dropped by the other. Before the first URL, or in a line with no `://`, e-mail and SCP-like
-  userinfo is replaced through the last `@` of its token, leaving the `@` as a display marker.
-  Write only the scheme, lower-case host (without a trailing dot) and path of a URL. A valid DNS-style name
-  or IP literal is required, except for a hostless `file:` URI. Discard the port. Retain surrounding quotes
-  and brackets only on successful validation and only if not already dropped. Malformed or ambiguous URL
-  tokens become `[credential removed]`. A `file:` path then takes the same home masking as other paths.
+- `redacted`: once a line has a URL start, every `?` or `#` at or after the first one begins a dropped span that
+  runs through the next space, wherever any `@` falls; a control character, the tab, the newline, U+0085 and
+  U+2028 among them, never ends it. Spaces delimit words; spaces and controls delimit tokens; quotes and
+  brackets do not. All drops refer to the original log line and form a union, the most-redacting one winning.
+  Every `://` starts a URL. Its scheme is the longest suffix of the preceding run of RFC 3986 scheme
+  characters starting with an ASCII letter. Any earlier prefix is plain text. Without a valid suffix, the URL
+  still triggers the drops but is shown as the fixed placeholder. Drop everything after the first `://`
+  through the last later `@`, even across spaces. Before the first URL, or in a line with no `://`, e-mail
+  and SCP-like userinfo is replaced through the last `@` of its token, leaving the `@` as a display marker.
+  Write only the scheme, lower-case host (without a trailing dot) and path of what survives of a URL. A valid
+  DNS-style name or IP literal is required, except for a hostless `file:` URI. Discard the port. Retain
+  surrounding quotes and brackets only on successful validation and only if not already dropped. Malformed
+  or ambiguous URL tokens become `[credential removed]`. A `file:` path then takes the same home masking as
+  other paths.
 - `home_spellings`, `canonical_home`: the home folder as it is given and as it resolves, so a home reached by a
   link is shown as `~` by either spelling.
 - `scrubbed`: a log line by the same rules as a finding: redacted, the home folder shown as `~` in either
@@ -61,8 +63,12 @@ __all__ = [
 REDACTED = "[credential removed]"
 """The fixed placeholder: what replaces an SCP-like form's userinfo, or a whole URL not in a known shape."""
 
-_WORD = re.compile(r"\S+")
-_TOKEN = re.compile(r"[^\s\x00-\x1f\x7f-\x9f]+")
+_WHITESPACE = " "
+"""The one whitespace character: it alone ends a word, and so a dropped query or fragment. A control character,
+the tab, the newline, U+0085 and U+2028 among them, never does, nor does any other space character."""
+_CONTROLS = "\x00-\x1f\x7f-\x9f\u2028\u2029"
+_WORD = re.compile(f"[^{_WHITESPACE}]+")
+_TOKEN = re.compile(f"[^{_WHITESPACE}{_CONTROLS}]+")
 _QUERY_OR_FRAGMENT = re.compile(r"[?#]")
 _MALFORMED_ESCAPE = re.compile(r"\\|%(?![0-9A-Fa-f]{2})")
 _OPENERS = "\"'`<([{"
@@ -164,30 +170,25 @@ def _schemes(text: str, start: int, end: int) -> Iterator[_Scheme]:
         suffix = None
 
 
-def _tokens(text: str) -> Iterator[_Token]:
+def _tokens(text: str, origin: int) -> Iterator[_Token]:
+    """Each token of `text`. From a word's first `?` or `#` at or after `origin`, the line's first URL start, the
+    token holding it runs to the word's end and keeps nothing from that mark on; no later token of the word is
+    yielded."""
     for word in _WORD.finditer(text):
-        query_checked = False
+        start, end = max(word.start(), origin), word.end()
+        cut = _QUERY_OR_FRAGMENT.search(text, start, end) if start < end else None
         for token in _TOKEN.finditer(text, *word.span()):
-            start, end = token.span()
-            schemes = _schemes(text, start, end)
-            scheme = next(schemes, None)
-            if scheme is None:
-                yield _Token(start, end, end, None)
-                continue
-            # A hit consumes the rest of the word; a miss also covers all later tokens in it.
-            query = None if query_checked else _QUERY_OR_FRAGMENT.search(text, scheme.end, word.end())
-            query_checked = True
-            kept_end = end if query is None else min(end, query.start())
-            later = next(schemes, None)
-            yield _Token(
-                start,
-                end if query is None else word.end(),
-                kept_end,
-                scheme,
-                later is not None and later.start < kept_end,
-            )
-            if query is not None:
+            if cut is not None and cut.start() < token.end():
+                yield _token(text, token.start(), end, cut.start())
                 break
+            yield _token(text, token.start(), token.end(), token.end())
+
+
+def _token(text: str, start: int, end: int, kept_end: int) -> _Token:
+    schemes = _schemes(text, start, kept_end)
+    scheme = next(schemes, None)
+    nested = scheme is not None and next(schemes, None) is not None
+    return _Token(start, end, kept_end, scheme, nested)
 
 
 def redacted(text: str) -> str:
@@ -196,7 +197,7 @@ def redacted(text: str) -> str:
     # Consume the same envelope, but never promote its post-@ text to a valid URL.
     first = next(_schemes(text, 0, len(text)), None)
     last_at = -1 if first is None else text.rfind("@", first.end)
-    tokens = _tokens(text)
+    tokens = _tokens(text, len(text) if first is None else first.start)
     pieces: list[str] = []
     done = 0
     for token in tokens:
@@ -231,15 +232,12 @@ def _ordinary_token(text: str, token: _Token) -> str:
 
 
 def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
-    # All indices still refer to original text: keep the original scheme prefix and intersect the
-    # post-@ suffix with what survived the original query/fragment cut. Never retry a dropped suffix.
-    can_join = first.valid_absolute and token.scheme == first and first.end <= token.kept_end
-    if not can_join or last_at >= tail.kept_end - 1:
+    # All indices still refer to original text: keep the original scheme prefix and the post-@ suffix that
+    # survived the query and fragment drop, which already ends `tail.kept_end`. Never retry a dropped suffix.
+    if not first.valid_absolute or token.scheme != first or last_at >= tail.kept_end - 1:
         return REDACTED
-    start = last_at + 1
-    query = _QUERY_OR_FRAGMENT.search(text, start, tail.kept_end)
-    end = tail.kept_end if query is None else query.start()
-    if start == end or text[start] == "/" or _MALFORMED_ESCAPE.search(text, first.end, last_at):
+    start, end = last_at + 1, tail.kept_end
+    if text[start] == "/" or _MALFORMED_ESCAPE.search(text, first.end, last_at):
         return REDACTED
     if next(_schemes(text, start, end), None) is not None:
         return REDACTED

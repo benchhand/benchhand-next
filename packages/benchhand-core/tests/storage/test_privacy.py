@@ -9,6 +9,7 @@ writer."""
 from __future__ import annotations
 
 import os
+import random
 import re
 import stat
 from collections.abc import Iterator
@@ -436,6 +437,119 @@ def test_url_scan_has_linear_work(
         expected = f"{REDACTED}@h.example.invalid https://example.invalid/p"
     assert _logged(anchor, project, home, line) == f"{expected}\n"
     assert len(line) <= examined <= 3 * len(line)
+
+
+# Round 7: once a line has a URL start, each `?` or `#` at or after it drops through the next space; no control
+# character, the tab, the newline, U+0085 and U+2028 among them, ends that drop.
+_CONTROL_CHARS = [chr(code) for code in (*range(0x20), *range(0x7F, 0xA0))] + ["\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param(
+            "https://u:x y@h.example.invalid/p?q=a\x01b=SECRETMARK",
+            "https://h.example.invalid/p",
+            id="split-userinfo-c0-in-query",
+        ),
+        pytest.param("://u:x\ty@h.example.invalid/p\x9f#SECRETMARK", f"{REDACTED}\x9f", id="c1-before-fragment"),
+        pytest.param(
+            "https://u:a?b c@h.example.invalid/p?\x01SECRETMARK",
+            "https://h.example.invalid/p",
+            id="query-mark-in-split-userinfo",
+        ),
+        pytest.param(
+            "https://h.example.invalid/p x?u\x01SECRETMARK done",
+            "https://h.example.invalid/p x done",
+            id="later-word-query",
+        ),
+        pytest.param(
+            "https://h.example.invalid/p?q=1 x#\x85\u2028SECRETMARK done",
+            "https://h.example.invalid/p x done",
+            id="later-word-fragment-after-a-query",
+        ),
+        pytest.param(
+            "https://h.example.invalid/p?q=\tSECRETMARK done", "https://h.example.invalid/p done", id="tab"
+        ),
+        pytest.param(
+            "https://h.example.invalid/p#\nSECRETMARK done", "https://h.example.invalid/p done", id="newline"
+        ),
+        pytest.param(
+            "https://h.example.invalid/p?\u00a0SECRETMARK done",
+            "https://h.example.invalid/p done",
+            id="no-break-space",
+        ),
+        pytest.param(
+            "why? https://h.example.invalid/p #3", "why? https://h.example.invalid/p ", id="marks-before-and-after-the-url"
+        ),
+    ],
+)
+def test_a_query_or_fragment_after_a_url_start_drops_through_the_next_space(
+    line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    written = _logged(anchor, project, home, line)
+    assert "SECRETMARK" not in written
+    assert written == f"{escaped(expected)}\n"
+    assert privacy.scrubbed(line, home) == escaped(expected)
+
+
+_RUNS = st.lists(st.sampled_from([*_CONTROL_CHARS, *"ux:/@=&.%'()[]?#"]), max_size=6).map("".join)
+
+
+@st.composite
+def _marked_lines(draw: st.DrawFn) -> str:
+    """A line whose every `SECRETMARK` follows a `?` or `#` after its first `://` with no space between: a
+    prefix before `://`, userinfo split by zero to three spaces, any number of `@`, and control characters."""
+    prefix = draw(st.text(alphabet="uU09+-.!'(=@:\x01", max_size=8))
+    userinfo = " ".join(draw(st.lists(_RUNS, min_size=1, max_size=4)))
+    line = f"{prefix}://{userinfo}{'@' * draw(st.integers(0, 3))}h.example.invalid/p"
+    for _ in range(draw(st.integers(1, 3))):
+        apart = draw(st.sampled_from(("", " ")))
+        mark = draw(st.sampled_from("?#"))
+        line += f"{apart}{draw(_RUNS)}{mark}{draw(_RUNS)}SECRETMARK{draw(_RUNS)}"
+    return line
+
+
+def test_no_mark_after_a_query_or_fragment_in_its_space_free_run_survives(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    """The invariant: no `SECRETMARK` that follows a `?` or `#` at or after a URL start, within the same run
+    without a space, survives, in `scrubbed` or in the persisted log."""
+
+    @settings(max_examples=400, derandomize=True, database=None)
+    @given(line=_marked_lines())
+    def write_variations(line: str) -> None:
+        assert "SECRETMARK" not in privacy.scrubbed(line, home)
+        log.write(line)
+        assert b"SECRETMARK" not in persisted.read()
+
+    path = project / ".benchhand" / "logs" / "storage.log"
+    with _log(anchor, "storage.log", home) as log, path.open("rb") as persisted:
+        write_variations()
+
+
+def test_a_targeted_fuzz_of_split_userinfo_and_controls_leaks_nothing(
+    anchor: ProjectAnchor, project: Path, home: Path
+) -> None:
+    """The round-6 reviewer's shape, CI-sized and seeded: split userinfo, then control characters, a `?` or `#`
+    and `SECRETMARK` in the word after the last `@`."""
+    chosen = random.Random(20261205)
+    pool = [*_CONTROL_CHARS, *"ux=&:/@%."]
+
+    def run() -> str:
+        return "".join(chosen.choice(pool) for _ in range(chosen.randint(0, 4)))
+
+    lines = []
+    for _ in range(3000):
+        splits = " ".join(run() for _ in range(chosen.randint(1, 4)))
+        scheme = chosen.choice(("https", "", "u+x"))
+        mark = chosen.choice("?#")
+        lines.append(f"{scheme}://u:x{splits}@h.example.invalid/p{run()}{mark}{run()}SECRETMARK{run()}")
+    assert [line for line in lines if "SECRETMARK" in privacy.scrubbed(line, home)] == []
+    with _log(anchor, "storage.log", home) as log:
+        for line in lines:
+            log.write(line)
+    assert b"SECRETMARK" not in (project / ".benchhand" / "logs" / "storage.log").read_bytes()
 
 
 _HIDDEN = f"{REDACTED}@git.example.invalid"
