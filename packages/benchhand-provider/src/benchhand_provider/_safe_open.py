@@ -39,7 +39,12 @@ _LINK_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
 _FILE_MODE = 0o644
 _FOREIGN_WRITE = stat.S_IWGRP | stat.S_IWOTH
 _SAFE_NEXT_STEP = "pass a fresh private outDir (created by this user, mode 0700)"
-_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY
+
+
+def _dir_flags() -> int:
+    """Read at call time, after the platform guard: native Windows has no ``O_DIRECTORY``, and the import
+    must still succeed there so the call can refuse with the container text (FR-069)."""
+    return os.O_RDONLY | os.O_DIRECTORY
 
 
 def _refuse_windows() -> None:
@@ -89,7 +94,7 @@ def _check_root(root: int) -> None:
 def _open_root(parent: int, name: str) -> int:
     """The root, opened relative to its parent without following a link at the root."""
     try:
-        return os.open(name, _DIR_FLAGS | os.O_NOFOLLOW, dir_fd=parent)
+        return os.open(name, _dir_flags() | os.O_NOFOLLOW, dir_fd=parent)
     except OSError as exc:
         if exc.errno in _LINK_ERRNOS:
             raise _root_refused("it is a link or not a folder, and the runtime doesn't follow it") from None
@@ -100,7 +105,7 @@ def _root_fd(path: Path) -> int:
     """``path`` as a checked directory descriptor the caller closes (the root rule, module docstring)."""
     if path.name in ("", ".."):
         raise _root_refused("it doesn't name a folder")
-    parent = os.open(path.parent, _DIR_FLAGS)
+    parent = os.open(path.parent, _dir_flags())
     try:
         _check_parent(parent)
         root = _open_root(parent, path.name)
@@ -141,7 +146,7 @@ def _open_part(parent: int, part: str, relative_name: str, create: bool) -> int:
         except FileExistsError:
             pass  # a folder, or anything else the open below refuses
     try:
-        return os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        return os.open(part, _dir_flags() | os.O_NOFOLLOW, dir_fd=parent)
     except OSError as exc:
         if exc.errno in _LINK_ERRNOS:
             raise _refused(relative_name) from None

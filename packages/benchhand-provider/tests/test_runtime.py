@@ -599,6 +599,31 @@ def test_the_opener_refuses_native_windows_and_names_the_container(
     assert isinstance(refused, RuleViolation) and "benchhand mcp --container" in str(refused)
 
 
+def test_the_opener_imports_without_the_posix_flags_and_refuses_native_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+    import types
+
+    import benchhand_provider
+
+    stub = types.ModuleType("os")  # native Windows' os: no O_DIRECTORY, no O_NOFOLLOW
+    stub.__dict__.update({k: v for k, v in vars(os).items() if k not in ("O_DIRECTORY", "O_NOFOLLOW")})
+    monkeypatch.setitem(sys.modules, "os", stub)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.delitem(sys.modules, "benchhand_provider._safe_open")
+    monkeypatch.setattr(benchhand_provider, "_safe_open", None, raising=False)  # restored on undo
+    try:
+        fresh = importlib.import_module("benchhand_provider._safe_open")
+        refusals = [_refusal(lambda: fresh.opened_dir(tmp_path).__enter__())]
+        refusals.append(_refusal(lambda: fresh.parent_of(3, "a.txt", create=True).__enter__()))
+        assert fresh.os is stub
+    finally:
+        monkeypatch.undo()
+    assert _tree(tmp_path) == []
+    assert all(isinstance(r, RuleViolation) and "benchhand mcp --container" in str(r) for r in refusals)
+
+
 def test_a_write_outside_out_dir_is_refused(tmp_path: Path) -> None:
     provider, seen = Provider("escape", "0"), Recorder()
     out_dir = tmp_path / "out"
