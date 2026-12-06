@@ -103,6 +103,7 @@ from benchhand_core.record.errors import (
 )
 from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.formats import (
+    MAX_CSV_ROWS,
     MAX_TEXT_BYTES,
     MAX_YAML_ALIASES,
     MAX_YAML_DEPTH,
@@ -155,13 +156,17 @@ MAX_DOCUMENT_BYTES = WorkLimit("record.text_bytes", MAX_TEXT_BYTES, "bytes")
 """For every record file, the matrix and the BOM included."""
 MAX_DOCUMENT_DEPTH = WorkLimit("record.yaml_depth", MAX_YAML_DEPTH, "levels of nesting")
 YAML_ALIASES = WorkLimit("record.yaml_aliases", MAX_YAML_ALIASES, "aliases")
+CSV_ROWS = WorkLimit("record.csv_rows", MAX_CSV_ROWS, "rows")
 
 
-def _yaml_limit(bound: str) -> WorkLimit:
+def _bound_limit(bound: str) -> WorkLimit:
     """The limit a `TooLarge` bound `bound` names."""
-    return {"max_bytes": MAX_DOCUMENT_BYTES, "max_depth": MAX_DOCUMENT_DEPTH, "max_aliases": YAML_ALIASES}[
-        bound
-    ]
+    return {
+        "max_bytes": MAX_DOCUMENT_BYTES,
+        "max_depth": MAX_DOCUMENT_DEPTH,
+        "max_aliases": YAML_ALIASES,
+        "max_rows": CSV_ROWS,
+    }[bound]
 
 
 Document = ContractModel | list[ContractModel]
@@ -399,7 +404,7 @@ def _parse(spec: DocumentSpec, text: str) -> Any:
             return parse_csv(text, contracts.schema(spec.contract))
         return parse_yaml(text)
     except TooLarge as refusal:
-        raise RecordTooLargeError(spec.path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(spec.path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(spec.path, str(error)) from error
 
@@ -432,13 +437,16 @@ VERIFICATION_COLUMNS = tuple(field.alias or name for name, field in Verification
 def matrix_from_text(text: str) -> tuple[VerificationMatrix, list[RecordError]]:
     """verification.csv read by header name, and every fault met: one per header fault, one per row with the
     wrong number of fields, and the contract violations of each other row. Only unreadable CSV text raises, and a
-    text past MAX_DOCUMENT_BYTES, with RecordTooLargeError before any row is checked."""
+    text past MAX_DOCUMENT_BYTES or with more than MAX_CSV_ROWS data rows, with RecordTooLargeError before any
+    row is checked."""
     spec = documents.VERIFICATION
     if len(text.encode("utf-8", "surrogatepass")) > MAX_DOCUMENT_BYTES.value:
         raise RecordTooLargeError(spec.path, MAX_DOCUMENT_BYTES)
     schema = contracts.schema(spec.contract)
     try:
         table = parse_csv_by_header(text, schema, VERIFICATION_COLUMNS)
+    except TooLarge as refusal:
+        raise RecordTooLargeError(spec.path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(spec.path, str(error)) from error
     errors = _column_errors(table)
@@ -593,7 +601,7 @@ def decision_from_text(file_name: str, text: str) -> Decision:
     try:
         front, body = split_front_matter(text)
     except TooLarge as refusal:
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(path, str(error)) from error
     decision = Decision(slug=match["slug"], front=_decision_front(path, front), body=body)
@@ -915,7 +923,7 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     try:
         current_front, current_body = split_front_matter(read_text(root, path))
     except TooLarge as refusal:  # a file past a work bound is not absent, so it is never replaced
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except RecordTooLargeError:
         raise
     except (RecordError, FormatError):
@@ -927,7 +935,7 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     try:
         split_front_matter(text)
     except TooLarge as refusal:
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(path, str(error)) from error
     return path, text

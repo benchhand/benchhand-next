@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The fixed caps on a record file read (spec 007, FR-041; ADR-0026; bead bhn-5wqf.9): a file past the byte cap, an
-alias bomb and an over-deep document are each refused with `record.too_large` and the one limit they broke, before
+alias bomb, an over-deep document and a matrix with too many rows are each refused with `record.too_large` and the one limit they broke, before
 any value is built. The caps are constants, not settings."""
 
 from __future__ import annotations
@@ -77,6 +77,33 @@ def test_an_over_deep_document_is_refused_before_a_value_is_built(lamp_arm: Path
     with pytest.raises(TooLarge) as loader:
         parse_yaml(text)
     assert loader.value.bound == "max_depth"
+
+
+def test_a_matrix_past_the_row_cap_is_refused_before_any_row_is_built(lamp_arm: Path) -> None:
+    """A small matrix can hold millions of rows; the count is checked as the rows are read."""
+    header = (lamp_arm / documents.VERIFICATION.path).read_text().splitlines()[0]
+    text = header + "\n" + "x\n" * (formats.MAX_CSV_ROWS + 1)
+    assert len(text) < formats.MAX_TEXT_BYTES, "it is under the byte cap, so only the row cap refuses it"
+
+    with pytest.raises(RecordTooLargeError) as by_header:
+        store.matrix_from_text(text)
+    with pytest.raises(TooLarge) as parsed:
+        formats.parse_csv(text, store.contracts.schema(documents.VERIFICATION.contract))
+
+    assert (by_header.value.limit.name, by_header.value.limit.value) == (
+        "record.csv_rows",
+        formats.MAX_CSV_ROWS,
+    )
+    assert parsed.value.bound == "max_rows"
+
+
+def test_a_matrix_at_the_row_cap_is_read() -> None:
+    text = "x\n" * formats.MAX_CSV_ROWS
+
+    matrix, errors = store.matrix_from_text("name\n" + text)
+
+    assert len(matrix.rows) == formats.MAX_CSV_ROWS
+    assert errors  # the header and each row are faulty; the cap alone refuses nothing
 
 
 def test_the_migration_editor_composes_under_the_same_caps() -> None:

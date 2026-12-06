@@ -29,11 +29,13 @@ MAX_YAML_DEPTH = 64
 """The most levels of nested mappings and sequences in one YAML document."""
 MAX_YAML_ALIASES = 1000
 """The most alias uses in one YAML document, as its aliases expand it."""
+MAX_CSV_ROWS = 100_000
+"""The most data rows in one CSV file; a blank line is no row."""
 
 
 class TooLarge(FormatError):
-    """YAML text past a fixed bound: `bound` is `max_bytes`, `max_depth` or `max_aliases`. The message is fixed
-    and quotes nothing from the text."""
+    """Text past a fixed bound: `bound` is `max_bytes`, `max_depth`, `max_aliases` or, for CSV, `max_rows`. The
+    message is fixed and quotes nothing from the text."""
 
     def __init__(self, bound: str) -> None:
         super().__init__(f"is past its {bound} bound")
@@ -325,8 +327,15 @@ def _csv_records(stream: io.StringIO) -> Iterator[tuple[int, list[str]]]:
 
 
 def _data_records(records: Iterator[tuple[int, list[str]]]) -> list[tuple[int, list[str]]]:
-    """The data rows of `records`, each with its line; a blank line is no row."""
-    return [(line, cells) for line, cells in records if cells]
+    """The data rows of `records`, each with its line; a blank line is no row. TooLarge("max_rows") as soon as
+    one more than MAX_CSV_ROWS is met, before any row object is built."""
+    data = []
+    for line, cells in records:
+        if cells:
+            if len(data) >= MAX_CSV_ROWS:
+                raise TooLarge("max_rows")
+            data.append((line, cells))
+    return data
 
 
 @dataclass(frozen=True)

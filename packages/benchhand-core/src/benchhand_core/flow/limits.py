@@ -129,11 +129,7 @@ def _event_scan(file: str, text: str, max_depth: int) -> LoadIssue | None:
                 depth -= 1
             elif isinstance(event, yaml.AliasEvent) and scalar_anchor.get(event.anchor) is False:
                 return _alias_issue(file, event)
-            if (
-                isinstance(event, yaml.NodeEvent)
-                and not isinstance(event, yaml.AliasEvent)
-                and event.anchor is not None
-            ):
+            if isinstance(event, yaml.NodeEvent) and event.anchor is not None:
                 scalar_anchor[event.anchor] = isinstance(event, yaml.ScalarEvent)
     except (yaml.YAMLError, ValueError):
         # Text that isn't YAML (an undefined alias, or a %YAML directive PyYAML can't read, included) gets its structural finding from the parse after.
