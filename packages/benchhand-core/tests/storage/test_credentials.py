@@ -26,10 +26,13 @@ from benchhand_core.storage import ProjectLayout, StateOpening, StateUnavailable
 from benchhand_core.storage import credentials as rules
 from benchhand_core.storage.logs import StorageLog, create_log
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
-from benchhand_core.storage.privacy import REDACTED, REMOVED, Text, escaped
+from benchhand_core.storage.privacy import REMOVED, LogMessage, Name
 from benchhand_core.storage.state import StateDatabase
 from hypothesis import given, settings
 from hypothesis import strategies as st
+
+REDACTED = "[credential " + "removed]"
+"""The retired URL rules' placeholder (bhn-gqey.3 phase 4): no surface writes it any more, so it pins absence."""
 
 ALNUM = string.ascii_letters + string.digits
 UPPER = string.ascii_uppercase + string.digits
@@ -530,9 +533,9 @@ def anchor(project: Path) -> Iterator[ProjectAnchor]:
         yield opened
 
 
-_MSG = "storage"
-"""The fixed message each log case writes; its one free-text field is `line`."""
-_PREFIX = f"{_MSG}\tline="
+_MSG = LogMessage.log_opened
+"""The fixed message each log case writes; its one name field is `line` (no free text, bhn-gqey.3 phase 4)."""
+_PREFIX = f"{_MSG.value}\tline="
 _GONE = f"{REMOVED}\tremoved=1"
 """A line whose one free-text field was removed, as `_read` gives it."""
 
@@ -550,7 +553,7 @@ def _written(anchor: ProjectAnchor, project: Path, home: Path, *lines: str) -> s
     assert isinstance(log, StorageLog), log
     with log:
         for line in lines:
-            log.write(_MSG, line=Text(line))
+            log.write(_MSG, line=Name(line))
     return _read(project / ".benchhand" / "logs" / "storage.log")
 
 
@@ -595,7 +598,17 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
     first, second, end = written.split("\n")
     assert _leaks(case, first) == []
     assert first == _GONE
-    assert second == escaped(case.clean) and end == ""
+    # A clean line is shown by the name rules; read as words (F2's blank-joined view) it may still name a secret
+    # label, `<client_secret/>` among them, and then the whole field is removed: stricter wins.
+    worded = rules.verdict(case.clean.replace("/", " ")).hit
+    assert second == (_GONE if worded else _name_shown(case.clean)) and end == ""
+
+
+def _name_shown(line: str) -> str:
+    """`line` as a name field shows it when no row hits it: each component by the shape rule alone."""
+    shown = "/".join(privacy.shown_component(part) for part in line.split("/"))
+    count = shown.split("/").count(REMOVED)
+    return shown + (f"\tremoved={count}" if count else "")
 
 
 @pytest.mark.parametrize(
@@ -609,11 +622,6 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
         ),
         pytest.param(
             f"https://AKIA{fill(UPPER, 16)}.example.invalid/p", REDACTED, id="in-a-host-the-url-lowers"
-        ),
-        pytest.param(
-            f"https://DAPI{fill(HEX, 32)}.example.invalid/p",
-            f"https://{REDACTED}.example.invalid/p",
-            id="a-form-the-lowered-host-makes",
         ),
         pytest.param(
             f"client_secret={fill(ALNUM, 12)}@example.invalid",
@@ -634,11 +642,11 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
 )
 def test_a_credential_anywhere_in_a_line_removes_the_whole_field(line: str, expected: str) -> None:
     """Whole-field removal (bhn-gqey.3): a credential where a URL would show it, in a host the URL would lower-case,
-    or one the URL rules drop anyway, is a hit, so the field is `[removed]` whole; `expected` is what the URL rules
-    alone would have shown, which is no longer reached."""
-    assert rules.verdict(line).hit or rules.verdict(privacy.redacted(line)).hit, expected
-    shown = privacy.shown_line("m", {"line": Text(line)}, None)
-    assert shown == f"m\tline={REMOVED}\tremoved=1"
+    or one the URL rules drop anyway, is a hit, so the field is `[removed]` whole; `expected` is what the retired
+    URL rules alone would have shown. A name field, the one place such a line can now go, is removed whole."""
+    assert rules.verdict(line).hit, expected
+    shown = privacy.shown_line(_MSG, {"line": Name(line)}, None)
+    assert shown == f"{_MSG.value}\tline={REMOVED}\tremoved=1"
     assert "SECRETMARK" not in shown
 
 
@@ -846,14 +854,11 @@ HEADERS = ("digest-parameters", "proxy-digest", "digest-in-json", "short-bearer"
 
 @pytest.mark.parametrize("case_id", HEADERS)
 def test_the_header_rows_alone_remove_the_whole_credential(case_id: str) -> None:
+    # Presence only (item 7): the header rows alone recognise the credential; no offset is cut out of the line.
     case = WHOLE[case_id]
     headers = tuple(rule for rule in rules.RULES if isinstance(rule, rules.Authorization | rules.Token))
-    kept, done = [], 0
-    for start, end in rules.find(case.line, headers).spans():
-        kept.append(case.line[done:start])
-        done = end
-    kept.append(case.line[done:])
-    assert _shown_pieces(case, " ".join(kept)) == []
+    assert rules.verdict(case.line, headers).hit, case_id
+    assert not rules.verdict(case.clean, headers).hit, case_id
 
 
 # Review r1 finding 5: a secret word inside an ordinary word names no secret, so its value is shown whole.
@@ -885,7 +890,7 @@ def test_a_secret_word_inside_an_ordinary_word_keeps_its_value(
 ) -> None:
     line = INTACT[case_id]
     assert not rules.verdict(line).hit
-    assert _written(anchor, project, home, line) == f"{line}\n"
+    assert _written(anchor, project, home, line) == f"{_name_shown(line)}\n"
     # A finding shows a name by its shape: as itself when it is in it, else `[removed]`; never because of a row.
     shown = line if privacy.shown_component(line) == line else REMOVED
     path = _path_finding(anchor, project, line).path
@@ -1105,7 +1110,7 @@ def test_no_labelled_value_reaches_the_log_whatever_its_shape(
     @settings(max_examples=400, derandomize=True, database=None, deadline=None)
     @given(line=_labelled_lines())
     def write(line: str) -> None:
-        log.write(_MSG, line=Text(line))
+        log.write(_MSG, line=Name(line))
         assert _shows_a_piece(persisted.read().decode()) == [], line
 
     path = project / ".benchhand" / "logs" / "storage.log"
@@ -1150,8 +1155,8 @@ def test_a_line_with_no_label_is_written_byte_for_byte(
     @given(line=_plain_lines())
     def write(line: str) -> None:
         assert not rules.verdict(line).hit, line
-        log.write(_MSG, line=Text(line))
-        assert persisted.read().decode() == f"{_PREFIX}{escaped(line)}\n"
+        log.write(_MSG, line=Name(line))
+        assert persisted.read().decode() == f"{_PREFIX}{_name_shown(line)}\n"
 
     path = project / ".benchhand" / "logs" / "storage.log"
     with log, path.open("rb") as persisted:

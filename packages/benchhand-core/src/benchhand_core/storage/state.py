@@ -38,7 +38,7 @@ import platformdirs
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
-from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.layout import ProjectLayout, state_subfolder_digest
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
 from benchhand_core.storage.privacy import Digest, canonical_home, shown_host_path, shown_name
@@ -306,9 +306,6 @@ def user_folders(state_dir: Path | None = None, cache_dir: Path | None = None) -
 
 # Where the database lies.
 
-_SUBFOLDER = re.compile("[0-9a-f]{32}")
-"""The state subfolder's name, `storage.layout.ProjectLayout.state_subfolder`'s 32 hex digits."""
-
 
 @dataclass(frozen=True)
 class _Location:
@@ -318,6 +315,7 @@ class _Location:
     project_file: str | None  # in a state subfolder, the file that records the project path
     project: bytes  # the resolved project path, as the project file holds it
     home: Path | None = None  # the home folder a host path is shown under with `~` (FR-065)
+    subfolder: Digest | None = None  # the state subfolder's name, as `storage.layout` made it
 
     @property
     def in_project(self) -> bool:
@@ -328,12 +326,13 @@ class _Location:
         return "/".join((*self.folder, *names))
 
     def named(self, shown: str) -> tuple[str | Digest, ...]:
-        """`shown`'s components, the state subfolder's name (a layout digest position) as a `Digest`."""
+        """`shown`'s components, the state subfolder's name (a layout digest position) as the layout's `Digest`."""
         parts = shown.split("/")
-        if self.in_project:
+        subfolder = self.subfolder
+        if self.in_project or subfolder is None:
             return tuple(parts)
         return tuple(
-            Digest(part) if index < len(self.folder) and _SUBFOLDER.fullmatch(part) else part
+            subfolder if index < len(self.folder) and part == subfolder.value else part
             for index, part in enumerate(parts)
         )
 
@@ -367,7 +366,15 @@ def _location(layout: ProjectLayout, state_dir: Path | None, home: Path | None =
     project_file = resolved.state_project_file(anchor).name
     # The anchor is resolved, so it is held to the resolved home: a home reached by a link still shows `~`.
     canonical = None if home is None else canonical_home(home)
-    return _Location(anchor, folder, database.name, project_file, os.fsencode(root) + b"\n", canonical)
+    return _Location(
+        anchor,
+        folder,
+        database.name,
+        project_file,
+        os.fsencode(root) + b"\n",
+        canonical,
+        state_subfolder_digest(resolved),
+    )
 
 
 @dataclass(frozen=True)

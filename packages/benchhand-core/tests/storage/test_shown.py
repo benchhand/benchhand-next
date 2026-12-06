@@ -12,7 +12,6 @@ at run time from neutral fragments; the marker is joined at run time too.
 
 from __future__ import annotations
 
-import itertools
 import re
 import string
 from collections.abc import Iterator
@@ -21,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.storage import (
     ProjectLayout,
     StateOpening,
@@ -36,9 +36,8 @@ from benchhand_core.storage.privacy import (
     Digest,
     ErrnoName,
     HostPath,
+    LogMessage,
     Name,
-    Text,
-    escaped,
     shown_component,
     shown_line,
     shown_name,
@@ -51,7 +50,7 @@ MARK = "SECRET" + "MARK" + "V92"
 """The probe marker, joined at run time; no byte of it may be shown on any surface."""
 _LOGIN = "Pass" + "word"
 _PROPERTY = settings(max_examples=200, derandomize=True, database=None, deadline=None)
-_MSG = "storage"
+_MSG = LogMessage.log_opened
 
 
 # The round-4 recipes (the FULL review at 1be852d1), each as written there.
@@ -139,9 +138,9 @@ def _finding_bytes(finding: Finding) -> str:
 def test_a_recipe_leaves_no_byte_in_the_log(
     case_id: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
-    written = _logged(anchor, project, home, count=3, line=Text(RECIPES[case_id]))
+    written = _logged(anchor, project, home, count=3, line=Name(RECIPES[case_id]))
     assert MARK.encode() not in written
-    assert written == f"{_MSG}\tcount=3\tline={REMOVED}\tremoved=1\n".encode()
+    assert written == f"{_MSG.value}\tcount=3\tline={REMOVED}\tremoved=1\n".encode()
 
 
 @pytest.mark.parametrize("case_id", sorted(RECIPES))
@@ -171,16 +170,6 @@ def test_m1_a_scheme_run_copies_nothing_and_its_work_is_counted() -> None:
     assert found.work <= found.bound and found.view_work >= 3 * len(large)
 
 
-@pytest.mark.parametrize("case_id", sorted(MEDIUMS))
-def test_a_medium_is_shown_byte_for_byte(
-    case_id: str, anchor: ProjectAnchor, project: Path, home: Path
-) -> None:
-    """M2 (`hockeyPuck` is `hockey` then `Puck`) and M3 (a literal U+E000 is text, no sentinel exists)."""
-    line = MEDIUMS[case_id]
-    written = _logged(anchor, project, home, line=Text(line))
-    assert written == f"{_MSG}\tline={escaped(line)}\n".encode()
-
-
 def test_m2_hockey_puck_as_a_name_is_shown(anchor: ProjectAnchor, project: Path, home: Path) -> None:
     finding = _path_finding(anchor, project, "hockeyPuck.step")
     assert finding.path == ".benchhand/logs/hockeyPuck.step"
@@ -203,7 +192,7 @@ def test_v3_alone_reads_a_label_made_of_quoted_pieces() -> None:
     first = credentials.Scan(scanned[0])
     assert not any(end > start for rule in credentials.RULES for start, end in rule.spans(first))
     assert credentials.verdict(text).hit
-    assert shown_line(_MSG, {"line": Text(text)}, None) == f"{_MSG}\tline={REMOVED}\tremoved=1"
+    assert shown_line(_MSG, {"line": Name(text)}, None) == f"{_MSG.value}\tline={REMOVED}\tremoved=1"
 
 
 # G1: a label and its value split across fields, at each boundary.
@@ -223,24 +212,22 @@ def _halves(label: str, separator: str, cut: str) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize(("label", "separator", "cut"), _SPLITS)
-@pytest.mark.parametrize("kinds", ["text-text", "text-name", "name-text"])
-def test_a_label_split_across_fields_removes_every_free_field(
-    label: str, separator: str, cut: str, kinds: str
-) -> None:
+def test_a_label_split_across_fields_removes_every_free_field(label: str, separator: str, cut: str) -> None:
+    """G1 over names, the one free field kind left: a split across two names is read joined."""
     left, right = _halves(label, separator, cut)
-    make = {"text": Text, "name": Name}
-    first, second = (make[kind] for kind in kinds.split("-"))
-    line = shown_line(_MSG, {"a": first(left), "n": 7, "b": second(right)}, None)
+    line = shown_line(_MSG, {"a": Name(left), "n": 7, "b": Name(right)}, None)
     assert MARK not in line
-    assert line == f"{_MSG}\ta={REMOVED}\tn=7\tb={REMOVED}\tremoved=2"
+    assert line == f"{_MSG.value}\ta={REMOVED}\tn=7\tb={REMOVED}\tremoved=2"
 
 
 def test_a_name_then_a_text_split_needs_the_joined_view() -> None:
     """Neither field hits alone: `db_<login>` is a name in its shape, `=<marker>` names no secret."""
-    name, text = Name("db_" + _LOGIN.lower()), Text(f"={MARK}")
-    assert shown_line(_MSG, {"a": name}, None) == f"{_MSG}\ta=db_{_LOGIN.lower()}"
-    assert not credentials.verdict(text.value).hit
-    assert shown_line(_MSG, {"a": name, "b": text}, None) == f"{_MSG}\ta={REMOVED}\tb={REMOVED}\tremoved=2"
+    name, other = Name("db_" + _LOGIN.lower()), Name(f"={MARK}")
+    assert shown_line(_MSG, {"a": name}, None) == f"{_MSG.value}\ta=db_{_LOGIN.lower()}"
+    assert not credentials.verdict(f"={MARK}").hit
+    assert shown_line(_MSG, {"a": name, "b": other}, None) == (
+        f"{_MSG.value}\ta={REMOVED}\tb={REMOVED}\tremoved=2"
+    )
 
 
 def test_a_joined_view_past_its_bound_removes_the_whole_line(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -254,13 +241,13 @@ def test_a_joined_view_past_its_bound_removes_the_whole_line(monkeypatch: pytest
         return found
 
     monkeypatch.setattr(credentials, "verdict", bounded)
-    line = shown_line(_MSG, {"a": Text("alpha"), "n": 1, "b": Text("beta")}, None)
+    line = shown_line(_MSG, {"a": Name("alpha"), "n": 1, "b": Name("beta")}, None)
     assert line == f"{REMOVED}\tremoved=3"
 
 
 def test_a_field_past_its_bound_removes_the_whole_line(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(credentials, "LINE_WORK_PER_CHAR", 0)
-    assert shown_line(_MSG, {"a": Text("alpha")}, None) == f"{REMOVED}\tremoved=1"
+    assert shown_line(_MSG, {"a": Name("alpha")}, None) == f"{REMOVED}\tremoved=1"
 
 
 # G2: layout digests.
@@ -275,7 +262,7 @@ def test_a_digest_is_shown_and_the_same_hex_as_a_plain_name_is_not() -> None:
     assert shown_name(_HEX32) == REMOVED
     assert shown_name("x" + _HEX32 + "y") == REMOVED
     assert shown_line(_MSG, {"sha": Digest(_HEX64), "at": Name(_HEX64)}, None) == (
-        f"{_MSG}\tsha={_HEX64}\tat={REMOVED}\tremoved=1"
+        f"{_MSG.value}\tsha={_HEX64}\tat={REMOVED}\tremoved=1"
     )
 
 
@@ -361,19 +348,19 @@ def test_removed_counts_each_removed_field_and_component() -> None:
     line = shown_line(
         _MSG,
         {
-            "kind": _Kind.copy,
+            "kind": Severity.warning,
             "errno": ErrnoName("ENOENT"),
             "at": Name("parts", "a b=c", "x.step"),
             "ok": True,
         },
         None,
     )
-    assert line == f"{_MSG}\tkind=copy\terrno=ENOENT\tat=parts/{REMOVED}/x.step\tok=true\tremoved=1"
+    assert line == f"{_MSG.value}\tkind=warning\terrno=ENOENT\tat=parts/{REMOVED}/x.step\tok=true\tremoved=1"
 
 
 def test_a_line_with_nothing_removed_has_no_count() -> None:
-    line = shown_line(_MSG, {"n": 2, "at": Name("parts/x.step"), "note": Text("copied 2 files")}, None)
-    assert line == f"{_MSG}\tn=2\tat=parts/x.step\tnote=copied 2 files"
+    line = shown_line(_MSG, {"n": 2, "at": Name("parts/x.step"), "note": Name("copied 2 files")}, None)
+    assert line == f"{_MSG.value}\tn=2\tat=parts/x.step\tnote=copied 2 files"
     assert "removed=" not in line
 
 
@@ -382,8 +369,8 @@ def test_a_field_named_removed_or_a_bare_str_is_refused() -> None:
         shown_line(_MSG, {"removed": 1}, None)
     with pytest.raises(TypeError):
         shown_line(_MSG, {"line": "bare"}, None)
-    with pytest.raises(ValueError, match="control"):
-        shown_line("two\nlines", {}, None)
+    with pytest.raises(TypeError, match="LogMessage"):
+        shown_line("two\nlines", {}, None)  # pyright: ignore[reportArgumentType]
 
 
 def test_no_field_type_takes_a_fragment_of_streamed_output() -> None:
@@ -392,25 +379,16 @@ def test_no_field_type_takes_a_fragment_of_streamed_output() -> None:
         with pytest.raises(TypeError):
             shown_line(_MSG, {"output": fragment}, None)
         with pytest.raises(TypeError):
-            Text(fragment)  # type: ignore[arg-type]
-    assert shown_line(_MSG, {"lines": 3, "bytes": 120}, None) == f"{_MSG}\tlines=3\tbytes=120"
+            Name(fragment)  # type: ignore[arg-type]
+    assert shown_line(_MSG, {"lines": 3, "bytes": 120}, None) == f"{_MSG.value}\tlines=3\tbytes=120"
 
 
-# Q4: a host path outside the home folder.
-
-
-def test_a_text_with_a_host_path_outside_home_is_removed(home: Path) -> None:
-    assert shown_line(_MSG, {"t": Text("read /srv/data/x")}, home) == f"{_MSG}\tt={REMOVED}\tremoved=1"
-    assert shown_line(_MSG, {"t": Text(f"read {home}-other/x")}, home) == f"{_MSG}\tt={REMOVED}\tremoved=1"
-    assert shown_line(_MSG, {"t": Text(f"read {home}/notes.txt")}, home) == f"{_MSG}\tt=read ~/notes.txt"
-    assert shown_line(_MSG, {"t": Text("see https://example.invalid/a/b")}, home) == (
-        f"{_MSG}\tt=see https://example.invalid/a/b"
-    )
+# A host path field.
 
 
 def test_a_host_path_field_shows_home_or_is_removed(home: Path) -> None:
-    assert shown_line(_MSG, {"p": HostPath(home / "a" / "b.txt")}, home) == f"{_MSG}\tp=~/a/b.txt"
-    assert shown_line(_MSG, {"p": HostPath(Path("/srv/x"))}, home) == f"{_MSG}\tp={REMOVED}\tremoved=1"
+    assert shown_line(_MSG, {"p": HostPath(home / "a" / "b.txt")}, home) == f"{_MSG.value}\tp=~/a/b.txt"
+    assert shown_line(_MSG, {"p": HostPath(Path("/srv/x"))}, home) == f"{_MSG.value}\tp={REMOVED}\tremoved=1"
 
 
 # Properties over neighbour classes.
@@ -502,8 +480,8 @@ _CLEAN = st.lists(st.sampled_from(_CLEAN_WORDS), min_size=1, max_size=6).map(" "
 @_PROPERTY
 @given(text=_HITS)
 def test_property_every_composed_credential_removes_its_field(text: str) -> None:
-    line = shown_line(_MSG, {"line": Text(text)}, None)
-    assert line == f"{_MSG}\tline={REMOVED}\tremoved=1" and MARK not in line
+    line = shown_line(_MSG, {"line": Name(text)}, None)
+    assert line == f"{_MSG.value}\tline={REMOVED}\tremoved=1" and MARK not in line
 
 
 @_PROPERTY
@@ -511,14 +489,8 @@ def test_property_every_composed_credential_removes_its_field(text: str) -> None
 def test_property_a_credential_beside_clean_fields_removes_them_all(
     text: str, before: str, after: str
 ) -> None:
-    line = shown_line(_MSG, {"a": Text(before), "b": Text(text), "c": Name(after.replace(" ", "-"))}, None)
-    assert line == f"{_MSG}\ta={REMOVED}\tb={REMOVED}\tc={REMOVED}\tremoved=3"
-
-
-@_PROPERTY
-@given(text=_CLEAN)
-def test_property_a_clean_text_is_shown_byte_for_byte(text: str) -> None:
-    assert shown_line(_MSG, {"line": Text(text)}, None) == f"{_MSG}\tline={escaped(text)}"
+    line = shown_line(_MSG, {"a": Name(before), "b": Name(text), "c": Name(after.replace(" ", "-"))}, None)
+    assert line == f"{_MSG.value}\ta={REMOVED}\tb={REMOVED}\tc={REMOVED}\tremoved=3"
 
 
 _SHAPE_CHARS = string.ascii_letters + string.digits + "._-"
@@ -573,6 +545,5 @@ def test_property_a_label_split_across_two_fields_is_still_one_hit(
     label: str, separator: str, cut: int
 ) -> None:
     left, right = _halves(label, separator, ("after-label", "after-separator")[cut])
-    for first, second in itertools.product((Text, Name), repeat=2):
-        line = shown_line(_MSG, {"a": first(left), "b": second(right)}, None)
-        assert MARK not in line and line.endswith(f"a={REMOVED}\tb={REMOVED}\tremoved=2"), line
+    line = shown_line(_MSG, {"a": Name(left), "b": Name(right)}, None)
+    assert MARK not in line and line.endswith(f"a={REMOVED}\tb={REMOVED}\tremoved=2"), line

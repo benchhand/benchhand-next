@@ -22,6 +22,15 @@ from pathlib import Path
 from benchhand_contracts import ContractViolation, validate
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
+from benchhand_core.storage.privacy import Digest
+
+
+def _digest(value: str) -> Digest:
+    """The one place a `Digest` is made (bhn-gqey.3, F4): a digest this module computed, at a layout position. A
+    pin holds every other module to calling neither this nor `Digest` itself."""
+    return Digest(value)
+
+
 _DESIGN = "design"
 _RELEASES = "releases"
 _MACHINE = ".benchhand"
@@ -127,7 +136,7 @@ class ProjectLayout:
         """
         if not self.root.is_absolute():
             raise ValueError(f"a state subfolder needs the resolved absolute project path, got {self.root!r}")
-        return state_dir / hashlib.sha256(os.fsencode(self.root)).hexdigest()[:32]
+        return state_dir / state_subfolder_digest(self).value
 
     def state_project_file(self, state_dir: Path) -> Path:
         """`<state_dir>/<32 hex>/project`, which records the project path the subfolder belongs to (FR-042)."""
@@ -240,3 +249,11 @@ class ProjectLayout:
 
     def job_fence(self, job_id: str) -> Path:
         return self.jobs / f"{_job(job_id)}.fence"
+
+
+def state_subfolder_digest(layout: ProjectLayout) -> Digest:
+    """`layout`'s state subfolder name as a `Digest`: the first 32 hex digits of the sha256 of its resolved
+    absolute root (FR-042, research R11), a layout digest position a finding shows as itself (FR-065)."""
+    if not layout.root.is_absolute():
+        raise ValueError("a state subfolder needs the resolved absolute project path")
+    return _digest(hashlib.sha256(os.fsencode(layout.root)).hexdigest()[:32])

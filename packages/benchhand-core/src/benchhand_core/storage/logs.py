@@ -11,15 +11,13 @@ under `logs/jobs/`. It reaches the folder by `storage.paths`' no-follow walk fro
 it points (FR-063). `logs/` is made exactly 0700 when absent (FR-065). The file is created with `O_EXCL`,
 never through a link, and made exactly 0600 by its handle, whatever the umask (FR-065).
 
-`StorageLog.write` writes one line from a fixed message and typed fields (`storage.privacy.shown_line`): counts,
-flags, enum members, errno names and layout digests as they are; names one component at a time in their shown
-shape; and each free text by the rules of a finding, unless a credential row recognises anything in any text or
-name of the line, alone or read together, which removes every text and name of it. Each URL is written as
-its scheme, host and path only, when it re-parses in a known shape, and as the placeholder otherwise; an
-SCP-like form's userinfo removed, whatever whitespace, quote, `<`, `>` or `=` sets it apart; the home folder
-shown as `~` by its given and its resolved spelling wherever a path starts, a `file:` URI's path included; a host
-path outside it removes its field; and control characters, the newline and TAB included, escaped, so one call is
-one line and no field can forge another.
+`StorageLog.write` writes one line from a fixed message and typed fields (`storage.privacy.shown_line`); it
+carries no free text. The message is a `LogMessage` member, from a closed registry. Counts, flags, approved enum
+members, errno names and layout digests are written as they are; names and host paths one component at a time in
+their shown shape, the home folder as `~`, unless a credential row recognises anything in any name of the line,
+alone or read together, which removes every name of it. Any other value, a `str` among them, raises `TypeError`
+at the call, so one call is one line and no field can forge another. A job's worker output is recorded only as
+counts.
 
 The caller gives the home folder; there is no default that turns the `~` off. No caller writes a log yet; the one
 place the code takes the home folder from is `benchhand.cli.edge.Host.home` (`Path.home()`, resolved), and a
@@ -32,9 +30,8 @@ asks 0700 of `logs/` alone. A folder that exists keeps its mode. A link or any o
 file at the log's own name is refused with `storage.path_refused`.
 
 What this module doesn't do: it doesn't append to a log file that exists, which gives `FileExistsError`; each
-log is a new file. It writes no rotation and no bound on a log's size. Non-URL credentials, a provider's token,
-a `key=value` secret, an `Authorization` or bearer header and a private key's body, go by `storage.credentials`'
-rows, inside `scrubbed`. The audit log is spec 011's, with its own rules.
+log is a new file. It writes no rotation and no bound on a log's size. Credentials go by `storage.credentials`'
+rows, inside `shown_line`. The audit log is spec 011's, with its own rules.
 """
 
 from __future__ import annotations
@@ -42,12 +39,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from types import TracebackType
-from typing import LiteralString, Self
+from typing import Self
 
 from benchhand_core.storage.paths import Folder, PathRefusal, ProjectAnchor, RootName, relative_parts
-from benchhand_core.storage.privacy import Field, shown_line
+from benchhand_core.storage.privacy import Field, LogMessage, shown_line
 
-__all__ = ["LOG_FILE_MODE", "StorageLog", "create_log"]
+__all__ = ["LOG_FILE_MODE", "LogMessage", "StorageLog", "create_log"]
 
 LOG_FILE_MODE = 0o600
 """Each log file's mode, exactly, whatever the umask (FR-065)."""
@@ -60,9 +57,10 @@ class StorageLog:
         self._fd = fd
         self._home = home
 
-    def write(self, message: LiteralString, /, **fields: Field) -> None:
+    def write(self, message: LogMessage, /, **fields: Field) -> None:
         """One line: the fixed `message`, then each typed field, as `storage.privacy.shown_line` shows them, then a
-        newline. A field is a whole value, never a fragment of streamed output; a bare `str` is refused."""
+        newline. A field is a whole typed value, never text or a fragment of streamed output; a bare `str` is
+        refused."""
         view = memoryview((shown_line(message, fields, self._home) + "\n").encode("utf-8"))
         while view:
             view = view[os.write(self._fd, view) :]

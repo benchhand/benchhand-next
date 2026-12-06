@@ -766,8 +766,10 @@ seal the same label, merge them, and validate.
   name a host path relative to the project, or with `~` for the home folder through spec 008's `host_path`. It
   MUST escape control characters in a path or label, and MUST carry no credential-bearing value, such as a
   remote URL with a token. This spec's log writer MUST create each log file mode 0600, whatever the umask, and
-  MUST write each line by the same rules as a finding. Storage logs and spec 004's job files under
-  `logs/jobs/` use it. The audit's own rules stay spec 011's. (Source: plan-review S5; analyze check S5;
+  MUST write each line as a fixed message and typed fields, with no free text, by the same name rules as a
+  finding. Storage logs and spec 004's job logs under `logs/jobs/` use it; a job's worker output is recorded
+  there only as counts, and a job's output and result documents are not log lines. The audit's own rules stay
+  spec 011's. (Source: plan-review S5; analyze check S5;
   constitution X; spec 008, `host_path`.)
 - **FR-066**: A storage setup operation MUST record the current branch as `storage.main_line` in
   `design/product.yaml` when none is recorded, never overwriting one, and MUST restore the two managed files,

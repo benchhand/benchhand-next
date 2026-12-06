@@ -142,13 +142,17 @@ class _Op(Enum):
 _WRITES = frozenset({_Op.create, _Op.write})
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class PathRefusal:
     """A breach of FR-063: the `storage.path_refused` finding, and the parts from the anchor to the part that
-    was refused, empty for a path refused before any walk. Returned, never raised."""
+    was refused, empty for a path refused before any walk. Returned, never raised. Its `repr` shows only how many
+    parts it holds, never one of them (bhn-gqey.3, F5)."""
 
     finding: Finding
     parts: tuple[str, ...]
+
+    def __repr__(self) -> str:
+        return f"PathRefusal(len={len(self.parts)})"
 
 
 class _Breach(Exception):

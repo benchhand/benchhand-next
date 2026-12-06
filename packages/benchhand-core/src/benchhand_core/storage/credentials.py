@@ -1348,16 +1348,6 @@ class Found:
     matches: tuple[Match, ...]
     work: int
 
-    def spans(self) -> list[Span]:
-        """The matches' spans, sorted, with overlapping and touching ones merged."""
-        merged: list[Span] = []
-        for start, end in sorted((match.start, match.end) for match in self.matches):
-            if merged and start <= merged[-1][1]:
-                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-            else:
-                merged.append((start, end))
-        return merged
-
 
 def find(text: str, rules: Iterable[Rule] = RULES) -> Found:
     """Which rows of `rules` recognise anything in each view of `text`, and the work it took: a diagnostic of
