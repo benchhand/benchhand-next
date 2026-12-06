@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
 """Ruling 1 (p2a′): `storage/paths.py` is the only minter of a `Grant` (C9).
 
 The mint key lives in `storage/_entries.py` and is referenced only there and in `storage/paths.py`; a `Grant` built
