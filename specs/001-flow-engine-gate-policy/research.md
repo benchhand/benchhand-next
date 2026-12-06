@@ -220,11 +220,15 @@ relies on, in the form decision, rationale, alternatives.
   2. runs `record.evidence.assess` on it, and hashes the same bytes for the evidence digest;
   3. refuses, naming the refusal, when the acceptance is refused, when spec 003's presence check finds cited bytes
      absent, or when its collision check finds the label collided (ledger 003-M1);
-  4. assembles the commit with `flow.frozen {version, manifest_sha256, decision, evidence_sha256}` (FR-061);
-  5. verifies the manifest sha256 and the cited bytes again, and refuses with `flow.freeze.changed`, publishing
-     nothing, when either changed since step 1 (FR-065);
-  6. otherwise publishes the commit and completes it. The marker keeps the digest of the assessed bytes, so a
-     later check of the freeze sees a change after the publish as a mismatch.
+  4. assembles the decision and the marker `flow.frozen {version, manifest_sha256, decision, evidence_sha256}`
+     as the targets of one record transaction (FR-061; superseded by ADR-0026: it once assembled a flow
+     commit);
+  5. refuses with `flow.write.conflict` when a record file it read was edited meanwhile (FR-061). There is no
+     second verification of the manifest or the cited bytes: the assessed bytes are the digest input (FR-065;
+     superseded by ADR-0026: the earlier `flow.freeze.changed` re-check);
+  6. otherwise writes the transaction (FR-061; superseded by ADR-0026: it once published a flow commit and
+     completed it). The marker keeps the digest of the assessed bytes, so a later check of the freeze sees a
+     change after the write as a mismatch.
 
   The digest is the acceptance digest in `record/evidence/digest.py`, which hashes the cited files' bytes.
   `freeze.py` also holds the frozen-marker reader, which spec 003's baselines read (003 bead `bhn-psgd`).
@@ -232,6 +236,8 @@ relies on, in the form decision, rationale, alternatives.
   way to judge evidence.
 
 ## R17. The write boundary (added at analyze, revised at the analyze check)
+
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). FR-061 now uses one record transaction under the project lock. The text below stays as history.*
 
 - **Decision**: `boundary.py` writes one commit per decision, numbered by the decision id. Steps 1 to 5 run
   under an advisory `fcntl.flock` on `.benchhand/flow/.lock`, held from the read of the parent through `.done`.
@@ -325,6 +331,8 @@ relies on, in the form decision, rationale, alternatives.
 - **Rationale**: security reviews S3 and S4. The shipped flow is about 220 lines, far inside every bound.
 
 ## R19. Tunable limits (ADR-0024)
+
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `flow` table in `benchhand.toml`. Its

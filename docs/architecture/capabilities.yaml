@@ -39,8 +39,8 @@ doc_corrections:
       FR-001, which includes `record migrate` behind the
       `record-migration` flag.
     settled_by:
-      - specs/009-cli-setup-doctor/spec.md:329
-      - specs/009-cli-setup-doctor/spec.md:338
+      - specs/009-cli-setup-doctor/spec.md:334
+      - specs/009-cli-setup-doctor/spec.md:339
 
 open_questions:
   - id: cancel-tool
@@ -4456,7 +4456,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:496
+      ref: specs/011-tool-contract-middleware/spec.md:503
     note: Snapshots the record and the latest build outputs into
       .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
   - name: result.retrieve
@@ -4470,7 +4470,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:719
+      ref: specs/011-tool-contract-middleware/spec.md:726
     note: Spec 008 owns its input contract, which holds the retrieve
       handle, and its payload contract.
   - name: docs.get
@@ -4989,7 +4989,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:448
+      ref: specs/009-cli-setup-doctor/spec.md:452
     note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
       registers with the provider environments. The entry claims no
       descriptor until the registry has it.
@@ -5011,7 +5011,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:753
+      ref: specs/009-cli-setup-doctor/spec.md:728
   - name: config get
     capability: cli-app
     status: planned
@@ -5020,7 +5020,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:753
+      ref: specs/009-cli-setup-doctor/spec.md:728
   - name: config set
     capability: cli-app
     status: planned
@@ -5029,7 +5029,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:753
+      ref: specs/009-cli-setup-doctor/spec.md:728
   - name: provider trust
     capability: provider-host
     status: planned
@@ -5038,7 +5038,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:606
+      ref: specs/009-cli-setup-doctor/spec.md:610
   - name: policy get
     capability: gate-policy
     status: planned
