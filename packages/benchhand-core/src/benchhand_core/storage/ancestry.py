@@ -76,12 +76,19 @@ __all__ = [
     "Above",
     "Breach",
     "Held",
+    "LeafRules",
+    "MountUnknown",
     "check",
     "check_child",
+    "check_leaf",
     "describe",
     "make_folder",
+    "mount_of",
     "mutating",
     "open_folder",
+    "protected",
+    "same_mount",
+    "statx_mount",
 ]
 
 ANCESTRY_UNPROTECTED = "storage.ancestry_unprotected"
@@ -115,6 +122,24 @@ FS_UNLISTED = (
 OWNERS_IGNORED = (
     "is on a file system mounted to ignore ownership, so every account counts as its owner; mount it without "
     "noowners, or use a folder on another volume"
+)
+# Leaves (bhn-gqey.5): the rules an existing entry meets before storage reads, replaces, removes, renames, links
+# or locks it.
+ACL_ANY = "has an access-control list entry that grants another user or a group access; remove that entry"
+LEAF_SHARED = "is writable by group or others; remove group and other write from it"
+LEAF_PRIVATE = "may be read or written by group or others; remove every group and other permission from it"
+LEAF_LINKED = "has more than one hard link; remove its other names"
+LEAF_KIND = "is a link, FIFO, device or socket, or not the kind of entry expected there; remove it"
+MOUNT_UNCHECKED = (
+    "is on a mount this system can't identify (statx with STATX_MNT_ID, Linux 5.8 or later, is needed), so a "
+    "mount placed below it can't be ruled out"
+)
+MOUNT_CROSSED = (
+    "is on another mount or device than the folder that holds it; storage acts only within one mount"
+)
+UNSAFE_OPEN_DARWIN = (
+    "is a file below a folder another local user could change, and macOS has no open that refuses a FIFO or "
+    "device; remove group and other write, and any access-control list grant, from the folders above it"
 )
 
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -477,6 +502,8 @@ _TAGS = frozenset({_USER_OBJ, _USER, _GROUP_OBJ, _GROUP, _MASK, _OTHER})
 _ONCE = (_USER_OBJ, _GROUP_OBJ, _OTHER)  # a valid POSIX ACL holds each exactly once
 _ACL_WRITE = 0x02
 _ACL_PERMS = 0o7  # read, write and execute: the only bits an entry's permission field holds
+_ACL_UNDEFINED_ID = 0xFFFFFFFF  # the id of an unnamed entry (USER_OBJ, GROUP_OBJ, MASK, OTHER)
+_ACL_MAX_BYTES = 65536  # XATTR_SIZE_MAX
 
 
 @functools.cache
@@ -501,7 +528,9 @@ def _linux_fs_type(fd: int) -> int | str:
     return ctypes.c_ulong.from_buffer(buffer).value & 0xFFFFFFFF
 
 
-def _linux_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
+def _linux_acl(fd: int, found: os.stat_result, *, any_grant: bool = False) -> tuple[str, str | None] | None:
+    """Why the entry held as `fd` fails the ACL rule: a write-like grant to anyone but its owner, or with
+    `any_grant` (state files and fences) a grant of any access at all."""
     kind = _linux_fs_type(fd)
     if isinstance(kind, str):
         return (ACL_UNCHECKED, kind)
@@ -517,10 +546,18 @@ def _linux_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
             if error.errno in (_NFS4_ABSENT if name == _NFS4_ACL else _POSIX_ABSENT):
                 continue
             return (ACL_UNCHECKED, _errno_name(error.errno))
-        why = ACL_UNREADABLE if name == _NFS4_ACL else _posix_acl(value, found.st_uid)
+        why = _xattr_reason(name, value, found, any_grant=any_grant)
         if why is not None:
             return (why, None)
     return None
+
+
+def _xattr_reason(name: str, value: bytes, found: os.stat_result, *, any_grant: bool) -> str | None:
+    if name == _NFS4_ACL:
+        return ACL_UNREADABLE
+    if name == _POSIX_ACLS[1] and not stat.S_ISDIR(found.st_mode):
+        return ACL_UNREADABLE  # the kernel keeps a default ACL on folders only
+    return _posix_acl(value, found.st_uid, any_grant=any_grant)
 
 
 def _proc_target(fd: int, found: os.stat_result) -> str | tuple[str, str | None]:
@@ -539,15 +576,17 @@ def _proc_target(fd: int, found: os.stat_result) -> str | tuple[str, str | None]
     return target
 
 
-def _posix_acl(value: bytes, owner: int) -> str | None:
+def _posix_acl(value: bytes, owner: int, *, any_grant: bool = False) -> str | None:
     """Why the POSIX ACL xattr `value` refuses: it doesn't parse as a whole ACL (`_posix_shape`), or an entry other
-    than the owner's grants write. The mask isn't trusted to cancel a grant."""
+    than the owner's grants write (with `any_grant`, any access at all). The mask isn't trusted to cancel a
+    grant."""
     entries = _posix_shape(value)
     if entries is None:
         return ACL_UNREADABLE
+    granted = _ACL_PERMS if any_grant else _ACL_WRITE
     for tag, perm, ident in entries:
-        if perm & _ACL_WRITE and tag not in (_USER_OBJ, _MASK) and not (tag == _USER and ident == owner):
-            return ACL_GRANTS
+        if perm & granted and tag not in (_USER_OBJ, _MASK) and not (tag == _USER and ident == owner):
+            return ACL_ANY if any_grant else ACL_GRANTS
     return None
 
 
@@ -569,7 +608,27 @@ def _posix_shape(value: bytes) -> list[tuple[int, int, int]] | None:
     named = _USER in tags or _GROUP in tags
     if tags.count(_MASK) > 1 or (named and _MASK not in tags):
         return None
+    if not _posix_ordered(entries):
+        return None
     return entries
+
+
+def _posix_ordered(entries: list[tuple[int, int, int]]) -> bool:
+    """The kernel's own `posix_acl_valid` order (fs/posix_acl.c): tags in `USER_OBJ, USER*, GROUP_OBJ, GROUP*,
+    [MASK], OTHER` order, at least three entries and at most `_ACL_MAX_BYTES`, an unnamed entry carrying the
+    undefined id and a named one never, and the named ids of a tag strictly ascending, so never repeated."""
+    if len(entries) < len(_ONCE) or 4 + 8 * len(entries) > _ACL_MAX_BYTES:
+        return False
+    previous: tuple[int, int] | None = None
+    for tag, _perm, ident in entries:
+        named = tag in (_USER, _GROUP)
+        if named == (ident == _ACL_UNDEFINED_ID):
+            return False
+        key = (tag, ident if named else 0)
+        if previous is not None and key <= previous:
+            return False
+        previous = key
+    return True
 
 
 # --- macOS: libSystem's ACL calls, through ctypes -------------------------------------------------------------
@@ -665,7 +724,7 @@ def _darwin() -> _LibSystem | None:
         return None
 
 
-def _darwin_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
+def _darwin_acl(fd: int, found: os.stat_result, *, any_grant: bool = False) -> tuple[str, str | None] | None:
     library = _darwin()
     if library is None:
         return (ACL_UNCHECKED, None)
@@ -674,17 +733,19 @@ def _darwin_acl(fd: int, found: os.stat_result) -> tuple[str, str | None] | None
         return unlisted
     # The ACL is read through `fd`, the walk's own handle (`O_SEARCH` on a folder that can only be searched):
     # `acl_get_fd_np` needs no read access, and the folder is never opened again, by path or otherwise.
-    return _darwin_extended(library, fd, found)
+    return _darwin_extended(library, fd, found, any_grant=any_grant)
 
 
-def _darwin_extended(library: _LibSystem, fd: int, found: os.stat_result) -> tuple[str, str | None] | None:
+def _darwin_extended(
+    library: _LibSystem, fd: int, found: os.stat_result, *, any_grant: bool = False
+) -> tuple[str, str | None] | None:
     ctypes.set_errno(0)
     acl = library.acl_get_fd_np(fd, _ACL_TYPE_EXTENDED)
     if not acl:
         code = ctypes.get_errno()
         return None if code == errno.ENOENT else (ACL_UNCHECKED, _errno_name(code) or "EIO")
     try:
-        why = _darwin_entries(library, acl, found.st_uid)
+        why = _darwin_entries(library, acl, found.st_uid, any_grant=any_grant)
     finally:
         library.acl_free(acl)
     return None if why is None else (why, None)
@@ -702,22 +763,31 @@ def _darwin_unlisted(library: _LibSystem, fd: int) -> tuple[str, str | None] | N
     return None
 
 
-def _darwin_entries(library: _LibSystem, acl: int, owner: int) -> str | None:
-    """Why the ACL `acl` refuses, entry by entry; `acl_get_entry`'s `EINVAL` past the last entry ends it."""
+def _darwin_entries(library: _LibSystem, acl: int, owner: int, *, any_grant: bool = False) -> str | None:
+    """Why the ACL `acl` refuses, entry by entry; `acl_get_entry`'s `EINVAL` past the last entry ends it. A
+    repeated (tag, id type, id) refuses: no ACL the system writes holds one, and its meaning would rest on order."""
     entry = ctypes.c_void_p()
     which = _ACL_FIRST_ENTRY
+    seen: set[tuple[int, int, int]] = set()
     for _ in range(_ACL_MAX_ENTRIES + 1):
         ctypes.set_errno(0)
         if library.acl_get_entry(acl, which, ctypes.pointer(entry)) != 0:
             return None if ctypes.get_errno() == errno.EINVAL else ACL_UNREADABLE
         which = _ACL_NEXT_ENTRY
-        why = _darwin_entry(library, entry, owner)
+        why = _darwin_entry(library, entry, owner, seen, any_grant=any_grant)
         if why is not None:
             return why
     return ACL_UNREADABLE
 
 
-def _darwin_entry(library: _LibSystem, entry: ctypes.c_void_p, owner: int) -> str | None:
+def _darwin_entry(
+    library: _LibSystem,
+    entry: ctypes.c_void_p,
+    owner: int,
+    seen: set[tuple[int, int, int]],
+    *,
+    any_grant: bool = False,
+) -> str | None:
     tag = ctypes.c_int()
     permset = ctypes.c_void_p()
     if library.acl_get_tag_type(entry, ctypes.pointer(tag)) != 0:
@@ -727,10 +797,13 @@ def _darwin_entry(library: _LibSystem, entry: ctypes.c_void_p, owner: int) -> st
     if library.acl_get_permset(entry, ctypes.pointer(permset)) != 0:
         return ACL_UNREADABLE
     principal = _darwin_principal(library, entry)
-    if principal is None:
+    if principal is None or (tag.value, *principal) in seen:
         return ACL_UNREADABLE
+    seen.add((tag.value, *principal))
     if tag.value == _ACL_EXTENDED_DENY:
         return None
+    if any_grant and principal != (_ID_TYPE_UID, owner):
+        return ACL_ANY
     return _darwin_grants(library, permset, principal == (_ID_TYPE_UID, owner))
 
 
@@ -757,3 +830,173 @@ def _darwin_grants(library: _LibSystem, permset: ctypes.c_void_p, owner: bool) -
         if held and not owner:
             return ACL_GRANTS
     return None
+
+
+# --- leaves and mounts (bhn-gqey.5) -------------------------------------------------------------------------
+
+STATX_MNT_ID = 0x00001000  # include/uapi/linux/stat.h
+AT_EMPTY_PATH = 0x1000  # include/uapi/linux/fcntl.h
+
+
+class _StatxTimestamp(ctypes.Structure):
+    _fields_ = [("tv_sec", ctypes.c_int64), ("tv_nsec", ctypes.c_uint32), ("_reserved", ctypes.c_int32)]
+
+
+class _Statx(ctypes.Structure):
+    """Linux's `struct statx`, the whole uapi layout (include/uapi/linux/stat.h): 256 bytes, `stx_mnt_id` at
+    `0x90`. tests/storage/test_entries.py pins its size and offsets."""
+
+    _fields_ = [
+        ("stx_mask", ctypes.c_uint32),
+        ("stx_blksize", ctypes.c_uint32),
+        ("stx_attributes", ctypes.c_uint64),
+        ("stx_nlink", ctypes.c_uint32),
+        ("stx_uid", ctypes.c_uint32),
+        ("stx_gid", ctypes.c_uint32),
+        ("stx_mode", ctypes.c_uint16),
+        ("_spare0", ctypes.c_uint16),
+        ("stx_ino", ctypes.c_uint64),
+        ("stx_size", ctypes.c_uint64),
+        ("stx_blocks", ctypes.c_uint64),
+        ("stx_attributes_mask", ctypes.c_uint64),
+        ("stx_atime", _StatxTimestamp),
+        ("stx_btime", _StatxTimestamp),
+        ("stx_ctime", _StatxTimestamp),
+        ("stx_mtime", _StatxTimestamp),
+        ("stx_rdev_major", ctypes.c_uint32),
+        ("stx_rdev_minor", ctypes.c_uint32),
+        ("stx_dev_major", ctypes.c_uint32),
+        ("stx_dev_minor", ctypes.c_uint32),
+        ("stx_mnt_id", ctypes.c_uint64),
+        ("stx_dio_mem_align", ctypes.c_uint32),
+        ("stx_dio_offset_align", ctypes.c_uint32),
+        ("_spare3", ctypes.c_uint64 * 12),
+    ]
+
+
+class MountUnknown(Exception):
+    """The mount of a descriptor can't be identified: `errno_name` is the failed call's errno name, or None."""
+
+    def __init__(self, errno_name: str | None) -> None:
+        super().__init__(errno_name)
+        self.errno_name = errno_name
+
+
+def _statx_libc() -> Any:
+    """The C library `statx` is looked up in: the seam T-C5sym replaces with one that lacks it."""
+    return _libc()
+
+
+def statx_mount(fd: int) -> int:
+    """The mount id of the file held as `fd` (any type, an `O_PATH` handle included): `statx(fd, "",
+    AT_EMPTY_PATH, STATX_MNT_ID)` through ctypes, the call the project's Python floor (3.12) has no wrapper for.
+    `MountUnknown` when the C library has no `statx`, the call fails, or the kernel doesn't return the mount id
+    (before Linux 5.8): no check is possible, so it never counts as the same mount."""
+    libc = _statx_libc()
+    function = getattr(libc, "statx", None) if libc is not None else None
+    if function is None:
+        raise MountUnknown("ENOSYS")
+    found = _Statx()
+    ctypes.set_errno(0)
+    if function(
+        ctypes.c_int(fd), b"", ctypes.c_int(AT_EMPTY_PATH), ctypes.c_uint(STATX_MNT_ID), ctypes.byref(found)
+    ):
+        raise MountUnknown(_errno_name(ctypes.get_errno()) or "EIO")
+    if not found.stx_mask & STATX_MNT_ID:
+        raise MountUnknown(None)
+    return int(found.stx_mnt_id)
+
+
+def _darwin_mount(fd: int) -> tuple[int, int, bytes]:
+    """The mount of the file held as `fd` on macOS: `fstatfs`'s `f_fsid` words and `f_mntonname`."""
+    library = _darwin()
+    if library is None:
+        raise MountUnknown(None)
+    info = _DarwinStatfs()
+    ctypes.set_errno(0)
+    if library.fstatfs(fd, ctypes.pointer(info)) != 0:
+        raise MountUnknown(_errno_name(ctypes.get_errno()) or "EIO")
+    return (int(info.f_fsid[0]), int(info.f_fsid[1]), bytes(info.f_mntonname))
+
+
+def mount_of(fd: int) -> object:
+    """The mount instance of the file held as `fd`, comparable for equality; `MountUnknown` where it can't be
+    told (any platform but Linux and macOS included)."""
+    system = _platform()
+    if system == "linux":
+        return statx_mount(fd)
+    if system == "darwin":
+        return _darwin_mount(fd)
+    raise MountUnknown(None)
+
+
+def same_mount(
+    parent_fd: int, parent: os.stat_result, fd: int, found: os.stat_result
+) -> tuple[str, str | None] | None:
+    """Why the entry held as `fd` isn't on its folder's mount, None if it is. `st_dev` is compared as well as the
+    mount: a Btrfs subvolume shares the mount and has its own device, and a same-device bind mount is the
+    reverse."""
+    if parent.st_dev != found.st_dev:
+        return (MOUNT_CROSSED, None)
+    try:
+        above, here = mount_of(parent_fd), mount_of(fd)
+    except MountUnknown as unknown:
+        return (MOUNT_UNCHECKED, unknown.errno_name)
+    return None if above == here else (MOUNT_CROSSED, None)
+
+
+def protected(chain: Held) -> bool:
+    """Whether `check` passes on `chain`, without raising: the readers' test of the folder they read in."""
+    try:
+        check(chain)
+    except Breach:
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class LeafRules:
+    """What an existing leaf must meet. `owner_only`: owned by this user (root not accepted); `private`: no group
+    or other bit at all, else no group or other write; `any_acl`: no ACL entry grants another principal any access,
+    else none grants write; `single_link`: exactly one hard link (for files)."""
+
+    owner_only: bool = False
+    private: bool = False
+    any_acl: bool = False
+    single_link: bool = False
+
+
+def check_leaf(
+    chain: Held, fd: int, found: os.stat_result, rules: LeafRules
+) -> tuple[str, str | None] | None:
+    """Why the existing entry held as `fd`, `found` its `fstat`, in the last folder of `chain` fails the leaf
+    rules, None if it passes: owner, mode, link count, file system and ACL, then its mount against the folder's.
+    The caller has run `check(chain)` first."""
+    why = _leaf_mode(found, rules)
+    if why is not None:
+        return (why, None)
+    acl = _leaf_acl(fd, found, rules.any_acl)
+    if acl is not None:
+        return acl
+    return same_mount(chain.fd, os.fstat(chain.fd), fd, found)
+
+
+def _leaf_mode(found: os.stat_result, rules: LeafRules) -> str | None:
+    if found.st_uid not in ((os.geteuid(),) if rules.owner_only else (os.geteuid(), 0)):
+        return OWNED
+    if rules.private and found.st_mode & 0o077:
+        return LEAF_PRIVATE
+    if found.st_mode & _GROUP_OR_OTHER_WRITE:
+        return LEAF_SHARED
+    if rules.single_link and not stat.S_ISDIR(found.st_mode) and found.st_nlink != 1:
+        return LEAF_LINKED
+    return None
+
+
+def _leaf_acl(fd: int, found: os.stat_result, any_grant: bool) -> tuple[str, str | None] | None:
+    system = _platform()
+    if system == "linux":
+        return _linux_acl(fd, found, any_grant=any_grant)
+    if system == "darwin":
+        return _darwin_acl(fd, found, any_grant=any_grant)
+    return (ACL_UNCHECKED, None)
