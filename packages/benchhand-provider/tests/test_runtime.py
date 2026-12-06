@@ -277,6 +277,43 @@ def test_a_replayed_id_of_a_settled_request_is_refused_and_its_hook_runs_once(tm
     assert runs == [3]
 
 
+@pytest.mark.parametrize("envelope", [{"jsonrpc": "2.0", "id": 2}, {"jsonrpc": "2.0", "id": 2, "error": "x"}])
+def test_an_envelope_with_no_method_never_answers_a_settled_request_again(
+    envelope: dict[str, Any], tmp_path: Path
+) -> None:
+    provider = Provider("settled", "0")
+    provider.hook("store", "put")(lambda params, ctx: _pass())
+    wire = Wire(provider)
+    wire.ready()
+    wire.send(_call(2, tmp_path))
+    assert "result" in wire.until_reply(2)[-1]
+    wire.send(envelope)  # it claims no request, so its refusal names none
+    frames = wire.barrier(3)
+    assert [(f.get("id"), _code(f)) for f in frames] == [(None, "invalid-request"), (3, "method-not-found")]
+
+
+def test_an_envelope_with_no_method_never_settles_a_pending_shutdown(tmp_path: Path) -> None:
+    provider, started, release = Provider("pending", "0"), threading.Event(), threading.Event()
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        started.set()
+        release.wait(WAIT)  # ignores the cancel, so shutdown stays pending
+        return _pass()
+
+    wire = Wire(provider)
+    wire.ready()
+    wire.send(_call(2, tmp_path))
+    assert started.wait(WAIT)
+    wire.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown"})
+    wire.send({"jsonrpc": "2.0", "id": 3})
+    frames = wire.barrier(4)
+    assert [(f.get("id"), _code(f)) for f in frames] == [(None, "invalid-request"), (4, "invalid-request")]
+    release.set()
+    rest = wire.until_reply(3)
+    assert [f.get("id") for f in rest] == [2, 3] and rest[-1]["result"] is None
+
+
 def _context(out_dir: Path) -> Context:
     return Context(
         Request(2, out_dir, frozenset({"artifacts"}), threading.Event()), lambda method, params: None

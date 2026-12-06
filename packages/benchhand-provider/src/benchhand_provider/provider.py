@@ -271,7 +271,9 @@ class Provider:
         if "id" in message and ("result" in message or "error" in message) and _is_response(message):
             log.info("dropped a response: v1 providers send no requests")
         else:
-            self._send_error(_request_id(message), ProtocolError("invalid-request", "no method"))
+            # It claims no request (no method and id pair), so its refusal names none: an id it carries may
+            # be a settled request's, or a pending shutdown's, and neither may get a second answer (FR-056).
+            self._send_error(None, ProtocolError("invalid-request", "no method"))
         return None
 
     def _dispatch_request(self, message: dict[str, Any]) -> None:
