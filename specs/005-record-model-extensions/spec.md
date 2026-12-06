@@ -805,6 +805,9 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   - The transaction commits by renaming the journal away and syncing its folder, and reports success only
     after that. A failure before the rename MUST roll back and refuse with the cause. An fsync failure after
     it MUST give `record.commit_unconfirmed`, which is not a rollback.
+  - The transaction generation is a counter in `.benchhand/record-txn/generation`. A writer MUST bump it on
+    every journal retirement, after the last write or restore and before the rename that retires the journal.
+    A commit, a rollback and a recovery that retires a journal each count.
   - Recovery, at the next transaction or store open, MUST check every target first. If one holds neither its
     earlier bytes nor its after-state, recovery MUST leave the journal and every file untouched, and MUST
     refuse writes with `record.recovery_conflict`, naming the paths. An absent file counts as a state. Otherwise
@@ -814,13 +817,16 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
     release, in format `benchhand.record-txn.journal/1`, has no after-state: it is restored as before, without
     the conflict check, for that one upgrade only (ADR-0026 cut 15).
   - A read of several files through the store MUST see one committed state from its first file to its last. It
-    takes no lock. It checks the transaction generation and for an open journal before the first file and after
-    the last. A reader that finds an open transaction when it starts MUST report it as
-    `record.transaction_open` and MUST NOT report the record valid. A writer can replace one target and pause
-    before it bumps the generation, so the closing check MUST look for an open journal as well as a changed
-    generation, and MUST count either as a change. On a change the reader MUST read once more. When the closing
-    check of that second read finds a change again, the reader MUST report `record.read_inconsistent` and MUST
-    NOT report the record valid. It MUST never return a mix of two states.
+    takes no lock. Before the first file and after the last, it checks for an open journal and then samples the
+    generation, in that order. A reader that finds an open transaction when it starts MUST report it as
+    `record.transaction_open` and MUST NOT report the record valid. At the close, an open journal, or a
+    generation that differs from the one sampled at the start, MUST count as a change. This covers a writer
+    that paused with one target replaced, which leaves its journal open, and a transaction that committed or
+    rolled back entirely during the read, which has bumped the generation before its journal went. The journal
+    check MUST come first at the close: a retirement bumps before it removes the journal, so a reader that finds
+    no journal samples a generation that already shows it. On a change the reader MUST read once more. When the
+    closing check of that second read finds a change again, the reader MUST report `record.read_inconsistent`
+    and MUST NOT report the record valid. It MUST never return a mix of two states.
 
   (Source: security review S2; ADR-0026.)
 - **FR-082**: A finding MUST name a field by its location. It MAY quote a rejected scalar value, cut to the
@@ -944,9 +950,10 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **SC-017**: Of 2 overlapping recordings, 1 is refused. A recording interrupted after its first write leaves every
   file byte-identical to before once the store next opens. A multi-file read during which a recording commits
   returns one committed state, or a named finding and no validity, never a mix. This includes a read during
-  which a writer has replaced one target and paused before it bumps the generation: the open journal at the
-  closing check makes the read retry or report a named finding, never return the one new target beside an old
-  one.
+  which a writer has replaced one target and paused: the open journal at the closing check makes the read retry
+  or report a named finding. It also includes a read during which a recording replaces one target and rolls
+  back entirely, with no journal at either check: the generation bump of the rollback makes the read retry or
+  report a named finding. Neither returns the one new target beside an old one.
 
 ## Assumptions
 

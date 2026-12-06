@@ -188,7 +188,7 @@ _Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-04
 
 ## R6. The seal, step by step
 
-_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-060, FR-061 and FR-069. The seal holds the project lock from its policy check to the end of its cleanup, and a second seal gets `storage.busy` or `version.label_taken`. The `seal:<label>` lease, the per-build and version fences, `version.seal_busy`, the `SafeRoot` walk and the pins below are history._
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-060, FR-061 and FR-069. The seal holds the project lock from its policy check to the end of its cleanup, and chooses its build and label after recovery, under that hold. A second seal over the same one build gets `storage.busy` or `version.no_staged_build`; `version.label_taken` is only for a label already taken. The `seal:<label>` lease, the per-build and version fences, `version.seal_busy`, the `SafeRoot` walk and the pins below are history._
 
 - **Decision**: `version.seal`'s service runs these steps. A failure before step 9 leaves staging and
   `sealed/` unchanged (FR-058), and a cancellation or a full disk is a failure (FR-064). Step 9 is the commit
@@ -410,7 +410,7 @@ _Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-02
 
 ## R11. The state database
 
-_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-040, FR-041 and FR-043. A corrupt file is moved aside with its `-wal` and `-shm`, never deleted, `jobs` is a kept table, `leases` is gone, and storage sets no private modes. The private-modes and reset bullets, the `leases` registration and the "deleting costs time only" rationale below are history._
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-040, FR-041 and FR-043. A corrupt file is moved aside with its `-wal` and `-shm`, never deleted, `jobs` is a kept table, `leases` is gone, and storage sets no private modes. The whole-file `user_version` and its rationale, the per-table version rule, the private-modes and reset bullets, the `leases` registration and the "deleting costs time only" rationale below are history. Each disposable table carries its own version, and a version mismatch drops and recreates that table alone (FR-040 to FR-043)._
 
 - **Decision**:
   - **Location**: `.benchhand/state.sqlite` by default. When the edge passes a state directory, read from
@@ -426,7 +426,7 @@ _Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-04
   - **Private modes** (FR-065): the state subfolder is created mode 0700, and its `project` file, the database
     and its `-wal` and `-shm` files 0600. `.benchhand/logs/` is created 0700 when this spec creates it.
   - **Open**: `journal_mode=WAL`, `busy_timeout` of a few seconds, and `PRAGMA quick_check`. The schema version
-    is `PRAGMA user_version`, a single integer for the whole file (FR-039).
+    is `PRAGMA user_version`, a single integer for the whole file (history; FR-041 versions each disposable table).
   - **Reset**: a file that won't open, fails `quick_check`, or has a `user_version` other than this
     benchhand's is deleted with its `-wal` and `-shm` files. A fresh one is created, and an `info` finding,
     `state.database_reset`, names the reason (FR-041). There are no migrations, because every table is
@@ -436,15 +436,17 @@ _Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-04
     services work without leases, the index and new trust rows (R12, R4, R5).
   - **Tables**: each table's owner registers its schema with the database module, and learns from the registry
     whether the database is available, with the reason (ledger 004-M7). The schema version is raised whenever
-    any registered table changes. Phase 2 registers `jobs` (spec 004), `objects_index`, `object_uses`, `leases`
+    any registered table changes (history: FR-041 versions each disposable table). Phase 2 registers `jobs` (spec 004), `objects_index`, `object_uses`, `leases`
     and `staged_results`, and no audit table (FR-043).
 - **Rationale**: FR-039 to FR-043 and SC-006. The edge reads the environment, just as it evaluates flags
   (constitution, feature flags), so the core stays testable with a temporary directory.
 - **Alternatives**:
-  - Migrations per table: unnecessary for disposable data, and a second code path.
-  - Moving a bad file aside instead of deleting it: it keeps a torn file nobody reads. Deleting costs time
-    only (FR-040).
-  - A per-table schema version: a single `user_version` is atomic with the file.
+  - History, superseded by FR-040 to FR-043:
+    - Migrations per table: unnecessary for disposable data, and a second code path.
+    - Moving a bad file aside instead of deleting it: it keeps a torn file nobody reads. Deleting costs time
+      only. FR-041 now moves a corrupt file aside, because `jobs` is kept.
+    - A per-table schema version, rejected for a single `user_version`. FR-041 now versions each disposable
+      table, so one can be rebuilt while `jobs` stays.
 
 ## R12. Leases
 
@@ -547,8 +549,9 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-046 to FR
     runs (FR-049, an `flock` that ends with its process). The lease cases aren't ported (R12 is history).
   - Not written under ADR-0026: tests for links, private modes, folder handles, object pins, leases, folder
     fences and `version.seal_busy`. The tests that stand in their place are: a lock wait that times out gives
-    `storage.busy`; a second seal that gets the lock after the first gives `version.label_taken`, never
-    `version.no_staged_build`; an admission after a take gives `staging.build_taken`; and a corrupt database is
+    `storage.busy`; two seals over one eligible build give one publication, and the other seal gets
+    `storage.busy` or `version.no_staged_build`, never `version.label_taken`, which is for a label already
+    taken; an admission after a take gives `staging.build_taken`; and a corrupt database is
     moved aside with its `jobs` rows kept in the copy (FR-041).
   - The prototype digest case already on `main`, `packages/benchhand-core/tests/record/evidence/test_digest.py`
     with `lamp_arm_acceptance.412b5d9.json`, keeps verifying with `hw/` keys (FR-013).

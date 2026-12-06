@@ -153,8 +153,8 @@ These are Python types in `benchhand_core.jobs`. They cross no process boundary 
 | `ResultFinaliser` | `finalise(finished: FinishedJob) -> bytes`, the RFC 8785 bytes of the finalised envelope | FR-057, research R10; spec 011's `CallState.job_finaliser()` builds one per start; the stub `KeepOutput` returns RFC 8785 JSON of an object holding the final status and the output (null when none), which isn't an envelope |
 | `JobJournal` | the `jobs` table over spec 003's database, or unavailable with a reason | research R2, R3, R14 |
 | `OwnerState` | `owned`, `orphaned`, `gone`, `unverifiable` | research R6; the fast path for what an answer shows. A transfer needs `JobFence` |
-| `JobFence` | the job's lock, always `fcntl.flock` on `.benchhand/jobs/<jobId>.fence`, never spec 003's staged-build fence; `take_exclusive_now()` | FR-014, FR-050; held by the job runner, the worker process, which stays outside the job's process group P, signals it with `os.killpg(P, sig)` and releases the fence only once `os.killpg(P, 0)` raises `ProcessLookupError` (lead decision LD3). The staging cleanup takes it before spec 003's staged-build fence, never after (FR-052) |
-| `StagingState` | `complete`, `running`, `stale`, `unverifiable` | research R8; a `.removing-<jobId>` folder is `stale` (FR-052) |
+| `JobFence` | the job's lock, always `fcntl.flock` on `.benchhand/jobs/<jobId>.fence`, never spec 003's project lock; `take_exclusive_now()` | FR-014, FR-050; held by the job runner, the worker process, which stays outside the job's process group P, signals it with `os.killpg(P, sig)` and releases the fence only once `os.killpg(P, 0)` raises `ProcessLookupError` (lead decision LD3). Staging removal doesn't take it: it takes the project lock only, after its owner identity check (FR-052; the two-lock order is superseded by ADR-0026) |
+| `StagingState` | `complete`, `running`, `stale`, `unverifiable` | research R8; FR-052 |
 | `StartReport` | interrupted ids, unverifiable entries, staging folders removed and kept with reasons, the legacy run folder, the journal's availability, entries pruned | replaces `Recovery`; FR-007, FR-035 |
 | `ReRunCall` | tool and arguments | the generated `Jobs.Job.ReRunCall`; becomes an envelope next action; FR-012, FR-032 |
 | `CheckpointScope` | inputs digest, code digest | FR-040 |
@@ -183,7 +183,7 @@ Stable codes in `findings.py`, each under the finding contract's code pattern (`
 | `jobs.unverifiable` | a job journaled on another host | `error` |
 | `jobs.not_finalised` | `jobs.result` of a `queued`, `running` or `interrupted` job | `refused`, next action: `jobs.status`, or the re-run call for `interrupted` |
 | `jobs.result_missing` | `jobs.result` of a finished job whose result file is gone | `refused`, next action from the entry's `recoveryAction`: null gives the original inputs under a fresh key, otherwise that action (C3); a fresh service answers it from the journal |
-| `jobs.result_changed` | the result file isn't a regular file inside `.benchhand/logs/jobs/`, is a link, or its sha256 differs from the journal's | `refused`, the content isn't served (S1) |
+| `jobs.result_changed` | superseded, not raised: a read doesn't compare the result's sha256 with the journal's (FR-032, FR-051). The digest is written at finalisation only | none |
 | `jobs.result_too_large` | the finalised result was over `result_max_bytes` and wasn't kept (`resultSha256` set, `resultPath` null), or the file read is over it | `refused`, the content isn't served; the same answer after a restart (FR-055) |
 
 A refusal's finding names a tool argument, not a project file. It needs spec 008's argument finding (plan M9).

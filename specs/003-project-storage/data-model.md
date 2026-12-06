@@ -29,7 +29,6 @@ may be copied from here into code (ADR-0017). Field names below are the planned 
     ├── staging/<job-id>/results.taken/  the results a seal took (FR-061, research R6)
     ├── staging/<job-id>/seal.json       the seal intent, written before the commit point (FR-060, research R6)
     ├── staging/.seal-<pid>-<identity>/  a seal's assembly folder (research R6)
-    ├── staging/.removing-<job-id>/      a stale folder spec 004's start is removing; stale, never a build (FR-022)
     ├── state.sqlite                     unless BENCHHAND_STATE_DIR moves it (FR-039, FR-042)
     ├── rules/                           the host's compiled project rule bundles (spec 002, lead decision 002-Q1)
     ├── flow/commits/<DR-NNN>/, flow/.lock   spec 001's flow commits and its fence; not in git, not collected (FR-070)
@@ -119,8 +118,8 @@ A claim is derived from its version folder. A version folder without its claim i
 ### Seal intent (new, analyze check C1)
 
 Source: `contracts/record/seal-intent.tsp`, namespace `Records.SealIntent`, model `SealIntent`. It is
-`staging/<job-id>/seal.json`. The seal writes it under the build's exclusive fence, which it holds until its
-staging cleanup ends: to a temporary file, synced, renamed into place, with the folder synced, all before the
+`staging/<job-id>/seal.json`. The seal writes it under the project lock, which it holds until its staging
+cleanup ends (FR-060, FR-069): to a temporary file, synced, renamed into place, with the folder synced, all before the
 commit point. The cleanup removes it before the build (FR-060, research R6). It is never sealed and never
 cited.
 
@@ -131,8 +130,8 @@ cited.
 | `build_digest` | the staged build it seals | `Common.sha256` | FR-054 |
 | `carried[]` | each check it chose to carry: `kind`, `subject` and `staged_manifest_sha256` | sorted by `kind`, then `subject` | FR-057, FR-060 |
 
-Recovery takes the build's fence without waiting, and refuses with `version.seal_busy` while it is held. An
-abandoned intent is completed when its version folder and `manifest.json` exist. Completion hashes the
+Recovery runs under the project lock, so an intent it finds belongs to an abandoned seal (FR-060; the build
+fence and `version.seal_busy` of the earlier design are superseded by ADR-0026). An abandoned intent is completed when its version folder and `manifest.json` exist. Completion hashes the
 version's files against that manifest and carries exactly `carried[]`. A check is carried only when every
 file of its staged result matches its staged manifest and that manifest has the listed sha256. It reads no
 table to do so.
@@ -232,16 +231,16 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | --- | --- | --- | --- |
 | `version.record_changed` | error | a build or seal whose record inputs differ; names each path and the record root; next action a rebuild | FR-019 |
 | `version.build_changed` | error | a seal whose staged output bytes differ from `build.json`; names each output; next action a rebuild | FR-062 |
-| `version.no_staged_build` | error | a seal with no completed staged build; next action a build | edge cases |
+| `version.no_staged_build` | error | a seal that finds no eligible completed staged build under the lock, including one that got the lock after another seal sealed the build; next action a build | FR-060 |
 | `version.not_main_line` | error | a seal off the recorded branch, or on a detached `HEAD`; names the recorded branch | FR-023 |
 | `version.main_line_unset` | error | a seal in git with no recorded branch; next action the storage setup (`benchhand setup` from phase 3) | FR-023, FR-066 |
 | `version.git_unreadable` | error | a `.git` that is malformed, oversized, unreadable or points outside the allowed reads; a bare git folder at or above the project folder; a git environment override set (lead ruling 2026-12-04, bhn-ji8c r2b) | FR-023 |
 | `version.flow_unsettled` | error | a build's input hash or a seal's snapshot that finds a `*.flow-prev-*` file under `design/`; names it, with a flow call as next action | FR-070 |
 | `version.git_unsupported` | error | a `gitdir:` target that is neither a linked worktree's admin folder nor a submodule's folder; names the target | FR-023 |
 | `version.label_collision` | error | validation, seal and freeze; names both seals | FR-024 |
-| `version.label_taken` | error | a publish that lost the race for a label, or found any entry at its target | FR-008, FR-048 |
+| `version.label_taken` | error | a seal or publish that found a claim, a version folder or any entry already at its label; only for a label already taken | FR-008, FR-060 |
 | `version.recovered` | info | a seal that first completed an interrupted seal's claim, carried checks or cleanup | FR-060 |
-| `version.seal_busy` | refused reason | recovery that found an intent's fence held by a live seal; names the label | FR-060 |
+| `version.seal_busy` | superseded | not raised: the project lock replaces the build fence, and a waiter gets `storage.busy` (ADR-0026) | FR-060, FR-069 |
 | `version.check_conflict` | error | recovery that found other bytes at a listed check's target, naming the path, or a published manifest whose digest differs from the intent's, naming the version; changes nothing | FR-060 |
 | `version.seal_incomplete` | error | a seal that failed after its commit point, naming the version, which stands, and the steps left; or recovery of an uncommitted intent whose build is gone, with a new build as next action | FR-060 |
 | `version.carry_lost` | warning | recovery of a check the intent lists whose staged manifest is gone or changed; not assessed | FR-060 |
@@ -250,7 +249,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.no_freeze` | info | a comparison with the freeze when none exists | FR-021 |
 | `bundle.exists` | error | a publish of a non-version bundle onto any entry at its target; also a check of a sealed version whose bundle already stands | FR-008, FR-067 |
 | `staging.build_gone` | error | a staged result for a build whose folder is gone; names the build | FR-055 |
-| `staging.build_taken` | error | a staged result that would land after a seal took its build; next action a check of the sealed version | FR-061 |
+| `staging.build_taken` | error | a staged result that would land after a seal took its build; next action a check of the sealed version, or a retry after the next seal's recovery when the seal was abandoned before its commit point | FR-061 |
 | `storage.path_refused` | error | a path or manifest key outside its root, with `..`, an absolute or empty part, a link at any part, or a non-regular file | FR-063 |
 | `storage.budget_exceeded` | error | a manifest or tree walk past its byte, entry or depth budget; names the budget | FR-064 |
 | `storage.disk_full`, `storage.cancelled` | error | a publish, `put` or seal stopped by `ENOSPC` or a cancellation before its commit point; nothing published | FR-064 |

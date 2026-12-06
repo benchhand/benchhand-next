@@ -147,24 +147,21 @@ Expected:
   project. No `state.sqlite` is inside either project, and a subfolder whose `project` file names another path
   isn't opened.
 
-## 8. Leases, kills and races (B4, B7; US7; FR-045 to FR-049)
+## 8. The project lock, kills and races (B4, B7; US7; FR-049, FR-060, FR-069)
 
 ```sh
-uv run pytest packages/benchhand-core/tests/storage/test_leases.py \
-  packages/benchhand-core/tests/storage/test_seal.py -k "kill or race"
+uv run pytest packages/benchhand-core/tests/storage/test_seal.py -k "kill or race"
 ```
 
 Expected:
 
-- A second seal of the same label is refused with `lease.held`, naming the holder's pid, host and start time.
-- A lease whose holder was killed is taken over, and `lease.taken_over` is reported.
+- A lock wait that times out is refused with `storage.busy`. A lock whose holder was killed is free at once,
+  because it ends with its process (FR-049).
 - In 20 runs that kill a build while it stages, the killed build leaves no `build.json`, the latest version is
   unchanged, and the next collection runs with the leftover folder present (SC-007). Spec 004's job-service
   start removes the folder; its own tests cover that half.
-- In 20 runs of two seals started at once, exactly one publishes each label. With the database made
-  unavailable for both, the rename still lets only one publish (SC-008, FR-048).
-- After a takeover, the old holder's renew gives `lease.lost`, its release leaves the new row, and it stops
-  before it publishes (FR-047).
+- In 5 runs of two seals started at once over one eligible build, exactly one publishes. The other is refused
+  with `storage.busy` or `version.no_staged_build`, never `version.label_taken` (SC-008, FR-060).
 - A seal killed at each publish boundary of FR-060 leaves no partial version folder, and the next seal
   completes it with `version.recovered` (SC-013).
 - `benchhand record migrate --apply` refuses with `migrate.deprecated` and writes nothing (FR-002).

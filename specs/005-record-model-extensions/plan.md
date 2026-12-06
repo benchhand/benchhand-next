@@ -169,7 +169,7 @@ packages/benchhand-core/src/benchhand_core/record/
 ├── print_settings.py                     # the list of a part's FDM print settings (FR-076)
 ├── finding.py                            # + warning()
 ├── errors.py                             # unit finding codes (research R5)
-├── store.py                              # + save_document_text, RecordTransaction, the writer lock and journal
+├── store.py                              # + save_document_text, RecordTransaction, the journal under the project lock
 ├── documents.py                          # + the annotations document
 ├── validate.py                           # joins the new rules
 ├── profile/{__init__,questions,recorder,check,conflicts}.py
@@ -319,7 +319,7 @@ What each block holds:
   - the storage contract change of FR-087;
   - `profile/` (questions, applicability, recorder, check, conflicts);
   - `save_document_text` in the store;
-  - `RecordTransaction`, with the writer lock, the journal and recovery (FR-081);
+  - `RecordTransaction`, with the journal and recovery under the project lock (FR-081);
   - the question-text test of FR-010. The shipped guide prose is spec 008's (`bhn-635k`);
   - the work bounds of FR-083, shared with B10;
   - the ported oracle cases, with a recorded reason for each case that doesn't apply (SC-001);
@@ -420,7 +420,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | M14 | 005 | FR-025 cites "the contract's existing `text` rule", but `Common.text` only sets a minimum length of 1 (`contracts/record/common.tsp:102`). The one-line rule is `Records.Decision.title` (`contracts/record/decision.tsp:28`). SC-001 names `test_flow_profile_gate.py` without its folder, `reference/skills/cad-record/tests/`. | A one-line rule that doesn't exist where cited. | B3 adds `Common.line`. Both citations fixed at analyze. |
 | M15 | 008 | Spec 008's task `bhn-0jw2` refers to `Common.Quantity.Quantity`. This plan names the moved model `Common.Quantity.quantity`, the `$defs` name that `record/common` already publishes. | Two spellings of one name. | This spec keeps `quantity`, so the alias in `record/common` is a bare `$ref` to an entry of the same name. Spec 008 refers to `Common.Quantity.quantity`. |
 | M16 | 002 | Lead decision 002-Q2 puts rules across a part's design parameters in the part record as condition-and-message pairs. No spec names the field. | The pairs have no contract home. | Spec 002 adds the field to `record/part`, beside `parameters`. The second change to land takes the next minor (R17). FR-068 gives each value in its canonical unit, as 002-Q2 needs. |
-| M17 | 003 | FR-081's journal and writer lock live under `.benchhand/`, which spec 003 lays out and partly treats as scratch (`bhn-9rr9`). | A cleanup could delete recovery state. | Spec 003's layout lists `.benchhand/record-txn/` as recovery state that no cleanup removes (`bhn-exmc`). |
+| M17 | 003 | FR-081's journal lives under `.benchhand/`, which spec 003 lays out and partly treats as scratch (`bhn-9rr9`). | A cleanup could delete recovery state. | Spec 003's layout lists `.benchhand/record-txn/` as recovery state that no cleanup removes (`bhn-exmc`). |
 | M18 | 16 and 36, not written | FR-079 gives each approval an evidence state. A freeze, release or gate packet that counted an unverified hash as verified would defeat it. | An approval could pass on a hash nobody verified. | **Requirement on spec 16**: the gate packet and the freeze read the evidence state, and only `verified` counts. **On spec 36**: release does the same. Each holds four acceptance cases, against the stub reader of `bhn-sqtk` or the real one. A `verified` hash counts. An `absent` state doesn't count. A `failed` state doesn't count, and `decision.manifest_integrity` blocks. A legacy decision with no hash stays valid, has no manifest evidence, and doesn't count as verified. |
 | M19 | 28 and 010 | Security review S4 lists the install-time checks of B7's pins. B7 is contract only. | Nothing checks a pin before it runs. | **Requirement on spec 010** (its environment builder, `bhn-5by1`), with one named negative test per check. A `lock.path` lies outside the provider root or goes through a link. A lock is not a regular file. Lock bytes differ from `lock.sha256`. A package lacks a hash pin, or an external include pulls it in. An install step runs through a shell. **On spec 28** (the FreeCAD runtime): an addon checked out at a commit other than `addons[].commit` is refused. Each check has that one owner. |
 
@@ -493,4 +493,4 @@ Each took option (a). The options are kept for the record.
 | --- | --- | --- |
 | A validating `x-dimension` keyword, where every other `x-` keyword is an annotation | FR-053 needs a named finding at each field's location, through every `$ref` and `oneOf`, for record documents and tool arguments alike. The validator's walk gives that for free. | A separate walker duplicates reference resolution. One model per dimension multiplies definitions and gives generic schema findings. The breaking check doesn't see the keyword, so each contract that gains it takes a minor bump, and `docs/contract/versioning.md` says so. |
 | `fidelity.check` and `check_profile` outside `validate()` | Their findings depend on the stage, which spec 001 owns. `validate()`'s errors block at every stage. | Putting them in `validate()` would block a concept-stage record for a missing dimension source, or else need a stage table here, which checklist item 7 forbids. |
-| A writer lock and a journal of earlier bytes for `RecordTransaction` | Security review S2: in-memory rollback can't recover a killed process, and two recordings can race on one decision id (FR-081). | Rollback alone leaves a mixed record after a crash. A git commit per recording would make the store depend on git and on a clean tree. |
+| A journal of earlier bytes for `RecordTransaction`, under the project lock | Security review S2: in-memory rollback can't recover a killed process, and two recordings can race on one decision id (FR-081). | Rollback alone leaves a mixed record after a crash. A git commit per recording would make the store depend on git and on a clean tree. |
