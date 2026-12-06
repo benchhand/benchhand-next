@@ -35,7 +35,7 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.rules import roles
-from benchhand_core.record.rules.assembly import inventory
+from benchhand_core.record.rules.assembly import Inventory, inventory, joints
 from benchhand_core.record.rules.completeness import BOM_ROW_CHECK, UNUSED_CHECK, completeness
 from benchhand_core.record.rules.stage_documents import shipped_stage_outputs, stage_outputs
 from benchhand_core.record.store import load_record, read_record
@@ -1651,6 +1651,145 @@ def test_joint_ends_resolve_to_one_placed_occurrence_each(lamp_arm: Path) -> Non
     messages = [finding.message for finding in findings if finding.code == "assembly.joint_reference"]
     assert any("is placed 3 times" in message for message in messages)
     assert any("LMP-0010 is not placed in any subassembly" in message for message in messages)
+
+
+def rewire_joints(root: Path, *pairs: tuple[str, str]) -> None:
+    """Replace the lamp-arm joints with one per (parent, child) pair, each with a distinctive id."""
+
+    def rewire(assembly: dict[str, Any]) -> None:
+        kept = assembly["joints"][: len(pairs)]
+        assert len(kept) == len(pairs)
+        for index, (joint, (parent, child)) in enumerate(zip(kept, pairs, strict=True)):
+            joint.update(id=f"J-9{index:02d}", parent=parent, child=child)
+            joint.pop("coupling", None)
+        assembly["joints"] = kept
+
+    edit(root, "assembly.yaml", rewire)
+
+
+def tree_findings(root: Path) -> list[Finding]:
+    """The `assembly.joint_tree` findings; the inventory is not refused whatever they say."""
+    read = read_record(root)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    assert not placed.refused
+    return [finding for finding in validate(root) if finding.code == "assembly.joint_tree"]
+
+
+A, B, C, D = "LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004"
+
+
+def test_a_part_that_is_the_child_of_two_joints_is_one_joint_tree_finding_at_the_second(
+    lamp_arm: Path,
+) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (C, B))
+    findings = tree_findings(lamp_arm)
+    assert [(f.severity, f.path, f.pointer) for f in findings] == [
+        (Severity.error, documents.ASSEMBLY.path, "/joints/1/child")
+    ]
+    assert findings[0].message == "J-901: its child is already the child of another joint"
+
+
+def test_a_part_that_is_the_child_of_three_joints_gives_a_finding_at_the_second_and_the_third(
+    lamp_arm: Path,
+) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (C, B), (D, B))
+    assert [f.pointer for f in tree_findings(lamp_arm)] == ["/joints/1/child", "/joints/2/child"]
+
+
+@pytest.mark.parametrize(
+    ("pairs", "first"),
+    [
+        # a joint below the cycle comes first in record order but is not in it
+        (((C, D), (B, C), (C, B)), 1),
+        (((A, D), (A, B), (B, C), (C, A)), 1),
+    ],
+    ids=["two-joint", "three-joint"],
+)
+def test_joints_forming_a_parent_child_cycle_give_one_finding_at_its_first_joint(
+    lamp_arm: Path, pairs: tuple[tuple[str, str], ...], first: int
+) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, *pairs)
+    findings = tree_findings(lamp_arm)
+    assert [(f.path, f.pointer) for f in findings] == [(documents.ASSEMBLY.path, f"/joints/{first}")]
+    assert findings[0].message == f"J-9{first:02d}: the joints form a parent/child cycle"
+
+
+def test_a_valid_joint_tree_gives_no_joint_tree_finding(lamp_arm: Path) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (B, C), (B, D))
+    assert tree_findings(lamp_arm) == []
+
+
+def test_a_self_joint_is_only_a_joint_reference_finding(lamp_arm: Path) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, A), (B, C))
+    assert tree_findings(lamp_arm) == []
+    assert ("assembly.joint_reference", documents.ASSEMBLY.path, "/joints/0/child") in found(
+        validate(lamp_arm)
+    )
+
+
+def test_a_joint_with_an_unresolved_end_gives_no_joint_tree_finding(lamp_arm: Path) -> None:
+    """No pin test exists for this check (412b5d9): `check_joints` returns before `joint_tree` when an end
+    doesn't resolve (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (C, B), ("LMP-0099", D))
+    assert tree_findings(lamp_arm) == []
+    assert ("assembly.joint_reference", documents.ASSEMBLY.path, "/joints/2/parent") in found(
+        validate(lamp_arm)
+    )
+
+
+def test_a_refused_inventory_gives_no_joint_tree_finding_but_keeps_the_joint_diagnostics(
+    lamp_arm: Path,
+) -> None:
+    """FR-058 and the round-0 ruling: a refused inventory gives no tree finding, though its joints still resolve."""
+    rewire_joints(lamp_arm, (A, B), (C, B))
+
+    def duplicate_subassembly(assembly: dict[str, Any]) -> None:
+        assembly["subassemblies"].append(dict(assembly["subassemblies"][0]))
+        assembly["joints"][0]["min"] = assembly["joints"][0]["max"] + 1
+
+    edit(lamp_arm, "assembly.yaml", duplicate_subassembly)
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    assert placed.refused
+    findings = validate(lamp_arm)
+    assert [f for f in findings if f.code == "assembly.joint_tree"] == []
+    assert "assembly.subassembly_duplicate" in {f.code for f in findings}
+    assert "assembly.joint_limits" in {f.code for f in findings}
+
+
+def test_the_joint_tree_check_resolves_each_joint_end_once(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Work counter: `joints()` resolves every end once, so a chain of N joints makes 2N `resolve` calls."""
+    rewire_joints(lamp_arm, (A, B), (B, C), (C, D))
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts, read.refused_parts)
+    calls: list[str] = []
+    original = Inventory.resolve
+
+    def counting(self: Inventory, ref: str) -> Any:
+        calls.append(ref)
+        return original(self, ref)
+
+    monkeypatch.setattr(Inventory, "resolve", counting)
+    assert joints(read.assembly, placed) == []
+    assert len(calls) == 2 * len(read.assembly.joints) == 6
+
+
+def test_a_joint_tree_finding_quotes_only_the_joint_id(lamp_arm: Path) -> None:
+    """No pin test exists for this check (412b5d9); written from `joint_tree`'s docstring and code (FR-058)."""
+    rewire_joints(lamp_arm, (A, B), (C, B))
+    message = tree_findings(lamp_arm)[0].message
+    assert message.startswith("J-901: ")
+    assert not any(token in message for token in ("LMP-", "@", "ring"))
 
 
 def test_joint_limits_are_ordered_and_hold_the_nominal(lamp_arm: Path) -> None:

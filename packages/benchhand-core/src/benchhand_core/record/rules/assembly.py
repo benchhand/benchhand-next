@@ -446,7 +446,7 @@ def _build_inventory(
     return built, findings
 
 
-def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
+def _ends(joint: Joint, index: int, placed: Inventory) -> tuple[list[Finding], tuple[str, str] | None]:
     findings: list[Finding] = []
     ends: list[Occurrence] = []
     for end in ("parent", "child"):
@@ -460,7 +460,7 @@ def _ends(joint: Joint, index: int, placed: Inventory) -> list[Finding]:
     if len(ends) == 2 and ends[0] == ends[1]:
         message = f"{joint.id}: parent and child are both {ends[0].ref}"
         findings.append(_error("assembly.joint_reference", message, "joints", index, "child"))
-    return findings
+    return findings, (ends[0].id, ends[1].id) if len(ends) == 2 else None
 
 
 def _limits(joint: Joint, index: int) -> list[Finding]:
@@ -521,12 +521,68 @@ def _coupling_cycle(assembly: Assembly) -> list[Finding]:
     return []
 
 
+def _cycle_joints(parent_joint: Mapping[str, int], parent_of: Mapping[str, str]) -> list[int]:
+    """The first joint, in record order, of each parent/child cycle. Every node has one parent at most, so each
+    node's chain of parents is followed once, iteratively, and a chain that meets itself holds a cycle."""
+    done: set[str] = set()
+    firsts: list[int] = []
+    for start in parent_of:
+        path: dict[str, int] = {}
+        node: str | None = start
+        while node is not None and node not in done and node not in path:
+            path[node] = len(path)
+            node = parent_of.get(node)
+        if node is not None and node in path:
+            cycle = list(path)[path[node] :]
+            firsts.append(min(parent_joint[member] for member in cycle))
+        done.update(path)
+    return sorted(firsts)
+
+
+def _joint_tree(assembly: Assembly, placed: Inventory, edges: list[tuple[str, str]] | None) -> list[Finding]:
+    """`assembly.joint_tree`: a part that is the child of a second joint, or a parent/child cycle (FR-058). A self
+    joint is `assembly.joint_reference` and, as in the pin, any such fault ends the check before the cycles. A
+    refused inventory, or a joint with an unresolved end (`edges` is None), gives no tree finding."""
+    if placed.refused or edges is None:
+        return []
+    findings: list[Finding] = []
+    parent_joint: dict[str, int] = {}
+    parent_of: dict[str, str] = {}
+    faulted = False
+    for index, (parent, child) in enumerate(edges):
+        if parent == child:
+            faulted = True
+        elif child in parent_joint:
+            faulted = True
+            message = f"{assembly.joints[index].id}: its child is already the child of another joint"
+            findings.append(_error("assembly.joint_tree", message, "joints", index, "child"))
+        else:
+            parent_joint[child] = index
+            parent_of[child] = parent
+    if faulted:
+        return findings
+    return [
+        _error(
+            "assembly.joint_tree",
+            f"{assembly.joints[index].id}: the joints form a parent/child cycle",
+            "joints",
+            index,
+        )
+        for index in _cycle_joints(parent_joint, parent_of)
+    ]
+
+
 def joints(assembly: Assembly, placed: Inventory) -> list[Finding]:
     """Each joint's parent and child resolve to two occurrences, its nominal lies within its limits, and a
-    coupling names a driver, profile or mechanism the assembly has, in no cycle of drivers."""
+    coupling names a driver, profile or mechanism the assembly has, in no cycle of drivers. Resolved joints form
+    a tree: one parent each, no cycle."""
     findings: list[Finding] = []
+    edges: list[tuple[str, str]] | None = []
     for index, joint in enumerate(assembly.joints):
-        findings.extend(
-            [*_ends(joint, index, placed), *_limits(joint, index), *_coupling(joint, index, assembly)]
-        )
-    return findings + _coupling_cycle(assembly)
+        end_findings, ends = _ends(joint, index, placed)
+        findings.extend([*end_findings, *_limits(joint, index), *_coupling(joint, index, assembly)])
+        if ends is None:
+            edges = None
+        elif edges is not None:
+            edges.append(ends)
+    return findings + _coupling_cycle(assembly) + _joint_tree(assembly, placed, edges)
