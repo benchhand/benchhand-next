@@ -300,8 +300,8 @@ def test_a_link_at_the_leaf_or_on_the_way_is_refused_wherever_it_points(tmp_path
     (out_dir / "folder").symlink_to(tmp_path)
     ctx = _context(out_dir)
     writes = (
-        lambda name: _write_by_open_out(ctx, name),
         lambda name: ctx.write_artifact(name, b"x", "text/plain", "report"),
+        lambda name: _write_by_open_out(ctx, name),
     )
     for write in writes:
         for name in ("escapes", "stays", "folder/outside.txt"):
@@ -310,9 +310,20 @@ def test_a_link_at_the_leaf_or_on_the_way_is_refused_wherever_it_points(tmp_path
             assert isinstance(refused, RuleViolation), name
             assert str(tmp_path) not in str(refused)  # the message names the relative name only
     assert (out_dir / "escapes").is_symlink() and (out_dir / "stays").is_symlink()
+    assert _tree(out_dir) == ["escapes", "folder", "inside.txt", "stays"]  # no temporary file is left
     _write_by_open_out(ctx, "inside.txt", b"new")  # a plain file under outDir is still writable
     _write_by_open_out(ctx, "made/fresh.txt", b"new")  # and a missing folder is made
     assert (out_dir / "made" / "fresh.txt").read_bytes() == b"new" == (out_dir / "inside.txt").read_bytes()
+
+
+def test_open_out_refuses_a_file_with_another_name_that_may_lie_outside(tmp_path: Path) -> None:
+    out_dir, outside = tmp_path / "out", tmp_path / "outside.txt"
+    out_dir.mkdir()
+    outside.write_bytes(b"secret")
+    (out_dir / "hard.txt").hardlink_to(outside)
+    refused = _refusal(lambda: _write_by_open_out(_context(out_dir), "hard.txt"))
+    assert outside.read_bytes() == b"secret"  # neither emptied nor written through the second name
+    assert isinstance(refused, RuleViolation)
 
 
 def test_a_folder_on_the_way_that_is_a_link_is_refused_by_every_route(tmp_path: Path) -> None:
@@ -323,9 +334,9 @@ def test_a_folder_on_the_way_that_is_a_link_is_refused_by_every_route(tmp_path: 
     (out_dir / "sub").symlink_to(outside, target_is_directory=True)
     ctx = _context(out_dir)
     routes = (
-        lambda: _write_by_open_out(ctx, "sub/file.txt"),
         lambda: ctx.write_artifact("sub/file.txt", b"x", "text/plain", "report"),
         lambda: ctx.artifact("sub/read.txt", "text/plain", "report"),
+        lambda: _write_by_open_out(ctx, "sub/file.txt"),
     )
     for route in routes:
         refused = _refusal(route)
@@ -390,7 +401,7 @@ def test_write_artifact_renames_in_its_folder_and_a_failed_write_leaves_no_tempo
     import signal
 
     out_dir, elsewhere = tmp_path / "out", tmp_path / "cwd"
-    out_dir.mkdir()
+    (out_dir / "sub").mkdir(parents=True)
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     ctx = _context(out_dir)
@@ -427,8 +438,8 @@ def test_a_name_that_isnt_plain_is_refused_before_any_open(
     ]
     monkeypatch.undo()
     assert opened == [] and _tree(tmp_path) == ["out"]
+    assert not any(str(tmp_path) in str(refused) for refused in refusals)  # the relative name only
     assert all(isinstance(refused, RuleViolation) for refused in refusals)
-    assert not any(str(tmp_path) in str(refused) for refused in refusals)
 
 
 def test_the_opener_refuses_native_windows_and_names_the_container(
