@@ -271,23 +271,33 @@ jobs:
           (cd dist && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
           (cd release-schemas && sha256sum --check SCHEMAS-SHA256SUMS)
           {
+            echo "<!-- benchhand:install-notes -->"
             echo "benchhand ${VERSION}, built from ${SHA}."
             echo
             echo "Install and try it: docs/release/candidates.md, \"Install a candidate\". Verify a file with"
             echo "\`gh attestation verify <file> -R ${GH_REPO}\`."
+            echo "<!-- /benchhand:install-notes -->"
           } > notes.md
       # The one lookup by tag. release-please creates the tag, then its draft prerelease on the tagged commit, so an
       # absent release is looked up again with a short backoff. The pipeline fails if the list call does, and the job
       # stops. This job never creates a release: no draft after the last look fails the job. Exactly one release of
-      # the tag, a draft on the validated commit, is adopted, and the install pointer is appended to its changelog
-      # body. Two releases, or one that is published or on another commit, fail the job. Every later step works on
-      # the id kept here.
+      # the tag, a draft on the validated commit made by the release app, is adopted, and the install notes (the
+      # marked block of notes.md) replace any earlier block in its changelog body, or are appended, so a rerun
+      # never doubles them. Two releases, or one that is published, on another commit or by another author, fail
+      # the job. The expected author is the variable RELEASE_APP_BOT_LOGIN, `<app-slug>[bot]`, which the repository
+      # owner sets at the organization level; it is a variable because the app token is minted in release-please.yml
+      # only, and this job holds no secret. Every later step works on the id kept here.
       - name: Adopt the release-please draft prerelease on the validated commit
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT: ${{ vars.RELEASE_APP_BOT_LOGIN }}
         run: |
           set -euo pipefail
+          if [ -z "${RELEASE_BOT}" ]; then
+            echo "::error::the variable RELEASE_APP_BOT_LOGIN is not set; set it to the release app's bot login, <app-slug>[bot]"
+            exit 1
+          fi
           kind="$(python3 -m release_gate tag "${TAG}" | sed -n 's/^kind=//p')"
           if [ "${kind}" != rc ]; then
             echo "::error::${TAG} is not a candidate tag; only rc/vX.Y.Z-rc.N creates a release (stable: bhn-bn3w.1)"
@@ -296,7 +306,7 @@ jobs:
           python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
           found=""
           for delay in 2 4 8 16 0; do
-            found="$(gh api --paginate "repos/${GH_REPO}/releases" | jq -r --arg tag "${TAG}" '.[] | select(.tag_name == $tag) | "\(.id) \(.draft) \(.target_commitish)"')"
+            found="$(gh api --paginate "repos/${GH_REPO}/releases" | jq -r --arg tag "${TAG}" '.[] | select(.tag_name == $tag) | "\(.id) \(.draft) \(.target_commitish) \(.author.login // "none")"')"
             if [ -n "${found}" ]; then break; fi
             if [ "${delay}" = 0 ]; then
               echo "::error::no release-please draft for ${TAG}; cut candidates by merging the release PR"
@@ -309,12 +319,18 @@ jobs:
             echo "${found}"
             exit 1
           fi
-          read -r id draft target <<< "${found}"
+          read -r id draft target author <<< "${found}"
           if [ "${draft}" != true ] || [ "${target}" != "${SHA}" ]; then
             echo "::error::release ${id} of ${TAG} is at ${target} (draft ${draft}), not a draft at ${SHA}"
             exit 1
           fi
-          { gh api "repos/${GH_REPO}/releases/${id}" --jq '.body // ""'; echo; cat notes.md; } > body.md
+          if [ "${author}" != "${RELEASE_BOT}" ]; then
+            echo "::error::release ${id} of ${TAG} was made by ${author}, not by ${RELEASE_BOT}; adopt none"
+            exit 1
+          fi
+          existing="$(gh api "repos/${GH_REPO}/releases/${id}" --jq '.body // ""')"
+          existing="$(sed '/<!-- benchhand:install-notes -->/,/<!-- \/benchhand:install-notes -->/d' <<< "${existing}")"
+          { printf '%s\n\n' "${existing}"; cat notes.md; } > body.md
           adopted="$(gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F body=@body.md --jq '"\(.tag_name) \(.draft)"')"
           if [ "${adopted}" != "${TAG} true" ]; then
             echo "::error::adding the notes to release ${id} returned ${adopted}"
