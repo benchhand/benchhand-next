@@ -278,6 +278,64 @@ def test_each_packet_url_with_userinfo_gives_one_warning(
     assert sorted(f["pointer"] for f in found) == ["/outcomes/0/source/url", "/outcomes/1/source/url"]
 
 
+def producer_finding(url: str) -> dict[str, Any]:
+    """A producer finding whose criterion cites a source at `url`."""
+    return {
+        "id": "tst_finding",
+        "code": "tst.finding",
+        "subject": {"PN": "LMP-0001"},
+        "severity": "info",
+        "outcome": "pass",
+        "measured": {"text": "TST"},
+        "criterion": {
+            "property": "readback",
+            "operator": "equals",
+            "value": True,
+            "source": {"kind": "datasheet", "reference": "TST sheet", "url": url, "accessed": "2026-05-01"},
+        },
+        "method": {"name": "TST"},
+        "uncertainty": "TST",
+        "consequence": "TST",
+        "recheck": {"families": ["cad.readback"], "earliest_stage": "layout"},
+    }
+
+
+def test_a_producer_criterion_url_with_userinfo_warns_apart_from_the_outcome(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """The scan covers the whole packet, not /outcomes alone: each URL has its own warning, at its own position."""
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass"}), URL_USERINFO)
+    data["findings"] = [producer_finding(URL_USERINFO)]
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    found = url_warnings(result)
+    assert sorted(f["pointer"] for f in found) == [
+        "/findings/0/criterion/*/*",
+        "/outcomes/0/source/url",
+    ]
+    assert {f["path"] for f in found} == {"hw/checks/v1/cad/result.json"}
+    for part in URL_PARTS:
+        assert part not in json.dumps(result)
+    assert statuses(result)[READBACK]["result"] == "pass"
+
+
+def test_a_bundle_name_with_a_backslash_is_refused_not_warned_about(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """A sealed bundle folder named with a backslash is no project path: it is refused at the checks folder, and
+    the assessment returns a structured result, never raises, whatever URL its packet holds."""
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass"}), URL_USERINFO)
+    write_packet(root, "ca\\d", data, version_sha)
+    result = run(root)
+    refusals = [f for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert [f["path"] for f in refusals] == ["hw/checks/v1/result.json"]
+    assert url_warnings(result) == []
+    assert "\\" not in json.dumps(result)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+
+
 def test_a_packet_url_without_userinfo_gives_no_warning(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:

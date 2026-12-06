@@ -248,6 +248,11 @@ def _collect(
         return (), (_packet_invalid(checks, f"{link} is a symbolic link"),), (), (DigestRefusal.UNSEALED,)
     packets, findings, bound, refusals = [], [], [], []
     for directory in sorted(folder.iterdir()) if folder.is_dir() else []:
+        if not _safe_name(directory.name):
+            # No project path names it (Finding.path refuses a backslash): refused at the checks folder, unread.
+            findings.append(_packet_invalid(checks, "a bundle folder has a name that is no project path"))
+            refusals.append(DigestRefusal.UNSEALED)
+            continue
         bundle = f"{checks}/{directory.name}"
         data: Any = None
         problem = _bound_problem(root, directory, version, version_sha)
