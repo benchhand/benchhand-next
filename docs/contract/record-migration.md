@@ -76,6 +76,16 @@ The prototype at `reference_commit` 412b5d9 reads `record_version: 2` only and h
 
 The prototype read BOM numbers with `int()` and `float()`, which accept surrounding white space. The record v3 reader stays strict, so `bom-number-spacing` strips the ASCII white space (space, tab, CR, LF, form feed, vertical tab) around a number in those cells, and nothing else. It reports one info finding per file, `migrate.csv_number_spacing`. `int()` and `float()` also read spellings record v3 doesn't, such as non-ASCII digits (`０`), digit grouping (`1_000`), `inf`, and padding with a no-break space. The migration doesn't rewrite these. It refuses the file with `migrate.csv_number_unreadable`, one finding per cell, naming the file, the row, the column and the value.
 
+## Documented, not applied
+
+These rules describe a future migration. No row of `RULES` holds them, and nothing applies them (owner answer 003-Q4).
+
+| Document | Field | Future rule | Source |
+|---|---|---|---|
+| `product.yaml` | `flow.profile.storage_results_in_git` and `storage.results_in_git` | `true` becomes `storage.sealed_binaries: git`, and `false` becomes `storage.sealed_binaries: ignored` | spec 005, FR-087; spec 003, FR-028; ledger 003-M4 |
+
+Since `record/product` 1.3.0 the booleans are optional and recording writes neither. A record that holds one still validates. The booleans leave the contract only in a `2.0.0` `record/product`, which spec 005 doesn't make.
+
 ## How the service edits
 
 - **YAML** is edited in place at the character positions that PyYAML's composer reports. It is not dumped again, so comments, key order, quoting, flow or block style and line endings stay as written. ruamel.yaml round-trip was not used: it adds a dependency, and it re-flows the long flow mappings the prototype writes.
