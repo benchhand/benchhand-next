@@ -267,6 +267,19 @@ def test_a_name_is_made_only_by_the_walk_or_layout(anchor: ProjectAnchor, home: 
     assert _fields((anchor.layout.machine / "logs" / "jobs" / "x.log").read_bytes()) == "path=jobs/x.log"
 
 
+def test_a_name_is_minted_only_after_its_walk_check(anchor: ProjectAnchor) -> None:
+    """C3: an unchecked child is no name: the walk mints one only after its no-follow `stat` found the entry."""
+    from benchhand_core.storage.paths import PathRefusal, RootName, SafeRoot
+
+    root = anchor.root(RootName.logs, create=True)
+    assert isinstance(root, SafeRoot), root
+    with root:
+        held = root.folder(None)
+        assert not isinstance(held, PathRefusal)
+        with held, pytest.raises(FileNotFoundError):
+            held.walked_name("absent-" + MARK)
+
+
 # R6, R6b, R7 (FO1, FO2, C1, C2, C4): a host path is shown under the user's home only.
 
 
@@ -278,6 +291,9 @@ class _Claims(PosixPath):
     @property
     def parts(self) -> tuple[str, ...]:  # type: ignore[override]
         return (*self.claimed, "x")
+
+    def resolve(self, strict: bool = False) -> PosixPath:  # type: ignore[override]
+        return PosixPath(*self.claimed)
 
 
 def test_a_path_subclass_is_no_host_path(logged: Logged, home: Path) -> None:
