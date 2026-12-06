@@ -27,6 +27,7 @@ from benchhand_core.record.evidence.paths import (
     Verdict,
     project_location,
 )
+from benchhand_core.record.evidence.problems import refused
 
 # STUB(bhn-9rr9): a record-managed result location is a sealed bundle below hw/ until that bead lands.
 _MANAGED_VERSION = re.compile(rf"^{SEALED_ROOT}/versions/v[1-9][0-9]*/.+")
@@ -55,19 +56,24 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False, env=env)
 
 
+def _marker_place(levels: int) -> str:
+    """Where a .git is, relative to the project root: its own, or a number of folders above it."""
+    return "the project root's .git" if levels == 0 else f"the .git {levels} folder(s) above the project root"
+
+
 def _git_marker(root: Path) -> str | None:
     """The first .git at `root` or an ancestor up to the filesystem root, the directories git's discovery
-    walks; or why one could not be looked for. None when there is no .git anywhere."""
+    walks; or why one could not be looked for. None when there is no .git anywhere. It is named by its place
+    relative to the root, never by its path, which is a host path."""
     start = root.resolve()
-    for directory in (start, *start.parents):
-        marker = directory / ".git"
+    for levels, directory in enumerate((start, *start.parents)):
         try:
-            marker.lstat()
+            (directory / ".git").lstat()
         except FileNotFoundError:
             continue
         except OSError as error:
-            return f"{marker} cannot be read: {error}"
-        return f"{marker} exists"
+            return f"{_marker_place(levels)} cannot be read: {refused(error)}"
+        return f"{_marker_place(levels)} exists"
     return None
 
 
@@ -75,22 +81,25 @@ def git_view(root: Path) -> GitView:
     """Observe git at `root` (evidence_paths.py:119-128). The prototype reads any `git ls-files` failure as
     "no work tree"; here only a rev-parse that says so, with no .git at the root or above it, is. git says the
     same of a .git that does not resolve (a gitfile naming a missing directory: setup.c
-    READ_GITFILE_ERR_NOT_A_REPO), which leaves git unavailable, as does any other failure."""
+    READ_GITFILE_ERR_NOT_A_REPO), which leaves git unavailable, as does any other failure. The reason names git's
+    exit status, never its output, which can name a host path."""
     try:
         inside = _git(root, "rev-parse", "--is-inside-work-tree")
     except OSError as error:
-        return GitView(unavailable=f"git cannot run: {error}")
+        return GitView(unavailable=f"git cannot run: {refused(error)}")
     stderr = inside.stderr.decode("utf-8", "replace").strip()
     if inside.returncode != 0 and "not a git repository" in stderr:
         marker = _git_marker(root)
         if marker is None:
             return GitView(not_worktree=True)
-        return GitView(unavailable=f"git rev-parse failed: {stderr}, but {marker}")
+        return GitView(unavailable=f"git says the root is in no git repository, but {marker}")
     if inside.returncode != 0 or inside.stdout.strip() != b"true":
-        return GitView(unavailable=f"git rev-parse failed: {stderr or inside.stdout.decode().strip()}")
+        return GitView(
+            unavailable=f"git rev-parse --is-inside-work-tree did not say true (exit status {inside.returncode})"
+        )
     listed = _git(root, "ls-files", "-z")
     if listed.returncode != 0:
-        return GitView(unavailable=f"git ls-files failed: {listed.stderr.decode('utf-8', 'replace').strip()}")
+        return GitView(unavailable=f"git ls-files failed (exit status {listed.returncode})")
     return GitView(frozenset(name for name in listed.stdout.decode("utf-8", "replace").split("\0") if name))
 
 

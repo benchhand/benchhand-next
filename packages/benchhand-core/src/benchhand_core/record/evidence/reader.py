@@ -52,6 +52,7 @@ from benchhand_core.record.evidence.guideline_files import discover as discover_
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
 from benchhand_core.record.evidence.path_judge import judge_all
 from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
+from benchhand_core.record.evidence.problems import read_problem
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.migrate.sealed import (
@@ -119,10 +120,13 @@ def _manifest(directory: Path) -> tuple[dict[str, Any] | None, str | None]:
     try:
         data = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
-        return None, f"cannot read {MANIFEST}: {error}"
+        return None, read_problem(MANIFEST, error)
     found = contracts.violations("bundle-manifest", data)
     if found:
-        return None, f"{MANIFEST} breaks its contract at {found[0].pointer or '/'}: {described(found[0])}"
+        return (
+            None,
+            f"{MANIFEST} breaks its contract at {found[0].public_pointer or '/'}: {described(found[0])}",
+        )
     return data, None
 
 
@@ -138,7 +142,7 @@ def seal_problems(directory: Path) -> list[str]:
     problems += [f"{name}/ is an empty directory" for name in empty]
     for name, expected in sorted(manifest["files"].items()):
         if name == MANIFEST or posixpath.normpath(name) != name or name.startswith(("/", "../")):
-            problems.append(f"the manifest lists an unsafe path {name!r}")
+            problems.append("the manifest lists an unsafe path")
         elif name not in files:
             problems.append(f"{name} is listed but missing")
         elif _sha256(directory / name) != expected:
@@ -203,7 +207,7 @@ def _collected(directory: Path) -> tuple[Any, str | None]:
     try:
         data = json.loads((directory / "result.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
-        return None, f"cannot read result.json: {error}"
+        return None, read_problem("result.json", error)
     if not (isinstance(data, dict) and "expected" in data and "outcomes" in data):
         return None, "result.json is not a required-check packet: it has no expected and outcomes"
     return data, None
@@ -217,9 +221,7 @@ def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
     found = contracts.violations("manufacturing-check-result", upgraded)
     if not found:
         return upgraded, None
-    problem = (
-        f"result.json breaks manufacturing-check-result at {found[0].pointer or '/'}: {described(found[0])}"
-    )
+    problem = f"result.json breaks manufacturing-check-result at {found[0].public_pointer or '/'}: {described(found[0])}"
     if upgraded is data:
         return data, _packet_invalid(bundle, problem)
     shown = (
@@ -303,7 +305,7 @@ def read_snapshot(snapshot: Path, current: Record) -> Record:
     upgrade = snapshot_is_source_form(read_text(snapshot, "product.yaml"))
     document = partial(_snapshot_document, snapshot, upgrade=upgrade)
     product_data = document("product.yaml", product_spec.contract, product_spec.model)
-    check_version(f"{snapshot}/product.yaml", product_data.model_dump(mode="json", by_alias=True))
+    check_version("product.yaml", product_data.model_dump(mode="json", by_alias=True))
     parts = {}
     for path in sorted((snapshot / "parts").glob("*/part.yaml")):
         rel = f"parts/{path.parent.name}/part.yaml"
@@ -365,11 +367,12 @@ def _staleness(
         fp.guideline_subjects(current_view, placed_now, sides.geometry) if catalog_missing else frozenset()
     )
     if not snapshot.is_dir():
-        return NotComputed(f"the version has no record snapshot at {snapshot}"), affected
+        return NotComputed("the version has no record snapshot"), affected
     try:
         built = read_snapshot(snapshot, current)
     except RecordError as error:
-        return NotComputed(f"the record snapshot does not read: {error.path}: {error.message}"), affected
+        # The code and the snapshot-relative path only: the message can quote the bytes or a value it met.
+        return NotComputed(f"the record snapshot does not read: {error.path}: {error.code}"), affected
     refusal = too_large(as_json(built.assembly))
     if refusal is not None:
         # FR-055: no inventory or fingerprint is formed over a snapshot past the size budget.
