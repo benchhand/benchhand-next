@@ -794,26 +794,33 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   a FIFO or a device is refused without blocking. No file outside the root MUST be read or changed. (Source:
   security review S3; ADR-0026.)
 - **FR-081**: The store MUST write a record transaction under the project lock (003 FR-069). A second writer
-  MUST wait up to the bound, then be refused with `record.busy`, and MUST NOT interleave. A new decision id
-  MUST be allocated under that lock.
-  - The journal MUST be written atomically before the first target. It is recovery state under
-    `.benchhand/`, never a cache. For each target it holds the earlier bytes and their length, and the sha256
-    of the after-state. Each file is replaced whole.
+  MUST wait up to the bound of 003 FR-069, then be refused with `record.busy`, the record store's name for that
+  wait timeout (003's `storage.busy`), and MUST NOT interleave. A new decision id MUST be allocated under that
+  lock.
+  - The journal MUST be written atomically before the first target, in format
+    `benchhand.record-txn.journal/2`. It is recovery state under `.benchhand/`, never a cache. For each target
+    it holds the earlier bytes and their length, and the sha256 of the after-state. Either side of a target MAY
+    be absent: a created file has no earlier bytes, and a deleted file has no after-state. Each file is
+    replaced whole, or unlinked.
   - The transaction commits by renaming the journal away and syncing its folder, and reports success only
     after that. A failure before the rename MUST roll back and refuse with the cause. An fsync failure after
     it MUST give `record.commit_unconfirmed`, which is not a rollback.
   - Recovery, at the next transaction or store open, MUST check every target first. If one holds neither its
     earlier bytes nor its after-state, recovery MUST leave the journal and every file untouched, and MUST
-    refuse writes with `record.recovery_conflict`, naming the paths. Otherwise it MUST give each target in its
-    after-state its earlier bytes back, retire the journal and report it. A journal that doesn't parse, or an
+    refuse writes with `record.recovery_conflict`, naming the paths. An absent file counts as a state. Otherwise
+    it MUST give each target in its after-state its earlier bytes back (unlinking a created file), retire the
+    journal and report it. A journal that doesn't parse, or an
     earlier copy whose length differs, gives `record.transaction_unrecoverable`. A journal of the previous
-    release, in format `/1`, has no after-state: it is restored as before, without the conflict check (ADR-0026
-    cut 15).
-  - A read of several files through the store MUST see one committed state from its first file to its last:
-    it checks the transaction generation before and after. A reader that finds an open transaction when it
-    starts MUST report it as `record.transaction_open` and MUST NOT report the record valid. When the state
-    changes during the read, the reader MUST read once more. When it changes again, the reader MUST report
-    `record.read_inconsistent` and MUST NOT report the record valid. It MUST never return a mix of two states.
+    release, in format `benchhand.record-txn.journal/1`, has no after-state: it is restored as before, without
+    the conflict check, for that one upgrade only (ADR-0026 cut 15).
+  - A read of several files through the store MUST see one committed state from its first file to its last. It
+    takes no lock. It checks the transaction generation and for an open journal before the first file and after
+    the last. A reader that finds an open transaction when it starts MUST report it as
+    `record.transaction_open` and MUST NOT report the record valid. A writer can replace one target and pause
+    before it bumps the generation, so the closing check MUST look for an open journal as well as a changed
+    generation, and MUST count either as a change. On a change the reader MUST read once more. When the closing
+    check of that second read finds a change again, the reader MUST report `record.read_inconsistent` and MUST
+    NOT report the record valid. It MUST never return a mix of two states.
 
   (Source: security review S2; ADR-0026.)
 - **FR-082**: A finding MUST name a field by its location. It MAY quote a rejected scalar value, cut to the
@@ -823,12 +830,15 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   pattern, so the input holds no free text. A string where a field takes none MUST refuse the recording at
   that answer's location and persist nothing. (Source: security review S5; spec 007's safe diagnostic text;
   spec 011, FR-066; ADR-0026 cut 10.)
-- **FR-083**: The profile check and the annotation rules MUST bound their work: the bytes, depth and aliases of each
-  file read, the number of references resolved and the number of part files read. Exhausting a bound MUST give one
-  named refusal finding, of severity error. It names the document and the bound, and the check gives no partial
-  pass. Within the bounds, the number of findings MUST follow from them. No check gives two findings of one code at
-  one location, and each location is a resolved reference, a question, or a part file read. (Source: security review S6; specs 003
-  and 007, work bounds.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R18 lists the entries.
+- **FR-083**: The profile check and the annotation rules MUST bound their work with fixed constants, not
+  settings. Each file is read as a regular file up to the fixed text cap of 4 MiB and parsed by the bounded YAML
+  loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The number of references
+  resolved (`ANNOTATION_REFERENCE_LIMIT`, 10,000) and of part files read (`PROFILE_PART_FILE_LIMIT`, 2,000) are
+  constants in the code. Exhausting a bound MUST give one named refusal finding, of severity error. It names the
+  document and the bound, and the check gives no partial pass. Within the bounds, the number of findings MUST
+  follow from them. No check gives two findings of one code at one location, and each location is a resolved
+  reference, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of
+  `benchhand.toml` or a `--limit` value. (Source: security review S6; specs 003 and 007, work bounds; ADR-0026.)
 
 **Annotation edits, envelope evidence, validators and storage**
 
@@ -933,7 +943,10 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   120 percent gives exactly 1 error finding.
 - **SC-017**: Of 2 overlapping recordings, 1 is refused. A recording interrupted after its first write leaves every
   file byte-identical to before once the store next opens. A multi-file read during which a recording commits
-  returns one committed state, or a named finding and no validity, never a mix.
+  returns one committed state, or a named finding and no validity, never a mix. This includes a read during
+  which a writer has replaced one target and paused before it bumps the generation: the open journal at the
+  closing check makes the read retry or report a named finding, never return the one new target beside an old
+  one.
 
 ## Assumptions
 
@@ -1096,7 +1109,7 @@ Dependencies:
 - The approvals work (spec 16) supplies the approval scope (AP-5) that the manifest hash sits beside, and the
   decision writer (AP-1) that the profile recorder swaps to. Its gate packet reads the approval evidence of FR-079.
 - Version snapshots (spec 003) supply the sealed manifest that the manifest hash is checked against, the three-value
-  storage choice of FR-087, and the no-follow file helper that FR-080 shares.
+  storage choice of FR-087, and the shared containment and bounded regular-file read helpers that FR-080 uses (003 FR-063).
 - Spec 002 generates the rule scopes from these contracts, so a changed contract reaches the rule lists with no
   extra step.
 - Spec 007 hosts the record validation these checks join, and its work bounds and safe diagnostic text, which

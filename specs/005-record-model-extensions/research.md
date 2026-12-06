@@ -339,6 +339,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
 
 ## R18. Tunable limits (ADR-0024)
 
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-083. The file-read bounds are the fixed 4 MiB text cap, YAML depth 64 and 1,000 alias expansions, and the two count bounds are constants. The registry entries, the ceilings and the `project_may_raise` column below are history._
+
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `record` table in `benchhand.toml`. Its
   default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting

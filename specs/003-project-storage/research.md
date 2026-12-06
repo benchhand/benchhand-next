@@ -9,7 +9,9 @@ SPDX-License-Identifier: MPL-2.0
 
 Each item resolves one open point of the Technical Context. The plan's four owner questions are answered
 ([plan.md, Questions for the owner, answered](plan.md#questions-for-the-owner-answered)), and the items that
-carried them name the answer. R16 and R17 were added at analyze, for plan-review S1 and S4.
+carried them name the answer. R16 and R17 were added at analyze, for plan-review S1 and S4. ADR-0026
+supersedes parts of R2 to R6, R8, R11, R12 and R16 to R18. Each carries a note under its heading, and its text
+stays as history.
 
 ## R1. Where the code lives
 
@@ -27,6 +29,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   capabilities share the layout and the hashing.
 
 ## R2. Publishing a bundle whole, and never over another
+
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-008 and FR-069. A bundle is assembled in staging, then published under the project lock: the publish refuses if the target exists, calls `os.rename` and syncs the folder. The no-replace calls, the folder handles and `storage.publish_unsupported` below are history._
 
 - **Decision**: a bundle is assembled in a folder under `.benchhand/staging/`, on the same file system as
   `sealed/`. Every file and the folder are synced, and the manifest is written last. The folder is then
@@ -57,6 +61,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R3. Hashing
 
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-009. Sealing hashes the bytes it writes, and elsewhere a memo of path, size and `mtime_ns` MAY skip rehashing an unchanged file. The "no memo" statements below are history._
+
 - **Decision**: seal, verify, freeze and the presence check stream every file through `hashlib.file_digest`
   with sha256. There is no fingerprint memo in this spec. It arrives with the `facts` table in Phase 4, and
   seal-class work never reads it (FR-009).
@@ -66,6 +72,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 - **Alternatives**: a size and mtime short cut. Rejected by FR-009.
 
 ## R4. The object store and its garbage collection
+
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-034 and FR-035. An object is written under a temp name and renamed to its sha256 name. GC holds the project lock (FR-069) and skips an unreferenced object younger than 24 hours. The pins, the link-count rule, the object-store fence and `storage.collect_deferred` below are history._
 
 - **Decision**:
   - **Layout**: an object is `.benchhand/objects/sha256/<sha256>`, in one flat folder, read-only (mode
@@ -123,6 +131,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R5. Staged builds and staged results
 
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-045, FR-061 and FR-069, and spec 004 FR-052. Publication, admission and cleanup hold the project lock. The `build:<job-id>` lease, the per-build fence, the `.removing-<job-id>` rename and the folder-handle admission below are history._
+
 - **Decision**:
   - **Layout**: a build that runs as job `<job-id>` assembles `.benchhand/staging/<job-id>/`:
     - `build/`, its outputs, with the binaries linked from the object store;
@@ -177,6 +187,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   - A separate `COMPLETE` marker file beside `build.json`: two files for one fact.
 
 ## R6. The seal, step by step
+
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-060, FR-061 and FR-069. The seal holds the project lock from its policy check to the end of its cleanup, and a second seal gets `storage.busy` or `version.label_taken`. The `seal:<label>` lease, the per-build and version fences, `version.seal_busy`, the `SafeRoot` walk and the pins below are history._
 
 - **Decision**: `version.seal`'s service runs these steps. A failure before step 9 leaves staging and
   `sealed/` unchanged (FR-058), and a cancellation or a full disk is a failure (FR-064). Step 9 is the commit
@@ -310,6 +322,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R8. Labels and the main line
 
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-023. The branch comes from `git symbolic-ref -q HEAD` with a timeout, and a confirmed non-repository is on the main line. The direct `.git` parsing, the 64 KiB read limit, `version.git_unsupported`, `version.git_unreadable` and the "fail closed" rule below are history._
+
 - **Decision**:
   - **The next label** is one more than the highest label among the folders and label claims under
     `sealed/versions/`. With the `record-migration` flag on, `hw/versions/` counts too, so a new seal never
@@ -396,6 +410,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R11. The state database
 
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-040, FR-041 and FR-043. A corrupt file is moved aside with its `-wal` and `-shm`, never deleted, `jobs` is a kept table, `leases` is gone, and storage sets no private modes. The private-modes and reset bullets, the `leases` registration and the "deleting costs time only" rationale below are history._
+
 - **Decision**:
   - **Location**: `.benchhand/state.sqlite` by default. When the edge passes a state directory, read from
     `BENCHHAND_STATE_DIR`, the database goes to
@@ -431,6 +447,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   - A per-table schema version: a single `user_version` is atomic with the file.
 
 ## R12. Leases
+
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-046 to FR-048 (removed) and FR-069. The project lock replaces the leases, the publish fences and the heartbeat. The whole section below is history._
 
 - **Decision**:
   - **The row**: a `leases` row holds the subject, the acquisition token, the holder's process identity (pid
@@ -503,7 +521,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 - **Decision**: each kind of test follows `docs/testing.md`, and every test uses a temporary project with
   synthetic files or a copy of the public lamp-arm fixture (`reference/examples/lamp-arm/`).
   - Real git, through the git CLI, appears only in tests: the managed-ignore, clone, branch and merge cases.
-  - Real processes appear in the kill and race tests (SC-007, SC-008), 20 runs each.
+  - Real processes appear in the kill and race tests. SC-007, SC-013 and SC-014 run 20 times each, and SC-008
+    runs 5 times, against the one project lock (FR-069).
   - One API test drives the whole path through the services: stage, check, seal, verify, clone, collect.
 
   The oracle cases ported, by file:
@@ -524,7 +543,13 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
     - `:2213`, a version snapshots requirements, decision records and source bytes. Its "no ledger" part isn't
       ported, because FR-015 seals the whole record;
     - `:3504`, an edit during the build leaves nothing reusable (FR-019).
-  - `reference/skills/cad-flow/tests/test_process_lifecycle.py:333` (R12).
+  - `reference/skills/cad-flow/tests/test_process_lifecycle.py:333`: a guard refuses only while its holder
+    runs (FR-049, an `flock` that ends with its process). The lease cases aren't ported (R12 is history).
+  - Not written under ADR-0026: tests for links, private modes, folder handles, object pins, leases, folder
+    fences and `version.seal_busy`. The tests that stand in their place are: a lock wait that times out gives
+    `storage.busy`; a second seal that gets the lock after the first gives `version.label_taken`, never
+    `version.no_staged_build`; an admission after a take gives `staging.build_taken`; and a corrupt database is
+    moved aside with its `jobs` rows kept in the copy (FR-041).
   - The prototype digest case already on `main`, `packages/benchhand-core/tests/record/evidence/test_digest.py`
     with `lamp_arm_acceptance.412b5d9.json`, keeps verifying with `hw/` keys (FR-013).
 - **Rationale**: these cases guard behaviour that benchhand still has. Prototype tests of `hw/.cad/`, the
@@ -534,7 +559,7 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R16. Path safety
 
-_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). The text below stays as history._
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-063. The text below stays as history._
 
 - **Decision**: `benchhand_core.storage.paths` holds one `ProjectAnchor`, the project folder opened once by
   its path with `O_DIRECTORY`, and one `SafeRoot` per allowed root of FR-063, each reached from the anchor one
@@ -577,7 +602,7 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). The text below s
 
 ## R17. Budgets, a full disk and cancellation
 
-_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). The text below stays as history._
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-064. The text below stays as history._
 
 - **Decision**: `benchhand_core.storage.bounds` holds the budgets (estimates, recorded in
   `docs/contract/storage.md` and checked in the phase doc): a manifest of at most 16 MiB and 100 000 entries, a
@@ -597,7 +622,7 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). The text below s
 
 ## R18. Tunable limits (ADR-0024)
 
-_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). The text below stays as history._
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-064. The text below stays as history._
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `storage` table in `benchhand.toml`. Its

@@ -13,8 +13,9 @@ SPDX-License-Identifier: MPL-2.0
 
 **Input**: User description: "Platform spec 18 of the owner's list, Project storage. It builds the layout of
 ADR-0023: the authored record in `design/`, the machine data in `.benchhand/`, and the deliverables in
-`releases/<REV>/`. It covers the `version-snapshots`, `state-database`, `managed-ignores`, `object-store` and
-`run-leases` capabilities, the storage side of `scratch-workspaces`, and the storage boundary of
+`releases/<REV>/`. It covers the `version-snapshots`, `state-database`, `managed-ignores` and `object-store`
+capabilities, the project lock that replaces the `run-leases` capability (ADR-0026), the storage side of
+`scratch-workspaces`, and the storage boundary of
 `shared-parts`."
 
 The prototype keeps the authored record and everything the machine writes in one `hw/` tree. A listing of
@@ -224,7 +225,9 @@ corrupt the file and start again. Then set `BENCHHAND_STATE_DIR` for two project
 **Acceptance Scenarios**:
 
 1. **Given** a project with sealed versions, decisions and logs, **When** the database file is deleted and the
-   next tool runs, **Then** every version verifies, every decision reads back, and the tool succeeds.
+   next tool that doesn't need the job journal runs, **Then** every version verifies, every decision reads
+   back, and the tool succeeds. A keyed job start needs the journal and is refused until it is available
+   again (spec 004), and the jobs the file held are lost.
 2. **Given** a corrupt database file, **When** benchhand opens it, **Then** it moves the file aside with its
    `-wal` and `-shm`, starts a fresh database and reports `state.reset`, naming the kept copy, with no crash.
    **Given** a disposable table whose version differs, **When** benchhand opens the file, **Then** it drops and
@@ -298,7 +301,9 @@ seal the same label, merge them, and validate.
   next seal removes the dead seal's assembly folder and hands its taken results back (FR-060).
 - The database is deleted while a build runs. A second seal may start, but publishing never overwrites an
   existing label, so the history stays correct.
-- Two seals race for the same next label. One publishes, and the other is refused.
+- Two seals race for the same next label. One publishes. The other either waits out the lock bound and is
+  refused with `storage.busy`, or gets the lock after the first sealed its build and is refused with
+  `version.label_taken`, never `version.no_staged_build` (FR-060).
 - A sealed folder of the prototype under `hw/` holds record version 2 forms. It verifies on its bytes and is
   read through the in-memory upgrade (record migration contract).
 - A supplier STEP that the user added is authored. It stays in `design/`, in git, unless the user's own rules
@@ -321,8 +326,9 @@ seal the same label, merge them, and validate.
   publish is refused, and the folder is left for the user to remove (FR-008).
 - A build's output changes in staging after the build completed. The seal is refused rather than sealing the
   new bytes under the old build digest (FR-062).
-- The project's `.git` file or folder is malformed, oversized or unreadable. The seal is refused with its own
-  finding, and the project is not treated as outside git (FR-023).
+- A Git project's `git` is missing, fails or times out. The seal is refused with `version.git_unavailable` and
+  a fix, and the project is not treated as outside git. A detached `HEAD` is refused, naming the recorded
+  branch (FR-023).
 - The disk fills, or the seal is cancelled, while a bundle is assembled. Nothing is published, and no cited
   object or live staging folder is removed (FR-064).
 - The disk fills after the seal has published its version folder. The version stands, the seal answers
@@ -330,7 +336,8 @@ seal the same label, merge them, and validate.
   with the database deleted (FR-060).
 - A check result is admitted while a seal takes its staged build. The project lock keeps the two apart: a
   result admitted before the take is judged, and one that would land after it is refused with
-  `staging.build_taken` (FR-061).
+  `staging.build_taken`, even when the seal has since removed staging. An admission that can't get the lock
+  within the bound is refused with `storage.busy` and admits nothing (FR-061).
 - A manifest key or a record path resolves outside the project folder. The read is refused with a named
   finding, and nothing outside the allowed roots is read or written (FR-063).
 - A named path is a FIFO. It is refused, and the read doesn't hang (FR-063).
@@ -546,8 +553,10 @@ seal the same label, merge them, and validate.
   ADR-0023 Decision 5.)
 - **FR-040**: A table is disposable unless it is registered as kept. The `jobs` table (spec 004) is kept: a
   schema change never drops it. Deleting the file at any point MUST lose no sealed bundle, record file,
-  decision or log, and the next tool call MUST succeed. (Source: ADR-0023 Decision 5, as ADR-0026 amends it;
-  constitution VI.)
+  decision or log, and the next call of any operation that doesn't need the job journal MUST succeed. A keyed
+  job start needs the journal and is refused while it is unavailable (spec 004, FR-025). Deleting the file
+  costs the jobs it held. Only storage resets the file (FR-041); no other service deletes or recreates it.
+  (Source: ADR-0023 Decision 5, as ADR-0026 amends it; constitution VI.)
 - **FR-041**: A disposable table whose version differs MUST be dropped and recreated on its own. A file with
   confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) MUST
   be moved aside with its `-wal` and `-shm`, under the project lock and only when no other connection holds
@@ -627,16 +636,23 @@ seal the same label, merge them, and validate.
   `manifest.json`. A carried result's `version_manifest_sha256`, the label claim, the tool payloads, the frozen
   marker and `approval.manifest_sha256` MUST all use it. It is a different value from the build digest
   (FR-054), which hashes the staged build manifest in canonical JSON. (Source: plan-review C7; ledger 005-M4.)
-- **FR-060**: A seal MUST check its policy before it writes anything: the main line (FR-023) and no unresolved
+- **FR-060**: A seal MUST hold the project lock (FR-069) from before it chooses its label and build until its
+  staging cleanup ends, and MUST NOT release and retake it in between. Before it waits for the lock, it MUST
+  fix the label and the staged build it intends to seal, as it sees them. A seal that can't get the lock
+  within the bound is refused with `storage.busy`. Holding the lock, it MUST check its policy before it
+  writes anything: the main line (FR-023) and no unresolved
   label collision (FR-024). A refusal there MUST leave `sealed/`, staging, the managed files and any
-  interrupted earlier seal unchanged. The seal MUST then complete any interrupted seal (below). It then needs a
-  completed staged build whose build digest no label claim names. Without one, a call that completed an
+  interrupted earlier seal unchanged. The seal MUST then complete any interrupted seal (below). A completed
+  staged build whose build digest a label claim names is already sealed and isn't eligible. If the build the
+  seal fixed before the wait is now sealed under a label, or a claim or version folder already stands at its
+  label, the seal is refused with `version.label_taken`, naming the label; this is how a second seal that
+  gets the lock after the first one's cleanup answers, never `version.no_staged_build`. Otherwise it needs an
+  eligible completed staged build, and the latest one is its build. Without one, a call that completed an
   interrupted seal answers with that version and `version.recovered`, so a retry needs no new build, and any
   other call answers `version.no_staged_build`. It publishes in this order, each step atomic:
   1. its seal intent, `staging/<job-id>/seal.json`: the label, the version digest, the build digest, and the
-     carried checks it chose, each by kind, subject and the sha256 of its staged manifest. The seal
-     MUST hold the project lock (FR-069) from before it writes the intent until its staging cleanup ends.
-     The intent MUST be written to a temporary file, synced, renamed into place, and its folder synced,
+     carried checks it chose, each by kind, subject and the sha256 of its staged manifest. The intent MUST be
+     written to a temporary file, synced, renamed into place, and its folder synced,
      all before the commit point;
   2. the version folder, `sealed/versions/<V>/`, which is the commit point: before it, no reader sees the
      version; after it, the version stands and is immutable. Once the publishing rename succeeds, the
@@ -656,9 +672,12 @@ seal the same label, merge them, and validate.
   until it lands, never pass. Before the commit point, a failure, a full disk or a cancellation MUST leave the
   version unpublished and hand the results back (FR-064). After it, the version MUST stay published,
   and the seal MUST NOT stop for a cancellation before step 5 ends. A failure after the commit point, a full disk
-  included, MUST answer `version.seal_incomplete`, naming the version, which stands, and the steps left.
+  included, MUST answer `version.seal_incomplete`, naming the version, which stands, and the steps left. Two
+  failures after the commit point don't give that answer: the `fsync` failure of step 2 is the success warning
+  `storage.durability_unconfirmed`, and a staging cleanup failure (step 6) is the warning
+  `storage.cleanup_failed`.
 
-  Recovery MUST run under the project lock. A live seal holds that lock, so an intent that recovery finds
+  Recovery MUST run under the project lock (a seal's own recovery runs inside its hold). A live seal holds that lock, so an intent that recovery finds
   belongs to an abandoned seal, since the lock ends with its process, and this holds without the state
   database. A recovery that can't take the lock within the bound is refused with `storage.busy`. An
   abandoned intent is eligible for completion when its version folder and that folder's `manifest.json`
@@ -678,13 +697,19 @@ seal the same label, merge them, and validate.
   plan-review C1; analyze check C1, T2 and S4; re-check of `214c601c`, lead rulings 1 to 3; constitution VI.)
 - **FR-061**: Staged builds MUST be ordered by their completion time, then by job id, and that one order MUST
   serve the seal's choice of the latest build and its cleanup (FR-058). The seal MUST take the chosen build's
-  staged check results in one atomic step. A result published before that step is judged for carry-forward. A
+  staged check results in one atomic step, inside its hold of the project lock (FR-060). A result admitted
+  before that step is judged for carry-forward, and every eligible result admitted before it MUST be carried. A
   result that would land after it MUST be refused with `staging.build_taken`, whose next action is a check of
   the sealed version (FR-067). A seal that is refused afterwards MUST hand the results back unchanged. The take
   and each result's admission MUST exclude each other through the project lock (FR-069): the writer admits a
-  result only while it holds that lock and finds `results/` by name, never through a folder handle it opened
-  before. The seal judges only the results it listed while it held the lock for the take; a result that appears
-  later isn't judged, and the cleanup removes it. (Source: plan-review C4; analyze check C4.)
+  result only while it holds that lock, finds the staged build and its `results/` by name, never through a
+  folder handle it opened before, and finds the build still in staging with no seal intent and no label claim
+  naming its build digest. When a seal intent or a label claim names that digest, the result MUST be refused
+  with `staging.build_taken`, even if the seal has since removed the build's folder. A build whose folder is
+  gone with no claim naming it is `staging.build_gone`. An admission that can't get the lock within the bound
+  MUST be refused with `storage.busy` and admit nothing. The seal holds the lock from its take through its
+  cleanup, so no result appears between the two, and it judges exactly the results it listed at the take.
+  (Source: plan-review C4; analyze check C4.)
 - **FR-062**: The seal MUST hash the bytes it writes into the version as it writes them, and the manifest MUST
   list those hashes. An output whose bytes differ from the staged build manifest MUST refuse the seal with
   `version.build_changed` and a rebuild as next action. A staged check result MUST be carried only when
@@ -723,7 +748,8 @@ seal the same label, merge them, and validate.
   (Source: plan-review S1; analyze check S1; ADR-0026; CWE-22.)
 - **FR-064**: A full disk or a cancellation during a publish, a `put` or a seal before its commit point MUST
   leave the target unpublished, remove its temp files and give a named refusal. After a seal's commit point,
-  FR-060 applies. The seal's result MUST report the bytes that staging still holds. (Source: plan-review S4;
+  FR-060 applies. The seal's result MAY report the bytes that staging still holds, from sizes it already knows;
+  it MUST NOT walk staging to count them. (Source: plan-review S4;
   analyze check S4; CWE-703; ADR-0026.) The caps on reads are fixed constants, not settings (ADR-0026 cut 8).
 - **FR-065**: A storage finding MUST name a path relative to the project when it is inside it, else the
   absolute path. It MUST escape control characters in a path or label. Folders and files use the default
@@ -746,7 +772,11 @@ seal the same label, merge them, and validate.
 - **FR-069**: One project lock, an exclusive `fcntl.flock` on `.benchhand/lock`, MUST be held across each
   mutating step listed in FR-045, a record transaction and a flow write. A wait over 10 s MUST refuse with
   `storage.busy`. A CAD run and an ordinary reader take no lock. A reader of several record files checks the
-  transaction generation before and after, and reads again once (005 FR-081). The held lock is passed down
+  transaction generation before and after, and reads again once (005 FR-081). A failure to take the lock that
+  isn't contention (for example, a file system with no advisory locks) MUST refuse without changing anything;
+  `storage.busy` is reserved for the wait timeout. A seal holds the lock from its policy check through its
+  staging cleanup (FR-060). A standalone staged build publication, check result admission, GC or staging
+  cleanup holds it for that one operation. The held lock is passed down
   as a value, so a nested step never takes it again. Processes of the previous release don't honour this
   lock: the user stops them before the first run of a build that contains it (ADR-0026, decision 5).
   (Source: analyze check C4, S2, S3 and S8; spec 001, FR-061; ADR-0026.)
@@ -785,8 +815,10 @@ seal the same label, merge them, and validate.
 - **Seal intent**: a file in a staged build's folder, written before the seal's commit point, that names the
   label, the version digest, the build digest and the checks the seal will carry, so recovery completes the
   seal without the database (FR-060).
-- **Project lock**: one exclusive `flock` on `.benchhand/lock`, held for one short mutating step, that keeps
-  two steps apart (FR-069).
+- **Project lock**: one exclusive `flock` on `.benchhand/lock` that keeps two mutating steps apart (FR-069). A
+  seal holds it from its policy check until its staging cleanup ends. A staged build's publication, a check
+  result's admission, a GC and a staging cleanup each hold it for their own operation. A record transaction and
+  a flow write hold it for their own duration.
 - **Staged check result**: a check's result on a staged build, kept in staging until a seal carries it into
   the version's sealed bundles.
 - **Work unit folder**: `.benchhand/work/<unit>/`, a parallel work unit's scratch copy of the record, with its
@@ -812,13 +844,14 @@ seal the same label, merge them, and validate.
   into a sealed folder afterwards stales 0 versions.
 - **SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.
 - **SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or
-  logs are lost, and the next tool call succeeds.
+  logs are lost, and the next call of an operation that doesn't need the job journal succeeds.
 - **SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every
   time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry
   point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the
   folder separately.
 - **SC-008**: In 5 runs of two seals started at once on one project, exactly one publishes, and the other is
-  refused with `storage.busy` or a label collision. 0 versions are overwritten or corrupt.
+  refused with `storage.busy` (it waited out the bound) or `version.label_taken` (it got the lock after the
+  first sealed its build), never `version.no_staged_build`. 0 versions are overwritten or corrupt.
 - **SC-009**: After a merge that brings two different seals of one label, validation reports the collision
   every time, and 0 versions are overwritten.
 - **SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest
@@ -830,7 +863,9 @@ seal the same label, merge them, and validate.
 - **SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the
   next seal completes it in 100% of 20 runs, with the state database present and with it deleted.
 - **SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published
-  build and never drops an admitted result.
+  build, and every eligible result admitted before the take is carried. Each admission either is admitted
+  before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound),
+  and no refused result appears in the version.
 
 ## Assumptions
 
