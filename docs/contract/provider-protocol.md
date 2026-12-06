@@ -8,7 +8,7 @@ This protocol is modelled on the slopvac 3.0 plugin protocol (`slopvac/docs/cont
 
 ## 1. Transport
 
-A provider is a separate program. The host starts it as a subprocess and speaks JSON-RPC 2.0 to it over the provider's stdin and stdout.
+A provider is a separate program. The host starts it as a subprocess and speaks JSON-RPC 2.0 to it over the provider's stdin and stdout. The protocol follows JSON-RPC 2.0, except that a request whose id is replayed or not acceptable gets an error with a null id (§8).
 
 - **Framing.** As in the Language Server Protocol, each message is `Content-Length: <n>\r\n\r\n<body>`. The body is one JSON object in UTF-8 without a BOM.
   - `Content-Length` is required and must not be repeated. A reader ignores every other header.
@@ -102,12 +102,12 @@ Any other notification method from the provider is dropped and logged once. In v
 ## 6. Artifacts and paths
 
 - Paths in requests are absolute. `projectRoot` and `outDir` are absolute directories.
-- A result that produces files lists them in `artifacts`, each with an absolute `path` under `outDir`, a `mediaType`, a `role` (for example `step`, `glb`, `png` or `report`), `bytes` and `sha256`. The host verifies that each path exists under `outDir` and that the size and digest match. A mismatch is `provider-output-invalid`.
-- The host moves accepted artifacts into the record, and is the only writer of `design/`.
+- A result that produces files lists them in `artifacts`, each with an absolute `path` under `outDir`, a `mediaType`, a `role` (for example `step`, `glb`, `png` or `report`), `bytes` and `sha256`. The host opens each listed path as a regular file beneath `outDir`, one path part at a time, without following a link at any part, and checks the size and digest while it copies the bytes into storage that the host controls. A link, a file that isn't regular, a path outside `outDir`, or a size or digest that differs is `provider-output-invalid`.
+- The host hands on the verified copy, never the provider's path, and the server is the only writer of the record.
 
 ## 7. Provider manifest
 
-Each provider ships a `benchhand-provider.toml`, validated against `contracts/provider/manifest.schema.json`. The host reads the manifest before spawning anything, and `benchhand doctor` checks it without starting the provider.
+Each provider ships a `benchhand-provider.toml`, validated against the published schema `https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json`. The host reads the manifest before spawning anything, and `benchhand doctor` checks it without starting the provider.
 
 ```toml
 name = "kernel-build123d"
@@ -133,7 +133,7 @@ name = "probe"
 summary = "Check the build123d environment."
 ```
 
-- `environment.kind = "uv"`: the host builds a uv environment from `requires-python` and `dependencies`, keyed by the resolved dependency set, so identical sets share one environment.
+- `environment.kind = "uv"`: the host builds a uv environment from the manifest's lock when it names one, and otherwise from `requires-python` and `dependencies`. The environment key covers every build input: the interpreter's exact version, the platform tag, the resolved dependency set and each pinned file. Providers with equal keys share one environment.
 - `environment.kind = "freecad"`: the provider runs under FreeCAD's own Python (`freecadcmd`) from a supported version ([ADR-0005](../adr/0005-freecad-supported-versions.md)). Pinned addons (`addons: [{url, commit}]`) join this environment, and so does a hashed lock of pure-Python dependencies (`environment.lock`, below): manifest schema 1.1.0 has them ([CAD-libraries decision D-45](../design/cad-libraries-2026-11-27.md)).
 - `environment.lock` (`uv` and `freecad`, optional) is `{path, sha256}`: a lock file of the resolved dependency set, with `path` relative to the provider package root. The environment builder checks the file's bytes against `sha256` before it installs, so a rebuild installs the same versions.
 - `environment.files` (`uv` and `freecad`, optional) lists the upstream files the provider needs, each as `{name, url, sha256}`. `name` is one path segment, unique in the list. `url` is an https URL. The environment builder downloads each file into the environment's files folder and keeps it only when the sha256 of its bytes matches. A failed download or a mismatch fails the build with `provider-environment-failed`, and the file isn't used. benchhand never rehosts these files.
@@ -142,7 +142,7 @@ summary = "Check the build123d environment."
 
 ## 8. Requests in flight, cancellation and timeouts
 
-- **Ids.** Request ids are integers counting up from 1, never reused on a connection. A response to an unknown id is ignored and logged. A request whose id is not above the connection's highest id so far is refused with an error response whose `id` is null. The host logs that response and ignores it, so the original request's own reply still settles that request.
+- **Ids.** Request ids are integers counting up from 1, never reused on a connection. A response to an unknown id is ignored and logged. A request whose id is not above the connection's highest id so far is refused with an error response whose `id` is null; this is the one exception to JSON-RPC 2.0's rule of echoing a detectable id. The host logs that response and ignores it, so the original request's own reply still settles that request.
 - **Concurrency.** The provider states `maxInFlight` in its reply. The host keeps at most that many requests pending, capped at 16.
 - **Cancellation.** The host sends `$/cancelRequest {id}`. The provider should stop and answer, with the result or with `request-cancelled`. A provider sends `request-cancelled` only once its work has stopped, and sends nothing more about that request. A provider that can't stop leaves the request pending. Cancellation is advisory: if there is no answer within the 5 s grace period, the host kills the process group. A reply that arrives during the grace period, a result or an error, ends the request with that reply.
 - **Timeouts.** The host owns every timeout. A hook's deadline comes from its manifest `timeouts` table, or else from the defaults below. Per-project overrides go in `benchhand.toml`. A hook's deadline starts once the provider's environment is ready, and before the request waits for a `maxInFlight` slot, so the slot wait counts against it and the environment wait doesn't. A deadline that passes before the host sends the request fails the request with `provider-timeout`, and the host doesn't send it.
@@ -157,14 +157,14 @@ summary = "Check the build123d environment."
 | `shutdown` reply | 5 s | `exit` is sent, then the kill rule applies. |
 | Exit after `exit` | 2 s | The process group is killed. |
 
-MCP-level deadlines are separate. A tool whose provider work can run past about 30 s returns a job handle or a task to the client (plan section 11, ADR-0018), while the provider request keeps running under these timers.
+MCP-level deadlines are separate. A tool whose provider work can run past about 30 s returns a job handle to the client (plan section 11, ADR-0018), while the provider request keeps running under these timers.
 
 ## 9. Compatibility
 
 - Each side drops the properties that the schema doesn't define in what it receives, before it validates the rest, and never sends fields that aren't in the negotiated version's schema. The runtime validators enforce this in both directions ([ADR-0017](../adr/0017-contracts.md)). A violation is a typed error with the schema path, and nothing is coerced.
 - `provider.codeDigest` in the `initialize` reply is provenance that the provider reports, and nobody attests it. The host doesn't verify it. A consumer never treats an absent digest as a match.
 - A new hook, feature, optional field or error code is a minor change. Removing or retyping anything needs a new major protocol version.
-- The schema's `x-version` is separate from the wire `protocolVersion`: schema 1.2.0, wire protocol 1. Schema 1.2.0 narrowed the `cli/run` params before the first release and before any peer implemented that hook, so the wire protocol stays 1 ([versioning](versioning.md#version-bumps)).
+- The schema's `x-version` is separate from the wire `protocolVersion`: schema 1.2.1, wire protocol 1. Schema 1.2.0 narrowed the `cli/run` params before the first release and before any peer implemented that hook, so the wire protocol stays 1 ([versioning](versioning.md#version-bumps)).
 
 ## 10. Error codes
 
