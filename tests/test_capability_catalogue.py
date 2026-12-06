@@ -798,4 +798,5 @@ def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
     assert not uncovered & {"middleware-chain", "provider-host"}
     rows = {command["name"]: command for command in catalogue.cli}
     mounted = [rows[name] for name in ("<provider> <cmd>", "<provider> <admin-cmd>")]
-    assert [(row["access"], row["role"]) for row in mounted] == [("read", "provider"), ("admin", "provider")]
+    assert [(row["access"], row["role"]) for row in mounted] == [("read", "provider"), ("admin", "admin")]
+    assert [row.get("descriptor") for row in mounted] == [None, "provider.cli_admin"]

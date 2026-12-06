@@ -165,6 +165,60 @@
     },
     {
       "descriptor": {
+        "name": "provider.cli",
+        "title": "Run a provider's diagnostic subcommand",
+        "description": "Starts the named provider in its environment and runs one of its `read` subcommands through the provider protocol's `cli/run` hook. Changes no record file, sealed output, release or flow state. The provider must be installed, and must declare the subcommand with access `read`.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliReadInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
+        "version": "1.2.1"
+      },
+      "input_schema": "provider.cli.input.schema.json",
+      "output_schema": "provider.cli.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "provider.cli_admin",
+        "title": "Run a provider's environment subcommand",
+        "description": "Starts the named provider in its environment and runs one of its `admin` subcommands through `cli/run`. Changes only that provider's own environment, and no record file, sealed output, release or flow state. Runs only from the command line. The provider must declare the subcommand with access `admin`.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": false,
+          "open_world": true
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliAdminInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
+        "version": "1.2.1"
+      },
+      "input_schema": "provider.cli_admin.input.schema.json",
+      "output_schema": "provider.cli_admin.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "provider.trust",
         "title": "Trust a provider manifest",
         "description": "Reads the provider manifest at one location and reports its name and the SHA-256 of its bytes. With consent and the SHA-256 the user saw, pins that location and digest in the user's benchhand.toml. A new pin replaces a stale one. Refuses, writing nothing, when the manifest's bytes differ from the digest the user saw. Needs a terminal. Starts, builds, installs and downloads nothing.",
