@@ -24,7 +24,7 @@ from benchhand_core.jobs.identity import Unsupported, process_identity, require_
 from benchhand_core.jobs.supervisor import SUPERVISOR_SCRIPT
 
 DEFAULT_GRACE_SECONDS = 2.0  # TERM to KILL
-_STOP_MARGIN_SECONDS = 5.0  # beyond the grace, for a stuck supervisor to end before it is killed
+STOP_MARGIN_SECONDS = 5.0  # beyond the grace, for a stuck supervisor to end before it is killed
 
 
 class SupervisedProcess:
@@ -103,19 +103,35 @@ def supervisor_argv(grace_seconds: float, status_fd: int, command: Sequence[str]
     ]
 
 
-def await_start(supervisor: subprocess.Popen[bytes], status_fd: int, program: str) -> None:
-    """Read the supervisor's start report from `status_fd`, and close it. Raises OSError, with the
-    errno the supervisor reported when it has one, when the command did not start."""
-    with os.fdopen(status_fd, encoding="utf-8", errors="replace") as status:
-        line = status.readline().strip()
-    if line == "started":
-        return
-    code = supervisor.wait()
+def await_start(supervisor: subprocess.Popen[bytes], status_fd: int, program: str) -> int:
+    """`read_start`, and close `status_fd`."""
+    try:
+        return read_start(supervisor, status_fd, program)
+    finally:
+        os.close(status_fd)
+
+
+def read_start(supervisor: subprocess.Popen[bytes], status_fd: int, program: str) -> int:
+    """Read the supervisor's start report from `status_fd` and leave the fd open. Returns the id of
+    the process group the command runs in. Raises OSError, with the errno the supervisor reported
+    when it has one, when the command did not start."""
+    line = _read_line(status_fd)
     kind, _, rest = line.partition(" ")
+    if kind == "started" and rest.isdecimal():
+        return int(rest)
+    code = supervisor.wait()
     number, _, message = rest.partition(" ")
     if kind == "error" and number.isdecimal() and int(number) > 0:
         raise OSError(int(number), message, program)
     raise OSError(f"the supervisor ended with status {code} before it started {program}")
+
+
+def _read_line(fd: int) -> str:
+    """One line from `fd`, read a byte at a time so that nothing after it is consumed."""
+    data = bytearray()
+    while not data.endswith(b"\n") and (byte := os.read(fd, 1)):
+        data += byte
+    return data.decode("utf-8", errors="replace").strip()
 
 
 def stop_supervisor(supervisor: subprocess.Popen[bytes], grace_seconds: float) -> int:
@@ -125,7 +141,7 @@ def stop_supervisor(supervisor: subprocess.Popen[bytes], grace_seconds: float) -
     if supervisor.returncode is None:
         try:
             supervisor.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
-            return supervisor.wait(timeout=grace_seconds + _STOP_MARGIN_SECONDS)
+            return supervisor.wait(timeout=grace_seconds + STOP_MARGIN_SECONDS)
         except subprocess.TimeoutExpired:
             supervisor.kill()  # the supervisor's anchor then kills the group
     return supervisor.wait()
