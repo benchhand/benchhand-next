@@ -10,7 +10,8 @@ through `.done`, so between benchhand writers the hash check and the replace are
 
 1. **Recover.** Before the call reads or validates anything, `write` settles what an interrupted record transaction
    left (`record.store.settle_journal`, spec 005 FR-081), under the lock it already holds, so a record
-   journal's restore never lands over this call's commit. A lock wait that runs out, `record.busy`, or a settle
+   journal's restore never lands over this call's commit. A lock wait that runs out, `storage.busy` (spec 003
+   FR-069), or a settle
    that refuses, `record.transaction_unrecoverable` for a journal that can't be restored, is the call's primary
    result: `write` raises it as `JournalRefusedError` before any snapshot read, any decision-id allocation and
    the flow's own recovery, so no caller judges or publishes anything (PR #184 review r3). It then settles the
@@ -113,7 +114,7 @@ from benchhand_core.record.store import (
     record_lock,
     settle_journal,
 )
-from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.storage.lock import BUSY, ProjectLock
 
 _CHANGED = "this file changed after the call read it"
 _STALE_PARENT = "another flow write settled after the call read the record"
@@ -202,7 +203,7 @@ def _conflicts(paths: Iterable[str], message: str) -> tuple[Finding, ...]:
 
 class JournalRefusedError(RecordError):
     """The project lock or the settle of a record journal, a write session's first steps, refused the session:
-    `record.busy` for a lock wait that ran out, or the recovery's own refusal, such as
+    `storage.busy` for a lock wait that ran out (spec 003, FR-069), or the recovery's own refusal, such as
     `record.transaction_unrecoverable`. `WriteBoundary.write` raises it before it reads a file, the parent or a
     decision id, so the refusal is the call's one result and nothing is judged or published (PR #184 review r3).
     Its findings are the settle's own."""
@@ -216,10 +217,10 @@ class JournalRefusedError(RecordError):
 
 
 def _hold_lock(stack: contextlib.ExitStack, at: ProjectAnchor) -> ProjectLock:
-    """Take the project lock on `stack`; a wait that runs out, or another failure to take it, raises
-    `JournalRefusedError`."""
+    """Take the project lock on `stack`; a wait that runs out, `storage.busy`, or another failure to take it,
+    raises `JournalRefusedError`."""
     try:
-        return stack.enter_context(record_lock(at.path))
+        return stack.enter_context(record_lock(at.path, busy_code=BUSY))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
 
@@ -326,6 +327,22 @@ def _effects_at(root: Root, path: str) -> Iterator[tuple[Commit, bool]]:
             yield commit, _status(root, key, states[key]) is DecisionStatus.effective
 
 
+def unsettled_effect_at(root: Root, path: str, states: Mapping[str, CommitState]) -> bool:
+    """Whether a commit of `states` is unsettled and has an effect at `path`, or is unsettled and can't be read.
+    Its swap may be between the set-aside and `.done`, where the target's bytes and the commit markers don't
+    agree, so a lock-free reader of `path` doesn't take that sample as settled. S13's settler replaces this rule."""
+    for key, state in states.items():
+        if state is not CommitState.unsettled:
+            continue
+        try:
+            commit = read_commit(root, key)
+        except _UNREADABLE:
+            return True
+        if path in commit.effects:
+            return True
+    return False
+
+
 def _check_effects(state: ReadState, effects: Mapping[str, str]) -> None:
     for path in effects:
         if path not in FLOW_EFFECT_DOCUMENTS:
@@ -428,9 +445,9 @@ class WriteBoundary:
 
     def recover(self) -> Recovery | None:
         """Settle a record journal and then the newest commit under the project lock, as a write's recovery does,
-        and report the commit's. A lock wait that runs out raises `record.busy`, and a record journal that can't be
-        restored its `RecordTransactionError`; the commit is then left as it is."""
-        with project_anchor(self.root) as at, record_lock(at.path) as lock:
+        and report the commit's. A lock wait that runs out raises `storage.busy`, and a record journal that can't
+        be restored its `RecordTransactionError`; the commit is then left as it is."""
+        with project_anchor(self.root) as at, record_lock(at.path, busy_code=BUSY) as lock:
             settle_journal(at.fd, at.path, lock, self.journal_limits)
             return dataclasses.replace(self, root=at)._recover()
 

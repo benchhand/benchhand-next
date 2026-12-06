@@ -888,12 +888,12 @@ print("committed", flush=True)
 project lock, until its input closes."""
 
 
-def test_a_migration_that_meets_a_live_record_writer_gives_record_busy_before_it_reads_or_judges(
+def test_a_migration_that_meets_a_live_record_writer_gives_storage_busy_before_it_reads_or_judges(
     legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #184 review r3, medium, as the policy change (spec 001 FR-061): a child holds a record transaction of
     assembly.yaml mid-way, with the project lock. `migrate` waits out the lock's bound, here shortened, and gives
-    exactly one record.busy with a refused preview and no write: its write session's lock refuses before it reads
+    exactly one storage.busy with a refused preview and no write: its write session's lock refuses before it reads
     a file or judges the preview again. Every file is byte-identical."""
     monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
     facts = facts_of(legacy)
@@ -930,7 +930,7 @@ def test_a_migration_that_meets_a_live_record_writer_gives_record_busy_before_it
 
     assert outcome.write is None and not outcome.written
     assert [(finding.code, finding.path) for finding in outcome.findings] == [
-        ("record.busy", ".benchhand/lock")
+        ("storage.busy", ".benchhand/lock")
     ]
     assert outcome.preview.status is PreviewStatus.refused
     assert judged == []
@@ -995,15 +995,15 @@ def unlisted_decisions(root: Path, elsewhere: Path) -> None:
 
 
 @pytest.mark.parametrize("listing", ["plain", "would-refuse"])
-def test_a_migration_that_meets_a_live_record_writer_lists_no_decision_before_its_one_record_busy(
+def test_a_migration_that_meets_a_live_record_writer_lists_no_decision_before_its_one_storage_busy(
     legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, listing: str
 ) -> None:
     """PR #184 review r4, P1 (spec 001 FR-061, spec 005 FR-081): the migration listed the decision files before
     its write session settled the record journal, so that listing could refuse first. A child holds a record
     transaction of assembly.yaml mid-way with the project lock. `migrate` waits out the lock's bound, here
-    shortened, and gives exactly one record.busy, with a refused preview and no write, and it lists no decision
+    shortened, and gives exactly one storage.busy, with a refused preview and no write, and it lists no decision
     file and judges nothing: `would-refuse` makes the decision folder a link the listing refuses, and the
-    listing's refusal never stands in for record.busy. Every file of the project is byte-identical."""
+    listing's refusal never stands in for storage.busy. Every file of the project is byte-identical."""
     monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
     facts = facts_of(legacy)
     shown = preview(legacy, hybrid, facts)
@@ -1025,7 +1025,7 @@ def test_a_migration_that_meets_a_live_record_writer_lists_no_decision_before_it
 
     assert outcome.write is None and not outcome.written
     assert [(finding.code, finding.path) for finding in outcome.findings] == [
-        ("record.busy", ".benchhand/lock")
+        ("storage.busy", ".benchhand/lock")
     ]
     assert outcome.preview.status is PreviewStatus.refused
     assert (listed, judged) == ([], [])

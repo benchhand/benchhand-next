@@ -1039,12 +1039,12 @@ def test_folders_an_interrupted_writer_made_are_flushed_before_the_first_replace
 # --- round 2: the boundary meets a live record writer -----------------------------------------------------------
 
 
-def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_one_record_busy(
+def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_one_storage_busy(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #184 review r2, medium (bhn-6rao): a child holds a record transaction of assembly.yaml mid-way, with the
     project lock and its journal. A publication through the real write boundary in a thread here waits out the
-    lock's bound, here shortened, and is refused with exactly one record.busy naming the lock; it publishes
+    lock's bound, here shortened, and is refused with exactly one storage.busy naming the lock; it publishes
     nothing and changes no file. The child then commits."""
     short_lock_wait(monkeypatch)
     writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
@@ -1066,8 +1066,8 @@ def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_
     assert len(results) == 1 and isinstance(results[0], tuple), results
     outcome, _, settled = results[0]
     assert not outcome.written
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.busy", LOCK_PATH)]
-    assert settled == ["record.busy"]
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("storage.busy", LOCK_PATH)]
+    assert settled == ["storage.busy"]
     assert after == before
     assert published == {}
     assert (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") == writes[ASSEMBLY]
@@ -1558,12 +1558,12 @@ def session_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return ran
 
 
-def test_a_publication_that_meets_a_live_record_writer_gives_record_busy_before_it_reads_or_allocates(
+def test_a_publication_that_meets_a_live_record_writer_gives_storage_busy_before_it_reads_or_allocates(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #184 review r3, medium (spec 001 FR-061): the project's decision ids are exhausted, and a child holds a
     record transaction of assembly.yaml mid-way, with the project lock. A publication through the real write
-    boundary waits out the lock's bound, here shortened, and gives exactly one record.busy, not
+    boundary waits out the lock's bound, here shortened, and gives exactly one storage.busy, not
     decision.ids_exhausted: the lock refuses first, and the session reads no file, parent or decision id and runs
     no flow recovery. Every file is byte-identical."""
     short_lock_wait(monkeypatch)
@@ -1579,8 +1579,8 @@ def test_a_publication_that_meets_a_live_record_writer_gives_record_busy_before_
         after = tree(lamp_arm)
         assert finish(process).startswith("committed")
 
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.busy", LOCK_PATH)]
-    assert not outcome.written and read == {} and settled == ["record.busy"]
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("storage.busy", LOCK_PATH)]
+    assert not outcome.written and read == {} and settled == ["storage.busy"]
     assert ran == []
     assert after == before
     assert commit_states(lamp_arm) == {}

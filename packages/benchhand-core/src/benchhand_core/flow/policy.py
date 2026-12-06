@@ -76,6 +76,7 @@ from benchhand_core.flow.boundary import (
     WriteOutcome,
     WriteSession,
     effective_from,
+    unsettled_effect_at,
 )
 from benchhand_core.flow.commits import commit_states
 from benchhand_core.flow.definition import Flow, RuleListKind
@@ -107,6 +108,7 @@ from benchhand_core.record.store import (
     READ_PASSES,
     decoded_text,
     document_from_text,
+    read_inconsistent,
     settled_transaction_state,
     transaction_state,
 )
@@ -252,7 +254,7 @@ class PolicyChangeOutcome:
     records: tuple[Finding, ...] = ()
     """What the write session's settle of a record journal did before it (spec 005, FR-081), apart from the call's
     own outcome on every path its session ran: `record.transaction_recovered` when it restored one, beside a
-    success too, or the refusal, `record.busy` or the recovery's own, that is then the call's one result."""
+    success too, or the refusal, `storage.busy` or the recovery's own, that is then the call's one result."""
 
 
 @dataclass(frozen=True)
@@ -490,14 +492,22 @@ def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
     """design/policy.yaml's bytes as a reader takes them (FR-061), with the commit state as one snapshot, read
     without a lock and creating nothing. Each pass samples the record transaction state, a journal check and then
     the generation (spec 005, FR-081), and the flow's commit state, before and after it reads the bytes; a pass
-    that saw either change is read once more. A journal open at a pass's start raises its
-    `RecordTransactionError`, and a change during both passes raises `_ChangedWhileRead`."""
+    that saw either change is read once more. A pass that saw an unsettled commit with an effect at the policy is
+    read once more too: its swap may be between the set-aside and `.done`, where equal markers don't mean the
+    bytes were settled. S13's settler replaces that rule. A journal open at a pass's start raises its
+    `RecordTransactionError`. When the last pass saw the record transaction state change it raises
+    `record.read_inconsistent`, and when it saw only the flow change or unsettled, `_ChangedWhileRead`."""
     read = _policy_bytes(limits)
+    records_changed = False
     for _ in range(READ_PASSES):
-        before = settled_transaction_state(at.fd), commit_states(at)
+        records, commits = settled_transaction_state(at.fd), commit_states(at)
         raw = effective_from(at, POLICY, read(at, POLICY))
-        if (transaction_state(at.fd), commit_states(at)) == before:
+        records_changed = transaction_state(at.fd) != records
+        flow_changed = commit_states(at) != commits or unsettled_effect_at(at, POLICY, commits)
+        if not (records_changed or flow_changed):
             return raw
+    if records_changed:
+        raise read_inconsistent()
     raise _ChangedWhileRead
 
 
@@ -518,8 +528,9 @@ class PolicyService:
         """The effective policy, from design/policy.yaml as a reader takes it (FR-061), or the findings that refuse
         the file or the override, at most `flow.max_issues` of them and then one with the count of the rest. It
         reads the bytes and the commit state as one snapshot (`_policy_snapshot`), so a relaxation whose commit
-        was superseded is never read, and it writes nothing. A write during both of its passes gives
-        `flow.write.conflict`, and a record transaction open when a pass starts `record.transaction_open`."""
+        was superseded is never read, and it writes nothing. A flow write during or unsettled through both of its
+        passes gives `flow.write.conflict`, a record transaction during both `record.read_inconsistent`, and a
+        record transaction open when a pass starts `record.transaction_open`."""
         declared = _declared(self.flow)
         refused = _override_refusals(self.mode_override, declared)
         try:
@@ -531,7 +542,7 @@ class PolicyService:
             )
         except _READ_FAILURES as failure:
             return PolicyLoad(None, _capped((*_read_refusal(failure, self.limits), *refused), self.limits))
-        except RecordError as failure:  # an open, or unreadable, record transaction state
+        except RecordError as failure:  # an open, changing or unreadable record transaction state
             return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits))
         policy, findings = _read(raw, declared, self.limits)
         if findings or refused:
@@ -544,8 +555,8 @@ class PolicyService:
         change the load would refuse, and any change while the policy file itself is refused.
 
         One write session settles any unsettled commit, then reads the policy under `flow.max_file_bytes`, before
-        the call judges the request. A record journal settle that refuses, `record.busy` or the recovery's own
-        refusal, is the call's one result, before the policy is read, an id allocated or the change judged. Every outcome carries that session's recovery apart from its own result, a
+        the call judges the request. A lock wait that runs out, `storage.busy`, or a record journal settle that
+        refuses, the recovery's own refusal, is the call's one result, before the policy is read, an id allocated or the change judged. Every outcome carries that session's recovery apart from its own result, a
         refused or failed read of the policy included; a recovery that finds a conflict refuses the call. A read
         failure gives `flow.policy.unreadable`, and a failure of the commit's own write still raises. The change
         is made on the bytes the write session read, the bytes its publish checks again, so a save after that

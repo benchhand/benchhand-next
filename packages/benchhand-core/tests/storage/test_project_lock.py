@@ -18,12 +18,14 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.storage import lock as lock_module
+from benchhand_core.storage.inside import PathOutsideRootError
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
 from record_support import convert
 
@@ -90,6 +92,34 @@ def test_the_lock_is_taken_once_its_holder_releases_it_within_the_bound(tmp_path
 
 
 @pytest.mark.usefixtures("short_wait")
+def test_a_release_after_the_deadline_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #226 review r1: the waiter's clock is a fake one, which each sleep advances. The holder releases the lock
+    once a sleep reaches the deadline, before the waiter's next attempt; the waiter refuses all the same, and no
+    sleep runs past the deadline."""
+    now = [0.0]
+    slept: list[float] = []
+    with holder(tmp_path) as process:
+        assert process.stdin is not None
+
+        def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            now[0] += seconds
+            if now[0] >= SHORT_WAIT and process.poll() is None:
+                process.stdin.close()  # type: ignore[union-attr]
+                assert process.wait(WAIT) == 0
+
+        monkeypatch.setattr(lock_module, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+        with pytest.raises(StorageBusyError), ProjectLock.hold(tmp_path):
+            pass
+
+    assert process.returncode == 0  # it released before the refusal
+    assert now[0] == pytest.approx(SHORT_WAIT)  # the last sleep stopped at the deadline
+    assert max(slept) <= lock_module._POLL_SECONDS
+
+
+@pytest.mark.usefixtures("short_wait")
 def test_a_holder_killed_leaves_nothing_to_clear(tmp_path: Path) -> None:
     """The kernel drops the flock with its process, so a crash never leaves a stale lock behind."""
     with holder(tmp_path) as process:
@@ -109,6 +139,36 @@ def test_the_lock_makes_the_machine_folder_but_never_the_project_folder(tmp_path
     with pytest.raises(FileNotFoundError), ProjectLock.hold(absent):
         pass
     assert not absent.exists()
+
+
+@pytest.mark.parametrize("link", [".benchhand", ".benchhand/lock"])
+def test_a_lock_path_that_resolves_outside_the_project_is_refused_creating_nothing(
+    tmp_path: Path, link: str
+) -> None:
+    """Spec 003 FR-063: `.benchhand`, or its lock file, is a link that resolves outside the project. Taking the
+    lock refuses before it creates or opens anything, there or in the project."""
+    root, outside = tmp_path / "project", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    if link == ".benchhand/lock":
+        (root / ".benchhand").mkdir()
+    (root / link).symlink_to(outside / "target")
+    before = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*"))
+
+    with pytest.raises(PathOutsideRootError), ProjectLock.hold(root):
+        pass
+
+    assert sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*")) == before
+    assert list(outside.iterdir()) == []
+
+
+def test_a_machine_folder_linked_inside_the_project_is_followed(tmp_path: Path) -> None:
+    """A link that resolves inside the project stays allowed (ADR-0026): the lock file is made where it leads."""
+    (tmp_path / "machine").mkdir()
+    (tmp_path / ".benchhand").symlink_to(tmp_path / "machine")
+
+    with ProjectLock.hold(tmp_path):
+        assert (tmp_path / "machine" / "lock").is_file()
 
 
 def test_a_lock_is_passed_down_only_while_it_is_held_and_only_to_its_own_project(tmp_path: Path) -> None:

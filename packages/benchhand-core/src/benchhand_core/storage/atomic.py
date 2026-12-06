@@ -79,13 +79,17 @@ def write_atomic(path: Path, data: bytes) -> None:
 
 def make_dirs(path: Path) -> None:
     """Create the folder `path` and each missing folder above it, top down, and sync the parent of each one
-    created, so it is on disk before anything goes into it. A folder that already exists is left as it is."""
+    created, so it is on disk before anything goes into it. A folder that already exists is left as it is; a
+    file or anything else at one of the names raises `FileExistsError`."""
     missing: list[Path] = []
     current = path
     while not current.is_dir():
         missing.append(current)
         current = current.parent
     for folder in reversed(missing):
-        with contextlib.suppress(FileExistsError):  # another process made it first
+        try:
             folder.mkdir()
+        except FileExistsError:
+            if not folder.is_dir():  # another process made it first, or something else holds the name
+                raise
         sync_folder(folder.parent)

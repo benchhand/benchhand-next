@@ -800,8 +800,13 @@ def read_record(root: Path) -> RecordRead:
                 return read
     except RecordTransactionError as refusal:
         return RecordRead(errors=[refusal])
+    return RecordRead(errors=[read_inconsistent()])
+
+
+def read_inconsistent() -> RecordTransactionError:
+    """`record.read_inconsistent`: the transaction state changed during each of a reader's passes (FR-081)."""
     message = "the record changed twice while it was read, so no one state of it was read"
-    return RecordRead(errors=[RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)])
+    return RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)
 
 
 def _read_once(root: Path) -> RecordRead:
@@ -1056,14 +1061,15 @@ FLOW_EFFECT_DOCUMENTS = frozenset({documents.PRODUCT.path, documents.POLICY.path
 
 
 @contextlib.contextmanager
-def record_lock(root: Path) -> Iterator[ProjectLock]:
+def record_lock(root: Path, *, busy_code: str | None = None) -> Iterator[ProjectLock]:
     """Hold the project lock of `root` (spec 003, FR-069) for a record writer. A wait that runs out gives
-    `record.busy` (FR-081), and any other failure to take it a fixed message with its errno's name."""
+    `record.busy` (FR-081), or `busy_code` when the caller passes one, as a flow write passes `storage.busy`, and
+    any other failure to take it a fixed message with its errno's name."""
     with contextlib.ExitStack() as stack:
         try:
             held = stack.enter_context(ProjectLock.hold(root))
         except StorageBusyError as busy:
-            raise RecordError(LOCK_PATH, busy.finding().message, code=BUSY) from None
+            raise RecordError(LOCK_PATH, busy.finding().message, code=busy_code or BUSY) from None
         except OSError as failure:
             raise RecordError(LOCK_PATH, _write_failure(failure)) from None
         yield held
