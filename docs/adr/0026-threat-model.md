@@ -27,12 +27,12 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
 2. **What stays.** Common practice that keeps the CAD workflow resilient:
    - atomic writes (a temp file, fsync, rename, then a folder fsync) and the record transaction's journal, so a crash leaves a save whole or absent;
    - coherent reads: a reader of several record files checks the transaction generation before and after, and reads again once;
-   - one project lock, an exclusive `flock` on `.benchhand/lock` with a bounded wait, held by every mutating step and never by a CAD run or a reader;
+   - one project lock, an exclusive `flock` on `.benchhand/lock` with a bounded wait, held by every mutating step and never by a CAD run or an ordinary reader. The one exception is legacy recovery: while legacy flow state exists, the first flow read runs the locked settler first (cut 4), and if recovery can't run it refuses rather than serve unsettled state;
    - containment of user-named paths: a path resolves inside its allowed root, or it is refused;
    - reads of regular files only, up to fixed caps, so a FIFO or a huge file can't hang a read or exhaust memory;
    - subprocesses run as argv, with no shell and with a timeout;
    - child-process cleanup: a provider's process group gets TERM, a grace period, then KILL, and is reaped;
-   - credentials kept out of diagnostics: code never writes a credential into a log, finding or message, and a provider gets only the variables it is given (cut 9). benchhand doesn't scan for secrets or mask them; gitleaks covers the repository;
+   - credentials kept out of diagnostics: code never puts a value it handles as a credential into a log, finding or message, and a provider gets only the variables it is given (cut 9). Provider output and bounded input excerpts are shown as they are, not scanned or rewritten, and gitleaks covers the repository;
    - schema validation of every contract-shaped input (ADR-0017);
    - gitleaks, osv-scanner and CodeQL in CI, beside actionlint, zizmor, pinact, the release gate, provenance and REUSE.
 3. **What goes, by class.**
@@ -55,7 +55,7 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
 6. **Binding cuts.** These settle the points left open in the cut plan's review.
    1. Provider authority stays. Runnable providers come only from installed plugins and the user's `providers.manifests`. A project's file narrows the set with `providers.select` and authorizes nothing. All other settings follow plain precedence.
    2. `benchhand provider trust` and the pins go. A pinned entry is read as its path, and `settings.provider_pin_ignored` is reported once per process. The notice writes no marker file, so `doctor` leaves `HOME` unchanged (009 SC-003).
-   3. Coherent reads use the generation check, not a shared lock. Readers stay lock-free and work on read-only clones.
+   3. Coherent reads use the generation check, not a shared lock. Ordinary readers stay lock-free and work on read-only clones; the legacy settler of cut 4 is the one locked step a flow read can trigger.
    4. Legacy flow state under `.benchhand/flow/commits/` is settled automatically, under the lock, on the first flow read or write. A state the settler can't decide refuses with `flow.legacy_state_unresolved` and a manual fix. The settler is deleted one release later.
    5. The lock path is `.benchhand/lock` (decision 5).
    6. GC skips an unreferenced object younger than 24 hours. That replaces pins and leases.
@@ -65,7 +65,7 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
    10. A finding quotes scalar values only, cut to the quote bound, and never a whole object or array. There is no credential-name exception.
    11. The audit records an unknown tool as `unknown_tool: true`, with no name and no hash.
    12. `config/trust` is deleted before the `v0.3.0` tag. If the tag comes first, the schema ships deprecated, with no consumers.
-   13. A contract that breaks gets one version bump per release cycle, made by the first slice that breaks it (ADR-0017). While benchhand is pre-release no contract moves to 1.0: a break on a 0.x contract bumps the minor version, and the breaking-change check accepts that (semver §4).
+   13. A contract that breaks gets one version bump per release cycle, made by the first slice that breaks it. While benchhand is pre-release no contract moves to 1.0: a break on a 0.x contract bumps the minor version, and the breaking-change check accepts that (semver §4). This overrides ADR-0017's major-bump rule for 0.x contracts; slice S4 updates the check.
    14. PR #196 (folder fences) closes after the storage specs and the project lock land. The seal implementation bead carries the admission race test.
    15. A record journal in format `/1` has no after-state. Its one-time recovery after the upgrade restores as today, without the conflict check.
 
