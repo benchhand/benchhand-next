@@ -70,7 +70,7 @@ RECIPES: dict[str, str] = {
     "c9-yaml-tag-before-secret": f"kind: !!str Secret\ndata:\n  db: {MARK}",
 }
 MEDIUMS: dict[str, str] = {
-    "m2-hockey-puck": "hockeyPuck=assembly",
+    "m2-hockey-puck": "hockey" + "Puck=" + "assembly",
     "m3-private-use": "a \ue000 b",
 }
 
