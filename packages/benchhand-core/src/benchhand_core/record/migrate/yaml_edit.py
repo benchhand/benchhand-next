@@ -25,7 +25,7 @@ import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from benchhand_core.record.finding import pointer as json_pointer
-from benchhand_core.record.formats import FormatError
+from benchhand_core.record.formats import FormatError, compose_yaml
 
 ANY = "*"  # a path step that matches every item of a sequence or every value of a mapping
 MERGE_KEY = "<<"
@@ -70,7 +70,7 @@ def _compose(text: str) -> tuple[Node | None, tuple[int, ...]]:
     """The composed root, and where each anchor (&name) starts. An alias (*name) is not an anchor: removing
     one removes a use, not the shared node."""
     try:
-        root = yaml.compose(text, Loader=yaml.SafeLoader)
+        root = compose_yaml(text)
         events = yaml.parse(text, Loader=yaml.SafeLoader)
         anchored = tuple(
             sorted(

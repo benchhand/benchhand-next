@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -45,12 +45,8 @@
       "$ref": "#/$defs/AssemblySettings"
     },
     "record": {
-      "description": "The record table, the bounds of the record files that validate reads (spec 007, FR-040 and FR-041; research R16)",
+      "description": "The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)",
       "$ref": "#/$defs/RecordSettings"
-    },
-    "evidence": {
-      "description": "The evidence table, the bounds of the evidence that validate and the assessment read (spec 007, FR-041; research R16)",
-      "$ref": "#/$defs/EvidenceSettings"
     },
     "chain": {
       "description": "The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)",
@@ -91,7 +87,7 @@
         "excerpt_max_chars": 400
       },
       "record": {
-        "max_bom_rows": 2000
+        "quote_max_chars": 200
       },
       "audit": {
         "retention_days": 60
@@ -290,78 +286,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_matrix_bytes": {
-          "description": "The largest verification matrix, in bytes (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 4194304
-        },
-        "max_matrix_rows": {
-          "description": "The most rows of the verification matrix (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 10000
-        },
-        "max_bom_bytes": {
-          "description": "The largest bom.csv, in bytes (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 2097152
-        },
-        "max_bom_rows": {
-          "description": "The most rows of bom.csv (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 5000
-        },
-        "max_document_bytes": {
-          "description": "The largest other record file, in bytes (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 4194304
-        },
-        "max_document_depth": {
-          "description": "How many levels a record file may nest (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 64
-        },
-        "max_part_folders": {
-          "description": "The most part folders a record may hold (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 5000
-        },
-        "max_journal_entries": {
-          "description": "The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 10000
-        },
-        "max_journal_bytes": {
-          "description": "The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 67108864
-        },
         "quote_max_chars": {
           "description": "The most characters of a quote a finding shows (spec 007, FR-040)",
           "type": "integer",
           "minimum": 1,
           "default": 120
-        }
-      }
-    },
-    "EvidenceSettings": {
-      "description": "The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "yaml_aliases": {
-          "description": "The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 1000
         }
       }
     },

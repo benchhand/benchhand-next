@@ -518,8 +518,7 @@ def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
     its folder, which the loader refuses before it reads (``settings.outside_roots``), it isn't UTF-8 text or valid
     TOML (``settings.parse_error``), or it can't be checked as a whole (``settings.invalid_value``). Each leaves
     every setting the file may set unknown, a limit the user lowered there included, so only a missing file gives
-    the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). It is the same
-    rule the store's ``journal_settings_refusal`` refuses a save on. The finding names the file alone, never its
+    the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). The finding names the file alone, never its
     text. The config reporter, ``doctor``, is exempt: it reports each finding itself."""
     if reports_config(argv):
         return

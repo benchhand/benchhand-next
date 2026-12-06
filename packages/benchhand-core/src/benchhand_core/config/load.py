@@ -77,6 +77,16 @@ spec 009 data-model.md)."""
 RETIRED_KEYS: dict[KeyPath, str] = {
     ("jobs", "max_arguments_bytes"): "the chain's argument bound applies (spec 011, FR-069)",
     ("jobs", "result_max_bytes"): "a job's result is capped at a fixed 8 MiB",
+    ("record", "max_matrix_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_matrix_rows"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_bom_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_bom_rows"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_document_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_document_depth"): "a record YAML file may nest to a fixed 64 levels",
+    ("record", "max_part_folders"): "the number of part folders is not bounded",
+    ("record", "max_journal_entries"): "a record transaction's journal has a fixed bound",
+    ("record", "max_journal_bytes"): "a record transaction's journal has a fixed bound",
+    ("evidence", "yaml_aliases"): "a record YAML file may use a fixed 1000 aliases",
 }
 """The keys of ``benchhand.toml`` that were settings once and are no longer, each with what replaced it. The
 loader removes each from its file before the contract check and warns with ``settings.retired_key``, so an older
@@ -476,6 +486,10 @@ def _without_retired(
         if not isinstance(table, dict) or parts[-1] not in table:
             continue
         del table[parts[-1]]
+        if not table and len(parts) == 2:
+            del data[
+                str(parts[0])
+            ]  # an empty table says what a missing one does, and the contract may lack it
         at = locate(positions, parts)
         place = _Place(
             line=at.line if at else None, column=at.column if at else None, pointer=_pointer(parts)

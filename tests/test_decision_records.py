@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.record.formats import FormatError, split_front_matter
-from benchhand_core.record.store import decision_from_text, record_yaml_bounds
+from benchhand_core.record.store import decision_from_text
 
 ROOT = Path(__file__).resolve().parents[1]
 DECISION = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
@@ -50,7 +50,7 @@ def _is_prototype_file(path: str) -> bool:
     if not _in_prototype_location(path):
         return False
     try:
-        front, _ = split_front_matter((ROOT / path).read_text(encoding="utf-8"), record_yaml_bounds())
+        front, _ = split_front_matter((ROOT / path).read_text(encoding="utf-8"))
     except FormatError:
         return True  # a prototype front matter the current reader can't split
     return not (isinstance(front, dict) and "id" in front)

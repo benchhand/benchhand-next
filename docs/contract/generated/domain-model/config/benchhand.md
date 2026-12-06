@@ -6,7 +6,7 @@ Provisional: one benchhand.toml, the user's or the project's, and their merge. E
 
 ## Diagrams
 
-10 types in 1 diagrams.
+9 types in 1 diagrams.
 
 ### 1. `benchhand`
 
@@ -26,7 +26,6 @@ Relationships in diagram 1:
 | benchhand | association via `jobs` | JobSettings (jobs/job) | 0..1 |
 | benchhand | composition via `assembly` | AssemblySettings | 0..1 |
 | benchhand | composition via `record` | RecordSettings | 0..1 |
-| benchhand | composition via `evidence` | EvidenceSettings | 0..1 |
 | benchhand | composition via `chain` | ChainSettings | 0..1 |
 | benchhand | association via `audit` | AuditSettings (tool/audit) | 0..1 |
 
@@ -47,8 +46,7 @@ Types of other contracts, drawn as stubs: [`cel/settings`](../cel/settings.md), 
 | `storage` | `StorageSettings` | no | The storage table, the bounds of project storage (spec 003, research R18) |
 | `jobs` | `JobSettings` | no | The jobs table, spec 004's job settings (spec 004, research R21) |
 | `assembly` | `AssemblySettings` | no | The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) |
-| `record` | `RecordSettings` | no | The record table, the bounds of the record files that validate reads (spec 007, FR-040 and FR-041; research R16) |
-| `evidence` | `EvidenceSettings` | no | The evidence table, the bounds of the evidence that validate and the assessment read (spec 007, FR-041; research R16) |
+| `record` | `RecordSettings` | no | The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026) |
 | `chain` | `ChainSettings` | no | The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) |
 | `audit` | `AuditSettings` | no | The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) |
 
@@ -124,24 +122,7 @@ The record table of benchhand.toml. Each field is a limit in spec 009's limit re
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `max_matrix_bytes` | `integer` | no | The largest verification matrix, in bytes (spec 007, FR-041) |
-| `max_matrix_rows` | `integer` | no | The most rows of the verification matrix (spec 007, FR-041) |
-| `max_bom_bytes` | `integer` | no | The largest bom.csv, in bytes (spec 007, FR-041) |
-| `max_bom_rows` | `integer` | no | The most rows of bom.csv (spec 007, FR-041) |
-| `max_document_bytes` | `integer` | no | The largest other record file, in bytes (spec 007, FR-041) |
-| `max_document_depth` | `integer` | no | How many levels a record file may nest (spec 007, FR-041) |
-| `max_part_folders` | `integer` | no | The most part folders a record may hold (spec 007, FR-041) |
-| `max_journal_entries` | `integer` | no | The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081) |
-| `max_journal_bytes` | `integer` | no | The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081) |
 | `quote_max_chars` | `integer` | no | The most characters of a quote a finding shows (spec 007, FR-040) |
-
-### `EvidenceSettings`
-
-The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `yaml_aliases` | `integer` | no | The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041) |
 
 ### `ChainSettings`
 

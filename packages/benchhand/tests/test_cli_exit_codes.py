@@ -320,7 +320,7 @@ def test_a_valid_project_raise_of_a_limit_lets_a_command_that_reads_no_limit_run
 
 
 BAD_LIMIT_VALUES: dict[str, tuple[str, str, str, str]] = {
-    # Each kind of bad value of one registered limit that isn't a journal bound, flow.max_issues (minimum 1, ceiling
+    # Each kind of bad value of one registered limit that isn't a record limit, flow.max_issues (minimum 1, ceiling
     # 1600): the file's text, the finding code that refuses it, the key the finding names, and the value as the
     # file writes it, which no line of the output may quote.
     "wrong-type": ('[flow]\nmax_issues = "37"\n', "settings.invalid_value", "flow.max_issues", '"37"'),
@@ -373,10 +373,10 @@ def test_a_bad_limit_value_refuses_a_command_that_reads_it(
 
 REPORTED_BAD_VALUES = {
     **{kind: (text, code) for kind, (text, code, _, _) in BAD_LIMIT_VALUES.items()},
-    "journal-bound-quoted": ('[record]\nmax_journal_entries = "5"\n', "settings.invalid_value"),
-    "journal-bound-below": ("[record]\nmax_journal_entries = 0\n", SETTINGS_LIMIT_OUT_OF_RANGE),
+    "record-limit-quoted": ('[record]\nquote_max_chars = "5"\n', "settings.invalid_value"),
+    "record-limit-below": ("[record]\nquote_max_chars = 0\n", SETTINGS_LIMIT_OUT_OF_RANGE),
 }
-"""Each bad limit value of the refusal matrix, and two of a record journal bound, which shares the gate."""
+"""Each bad limit value of the refusal matrix, and two of a record limit, which shares the gate."""
 
 
 class Reported(NamedTuple):
@@ -423,7 +423,7 @@ def test_a_bad_limit_value_leaves_the_config_reporter_running_with_its_finding(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Spec 009, FR-073 and FR-076: ``doctor`` reports a bad limit value and goes on, so the edge never refuses it,
-    journal bounds included, and hands it the loader's or the registry's finding to report. The edge prints
+    record limits included, and hands it the loader's or the registry's finding to report. The edge prints
     nothing for it, so no value is quoted."""
     text, code = case
     seen = _stand_in_reporter(monkeypatch)
@@ -547,7 +547,7 @@ def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_ru
     ("layer", "text", "code"),
     [
         pytest.param(
-            "user", "[record]\nmax_journal_entires = 1\n", "settings.unknown_key", id="misspelt in [record]"
+            "user", "[record]\nquote_max_char = 1\n", "settings.unknown_key", id="misspelt in [record]"
         ),
         pytest.param(
             "project",
@@ -567,8 +567,7 @@ def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
     layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """PR #184 review r3 and PR #210 review r1 (spec 009, FR-073): a key of ``[record]`` the contract doesn't
-    declare may be a journal bound spelt wrong, so it leaves the table's limits unknown, as the store refuses it,
-    and a bad value at a provider limit's own path is that limit's. Either refuses the command before dispatch
+    declare may be a record limit spelt wrong, so it leaves the table's limits unknown, and a bad value at a provider limit's own path is that limit's. Either refuses the command before dispatch
     with the loader's or the registry's finding, quoting no value."""
     _write_config(isolated_host, **{layer: text})
 
@@ -615,22 +614,20 @@ def test_a_limit_changed_from_its_default_refuses_the_command(
 @pytest.mark.parametrize(
     ("layer", "text", "code"),
     [
+        pytest.param("user", '[record]\nquote_max_chars = "5"\n', "settings.invalid_value", id="user quotes"),
         pytest.param(
-            "user", '[record]\nmax_journal_entries = "5"\n', "settings.invalid_value", id="user quotes"
-        ),
-        pytest.param(
-            "project", '[record]\nmax_journal_bytes = "64"\n', "settings.invalid_value", id="project quotes"
+            "project", '[record]\nquote_max_chars = "64"\n', "settings.invalid_value", id="project quotes"
         ),
         pytest.param("user", "record = 5\n", "settings.invalid_value", id="user record is not a table"),
         pytest.param(
-            "user", "[record]\nmax_journal_entries = 0\n", "settings.limit_out_of_range", id="user below"
+            "user", "[record]\nquote_max_chars = 0\n", "settings.limit_out_of_range", id="user below"
         ),
     ],
 )
-def test_a_journal_bound_a_file_leaves_unknown_refuses_the_command(
+def test_a_record_limit_a_file_leaves_unknown_refuses_the_command(
     layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Failing closed (PR #184 review r3, medium): the user's or the project's file sets a record journal bound the
+    """Failing closed (PR #184 review r3, medium): the user's or the project's file sets a record limit the
     loader refuses, or one out of its range, so the bound in force would silently be its default. The edge refuses
     the command before any call with the loader's or the resolver's own finding (FR-064): exit 2, stderr only,
     quoting no value and no host path."""
@@ -772,16 +769,16 @@ def test_a_missing_config_file_still_gives_the_defaults(
 
 
 LOWERED = "4321"
-"""The journal bound each broken file lowers, which no line of the refusal may quote."""
+"""The record limit each broken file lowers, which no line of the refusal may quote."""
 
 # Each kind of file that exists and can't be used: its text, and the loader's own finding code.
 BROKEN_SETTINGS: dict[str, tuple[str, str]] = {
-    "toml-syntax": (f"[record\nmax_journal_entries = {LOWERED}\n", "settings.parse_error"),
+    "toml-syntax": (f"[record\nquote_max_chars = {LOWERED}\n", "settings.parse_error"),
     "whole-file-check": (
-        f"[record]\nmax_journal_entries = {LOWERED}\n[providers]\nmanifests = [0x" + "f" * 5000 + "]\n",
+        f"[record]\nquote_max_chars = {LOWERED}\n[providers]\nmanifests = [0x" + "f" * 5000 + "]\n",
         "settings.invalid_value",
     ),
-    "record-wrong-type": (f'[record]\nmax_journal_entries = "{LOWERED}"\n', "settings.invalid_value"),
+    "record-wrong-type": (f'[record]\nquote_max_chars = "{LOWERED}"\n', "settings.invalid_value"),
 }
 
 
@@ -792,7 +789,7 @@ def test_a_config_file_that_cant_be_parsed_or_checked_refuses_the_command_and_ne
 ) -> None:
     """PR #184 review r5, P1, fail closed (lead ruling 2026-12-05; spec 009 FR-063, spec 005 FR-081): the layer's
     benchhand.toml exists but isn't valid TOML, fails its contract as a whole, or holds a wrong-typed [record]
-    value, so the journal bound it lowers can't be known. The edge refuses the command before it dispatches, with
+    value, so the record limit it lowers can't be known. The edge refuses the command before it dispatches, with
     the loader's own finding (FR-064: exit 2, stderr only), quoting no value of the file and no host path. It never
     runs on the defaults in place of the file."""
     text, code = case

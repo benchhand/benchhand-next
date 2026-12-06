@@ -18,7 +18,6 @@ direction: right
     "jobs": "JobSettings"
     "assembly": "AssemblySettings"
     "record": "RecordSettings"
-    "evidence": "EvidenceSettings"
     "chain": "ChainSettings"
     "audit": "AuditSettings"
   }
@@ -80,22 +79,7 @@ direction: right
     class: owned
     label: "RecordSettings  «type»"
     shape: sql_table
-    "max_matrix_bytes": "integer"
-    "max_matrix_rows": "integer"
-    "max_bom_bytes": "integer"
-    "max_bom_rows": "integer"
-    "max_document_bytes": "integer"
-    "max_document_depth": "integer"
-    "max_part_folders": "integer"
-    "max_journal_entries": "integer"
-    "max_journal_bytes": "integer"
     "quote_max_chars": "integer"
-  }
-  "config_benchhand__EvidenceSettings": {
-    class: owned
-    label: "EvidenceSettings  «type»"
-    shape: sql_table
-    "yaml_aliases": "integer"
   }
   "config_benchhand__ChainSettings": {
     class: owned
@@ -136,6 +120,5 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."jobs" -> "stub__jobs_job__JobSettings": "jobs [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."assembly" -> "aggregate__config_benchhand"."config_benchhand__AssemblySettings": "assembly [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."record" -> "aggregate__config_benchhand"."config_benchhand__RecordSettings": "record [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."evidence" -> "aggregate__config_benchhand"."config_benchhand__EvidenceSettings": "evidence [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."chain" -> "aggregate__config_benchhand"."config_benchhand__ChainSettings": "chain [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."audit" -> "stub__tool_audit__AuditSettings": "audit [0..1]" { class: association }

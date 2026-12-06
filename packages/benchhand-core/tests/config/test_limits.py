@@ -428,17 +428,6 @@ MOVED_LIMITS = {
     "assembly.max_retained_by_ids": (10_000, 1, 160_000, LimitUnit.entries),
     "assembly.max_depth": (32, 1, 256, LimitUnit.levels),
     # spec 007, research R16
-    "record.max_matrix_bytes": (4_194_304, 1, 67_108_864, LimitUnit.bytes),
-    "record.max_matrix_rows": (10_000, 1, 160_000, LimitUnit.entries),
-    "record.max_bom_bytes": (2_097_152, 1, 33_554_432, LimitUnit.bytes),
-    "record.max_bom_rows": (5000, 1, 80_000, LimitUnit.entries),
-    "record.max_document_bytes": (4_194_304, 1, 67_108_864, LimitUnit.bytes),
-    "record.max_document_depth": (64, 1, 256, LimitUnit.levels),
-    "evidence.yaml_aliases": (1000, 1, 16_000, LimitUnit.entries),
-    "record.max_part_folders": (5000, 1, 80_000, LimitUnit.entries),
-    # spec 005, FR-081
-    "record.max_journal_entries": (10_000, 1, 160_000, LimitUnit.entries),
-    "record.max_journal_bytes": (67_108_864, 1, 1_073_741_824, LimitUnit.bytes),
     "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars),
     # spec 010, research R9
     "providers.hook_timeout_s": (300, 1, 4800, LimitUnit.seconds),
@@ -473,7 +462,7 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
             for name in (
                 "flow.excerpt_max_chars",
                 "flow.escalate_after_attempts",
-                "record.max_bom_rows",
+                "record.quote_max_chars",
                 "storage.max_path_bytes",
                 "audit.lock_wait_ms",
             )
@@ -482,7 +471,7 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
     user = "[audit]\nlock_wait_ms = 2000\n"
     project = (
         "[flow]\nexcerpt_max_chars = 400\nescalate_after_attempts = 5\n\n"
-        "[record]\nmax_bom_rows = 10\n\n[storage]\nmax_path_bytes = 4097\n"
+        "[record]\nquote_max_chars = 10\n\n[storage]\nmax_path_bytes = 4097\n"
     )
     loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
     resolved = resolve_limits(loaded.layers, registry=registry)
@@ -496,18 +485,16 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
         "flow.excerpt_max_chars", 400, LimitSource.project, "benchhand.toml"
     )
     assert values["flow.escalate_after_attempts"].value == 5
-    assert values["record.max_bom_rows"].value == 10
+    assert values["record.quote_max_chars"].value == 10
     assert values["storage.max_path_bytes"] == LimitValue("storage.max_path_bytes", 4096, LimitSource.default)
     assert values["audit.lock_wait_ms"] == LimitValue(
         "audit.lock_wait_ms", 2000, LimitSource.user, USER_DISPLAY
     )
 
 
-@pytest.mark.parametrize("name", ["record.max_journal_entries", "record.max_journal_bytes"])
-def test_a_project_may_lower_or_raise_a_record_journal_limit_within_its_range(
-    tmp_path: Path, name: str
-) -> None:
-    """Spec 005 FR-081's journal bounds under spec 009 FR-073 and plain precedence (ADR-0026): a project's value
+@pytest.mark.parametrize("name", ["record.quote_max_chars"])
+def test_a_project_may_lower_or_raise_a_record_limit_within_its_range(tmp_path: Path, name: str) -> None:
+    """Spec 007 FR-040's quote length under spec 009 FR-073 and plain precedence (ADR-0026): a project's value
     below or above the default takes effect, and one below the minimum of 1 is refused with
     settings.limit_out_of_range, which refuses a reader of the bound (``limit_refusals``). The default is what a
     reporter shows in the last case."""

@@ -20,7 +20,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -50,11 +50,8 @@ model BenchhandConfig {
   /** The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) */
   assembly?: AssemblySettings;
 
-  /** The record table, the bounds of the record files that validate reads (spec 007, FR-040 and FR-041; research R16) */
+  /** The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026) */
   record?: RecordSettings;
-
-  /** The evidence table, the bounds of the evidence that validate and the assessment read (spec 007, FR-041; research R16) */
-  evidence?: EvidenceSettings;
 
   /** The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) */
   chain?: ChainSettings;
@@ -179,52 +176,9 @@ model AssemblySettings {
 
 /** The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16) */
 model RecordSettings {
-  /** The largest verification matrix, in bytes (spec 007, FR-041) */
-  @minValue(1)
-  max_matrix_bytes?: integer = 4194304;
-
-  /** The most rows of the verification matrix (spec 007, FR-041) */
-  @minValue(1)
-  max_matrix_rows?: integer = 10000;
-
-  /** The largest bom.csv, in bytes (spec 007, FR-041) */
-  @minValue(1)
-  max_bom_bytes?: integer = 2097152;
-
-  /** The most rows of bom.csv (spec 007, FR-041) */
-  @minValue(1)
-  max_bom_rows?: integer = 5000;
-
-  /** The largest other record file, in bytes (spec 007, FR-041) */
-  @minValue(1)
-  max_document_bytes?: integer = 4194304;
-
-  /** How many levels a record file may nest (spec 007, FR-041) */
-  @minValue(1)
-  max_document_depth?: integer = 64;
-
-  /** The most part folders a record may hold (spec 007, FR-041) */
-  @minValue(1)
-  max_part_folders?: integer = 5000;
-
-  /** The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081) */
-  @minValue(1)
-  max_journal_entries?: integer = 10000;
-
-  /** The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081) */
-  @minValue(1)
-  max_journal_bytes?: integer = 67108864;
-
   /** The most characters of a quote a finding shows (spec 007, FR-040) */
   @minValue(1)
   quote_max_chars?: integer = 120;
-}
-
-/** The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16) */
-model EvidenceSettings {
-  /** The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041) */
-  @minValue(1)
-  yaml_aliases?: integer = 1000;
 }
 
 /** The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21) */
@@ -256,7 +210,7 @@ model ChainSettings {
     setup: #{ download_timeout_s: 3600, extract_max_entries: 100000 },
     rules: #{ max_walk_depth: 16 },
     flow: #{ max_issues: 50, excerpt_max_chars: 400 },
-    record: #{ max_bom_rows: 2000 },
+    record: #{ quote_max_chars: 200 },
     audit: #{ retention_days: 60 },
   }
 );

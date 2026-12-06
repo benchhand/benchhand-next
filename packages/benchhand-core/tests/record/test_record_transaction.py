@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.config import REGISTRY, ConfigPaths, load_config, resolve_limits
 from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
 from benchhand_core.flow.commits import commit_states
@@ -535,46 +534,31 @@ def test_a_restore_target_replaced_by_a_link_outside_the_root_is_refused(
 
 def test_the_journal_bounds_have_their_defaults() -> None:
     assert (store.MAX_JOURNAL_ENTRIES.name, store.MAX_JOURNAL_ENTRIES.value) == (
-        "record.max_journal_entries",
+        "record.journal_entries",
         10_000,
     )
     assert (store.MAX_JOURNAL_BYTES.name, store.MAX_JOURNAL_BYTES.value) == (
-        "record.max_journal_bytes",
+        "record.journal_bytes",
         64 * 2**20,
     )
 
 
-@pytest.mark.parametrize("bound", ["max_journal_entries", "max_journal_bytes"])
-def test_a_transaction_past_a_journal_bound_is_refused_before_any_write(lamp_arm: Path, bound: str) -> None:
-    """A transaction whose journal would pass its entry or byte bound, as the project's benchhand.toml lowers it,
-    is refused with record.too_large before the journal or any target is written."""
-    project_lowers(lamp_arm, **{bound: 1 if bound == "max_journal_entries" else 100})
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordTooLargeError) as caught:
-        commit(lamp_arm, changed_pair(lamp_arm))
-
-    assert (caught.value.path, caught.value.limit.name) == (store.TXN_JOURNAL, f"record.{bound}")
-    assert record_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-@pytest.mark.parametrize("bound", ["max_journal_entries", "max_journal_bytes"])
+@pytest.mark.parametrize("bound", ["entries", "total_bytes"])
 def test_a_journal_past_a_bound_is_not_restored_and_refuses_writes(lamp_arm: Path, bound: str) -> None:
-    """Recovery reads a journal within the same bounds, as the project's benchhand.toml lowers them: one past its
-    entries or bytes is refused as unrecoverable before any entry is read, and nothing is restored."""
+    """Recovery reads a journal within the bounds it is given: one past its entries or bytes is refused as
+    unrecoverable before any entry is read, and nothing is restored."""
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
     left = record_files(lamp_arm)
-    project_lowers(lamp_arm, **{bound: 1 if bound == "max_journal_entries" else 100})
+    limits = lowered(**{bound: 1 if bound == "entries" else 100})
 
     with pytest.raises(RecordTransactionError) as caught:
-        store.recover(lamp_arm)
+        store.recover(lamp_arm, limits=limits)
 
     assert caught.value.code == "record.transaction_unrecoverable"
-    # PR #184 review r4, low: the bound is named, and its value in force, which the project set, never quoted
+    # PR #184 review r4, low: the bound is named, never the file's content
     assert caught.value.message == (
-        f"the journal is past its bound record.{bound}, so writes are refused until the journal is restored or "
-        "removed by hand"
+        f"the journal is past its bound {getattr(limits, bound).name}, so writes are refused until the journal "
+        "is restored or removed by hand"
     )
     assert record_files(lamp_arm) == left
 
@@ -819,15 +803,12 @@ def test_a_save_that_meets_a_live_flow_transaction_is_refused_with_one_record_bu
 # --- round 1: the effective journal bounds, checked before the reads they bound -----------------------------
 
 
-def lowered(tmp_path: Path, **values: int) -> store.JournalLimits:
-    """The journal bounds in force when a project's benchhand.toml sets `values` in its [record] table."""
-    project = tmp_path / "config" / "benchhand.toml"
-    project.parent.mkdir()
-    project.write_text("[record]\n" + "".join(f"{key} = {value}\n" for key, value in values.items()))
-    loaded = load_config(ConfigPaths(None, project), limit_paths=REGISTRY.key_paths())
-    resolved = resolve_limits(loaded.layers)
-    assert loaded.findings == () and resolved.findings == ()
-    return store.JournalLimits.resolved(loaded, resolved)
+def lowered(*, entries: int = 10_000, total_bytes: int = 64 * 2**20) -> store.JournalLimits:
+    """The fixed journal bounds with `entries` or `total_bytes` set lower, as a caller may pass them."""
+    return store.JournalLimits(
+        WorkLimit("record.journal_entries", entries, "entries"),
+        WorkLimit("record.journal_bytes", total_bytes, "bytes"),
+    )
 
 
 def record_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -844,23 +825,19 @@ def record_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return reads
 
 
-def test_the_journal_bounds_in_force_are_the_project_lowered_ones(tmp_path: Path) -> None:
-    limits = lowered(tmp_path, max_journal_entries=3, max_journal_bytes=4096)
-    assert limits == store.JournalLimits(
-        WorkLimit("record.max_journal_entries", 3, "entries"),
-        WorkLimit("record.max_journal_bytes", 4096, "bytes"),
-    )
+def test_the_journal_bounds_in_force_are_the_fixed_ones_unless_a_caller_passes_smaller() -> None:
     assert store.JournalLimits.default() == store.JournalLimits(
         store.MAX_JOURNAL_ENTRIES, store.MAX_JOURNAL_BYTES
     )
+    assert lowered() == store.JournalLimits.default()
 
 
 def test_a_transaction_past_the_lowered_entry_bound_reads_no_earlier_bytes(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CWE-400 (PR #184 review r1, medium): with a project's record.max_journal_entries lowered to 1, a
-    transaction of two files is refused with record.too_large at that bound before it reads either file."""
-    limits = lowered(tmp_path, max_journal_entries=1)
+    """CWE-400 (PR #184 review r1, medium): with the entry bound lowered to 1, a transaction of two files is
+    refused with record.too_large at that bound before it reads either file."""
+    limits = lowered(entries=1)
     texts = changed_pair(lamp_arm)
     reads = record_reads(monkeypatch)
     before = record_files(lamp_arm)
@@ -877,12 +854,12 @@ def test_a_transaction_past_the_lowered_entry_bound_reads_no_earlier_bytes(
 
 
 def test_a_transaction_past_the_lowered_byte_bound_stops_before_the_read_that_would_pass_it(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CWE-400 (PR #184 review r1, medium): with a project's record.max_journal_bytes lowered to one byte more
-    than product.yaml, a transaction of product.yaml and requirements.yaml reads product.yaml, then is refused
-    with record.too_large at that bound, by requirements.yaml's size, before it reads requirements.yaml."""
-    limits = lowered(tmp_path, max_journal_bytes=(lamp_arm / PRODUCT).stat().st_size + 1)
+    """CWE-400 (PR #184 review r1, medium): with the byte bound lowered to one byte more than product.yaml, a
+    transaction of product.yaml and requirements.yaml reads product.yaml, then is refused with record.too_large
+    at that bound, by requirements.yaml's size, before it reads requirements.yaml."""
+    limits = lowered(total_bytes=(lamp_arm / PRODUCT).stat().st_size + 1)
     texts = changed_pair(lamp_arm)
     assert list(texts) == [PRODUCT, REQUIREMENTS]
     reads = record_reads(monkeypatch)
@@ -1096,127 +1073,6 @@ def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_
     assert (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") == writes[ASSEMBLY]
 
 
-# --- round 2: the project's journal bounds reach every save and recovery without a caller passing them -------
-
-
-def project_lowers(root: Path, **values: int) -> None:
-    """Write the project's own benchhand.toml, setting `values` in its [record] table."""
-    lines = "".join(f"{key} = {value}\n" for key, value in values.items())
-    (root / "benchhand.toml").write_text("[record]\n" + lines, encoding="utf-8")
-
-
-def test_a_transaction_in_a_project_that_lowers_the_entry_bound_reads_no_earlier_bytes(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """CWE-400 (PR #184 review r2, medium): the project's benchhand.toml lowers record.max_journal_entries to 1. A
-    transaction of two files, given no bounds, is refused with record.too_large at the project's bound before it
-    reads either file's earlier bytes."""
-    project_lowers(lamp_arm, max_journal_entries=1)
-    texts = changed_pair(lamp_arm)
-    reads = record_reads(monkeypatch)
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordTooLargeError) as caught:
-        commit(lamp_arm, texts)
-
-    assert caught.value.path == store.TXN_JOURNAL
-    assert (caught.value.limit.name, caught.value.limit.value) == ("record.max_journal_entries", 1)
-    assert reads == []
-    assert record_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-def test_a_save_in_a_project_that_lowers_the_byte_bound_is_refused_before_it_reads_the_file(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """CWE-400 (PR #184 review r2, medium): the project's benchhand.toml lowers record.max_journal_bytes below
-    product.yaml's size. `save_document_text` of product.yaml is refused with record.too_large at the project's
-    bound, by the file's size, before its earlier bytes are read."""
-    bound = (lamp_arm / PRODUCT).stat().st_size - 1
-    project_lowers(lamp_arm, max_journal_bytes=bound)
-    earlier = store._earlier
-    preimages: list[bytes | None] = []
-
-    def noted(root: Path, path: str, remaining: int, limit: WorkLimit) -> bytes | None:
-        preimages.append(earlier(root, path, remaining, limit))
-        return preimages[-1]
-
-    monkeypatch.setattr(store, "_earlier", noted)
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordTooLargeError) as caught:
-        store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
-
-    assert caught.value.path == store.TXN_JOURNAL
-    assert (caught.value.limit.name, caught.value.limit.value) == ("record.max_journal_bytes", bound)
-    assert preimages == []  # the one call was refused before it gave any bytes
-    assert record_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-@pytest.mark.parametrize("lowered_to", [{"max_journal_entries": 1}, {"max_journal_bytes": 64}])
-def test_the_boundary_recovers_a_journal_within_the_projects_lowered_bounds_only(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, lowered_to: dict[str, int]
-) -> None:
-    """CWE-400 (PR #184 review r2, medium): a record writer is killed after its first write, leaving a journal of
-    two files. The project's benchhand.toml then lowers a journal bound below that journal. A publication through
-    the real write boundary, given no bounds, refuses with record.transaction_unrecoverable, reads no journalled
-    bytes, publishes nothing and keeps the journal. With the project's file gone, the next publication restores
-    the journal and publishes."""
-    before = record_files(lamp_arm)
-    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    left = record_files(lamp_arm)
-    project_lowers(lamp_arm, **lowered_to)
-    entry_bytes = store._entry_bytes
-    read_entries: list[int] = []
-
-    def noted(fd: int, index: int, size: int | None, digest: str | None) -> bytes | None:
-        read_entries.append(index)
-        return entry_bytes(fd, index, size, digest)
-
-    monkeypatch.setattr(store, "_entry_bytes", noted)
-    flow_text = before[PRODUCT].decode() + "# moved by the flow\n"
-
-    refused, _, settled = boundary_write(lamp_arm, flow_text)
-
-    assert not refused.written
-    assert [(finding.code, finding.path) for finding in refused.findings] == [
-        ("record.transaction_unrecoverable", store.TXN_JOURNAL)
-    ]
-    assert settled == ["record.transaction_unrecoverable"]
-    assert read_entries == []
-    assert commit_states(lamp_arm) == {}
-    assert record_files(lamp_arm) == left
-    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
-
-    (lamp_arm / "benchhand.toml").unlink()
-    outcome, read, settled = boundary_write(lamp_arm, flow_text)
-
-    assert settled == ["record.transaction_recovered"]
-    assert read[PRODUCT] == before[PRODUCT]
-    assert outcome.written
-
-
-def test_a_save_in_a_project_whose_settings_cant_be_read_is_refused_and_writes_nothing(
-    lamp_arm: Path,
-) -> None:
-    """Failing closed (PR #184 review r2, medium): the project's benchhand.toml isn't valid TOML, so the journal
-    bounds it may lower can't be known. A save is refused with the loader's settings.parse_error, naming only the
-    file, and no record file or transaction state is written."""
-    (lamp_arm / "benchhand.toml").write_text("[record\nmax_journal_entries = 1\n", encoding="utf-8")
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordError) as caught:
-        store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
-
-    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
-        ("settings.parse_error", "benchhand.toml")
-    ]
-    assert str(lamp_arm) not in str(caught.value)
-    assert record_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_FOLDER).exists()
-
-
 # --- rounds 2 and 3: the shared allocator under real contention, each lock order forced ----------------------
 
 _CONTENDER = r"""
@@ -1412,138 +1268,6 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
         assert (status.st_dev, status.st_ino) in flushed, folder.relative_to(lamp_arm.parent).as_posix()
     assert record_files(lamp_arm) == before
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-# --- round 3: a journal bound the loader refused is never taken as its default ------------------------------
-
-_UNKNOWN_BOUNDS = {
-    "quoted-entries": '[record]\nmax_journal_entries = "5"\n',
-    "quoted-bytes": '[record]\nmax_journal_bytes = "4096"\n',
-    "wrong-typed-entries": "[record]\nmax_journal_entries = true\n",
-    "wrong-typed-bytes": "[record]\nmax_journal_bytes = 409.6\n",
-    "table-is-a-number": "record = 5\n",
-    "table-is-an-array": "record = [1, 2]\n",
-    "misspelt-in-the-table": "[record]\nmax_journal_entires = 1\n",
-}
-
-
-@pytest.mark.parametrize("text", list(_UNKNOWN_BOUNDS.values()), ids=list(_UNKNOWN_BOUNDS))
-def test_a_save_and_a_recovery_under_a_refused_journal_bound_are_refused_and_write_nothing(
-    lamp_arm: Path, text: str
-) -> None:
-    """CWE-400, failing closed (PR #184 review r3, medium): the project's benchhand.toml sets a journal bound the
-    loader refuses, quoted, wrong-typed, as a [record] table that isn't a table, or a misspelt key in that table.
-    The loader prunes it and keeps the file, so the bound would resolve to its 10,000-entry default. A real save,
-    and a real recovery of a killed writer's journal, are each refused with the loader's own settings finding,
-    naming only the file and quoting no value; neither writes a record file or any transaction state."""
-    (lamp_arm / "benchhand.toml").write_text(text, encoding="utf-8")
-    loaded = load_config(ConfigPaths(None, lamp_arm / "benchhand.toml"), limit_paths=REGISTRY.key_paths())
-    [expected] = {finding.code for finding in loaded.findings}
-    assert expected.startswith("settings.") and len(loaded.layers) == 1  # pruned, not dropped
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordError) as on_save:
-        store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
-
-    assert record_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_FOLDER).exists()
-
-    (lamp_arm / "benchhand.toml").unlink()
-    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    (lamp_arm / "benchhand.toml").write_text(text, encoding="utf-8")
-    left = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-
-    with pytest.raises(RecordError) as on_recovery:
-        store.recover(lamp_arm)
-
-    for caught in (on_save, on_recovery):
-        assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
-            (expected, "benchhand.toml")
-        ]
-        assert str(lamp_arm) not in str(caught.value)
-        for value in ('"5"', '"4096"', "true", "409.6", "[1, 2]"):
-            assert value not in str(caught.value)
-    assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == left
-    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
-
-
-def test_a_project_without_benchhand_toml_keeps_the_default_journal_bounds_with_no_finding(
-    lamp_arm: Path,
-) -> None:
-    """A missing benchhand.toml is no refusal: the journal bounds are the registry defaults, and a save and the
-    recovery of a killed writer's journal both run, with no settings finding."""
-    assert not (lamp_arm / "benchhand.toml").exists()
-    assert store.journal_limits(lamp_arm) == store.JournalLimits.default()
-
-    assert (
-        store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n") == []
-    )
-    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    assert [finding.code for finding in store.recover(lamp_arm)] == ["record.transaction_recovered"]
-
-
-def test_a_save_and_a_recovery_under_a_dangling_benchhand_toml_link_are_refused_and_write_nothing(
-    lamp_arm: Path,
-) -> None:
-    """PR #184 review r4, P1, failing closed (spec 005 FR-081, spec 009 FR-063): the project's benchhand.toml is a
-    dangling link inside the project. Its open finds no file, yet the entry is there, so it is no missing file and
-    the journal bounds it may lower aren't known. A real save, and a real recovery of a killed writer's journal,
-    are each refused with settings.unreadable and the errno's name, naming only the file and never the link's
-    target; neither writes a record file or any transaction state."""
-    link = lamp_arm / "benchhand.toml"
-    link.symlink_to("gone-settings.toml")
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordError) as on_save:
-        store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
-
-    assert record_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_FOLDER).exists()
-
-    link.unlink()
-    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    link.symlink_to("gone-settings.toml")
-    left = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-
-    with pytest.raises(RecordError) as on_recovery:
-        store.recover(lamp_arm)
-
-    for caught in (on_save, on_recovery):
-        assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
-            ("settings.unreadable", "benchhand.toml")
-        ]
-        assert "(ENOENT)" in str(caught.value)
-        assert "gone-settings" not in str(caught.value) and str(lamp_arm) not in str(caught.value)
-    assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == left
-    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
-
-
-@pytest.mark.parametrize(
-    "elsewhere",
-    ["[nonsense]\nkey = 1\n", '[flow]\nmax_issues = "3"\n'],
-    ids=["unknown-table", "quoted-flow-limit"],
-)
-def test_a_refused_setting_outside_the_record_table_leaves_the_lowered_journal_bound_in_force(
-    lamp_arm: Path, elsewhere: str
-) -> None:
-    """A refusal outside [record] says nothing about the journal bounds: the loader prunes only that value, and
-    the project's own lowered bound stays in force. A transaction of two files is refused with record.too_large at
-    that bound of 1, not by a settings finding and not at the default."""
-    (lamp_arm / "benchhand.toml").write_text(
-        "[record]\nmax_journal_entries = 1\n" + elsewhere, encoding="utf-8"
-    )
-    loaded = load_config(ConfigPaths(None, lamp_arm / "benchhand.toml"), limit_paths=REGISTRY.key_paths())
-    assert [finding.code for finding in loaded.findings] in (
-        ["settings.unknown_key"],
-        ["settings.invalid_value"],
-    )
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordTooLargeError) as caught:
-        commit(lamp_arm, changed_pair(lamp_arm))
-
-    assert (caught.value.limit.name, caught.value.limit.value) == ("record.max_journal_entries", 1)
-    assert record_files(lamp_arm) == before
 
 
 # --- round 3: a journal refusal is the boundary's one result ------------------------------------------------

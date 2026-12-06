@@ -84,7 +84,7 @@ def test_a_retired_key_in_the_user_file_warns_at_its_line(tmp_path: Path) -> Non
         f"{USER_DISPLAY} line 2: jobs.max_arguments_bytes is retired, so its value is ignored: "
         "the chain's argument bound applies (spec 011, FR-069)"
     )
-    assert loaded.config == BenchhandConfig.model_validate({"jobs": {}})
+    assert loaded.config == BenchhandConfig()
 
 
 def test_a_retired_key_leaves_every_limit_readable(tmp_path: Path) -> None:
@@ -122,8 +122,27 @@ def test_a_retired_key_outside_its_table_is_an_unknown_key(tmp_path: Path) -> No
 
 @pytest.mark.parametrize("parts", sorted(RETIRED_KEYS))
 def test_each_retired_key_is_out_of_the_contract(parts: tuple[str, str]) -> None:
-    """A retired key is taken out of the contract in the change that retires it, so no layer can set it."""
+    """A retired key is taken out of the contract in the change that retires it, so no layer can set it. A table
+    that lost its last key is out of the contract too, so the refusal is at the document."""
     table, key = parts
-    assert [violation.pointer for violation in violations(BENCHHAND_CONFIG_SCHEMA_ID, {table: {key: 1}})] == [
-        f"/{table}"
-    ]
+    refused_at = "" if table == "evidence" else f"/{table}"
+    found = violations(BENCHHAND_CONFIG_SCHEMA_ID, {table: {key: 1}})
+    assert [violation.pointer for violation in found] == [refused_at]
+
+
+def test_a_retired_key_of_a_removed_table_warns_and_leaves_the_file_loading(tmp_path: Path) -> None:
+    """``evidence.yaml_aliases`` was the one key of its table, which the contract no longer has: the empty table
+    goes with it, so it is no unknown table."""
+    loaded = load_config(
+        _paths(tmp_path, project="[evidence]\nyaml_aliases = 5\n[record]\nquote_max_chars = 60\n")
+    )
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.severity, finding.pointer) == (
+        SETTINGS_RETIRED_KEY,
+        Severity.warning,
+        "/evidence/yaml_aliases",
+    )
+    assert loaded.unusable == ()
+    assert loaded.config.record is not None
+    assert loaded.config.record.quote_max_chars == 60
