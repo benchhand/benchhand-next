@@ -46,7 +46,7 @@ from benchhand_core.flow.findings import (
     NO_VALUE,
     OUTPUT_TYPE,
 )
-from benchhand_core.flow.loader import provider_file
+from benchhand_core.flow.loader import ProviderFile, provider_file
 from benchhand_core.record.finding import Severity
 
 __all__ = [
@@ -115,11 +115,11 @@ class Merged:
 
 
 class _Origin(NamedTuple):
-    """Whose list gave a result: the provider's name and the path a finding gives for its list file, as the loader
-    names a provider's file (FR-064), both None for the flow's own list. A finding never holds the name."""
+    """Whose list gave a result: the provider's name and its list file as the loader names a provider's file
+    (`ProviderFile`, FR-064), both None for the flow's own list. A finding never holds the name in its message."""
 
     name: str | None
-    path: str | None
+    file: ProviderFile | None
 
 
 _OWN = _Origin(None, None)
@@ -132,11 +132,10 @@ def _list_name(kind: RuleListKind, origin: _Origin) -> str:
 
 
 def _finding(code: str, kind: RuleListKind, message: str, origin: _Origin) -> Finding:
-    """A finding the merge makes for a list. A provider's list has the loader's path of its file; the contract has no
-    null, so the flow's own list has no `path`."""
-    if origin.path is None:
-        return Finding(code=code, severity=Severity.error, subject=kind.value, message=message)
-    return Finding(code=code, severity=Severity.error, subject=kind.value, message=message, path=origin.path)
+    """A finding the merge makes for a list. A provider's list has the loader's root and path of its file, never a
+    project path; the contract has no null, so the flow's own list, or a file with no path, has neither."""
+    location = {} if origin.file is None else origin.file.location()
+    return Finding(code=code, severity=Severity.error, subject=kind.value, message=message, **location)
 
 
 def _strings(value: Value) -> tuple[str, ...] | None:
@@ -270,9 +269,9 @@ def merge_rule_lists(
     later list runs; rigor runs every list (FR-031). `handlers` are the dispatch handler ids that exist (FR-022).
 
     `files` holds each provider's list file, relative to the provider's root, as its contribution names it. A
-    finding the merge makes for a provider's list has the loader's path for that file (`provider_file`, FR-064), so
-    two providers' findings differ by `path` and the message names neither. A provider with no entry is named by its
-    root."""
+    finding the merge makes for a provider's list has the loader's root and path for that file (`provider_file`,
+    FR-064), so two providers' findings differ by `root` and the message names neither. A provider with no entry
+    has no path, so its finding names no file."""
     names = files or {}
     ordered = [
         (_Origin(name, provider_file(name, names.get(name, ""))), contributed[name])
@@ -331,10 +330,11 @@ def check_gate_step(
 def _requirement_unknown(gate: str, requirement: GateRequirement, files: Mapping[str, str]) -> Finding:
     """The finding of a requirement that gave no true or false and carries no finding of its own (fail closed).
     It is grouped by its gate id as subject, and names whether the flow or a provider gave it. A provider's has the
-    loader's path of that provider's contribution file (`provider_file`, FR-064), never its name in the message."""
+    loader's root and path of that provider's contribution file (`provider_file`, FR-064), never its name in the
+    message."""
     if requirement.provider is None:
         message = "a gate requirement of flow.yaml gave no true or false, so it is UNKNOWN"
         return Finding(code=NO_VALUE, severity=Severity.error, subject=gate, message=message)
     message = "a gate requirement of a provider gave no true or false, so it is UNKNOWN"
-    path = provider_file(requirement.provider, files.get(requirement.provider, ""))
-    return Finding(code=NO_VALUE, severity=Severity.error, subject=gate, message=message, path=path)
+    location = provider_file(requirement.provider, files.get(requirement.provider, "")).location()
+    return Finding(code=NO_VALUE, severity=Severity.error, subject=gate, message=message, **location)

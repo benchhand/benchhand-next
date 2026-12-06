@@ -21,6 +21,7 @@ import pytest
 import yaml
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.cel_schema import CelExpression
+from benchhand_contracts.models.common.finding_schema import FindingRoot, Kind
 from benchhand_core.cel import Evaluation
 from benchhand_core.cel.findings import EVAL_UNKNOWN, eval_finding
 from benchhand_core.flow.cel import ScopeSlot
@@ -642,17 +643,17 @@ def test_a_gate_steps_finding_is_a_copy_of_the_input_finding() -> None:
 
 
 def test_a_providers_fallback_finding_names_its_contribution_file_and_no_provider() -> None:
-    """Two providers' requirements give no true or false and carry no finding: the findings differ by `path`, the
+    """Two providers' requirements give no true or false and carry no finding: the findings differ by `root`, the
     loader's form (FR-064), and neither message holds a provider name."""
 
     def evaluate(requirement: GateRequirement) -> Evaluation:
         return Evaluation(True if requirement.provider is None else "yes", None)
 
     check = check_gate_step(_loaded(WELDING, ALPHA), "release", "human", evaluate)
-    assert [finding.path for finding in check.unknown] == [
-        "provider/alpha/contribution.yaml",
-        "provider/alpha/contribution.yaml",
-        "provider/welding/contribution.yaml",
+    assert [(finding.root, finding.path) for finding in check.unknown] == [
+        (_root("alpha"), "contribution.yaml"),
+        (_root("alpha"), "contribution.yaml"),
+        (_root("welding"), "contribution.yaml"),
     ]
     assert {finding.message for finding in check.unknown} == {
         "a gate requirement of a provider gave no true or false, so it is UNKNOWN"
@@ -666,10 +667,14 @@ def test_the_flows_own_fallback_requirement_finding_names_no_provider_file() -> 
         finding for finding in check.unknown if finding.message.startswith("a gate requirement of flow.yaml")
     ]
     assert len(own) == len(FLOW_RELEASE)
-    assert {finding.path for finding in own} == {None}
+    assert {(finding.root, finding.path) for finding in own} == {(None, None)}
 
 
-# A provider's fallback finding for a list that gave an out-of-domain or no value: the loader's path of the
+def _root(provider: str) -> FindingRoot:
+    return FindingRoot(kind=Kind.provider, name=provider)
+
+
+# A provider's fallback finding for a list that gave an out-of-domain or no value: the loader's root and path of the
 # provider's list file (FR-064), and a message that holds no provider name.
 FILES = {"alpha": "rules/fidelity.yaml", "welding": "rules/fidelity.yaml"}
 
@@ -677,7 +682,7 @@ FILES = {"alpha": "rules/fidelity.yaml", "welding": "rules/fidelity.yaml"}
 @pytest.mark.parametrize(
     "result", [Evaluation("F9", None), Evaluation(None, None), Evaluation(("F1",), None)]
 )
-def test_two_providers_fallback_findings_differ_by_path_and_name_no_provider(result: Evaluation) -> None:
+def test_two_providers_fallback_findings_differ_by_root_and_name_no_provider(result: Evaluation) -> None:
     found = {}
     for provider in FILES:
         merged = merge_rule_lists(
@@ -686,17 +691,22 @@ def test_two_providers_fallback_findings_differ_by_path_and_name_no_provider(res
         assert merged.unknown is not None
         assert merged.origin == provider
         found[provider] = merged.unknown
-    assert found["alpha"].path == "provider/alpha/rules/fidelity.yaml"
-    assert found["welding"].path == "provider/welding/rules/fidelity.yaml"
+    assert (found["alpha"].root, found["alpha"].path) == (_root("alpha"), "rules/fidelity.yaml")
+    assert (found["welding"].root, found["welding"].path) == (_root("welding"), "rules/fidelity.yaml")
     assert found["alpha"].message == found["welding"].message
     assert all(provider not in found[provider].message for provider in found)
 
 
-def test_a_provider_with_no_listed_file_is_named_by_its_root_and_the_flows_own_list_has_no_path() -> None:
+def test_a_provider_with_no_listed_file_names_no_file_and_the_flows_own_list_has_no_path() -> None:
+    # A root needs a path (common/finding 1.3.0), so a provider list with no file names neither.
     result = Evaluation("F9", None)
     unlisted = merge_rule_lists(RuleListKind.fidelity, {"alpha": _given(result)}, _given(result))
     assert unlisted.unknown is not None
-    assert unlisted.unknown.path == "provider/alpha"
+    assert (unlisted.unknown.root, unlisted.unknown.path, unlisted.unknown.subject) == (
+        None,
+        None,
+        "fidelity",
+    )
     own = merge_rule_lists(RuleListKind.fidelity, {}, _given(result), files=FILES)
     assert own.unknown is not None
     assert own.unknown.path is None
@@ -711,7 +721,7 @@ def test_a_provider_file_that_is_no_project_path_is_never_named(file: str) -> No
         files={"alpha": file},
     )
     assert merged.unknown is not None
-    assert merged.unknown.path == "provider/alpha"
+    assert (merged.unknown.root, merged.unknown.path, merged.unknown.host_path) == (None, None, None)
 
 
 def test_rigor_gives_a_providers_fallback_finding_its_path_too() -> None:
@@ -722,7 +732,7 @@ def test_rigor_gives_a_providers_fallback_finding_its_path_too() -> None:
         files=FILES,
     )
     assert merged.unknown is not None
-    assert merged.unknown.path == "provider/alpha/rules/fidelity.yaml"
+    assert (merged.unknown.root, merged.unknown.path) == (_root("alpha"), "rules/fidelity.yaml")
 
 
 # FR-004: a requirement is evaluated from the checked program the loader gave it, never from its text.

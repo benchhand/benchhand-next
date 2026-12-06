@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 from benchhand_contracts import Finding, schema_at
+from benchhand_contracts.models.common.finding_schema import FindingRoot, Kind
 from benchhand_contracts.models.flow.flow_schema import FlowCommitments
 from benchhand_core.flow import expected, limits, loader
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelIssue, CelUnavailableError, ScopeSlot
@@ -376,16 +377,28 @@ def test_finding_paths_not_host_paths(flow_folder: Path, lamp_arm: Path) -> None
         f"~{CANARY}/x.yaml",
     ):
         contributed = _load_contributions(flow_folder, replace(broken, path=given)).findings()
-        assert {finding.path for finding in contributed} == {"flow.yaml", "provider/acme"}
+        # The file has no name the loader can give, and a root needs a path, so the finding names the provider.
+        assert {(finding.root, finding.path, finding.subject) for finding in contributed} == {
+            (None, "flow.yaml", None),
+            (None, None, "acme"),
+        }
         findings.extend(contributed)
-    # A provider name that is no plain path segment leaves the provider out too: the finding names the root alone.
+    # A provider name that is no plain path segment leaves the provider out too: the finding names `provider` alone.
     for provider in ("~acme", "..", str(flow_folder)):
         contributed = _load_contributions(flow_folder, replace(broken, provider=provider)).findings()
-        assert {finding.path for finding in contributed} == {"flow.yaml", "provider"}
+        assert {(finding.root, finding.path, finding.subject) for finding in contributed} == {
+            (None, "flow.yaml", None),
+            (None, None, "provider"),
+        }
         findings.extend(contributed)
     for finding in findings:
-        assert finding.host_path is None and finding.path is not None
-        assert not PurePosixPath(finding.path).is_absolute() and ".." not in PurePosixPath(finding.path).parts
+        assert finding.host_path is None and finding.root is None
+        assert finding.path is not None or finding.subject in {"acme", "provider"}
+        if finding.path is not None:
+            assert (
+                not PurePosixPath(finding.path).is_absolute()
+                and ".." not in PurePosixPath(finding.path).parts
+            )
         assert str(flow_folder.parent) not in finding.message and str(Path.home()) not in finding.message
 
 
@@ -1422,6 +1435,7 @@ _OTHER_OUTPUTS = {
     RuleListKind.rigor: "'[\"a requirement\"]'",
 }
 _CONTRIBUTION_FILE = "contribution.yaml"
+ACME = FindingRoot(kind=Kind.provider, name="acme")
 
 
 class RuleCel(SyntaxOnlyCel):
@@ -1508,7 +1522,7 @@ def test_a_contributed_list_ending_in_another_value_is_refused_with_its_location
 ) -> None:
     load = _load_contributions(flow_folder, _contribution("acme", kind, last_output=_OTHER_OUTPUTS[kind]))
     issue = _only(load, loader.CONTRIBUTION_LAST_CHOICE)
-    assert issue.file == f"provider/acme/{kind.value.replace('_', '-')}.celpolicy"
+    assert (issue.root, issue.file) == (ACME, f"{kind.value.replace('_', '-')}.celpolicy")
     assert (issue.pointer, issue.line, issue.column) == ("/rule/match/1/output", 6, 15)
     assert "F0" not in issue.message
     assert "route.consistency" not in issue.message
@@ -1565,7 +1579,7 @@ def test_a_contribution_for_an_undeclared_gate_is_refused_in_its_file_without_th
 ) -> None:
     source = _contribution("acme", gates={"zq_undeclared_gate": {"human": ["true"]}})
     issue = _only(_load_contributions(flow_folder, source), loader.CONTRIBUTION_UNDECLARED_GATE)
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*")
+    assert (issue.root, issue.file, issue.pointer) == (ACME, _CONTRIBUTION_FILE, "/gates/*")
     assert (issue.line, issue.column) == (3, 5)
     shown = issue.finding().model_dump_json()
     assert "zq_undeclared_gate" not in shown
@@ -1578,7 +1592,7 @@ def test_a_contribution_for_a_step_its_gate_lacks_is_refused(flow_folder: Path) 
         _load_contributions(flow_folder, _contribution("acme", gates=gates)), loader.CONTRIBUTION_NO_STEP
     )
     # The gate id is a map key and masked; the step name is declared by the value schema (owner decision A).
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/provisional")
+    assert (issue.root, issue.file, issue.pointer) == (ACME, _CONTRIBUTION_FILE, "/gates/*/provisional")
     assert issue.line is not None
 
 
@@ -1636,7 +1650,7 @@ def test_an_unavailable_cel_host_keeps_the_providers_other_findings(flow_folder:
     codes = sorted(i.code for i in load.issues)
     assert codes == sorted([loader.CEL_UNAVAILABLE, limits.LIMIT_EXCEEDED])
     over = next(i for i in load.issues if i.code == limits.LIMIT_EXCEEDED)
-    assert over.file == "provider/acme/dispatch.celpolicy"
+    assert (over.root, over.file) == (ACME, "dispatch.celpolicy")
 
 
 def test_every_contribution_refusal_is_reported_in_one_pass(flow_folder: Path) -> None:
@@ -1663,7 +1677,7 @@ def test_a_contributed_list_over_its_bound_is_refused_not_treated_as_absent(flow
         flow_folder, _contribution("acme", RuleListKind.fidelity, pad=(0, bound - base + 1)), bounds=small
     )
     issue = _only(over, limits.LIMIT_EXCEEDED)
-    assert issue.file == "provider/acme/fidelity.celpolicy"
+    assert (issue.root, issue.file) == (ACME, "fidelity.celpolicy")
     assert "flow.max_file_bytes" in issue.message
 
 
@@ -1682,7 +1696,7 @@ def test_a_gate_only_contribution_document_over_its_bound_is_refused_before_it_i
         flow_folder, _contribution("acme", gates=gates, pad=(bound - base + 1, 0)), bounds=small
     )
     issue = _only(over, limits.LIMIT_EXCEEDED)
-    assert issue.file == f"provider/acme/{_CONTRIBUTION_FILE}"
+    assert (issue.root, issue.file) == (ACME, _CONTRIBUTION_FILE)
     assert "flow.max_file_bytes" in issue.message
 
 
@@ -1691,9 +1705,16 @@ def test_a_contribution_document_that_breaks_its_contract_is_located_in_its_file
     codes = _codes(_load_contributions(flow_folder, broken))
     assert set(codes) == {loader.CONTRACT}
     assert all(
-        i.file == f"provider/acme/{_CONTRIBUTION_FILE}"
+        (i.root, i.file) == (ACME, _CONTRIBUTION_FILE)
         for i in _load_contributions(flow_folder, broken).issues
     )
+    # Its finding names the file by the provider's root and the path relative to it, never as a project file.
+    findings = _load_contributions(flow_folder, broken).findings()
+    assert findings and all(
+        (finding.root, finding.path, finding.host_path) == (ACME, _CONTRIBUTION_FILE, None)
+        for finding in findings
+    )
+    assert all(finding.line is not None for finding in findings)
 
 
 def test_a_contributed_list_without_its_verified_bundle_is_refused(flow_folder: Path) -> None:
@@ -1749,7 +1770,7 @@ def test_a_contributed_requirement_that_doesnt_check_is_refused_without_its_lite
     body = f"gates:\n  parts:\n    provisional:\n{line}\n"
     load = _load_contributions(flow_folder, _requirements_only("acme", body))
     issue = _only(load, loader.EXPRESSION)
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/provisional/0")
+    assert (issue.root, issue.file, issue.pointer) == (ACME, _CONTRIBUTION_FILE, "/gates/*/provisional/0")
     assert issue.line == 4 and issue.column is not None and issue.column > 9
     assert issue.message == "this contributed gate_requirement expression doesn't check"
     # The excerpt is the expression's line with the literal's content elided, and the caret marks the column.
@@ -1791,7 +1812,7 @@ def test_a_contributed_requirement_that_doesnt_give_bool_is_refused(flow_folder:
         contributions=[_contribution("acme", gates={"parts": {"full": [text]}})],
     )
     issue = _only(load, loader.NOT_BOOLEAN)
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/full/0")
+    assert (issue.root, issue.file, issue.pointer) == (ACME, _CONTRIBUTION_FILE, "/gates/*/full/0")
     assert issue.message == "this contributed gate_requirement expression doesn't give bool"
     assert SECRET not in issue.finding().model_dump_json()
 
@@ -1834,9 +1855,9 @@ def test_every_contributed_requirement_issue_is_reported_in_one_pass(flow_folder
     load = _load_contributions(flow_folder, acme, beta)
     assert {issue.code for issue in load.issues} == {loader.EXPRESSION}
     # One expression to a line: each broken one is reported, and the one that checks isn't.
-    lines = {(issue.file, issue.line) for issue in load.issues}
-    assert sorted(file for file, _ in lines) == [
-        f"provider/acme/{_CONTRIBUTION_FILE}",
-        f"provider/acme/{_CONTRIBUTION_FILE}",
-        f"provider/beta/{_CONTRIBUTION_FILE}",
+    lines = {(issue.root.name if issue.root else None, issue.file, issue.line) for issue in load.issues}
+    assert sorted((root, file) for root, file, _ in lines) == [
+        ("acme", _CONTRIBUTION_FILE),
+        ("acme", _CONTRIBUTION_FILE),
+        ("beta", _CONTRIBUTION_FILE),
     ]

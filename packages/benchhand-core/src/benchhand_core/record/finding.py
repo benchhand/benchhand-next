@@ -11,7 +11,17 @@ from typing import TypedDict, Unpack
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import FindingArgument, Severity
 
-__all__ = ["Finding", "Severity", "argument", "error", "info", "pointer", "warning"]
+__all__ = [
+    "Finding",
+    "Severity",
+    "argument",
+    "error",
+    "info",
+    "pointer",
+    "root_label",
+    "shown_path",
+    "warning",
+]
 
 
 class FindingFields(TypedDict, total=False):
@@ -68,3 +78,19 @@ def argument(
 def pointer(*parts: str | int) -> str:
     """The JSON Pointer (RFC 6901) of the path `parts` into a document."""
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+
+
+def root_label(finding: Finding) -> str | None:
+    """The label of the named root a finding's path is relative to, such as `<provider:acme>`, or None for a project
+    path (FR-064)."""
+    root = finding.root
+    return None if root is None else f"<{root.kind.value}:{root.name}>"
+
+
+def shown_path(finding: Finding) -> str | None:
+    """A finding's `path` as people read it: a project path as it is, and a path under a named root after the
+    root's label, such as `<provider:acme>/rules/dispatch.yaml`, so it never reads as a project file (FR-064)."""
+    label = root_label(finding)
+    if label is None or finding.path is None:
+        return finding.path
+    return f"{label}/{finding.path}"

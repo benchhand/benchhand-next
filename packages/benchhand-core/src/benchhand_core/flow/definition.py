@@ -17,6 +17,7 @@ from types import MappingProxyType
 from benchhand_contracts import Finding
 from benchhand_contracts.models.cel import bundle_schema
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
+from benchhand_contracts.models.common.finding_schema import FindingRoot
 from benchhand_contracts.models.flow import flow_schema
 from benchhand_contracts.models.policy import contribution_schema
 
@@ -48,12 +49,13 @@ __all__ = [
 class LoadIssue:
     """One reason a flow doesn't load (FR-003, FR-004).
 
-    `file` is relative to the folder of flow.yaml. `pointer` is the JSON pointer of the value in that file, with
-    each key that no contract declares written as `*`. `line` and `column` are 1-based, and None only for an issue
-    about the whole load. `excerpt` is the one source line of a standalone expression, showing only the
-    expression's own text with the content of each string and bytes literal elided; every other character is a
-    space, and it is None for any other value, whose text a finding never carries (FR-064). `caret` marks the
-    column under it."""
+    `file` is relative to the folder of flow.yaml, or to `root` when the file is a policy provider's (FR-064); it
+    is empty for a provider's file whose name isn't a plain relative path. `pointer` is the JSON pointer of the
+    value in that file, with each key that no contract declares written as `*`. `line` and `column` are 1-based,
+    and None only for an issue about the whole load. `excerpt` is the one source line of a standalone expression,
+    showing only the expression's own text with the content of each string and bytes literal elided; every other
+    character is a space, and it is None for any other value, whose text a finding never carries (FR-064). `caret`
+    marks the column under it."""
 
     code: str
     file: str
@@ -63,23 +65,29 @@ class LoadIssue:
     excerpt: str | None
     caret: str
     message: str
+    root: FindingRoot | None
 
     def finding(self) -> Finding:
         """The issue as a blocking finding. The finding has no field for an excerpt, so an excerpt and its caret
         follow the message, one line each."""
         message = self.message if self.excerpt is None else f"{self.message}\n{self.excerpt}\n{self.caret}"
-        fields: dict[str, object] = {
-            "code": self.code,
-            "severity": Severity.error,
-            "path": self.file,
-            "pointer": self.pointer,
-            "message": message,
-        }
+        fields: dict[str, object] = {"code": self.code, "severity": Severity.error, "message": message}
+        return Finding.model_validate(fields | self._location())
+
+    def _location(self) -> dict[str, object]:
+        """Where the issue is: its file, under its named root when it has one, with the pointer, line and column.
+        A provider's file the loader can't name gives none of them, since a root needs a path: the finding is
+        grouped by the provider's name instead, or by `provider` when that isn't a plain name either."""
+        if not self.file:
+            return {"subject": "provider" if self.root is None else self.root.name}
+        fields: dict[str, object] = {"path": self.file, "pointer": self.pointer}
+        if self.root is not None:
+            fields["root"] = self.root
         if self.line is not None:
             fields["line"] = self.line
         if self.column is not None:
             fields["column"] = self.column
-        return Finding.model_validate(fields)
+        return fields
 
 
 @dataclass(frozen=True)

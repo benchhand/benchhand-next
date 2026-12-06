@@ -27,6 +27,7 @@ from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorChec
 
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
+from benchhand_core.record.finding import root_label
 
 from .probe import (
     DEFAULT_PROBE_LIMITS,
@@ -138,8 +139,8 @@ def check_from_findings(
     required: bool,
 ) -> DoctorCheck:
     """``check_from_finding``'s status and fix from the most severe of ``findings`` (the first among equals), and
-    as facts each finding's code and message, then its project-relative path and pointer where it has them, in
-    that order: a record finding's message doesn't name its file."""
+    as facts each finding's code and message, then its named root, path and pointer where it has them, in that
+    order: a record finding's message doesn't name its file, and a path with a root is relative to that root."""
     if not findings:
         raise ValueError("a check from findings needs at least one finding")
     ordered = sorted(findings, key=lambda finding: _SEVERITY_RANK[finding.severity])
@@ -149,8 +150,9 @@ def check_from_findings(
 
 
 def _finding_facts(finding: Finding) -> list[DoctorFact]:
-    named = [("code", finding.code), ("message", finding.message), ("path", finding.path)]
-    named.append(("pointer", finding.pointer or None))
+    # A path under a named root comes after its root, so the fact never reads as a project path (FR-064).
+    named = [("code", finding.code), ("message", finding.message), ("root", root_label(finding))]
+    named += [("path", finding.path), ("pointer", finding.pointer or None)]
     return [DoctorFact(name=name, value=value) for name, value in named if value is not None]
 
 

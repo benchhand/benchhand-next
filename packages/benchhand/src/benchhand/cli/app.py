@@ -88,6 +88,7 @@ def _refuse_disabled() -> None:
 def _print_migration(result: "Migration", *, diffs: bool) -> None:
     """Print a Migration: the changes (with diffs on a dry run), the findings, and the count; exit 1 on a
     refusal."""
+    from benchhand_core.record.finding import shown_path
     from benchhand_core.record.migrate import MigrationStatus
 
     for change in result.changes:
@@ -95,7 +96,7 @@ def _print_migration(result: "Migration", *, diffs: bool) -> None:
         if diffs:
             typer.echo(change.diff(), nl=False)
     for finding in (*result.findings, *result.remaining):
-        where = f"{finding.path}{'#' + finding.pointer if finding.pointer else ''}"
+        where = f"{shown_path(finding)}{'#' + finding.pointer if finding.pointer else ''}"
         typer.echo(f"{finding.severity.value} {finding.code} {where}: {finding.message}")
         if finding.action:
             typer.echo(f"  fix: {finding.action}")
