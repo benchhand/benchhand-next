@@ -427,6 +427,7 @@ PINNED_SITES = frozenset(
                 "manufacturing-guideline",
                 "manufacturing-materials",
                 "manufacturing-selection",
+                "manufacturing-check-result",
             )
         ),
         ("part", CATALOGUE_URL),
@@ -600,9 +601,5 @@ def test_the_url_sites_are_the_pinned_set() -> None:
 def test_the_rule_reads_every_record_contract_that_can_hold_a_url() -> None:
     holding = {contract for contract in _record_contracts() if _oracle(contract)[1]}
     holding.discard("common")  # its definitions are read through the documents that use them
-    # A producer's check packet, in hw/checks/<V>/, is sealed evidence the evidence service reads, not a record
-    # document validate() reads. bhn-5pc7: spec 007's evidence reader applies this rule to it
-    # (record/evidence/reader.py:212).
-    assert holding - set(urls.contracts()) == {"manufacturing-check-result"}
-    holding.discard("manufacturing-check-result")
+    assert holding - set(urls.contracts()) == set()
     assert {contract for contract in urls.contracts() if urls.url_sites(contract)} == holding

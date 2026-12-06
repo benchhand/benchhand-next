@@ -12,6 +12,7 @@ Only the reader calls this; the assessment reads the verdicts it returns
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import subprocess
 from collections.abc import Iterable
@@ -109,9 +110,19 @@ def managed(rel: str) -> bool:
 class PathJudge:
     """The inside rule for one project root (evidence_paths.py:112)."""
 
-    def __init__(self, root: Path, git: GitView) -> None:
+    def __init__(self, root: Path, git: GitView, withheld: frozenset[str] = frozenset()) -> None:
         self.root = Path(root).resolve()
         self.git = git
+        self.withheld = frozenset(posixpath.normpath(bundle) for bundle in withheld)
+
+    def _withheld(self, candidates: list[str]) -> Verdict | None:
+        """The verdict of a cited path in a relied-on bundle that does not verify, given without touching a file:
+        it takes that bundle's refusal (its state is withheld from the inventory). This filter only refuses."""
+        for candidate in candidates:
+            form = posixpath.normpath(candidate)
+            if any(form == bundle or form.startswith(f"{bundle}/") for bundle in self.withheld):
+                return Verdict(form, None, managed(form))
+        return None
 
     def _is_tracked(self, rel: str) -> bool:
         tracked = self.git.tracked
@@ -128,6 +139,9 @@ class PathJudge:
             candidates.append(f"{documents.DESIGN}/{cited}")
             if managed(f"{SEALED_ROOT}/{cited}"):
                 candidates.append(f"{SEALED_ROOT}/{cited}")
+        refused = self._withheld(candidates)
+        if refused is not None:
+            return refused
         resolved = [(self.root / c).resolve() for c in candidates]
         full = next((found for found in resolved if found.exists()), (self.root / cited).resolve())
         location = project_location(self.root, cited, full)
@@ -148,6 +162,8 @@ class PathJudge:
         return Verdict(rel, None, is_managed)
 
 
-def judge_all(root: Path, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
-    judge = PathJudge(root, git_view(root))
+def judge_all(
+    root: Path, queries: Iterable[PathQuery], *, withheld: frozenset[str] = frozenset()
+) -> dict[PathQuery, Verdict]:
+    judge = PathJudge(root, git_view(root), withheld)
     return {query: judge.judge(query) for query in sorted(queries, key=lambda q: (q.cited, q.structured))}

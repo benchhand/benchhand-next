@@ -17,7 +17,7 @@ import hashlib
 import json
 import os
 import posixpath
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -35,7 +35,9 @@ from benchhand_core.record.evidence.built import (
     FileState,
     NotComputed,
     Packet,
+    PacketRefusal,
     VersionDigest,
+    inventory_refusal,
 )
 from benchhand_core.record.evidence.digest import (
     LEDGER_FILES,
@@ -52,6 +54,15 @@ from benchhand_core.record.evidence.guideline_files import discover as discover_
 from benchhand_core.record.evidence.guidelines import GuidelineCatalog, with_guideline_digests
 from benchhand_core.record.evidence.path_judge import judge_all
 from benchhand_core.record.evidence.paths import SEALED_ROOT, PathQuery, disposition_queries, entry_queries
+from benchhand_core.record.evidence.sealed_read import (
+    WITHHELD,
+    LedgerRead,
+    SealedBundle,
+    SealFault,
+    read_inputs,
+    safe_name,
+    unread,
+)
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.migrate.sealed import (
@@ -61,10 +72,12 @@ from benchhand_core.record.migrate.sealed import (
     upgrade_snapshot_document,
 )
 from benchhand_core.record.model import MANUFACTURING_MODELS, Record, as_json
+from benchhand_core.record.rules import urls
 from benchhand_core.record.rules.assembly import TOO_LARGE, inventory, refuse_too_large, too_large
 from benchhand_core.record.store import check_version, document_from_text, read_text
 
 SNAPSHOT_MANUFACTURING = ("capabilities", "materials", "selection")
+PACKET_CONTRACT = "manufacturing-check-result"
 
 
 class BuiltVersionError(RecordError):
@@ -79,7 +92,15 @@ def _sha256(path: Path) -> str:
 
 
 def _safe_name(name: str) -> bool:
-    return bool(name) and name not in (".", "..") and not any(char in name for char in "/\\\0")
+    return safe_name(name)
+
+
+UNSAFE_NAME = "<a name that is no project path>"  # what a problem shows for a name _safe_name refuses
+
+
+def _listed(prefix: str, name: str) -> str:
+    """A listed name below `prefix` as a problem shows it: never a name _safe_name refuses."""
+    return prefix + (name if _safe_name(name) else UNSAFE_NAME)
 
 
 def _tree(directory: Path) -> tuple[set[str], list[str], list[str], list[str]]:
@@ -101,12 +122,12 @@ def _tree(directory: Path) -> tuple[set[str], list[str], list[str], list[str]]:
         prefix = "" if rel == "." else f"{rel}/"
         for name in list(folders):
             if (Path(root) / name).is_symlink() or not _safe_name(name):
-                odd.append(prefix + name)
+                odd.append(_listed(prefix, name))
                 folders.remove(name)
         for name in names:
             path = Path(root) / name
             if path.is_symlink() or not path.is_file() or not _safe_name(name):
-                odd.append(prefix + name)
+                odd.append(_listed(prefix, name))
             else:
                 files.add(prefix + name)
         if prefix and not folders and not names:
@@ -159,18 +180,22 @@ def linked_on_the_way(root: Path, path: Path) -> str | None:
     return None
 
 
-def bundle_problems(root: Path, bundle: str) -> tuple[str, ...]:
-    """Why the sealed bundle at project path `bundle` does not verify: a link on the way to it, or a payload
-    file that is missing, changed or unlisted against its manifest. Empty when it verifies."""
-    if not bundle.startswith(f"{SEALED_ROOT}/") or posixpath.normpath(bundle) != bundle or "\\" in bundle:
-        return (f"{bundle} is not a normalized path inside {SEALED_ROOT}/",)
-    directory = root / bundle
-    link = linked_on_the_way(root, directory)
-    if link is not None:
-        return (f"{link} is a symbolic link",)
-    if not (directory / MANIFEST).is_file():
-        return (f"{bundle} has no {MANIFEST}",)
-    return tuple(seal_problems(directory))
+def _seal_findings(bundle: str, faults: Sequence[SealFault]) -> list[Finding]:
+    """One finding per code of a relied-on bundle's faults, at its manifest, naming the bundle by its project path
+    only (a path that is no normalized bundle path is not named)."""
+    unsafe = (
+        not bundle.startswith(f"{SEALED_ROOT}/") or posixpath.normpath(bundle) != bundle or "\\" in bundle
+    )
+    path, shown = (SEALED_ROOT, "a relied-on bundle") if unsafe else (f"{bundle}/{MANIFEST}", bundle)
+    by_code: dict[str, list[str]] = {}
+    for fault in faults:
+        by_code.setdefault(fault.code, []).append(fault.problem)
+    return [
+        Finding.model_validate(
+            {"code": code, "severity": "error", "path": path, "message": f"{shown}: {'; '.join(problems)}"}
+        )
+        for code, problems in by_code.items()
+    ]
 
 
 def _stale(problems: Sequence[str]) -> str:
@@ -209,7 +234,7 @@ def _collected(directory: Path) -> tuple[Any, str | None]:
     return data, None
 
 
-def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
+def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, tuple[Finding, PacketRefusal] | None]:
     """The packet as record version 3, upgraded in memory when it is the prototype's (the seal was verified on
     the bytes on disk before this; nothing is written back), and why it cannot be counted: it breaks the
     manufacturing-check-result contract (packet.invalid), or breaks it even upgraded (packet.unupgradable)."""
@@ -221,51 +246,83 @@ def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
         f"result.json breaks manufacturing-check-result at {found[0].pointer or '/'}: {described(found[0])}"
     )
     if upgraded is data:
-        return data, _packet_invalid(bundle, problem)
+        return data, _refused(bundle, problem, PacketRefusal.INVALID)
     shown = (
         f"result.json is record_version {data['record_version']}; upgraded in memory to {RECORD_VERSION}, "
     )
-    return data, _packet_invalid(bundle, shown + problem.removeprefix("result.json "), "packet.unupgradable")
+    return data, _refused(bundle, shown + problem.removeprefix("result.json "), PacketRefusal.UNUPGRADABLE)
 
 
-def _packet_invalid(bundle: str, message: str, code: str = "packet.invalid") -> Finding:
+def _packet_invalid(bundle: str, message: str, code: str) -> Finding:
     data = {"code": code, "severity": "error", "path": f"{bundle}/result.json"}
     return Finding.model_validate({**data, "message": f"{bundle}: {message}"})
 
 
+def _refused(bundle: str, message: str, refusal: PacketRefusal) -> tuple[Finding, PacketRefusal]:
+    """The finding of a check bundle the reader refuses, with how it refuses: every finding the reader gives
+    a packet comes from here, so each carries a PacketRefusal and none leaves the inventory complete."""
+    return _packet_invalid(bundle, message, refusal.code), refusal
+
+
+def _bundle_refusal(
+    root: Path, directory: Path, bundle: str, version: str, version_sha: str
+) -> tuple[Any, bool, tuple[Finding, PacketRefusal] | None]:
+    """One check bundle's packet, whether it joins the inventory (sealed, bound and a required-check packet,
+    valid or not), and its refusal when it is not counted."""
+    problem = _bound_problem(root, directory, version, version_sha)
+    if problem is not None:
+        return None, False, _refused(bundle, problem, PacketRefusal.UNSEALED)
+    data, problem = _collected(directory)
+    if problem is not None:
+        return None, False, _refused(bundle, problem, PacketRefusal.UNREAD)
+    data, refusal = _upgraded_packet(bundle, data)
+    return data, True, refusal
+
+
 def _collect(
     root: Path, version: str, version_sha: str
-) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[DigestRefusal, ...]]:
-    """collect_packets, with one typed refusal per packet finding: UNSEALED for a bundle behind a link, with no
-    result.json or manifest, failing its seal or bound to another build; MALFORMED for a result.json that does
-    not parse, is no packet, or breaks its contract."""
+) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[PacketRefusal, ...]]:
+    """collect_packets, with one PacketRefusal per packet finding. A checks folder that is a link or no
+    directory is refused, never read as holding no packets."""
     checks = f"{SEALED_ROOT}/checks/{version}"
     folder = root / checks
     link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None
-    if link is not None:
-        return (), (_packet_invalid(checks, f"{link} is a symbolic link"),), (), (DigestRefusal.UNSEALED,)
+    if link is not None or _checks_refused(root, version):
+        shown = (
+            f"{link} is a symbolic link"
+            if link is not None
+            else "the checks folder is a link or no directory"
+        )
+        finding, refusal = _refused(checks, shown, PacketRefusal.CHECKS_FOLDER)
+        return (), (finding,), (), (refusal,)
     packets, findings, bound, refusals = [], [], [], []
     for directory in sorted(folder.iterdir()) if folder.is_dir() else []:
-        bundle = f"{checks}/{directory.name}"
-        data: Any = None
-        problem = _bound_problem(root, directory, version, version_sha)
-        kind = DigestRefusal.UNSEALED
-        if problem is None:
-            data, problem = _collected(directory)
-            kind = DigestRefusal.MALFORMED
-        if problem is None:
-            bound.append(bundle)
-            data, refusal = _upgraded_packet(bundle, data)
-            if refusal is not None:
-                findings.append(refusal)
-                refusals.append(DigestRefusal.MALFORMED)
-                continue
-        if problem is not None:
-            findings.append(_packet_invalid(bundle, problem))
-            refusals.append(kind)
-            continue
-        packets.append(Packet(bundle, _sha256(directory / MANIFEST), data))
+        if not _safe_name(directory.name):
+            # No project path names it (Finding.path refuses a backslash, I-JSON a lone surrogate): refused at the
+            # checks folder, unread and unnamed.
+            refused = _refused(
+                checks, "a bundle folder has a name that is no project path", PacketRefusal.UNSAFE_NAME
+            )
+        else:
+            bundle = f"{checks}/{directory.name}"
+            data, joins, refused = _bundle_refusal(root, directory, bundle, version, version_sha)
+            bound += [bundle] if joins else []
+            if refused is None:
+                packets.append(Packet(bundle, _sha256(directory / MANIFEST), data))
+        if refused is not None:
+            findings.append(refused[0])
+            refusals.append(refused[1])
     return tuple(packets), tuple(findings), tuple(bound), tuple(refusals)
+
+
+def _url_warnings(packets: Sequence[Packet]) -> tuple[Finding, ...]:
+    """The `record.url_credentials` warnings of the packets collected: the rule of validate, at one more boundary.
+    A warning names the packet's result.json and a pointer, never the URL."""
+    return tuple(
+        finding
+        for packet in packets
+        for finding in urls.check_document(PACKET_CONTRACT, f"{packet.bundle}/result.json", packet.data)
+    )
 
 
 def collect_packets(
@@ -392,7 +449,8 @@ MISSING = "is missing"
 
 def file_state(root: Path, path: str) -> FileState:
     """The sha256 of the regular file at the project path `path`, or why it cannot be read: an unnormalized
-    or escaping path, a link anywhere on the way, or a missing file (evidence.py:1261)."""
+    or escaping path, a link anywhere on the way, a missing file or one that does not read, with its errno's
+    symbolic name only (evidence.py:1261)."""
     inside = path.startswith((f"{documents.DESIGN}/", f"{SEALED_ROOT}/"))
     if not inside or "\\" in path or posixpath.normpath(path) != path:
         return FileState(problem=f"is not a normalized path inside {documents.DESIGN}/ or {SEALED_ROOT}/")
@@ -403,7 +461,10 @@ def file_state(root: Path, path: str) -> FileState:
             return FileState(problem="lies behind or is a symbolic link")
     if not current.is_file():
         return FileState(problem=MISSING)
-    return FileState(sha256=_sha256(current))
+    try:
+        return FileState(sha256=_sha256(current))
+    except OSError as error:  # a file that does not read is refused, never raised past the assessment
+        return FileState(problem=unread("it", error).problem.removeprefix("it "))
 
 
 def _raise_unless_missing(error: OSError) -> None:
@@ -456,23 +517,31 @@ def _sealed_manifest(root: Path, version: str) -> str:
     return _sha256(folder / MANIFEST)
 
 
+def _owner(path: str, seals: Mapping[str, SealedBundle]) -> str | None:
+    """The relied-on bundle `path` lies in, the bundle itself included. Nesting is refused, so there is at most
+    one that verifies."""
+    return next((bundle for bundle in sorted(seals) if path.startswith(f"{bundle}/")), None)
+
+
 def _acceptance_files(
-    root: Path, record: RecordView, bound: Sequence[str], *, strict: bool = False
+    root: Path, record: RecordView, inputs: _Inputs, *, strict: bool = False
 ) -> dict[str, FileState]:
     """The state of every file the acceptance inventory and the ledger entries cite, beside the ledger files
-    that exist and every file below the sources directory (`strict` as _sources)."""
-    wanted = cited_paths(record, bound) | set(LEDGER_FILES) | set(_sources(root, strict=strict))
-    files = {path: file_state(root, path) for path in sorted(wanted)}
-    return {
-        path: state
-        for path, state in files.items()
-        if path not in LEDGER_FILES or state.problem != MISSING  # a linked ledger file stays, to be refused
-    }
-
-
-def cited_bundle_seals(root: Path, record: RecordView) -> dict[str, tuple[str, ...]]:
-    """Each bundle a ledger entry of `record` cites, with why it fails its seal (empty when it verifies)."""
-    return {path: bundle_problems(root, path) for path in cited_bundles(record)}
+    their folders list and every file below the sources directory (`strict` as _sources). A path in a relied-on
+    bundle takes its state from that bundle's one read, and is withheld when the bundle does not verify; the
+    ledger files take theirs from the ledger read."""
+    wanted = cited_paths(record, inputs.bound) | set(_sources(root, strict=strict))
+    files = {}
+    for path in sorted(wanted - set(LEDGER_FILES)):
+        owner = _owner(path, inputs.seals)
+        if owner is None:
+            files[path] = file_state(root, path)
+        else:
+            sealed = inputs.seals[owner]
+            shown = FileState(problem=WITHHELD if sealed.faults else MISSING)
+            files[path] = sealed.files.get(path, shown)
+    files.update(inputs.ledgers.states)
+    return files
 
 
 def _checks_refused(root: Path, version: str) -> bool:
@@ -483,21 +552,57 @@ def _checks_refused(root: Path, version: str) -> bool:
     return any(part.is_symlink() or (part.exists() and not part.is_dir()) for part in parts)
 
 
+@dataclass(frozen=True)
+class _Inputs:
+    """The one read of a version's inventory inputs that both assess and version_digest consume."""
+
+    packets: tuple[Packet, ...]
+    findings: tuple[Finding, ...]
+    bound: tuple[str, ...]
+    refusals: tuple[DigestRefusal, ...]
+    seals: Mapping[str, SealedBundle]
+    ledgers: LedgerRead
+
+    @property
+    def withheld(self) -> frozenset[str]:
+        return frozenset(bundle for bundle, sealed in self.seals.items() if sealed.faults)
+
+
+def _verified_inputs(root: Path, record: RecordView, version: str, version_sha: str) -> _Inputs:
+    """The version's packets, their findings and bound bundles, one DigestRefusal per inventory input that does
+    not verify, each relied-on bundle's one read and the ledger read: each check bundle collection refuses, each
+    fault's refusal (UNSEALED, or MALFORMED for a manifest that does not parse) with its findings for each relied-on
+    bundle (a ledger entry's or a finding disposition's) that fails its seal, and a named finding with UNSEALED for
+    each ledger file that does not read as listed. read_built_version and version_digest both read the inputs
+    here, each relied-on bundle once, and inventory_refusal judges them for both."""
+    packets, found, bound, refused = _collect(root, version, version_sha)
+    findings = list(found)
+    refusals = [refusal.refusal for refusal in refused]
+    relied_on = cited_bundles(record) | disposition_bundles(record)
+    seals, ledgers = read_inputs(root, sorted(relied_on))
+    for path, sealed in seals.items():
+        if sealed.faults:
+            findings += _seal_findings(path, sealed.faults)
+            refusals += [fault.refusal for fault in sealed.faults]
+    for path, fault in sorted(ledgers.faults.items()):
+        data = {"code": fault.code, "severity": "error", "path": path, "message": fault.problem}
+        findings.append(Finding.model_validate(data))
+        refusals.append(DigestRefusal.UNSEALED)
+    return _Inputs(packets, tuple(findings), bound, tuple(refusals), seals, ledgers)
+
+
 def _version_digest(root: Path, record: RecordView, version: str) -> VersionDigest:
     """Fails closed wherever the assessment's reading drops or skips an input: a relied-on bundle (a ledger entry's
     or a finding disposition's) that fails its seal, a check bundle collection refuses, a checks folder that is a
     link or no directory, an unreadable sources folder (OSError) and an inventory path that does not read."""
     manifest_sha = _sealed_manifest(root, version)
-    relied_on = cited_bundles(record) | disposition_bundles(record)
-    if any(bundle_problems(root, path) for path in sorted(relied_on)):
-        return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    if _checks_refused(root, version):
-        return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    _, _, bound, refusals = _collect(root, version, manifest_sha)
-    if refusals:
-        refused = DigestRefusal.MALFORMED if DigestRefusal.MALFORMED in refusals else DigestRefusal.UNSEALED
+    inputs = _verified_inputs(root, record, version, manifest_sha)
+    refused = inventory_refusal(inputs.refusals)
+    if refused is not None:
         return VersionDigest(refusal=refused)
-    found, _ = acceptance_inventory(record, bound, _acceptance_files(root, record, bound, strict=True))
+    found, _ = acceptance_inventory(
+        record, inputs.bound, _acceptance_files(root, record, inputs, strict=True)
+    )
     if found is None:
         return VersionDigest(refusal=DigestRefusal.UNFORMED)
     return VersionDigest(digest=acceptance_digest(found))
@@ -540,10 +645,13 @@ def read_built_version(
     manifest, _ = _manifest(folder)
     assert manifest is not None
     geometry = current_geometry(root / documents.DESIGN)
-    packets, packet_findings, bound = collect_packets(root, version, manifest_sha)
-    files = _acceptance_files(root, view(record), bound)
-    bundles = cited_bundle_seals(root, view(record))
-    verdicts = judge_all(root, ledger_queries(view(record)))
+    inputs = _verified_inputs(root, view(record), version, manifest_sha)
+    files = _acceptance_files(root, view(record), inputs)
+    seals = inputs.seals
+    bundles = {
+        path: tuple(fault.problem for fault in seals[path].faults) for path in cited_bundles(view(record))
+    }
+    verdicts = judge_all(root, ledger_queries(view(record)), withheld=inputs.withheld)
     layers = [Layer(root / documents.GUIDELINES_DIR, documents.GUIDELINES_DIR)]
     shipped = [Layer(shipped_guidelines, "shipped", shipped=True)] if shipped_guidelines is not None else []
     layers += shipped
@@ -561,9 +669,12 @@ def read_built_version(
         label=version,
         manifest_sha256=manifest_sha,
         staleness=staleness,
-        packets=packets,
-        packet_findings=packet_findings,
-        bound_bundles=bound,
+        packets=inputs.packets,
+        packet_findings=inputs.findings,
+        packet_warnings=_url_warnings(inputs.packets),
+        bound_bundles=inputs.bound,
+        digest_refusals=inputs.refusals,
+        refused_ledgers=frozenset(inputs.ledgers.faults),
         current_geometry=geometry,
         files=files,
         bundle_seals=bundles,

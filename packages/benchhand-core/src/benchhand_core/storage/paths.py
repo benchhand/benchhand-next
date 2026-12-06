@@ -75,6 +75,7 @@ from benchhand_core.storage.layout import ProjectLayout
 __all__ = [
     "PATH_REFUSED",
     "BareGitFolder",
+    "EntryKind",
     "Folder",
     "GitChain",
     "GitEntry",
@@ -117,6 +118,24 @@ _LINKED = "is a symbolic link or not a folder"
 _NOT_REGULAR = "is a symbolic link or not a regular file or folder"
 _MOVED = "was moved or replaced while it was held"
 _UNOPENABLE = "is a private folder this process can't open"
+
+
+class EntryKind(StrEnum):
+    """What a folder's listing shows an entry to be, read without following a link: a link is `other`."""
+
+    file = "file"
+    folder = "folder"
+    other = "other"
+
+
+def _kind(entry: os.DirEntry[str]) -> EntryKind:
+    if entry.is_dir(follow_symlinks=False):
+        return EntryKind.folder
+    if entry.is_file(follow_symlinks=False):
+        return EntryKind.file
+    return EntryKind.other
+
+
 _NO_ACCESS = "lies outside its root's access"
 _NOT_A_ROOT = "is not an allowed root"
 
@@ -626,6 +645,41 @@ class Folder:
         except _Breach as breach:
             return self.root._refused(breach)
         return None
+
+    def entries(self) -> dict[str, EntryKind] | PathRefusal:
+        """Each name this folder lists, with its kind read without following a link, so a link is `other`. The
+        root's access is checked for the folder, and the held folders still placed before and after the listing.
+        The kind only routes a walk: whether a file is regular is decided by `open`. An `OSError` of the listing
+        is raised, never read as an empty folder."""
+        try:
+            self.root._allow(_Op.read, self.parts)
+            self._chain.check()
+            found: dict[str, EntryKind] = {}
+            with os.scandir(self.fd) as listing:
+                for entry in listing:
+                    found[entry.name] = _kind(entry)
+            self._chain.check()
+        except _Breach as breach:
+            return self.root._refused(breach)
+        return found
+
+    def folder(self, name: str) -> Folder | PathRefusal:
+        """The folder `name` in this one, opened without following a link and held with this folder's chain,
+        whose folders it borrows: close it before this one. The held folders are checked still placed before the
+        open, and the whole chain, the new folder included, after it; a refused child is closed before the
+        refusal is given."""
+        try:
+            part, _shown = self._entry(_Op.read, name)
+            self._chain.check()
+            chain = self._chain.extend((part,), None)
+            try:
+                chain.check()
+            except BaseException:
+                chain.close()
+                raise
+        except _Breach as breach:
+            return self.root._refused(breach)
+        return Folder(self.root, chain, (*self.parts, part))
 
     def open(self, name: str) -> int | PathRefusal:
         """The regular file `name`, opened read-only without following a link; the caller closes the handle. A

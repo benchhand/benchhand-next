@@ -28,7 +28,7 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import NotComputed
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
-from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version
+from benchhand_core.record.evidence.reader import BuiltVersionError, collect_packets, read_built_version
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
@@ -227,6 +227,133 @@ def test_a_sealed_packet_pass_counts(built: tuple[Path, str], write_packet: Writ
     found = statuses(run(root))
     assert found[READBACK]["result"] == "pass"
     assert found[READBACK]["sources"] == ["hw/checks/v1/cad"]
+
+
+URL_USERINFO = "https://user:placeholder@example.invalid/x"  # an invented placeholder, no real credential
+URL_CLEAN = "https://example.invalid/x"
+URL_PARTS = ("placeholder", "example.invalid", "user:")
+
+
+def with_source_urls(data: dict[str, Any], *urls: str) -> dict[str, Any]:
+    """`data` with each of its outcomes, in order, citing a source at one of `urls`."""
+    for row, url in zip(data["outcomes"], urls, strict=True):
+        row["source"] = {
+            "kind": "datasheet",
+            "reference": "TST sheet",
+            "url": url,
+            "accessed": "2026-05-01",
+        }
+    return data
+
+
+def url_warnings(result: dict[str, Any]) -> list[dict[str, Any]]:
+    return [f for f in result["findings"] if f["code"] == "record.url_credentials"]
+
+
+def test_a_packet_url_with_userinfo_warns_by_position_only(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """bhn-5pc7 (005 FR-082): the rule validate() applies to the record applies to a sealed packet the reader
+    counts. The packet stays credited and the assessment stays complete: a warning is no refusal."""
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass"}), URL_USERINFO)
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    [found] = url_warnings(result)
+    assert (found["severity"], found["path"]) == ("warning", "hw/checks/v1/cad/result.json")
+    assert found["pointer"] == "/outcomes/0/source/url"
+    for part in URL_PARTS:
+        assert part not in json.dumps(result)
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert result["complete"] is True
+
+
+def test_each_packet_url_with_userinfo_gives_one_warning(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass", ROUTE: "pass"}), URL_USERINFO, URL_USERINFO)
+    write_packet(root, "cad", data, version_sha)
+    found = url_warnings(run(root))
+    assert sorted(f["pointer"] for f in found) == ["/outcomes/0/source/url", "/outcomes/1/source/url"]
+
+
+def producer_finding(url: str) -> dict[str, Any]:
+    """A producer finding whose criterion cites a source at `url`."""
+    return {
+        "id": "tst_finding",
+        "code": "tst.finding",
+        "subject": {"PN": "LMP-0001"},
+        "severity": "info",
+        "outcome": "pass",
+        "measured": {"text": "TST"},
+        "criterion": {
+            "property": "readback",
+            "operator": "equals",
+            "value": True,
+            "source": {"kind": "datasheet", "reference": "TST sheet", "url": url, "accessed": "2026-05-01"},
+        },
+        "method": {"name": "TST"},
+        "uncertainty": "TST",
+        "consequence": "TST",
+        "recheck": {"families": ["cad.readback"], "earliest_stage": "layout"},
+    }
+
+
+def test_a_producer_criterion_url_with_userinfo_warns_apart_from_the_outcome(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """The scan covers the whole packet, not /outcomes alone: each URL has its own warning, at its own position."""
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass"}), URL_USERINFO)
+    data["findings"] = [producer_finding(URL_USERINFO)]
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    found = url_warnings(result)
+    assert sorted(f["pointer"] for f in found) == [
+        "/findings/0/criterion/*/*",
+        "/outcomes/0/source/url",
+    ]
+    assert {f["path"] for f in found} == {"hw/checks/v1/cad/result.json"}
+    for part in URL_PARTS:
+        assert part not in json.dumps(result)
+    assert statuses(result)[READBACK]["result"] == "pass"
+
+
+def test_a_bundle_name_with_a_backslash_is_refused_not_warned_about(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """A sealed bundle folder named with a backslash is no project path: it is refused at the checks folder, and
+    the assessment returns a structured result, never raises, whatever URL its packet holds."""
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass"}), URL_USERINFO)
+    write_packet(root, "ca\\d", data, version_sha)
+    result = run(root)
+    refusals = [f for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert [f["path"] for f in refusals] == ["hw/checks/v1/result.json"]
+    assert url_warnings(result) == []
+    assert "\\" not in json.dumps(result)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+
+
+def test_a_packet_url_without_userinfo_gives_no_warning(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    root, version_sha = built
+    write_packet(root, "cad", with_source_urls(packet(root, {READBACK: "pass"}), URL_CLEAN), version_sha)
+    assert url_warnings(run(root)) == []
+
+
+def test_a_refused_packet_is_refused_not_warned_about(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """A packet that breaks its contract is not read: it keeps its refusal and the warning rule never sees it."""
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass"}, schema_version=7), URL_USERINFO)
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    assert "packet.invalid" in codes(result)
+    assert url_warnings(result) == []
 
 
 def test_a_producer_cannot_physically_validate(built: tuple[Path, str], write_packet: WritePacket) -> None:
@@ -649,26 +776,30 @@ def test_a_bound_packet_refused_for_its_contract_stays_in_the_inventory(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
     """evidence.py:1207, 1302-1303: the inventory holds every sealed packet bound to the build, also one the
-    assessment refuses; here its result.json is at record_version 4, which neither the reader nor migrate
-    reads."""
+    reader refuses; here its result.json is at record_version 4, which neither the reader nor migrate reads.
+    Lead ruling (PR #218 round 2): a refused packet leaves that inventory incomplete, so no digest forms."""
     root, version_sha = built
     write_packet(root, "cad", packet(root, {READBACK: "pass"}, record_version=4), version_sha)
     result = run(root)
     assert "packet.invalid" in codes(result)
-    assert "hw/checks/v1/cad/manifest.json" in result["acceptance"]["inventory"]
+    assert collect_packets(root, "v1", version_sha)[2] == ("hw/checks/v1/cad",)
+    assert result["acceptance"]["status"] == "refused"
+    assert "evidence_sha256" not in result["acceptance"]
 
 
 def test_a_sealed_bundle_that_is_no_packet_stays_out_of_the_inventory(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
     """evidence.py:1185-1228: a sealed, bound result.json without expected and outcomes is never collected,
-    so it is packet.invalid and the inventory does not hold it."""
+    so it is packet.invalid, the inventory does not hold it and no digest forms without it."""
     root, version_sha = built
     write_packet(root, "cad", {}, version_sha)
     result = run(root)
     [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
     assert "no expected and outcomes" in finding["message"]
-    assert "hw/checks/v1/cad/manifest.json" not in result["acceptance"]["inventory"]
+    assert collect_packets(root, "v1", version_sha)[2] == ()
+    assert result["acceptance"]["status"] == "refused"
+    assert "evidence_sha256" not in result["acceptance"]
 
 
 def test_an_artifact_a_project_guideline_cites_is_in_the_inventory(built: tuple[Path, str]) -> None:
@@ -1570,7 +1701,8 @@ def test_a_linked_ledger_file_or_empty_sources_root_refuses_the_digest(
     built: tuple[Path, str], tmp_path: Path, linked: str
 ) -> None:
     """evidence.py:1306-1307, 1261: a linked sources root, even an empty one, and a linked ledger file refuse
-    the inventory; neither may silently drop out of it."""
+    the inventory; neither may silently drop out of it. A linked ledger file is a named finding at its path and
+    refuses the digest as unsealed (bhn-xbm5 amendment 2)."""
     root, _ = built
     target = tmp_path / "elsewhere"
     if linked.endswith(".yaml"):
@@ -1579,6 +1711,12 @@ def test_a_linked_ledger_file_or_empty_sources_root_refuses_the_digest(
         target.mkdir()
     (root / linked).parent.mkdir(parents=True, exist_ok=True)
     (root / linked).symlink_to(target)
-    acceptance = run(root)["acceptance"]
+    result = run(root)
+    acceptance = result["acceptance"]
     assert acceptance["status"] == "refused"
-    assert f"{linked} lies behind or is a symbolic link" in acceptance["reason"]
+    if linked.endswith(".yaml"):
+        assert "(unsealed)" in acceptance["reason"]
+        [finding] = [found for found in result["findings"] if found["path"] == linked]
+        assert finding["message"] == f"{linked}: it is a symbolic link or not a regular file"
+    else:
+        assert f"{linked} lies behind or is a symbolic link" in acceptance["reason"]
