@@ -20,7 +20,7 @@ import errno
 import inspect
 import pwd
 from collections.abc import Callable, Iterator
-from enum import IntEnum
+from enum import Enum, IntEnum
 from pathlib import Path, PosixPath
 from typing import Any
 
@@ -232,6 +232,8 @@ def test_an_errno_name_is_the_builtin_name(logged: Logged) -> None:
     assert isinstance(outcome, bytes), "an exact errno number is no errno name"
     assert _fields(outcome) == f"path=x\terrno={errno.errorcode[errno.ENOENT]}"
     _refused(_attempt(lambda: privacy.ErrnoName(max(errno.errorcode) + 1)), "errno.errorcode")
+    if _NEW:
+        _refused(_attempt(lambda: privacy.ErrnoName(True)), "exact int")
 
 
 # R5, R5c (C3): a name is the walk's or the layout's, and as a whole project-relative words.
@@ -375,6 +377,20 @@ def test_a_caller_home_never_decides_the_tilde(anchor: ProjectAnchor, home: Path
     _refused(_attempt(lambda: StorageLog(object(), 3, _name("x"))), "made only by create_log")  # type: ignore[call-arg]
 
 
+def test_the_finding_helper_takes_no_caller_home(home: Path, tmp_path: Path) -> None:
+    """FO1: the shared finding helper derives the home itself; a caller's folder never decides its `~`."""
+    other = tmp_path / "o"
+    other.mkdir()
+    (other / "x").write_text("x")
+    host = privacy.HostPath(PosixPath(other / "x")) if _NEW else PosixPath(other / "x")
+    outcome = _attempt(lambda: privacy.shown_host_path(host, home=other))  # type: ignore[call-arg, arg-type]
+    if isinstance(outcome, TypeError | ValueError):
+        assert isinstance(outcome, TypeError), outcome
+    else:
+        assert outcome is None or "~" not in str(outcome), "a caller's folder decided the home"
+    assert not _NEW or privacy.shown_host_path(host) is None  # type: ignore[arg-type]
+
+
 def test_a_relative_home_shows_no_tilde(
     logged: Logged, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -505,8 +521,24 @@ def test_an_int_based_enum_cannot_be_approved() -> None:
 
     _refused(_attempt(lambda: privacy._approved(frozenset({_Number}))), "no int, str or flag base")
 
+    class _Plain(Enum):
+        planted = "planted"
+
+    _refused(_attempt(lambda: privacy._Spec("storage.test_enum", (("n", _Plain),))), "log field types")
+
 
 # R1, R2d: the registry's own shape.
+
+
+def test_a_message_from_another_enum_is_refused(logged: Logged) -> None:
+    """R1: only a `LogMessage` member is a message, though another enum's value is a well-formed spec."""
+    if not _NEW:
+        pytest.skip("before this change a message's value was its text")
+
+    class _Other(Enum):
+        planted = privacy._Spec("storage.planted", (("path", privacy.Name),))
+
+    _refused(_attempt(lambda: logged(_Other.planted, path=_name("x"))), "LogMessage member")  # type: ignore[arg-type]
 
 
 def test_every_message_spec_is_well_formed() -> None:
