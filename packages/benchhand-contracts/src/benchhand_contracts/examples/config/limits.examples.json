@@ -15,8 +15,7 @@
               "ceiling": 80,
               "unit": "seconds",
               "source": "project",
-              "file": "~/projects/lamp/benchhand.toml",
-              "project_may_raise": false
+              "file": "~/projects/lamp/benchhand.toml"
             },
             {
               "name": "rules.max_walk_depth",
@@ -26,8 +25,7 @@
               "minimum": 1,
               "ceiling": 256,
               "unit": "levels",
-              "source": "cli",
-              "project_may_raise": false
+              "source": "cli"
             },
             {
               "name": "setup.download_timeout_s",
@@ -38,8 +36,7 @@
               "ceiling": 28800,
               "unit": "seconds",
               "source": "user",
-              "file": "~/.config/benchhand/benchhand.toml",
-              "project_may_raise": false
+              "file": "~/.config/benchhand/benchhand.toml"
             },
             {
               "name": "setup.extract_max_entries",
@@ -49,8 +46,7 @@
               "minimum": 1,
               "ceiling": 3200000,
               "unit": "entries",
-              "source": "default",
-              "project_may_raise": false
+              "source": "default"
             }
           ]
         }
@@ -77,8 +73,7 @@
                 "ceiling": 80,
                 "unit": "seconds",
                 "source": "project",
-                "file": "~/projects/lamp/benchhand.toml",
-                "project_may_raise": false
+                "file": "~/projects/lamp/benchhand.toml"
               },
               {
                 "name": "rules.max_walk_depth",
@@ -88,8 +83,7 @@
                 "minimum": 1,
                 "ceiling": 256,
                 "unit": "levels",
-                "source": "cli",
-                "project_may_raise": false
+                "source": "cli"
               },
               {
                 "name": "setup.download_timeout_s",
@@ -100,8 +94,7 @@
                 "ceiling": 28800,
                 "unit": "seconds",
                 "source": "user",
-                "file": "~/.config/benchhand/benchhand.toml",
-                "project_may_raise": false
+                "file": "~/.config/benchhand/benchhand.toml"
               },
               {
                 "name": "setup.extract_max_entries",
@@ -111,8 +104,7 @@
                 "minimum": 1,
                 "ceiling": 3200000,
                 "unit": "entries",
-                "source": "default",
-                "project_may_raise": false
+                "source": "default"
               }
             ],
             "x-conformance-unknown": true

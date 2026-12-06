@@ -167,8 +167,8 @@ def test_a_stub_body_fails_with_tool_not_built_through_the_chain(
 
 
 STUB_ARGUMENTS = {
-    "config.get": {"name": "jobs.result_max_bytes"},
-    "config.set": {"name": "jobs.result_max_bytes", "value": 1, "target": "user"},
+    "config.get": {"name": "jobs.log_max_bytes"},
+    "config.set": {"name": "jobs.log_max_bytes", "value": 1, "target": "user"},
     "provider.cli": {"provider": "solver-calculix", "command": "probe"},
     "provider.cli_admin": {"provider": "solver-calculix", "command": "rebuild"},
     "provider.trust": {"location": "providers/manifest.yaml"},

@@ -430,10 +430,7 @@ Their descriptions (FR-057), each provisional; owner review bhn-xb05:
   Refuses a name that no entry has. Writes nothing."
 - `config.set`: "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the
   file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it
-  refuses a name that no entry has and a value outside the entry's range. It also refuses a project value that
-  the project may not raise."
-  The contract carries this text until the code slice changes it. ADR-0026 supersedes its last sentence (FR-074):
-  the description no longer refuses a project value that the project may not raise.
+  refuses a name that no entry has and a value outside the entry's range."
 - `provider.trust`: "Reads the provider manifest at one location and reports its name and the SHA-256 of its
   bytes. With consent and the SHA-256 the user saw, pins that location and digest in the user's benchhand.toml.
   A new pin replaces a stale one. Refuses, writing nothing, when the manifest's bytes differ from the digest the

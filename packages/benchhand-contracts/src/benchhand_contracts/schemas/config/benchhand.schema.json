@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.5.0",
+  "x-version": "0.6.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -100,7 +100,7 @@
   ],
   "$defs": {
     "DoctorSettings": {
-      "description": "The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
+      "description": "The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -119,7 +119,7 @@
       }
     },
     "SetupSettings": {
-      "description": "The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
+      "description": "The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -150,7 +150,7 @@
       }
     },
     "RulesSettings": {
-      "description": "The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)",
+      "description": "The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -175,7 +175,7 @@
       }
     },
     "FlowSettings": {
-      "description": "The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only excerpt_max_chars and settled_retention_days (spec 001, research R19)",
+      "description": "The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -230,7 +230,7 @@
       }
     },
     "StorageSettings": {
-      "description": "The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 003, research R18)",
+      "description": "The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -249,7 +249,7 @@
       }
     },
     "AssemblySettings": {
-      "description": "The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)",
+      "description": "The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -286,7 +286,7 @@
       }
     },
     "RecordSettings": {
-      "description": "The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only quote_max_chars (spec 007, research R16)",
+      "description": "The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -353,7 +353,7 @@
       }
     },
     "EvidenceSettings": {
-      "description": "The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 007, research R16)",
+      "description": "The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -366,7 +366,7 @@
       }
     },
     "ChainSettings": {
-      "description": "The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 011, research R21)",
+      "description": "The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)",
       "type": "object",
       "additionalProperties": false,
       "properties": {

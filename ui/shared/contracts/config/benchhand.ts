@@ -224,17 +224,9 @@ export interface JobSettings {
    */
   max_running_jobs?: number;
   /**
-   * Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.
-   */
-  max_arguments_bytes?: number;
-  /**
    * Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.
    */
   log_max_bytes?: number;
-  /**
-   * Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.
-   */
-  result_max_bytes?: number;
   /**
    * Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned.
    */
@@ -358,7 +350,7 @@ export interface AuditSettings {
   lock_wait_ms?: number;
 }
 /**
- * The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ * The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
  */
 export interface DoctorSettings1 {
   /**
@@ -371,7 +363,7 @@ export interface DoctorSettings1 {
   probe_max_output_bytes?: number;
 }
 /**
- * The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ * The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
  */
 export interface SetupSettings1 {
   /**
@@ -392,7 +384,7 @@ export interface SetupSettings1 {
   extract_max_entries?: number;
 }
 /**
- * The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+ * The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
  */
 export interface RulesSettings1 {
   /**
@@ -409,7 +401,7 @@ export interface RulesSettings1 {
   max_lists?: number;
 }
 /**
- * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only excerpt_max_chars and settled_retention_days (spec 001, research R19)
+ * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
  */
 export interface FlowSettings1 {
   /**
@@ -446,7 +438,7 @@ export interface FlowSettings1 {
   max_view_packets?: number;
 }
 /**
- * The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 003, research R18)
+ * The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18)
  */
 export interface StorageSettings1 {
   /**
@@ -459,7 +451,7 @@ export interface StorageSettings1 {
   max_git_file_bytes?: number;
 }
 /**
- * The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)
+ * The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)
  */
 export interface AssemblySettings1 {
   /**
@@ -484,7 +476,7 @@ export interface AssemblySettings1 {
   max_depth?: number;
 }
 /**
- * The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only quote_max_chars (spec 007, research R16)
+ * The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
  */
 export interface RecordSettings1 {
   /**
@@ -529,7 +521,7 @@ export interface RecordSettings1 {
   quote_max_chars?: number;
 }
 /**
- * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 007, research R16)
+ * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
  */
 export interface EvidenceSettings1 {
   /**
@@ -538,7 +530,7 @@ export interface EvidenceSettings1 {
   yaml_aliases?: number;
 }
 /**
- * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 011, research R21)
+ * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)
  */
 export interface ChainSettings1 {
   /**

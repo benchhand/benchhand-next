@@ -29,8 +29,8 @@ from benchhand_core.config.limits import (
     REGISTRY,
     SETTINGS_LIMIT_NOT_APPLIED,
     SETTINGS_LIMIT_OUT_OF_RANGE,
-    SETTINGS_LIMIT_PROJECT_RAISE,
 )
+from benchhand_core.config.load import SETTINGS_RETIRED_KEY
 from benchhand_core.middleware.registry import REGISTRY_FILE
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from platformdirs import user_config_path
@@ -288,23 +288,35 @@ def _write_config(isolated_host: Path, *, user: str | None = None, project: str 
         (isolated_host / edge_module.CONFIG_FILE).write_text(project, encoding="utf-8")
 
 
-def test_a_project_raise_of_a_limit_is_warned_and_ignored(
-    isolated_host: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """FR-074: a project may not raise flow.escalate_after_attempts; the raise is a warning on stderr, the
-    value in force stays the default, and the command runs."""
-    _write_config(isolated_host, project="[flow]\nescalate_after_attempts = 5\n")
+def test_a_retired_key_is_warned_and_ignored(isolated_host: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """ADR-0024 amendment: jobs.result_max_bytes is retired; it is a warning on stderr with its fix, never an
+    unknown-key error or a limit the edge refuses, and the command runs."""
+    _write_config(isolated_host, project="[jobs]\nresult_max_bytes = 5\n")
 
     code, out, err = _run_main_split(["version"], capsys)
 
     assert code == OK, err
     assert out.startswith("0."), out
     assert (
-        f"warning {SETTINGS_LIMIT_PROJECT_RAISE}: benchhand.toml line 2: flow.escalate_after_attempts can't be "
-        "raised by a project's file; the value in force is 3 attempts, from default\n"
+        f"warning {SETTINGS_RETIRED_KEY}: benchhand.toml line 2: jobs.result_max_bytes is retired, so its value "
+        "is ignored: a job's result is capped at a fixed 8 MiB\n  fix: remove the key\n"
     ) in err
     assert SETTINGS_LIMIT_NOT_APPLIED not in err
-    assert "5" not in err.replace(SETTINGS_LIMIT_PROJECT_RAISE, "")
+    assert "5" not in err.replace("8 MiB", "")
+
+
+def test_a_valid_project_raise_of_a_limit_lets_a_command_that_reads_no_limit_run(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A project's raise of flow.escalate_after_attempts is valid, so it applies and refuses nothing. ``version``
+    reads no limit, so the not-yet-applied guard (bhn-ut5o) doesn't stop it."""
+    _write_config(isolated_host, project="[flow]\nescalate_after_attempts = 5\n")
+
+    code, out, err = _run_main_split(["version"], capsys)
+
+    assert code == OK, err
+    assert out.startswith("0."), out
+    assert SETTINGS_LIMIT_NOT_APPLIED not in err
 
 
 BAD_LIMIT_VALUES: dict[str, tuple[str, str, str, str]] = {
@@ -586,10 +598,10 @@ def test_a_limit_changed_from_its_default_refuses_the_command(
 ) -> None:
     """Until each consumer reads its resolved value (bhn-ut5o), a limit in force at a value other than its
     default refuses the command before any call, as an edge failure (FR-064): exit 2, stderr only, naming the
-    limit and never the value or a path."""
+    limit and never the value or a path. ``version`` reads no limit, so it is exempt."""
     _write_config(isolated_host, **{layer: text})
 
-    code, out, err = _run_main_split(["version"], capsys)
+    code, out, err = _run_main_split(["record", "migrate"], capsys)
 
     assert code == 2, err
     assert out == ""

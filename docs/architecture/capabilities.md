@@ -1361,7 +1361,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [contract-validation](#contract-validation)
 - ADRs: ADR-0004, ADR-0018, ADR-0023
-- Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py:119`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`
+- Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py:120`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`
 - Note: The scoped run claims and the stray-run report of the prototype's process_lifecycle.py are left to Phase 4, with the tools that run those jobs. Jobs end with the session, and a client that disconnects while the server is still up can still fetch a job's result; the owner decided this on 2026-11-27 (Q2, docs/design/edit-loop-performance.md:278). ADR-0023 replaces the per-job JSON store with in-memory jobs and the jobs table of the state database, which job-journal builds.
 - Prototype: `skills/cad-flow/scripts/process_lifecycle.py`
 - Open questions: [cancel-tool](#cancel-tool)

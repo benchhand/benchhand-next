@@ -5,8 +5,8 @@
 """Spec 003's limits that its code reads, declared for the limit registry (research R18; ADR-0024), fields of the
 ``storage`` table in ``benchhand.toml``.
 
-Each entry's default and minimum come from its generated field in ``config/benchhand``. A project's file may lower
-each one and raise none (ADR-0024, decision 5)."""
+Each entry's default and minimum come from its generated field in ``config/benchhand``. Each layer overrides the
+ones below it within the entry's range (ADR-0026)."""
 
 from __future__ import annotations
 

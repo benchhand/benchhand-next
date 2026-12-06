@@ -1352,7 +1352,7 @@ def test_the_git_file_limit_is_the_registry_entry_of_research_r18() -> None:
     entry = ENTRIES["storage.max_git_file_bytes"]
     default: Callable[..., MainLineCheck] = check_main_line
 
-    assert (entry.default, entry.ceiling, entry.project_may_raise) == (65_536, 1_048_576, False)
+    assert (entry.default, entry.ceiling) == (65_536, 1_048_576)
     assert inspect.signature(default).parameters["max_git_file_bytes"].default == 65_536
 
 

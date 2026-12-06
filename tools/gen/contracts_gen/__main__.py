@@ -42,7 +42,7 @@ def _breaking(args: argparse.Namespace) -> int:
             continue
         failed = True
         print(
-            f"{report.rel_path}: breaking change since {base} without a major x-version bump "
+            f"{report.rel_path}: breaking change since {base} without an x-version bump that announces it "
             f"({report.old_version} -> {report.new_version}):",
             file=sys.stderr,
         )
@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         run=_check
     )
     breaking = commands.add_parser(
-        "breaking", help="fail on a breaking change without a major x-version bump"
+        "breaking", help="fail on a breaking change without a major x-version bump (a minor one on 0.x)"
     )
     breaking.add_argument("--base", help="git revision to compare with (default: the last v* tag)")
     breaking.set_defaults(run=_breaking)

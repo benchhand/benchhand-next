@@ -7,8 +7,8 @@
 that table, declares them for it.
 
 Each entry's default and minimum come from its generated field in ``provider/settings``, and each ceiling is
-derived (ADR-0024, decision 7): 16 times the default. A project's file may lower each one and raise none
-(ADR-0024, decision 5). The config package doesn't import this module; the registry loads it."""
+derived (ADR-0024, decision 7): 16 times the default. Each layer overrides the ones below it within that range
+(ADR-0026). The config package doesn't import this module; the registry loads it."""
 
 from __future__ import annotations
 

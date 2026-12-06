@@ -69,7 +69,6 @@ def _report(source: str, **fields: Any) -> dict[str, Any]:
         "ceiling": 80,
         "unit": "seconds",
         "source": source,
-        "project_may_raise": False,
     }
     return report | fields
 
@@ -184,8 +183,8 @@ def test_the_payload_of_each_tool_is_the_limit_list() -> None:
     entries = _entries()
 
     for name, input_id in INPUTS.items():
-        assert entries[name]["input"] == {"id": input_id, "version": "0.2.0"}
-        assert entries[name]["payload"] == {"id": LIMITS_ID, "version": "0.2.0"}
+        assert entries[name]["input"] == {"id": input_id, "version": "0.3.0"}
+        assert entries[name]["payload"] == {"id": LIMITS_ID, "version": "0.3.0"}
 
 
 # The descriptors

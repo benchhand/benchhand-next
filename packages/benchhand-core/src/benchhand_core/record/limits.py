@@ -7,8 +7,8 @@ research R21), fields of the ``assembly`` table in ``benchhand.toml``, and spec 
 (FR-040, FR-041; research R16), fields of the ``record`` and ``evidence`` tables.
 
 Each entry's default and minimum come from its generated field in ``config/benchhand``. Each ceiling is derived
-(ADR-0024, decision 7): 16 times the default, or ``DEPTH_CEILING`` for a nesting depth. A project's file may lower
-each one, and may raise only ``record.quote_max_chars`` (ADR-0024, decision 5)."""
+(ADR-0024, decision 7): 16 times the default, or ``DEPTH_CEILING`` for a nesting depth. Each layer overrides the
+ones below it within that range (ADR-0026)."""
 
 from __future__ import annotations
 
@@ -42,9 +42,7 @@ LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("record.max_part_folders", RECORD_OWNER, RecordSettings, LimitUnit.entries),
     LimitEntry("record.max_journal_entries", RECORD_OWNER, RecordSettings, LimitUnit.entries),
     LimitEntry("record.max_journal_bytes", RECORD_OWNER, RecordSettings, LimitUnit.bytes),
-    LimitEntry(
-        "record.quote_max_chars", RECORD_OWNER, RecordSettings, LimitUnit.chars, project_may_raise=True
-    ),
+    LimitEntry("record.quote_max_chars", RECORD_OWNER, RecordSettings, LimitUnit.chars),
 )
 """Spec 006's five entries of its research R21, then the nine of spec 007's research R16 that its rules read, in
 those tables' order. The registry loads them; this module registers nothing."""

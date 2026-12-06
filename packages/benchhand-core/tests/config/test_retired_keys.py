@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Retired keys of ``benchhand.toml``: a key that was a setting once warns with ``settings.retired_key`` and is
+ignored, so an older file keeps loading; a key that never was a setting is still ``settings.unknown_key`` (ADR-0024
+amendment; ADR-0026)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_core.config import (
+    BENCHHAND_CONFIG_SCHEMA_ID,
+    REGISTRY,
+    SETTINGS_RETIRED_KEY,
+    SETTINGS_UNKNOWN_KEY,
+    ConfigPaths,
+    limit_refusals,
+    load_config,
+    resolve_limits,
+)
+from benchhand_core.config.load import RETIRED_KEYS
+
+USER_DISPLAY = "~/.config/benchhand/benchhand.toml"
+
+
+def _paths(tmp_path: Path, *, user: str | None = None, project: str | None = None) -> ConfigPaths:
+    home = tmp_path / "home"
+    user_file = home / ".config" / "benchhand" / "benchhand.toml"
+    project_file = tmp_path / "project" / "benchhand.toml"
+    for file, text in ((user_file, user), (project_file, project)):
+        if text is not None:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text, encoding="utf-8")
+    return ConfigPaths(user_file=user_file, project_file=project_file, home=home)
+
+
+def _only(findings: tuple[Finding, ...]) -> Finding:
+    assert len(findings) == 1, findings
+    return findings[0]
+
+
+def test_a_retired_key_in_a_project_file_warns_and_is_ignored(tmp_path: Path) -> None:
+    project = "[jobs]\nmax_running_jobs = 4\n# old\nresult_max_bytes = 123456789\n"
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.severity, finding.path, finding.line, finding.pointer) == (
+        SETTINGS_RETIRED_KEY,
+        Severity.warning,
+        "benchhand.toml",
+        4,
+        "/jobs/result_max_bytes",
+    )
+    assert finding.message == (
+        "benchhand.toml line 4: jobs.result_max_bytes is retired, so its value is ignored: "
+        "a job's result is capped at a fixed 8 MiB"
+    )
+    assert finding.action == "remove the key"
+    assert "123456789" not in finding.message
+    assert loaded.unusable == ()
+    assert loaded.config.jobs is not None
+    assert loaded.config.jobs.max_running_jobs == 4, "the file's other keys still apply"
+    assert loaded.layers[0].values == {"jobs": {"max_running_jobs": 4}}
+    assert loaded.layers[0].refusals == (), "a retired key refuses no reader of a limit"
+
+
+def test_a_retired_key_in_the_user_file_warns_at_its_line(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, user="[jobs]\nmax_arguments_bytes = 1\n"))
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.severity, finding.host_path) == (
+        SETTINGS_RETIRED_KEY,
+        Severity.warning,
+        USER_DISPLAY,
+    )
+    assert finding.message == (
+        f"{USER_DISPLAY} line 2: jobs.max_arguments_bytes is retired, so its value is ignored: "
+        "the chain's argument bound applies (spec 011, FR-069)"
+    )
+    assert loaded.config == BenchhandConfig.model_validate({"jobs": {}})
+
+
+def test_a_retired_key_leaves_every_limit_readable(tmp_path: Path) -> None:
+    """A retired key is never a refused value, so the shared limit gate refuses no reader over it."""
+    project = "[jobs]\nresult_max_bytes = 5\nmax_arguments_bytes = 5\njournal_max_rows = 10\n"
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+    names = [entry.name for entry in REGISTRY.entries()]
+
+    assert [finding.code for finding in loaded.findings] == [SETTINGS_RETIRED_KEY, SETTINGS_RETIRED_KEY]
+    assert limit_refusals(loaded.layers, resolved, names) == ()
+    assert resolved.values["jobs.journal_max_rows"].value == 10
+    assert not {"jobs.result_max_bytes", "jobs.max_arguments_bytes"} & set(names)
+
+
+def test_an_unknown_key_beside_a_retired_one_is_still_an_error(tmp_path: Path) -> None:
+    project = "[jobs]\nresult_max_bytes = 5\nresult_max_byte = 5\n"
+
+    loaded = load_config(_paths(tmp_path, project=project))
+
+    assert [(f.code, f.severity, f.line) for f in loaded.findings] == [
+        (SETTINGS_RETIRED_KEY, Severity.warning, 2),
+        (SETTINGS_UNKNOWN_KEY, Severity.error, 3),
+    ]
+
+
+def test_a_retired_key_outside_its_table_is_an_unknown_key(tmp_path: Path) -> None:
+    """A retired key is retired at its own path only: the same field name in another table was never a setting."""
+    loaded = load_config(_paths(tmp_path, project="[flow]\nresult_max_bytes = 5\n"))
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.pointer) == (SETTINGS_UNKNOWN_KEY, "/flow/result_max_bytes")
+
+
+@pytest.mark.parametrize("parts", sorted(RETIRED_KEYS))
+def test_each_retired_key_is_out_of_the_contract(parts: tuple[str, str]) -> None:
+    """A retired key is taken out of the contract in the change that retires it, so no layer can set it."""
+    table, key = parts
+    assert [violation.pointer for violation in violations(BENCHHAND_CONFIG_SCHEMA_ID, {table: {key: 1}})] == [
+        f"/{table}"
+    ]

@@ -11,12 +11,15 @@ import os
 import signal
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts import ContractRefusal
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobRecord, JobStatus
 from benchhand_core.jobs import JobError, JobNotSucceeded, JobService, JobSpec, UnknownJob
 from benchhand_core.jobs import service as service_module
+from benchhand_core.jobs.errors import JobResultTooLarge
+from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from conftest import Pids
 from job_support import FAMILY, LEAVER, LINGERER, python, running, wait_until
 
@@ -51,7 +54,7 @@ def test_a_job_that_exits_zero_succeeds_with_its_result(service: JobService, pro
     assert (done.status, done.exit_code, done.error) == (JobStatus.succeeded, 0, None)
     assert done.finished_at is not None
     result = service.result(handle.job_id)
-    assert json.loads(result.read_text()) == {"ok": True}
+    assert json.loads(service.read_result(handle.job_id)) == {"ok": True}
     assert done.result_path == str(result)
 
 
@@ -306,6 +309,124 @@ def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
     assert finished(service, handle.job_id).result_path is None
     with pytest.raises(JobNotSucceeded):
         service.result(handle.job_id)
+
+
+def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobService) -> None:
+    """FR-055: a result file over 8 MiB, the fixed cap that replaced jobs.result_max_bytes, is refused by name; one
+    of exactly the cap is returned."""
+    assert RESULT_MAX_BYTES == 8 * 1024 * 1024
+    code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
+    at_cap = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES))))
+    over = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+
+    assert finished(service, at_cap.job_id).status is JobStatus.succeeded
+    assert service.result(at_cap.job_id).stat().st_size == RESULT_MAX_BYTES
+    assert finished(service, over.job_id).status is JobStatus.succeeded
+    with pytest.raises(JobResultTooLarge, match=f"over {RESULT_MAX_BYTES} bytes") as refused:
+        service.result(over.job_id)
+    assert refused.value.code == "jobs.result_too_large"
+
+
+def test_the_result_read_returns_a_result_of_exactly_the_cap(service: JobService) -> None:
+    code = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').write(b'x' * {RESULT_MAX_BYTES})"
+    handle = service.start(JobSpec("kernel/build", python(code)))
+    assert finished(service, handle.job_id).status is JobStatus.succeeded
+    assert service.read_result(handle.job_id) == b"x" * RESULT_MAX_BYTES
+
+
+def test_an_oversized_result_is_refused_before_its_content_is_read(
+    service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
+    handle = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+    assert finished(service, handle.job_id).status is JobStatus.succeeded
+    reads: list[int] = []
+    real_open = open
+
+    def spying_open(path: Any, mode: str, **options: Any) -> Any:
+        stream = real_open(path, mode, **options)
+        read = stream.read
+        stream.read = lambda size=-1: reads.append(size) or read(size)  # type: ignore[method-assign]
+        return stream
+
+    monkeypatch.setattr(service_module, "open", spying_open, raising=False)
+    with pytest.raises(JobResultTooLarge) as refused:
+        service.read_result(handle.job_id)
+    assert refused.value.code == "jobs.result_too_large"
+    assert reads == []
+
+
+def test_the_result_read_is_bounded_even_when_the_file_grew_after_the_size_check(
+    service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
+    handle = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+    assert finished(service, handle.job_id).status is JobStatus.succeeded
+    real_fstat = os.fstat
+
+    def zero_size(fd: int) -> os.stat_result:
+        info = list(real_fstat(fd))
+        info[6] = 0  # st_size
+        return os.stat_result(info)
+
+    monkeypatch.setattr(service_module.os, "fstat", zero_size)
+    with pytest.raises(JobResultTooLarge):
+        service.read_result(handle.job_id)
+
+
+def test_a_result_replaced_by_a_fifo_is_refused_without_blocking(
+    service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #228 review r2: the read opens non-blocking and refuses a path that isn't a regular file (FR-051), so a
+    FIFO with no writer, swapped in after the handle saw a regular file, doesn't hang it."""
+    code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}')"
+    handle = service.start(JobSpec("kernel/build", python(code)))
+    done = finished(service, handle.job_id)
+    assert done.status is JobStatus.succeeded
+    delivered = service._delivered_result
+
+    def swapped(job_id: str) -> Path:
+        path = delivered(job_id)  # the handle saw a regular file here
+        path.unlink()
+        os.mkfifo(path)
+        return path
+
+    monkeypatch.setattr(service, "_delivered_result", swapped)
+    with pytest.raises(JobNotSucceeded, match="isn't a regular file"):
+        service.read_result(handle.job_id)
+
+
+def test_a_result_replaced_by_a_directory_is_refused_and_its_descriptor_closed(
+    service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #228 r2 delta check: a directory swapped in after the handle check is refused as not a regular file, and
+    the descriptor the read opened is closed."""
+    code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}')"
+    handle = service.start(JobSpec("kernel/build", python(code)))
+    assert finished(service, handle.job_id).status is JobStatus.succeeded
+    delivered = service._delivered_result
+
+    def swapped(job_id: str) -> Path:
+        path = delivered(job_id)
+        path.unlink()
+        path.mkdir()
+        return path
+
+    monkeypatch.setattr(service, "_delivered_result", swapped)
+    opened: list[int] = []
+    real_os_open = os.open
+
+    def recording_open(path: Any, flags: int, *args: Any) -> int:
+        fd = real_os_open(path, flags, *args)
+        opened.append(fd)
+        return fd
+
+    monkeypatch.setattr(service_module.os, "open", recording_open)
+    with pytest.raises(JobNotSucceeded, match="isn't a regular file"):
+        service.read_result(handle.job_id)
+    [fd] = opened
+    with pytest.raises(OSError):
+        os.fstat(fd)
 
 
 def test_a_job_id_that_is_a_path_names_no_job(service: JobService, project: Path) -> None:

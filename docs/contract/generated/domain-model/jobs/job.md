@@ -136,7 +136,7 @@ In diagram 2.
 | `owner` | `ProcessIdentity` | yes | The server process that started the job. |
 | `process` | `ProcessIdentity or null` | yes | The job's supervisor, judged and never signalled. Null while queued. |
 | `logPath` | `JobFilePath` | yes | The job's log, under .benchhand/logs/jobs/. |
-| `resultPath` | `JobFilePath or null` | yes | The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept. |
+| `resultPath` | `JobFilePath or null` | yes | The kept result file, once written. Null with resultSha256 set means the finalised result was over the fixed 8 MiB result cap and wasn't kept. |
 | `resultSha256` | `Sha256 or null` | yes | The sha256 of the finalised result's bytes, which are RFC 8785 JSON. Set for every finalised job, kept or not. |
 | `recoveryAction` | `ReRunCall or null` | yes | What to call when the kept result is gone: null to re-run the original call under a fresh key, otherwise the call the originating tool recorded at start. |
 | `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
@@ -149,16 +149,14 @@ In diagram 2.
 
 In diagram 2.
 
-The jobs table of benchhand.toml. Each field is the limit jobs.\<field> of the settings registry, which holds its ceiling.
+The jobs table of benchhand.toml. Each field is the limit jobs.\<field> of the settings registry, which holds its ceiling. A start's argument size is the chain's bound, and a worker's output and a finalised result have a fixed cap of 8 MiB, so neither is a field: jobs.max_arguments_bytes and jobs.result_max_bytes are retired keys, which the loader ignores with a warning.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `journal_retention_days` | `integer` | no | Days a finished entry is kept. Older ones are pruned at start and after each final write. |
 | `journal_max_rows` | `integer` | no | Finished entries kept. The oldest ones, and their files, are pruned at start and after each final write. |
 | `max_running_jobs` | `integer` | no | Jobs one service runs at once. One more start is refused with jobs.too_many_running. |
-| `max_arguments_bytes` | `integer` | no | Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large. |
 | `log_max_bytes` | `integer` | no | Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at \<N> bytes. |
-| `result_max_bytes` | `integer` | no | Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large. |
 | `writer_wait_ms` | `integer` | no | Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned. |
 | `writer_hold_ms` | `integer` | no | Milliseconds the start transaction may hold the journal's writer. Past it the transaction rolls back, nothing is spawned, and the start answers jobs.journal_busy. |
 

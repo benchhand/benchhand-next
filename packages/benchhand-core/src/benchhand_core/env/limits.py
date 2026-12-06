@@ -7,8 +7,8 @@
 ``rules compile`` (FR-069).
 
 Each entry's default and minimum come from its generated settings field in ``config/benchhand``; each ceiling is
-derived (ADR-0024, decision 7): 16 times the default, or ``DEPTH_CEILING`` for the walk depth. A project's file may
-lower each one and raise none (FR-074)."""
+derived (ADR-0024, decision 7): 16 times the default, or ``DEPTH_CEILING`` for the walk depth. Each layer
+overrides the ones below it within that range (ADR-0026)."""
 
 from __future__ import annotations
 

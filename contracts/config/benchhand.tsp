@@ -20,7 +20,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -63,7 +63,7 @@ model BenchhandConfig {
   audit?: Tool.Audit.AuditSettings;
 }
 
-/** The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077) */
+/** The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077) */
 model DoctorSettings {
   /** How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066) */
   @minValue(1)
@@ -74,7 +74,7 @@ model DoctorSettings {
   probe_max_output_bytes?: integer = 65536;
 }
 
-/** The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077) */
+/** The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077) */
 model SetupSettings {
   /** How long the managed download may take, in seconds (FR-068) */
   @minValue(1)
@@ -93,7 +93,7 @@ model SetupSettings {
   extract_max_entries?: integer = 200000;
 }
 
-/** The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077) */
+/** The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077) */
 model RulesSettings {
   /** The most directory entries the walk of rules compile may visit under its root (FR-069) */
   @minValue(1)
@@ -108,7 +108,7 @@ model RulesSettings {
   max_lists?: integer = 256;
 }
 
-/** The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only excerpt_max_chars and settled_retention_days (spec 001, research R19) */
+/** The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19) */
 model FlowSettings {
   /** The largest flow, policy or contribution file, in bytes (spec 001, FR-063) */
   @minValue(1)
@@ -143,7 +143,7 @@ model FlowSettings {
   max_view_packets?: integer = 200;
 }
 
-/** The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 003, research R18) */
+/** The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18) */
 model StorageSettings {
   /** The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17) */
   @minValue(1)
@@ -154,7 +154,7 @@ model StorageSettings {
   max_git_file_bytes?: integer = 65536;
 }
 
-/** The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21) */
+/** The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21) */
 model AssemblySettings {
   /** The most part occurrences one assembly may hold (spec 006, FR-055) */
   @minValue(1)
@@ -177,7 +177,7 @@ model AssemblySettings {
   max_depth?: integer = 32;
 }
 
-/** The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only quote_max_chars (spec 007, research R16) */
+/** The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16) */
 model RecordSettings {
   /** The largest verification matrix, in bytes (spec 007, FR-041) */
   @minValue(1)
@@ -220,14 +220,14 @@ model RecordSettings {
   quote_max_chars?: integer = 120;
 }
 
-/** The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 007, research R16) */
+/** The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16) */
 model EvidenceSettings {
   /** The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041) */
   @minValue(1)
   yaml_aliases?: integer = 1000;
 }
 
-/** The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 011, research R21) */
+/** The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21) */
 model ChainSettings {
   /** The largest arguments of one call, in bytes (spec 011, FR-069) */
   @minValue(1)

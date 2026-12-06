@@ -2,15 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The registry of named limits (spec 009, FR-071 to FR-074; ADR-0024; research R16).
+"""The registry of named limits (spec 009, FR-071 to FR-073; ADR-0024; ADR-0026; research R16).
 
 Every tunable limit is a ``LimitEntry`` that its owner declares in its own module, in a ``LIMITS`` tuple. The
 registry loads the owners that ``benchhand_core.config.limit_owners`` lists before its first read. The owner's
 generated settings model gives the entry's default and its minimum (ADR-0017); the entry adds
-its ceiling, its unit and whether a project's file may raise it. ``resolve_limits()`` walks the default, the
-user's file, the project's file and the ``--limit`` values, in that order, and gives each limit's value and the
-source that set it, with a finding for each value it refused or ignored. A finding never copies a refused
-value."""
+its ceiling and its unit. ``resolve_limits()`` walks the default, the user's file, the project's file and the
+``--limit`` values, in that order, each overriding the ones before it within the entry's minimum and ceiling
+(ADR-0026, which replaces ADR-0024 decision 5). It gives each limit's value and the source that set it, with a
+finding for each value it refused. A finding never copies a refused value."""
 
 from __future__ import annotations
 
@@ -43,9 +43,6 @@ DEPTH_CEILING = 256
 SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
 """A limit's value above its ceiling or below its minimum, at any layer. A command that reads the limit refuses with
 it (``limit_refusals``); the layer below gives only the value a reporter shows."""
-SETTINGS_LIMIT_PROJECT_RAISE = "settings.limit_project_raise"
-"""A project file's value above the value of the default and the user's file, for an entry a project may not
-raise. It is ignored."""
 SETTINGS_LIMIT_UNKNOWN = "settings.limit_unknown"
 """A ``--limit`` naming no entry."""
 # STUB(bhn-ut5o): each consumer still reads its entry's default, so the CLI edge refuses a command whose value in
@@ -79,7 +76,6 @@ class LimitEntry:
     owner: str
     settings: type[ContractModel]
     unit: LimitUnit
-    project_may_raise: bool = False
     stated_ceiling: int | None = None
 
     def __post_init__(self) -> None:
@@ -145,7 +141,7 @@ class LimitValue:
 
 @dataclass(frozen=True)
 class ResolvedLimits:
-    """Each registered limit's value by name, and a finding for each value refused or ignored."""
+    """Each registered limit's value by name, and a finding for each value refused."""
 
     values: Mapping[str, LimitValue]
     findings: tuple[Finding, ...]
@@ -231,8 +227,7 @@ def resolve_limits(
     """Each registered limit's value from its default, the user's file, the project's file and ``cli``, the
     ``--limit`` values by name (FR-072). ``layers`` are ``LoadedConfig.layers``, each already checked against
     its contract. A value out of range is refused with a finding, and the layer below gives the value a reporter
-    shows; a command that reads the limit refuses through ``limit_refusals`` (FR-073). A project's raise of an
-    entry without ``project_may_raise`` is ignored (FR-074)."""
+    shows; a command that reads the limit refuses through ``limit_refusals`` (FR-073)."""
     cli = dict(cli or {})
     user = [layer for layer in layers if not layer.in_project]
     project = [layer for layer in layers if layer.in_project]
@@ -273,19 +268,6 @@ class _Walk:
                         SETTINGS_LIMIT_OUT_OF_RANGE, Severity.error, self.entry.key_path, self._range()
                     )
                 )
-            elif (
-                source is LimitSource.project
-                and value > self.current.value
-                and not self.entry.project_may_raise
-            ):
-                self.findings.append(
-                    layer.finding(
-                        SETTINGS_LIMIT_PROJECT_RAISE,
-                        Severity.warning,
-                        self.entry.key_path,
-                        self._kept_raise(),
-                    )
-                )
             else:
                 self.current = LimitValue(self.entry.name, value, source, layer.display)
 
@@ -305,14 +287,6 @@ class _Walk:
     def _range(self) -> str:
         entry = self.entry
         return f"{entry.name} is out of range: it must be {entry.minimum} to {entry.ceiling} {entry.unit}"
-
-    def _kept_raise(self) -> str:
-        entry, current = self.entry, self.current
-        below = current.file or current.source.value
-        return (
-            f"{entry.name} can't be raised by a project's file; "
-            f"the value in force is {current.value} {entry.unit}, from {below}"
-        )
 
 
 def _unknown(name: str) -> Finding:
@@ -347,8 +321,7 @@ def limit_refusals(
       (PR #184 review r3), from ``ConfigLayer.refusals`` (``_leaves_unknown``);
     - a value the resolver refused as out of the limit's range, from ``ResolvedLimits.by_limit``.
 
-    Each is matched by its key path or limit name, never by a finding's text. A project's raise that FR-074
-    ignores is a warning and refuses nothing. A reader that gets a finding refuses; only a reporter, ``doctor``,
+    Each is matched by its key path or limit name, never by a finding's text. A reader that gets a finding refuses; only a reporter, ``doctor``,
     goes on. A file that exists and gave no layer is the reader's own check (``LoadedConfig.unusable``)."""
     names = frozenset(reads)
     entries = [entry for entry in registry.entries() if entry.name in names]

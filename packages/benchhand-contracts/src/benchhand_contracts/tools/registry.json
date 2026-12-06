@@ -18,11 +18,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitGetInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "config.get.input.schema.json",
       "output_schema": "config.get.output.schema.json"
@@ -45,11 +45,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitListInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "config.list.input.schema.json",
       "output_schema": "config.list.output.schema.json"
@@ -58,7 +58,7 @@
       "descriptor": {
         "name": "config.set",
         "title": "Set a limit",
-        "description": "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it refuses a name that no entry has and a value outside the entry's range. It also refuses a project value that the project may not raise.",
+        "description": "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it refuses a name that no entry has and a value outside the entry's range.",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -72,11 +72,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitSetInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "config.set.input.schema.json",
       "output_schema": "config.set.output.schema.json"
