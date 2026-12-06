@@ -1277,6 +1277,31 @@ def test_a_database_swapped_before_the_exclusive_lock_is_refused_and_nothing_is_
     assert not path.with_name("state.sqlite.reset").exists()
 
 
+def test_a_state_file_on_another_mount_is_refused_through_the_primitive(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """Ruling 2: state files are checked through the primitive's `STATE` route, so a hazard only the primitive
+    checks (a database on another mount than its folder) refuses the open before SQLite, and the file is kept."""
+    path = _database(_open(opened, project)).path
+    _database(_open(opened, project)).close()
+    database = (path.stat().st_dev, path.stat().st_ino)
+    before = path.read_bytes()
+    real_mount = state.ancestry.mount_of
+
+    def elsewhere(fd: int) -> object:
+        found = os.fstat(fd)
+        return "another mount" if (found.st_dev, found.st_ino) == database else real_mount(fd)
+
+    monkeypatch.setattr(state.ancestry, "mount_of", elsewhere)
+    connects.clear()
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert connects == []
+    assert path.read_bytes() == before
+    _database(_open(opened, project)).close()
+
+
 def test_a_reset_holds_the_folder_lock_exclusively(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
 ) -> None:

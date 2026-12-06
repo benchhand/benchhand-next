@@ -38,7 +38,8 @@ import platformdirs
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
-from benchhand_core.storage import ancestry
+from benchhand_core.storage import _entries, ancestry
+from benchhand_core.storage._entries import Entry, EntryRefused, Kind, Need, Trust
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
@@ -508,7 +509,7 @@ def _offending(location: _Location, folder_fd: int) -> list[str]:
             offending.append(name)  # it exists but can't be checked
             continue
         try:
-            refused = _file_reason(folder_fd, name, found) is not None
+            refused = _file_reason(location, folder_fd, name, found) is not None
         except OSError:
             refused = True
         if refused:
@@ -516,10 +517,12 @@ def _offending(location: _Location, folder_fd: int) -> list[str]:
     return offending
 
 
-def _file_reason(folder_fd: int, name: str, found: os.stat_result) -> str | None:
+def _file_reason(location: _Location, folder_fd: int, name: str, found: os.stat_result) -> str | None:
     """Why the state file `name`, `found` by a no-follow `fstatat`, is refused, None if it passes: regular, one
-    link, this user's, no group or other bit, and no ACL entry granting anyone else any access (FR-065, Q4). An
-    `OSError` of the check's own open propagates to the caller's guard: unchecked is never passed."""
+    link, this user's, no group or other bit, and no ACL entry granting anyone else any access (FR-065, Q4), and
+    then the primitive's own `STATE` leaf check through `Folder.entry(STATE)`'s route (`_entries.acquire`: kind,
+    owner, mode, links, ACL, mount, identity; ruling 2), whose reason it gives. An `OSError` of the check's own
+    open propagates to the caller's guard: unchecked is never passed."""
     if not stat.S_ISREG(found.st_mode):
         return _LINKED
     if found.st_nlink > 1:
@@ -532,9 +535,26 @@ def _file_reason(folder_fd: int, name: str, found: os.stat_result) -> str | None
     try:
         if _identity(os.fstat(fd)) != _identity(found):
             return _CHANGED
-        return None if ancestry._leaf_acl(fd, found, True) is None else _ACL_FILE
+        if ancestry._leaf_acl(fd, found, True) is not None:
+            return _ACL_FILE
     finally:
         os.close(fd)
+    return _primitive_reason(location, folder_fd, name, found)
+
+
+def _primitive_reason(location: _Location, folder_fd: int, name: str, found: os.stat_result) -> str | None:
+    """The primitive's `STATE` refusal of `name` in the walked folder, None when it passes the same file."""
+    chain = location.chain
+    if _identity(os.fstat(chain.fd)) != _identity(os.fstat(folder_fd)):
+        return _CHANGED  # the walked chain must hold the very folder checked here
+    try:
+        got = _entries.acquire(_entries.Place(chain), name, Kind.FILE, Need.STATE, Trust.WRITER)
+    except EntryRefused as refused:
+        return refused.why
+    if not isinstance(got, Entry):
+        return _CHANGED  # gone between the two checks
+    with got:
+        return None if _identity(got.found) == _identity(found) else _CHANGED
 
 
 def _foreign_project(location: _Location, why: str) -> _Refusal:
@@ -931,7 +951,7 @@ def _existing_file(
     found = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
     if not stat.S_ISREG(found.st_mode):
         raise not_regular(location, shown)
-    why = _file_reason(folder_fd, name, found)
+    why = _file_reason(location, folder_fd, name, found)
     if why is not None:
         raise _unsafe_file(location, folder_fd, name, why)
     return found
