@@ -86,6 +86,8 @@ A candidate gets no release notes beyond the install pointer. Its phase summary 
 
 ## Install a candidate
 
+Before you install a candidate over an earlier build, read the [upgrade notes](upgrade-notes.md).
+
 Pip and uv skip prereleases unless asked, and these wheels are on no index, so a candidate is always opt-in. Download the wheels, verify one, and install every workspace wheel by path:
 
 ```sh
