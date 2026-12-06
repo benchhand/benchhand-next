@@ -162,11 +162,16 @@ class Wire:
         self._to.write(_frame(message))
 
     def until_reply(self, request_id: int | None) -> list[dict[str, Any]]:
-        """Every frame up to and including the first response with ``request_id``, within one deadline."""
+        """Every frame up to and including the first response with ``request_id``, within one deadline. The
+        clock is read before each dequeue: ``get(timeout=0)`` still hands back a queued frame, so without it
+        a provider that keeps writing could hold the wait past its deadline."""
         seen, deadline = [], time.monotonic() + WAIT
         while True:
+            left = _left(deadline)
+            if left <= 0:
+                pytest.fail(f"no reply with id {request_id} within {WAIT} s")
             try:
-                frame = self.frames.get(timeout=_left(deadline))
+                frame = self.frames.get(timeout=left)
             except queue.Empty:
                 pytest.fail(f"no reply with id {request_id} within {WAIT} s")
             seen.append(frame)
@@ -213,6 +218,24 @@ class Recorder:
             step()
         except RuleViolation as exc:
             self.raised.append(exc)
+
+
+# The harness itself: one deadline per wait ------------------------------------------------------------------
+
+
+def test_a_reply_wait_stops_at_its_deadline_even_with_frames_still_queued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wire = cast(Wire, object.__new__(Wire))
+    wire.frames = queue.Queue()
+    for _ in range(3):
+        wire.frames.put({"jsonrpc": "2.0", "method": "x-test/noise"})
+    ticks = iter([0.0, WAIT, WAIT, WAIT, WAIT, WAIT])  # the wait starts, then the clock is past its deadline
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
+    with pytest.raises(pytest.fail.Exception, match="no reply with id 7"):
+        wire.until_reply(7)
+    monkeypatch.undo()
+    assert wire.frames.qsize() == 3  # nothing was taken after the deadline
 
 
 # FR-056: the provider's side of the protocol, each rule refused by the runtime ----------------------------
