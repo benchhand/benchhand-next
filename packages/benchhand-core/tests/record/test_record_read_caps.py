@@ -8,11 +8,13 @@ any value is built. The caps are constants, not settings."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 from benchhand_core.record import documents, formats, store
 from benchhand_core.record.errors import RecordTooLargeError
+from benchhand_core.record.evidence.guideline_files import Layer, discover
 from benchhand_core.record.formats import TooLarge, parse_yaml
 from benchhand_core.record.migrate.yaml_edit import Document
 
@@ -82,3 +84,38 @@ def test_the_migration_editor_composes_under_the_same_caps() -> None:
     the alias bomb too, as a format error, instead of composing it."""
     with pytest.raises(TooLarge):
         Document.parse(ALIAS_BOMB)
+
+
+def test_an_alias_counts_the_depth_of_the_node_it_names() -> None:
+    """An alias to an already composed collection adds that collection's height where the alias stands."""
+    half = formats.MAX_YAML_DEPTH // 2 + 1
+    deep = "[" * half + "]" * half
+    text = f"a: &deep {deep}\nb: " + "[" * (half - 1) + "*deep" + "]" * (half - 1) + "\n"
+
+    with pytest.raises(TooLarge) as refusal:
+        parse_yaml(text)
+
+    assert refusal.value.bound == "max_depth"
+
+
+def test_a_save_past_the_byte_cap_is_refused_and_keeps_the_existing_bytes(lamp_arm: Path) -> None:
+    record = store.load_record(lamp_arm)
+    before = (lamp_arm / PRODUCT.path).read_bytes()
+    product = record.product.model_copy(update={"general_tolerance": "t" * formats.MAX_TEXT_BYTES})
+
+    with pytest.raises(RecordTooLargeError) as refused:
+        store.save_document(lamp_arm, PRODUCT, product)
+
+    assert refused.value.limit.name == "record.text_bytes"
+    assert (lamp_arm / PRODUCT.path).read_bytes() == before
+
+
+def test_a_guideline_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unread(tmp_path: Path) -> None:
+    (tmp_path / "big.yaml").write_bytes(b"#" * (formats.MAX_TEXT_BYTES + 1))
+    os.mkfifo(tmp_path / "fifo.yaml")  # reading a FIFO with no writer would block
+
+    catalog = discover([Layer(tmp_path)])
+
+    assert sorted(refusal.path for refusal in catalog.refused) == ["big.yaml", "fifo.yaml"]
+    assert all("cannot read the file" in refusal.problems[0] for refusal in catalog.refused)
+    assert catalog.sets == {}

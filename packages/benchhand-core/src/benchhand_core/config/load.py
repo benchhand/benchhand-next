@@ -479,17 +479,14 @@ def _without_retired(
     source: _Source, data: dict[str, Any], positions: dict[KeyPath, Position]
 ) -> list[Finding]:
     """Remove each key of ``RETIRED_KEYS`` that ``data`` holds in its table, and give a warning for each, at its
-    line. The value is never read, and a key whose table isn't a table is left to the contract check."""
+    line. The value is never read, and a key whose table isn't a table is left to the contract check. A table
+    that holds no key after that, one that a file already had empty included, is removed too."""
     found = []
     for parts, replaced in RETIRED_KEYS.items():
         table = _value_at(data, parts[:-1])
         if not isinstance(table, dict) or parts[-1] not in table:
             continue
         del table[parts[-1]]
-        if not table and len(parts) == 2:
-            del data[
-                str(parts[0])
-            ]  # an empty table says what a missing one does, and the contract may lack it
         at = locate(positions, parts)
         place = _Place(
             line=at.line if at else None, column=at.column if at else None, pointer=_pointer(parts)
@@ -499,6 +496,9 @@ def _without_retired(
         found.append(
             Finding.model_validate({**retired.model_dump(exclude_none=True), "action": "remove the key"})
         )
+    for name in {str(parts[0]) for parts in RETIRED_KEYS if len(parts) == 2}:
+        if data.get(name) == {}:
+            del data[name]  # an empty table says what a missing one does, and the contract may lack it
     return found
 
 

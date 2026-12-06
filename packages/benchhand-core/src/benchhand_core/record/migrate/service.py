@@ -32,7 +32,7 @@ from typing import Any
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RECORD_VERSION, SOURCE_VERSIONS, RecordMissingError
 from benchhand_core.record.finding import Finding, Severity, error, info
-from benchhand_core.record.formats import FormatError, parse_yaml
+from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
 from benchhand_core.record.migrate import inventory as scanning
 from benchhand_core.record.migrate.inventory import Inventory, ScanError
 from benchhand_core.record.migrate.rules import rewrite, rules_for
@@ -42,6 +42,7 @@ from benchhand_core.record.rules.stage_documents import (
     shipped_stage_outputs,
 )
 from benchhand_core.record.validate import validate
+from benchhand_core.storage.inside import read_regular
 
 # The prototype product.yaml under hw/, the one file whose record_version picks the rules.
 _LEGACY_PRODUCT = documents.legacy(documents.PRODUCT.path)
@@ -153,7 +154,7 @@ def source_version(root: Path) -> tuple[int | None, Any, tuple[Finding, ...]]:
         missing = RecordMissingError(documents.LEGACY, f"the project has no {documents.LEGACY}/ directory")
         return None, None, tuple(missing.findings())
     try:
-        data = parse_yaml((root / path).read_bytes().decode("utf-8"))
+        data = parse_yaml(read_regular(root / path, MAX_TEXT_BYTES).decode("utf-8"))
     except FileNotFoundError:
         return None, None, tuple(RecordMissingError(path).findings())
     except (OSError, UnicodeDecodeError, FormatError) as failure:
@@ -169,7 +170,7 @@ def source_version(root: Path) -> tuple[int | None, Any, tuple[Finding, ...]]:
 
 def _migrate_file(root: Path, path: str) -> tuple[FileChange | None, list[Finding]]:
     try:
-        before = (root / path).read_bytes().decode("utf-8")
+        before = read_regular(root / path, MAX_TEXT_BYTES).decode("utf-8")
     except (OSError, UnicodeDecodeError) as failure:
         return None, [_unreadable(path, f"cannot read: {failure}")]
     rewritten = rewrite(path, before)

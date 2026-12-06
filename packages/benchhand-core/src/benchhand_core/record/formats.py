@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 import csv
 import io
 import re
@@ -13,7 +14,7 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -89,16 +90,27 @@ class _BoundedLoader(_StrictLoader):
     where it stands. So an alias bomb is past `MAX_YAML_ALIASES` long before it expands, and an alias inside
     the node it names, the document's root included, is past any depth."""
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, alias_occurrences: bool = False) -> None:
         super().__init__(text)
+        self.alias_occurrences = alias_occurrences
         self.alias_uses = 0
+        self.anchor_starts: list[int] = []  # where each anchor (&name) starts, as the document composes
         self.open: list[_Shape] = []  # each collection being composed, outermost first
         self.composed: dict[int, tuple[int, int]] = {}  # id of each composed collection: its height, aliases
 
     def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node | None:
         if self.check_event(yaml.AliasEvent):
-            self._count_alias(self.peek_event().anchor)
-            return super().compose_node(parent, index)
+            alias = self.peek_event()
+            self._count_alias(alias.anchor)
+            node = super().compose_node(parent, index)
+            if not self.alias_occurrences or node is None:
+                return node
+            occurrence = copy.copy(node)  # an editor that maps values to marks needs the alias's own place
+            occurrence.start_mark, occurrence.end_mark = alias.start_mark, alias.end_mark
+            return occurrence
+        event = self.peek_event()
+        if getattr(event, "anchor", None) is not None:
+            self.anchor_starts.append(event.start_mark.index)
         if not self.check_event(yaml.SequenceStartEvent, yaml.MappingStartEvent):
             return super().compose_node(parent, index)
         if len(self.open) >= MAX_YAML_DEPTH:
@@ -142,13 +154,13 @@ def _not_yaml(error: BaseException) -> FormatError:
     return FormatError(f"line {mark.line + 1}: is not valid YAML, at column {mark.column + 1}")
 
 
-def _bounded_loader(text: str) -> _BoundedLoader:
+def _bounded_loader(text: str, alias_occurrences: bool = False) -> _BoundedLoader:
     """The loader of `text`, after its byte bound: TooLarge("max_bytes") before the parse."""
     if len(text.encode("utf-8", "surrogatepass")) > MAX_TEXT_BYTES:
         raise TooLarge("max_bytes")
     try:
         # The loader reads the stream as it is built, so a forbidden character fails here already.
-        return _BoundedLoader(text)
+        return _BoundedLoader(text, alias_occurrences)
     except yaml.YAMLError as error:
         raise _not_yaml(error) from error
 
@@ -168,12 +180,21 @@ def parse_yaml(text: str) -> Any:
         loader.dispose()
 
 
-def compose_yaml(text: str) -> yaml.Node | None:
-    """The composed root of the one document of `text`, under the bounds of `parse_yaml`, for an editor that
-    works on nodes and marks."""
-    loader = _bounded_loader(text)
+class ComposedYaml(NamedTuple):
+    """A composed document: its root, and where each anchor (&name) starts in the text, in order."""
+
+    root: yaml.Node | None
+    anchor_starts: tuple[int, ...]
+
+
+def compose_yaml(text: str, *, alias_occurrences: bool = False) -> ComposedYaml:
+    """The composed one document of `text`, under the bounds of `parse_yaml`, for an editor or a locator that
+    works on nodes and marks. With `alias_occurrences`, each alias is a copy of the node it names, marked where
+    the alias is written, so each use has its own place."""
+    loader = _bounded_loader(text, alias_occurrences)
     try:
-        return loader.get_single_node()
+        root = loader.get_single_node()
+        return ComposedYaml(root, tuple(sorted(loader.anchor_starts)))
     except FormatError:
         raise
     except (yaml.YAMLError, ValueError, TypeError, RecursionError) as error:

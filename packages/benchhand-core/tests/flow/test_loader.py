@@ -41,6 +41,7 @@ from benchhand_core.flow.limits import (
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
+from benchhand_core.record.formats import MAX_YAML_ALIASES
 from cel_expr_python import cel
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
@@ -858,6 +859,24 @@ def test_an_alias_to_a_sequence_still_open_is_refused(flow_folder: Path) -> None
     # The alias names the sequence it is inside, so building it would never end.
     line = flow_source(flow_folder).decode().count("\n") + 1
     _alias_refused(_with_flow_tail(flow_folder, f"{SECRET}: &loop [a, *loop]\n"), line)
+
+
+def test_a_scalar_alias_bomb_is_refused_at_its_cap_and_not_reparsed(
+    flow_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The event scan allows an alias to a scalar, so the loader's own alias cap refuses this file; the recovery
+    for repeated keys never composes it again."""
+    bomb = f"{SECRET}: &bomb_anchor x\nbomb: [{', '.join(['*bomb_anchor'] * (MAX_YAML_ALIASES + 1))}]\n"
+    reparsed: list[str] = []
+    monkeypatch.setattr(loader, "compose", lambda text: reparsed.append(text))
+    monkeypatch.setattr(loader, "_with_duplicates", lambda *args: reparsed.append("duplicates"))
+
+    issue = _only(_with_flow_tail(flow_folder, bomb), limits.LIMIT_EXCEEDED)
+
+    assert reparsed == []
+    assert (issue.file, issue.pointer, issue.line, issue.excerpt) == ("flow.yaml", "", None, None)
+    assert "fixed YAML bound" in issue.message
+    assert SECRET not in issue.message
 
 
 def test_an_alias_to_a_scalar_still_loads(flow_folder: Path) -> None:

@@ -146,3 +146,20 @@ def test_a_retired_key_of_a_removed_table_warns_and_leaves_the_file_loading(tmp_
     assert loaded.unusable == ()
     assert loaded.config.record is not None
     assert loaded.config.record.quote_max_chars == 60
+
+
+def test_an_empty_table_of_a_removed_table_loads_without_a_finding(tmp_path: Path) -> None:
+    """A file written when ``[evidence]`` still existed may hold it empty: it says what a missing table does."""
+    loaded = load_config(_paths(tmp_path, project="[evidence]\n[record]\nquote_max_chars = 60\n"))
+
+    assert loaded.findings == ()
+    assert loaded.unusable == ()
+    assert loaded.config.record is not None
+    assert loaded.config.record.quote_max_chars == 60
+
+
+def test_a_table_of_a_removed_table_with_an_unknown_key_is_still_refused(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, project="[evidence]\nsomething_else = 1\n"))
+
+    finding = _only(loaded.findings)
+    assert finding.code == SETTINGS_UNKNOWN_KEY

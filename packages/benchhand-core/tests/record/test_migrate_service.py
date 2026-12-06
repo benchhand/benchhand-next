@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 from benchhand_core.flow.findings import ALIAS_NOT_ALLOWED, CONTRACT, NOT_YAML
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.migrate import Migration, MigrationStatus, migrate, undo
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules import stage_documents
@@ -252,6 +253,28 @@ def test_an_unknown_record_version_is_refused_and_nothing_changes(tmp_path: Path
     )
     assert refusal.action
     assert _tree(tmp_path) == before
+
+
+def test_a_product_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unread(tmp_path: Path) -> None:
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    product = root / "hw" / "product.yaml"
+    product.write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    assert _codes(result.refusals) == ["record.unreadable"]
+    product.unlink()
+    os.mkfifo(product)  # reading a FIFO with no writer would block
+    assert _codes(migrate(root).refusals) == ["record.unreadable"]
+
+
+def test_a_record_file_past_the_byte_cap_is_refused_unread_by_the_rewrite(tmp_path: Path) -> None:
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    (root / "hw" / "bom.csv").write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    assert ("record.unreadable", "hw/bom.csv") in [
+        (finding.code, finding.path) for finding in result.refusals
+    ]
 
 
 def test_a_record_without_hw_is_refused(tmp_path: Path) -> None:
