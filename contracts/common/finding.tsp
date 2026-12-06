@@ -37,7 +37,9 @@ namespace Common.Finding;
 @extension(
   "dependentSchemas",
   #{
-    line: #{ anyOf: #[#{ required: #["path"] }, #{ required: #["host_path"] }] },
+    line: #{
+      anyOf: #[#{ required: #["path"] }, #{ required: #["host_path"] }],
+    },
   }
 )
 model Finding {
