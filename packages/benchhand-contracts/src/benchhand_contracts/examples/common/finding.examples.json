@@ -48,6 +48,27 @@
           "subject": "LMP-0001"
         },
         {
+          "code": "flow.load.contract",
+          "severity": "error",
+          "root": {
+            "kind": "provider",
+            "name": "example-policy"
+          },
+          "path": "rules/dispatch.yaml",
+          "pointer": "/rules/0",
+          "line": 3,
+          "message": "the rule list doesn't match its contract"
+        },
+        {
+          "code": "settings.invalid",
+          "severity": "error",
+          "host_path": "~/.config/benchhand/benchhand.toml",
+          "line": 2,
+          "column": 1,
+          "message": "jobs.result_max_bytes must be an integer",
+          "subject": "benchhand.toml"
+        },
+        {
           "code": "manufacturing.wall_too_thin",
           "severity": "error",
           "path": "design/parts/LMP-0001/part.yaml",
@@ -274,6 +295,99 @@
           "pointer": "/code",
           "instance": {
             "severity": "error",
+            "root": {
+              "kind": "provider",
+              "name": "example-policy"
+            },
+            "path": "rules/dispatch.yaml",
+            "pointer": "/rules/0",
+            "line": 3,
+            "message": "the rule list doesn't match its contract"
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "flow.load.contract",
+            "severity": "error",
+            "root": {
+              "kind": "provider",
+              "name": "example-policy"
+            },
+            "path": "rules/dispatch.yaml",
+            "pointer": "/rules/0",
+            "line": 3,
+            "message": "the rule list doesn't match its contract",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "error",
+            "root": {
+              "kind": "provider",
+              "name": "example-policy"
+            },
+            "path": "rules/dispatch.yaml",
+            "pointer": "/rules/0",
+            "line": 3,
+            "message": "the rule list doesn't match its contract"
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "error",
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml"
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "settings.invalid",
+            "severity": "error",
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "error",
+            "host_path": "~/.config/benchhand/benchhand.toml",
+            "line": 2,
+            "column": 1,
+            "message": "jobs.result_max_bytes must be an integer",
+            "subject": "benchhand.toml"
+          }
+        },
+        {
+          "example": 7,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "error",
             "path": "design/parts/LMP-0001/part.yaml",
             "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
             "subject": "LMP-0001",
@@ -288,7 +402,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 7,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -309,7 +423,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 7,
           "mutation": "wrong-type",
           "pointer": "/code",
           "instance": {

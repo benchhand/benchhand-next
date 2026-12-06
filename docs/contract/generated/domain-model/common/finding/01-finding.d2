@@ -11,6 +11,7 @@ direction: right
     "code": "FindingCode" { constraint: "req" }
     "severity": "enum error|warning|info" { constraint: "req" }
     "path": "ProjectPath"
+    "root": "FindingRoot"
     "argument": "FindingArgument"
     "pointer": "string"
     "line": "integer"
@@ -23,6 +24,13 @@ direction: right
     "limit": "quantity"
     "synthetic": "const true"
     "after_cut": "const true"
+  }
+  "common_finding__FindingRoot": {
+    class: owned
+    label: "FindingRoot  «type»"
+    shape: sql_table
+    "kind": "enum package|provider" { constraint: "req" }
+    "name": "RootName" { constraint: "req" }
   }
   "common_finding__FindingArgument": {
     class: owned
@@ -38,5 +46,6 @@ direction: right
   link: "../quantity/01-quantity.svg"
 }
 
+"aggregate__common_finding"."common_finding"."root" -> "aggregate__common_finding"."common_finding__FindingRoot": "root [0..1]" { class: composition }
 "aggregate__common_finding"."common_finding"."argument" -> "aggregate__common_finding"."common_finding__FindingArgument": "argument [0..1]" { class: composition }
 "aggregate__common_finding"."common_finding" -> "stub__common_quantity__quantity": "measured, limit [0..1]" { class: association }

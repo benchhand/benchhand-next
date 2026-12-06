@@ -388,7 +388,7 @@ def _required_added(
         yield BreakingChange(f"{pointer}/required", "required-added", f"newly required: {', '.join(added)}")
     for name, needs in new.get("dependentRequired", {}).items():
         extra = sorted(set(needs) - set(old.get("dependentRequired", {}).get(name, [])))
-        if extra:
+        if extra and not _cannot_hold(old, name):
             yield BreakingChange(
                 f"{pointer}/dependentRequired/{_escape(name)}", "required-added", f"newly required: {extra}"
             )
@@ -454,12 +454,52 @@ def _strict_changed(
     for keyword in STRICT_KEYWORDS:
         if keyword not in new:
             continue
-        if keyword not in old:
+        if keyword == "dependentSchemas":
+            yield from _dependent_schemas(old, new, pointer)
+        elif keyword not in old:
             yield BreakingChange(f"{pointer}/{keyword}", "constraint-added", f"{keyword} was added")
         elif keyword == "oneOf" and disjoint_branches(new["oneOf"], scope):
             yield from _branch_pairs(old["oneOf"], new["oneOf"], f"{pointer}/oneOf", scope)
         else:
             yield from _must_match(old[keyword], new[keyword], f"{pointer}/{keyword}")
+
+
+def _dependent_schemas(old: dict[str, Any], new: dict[str, Any], pointer: str) -> Iterator[BreakingChange]:
+    """Each ``dependentSchemas`` entry of ``new``, on its own. An entry that ``old`` had must not change. A new
+    entry is a widening when ``old`` can't hold its property, or when ``old``'s ``dependentRequired`` entry for it
+    implies it; any other new entry is a constraint. A removed entry drops a constraint."""
+    before = old.get("dependentSchemas", {})
+    needs = old.get("dependentRequired", {})
+    for name, schema in new["dependentSchemas"].items():
+        location = f"{pointer}/dependentSchemas/{_escape(name)}"
+        if name in before:
+            yield from _must_match(before[name], schema, location)
+        elif not (_cannot_hold(old, name) or _implied(needs.get(name), schema)):
+            yield BreakingChange(location, "constraint-added", f"dependentSchemas entry {name!r} was added")
+
+
+def _cannot_hold(old: dict[str, Any], name: str) -> bool:
+    """Whether no instance of the closed object ``old`` holds the property ``name``, so that a rule keyed on it
+    never applies to an instance ``old`` accepted."""
+    return (
+        name not in old.get("properties", {})
+        and not old.get("patternProperties")
+        and _semantic(old.get("additionalProperties", True)) is False
+    )
+
+
+def _implied(needs: Any, schema: Any) -> bool:
+    """Whether every instance that meets the old ``dependentRequired`` entry ``needs`` meets ``schema``: it asks
+    only for some of ``needs``, alone or as one branch of an ``anyOf``."""
+    if not isinstance(needs, list):
+        return False
+    schema = _semantic(schema)
+    alone = not (isinstance(schema, dict) and schema.keys() == {"anyOf"})
+    branches = [schema] if alone else schema["anyOf"]
+    return any(
+        isinstance(branch, dict) and branch.keys() == {"required"} and set(branch["required"]) <= set(needs)
+        for branch in branches
+    )
 
 
 def _other_keywords(

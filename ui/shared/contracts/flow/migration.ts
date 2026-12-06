@@ -380,7 +380,7 @@ export interface ChecksSection {
   value?: string[];
 }
 /**
- * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
+ * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject. A file under a named root (root) is named by root and a path relative to it, never as a project file; root needs path, so it never comes with host_path or argument
  */
 export interface BenchhandFinding {
   /**
@@ -392,16 +392,17 @@ export interface BenchhandFinding {
   code: string;
   severity: "error" | "warning" | "info";
   /**
-   * The project file the finding is about
+   * The file the finding is about: relative to the project root, or to root when root is present
    */
   path?: string;
+  root?: FindingRoot;
   argument?: FindingArgument;
   /**
    * A JSON Pointer (RFC 6901) into the document at path; for a CSV file /<row index>/<column>
    */
   pointer?: string;
   /**
-   * The 1-based line in the file at path
+   * The 1-based line in the file at path or at host_path
    */
   line?: number;
   /**
@@ -431,6 +432,19 @@ export interface BenchhandFinding {
    * A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true
    */
   after_cut?: true;
+}
+/**
+ * The named root that path is relative to, for a file outside the project such as one in a policy provider's package; never with host_path
+ */
+export interface FindingRoot {
+  kind: "package" | "provider";
+  /**
+   * The name of a named root: one plain segment, with no slash or backslash, no leading ~, not .. and no drive letter
+   *
+   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * via the `definition` "RootName".
+   */
+  name: string;
 }
 /**
  * The tool argument the finding is about
