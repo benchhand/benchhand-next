@@ -24,8 +24,7 @@ from pathlib import Path
 import pytest
 from benchhand_core.providers import ProviderProcess, provider_environment
 from benchhand_core.providers import process as provider_process
-from conftest import Pids
-from job_support import python, wait_until
+from job_support import Pids, python, wait_until
 
 HANG_WITH_CHILD = Path(__file__).resolve().parent.parent / "fixtures" / "hang_with_child.py"
 GROUP_GONE_SECONDS = 10.0  # SC-003
