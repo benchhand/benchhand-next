@@ -69,10 +69,6 @@ def __getattr__(name: str) -> Any:
     return value
 
 
-def __dir__() -> list[str]:
-    return sorted({*globals(), *_FROM})
-
-
 __all__ = [
     "Artifact",
     "CliRunParams",
