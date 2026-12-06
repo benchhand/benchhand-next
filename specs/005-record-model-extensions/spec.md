@@ -424,7 +424,7 @@ chose for them (analyze.md):
   (Source: the oracle `Record` cases; `docs/contract/record-migration.md:47`.)
 - **FR-006**: Recording MUST be atomic: a failure in writing the product, the decision or its index MUST leave the
   product and the decisions as they were. A recording that writes a flow-effect target or allocates a decision id
-  MUST take 001's `.benchhand/flow/.lock` before the FR-081 writer lock (`bhn-6rao`, for 012 FR-005). (Source: the
+  MUST run under the project lock of FR-081 (`bhn-6rao`, for 012 FR-005; ADR-0026). (Source: the
   oracle `Record` cases.)
 - **FR-007**: The profile MUST be written through the typed record store. A product file with flow-style mappings MUST
   be read, comments and key order MUST be kept, and two updates of one quoted key MUST leave one key. Strings MUST be
@@ -495,7 +495,7 @@ basis is cleared and it has no finding of severity error. A consumer reads that 
 | absent | present | none, or doesn't count | not cleared | `part.envelope_missing` (error), and the STEP's error if any | no |
 | absent | absent | none, or doesn't count | not cleared | both errors, and the STEP's error if any | no |
 
-A `model.py` or a STEP artifact that is a symlink, or not a regular file, gives `record.path_refused` (error, FR-080)
+A `model.py` or a STEP artifact that resolves outside the record root, or is not a regular file, gives `record.path_refused` (error, FR-080)
 and isn't read. The envelope then counts as absent, or the STEP doesn't count. The check settles the STEP first.
 When the STEP counts, the basis needs no envelope, so `model.py` isn't opened and can give no finding: the first
 row's "none" holds whatever `model.py` is.
@@ -789,29 +789,40 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   verified bytes. A freeze, a release or a gate packet MUST NOT count an unverified or failed hash as verified
   approval evidence. A decision without a hash stays valid and has no manifest evidence. Specs 16 and 36 hold the
   acceptance cases of that use (plan M18). (Source: security review S1; constitution V.)
-- **FR-080**: The record store and the artifact reader MUST resolve every target under the record root before they
-  open, replace or restore it, and MUST hold that containment while they use the file. Each file is opened once,
-  following no link at any component, and is checked and read or written through that one handle, so a component
-  swapped after the check can't redirect the use. A path with a symlink component MUST be refused with a located
-  finding. So MUST a target that is not a regular file, such as a folder, a FIFO or a device, without blocking. No
-  file outside the root MUST be read or changed. (Source: security review S3.)
-- **FR-081**: The store MUST write a record transaction under one writer lock. A second writer MUST be refused with
-  a named finding and MUST NOT interleave. A new decision id MUST be allocated under that lock. Before its first write,
-  the transaction MUST record each target's earlier bytes in a journal under `.benchhand/`, which is recovery state
-  and never a cache. Each file is replaced whole. The next store open after an interruption MUST restore the earlier
-  bytes and report it, or MUST refuse writes with a named finding when it cannot. A read of several files through the
-  store MUST see one committed state from its first file to its last. A reader that finds an open transaction when it
-  starts MUST report it and MUST NOT report the record valid. When a transaction starts or commits during the read,
-  the reader MUST read once more. When the state changes again, it MUST report a named finding and MUST NOT report
-  the record valid. It MUST never return a mix of two states. (Source: security review S2.)
-- **FR-082**: Findings and refusal text MUST name fields by location, codes and safe labels such as a part number or
-  a decision id. They MUST NOT quote a rejected value, a free-text answer, a raw URL or a host path. A URL field this
-  spec adds MUST refuse userinfo. An existing URL that carries userinfo MUST give a warning that names its location
-  only. A refused recording MUST persist nothing of its input (FR-006). Every answer of the profile input is typed
-  by its field, as an enum, a boolean or a number, and the decision id has its pattern, so the input holds no free
-  text. A string where a field takes none, such as a submitted credential, MUST refuse the recording at that
-  answer's location, quoting nothing and persisting nothing. (Source: security review S5; spec 007's safe
-  diagnostic text; spec 011, FR-066.)
+- **FR-080**: The record store and the artifact reader MUST refuse a target that resolves outside the record
+  root, with a located finding. They MUST read only regular files, up to the fixed text cap (4 MiB): a folder,
+  a FIFO or a device is refused without blocking. No file outside the root MUST be read or changed. (Source:
+  security review S3; ADR-0026.)
+- **FR-081**: The store MUST write a record transaction under the project lock (003 FR-069). A second writer
+  MUST wait up to the bound, then be refused with `record.busy`, and MUST NOT interleave. A new decision id
+  MUST be allocated under that lock.
+  - The journal MUST be written atomically before the first target. It is recovery state under
+    `.benchhand/`, never a cache. For each target it holds the earlier bytes and their length, and the sha256
+    of the after-state. Each file is replaced whole.
+  - The transaction commits by renaming the journal away and syncing its folder, and reports success only
+    after that. A failure before the rename MUST roll back and refuse with the cause. An fsync failure after
+    it MUST give `record.commit_unconfirmed`, which is not a rollback.
+  - Recovery, at the next transaction or store open, MUST check every target first. If one holds neither its
+    earlier bytes nor its after-state, recovery MUST leave the journal and every file untouched, and MUST
+    refuse writes with `record.recovery_conflict`, naming the paths. Otherwise it MUST give each target in its
+    after-state its earlier bytes back, retire the journal and report it. A journal that doesn't parse, or an
+    earlier copy whose length differs, gives `record.transaction_unrecoverable`. A journal of the previous
+    release, in format `/1`, has no after-state: it is restored as before, without the conflict check (ADR-0026
+    cut 15).
+  - A read of several files through the store MUST see one committed state from its first file to its last:
+    it checks the transaction generation before and after. A reader that finds an open transaction when it
+    starts MUST report it as `record.transaction_open` and MUST NOT report the record valid. When the state
+    changes during the read, the reader MUST read once more. When it changes again, the reader MUST report
+    `record.read_inconsistent` and MUST NOT report the record valid. It MUST never return a mix of two states.
+
+  (Source: security review S2; ADR-0026.)
+- **FR-082**: A finding MUST name a field by its location. It MAY quote a rejected scalar value, cut to the
+  quote bound. It MUST NOT quote a whole object or array. There is no credential-name exception and no `record.url_credentials` warning (owner, item 62:
+  gitleaks covers secrets in git). A refused recording MUST persist nothing of its input (FR-006). Every answer
+  of the profile input is typed by its field, as an enum, a boolean or a number, and the decision id has its
+  pattern, so the input holds no free text. A string where a field takes none MUST refuse the recording at
+  that answer's location and persist nothing. (Source: security review S5; spec 007's safe diagnostic text;
+  spec 011, FR-066; ADR-0026 cut 10.)
 - **FR-083**: The profile check and the annotation rules MUST bound their work: the bytes, depth and aliases of each
   file read, the number of references resolved and the number of part files read. Exhausting a bound MUST give one
   named refusal finding, of severity error. It names the document and the bound, and the check gives no partial
@@ -872,8 +883,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **Modifier region**: a feature-tied part of an FDM part that overrides one or more of the operation's settings.
 - **Cosmetic face**: a critical surface visible in use, marked by the user or derived by a tool.
 - **Appearance trade-off**: the recorded reason an approved pose keeps supports on a cosmetic face.
-- **Record transaction**: several file writes under one writer lock, with a journal of earlier bytes that recovers an
-  interrupted write.
+- **Record transaction**: several file writes under the project lock, with a journal of earlier bytes and
+  after-state hashes that recovers an interrupted write without overwriting a later edit.
 
 ## Success Criteria *(mandatory)*
 

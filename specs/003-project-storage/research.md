@@ -534,6 +534,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R16. Path safety
 
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). The text below stays as history._
+
 - **Decision**: `benchhand_core.storage.paths` holds one `ProjectAnchor`, the project folder opened once by
   its path with `O_DIRECTORY`, and one `SafeRoot` per allowed root of FR-063, each reached from the anchor one
   part at a time with `dir_fd` and `O_NOFOLLOW`, so `.benchhand` or `design` replaced by a link is refused
@@ -575,6 +577,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
 
 ## R17. Budgets, a full disk and cancellation
 
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). The text below stays as history._
+
 - **Decision**: `benchhand_core.storage.bounds` holds the budgets (estimates, recorded in
   `docs/contract/storage.md` and checked in the phase doc): a manifest of at most 16 MiB and 100 000 entries, a
   tree walk of at most 64 levels and 200 000 entries, and a path of at most 4 096 bytes. A parse reads at most
@@ -592,6 +596,8 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   hang, not a named finding (constitution V).
 
 ## R18. Tunable limits (ADR-0024)
+
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). The text below stays as history._
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `storage` table in `benchhand.toml`. Its
