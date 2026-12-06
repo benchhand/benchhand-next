@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage.paths import (
+    EntryKind,
     Folder,
     GitChain,
     GitEntry,
@@ -239,6 +240,86 @@ def test_a_held_part_replaced_by_a_link_before_the_open_is_refused(
             _refused(held.replace("f", b"over"), tmp_path, ".benchhand/sealed/a")
             _refused(held.remove("f"), tmp_path, ".benchhand/sealed/a")
     assert sorted(os.listdir(aside)) == ["f"] and (aside / "f").read_bytes() == b"inside"
+    _unchanged(outside)
+
+
+# Listing a held folder and holding its child (bhn-xbm5).
+
+
+def test_a_held_folder_lists_each_entry_with_its_kind_and_lists_again_the_same(
+    anchor: ProjectAnchor, project: Path, outside: Path
+) -> None:
+    with _root(anchor, RootName.sealed) as sealed:
+        assert sealed.make_folders("a/sub") is None
+        assert sealed.replace("a/f", b"inside") is None
+        (project / ".benchhand" / "sealed" / "a" / "link").symlink_to(outside / "f")
+        with _folder(sealed, "a") as held:
+            first = held.entries()
+            second = held.entries()
+    assert first == {"f": EntryKind.file, "sub": EntryKind.folder, "link": EntryKind.other}
+    assert second == first
+
+
+def test_a_child_folder_is_held_below_its_parent_and_a_link_is_refused(
+    anchor: ProjectAnchor, project: Path, outside: Path, tmp_path: Path
+) -> None:
+    with _root(anchor, RootName.sealed) as sealed:
+        assert sealed.make_folders("a/sub") is None
+        assert sealed.replace("a/sub/f", b"inside") is None
+        (project / ".benchhand" / "sealed" / "a" / "link").symlink_to(outside / "a")
+        with _folder(sealed, "a") as held:
+            child = held.folder("sub")
+            assert isinstance(child, Folder)
+            with child:
+                assert child.entries() == {"f": EntryKind.file}
+                fd = child.open("f")
+                assert isinstance(fd, int) and _read(fd) == b"inside"
+            _refused(held.folder("link"), tmp_path, ".benchhand/sealed/a/link")
+            listed = held.entries()
+            assert (
+                isinstance(listed, dict) and listed["sub"] is EntryKind.folder
+            )  # the parent outlives its child
+    _unchanged(outside)
+
+
+def test_a_held_folder_moved_before_its_listing_or_its_child_open_is_refused(
+    anchor: ProjectAnchor, project: Path, outside: Path, tmp_path: Path
+) -> None:
+    with _root(anchor, RootName.sealed) as sealed:
+        assert sealed.make_folders("a/b") is None
+        with _folder(sealed, "a") as held:
+            _swap_for_link(project / ".benchhand" / "sealed" / "a", outside / "a")
+            _refused(held.entries(), tmp_path, ".benchhand/sealed/a")
+            _refused(held.folder("b"), tmp_path, ".benchhand/sealed/a")
+    _unchanged(outside)
+
+
+def _open_fds() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="counts open handles through /proc")
+def test_a_child_whose_parent_moves_during_its_open_is_refused_and_closed(
+    anchor: ProjectAnchor, project: Path, outside: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The parent is swapped for a link right after the child's open: the check after the open refuses it, and
+    the child's handle does not outlive the refusal."""
+    with _root(anchor, RootName.sealed) as sealed:
+        assert sealed.make_folders("a/b") is None
+        with _folder(sealed, "a") as held:
+            real_open = os.open
+
+            def swap_after(name: object, *args: object, **kwargs: object) -> int:
+                fd = real_open(name, *args, **kwargs)  # type: ignore[arg-type]
+                if name == "b":
+                    _swap_for_link(project / ".benchhand" / "sealed" / "a", outside / "a")
+                return fd
+
+            before = _open_fds()
+            monkeypatch.setattr(os, "open", swap_after)
+            _refused(held.folder("b"), tmp_path, ".benchhand/sealed/a")
+            monkeypatch.undo()
+            assert _open_fds() == before
     _unchanged(outside)
 
 
