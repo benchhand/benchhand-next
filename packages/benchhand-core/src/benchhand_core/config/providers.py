@@ -176,18 +176,10 @@ def layer_selection(layer: ConfigLayer, at: KeyPath = SELECT) -> frozenset[str] 
     return frozenset() if refused or written else None
 
 
-def with_closed_selection(
-    data: dict[str, Any], layer: ConfigLayer | None, *, at: KeyPath | None
-) -> dict[str, Any]:
+def with_closed_selection(data: dict[str, Any], layer: ConfigLayer | None, *, at: KeyPath) -> dict[str, Any]:
     """``data`` for the merge with a refused selection at ``at`` standing as an empty list, so the merged config
-    never shows the layer below's wider list in its place, as the handoff never does. ``at`` is None for a
-    contract whose shape the loader doesn't know, which it leaves as it is."""
-    if (
-        at is None
-        or layer is None
-        or isinstance(_value_at(data, at), list)
-        or layer_selection(layer, at) is None
-    ):
+    never shows the layer below's wider list in its place, as the handoff never does."""
+    if layer is None or isinstance(_value_at(data, at), list) or layer_selection(layer, at) is None:
         return data
     return closed_selection(data, at)
 
