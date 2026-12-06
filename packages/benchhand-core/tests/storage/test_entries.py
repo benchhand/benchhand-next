@@ -437,7 +437,7 @@ def test_a_reader_below_an_open_folder_refuses_on_macos(place: Place, root: Path
 def test_a_linux_reader_without_proc_refuses_with_the_linux_text(
     place: Place, root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Linux with no `/proc`: an unguarded reader refuses with its own text, never the macOS one (ML80)."""
+    """Linux with no `/proc`: an unguarded reader refuses with its own text, never the macOS one (P3)."""
     monkeypatch.setattr(_entries, "_platform", lambda: "linux")
     monkeypatch.setattr(_entries, "_proc_fd_present", lambda: False)
     _file(root, "a")
