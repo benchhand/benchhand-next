@@ -447,6 +447,50 @@ def test_a_payload_that_changes_during_its_read_is_read_changed(
 # --- row 3: an unsearchable bundle is never probed by path -------------------------------------------------
 
 
+def _unlink_arm(*, after_open: bool) -> Callable[[Path], Callable[[], None]]:
+    """report.txt unlinked once, right before its open (listed, then gone) or right after it (gone during its
+    read)."""
+
+    def arm(project: Path) -> Callable[[], None]:
+        real = Folder.open
+        state = {"armed": True}
+        target = project / BUNDLE / "report.txt"
+
+        def wrapped(self: Folder, name: str) -> Any:
+            fire = state["armed"] and name == "report.txt"
+            if fire and not after_open:
+                state["armed"] = False
+                target.unlink()
+            found = real(self, name)
+            if fire and after_open:
+                state["armed"] = False
+                target.unlink()
+            return found
+
+        patch = pytest.MonkeyPatch()
+        patch.setattr(Folder, "open", wrapped)
+        return patch.undo
+
+    return arm
+
+
+@pytest.mark.parametrize("after_open", [False, True], ids=["before-open", "during-read"])
+def test_a_payload_gone_after_its_listing_is_read_changed_never_missing(
+    relied_on: tuple[Path, Path], tmp_path: Path, after_open: bool
+) -> None:
+    """Rows 2b and 2c: a payload the listing showed is unlinked before its open, or during its read (same bytes,
+    no links left): it changed while it was read, not a payload that is missing."""
+    built_version, result, digest = _each(relied_on[0], tmp_path, _unlink_arm(after_open=after_open))
+    [message] = _messages(built_version, f"{BUNDLE}/manifest.json")
+    # the unlink also changes the folder, so its own refusal may follow
+    assert message.startswith(f"{BUNDLE}: a payload changed or went away while it was read")
+    assert "is missing" not in message
+    _assert_refused(result, digest, DigestRefusal.UNSEALED)
+
+
+# --- row 3: an unsearchable bundle is never probed by path -------------------------------------------------
+
+
 def test_an_unsearchable_bundle_is_a_typed_fault_and_nothing_in_it_is_probed(
     relied_on: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
