@@ -2,12 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""A hung provider: it never reads its input, ignores SIGTERM and starts a child that hangs too.
+"""A hung provider: it never reads its input, ignores SIGTERM and SIGHUP, and starts a child that
+hangs and ignores them too, so only SIGKILL ends either (a stopped group leader's orphaned group
+gets SIGHUP from the kernel; that must not be what kills them).
 
-It prints one line, `<pid> <process group> <child pid>`, once the child runs, and then hangs: in a
-sleep with the argument `sleep`, or with the argument `gil` inside the C regex engine, which holds
-the GIL and never releases it, so no Python code of its own (a signal handler, a thread watching
-standard input) can run again.
+It prints one line, `<pid> <process group> <child pid>`, once the child ignores both, and then
+hangs: in a sleep with the argument `sleep`, or with the argument `gil` inside the C regex engine,
+which holds the GIL and never releases it, so no Python code of its own (a signal handler, a thread
+watching standard input) can run again. With `gil` it prints a second line, `gil`, as the last thing
+before the hold begins.
 """
 
 from __future__ import annotations
@@ -19,15 +22,28 @@ import subprocess
 import sys
 import time
 
-CHILD = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(600)"
+CHILD = (
+    "import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+    "signal.signal(signal.SIGHUP, signal.SIG_IGN); "
+    "os.write(int(sys.argv[1]), b'r'); time.sleep(600)"
+)
 
 
 def main(mode: str) -> None:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    child = subprocess.Popen([sys.executable, "-c", CHILD], stdin=subprocess.DEVNULL)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    ready_read, ready_write = os.pipe()
+    child = subprocess.Popen(
+        [sys.executable, "-c", CHILD, str(ready_write)], stdin=subprocess.DEVNULL, pass_fds=(ready_write,)
+    )
+    os.close(ready_write)
+    if os.read(ready_read, 1) != b"r":
+        sys.exit("the child did not start")
     sys.stdout.write(f"{os.getpid()} {os.getpgid(0)} {child.pid}\n")
     sys.stdout.flush()
     if mode == "gil":
+        sys.stdout.write("gil\n")
+        sys.stdout.flush()
         re.fullmatch(r"(a+)+b", "a" * 40)  # catastrophic backtracking: 2**40 steps under the GIL
     time.sleep(600)
 

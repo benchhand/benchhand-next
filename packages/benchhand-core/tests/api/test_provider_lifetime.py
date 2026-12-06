@@ -5,26 +5,30 @@
 """A provider's process lifetime with real processes (spec 010 FR-002, FR-004, FR-024, FR-025, SC-003).
 
 The oracle cases are ported from the prototype's process_lifecycle tests: a family that ignores SIGTERM,
-a server killed outright, and a worker whose server dies mid-call. A test waits on an event (a line
-on a pipe, a pipe's end of file, a process ending) and fails at its bound.
+a server killed outright, and a worker whose server dies mid-call. Every wait has a bound: a test waits
+for a state its fixture reports (a line on a pipe, a pipe's end of file, a process ending) and fails at
+the bound. Whatever a test does, its fixtures kill the servers and every process it learned of.
 """
 
 from __future__ import annotations
 
 import os
 import random
+import select
 import signal
 import subprocess
 import sys
 import textwrap
 import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
 from benchhand_core.providers import ProviderProcess, provider_environment
 from benchhand_core.providers import process as provider_process
-from job_support import Pids, python, wait_until
+from job_support import STARTUP_SECONDS, Pids, python, running, wait_until
 
 HANG_WITH_CHILD = Path(__file__).resolve().parent.parent / "fixtures" / "hang_with_child.py"
 GROUP_GONE_SECONDS = 10.0  # SC-003
@@ -32,23 +36,51 @@ KILL_SECONDS = 2.0
 FLOOD = 1 << 20  # what the stderr flood writes, 1 MiB
 
 # The server: it starts the hung provider and prints the supervisor's pid and the provider's line,
-# then sleeps, or with `call` first writes a request the provider never answers and waits for it.
+# with `gil` also the provider's `gil` line, and with `call` writes a request the provider never
+# answers, prints `requested` and waits for the answer. It then waits for its input to end.
 SERVER = textwrap.dedent("""
-    import sys, time
+    import sys
     from pathlib import Path
     from benchhand_core.providers import ProviderProcess
     provider = ProviderProcess([sys.executable, sys.argv[1], sys.argv[2]], project_root=Path(sys.argv[3]))
     line = provider.stdout.readline().decode().strip()
     print(provider.pid, line, flush=True)
+    if sys.argv[2] == "gil":
+        print(provider.stdout.readline().decode().strip(), flush=True)
     if sys.argv[4] == "call":
         provider.stdin.write(b'{"jsonrpc": "2.0", "id": 1, "method": "check"}\\n')
+        print("requested", flush=True)
         provider.stdout.readline()
-    time.sleep(600)
+    sys.stdin.buffer.read()
 """)
 # Writes FLOOD seeded random bytes to standard error in one write, then ends.
 FLOODER = (
     "import random, sys; sys.stderr.buffer.write(random.Random(7).randbytes(1 << 20)); sys.stderr.flush()"
 )
+# Ignores SIGTERM, fills its standard output without blocking, says `full` on standard error once
+# the pipe takes no more, and then blocks writing to it, never reading its input.
+FILLER = textwrap.dedent("""
+    import os, signal
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    os.set_blocking(1, False)
+    try:
+        while True:
+            os.write(1, b"x" * 65536)
+    except BlockingIOError:
+        pass
+    os.set_blocking(1, True)
+    os.write(2, b"full\\n")
+    while True:
+        os.write(1, b"x" * 65536)
+""")
+# Starts a process that leaves the group with setsid and keeps standard error open, prints its pid
+# and hangs.
+DETACHER = textwrap.dedent("""
+    import subprocess, sys, time
+    detached = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)
+    print(detached.pid, flush=True)
+    time.sleep(600)
+""")
 
 
 class Family:
@@ -57,6 +89,47 @@ class Family:
     def __init__(self, supervisor: int, line: str) -> None:
         self.supervisor = supervisor
         self.provider, self.group, self.child = (int(field) for field in line.split())
+
+
+def line_within(fd: int, seconds: float = STARTUP_SECONDS) -> str:
+    """One line from `fd`, read a byte at a time; fails when no whole line comes within `seconds`."""
+    deadline = time.monotonic() + seconds
+    data = bytearray()
+    while not data.endswith(b"\n"):
+        ready, _, _ = select.select([fd], [], [], max(deadline - time.monotonic(), 0))
+        assert ready, "no line came in time"
+        byte = os.read(fd, 1)
+        assert byte, "the pipe ended before a whole line"
+        data += byte
+    return data.decode().strip()
+
+
+def read_to_end(fd: int, seconds: float = STARTUP_SECONDS) -> bytes:
+    """Everything `fd` delivers up to its end of file; fails when that does not come within `seconds`."""
+    deadline = time.monotonic() + seconds
+    data = bytearray()
+    while True:
+        ready, _, _ = select.select([fd], [], [], max(deadline - time.monotonic(), 0))
+        assert ready, "the pipe did not end in time"
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return bytes(data)
+        data += chunk
+
+
+def hung(
+    tmp_path: Path,
+    pids: Pids,
+    mode: str = "sleep",
+    grace_seconds: float = provider_process.DEFAULT_GRACE_SECONDS,
+) -> tuple[ProviderProcess, Family]:
+    provider = ProviderProcess(
+        [sys.executable, str(HANG_WITH_CHILD), mode], project_root=tmp_path, grace_seconds=grace_seconds
+    )
+    pids.known.append(provider.pid)
+    family = Family(provider.pid, line_within(provider.stdout.fileno()))
+    pids.known += [family.provider, family.child]
+    return provider, family
 
 
 def group_members(group: int) -> list[int]:
@@ -68,28 +141,50 @@ def group_members(group: int) -> list[int]:
     ]
 
 
-def start_server(tmp_path: Path, pids: Pids, mode: str, after: str) -> tuple[subprocess.Popen[str], Family]:
+@pytest.fixture
+def servers(pids: Pids) -> Iterator[list[subprocess.Popen[bytes]]]:
+    """The servers a test starts, killed with their groups at the end whatever the test did."""
+    started: list[subprocess.Popen[bytes]] = []
+    try:
+        yield started
+    finally:
+        for server in started:
+            kill_outright(server)
+
+
+def start_server(
+    servers: list[subprocess.Popen[bytes]], tmp_path: Path, pids: Pids, mode: str, after: str
+) -> tuple[subprocess.Popen[bytes], Family]:
     server = subprocess.Popen(
         [sys.executable, "-c", SERVER, str(HANG_WITH_CHILD), mode, str(tmp_path), after],
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        text=True,
+        bufsize=0,
         start_new_session=True,
     )
+    servers.append(server)
     assert server.stdout is not None
-    supervisor, _, line = server.stdout.readline().partition(" ")
+    supervisor, _, line = line_within(server.stdout.fileno()).partition(" ")
+    pids.known.append(int(supervisor))
     family = Family(int(supervisor), line)
-    pids.known += [family.supervisor, family.provider, family.child]
+    pids.known += [family.provider, family.child]
+    expected = {"gil": "gil", "call": "requested"}
+    for state in (mode, after):
+        if state in expected:
+            assert line_within(server.stdout.fileno()) == expected[state]
     return server, family
 
 
-def kill_outright(server: subprocess.Popen[str]) -> None:
-    """SIGKILL the server and its own group: nothing of it can clean up."""
+def kill_outright(server: subprocess.Popen[bytes]) -> None:
+    """SIGKILL the server and its own group: nothing of it can clean up. Idempotent."""
     try:
-        os.killpg(server.pid, signal.SIGKILL)
+        with suppress(ProcessLookupError):
+            os.killpg(server.pid, signal.SIGKILL)
     finally:
-        server.wait()
-        assert server.stdout is not None
-        server.stdout.close()
+        server.wait(STARTUP_SECONDS)
+        for pipe in (server.stdin, server.stdout):
+            if pipe is not None:
+                pipe.close()
 
 
 def assert_group_gone(group: int) -> float:
@@ -100,11 +195,8 @@ def assert_group_gone(group: int) -> float:
 
 
 def test_terminating_kills_a_provider_family_that_ignores_sigterm(tmp_path: Path, pids: Pids) -> None:
-    with ProviderProcess(
-        [sys.executable, str(HANG_WITH_CHILD), "sleep"], project_root=tmp_path, grace_seconds=0.5
-    ) as provider:
-        family = Family(provider.pid, provider.stdout.readline().decode())
-        pids.known += [family.provider, family.child]
+    provider, family = hung(tmp_path, pids, grace_seconds=0.5)
+    with provider:
         started = time.monotonic()
         code = provider.terminate()
         assert time.monotonic() - started < 5
@@ -113,35 +205,187 @@ def test_terminating_kills_a_provider_family_that_ignores_sigterm(tmp_path: Path
         assert provider.terminate() == code  # idempotent
 
 
-def test_the_group_dies_when_its_server_is_killed_outright(tmp_path: Path, pids: Pids) -> None:
-    server, family = start_server(tmp_path, pids, "sleep", "sleep")
+def test_a_provider_that_exits_takes_its_group_with_it(tmp_path: Path, pids: Pids) -> None:
+    code = "import subprocess, sys; print(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)']).pid)"
+    with ProviderProcess(python(code), project_root=tmp_path) as provider:
+        child = int(line_within(provider.stdout.fileno()))
+        pids.known.append(child)
+        assert provider.wait(STARTUP_SECONDS) == 0
+        assert not running(child)  # the supervisor killed the group before it ended
+
+
+def stop_supervisor(family: Family) -> None:
+    os.kill(family.supervisor, signal.SIGSTOP)
+    assert child_state(family.supervisor, os.WSTOPPED), "the supervisor did not stop"
+
+
+def kill_supervisor(family: Family) -> None:
+    os.kill(family.supervisor, signal.SIGKILL)
+    assert child_state(family.supervisor, os.WEXITED), "the supervisor did not die"
+
+
+def child_state(pid: int, state: int, seconds: float = KILL_SECONDS) -> bool:
+    """Wait for this process's child `pid` to reach `state` (stopped or ended) without reaping it.
+    A tight loop of non-blocking peeks: a signal takes effect within microseconds, well inside the
+    supervisor anchor's poll period."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if os.waitid(os.P_PID, pid, state | os.WNOHANG | os.WNOWAIT) is not None:
+            return True
+    return False
+
+
+def ended_now(fd: int) -> bool:
+    """Whether the pipe `fd` reads from is at end of file now, without waiting: every process that
+    held its write end (the supervisor, its anchor, the provider and the provider's child) is gone."""
+    while select.select([fd], [], [], 0)[0]:
+        if not os.read(fd, 65536):
+            return True
+    return False
+
+
+def kill_anchor(family: Family) -> None:
+    """Kill the supervisor's anchor, the leader of the provider's group, so that it cannot kill the
+    group: only the host's own group kill can. (A stopped anchor would not do: when its group is
+    orphaned the kernel sends it SIGCONT.)"""
+    os.kill(family.group, signal.SIGKILL)
+    assert wait_until(lambda: not running(family.group)), "the anchor did not die"
+
+
+def both(*states: Callable[[Family], None]) -> Callable[[Family], None]:
+    def apply(family: Family) -> None:
+        for state in states:
+            state(family)
+
+    return apply
+
+
+SUPERVISOR_STATES: dict[str, Callable[[Family], None]] = {
+    "healthy": lambda family: None,
+    "stopped": stop_supervisor,
+    "dead": kill_supervisor,
+    "anchor-dead": kill_anchor,
+    "stopped-anchor-dead": both(kill_anchor, stop_supervisor),
+    "dead-anchor-dead": both(kill_anchor, kill_supervisor),
+}
+
+
+@pytest.mark.parametrize("ending", ["kill", "close"])
+@pytest.mark.parametrize("state", list(SUPERVISOR_STATES))
+def test_the_provider_is_dead_when_kill_or_close_returns(
+    tmp_path: Path, pids: Pids, state: str, ending: str
+) -> None:
+    provider, family = hung(tmp_path, pids)
+    with provider:
+        watch = os.dup(provider.stdout.fileno())  # close() closes the caller's copy
+        try:
+            SUPERVISOR_STATES[state](family)
+            getattr(provider, ending)()
+            assert ended_now(watch), "a process of the provider's family outlived the teardown"
+        finally:
+            os.close(watch)
+        assert not running(family.provider), "the provider outlived the teardown"
+        assert not running(family.child), "the provider's child outlived the teardown"
+        assert not running(family.supervisor)
+
+
+def test_a_supervisor_stuck_after_sigkill_cannot_block_the_teardown(
+    tmp_path: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(provider_process, "TEARDOWN_SECONDS", 0.5, raising=False)
+    provider, family = hung(tmp_path, pids)
+    with provider:
+        with monkeypatch.context() as stuck:  # no signal takes effect, as with a process in the kernel
+            stuck.setattr(os, "kill", lambda pid, sig: None)
+            stuck.setattr(os, "killpg", lambda group, sig: None)
+            started = time.monotonic()
+            with pytest.raises(subprocess.TimeoutExpired):
+                provider.kill()
+            assert time.monotonic() - started < KILL_SECONDS
+        assert provider.kill() == -signal.SIGKILL  # with signals working again
+        assert not running(family.provider)
+
+
+def test_concurrent_teardowns_agree_on_one_status(tmp_path: Path, pids: Pids) -> None:
+    provider, family = hung(tmp_path, pids)
+    with provider:
+        endings = [provider.kill, provider.kill, provider.terminate, provider.wait]
+        barrier = threading.Barrier(len(endings))
+        codes: list[int] = []
+
+        def end(ending: Callable[[], int]) -> None:
+            barrier.wait(KILL_SECONDS)
+            codes.append(ending())
+
+        threads = [threading.Thread(target=end, args=(ending,), daemon=True) for ending in endings]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(STARTUP_SECONDS)
+        assert not any(thread.is_alive() for thread in threads)
+        assert codes == [-signal.SIGKILL] * len(endings)
+        assert not running(family.provider)
+
+
+def test_kill_ends_the_stderr_reader_while_a_detached_process_holds_the_pipe(
+    tmp_path: Path, pids: Pids
+) -> None:
+    with ProviderProcess(python(DETACHER), project_root=tmp_path) as provider:
+        pids.known.append(int(line_within(provider.stdout.fileno())))  # outside the group: bhn-arv0
+        started = time.monotonic()
+        provider.kill()
+        assert provider.stderr.wait_closed(0), "the stderr reader outlived kill()"
+        assert time.monotonic() - started < KILL_SECONDS
+
+
+def test_a_reader_that_cannot_start_leaves_no_process_and_no_fd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = str(tmp_path / "reader-refused")
+    before = sorted(os.listdir("/dev/fd"))
+
+    def refuse(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(threading.Thread, "start", refuse)
+        with pytest.raises(RuntimeError, match="new thread"):
+            ProviderProcess(python("import time; time.sleep(600)", marker), project_root=tmp_path)
+    assert sorted(os.listdir("/dev/fd")) == before
+    ps = subprocess.run(["ps", "-A", "-o", "stat=,args="], capture_output=True, text=True, check=True)
+    assert not [row for row in ps.stdout.splitlines() if marker in row and not row.startswith("Z")]
+
+
+def test_the_group_dies_when_its_server_is_killed_outright(
+    tmp_path: Path, pids: Pids, servers: list[subprocess.Popen[bytes]]
+) -> None:
+    server, family = start_server(servers, tmp_path, pids, "sleep", "sleep")
     kill_outright(server)
     pids.assert_gone(family.supervisor, family.provider, family.child)
 
 
-def test_a_provider_dies_with_its_server_killed_mid_call(tmp_path: Path, pids: Pids) -> None:
-    server, family = start_server(tmp_path, pids, "sleep", "call")
-    try:
-        server.kill()  # the server alone, waiting on the provider's answer
-    finally:
-        server.wait()
-        assert server.stdout is not None
-        server.stdout.close()
+def test_a_provider_dies_with_its_server_killed_mid_call(
+    tmp_path: Path, pids: Pids, servers: list[subprocess.Popen[bytes]]
+) -> None:
+    server, family = start_server(servers, tmp_path, pids, "sleep", "call")
+    server.kill()  # the server alone, waiting on the provider's answer
     pids.assert_gone(family.supervisor, family.provider, family.child)
 
 
 @pytest.mark.parametrize("run", range(20))
 def test_no_group_process_is_left_after_the_server_is_killed_outright(
-    tmp_path: Path, pids: Pids, run: int
+    tmp_path: Path, pids: Pids, servers: list[subprocess.Popen[bytes]], run: int
 ) -> None:
-    server, family = start_server(tmp_path, pids, "sleep", "sleep")
+    server, family = start_server(servers, tmp_path, pids, "sleep", "sleep")
     assert sorted(group_members(family.group)) == sorted([family.group, family.provider, family.child])
     kill_outright(server)
     assert assert_group_gone(family.group) < GROUP_GONE_SECONDS
 
 
-def test_a_provider_holding_the_gil_dies_with_its_killed_server(tmp_path: Path, pids: Pids) -> None:
-    server, family = start_server(tmp_path, pids, "gil", "sleep")
+def test_a_provider_holding_the_gil_dies_with_its_killed_server(
+    tmp_path: Path, pids: Pids, servers: list[subprocess.Popen[bytes]]
+) -> None:
+    server, family = start_server(servers, tmp_path, pids, "gil", "sleep")
     kill_outright(server)
     assert_group_gone(family.group)
 
@@ -152,8 +396,8 @@ def test_a_provider_runs_in_the_project_root(tmp_path: Path, monkeypatch: pytest
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     with ProviderProcess(python("import os; print(os.getcwd())"), project_root=root) as provider:
-        assert Path(provider.stdout.read().decode().strip()) == root.resolve()
-        assert provider.wait(30) == 0
+        assert Path(read_to_end(provider.stdout.fileno()).decode().strip()) == root.resolve()
+        assert provider.wait(STARTUP_SECONDS) == 0
 
 
 def test_a_provider_sees_only_the_allowlisted_environment(
@@ -165,11 +409,27 @@ def test_a_provider_sees_only_the_allowlisted_environment(
     host = {"BENCHHAND_ENV_KEY": "k"}
     printer = python("import os; print('\\n'.join(os.environ))")
     with ProviderProcess(printer, project_root=tmp_path, host_variables=host) as provider:
-        names = set(provider.stdout.read().decode().split())
-        assert provider.wait(30) == 0
+        names = set(read_to_end(provider.stdout.fileno()).decode().split())
+        assert provider.wait(STARTUP_SECONDS) == 0
     assert "BENCHHAND_TEST_SECRET" not in names and "HTTPS_PROXY" not in names
     assert {"BENCHHAND_ENV_KEY", "PATH", "HOME", "TZ"} <= names
     assert names <= set(provider_process.INHERITED_VARIABLES) | provider_process.HOST_VARIABLES
+
+
+def test_a_native_provider_gets_exactly_the_approved_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With no locale set, the supervisor's interpreter coerces LC_CTYPE (PEP 538), and on macOS it
+    # gains __CF_USER_TEXT_ENCODING. A native child shows whatever reaches it.
+    for name in ("LANG", "LC_ALL", "LC_CTYPE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BENCHHAND_TEST_SECRET", "s")
+    host = {"BENCHHAND_ENV_KEY": "k"}
+    with ProviderProcess(["/usr/bin/env"], project_root=tmp_path, host_variables=host) as provider:
+        lines = read_to_end(provider.stdout.fileno()).decode().splitlines()
+        assert provider.wait(STARTUP_SECONDS) == 0
+    seen = {name: value for name, _, value in (line.partition("=") for line in lines)}
+    assert seen == provider_environment(host)
 
 
 def test_a_variable_the_host_does_not_set_is_refused_before_anything_starts(tmp_path: Path) -> None:
@@ -186,8 +446,8 @@ def test_a_variable_the_host_does_not_set_is_refused_before_anything_starts(tmp_
 def flood(tmp_path: Path) -> ProviderProcess:
     """Run FLOODER to its end; it never blocks on its standard error."""
     provider = ProviderProcess(python(FLOODER), project_root=tmp_path)
-    assert provider.wait(30) == 0
-    assert provider.stderr.wait_closed(30)
+    assert provider.wait(STARTUP_SECONDS) == 0
+    assert provider.stderr.wait_closed(STARTUP_SECONDS)
     return provider
 
 
@@ -212,26 +472,33 @@ def test_the_ring_and_the_tail_have_research_r9s_defaults(tmp_path: Path) -> Non
 
 
 def test_kill_ends_a_provider_that_never_reads_and_has_filled_its_output(tmp_path: Path) -> None:
-    code = (
-        "import signal, sys\n"
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "sys.stdout.buffer.write(b'ready\\n'); sys.stdout.flush()\n"
-        "while True: sys.stdout.buffer.write(b'x' * 65536)\n"
-    )
-    with ProviderProcess(python(code), project_root=tmp_path) as provider:
-        assert provider.stdout.readline() == b"ready\n"
-        writer = threading.Thread(target=write_until_broken, args=(provider,), daemon=True)
-        writer.start()  # a protocol write the provider never reads, blocked on a full pipe
+    with ProviderProcess(python(FILLER), project_root=tmp_path) as provider:
+        assert wait_until(lambda: provider.stderr.contents() == b"full\n", STARTUP_SECONDS)
+        fill(provider.stdin.fileno())  # the provider's input is full too
+        writing = threading.Event()
+        writer = threading.Thread(target=write_until_broken, args=(provider, writing), daemon=True)
+        writer.start()
+        assert writing.wait(KILL_SECONDS)  # a protocol write the provider never reads, about to block
         started = time.monotonic()
         provider.kill()
-        while provider.stdout.read(65536):
-            pass  # the end of file: every process holding the pipe is gone
         assert time.monotonic() - started < KILL_SECONDS
         writer.join(KILL_SECONDS)
         assert not writer.is_alive()
 
 
-def write_until_broken(provider: ProviderProcess) -> None:
+def fill(fd: int) -> None:
+    """Write to `fd` until its pipe takes no more, without blocking."""
+    os.set_blocking(fd, False)
+    try:
+        with suppress(BlockingIOError):
+            while True:
+                os.write(fd, b"y" * 65536)
+    finally:
+        os.set_blocking(fd, True)
+
+
+def write_until_broken(provider: ProviderProcess, writing: threading.Event) -> None:
+    writing.set()
     try:
         while True:
             provider.stdin.write(b"y" * 65536)
