@@ -5,6 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Task-level review: 003-project-storage
 
+_Dated record of an earlier review. [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any lease, fence, pin, no-follow, private-mode (0600, 0700, umask), redaction or URL-userinfo-warning mechanism named below, and the spec, research and data model govern. The text stays as history._
+
 Reviewer: GPT-6.2-sol, read-only, against the live task beads and `tasks.graph.json` (run `83a1e596`). Analyze applies the fixes.
 
 **Verdict: Ready for analyze after the listed fixes.** The first contract task (`T001` / `bhn-1pt9`) has no in-spec prerequisite. The review gate waits on 39 of 43 other live children; two of the omissions are Phase 2 swaps. No dependency cycles were detected.

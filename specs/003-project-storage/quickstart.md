@@ -123,8 +123,9 @@ Expected:
 - On a file system where `os.link` fails, the bytes are copied and the bundle verifies the same.
 - With `objects_index` deleted, collection removes no object that a sealed manifest names (SC-010). It removes
   an object that nothing names and nothing links.
-- In every forced interleaving of put, copy, publish and collect, with the database unavailable, a pinned object
-  survives, and a pin whose holder is gone is removed (FR-034, FR-035).
+- In every forced interleaving of put, copy, publish and collect, with the database unavailable, an object that
+  a manifest, staged build or staging folder names survives, and so does an unreferenced object younger than 24
+  hours (FR-034, FR-035).
 - An unreadable or over-budget manifest stops collection with a named finding, and nothing is removed.
 - A link swapped in at any path part, a `..` or absolute manifest key and a FIFO are each refused with
   `storage.path_refused`.
@@ -141,8 +142,14 @@ Expected:
 
 - Deleting `state.sqlite` at any step of the API test's session loses no version, decision or log, and the next
   call succeeds (SC-006).
-- A torn file, and a file with an unknown `user_version`, are replaced. `state.database_reset` is reported as
-  info, with no exception.
+- A disposable table whose version differs is dropped and recreated on its own; the `jobs` rows and the other
+  tables stay (FR-041). The registry has no `leases` table (FR-043).
+- A file with confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails
+  twice) is moved aside with its `-wal` and `-shm`, only under the project lock and when no other connection
+  holds it. A fresh file starts, `state.reset` names the kept copy as info, and the jobs held only in the old
+  file are reported once as `jobs.journal_reset`. There is no exception and no exit 2.
+- A busy, locked or read-only file, an open failure or a `quick_check` timeout leaves the file in place, and
+  the work runs without it (`state.unavailable`).
 - With a state directory for two projects, it holds two hex subfolders, each with a `project` file naming its
   project. No `state.sqlite` is inside either project, and a subfolder whose `project` file names another path
   isn't opened.

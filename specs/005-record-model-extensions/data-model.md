@@ -355,10 +355,12 @@ superseded by ADR-0026 and 005 FR-081: the whole transaction runs under the proj
 | fail | before the commit rename: restore every earlier byte, remove every created file, bump the generation, then retire the journal the same way |
 
 The generation is bumped on every journal retirement, after the last write or restore and before the rename. The next
-transaction or store open that finds a journal checks every target first: each must hold its earlier bytes or its
+transaction or store open that finds a `/2` journal checks every target first: each must hold its earlier bytes or its
 after-state, absent counting as a state. When one holds neither, it leaves everything untouched and refuses writes with
 `record.recovery_conflict`, naming the paths. Otherwise it restores the earlier bytes, bumps the generation and retires
-the journal, and reports `record.transaction_recovered` (info). A journal that doesn't parse, or an earlier copy whose
+the journal, and reports `record.transaction_recovered` (info). A journal of the previous release, in format
+`benchhand.record-txn.journal/1`, records no after-state: it is restored as before, without the conflict check and
+without refusing it, for that one upgrade only (FR-081, ADR-0026 cut 15). A journal that doesn't parse, or an earlier copy whose
 length differs, gives `record.transaction_unrecoverable`, naming the journal. A read through the store that finds a
 journal reports `record.transaction_open` and reports no validity. `.benchhand/record-txn/` is recovery state, never a
 cache (plan M17).
@@ -381,25 +383,21 @@ writes it through a temporary file and a rename.
 
 - **Work bounds** (FR-083): the bytes, depth and alias limits of each file read are the shared reader's, from
   spec 003 (`bhn-fn9s`) or spec 007 (`bhn-zbq2`). Whichever of them and this spec lands first adds them as named
-  constants: 4 MiB per file, nesting depth 64, 100 aliases. `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
+  constants: 4 MiB per file, nesting depth 64, 1,000 alias expansions (FR-083, ADR-0024 amendment). `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
   (2 000) part files. Past a bound: one `record.work_limit` (error), naming the document and the bound, and no pass.
 - **Finding count** (FR-083): bounded by the work bounds, with no limit of its own. No check gives two findings of
   one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
   `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
-- **Journal bounds** (FR-081, ADR-0024): the registry limits `record.max_journal_entries` (10 000 files) and
-  `record.max_journal_bytes` (64 MiB) bound a transaction's journal. A write past one gives `record.too_large`.
-  Recovery past one gives `record.transaction_unrecoverable`. A project's `benchhand.toml` may lower each bound.
-  Each case below refuses a write or a recovery with its `settings.*` finding, not the default:
-  - The loader gets no bytes or no TOML from the file.
-  - The file sets a value that fails its contract at a journal bound or anywhere in `[record]`: quoted,
-    wrong-typed or not a table.
-  - The file sets a bound out of its range.
-
-  The CLI edge stops a run when the user's file sets a value that fails its contract there, or a bound out of range.
-- **Safe text** (FR-082): a finding names a JSON Pointer, a code and safe labels (a PN, an id), and never the
-  rejected value, a free-text answer, a URL or a host path. The rule `record/rules/urls.py` gives
-  `record.url_credentials` (warning) for a `Common.url` value that carries userinfo, naming its pointer only.
+- **Journal size** (FR-081): a transaction's journal has no size bound of its own. `record.max_journal_entries` and
+  `record.max_journal_bytes` are retired (ADR-0024 amendment), so neither a write nor a recovery is refused for a
+  journal's size, and no `record.too_large` or `settings.*` finding applies. Recovery refuses only as FR-081 says:
+  `record.recovery_conflict`, or `record.transaction_unrecoverable` for a journal that doesn't parse or an earlier
+  copy whose length differs.
+- **Safe text** (FR-082): a finding names a field by its location (a JSON Pointer), with a code and safe labels (a PN, an
+  id). It may quote a rejected scalar value, cut to the quote bound, and never quotes a whole object or array. There is
+  no credential-name exception and no `record.url_credentials` warning (FR-082, ADR-0026). The URL fields this spec
+  adds refuse userinfo by pattern (`Common.public_url`, `HttpsUrl`).
 - **No free text in the profile input** (FR-082): each answer takes its field's enum, boolean or number
   (`contracts/record/product.tsp:225` to `:300`), and the decision id its `DR-###` pattern. A string where a field
   takes none, such as a pasted credential, is refused as `record.schema` at the answer's pointer. The refusal

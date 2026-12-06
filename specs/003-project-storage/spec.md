@@ -37,7 +37,7 @@ Actors:
 - Q: Where is a finished job's result kept once the per-job files go? → A: It stays the file the job wrote,
   and the journal holds its path. If the file is gone, the answer names the re-run call (spec 004). The
   version store names staging folders by job id, and the job service removes stale ones when it starts.
-- Q: Do leases replace the migrate lock files? → A: A lease replaces the migrate owner file. The recovery
+- Q: Do leases replace the migrate lock files? → A: _Superseded: ADR-0026 removes the leases, and migrate builds no lock (Plan Q4 below)._ A lease replaces the migrate owner file. The recovery
   lock stays a file, moved to `.benchhand/migrate-backups/`.
 - Q: Are sealed binaries ignored by git by default, and where is the choice recorded? → A: Ignored by
   default, recorded as a project setting in `design/`.
@@ -320,7 +320,8 @@ seal the same label, merge them, and validate.
 - The agent calls `version.seal` with no completed staged build. The seal is refused, and its next action is
   a build.
 - A check result would land after the seal took its staged build. It is refused with `staging.build_taken`,
-  and the check can run again on the sealed version (FR-061, FR-067).
+  and the next action is seal recovery, then a check of the published version if one exists, and a retry of
+  staging only if the build is still eligible (FR-061, FR-067).
 - The state database is deleted between a check and the seal. The seal can't confirm that the staged result
   came from benchhand's writer, so it doesn't carry it and names the reason. The check runs again (FR-062).
 - An empty folder sits where a bundle would publish, for example one that a git checkout left behind. The
@@ -479,8 +480,8 @@ seal the same label, merge them, and validate.
   check. (Source: constitution V, RULE-05.)
 - **FR-058**: After the version publishes and its carried checks are sealed, the seal MUST remove the staged
   build it sealed and every staged build before it in the order of FR-061, with their staged check results. It
-  MUST keep a staged build after it in that order, and the staging folder of a running job. A refused or failed
-  seal MUST leave staging unchanged. Objects that the version cites stay in the object store (FR-035). (Source:
+  MUST keep a staged build after it in that order, and the staging folder of a running job. A seal refused or failed
+  before its commit point MUST leave staging unchanged; after the commit point, FR-060 applies. Objects that the version cites stay in the object store (FR-035). (Source:
   owner decision, 2026-11-28; plan-review C4.)
 
 **The main line and merges**
@@ -701,16 +702,16 @@ seal the same label, merge them, and validate.
   serve the seal's choice of the latest build and its cleanup (FR-058). The seal MUST take the chosen build's
   staged check results in one atomic step, inside its hold of the project lock (FR-060). A result admitted
   before that step is judged for carry-forward, and every eligible result admitted before it MUST be carried. A
-  result that would land after it MUST be refused with `staging.build_taken`, whose next action is a check of
-  the sealed version (FR-067). A seal that is refused afterwards MUST hand the results back unchanged. The take
+  result that would land after it MUST be refused with `staging.build_taken`. A seal that is refused or fails before its commit point
+  MUST hand the results back unchanged; after the commit point, FR-060 applies. The take
   and each result's admission MUST exclude each other through the project lock (FR-069): the writer admits a
   result only while it holds that lock, finds the staged build and its `results/` by name, never through a
   folder handle it opened before, and finds the build still in staging with no seal intent and no label claim
   naming its build digest. When a seal intent or a label claim names that digest, the result MUST be refused
-  with `staging.build_taken`, even if the seal has since removed the build's folder. Its next action is a
-  check of the sealed version when that version is published. When the intent names no published version,
-  because its seal was abandoned before the commit point, the next action is to retry after the next seal's
-  recovery, which hands the results back. A build whose folder is
+  with `staging.build_taken`, even if the seal has since removed the build's folder. The refusal's next
+  action is one sequence: run seal recovery, then check the published version if one exists (FR-067), and
+  retry staging only if the build is still eligible. The next seal can recover and consume the build under
+  the same lock, and a recovery of a seal abandoned before its commit point hands the results back. A build whose folder is
   gone with no claim naming it is `staging.build_gone`. An admission that can't get the lock within the bound
   MUST be refused with `storage.busy` and admit nothing. The seal holds the lock from its take through its
   cleanup, so no result appears between the two, and it judges exactly the results it listed at the take.

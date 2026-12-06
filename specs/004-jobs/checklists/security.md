@@ -4,6 +4,8 @@ SPDX-License-Identifier: MPL-2.0
 -->
 # Security checklist: Jobs
 
+_Dated record of an earlier review. [ADR-0026](../../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any redaction, private-mode (0600, 0700, umask) or staged-build-fence mechanism named below (the job fence of FR-014 stands), and the spec, research and data model govern. The text stays as history._
+
 **Purpose**: Review the security requirements at the caller, worker and storage boundaries.
 **Created**: 2026-11-28
 **Feature**: [Jobs](../spec.md)

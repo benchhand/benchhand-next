@@ -5,6 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Security checklist: Record model extensions
 
+_Dated record of an earlier review. [ADR-0026](../../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any no-follow resolution, separate writer lock or URL-userinfo warning named below (FreeCAD pins are unaffected), and the spec, research and data model govern. The text stays as history._
+
 **Purpose**: Review safety and integrity requirements at file, tool and provider boundaries.
 **Created**: 2026-11-28
 **Feature**: [Spec 005](../spec.md)
