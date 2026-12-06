@@ -190,12 +190,6 @@ def linked_on_the_way(root: Path, path: Path) -> str | None:
     return None
 
 
-def bundle_problems(root: Path, bundle: str) -> tuple[str, ...]:
-    """Why the sealed bundle at project path `bundle` does not verify, in fixed text that names no file below it:
-    the problems of bundle_faults. Empty when it verifies."""
-    return tuple(fault.problem for fault in bundle_faults(root, bundle))
-
-
 HASH_MISMATCH = "evidence.hash_mismatch"  # a payload's bytes differ from its manifest entry (FR-039)
 NOT_REGULAR = "evidence.not_regular"  # a link, or a file that is not regular (FR-039)
 BUNDLE_SEAL = (
@@ -662,11 +656,6 @@ def _acceptance_files(
         for path, state in files.items()
         if path not in LEDGER_FILES or state.problem != MISSING  # a linked ledger file stays, to be refused
     }
-
-
-def cited_bundle_seals(root: Path, record: RecordView) -> dict[str, tuple[str, ...]]:
-    """Each bundle a ledger entry of `record` cites, with why it fails its seal (empty when it verifies)."""
-    return {path: bundle_problems(root, path) for path in cited_bundles(record)}
 
 
 def _checks_refused(root: Path, version: str) -> bool:
