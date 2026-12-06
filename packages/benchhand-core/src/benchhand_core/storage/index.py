@@ -30,8 +30,10 @@ The format is git's `Documentation/gitformat-index.txt` (`Documentation/technica
 - Entries are ordered by name, bytes compared, and a name may repeat only at rising stages above 0
   (`check_ce_order` l.1931); anything else is unreadable.
 - Extensions follow, each a 4-byte signature and a 32-bit length, up to the trailer (`load_index_extensions`
-  l.2047). `link` is a split index (`SplitIndex`, never followed). `sdir` is a sparse index, whose directory
-  entries this reader doesn't expand: unreadable. Every other signature whose first byte is an uppercase letter
+  l.2047). `link` is a split index (`SplitIndex`, never followed). `sdir` marks a sparse index: its entries are
+  read as any other, a sparse-directory entry (mode `040000`, its name ending in `/`, skip-worktree) included, and
+  `Index.sparse` says it was there; the check refuses only a path it needs that lies under such an entry (bhn-gqey.4
+  final round, P2-3). Every other signature whose first byte is an uppercase letter
   is optional, so git skips it ("ignoring %.4s extension", `read_index_extension` l.1834), and so does this
   reader, unread: `TREE`, `REUC`, `UNTR` (the untracked cache), `FSMN` (fsmonitor), `EOIE`, `IEOT`. Any other
   signature makes git refuse the index (l.1832), and is unreadable. An extension past the trailer, or bytes
@@ -78,7 +80,7 @@ __all__ = [
     "BAD_EXTENSION",
     "BAD_HEADER",
     "INDEX_FILE_LIMIT",
-    "SPARSE_INDEX",
+    "SPARSE_DIRECTORY_MODE",
     "UNORDERED",
     "Entry",
     "Index",
@@ -95,7 +97,6 @@ BAD_HEADER = "its header isn't one git writes"
 BAD_ENTRY = "an entry is malformed or runs past the end of the file"
 UNORDERED = "its entries are out of order"
 BAD_EXTENSION = "an extension is malformed or one git doesn't know"
-SPARSE_INDEX = "it is a sparse index"
 BAD_CHECKSUM = "its checksum doesn't match"
 
 _NAME = "index"
@@ -115,6 +116,8 @@ _KNOWN_EXTENDED = _SKIP_WORKTREE | _INTENT_TO_ADD
 _LINK = b"link"
 _SPARSE = b"sdir"
 _HASHES = {20: "sha1", 32: "sha256"}
+# A sparse index's directory entry (cache.h `S_IFDIR`), standing for every path below it.
+SPARSE_DIRECTORY_MODE = 0o040000
 
 
 class SplitIndex(Exception):
@@ -142,10 +145,19 @@ class Entry:
 
 @dataclass(frozen=True)
 class Index:
-    """The entries of one snapshot of the index, in git's order; none when the repository has no index yet."""
+    """The entries of one snapshot of the index, in git's order; none when the repository has no index yet.
+    `sparse` when it is a sparse index (`sdir`), whose sparse-directory entries stand for every path below them."""
 
     version: int
     entries: tuple[Entry, ...]
+    sparse: bool = False
+
+    def sparse_directories(self) -> tuple[bytes, ...]:
+        """The names of the sparse-directory entries (mode `040000`, ending in `/`), each from the top of the working
+        tree; none outside a sparse index."""
+        if not self.sparse:
+            return ()
+        return tuple(entry.name for entry in self.entries if entry.mode == SPARSE_DIRECTORY_MODE)
 
 
 def _unread(reason: str) -> Unread:
@@ -248,20 +260,25 @@ def _ordered(entries: list[Entry]) -> None:
             raise _unread(UNORDERED)
 
 
-def _extensions(reader: _Reader) -> None:
-    """Each extension up to the trailer: `link` is a split index, `sdir` a sparse one; an optional one (its first
-    byte an uppercase letter) is skipped unread; any other, an overrun or a leftover byte is unreadable."""
+def _extensions(reader: _Reader) -> bool:
+    """Each extension up to the trailer: `link` is a split index; `sdir` marks a sparse one, and whether it was there
+    is returned; an optional one (its first byte an uppercase letter) is skipped unread; any other, an overrun or a
+    leftover byte is unreadable."""
+    sparse = False
     while reader.at < reader.end:
         if reader.end - reader.at < _EXTENSION.size:
             raise _unread(BAD_EXTENSION)
         signature, size = _EXTENSION.unpack(reader.take(_EXTENSION.size))
         if signature == _LINK:
             raise SplitIndex
-        if signature == _SPARSE:
-            raise _unread(SPARSE_INDEX)
-        if not ord("A") <= signature[0] <= ord("Z") or size > reader.end - reader.at:
+        sparse = sparse or signature == _SPARSE
+        if (
+            not (ord("A") <= signature[0] <= ord("Z") or signature == _SPARSE)
+            or size > reader.end - reader.at
+        ):
             raise _unread(BAD_EXTENSION)
         reader.at += size
+    return sparse
 
 
 def _checksum(data: bytes, hash_size: int) -> None:
@@ -293,9 +310,9 @@ def parse_index(data: bytes, hash_size: int) -> Index:
     for _ in range(count):
         entries.append(_entry(reader, version, previous))
         previous = entries[-1].name
-    _extensions(reader)  # first: a split index's own entries need not be ordered
+    sparse = _extensions(reader)  # first: a split index's own entries need not be ordered
     _ordered(entries)
-    return Index(version, tuple(entries))
+    return Index(version, tuple(entries), sparse)
 
 
 def read_index(git_dir: Path, hash_size: int) -> Index:

@@ -66,9 +66,12 @@ git's precedence (gitignore(5), gitattributes(5)).
 - Before any git call, benchhand's own environment refuses (round 6, `storage.oracle.environment`):
   `GIT_ATTR_SOURCE`, and a relative or empty `HOME` or `XDG_CONFIG_HOME`. The check judges only that environment:
   a shell the user runs later, with other variables, is outside what any check can see.
+- Before any repository discovery, `git version` (which reads no repository) refuses a git older than 2.34.2
+  (2.35.2 on the 2.35 line), the first releases that enforce `safe.directory` ownership, on the line every
+  command the check runs is proven against (bhn-gqey.4, ruling 6 and final round F2); an answer the check can't
+  parse as `major.minor.patch` refuses too.
 - Before any git command that can read an object, a repository that could fetch one, or replace one, refuses
-  (lead ruling 2, round 5; round 6, finding 2; `storage.repository`): a git older than 2.34, the version every
-  command the check runs is proven against (bhn-gqey.4, ruling 6); under a git older than 2.45, which has no
+  (lead ruling 2, round 5; round 6, finding 2; `storage.repository`): under a git older than 2.45, which has no
   `GIT_NO_LAZY_FETCH`, a partial clone or a promisor remote (`extensions.partialClone`, any
   `remote.<name>.promisor` or `remote.<name>.partialCloneFilter`, an `objects/info/promisor` or a `*.promisor`
   pack; ruling 9); or any replace ref, replace setting or variable, or ref storage the check can't read
@@ -86,17 +89,20 @@ git's precedence (gitignore(5), gitattributes(5)).
   top of the working tree plus prefix, or a `core.worktree`, whose folder isn't the project's own by `st_dev`
   and `st_ino`. `git add` would otherwise stage another folder's bytes at the record paths.
 - `ignores.shadowed` for an index entry below `.benchhand/` (in any case) marked assume-unchanged or
-  skip-worktree, or a `core.ignoreStat` or `index.sparse` that isn't false in any configuration file (round 6,
-  finding 5): `git add` could then keep the index's old bytes in place of a record file's. A sparse checkout is
-  judged per path (ruling 7): a skip-worktree entry refuses only where the check needs the path.
+  skip-worktree, or a `core.ignoreStat` that isn't false in any configuration file (round 6, finding 5): `git add`
+  could then keep the index's old bytes in place of a record file's. A sparse checkout is judged per path (ruling
+  7): a skip-worktree entry refuses only where the check needs the path. A sparse index is judged per path too
+  (final round, P2-3; `index.sparse` no longer refuses by itself): it refuses only when `.benchhand`, a managed
+  file, a probe or a planned path lies under one of its sparse-directory entries.
   `core.fsmonitor` no longer refuses (ruling 4): the runner passes `core.fsmonitor=false` to every command.
-- `ignores.shadowed` when a tracked file below `.benchhand/` has an index blob that isn't the blob of its bytes
-  on disk (for the managed LFS route, nor the one canonical LFS pointer to them) and git isn't sure to see it
-  changed (bhn-gqey.2, invariant 2; bhn-gqey.4). The verdict is the check's own, from the parsed index entry and
-  an `fstat` of the descriptor the bytes were read from: git is sure only when the size or the mtime differs in
-  the 32 bits it keeps, when the entry is intent-to-add, or when the ctime differs and `core.trustCtime` is true
-  and `core.checkStat` isn't `minimal` (read-cache.c `ce_match_stat_basic`, git 2.34). A git built without
-  `USE_NSEC` compares whole seconds, so nanoseconds never count. `feature.manyFiles` and `core.untrackedCache`
+- `ignores.shadowed` when a judged tracked file below `.benchhand/` has an index blob that isn't the clean side of
+  its bytes on disk, what `git add` would store: the oracle's path-aware checkin blob, proven equal to the
+  unconverted one (any path where they differ is refused as converted first), or for the managed LFS route the
+  one canonical LFS pointer to them (bhn-gqey.2, invariant 2; bhn-gqey.4, final round F1). The comparison runs
+  whatever the stat data, the racy-git state or an fsmonitor-valid bit say: `git add` trusts
+  `CE_FSMONITOR_VALID` before it compares stat data (diff-lib.c, git 2.50.1 l.226-242), so a hook that calls a
+  changed file clean keeps the index's bytes. A record file edited and not yet added therefore refuses until it
+  is added. `feature.manyFiles` and `core.untrackedCache`
   no longer refuse (ruling 3): the version 4 index and the untracked cache they write are read as any other.
 - Once any of the checks above refuses, no attribute view is written (bhn-gqey.2, invariant 4); every copy of a
   `.gitattributes` any view writes is charged to the oracle's budget before it is written.
@@ -186,10 +192,10 @@ from benchhand_contracts.models.record.product_schema import SealedBinaries
 
 from benchhand_core.storage.aliases import alias_key
 from benchhand_core.storage.git import (
-    GIT_FLOOR,
     NO_LAZY_FETCH_SINCE,
     GitFailure,
     GitRunError,
+    git_supported,
     git_version,
     run_git,
 )
@@ -198,7 +204,6 @@ from benchhand_core.storage.index import (
     BAD_ENTRY,
     BAD_EXTENSION,
     BAD_HEADER,
-    SPARSE_INDEX,
     UNORDERED,
     Entry,
     Index,
@@ -515,23 +520,12 @@ _ENCODING = "working-tree-encoding"
 # git-config(1), git 2.34: settings under which git trusts the index over the working tree's files. A repository
 # `core.fsmonitor` is no matter: no command of the check reads the real index, and the runner turns it off for the
 # empty throwaway one (bhn-gqey.4, ruling 4).
-_MASKING = r"^(core\.ignorestat|index\.sparse)$"
-# git-config(1), git 2.34: the settings that decide whether git compares a file's ctime with its index entry's.
-_CTIME_SETTINGS = r"^(core\.trustctime|core\.checkstat)$"
+_MASKING = r"^core\.ignorestat$"
 _FALSE = frozenset({"false", "no", "off", "0", ""})  # git-config(1): a boolean's false spellings
-_TRUE = frozenset({"true", "yes", "on", "1"})  # and its true ones; any other value is taken as not true
 _REGULAR_MODES = frozenset({0o100644, 0o100755})
 _GITLINK = 0o160000
-# The blob of no bytes, in each object format: a size-0 entry with another blob is always changed for git.
-_EMPTY_BLOBS = frozenset(
-    {
-        "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
-        "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",
-    }
-)
 # What git-lfs's `Encoded()` writes for a pointer (lfs/pointer.go; the spec's "exactly one valid encoding").
 _POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:{sha256}\nsize {size}\n"
-_LOW_32 = 0xFFFFFFFF
 
 
 class _Unlisted(Exception):
@@ -614,7 +608,7 @@ def _unanswered(code: str, reason: GitFailure) -> Finding:
 _UNANSWERED = {
     GitFailure.unavailable: (
         "Git couldn't be started: no `git` program was found on PATH, or it couldn't run.",
-        "Install git 2.34 or later and put it on PATH, then try again.",
+        "Install git 2.34.2 or later (2.35.2 or later on the 2.35 line) and put it on PATH, then try again.",
     ),
     GitFailure.no_input: (
         "The check couldn't prepare git's input in the temporary folder.",
@@ -634,7 +628,8 @@ _UNANSWERED = {
     ),
     GitFailure.unreadable: (
         "Git's answer wasn't in the form the check reads.",
-        "Use a git release from git-scm.com or your system's packages, 2.34 or later, then try again.",
+        "Use a git release from git-scm.com or your system's packages, 2.34.2 or later (2.35.2 or later on the "
+        "2.35 line), then try again.",
     ),
     GitFailure.ownership: (
         "Git refused this repository as owned by another user (safe.directory), and benchhand never overrides "
@@ -714,8 +709,8 @@ _PARTIAL_CLONE = _finding(
     IGNORES_SHADOWED,
     "This repository is a partial clone or names a promisor remote, and this git is older than 2.45, so reading an "
     "object it lacks would start a fetch. The check reads no object here, so nothing may be tracked.",
-    "Fetch the missing blobs, or clone without --filter; with git 2.45 or later the check stops git from "
-    "fetching and judges the clone. Then try again.",
+    "Upgrade git to 2.45 or later, with which the check stops git from fetching and judges the clone, or "
+    "re-clone the repository without --filter. Then try again.",
 )
 _MISSING_OBJECT = _finding(
     IGNORES_SHADOWED,
@@ -726,9 +721,9 @@ _MISSING_OBJECT = _finding(
 )
 _OLD_GIT = _finding(
     IGNORES_SHADOWED,
-    "This git is older than 2.34, the oldest release whose commands the check has proven to read without "
-    "writing.",
-    "Install git 2.34 or later and put it first on PATH, then try again.",
+    "This git is older than 2.34.2 (2.35.2 on the 2.35 line), the oldest release that refuses a repository owned "
+    "by another user (safe.directory) and whose commands the check has proven to read without writing.",
+    "Install git 2.34.2 or later (2.35.2 or later on the 2.35 line) and put it first on PATH, then try again.",
 )
 _SPLIT_INDEX = _finding(
     IGNORES_SHADOWED,
@@ -749,7 +744,14 @@ _MASKED = _finding(
     "An index entry below .benchhand/ is marked assume-unchanged or skip-worktree, or git is set to trust the "
     "index over the files, so git add could keep old bytes in place of a record file.",
     "Clear the flags with `git update-index --no-assume-unchanged --no-skip-worktree` and remove "
-    "core.ignoreStat and index.sparse, then try again.",
+    "core.ignoreStat, then try again.",
+)
+_SPARSE_DIRECTORY = _finding(
+    IGNORES_SHADOWED,
+    "Git's sparse index folds a folder the check needs (.benchhand/ or a folder above it) into one entry, so git "
+    "add would leave the record files out.",
+    "Add the project's .benchhand/ folder to the sparse checkout with `git sparse-checkout add`, or turn the "
+    "sparse index off with `git sparse-checkout init --no-sparse-index`, then try again.",
 )
 _FOREIGN_TREE = _finding(
     IGNORES_SHADOWED,
@@ -775,7 +777,6 @@ _INDEX_ACTIONS = {
     UNORDERED: _REBUILD,
     BAD_EXTENSION: _REBUILD,
     BAD_CHECKSUM: _REBUILD,
-    SPARSE_INDEX: "Turn the sparse index off with `git sparse-checkout init --no-sparse-index`, then try again.",
 }
 
 
@@ -962,20 +963,21 @@ def _config_values(root: Path, pattern: str) -> list[tuple[str, str | None]]:
     return found
 
 
+def _folded(index: Index, prefix: str, paths: Sequence[str]) -> bool:
+    """Whether `.benchhand` or any of `paths` (relative to the project folder `prefix`) lies under a sparse-directory
+    entry of the snapshot (bhn-gqey.4 final round, P2-3): git add would leave it out. Names are compared case-folded,
+    the side that refuses more; a sparse directory elsewhere is no matter."""
+    folders = [decoded(name).casefold() for name in index.sparse_directories()]
+    if not folders:
+        return False
+    needed = [f"{prefix}{path}".casefold() for path in (f"{_MACHINE}/", *paths)]
+    return any(path.startswith(folder) for folder in folders for path in needed)
+
+
 def _masking(root: Path) -> bool:
-    """Whether any configuration file sets `core.ignoreStat` or `index.sparse` to anything but false: git then
+    """Whether any configuration file sets `core.ignoreStat` to anything but false: git then
     trusts the index over a file's bytes (round 6, finding 5). Every value is read."""
     return any(value is None or value.lower() not in _FALSE for _, value in _config_values(root, _MASKING))
-
-
-def _trusts_ctime(root: Path) -> bool:
-    """Whether git compares a file's ctime seconds with its index entry's: `core.trustCtime` effectively true and
-    `core.checkStat` effectively `default` (git-config(1); the last value wins). Any value the check doesn't read
-    as one of those drops the ctime from the verdict, the side that refuses more."""
-    values = dict(_config_values(root, _CTIME_SETTINGS))
-    trust = values.get("core.trustctime", "true")
-    check = values.get("core.checkstat", "default")
-    return (trust is None or trust.lower() in _TRUE) and check is not None and check.lower() == "default"
 
 
 def _aliased(names: Iterable[str]) -> list[Finding]:
@@ -1458,14 +1460,11 @@ def check_tracking(project: ProjectLayout, paths: Sequence[str] | None = None) -
     return tuple(unique.values())
 
 
-def _fetching_or_replaced(root: Path, found: Repository) -> list[Finding]:
-    """A finding when git is older than the floor, when the repository could fetch an object the check would read
-    (a partial clone, with a git that can't be stopped from fetching: bhn-gqey.4, ruling 9), or replace one (lead
-    ruling 2, round 5; round 6, finding 2); asked before any command that can read an object. A shallow clone is
-    judged like any other (ruling 8): an object it lacks is `_MISSING_OBJECT` when it is read."""
-    version = git_version(root)
-    if version[:2] < GIT_FLOOR:
-        return [_OLD_GIT]
+def _fetching_or_replaced(root: Path, found: Repository, version: tuple[int, int, int]) -> list[Finding]:
+    """A finding when the repository could fetch an object the check would read (a partial clone, with a git that
+    can't be stopped from fetching: bhn-gqey.4, ruling 9), or replace one (lead ruling 2, round 5; round 6,
+    finding 2); asked before any command that can read an object. A shallow clone is judged like any other (ruling
+    8): an object it lacks is `_MISSING_OBJECT` when it is read."""
     if version[:2] < NO_LAZY_FETCH_SINCE and partial(root, found):
         return [_PARTIAL_CLONE]
     if replaced(root, found, os.environ):
@@ -1481,24 +1480,13 @@ def _canonical_pointer(held: Unconverted) -> bytes:
     return _POINTER.format(sha256=held.sha256, size=held.size).encode()
 
 
-def _surely_changed(entry: Entry, held: Unconverted, ctime: bool) -> bool:
-    """Whether git is sure to take the file for changed and hash it again at `git add` (read-cache.c
-    `ie_match_stat`, `ce_match_stat_basic`, git 2.34 l.297 and l.371; statinfo.c `match_stat_data` from 2.43):
-    intent-to-add, the low 32 bits of the size or the mtime seconds differing, a size-0 entry whose blob isn't
-    the empty one, or, when git compares it (`ctime`), the ctime seconds differing. Nanoseconds count only in a
-    `USE_NSEC` build, so they are never relied on; every other stat field only ever makes git hash more."""
-    return (
-        entry.intent_to_add
-        or entry.size != held.size & _LOW_32
-        or entry.mtime != held.mtime & _LOW_32
-        or (entry.size == 0 and entry.oid not in _EMPTY_BLOBS)
-        or (ctime and entry.ctime != held.ctime & _LOW_32)
-    )
-
-
 def _kept_entry(root: Path, path: str, entry: Entry, measured: _Measured) -> bool:
-    """Whether the index entry already holds the file's bytes as git stores them: their unconverted blob, or for a
-    file on the managed LFS route, the blob of their one canonical pointer (`blob_id`, which runs no filter)."""
+    """Whether the index entry's blob is the clean side of the file's bytes, what `git add` stores for them: for a
+    file the oracle judged, the blob its checkin view's path-aware `git hash-object -w --path` wrote, which the
+    oracle has proven equal to the unconverted blob in every view (any path where they differ is refused as
+    converted first); for a file on the managed LFS route, the blob of the one canonical pointer to the bytes
+    (`blob_id`, which runs no filter), what git-lfs's clean filter writes, or their unconverted blob, what git stores
+    where no `filter.lfs` driver is configured (a filter attribute without a driver passes the bytes through)."""
     held = measured.routed.get(path) or measured.held[path]
     if entry.oid == held.blob:
         return True
@@ -1506,20 +1494,18 @@ def _kept_entry(root: Path, path: str, entry: Entry, measured: _Measured) -> boo
 
 
 def _stale(root: Path, indexed: _Indexed, measured: _Measured) -> list[Finding]:
-    """`_STALE` when a tracked file on disk holds other bytes than its index entry and git isn't sure to see it
-    changed, so `git add` could keep the index's bytes (bhn-gqey.2, invariant 2; bhn-gqey.4, the stale verdict).
-    Git's stat data is compared here, from the parsed index and the `fstat` of the descriptor the bytes were read
-    from: no git compares it, so no clean filter runs."""
+    """`_STALE` when a judged tracked file's index blob isn't the clean side of its bytes on disk (bhn-gqey.2,
+    invariant 2; bhn-gqey.4, final round F1). Neither the stat data, the racy-git state nor an fsmonitor-valid bit
+    is consulted: `git add` trusts `CE_FSMONITOR_VALID` before it compares stat data (diff-lib.c, git 2.50.1
+    l.226-242), so a hook that wrongly calls a changed file clean would keep the index's bytes whatever the stat
+    data say. A file staged as it is passes; one edited and not yet added refuses until it is added."""
     known = {**measured.held, **measured.routed}
-    differing = [
-        (path, entry)
+    if any(
+        path in known and not _kept_entry(root, path, entry, measured)
         for path, entry in indexed.entries.items()
-        if path in known and not _kept_entry(root, path, entry, measured)
-    ]
-    if not differing:
-        return []
-    ctime = _trusts_ctime(root)
-    return [] if all(_surely_changed(entry, known[path], ctime) for path, entry in differing) else [_STALE]
+    ):
+        return [_STALE]
+    return []
 
 
 def _snapshot(root: Path, found: Repository) -> Index:
@@ -1538,8 +1524,11 @@ def _judged(
     (bhn-gqey.2, invariant 4). Last, a tracked record file git isn't sure to hash again must hold the index's
     bytes."""
     environment(os.environ)
+    version = git_version(root)  # first of all git calls: `git version` reads no repository (F2)
+    if not git_supported(version):
+        return [_OLD_GIT]
     found = repository(root)
-    refused = _fetching_or_replaced(root, found)
+    refused = _fetching_or_replaced(root, found, version)
     if refused:
         return refused
     index = _snapshot(root, found)
@@ -1551,6 +1540,8 @@ def _judged(
     findings = _boundaries(indexed, nested) + _aliased(_compared(real, indexed, walk))
     if indexed.masked or _masking(root):
         findings.append(_MASKED)
+    if _folded(index, found.prefix, (*tracked, *real)):
+        findings.append(_SPARSE_DIRECTORY)
     must_track = frozenset((*tracked, *(planned or ())))
     asked = tuple(dict.fromkeys((*_FOLDER_PROBES, *tracked, *real)))
     findings += _shadowing(root, found.prefix, asked, must_track)

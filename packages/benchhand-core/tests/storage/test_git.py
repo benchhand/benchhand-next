@@ -28,7 +28,9 @@ from benchhand_core.storage.git import (
     GitStore,
     digest_git,
     git_environment,
+    git_supported,
     git_version,
+    parse_git_version,
     run_git,
 )
 
@@ -639,7 +641,6 @@ def test_a_writer_left_on_standard_error_never_holds_the_answer(
         ("git version 2.34.1", (2, 34, 1)),
         ("git version 2.39.3 (Apple Git-145)", (2, 39, 3)),
         ("git version 2.43.0.windows.1", (2, 43, 0)),
-        ("git version 3.0", (3, 0, 0)),
     ],
 )
 def test_the_version_is_read_from_git_version(
@@ -649,7 +650,10 @@ def test_the_version_is_read_from_git_version(
     assert git_version(tmp_path) == version
 
 
-@pytest.mark.parametrize("printed", ["", "git version", "version 2.40.0", "git version two"])
+@pytest.mark.parametrize(
+    "printed",
+    ["", "git version", "version 2.40.0", "git version two", "git version 3.0", "git version 2.36.x"],
+)
 def test_a_version_git_doesnt_print_is_unreadable(fake_git: FakeGit, tmp_path: Path, printed: str) -> None:
     fake_git(f"echo '{printed}'")
     with pytest.raises(GitRunError) as raised:
@@ -661,3 +665,24 @@ def test_real_gits_version_is_read(tmp_path: Path) -> None:
     printed = subprocess.run(["git", "version"], capture_output=True, text=True, check=True).stdout
     major, minor, _ = git_version(tmp_path)
     assert printed.startswith(f"git version {major}.{minor}.")
+
+
+@pytest.mark.parametrize(
+    ("printed", "supported"),
+    [
+        ("git version 2.34.1", False),
+        ("git version 2.34.2", True),
+        ("git version 2.35.1", False),
+        ("git version 2.35.2", True),
+        ("git version 2.36.0", True),
+        ("git version 2.34.1.windows.1", False),
+        ("git version 2.39.3 (Apple Git-146)", True),
+        ("git version 2.50.1", True),
+        ("garbage", None),
+    ],
+)
+def test_the_version_floor_is_2_34_2_or_2_35_2_on_the_2_35_line(printed: str, supported: bool | None) -> None:
+    # bhn-gqey.4 final round, F2: 2.34.1 and 2.35.1 lack safe.directory ownership enforcement (CVE-2022-24765,
+    # fixed in 2.34.2 and 2.35.2); a vendor suffix is ignored; an answer that doesn't parse is refused (None).
+    version = parse_git_version(f"{printed}\n".encode())
+    assert (None if version is None else git_supported(version)) is supported

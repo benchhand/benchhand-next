@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ from benchhand_core.storage.ignores import (
     render_gitignore,
     restore_managed_files,
 )
+from benchhand_core.storage.index import read_index
 from benchhand_core.storage.paths import PATH_REFUSED, PathRefusal, ProjectAnchor
 
 _CHOICES = list(SealedBinaries)
@@ -1538,6 +1539,9 @@ def test_a_managed_attributes_file_with_other_bytes_but_the_same_rules_is_judged
     if where == "commit":
         _commit(project, f"{_MACHINE}/{GITATTRIBUTES}")
     _restore(project, SealedBinaries.git)
+    # Final round, F1: the restored managed file isn't the index's bytes, so it is refused until it is added.
+    assert _only(project, None, _STALE) == (IGNORES_SHADOWED,)
+    assert _git(project, "add", "--", f"{_MACHINE}/{GITATTRIBUTES}").returncode == 0
     assert _track(project) == []
 
 
@@ -1862,6 +1866,10 @@ _PARTIAL_MESSAGE = (
     "object it lacks would start a fetch. The check reads no object here, so nothing may be tracked."
 )
 _MISSING = "Git couldn't read an object the check must read"
+_PARTIAL_ACTION = (
+    "Upgrade git to 2.45 or later, with which the check stops git from fetching and judges the clone, or re-clone "
+    "the repository without --filter. Then try again."
+)
 
 
 def _index_without_blobs(clone: Path) -> None:
@@ -2124,6 +2132,52 @@ def test_a_sparse_checkout_passes_while_no_path_the_check_needs_is_skipped(proje
     assert _skipped(project) == {"docs/.gitattributes", "docs/guide.md"}
     assert _track(project) == []
     assert _track(project, (f"{_RECORD}/model.py",)) == []
+
+
+_FOLDED = "sparse index folds a folder the check needs"
+
+
+def _sparse_index(project: Path, folder: str) -> list[bytes]:
+    """A cone-mode sparse checkout of `folder` with a sparse index; the index's sparse-directory entries."""
+    args = ("sparse-checkout", "set", "--cone", "--sparse-index", folder)
+    assert _git(project, *args).returncode == 0
+    index = read_index(project / ".git", 20)
+    assert index.sparse
+    return list(index.sparse_directories())
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_sparse_index_that_folds_only_unrelated_paths_passes(project: Path) -> None:
+    # bhn-gqey.4 final round, P2-3: a sparse index is judged per path. A folder it folds that holds no path the
+    # check needs, even one with a `.gitattributes`, is no matter.
+    if not _git_at_least(2, 37):
+        pytest.skip("cone-mode sparse index needs git 2.37's sparse-checkout set --sparse-index")
+    _set_up(project, SealedBinaries.git)
+    _plant(project, "docs/.gitattributes", b"* text eol=crlf\n")
+    _plant(project, "docs/guide.md", b"guide\n")
+    _commit(project, "docs/.gitattributes", "docs/guide.md", *_TRACKED_TEXT[:2])
+    assert b"docs/" in _sparse_index(project, _MACHINE)
+    assert _track(project) == []
+    assert _track(project, (f"{_RECORD}/model.py",)) == []
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_planned_path_under_a_sparse_directory_is_refused(project: Path) -> None:
+    # The other side: the project's own folder is folded into a sparse-directory entry above .benchhand/, so git
+    # add would leave a planned record file out.
+    if not _git_at_least(2, 37):
+        pytest.skip("cone-mode sparse index needs git 2.37's sparse-checkout set --sparse-index")
+    project = project / "sub"
+    project.mkdir()
+    _set_up(project, SealedBinaries.git)
+    _plant(project.parent, "docs/guide.md", b"guide\n")
+    _commit(project.parent, "docs/guide.md", *(f"sub/{path}" for path in _TRACKED_TEXT[:2]))
+    assert b"sub/" in _sparse_index(project.parent, "docs")
+    _restore(project, SealedBinaries.git)
+    record = f"{_RECORD}/model.py"
+    found = _track(project, (record,))
+    assert (IGNORES_SHADOWED, next(message for _, message in found if _FOLDED in message)) in found
+    assert any(_FOLDED in message for _, message in _track(project))
 
 
 @pytest.mark.usefixtures("own_home")
@@ -2447,7 +2501,7 @@ def test_a_masking_index_flag_is_refused(project: Path, flag: str) -> None:
 
 
 @pytest.mark.usefixtures("own_home")
-@pytest.mark.parametrize("key", ["core.ignoreStat", "index.sparse"])
+@pytest.mark.parametrize("key", ["core.ignoreStat"])
 def test_a_setting_that_trusts_the_index_over_the_files_is_refused(project: Path, key: str) -> None:
     _set_up(project, SealedBinaries.git)
     record = f"{_RECORD}/model.py"
@@ -2740,45 +2794,88 @@ def test_the_stale_verdict_matches_git(
     if flag == "ita":
         assert _git(project, "rm", "-q", "--cached", "--", record).returncode == 0
         assert _git(project, "add", "-N", "--", record).returncode == 0
-    found = _track(project)
-    assert all(code == IGNORES_SHADOWED and _STALE in message for code, message in found), found
-    assert _track(project, (record,)) == found
-    # As the user runs it: the global case's setting is in `own_home`, which `_git` (GIT_CONFIG_GLOBAL=/dev/null)
-    # never reads.
-    assert _user_git(project, own_home, "add", "--all").returncode == 0
-    kept = _stored(project, record) == b"old bytes\n"
-    if kept:
-        assert found  # the failure this prevents
-    else:
-        assert _stored(project, record) == data
-    if settings and data == b"new bytes\n" and flag is None:
-        assert kept and found  # git can't see the same-size rewrite under these settings
-    if data != b"new bytes\n" or flag is not None:
-        assert not found and not kept  # git is sure to see it
+    # Final round, F1: the index blob is compared with the clean side of the bytes whatever the stat data say, so
+    # every case refuses, those git's stat data would catch included.
+    assert _only(project, None, _STALE) == (IGNORES_SHADOWED,)
+    assert _only(project, (record,), _STALE) == (IGNORES_SHADOWED,)
+    # As the user runs it: once added, the index holds the clean side and the check passes.
+    assert _user_git(project, own_home, "add", "--", record).returncode == 0
+    if _stored(project, record) == b"old bytes\n":  # git kept the old bytes: the failure this prevents
+        assert data == b"new bytes\n" and flag is None  # only where git's stat data can't see the rewrite
+        assert _git(project, "rm", "-q", "--cached", "--", record).returncode == 0  # the finding's fix
+        assert _git(project, "add", "--", record).returncode == 0
+    assert _stored(project, record) == data
+    assert _track(project) == []
 
 
 @pytest.mark.usefixtures("own_home")
-def test_the_stat_recipe_under_gits_default_settings_is_refused_exactly_when_git_keeps_the_old_bytes(
+def test_the_stat_recipe_under_gits_default_settings_is_refused(
     project: Path,
 ) -> None:
-    # Under git's defaults the rewrite changes the ctime, but a git built without USE_NSEC compares its seconds
-    # alone, so a rewrite in the second the record was staged looks clean too. The blob comparison refuses
-    # exactly then; otherwise git hashes the file again and stages the new bytes, and the check passes.
-    record = _stale_record(project)
-    found = _track(project)
-    assert all(code == IGNORES_SHADOWED and _STALE in message for code, message in found), found
-    assert _git(project, "add", "--all").returncode == 0
-    assert bool(found) is (_stored(project, record) == b"old bytes\n")
+    # Under git's defaults a same-second rewrite looks clean to a git built without USE_NSEC; the blob comparison
+    # refuses it whatever git would do (final round, F1).
+    _stale_record(project)
+    assert _only(project, None, _STALE) == (IGNORES_SHADOWED,)
 
 
 @pytest.mark.usefixtures("own_home")
-def test_a_rewrite_git_sees_under_its_default_settings_passes(project: Path) -> None:
-    # The default configuration passes: a rewrite at another size is one git's stat data always sees.
+def test_a_rewrite_git_sees_by_its_stat_data_is_refused_until_it_is_added(project: Path) -> None:
+    # Final round, F1: a rewrite at another size, which git's stat data always see, is still refused, as a hostile
+    # fsmonitor could hide it; once added, the index holds the clean side and the check passes.
     record = _stale_record(project, b"new, longer bytes\n")
-    assert _track(project) == []
-    assert _track(project, (record,)) == []
+    assert _only(project, None, _STALE) == (IGNORES_SHADOWED,)
+    assert _only(project, (record,), _STALE) == (IGNORES_SHADOWED,)
     assert _git(project, "add", "--all").returncode == 0
     assert _stored(project, record) == b"new, longer bytes\n"
+    assert _track(project) == []
+    assert _track(project, (record,)) == []
+
+
+_FSMONITOR_HOOK = (
+    '#!/bin/sh\nprintf "token\\0"\n'  # protocol 2: a token and no changed path, whatever changed
+)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_hostile_fsmonitor_hook_that_calls_a_changed_record_clean_is_refused(
+    project: Path, tmp_path: Path
+) -> None:
+    # Final round, F1: `git add` trusts CE_FSMONITOR_VALID before it compares stat data (diff-lib.c, git 2.50.1
+    # l.226-242). A hook in the repository reports nothing changed, and a record rewritten at another size, with a
+    # new mtime, keeps its old blob. The check never asks the hook: it compares the index blob with the clean side.
+    _set_up(project, SealedBinaries.git)
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"old bytes\n")
+    _commit(project, *_TRACKED_TEXT[:2], record)
+    hook = tmp_path / "fsmonitor-hook"
+    hook.write_text(_FSMONITOR_HOOK)
+    hook.chmod(0o755)
+    assert _git(project, "config", "core.fsmonitor", str(hook)).returncode == 0
+    assert _git(project, "config", "core.fsmonitorHookVersion", "2").returncode == 0
+    assert _git(project, "update-index", "--fsmonitor-valid", "--", record).returncode == 0
+    (project / record).write_bytes(b"new, longer bytes\n")
+    assert _only(project, None, _STALE) == (IGNORES_SHADOWED,)
+    assert _only(project, (record,), _STALE) == (IGNORES_SHADOWED,)
+    assert (
+        _git(project, "add", "--", record).returncode == 0
+    )  # the failure this prevents: git keeps the old blob
+    assert _stored(project, record) == b"old bytes\n"
+
+
+@pytest.mark.usefixtures("own_home")
+def test_a_crlf_record_under_core_autocrlf_whose_index_holds_its_clean_side_passes(project: Path) -> None:
+    # Final round, F1: the comparison is with the clean side, what `git add` stores, never with a prediction. The
+    # managed `-text` keeps core.autocrlf off the record, so git stores the CRLF bytes as they are, and the index
+    # entry, written by a git that read core.autocrlf, passes; a racily clean entry changes nothing.
+    _set_up(project, SealedBinaries.git)
+    assert _git(project, "config", "core.autocrlf", "true").returncode == 0
+    record = f"{_RECORD}/notes.md"
+    _plant(project, record, b"a\r\nb\r\n")
+    _commit(project, *_TRACKED_TEXT[:2], record)
+    assert _stored(project, record) == b"a\r\nb\r\n"
+    os.utime(project / ".git" / "index", (_OLD_SECONDS, _OLD_SECONDS))  # every entry is now racily clean
+    assert _track(project) == []
+    assert _track(project, (record,)) == []
 
 
 @pytest.mark.usefixtures("own_home")
@@ -3312,7 +3409,7 @@ def test_the_check_runs_no_filter_on_a_racily_clean_private_file(
     assert _user_git(project, own_home, "commit", "-q", "-m", "c").returncode == 0
     for marker in markers.iterdir():
         marker.unlink()
-    (project / record).write_bytes(b"new, longer bytes\n")
+    # The record is left as staged: since the final round (F1) any other bytes refuse as stale.
     os.utime(project / ".git" / "index", (_OLD_SECONDS, _OLD_SECONDS))  # every entry is now racily clean
     assert _track(project) == []
     assert _track(project, (record,)) == []
@@ -3416,17 +3513,63 @@ def _fake_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str)
 
 
 @pytest.mark.usefixtures("own_home")
-@pytest.mark.parametrize(("version", "refused"), [("2.33.8", True), ("2.34.0", False), ("3.0.0", False)])
+@pytest.mark.parametrize(
+    ("version", "refused"),
+    [
+        ("2.33.8", True),
+        ("2.34.0", True),
+        ("2.34.1", True),
+        ("2.34.2", False),
+        ("2.35.1", True),
+        ("2.35.2", False),
+        ("2.36.0", False),
+        ("3.0.0", False),
+    ],
+)
 def test_a_git_below_the_floor_is_refused_by_name(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, refused: bool
 ) -> None:
-    # Ruling 6: the commands are proven against git 2.34's source; an older git is refused before it reads.
+    # Ruling 6, raised in the final round (F2): 2.34.1 and 2.35.1 lack the safe.directory ownership check that
+    # 2.34.2 and 2.35.2 brought, so they are refused before any discovery.
     _set_up(project, SealedBinaries.git)
     _fake_version(tmp_path, monkeypatch, version)
     if refused:
-        assert _only(project, None, "older than 2.34") == (IGNORES_SHADOWED,)
+        assert _only(project, None, "older than 2.34.2 (2.35.2 on the 2.35 line)") == (IGNORES_SHADOWED,)
+        (action,) = [finding.action for finding in check_tracking(ProjectLayout(project), None)]
+        assert action == (
+            "Install git 2.34.2 or later (2.35.2 or later on the 2.35 line) and put it first on PATH, then try again."
+        )
     else:
         assert _track(project) == []
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("version", ["2.34.1", "2.50.1", "garbage"])
+def test_the_version_is_asked_before_any_repository_discovery(
+    project: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    # Final round, F2: `git version` reads no repository, so it is the first git call; a git below the floor, or
+    # one whose answer can't be parsed, is refused before any `config` or `rev-parse` of the repository runs.
+    _set_up(project, SealedBinaries.git)
+    calls: list[list[str]] = []
+    real = git_module._run
+
+    def recorded(root: Path, args: Sequence[str], *rest: object) -> None:
+        calls.append([arg for arg in args if not arg.startswith("core.fsmonitor") and arg != "-c"])
+        if args[-1] == "version" and version != "2.50.1":
+            sink = rest[0]
+            sink.add(f"git version {version}\n".encode() if version != "garbage" else b"not a git\n")  # type: ignore[attr-defined]
+            return
+        real(root, args, *rest)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(git_module, "_run", recorded)
+    found = _track(project)
+    assert calls[0] == ["version"]
+    if version == "2.50.1":
+        assert found == []
+        assert any(call[:1] == ["rev-parse"] for call in calls)  # discovery ran, after the version
+    else:
+        assert found and len(calls) == 1  # refused with no discovery call at all
 
 
 @pytest.mark.parametrize(("version", "refused"), [("2.44.2", True), ("2.45.0", False)])
@@ -3441,9 +3584,12 @@ def test_a_partial_clone_is_refused_where_git_cant_be_stopped_from_fetching(
     _restore(clone, SealedBinaries.git)
     _fake_version(tmp_path, monkeypatch, version)
     assert _track(clone) == ([(IGNORES_SHADOWED, _PARTIAL_MESSAGE)] if refused else [])
-    if refused:  # the owner's fix (ruling 9): fetch the missing blobs, or clone without --filter
+    if (
+        refused
+    ):  # final round, P2-4: below 2.45 a fetch can't clear the refusal, which keys on the promisor markers
         (action,) = [finding.action or "" for finding in check_tracking(ProjectLayout(clone), None)]
-        assert "Fetch the missing blobs, or clone without --filter" in action
+        assert action == _PARTIAL_ACTION
+        assert "fetch" not in action.lower().replace("from fetching", "")
     assert not fetched.exists()
 
 

@@ -23,7 +23,6 @@ from benchhand_core.storage.index import (
     BAD_ENTRY,
     BAD_EXTENSION,
     BAD_HEADER,
-    SPARSE_INDEX,
     UNORDERED,
     Entry,
     SplitIndex,
@@ -335,13 +334,31 @@ def test_a_bad_checksum_is_refused_and_a_zero_one_accepted(tmp_path: Path) -> No
         (lambda body: body + b"abcd" + struct.pack(">L", 0), BAD_EXTENSION),
         (lambda body: body + b"ABCD" + struct.pack(">L", 100), BAD_EXTENSION),
         (lambda body: body + b"AB", BAD_EXTENSION),
-        (lambda body: body + b"sdir" + struct.pack(">L", 0), SPARSE_INDEX),
+        (lambda body: body + b"sdir" + struct.pack(">L", 4), BAD_EXTENSION),
     ],
-    ids=["signature", "version", "count", "unknown required extension", "overrun", "leftover", "sparse"],
+    ids=[
+        "signature",
+        "version",
+        "count",
+        "unknown required extension",
+        "overrun",
+        "leftover",
+        "sparse overrun",
+    ],
 )
 def test_a_malformed_index_is_refused(tmp_path: Path, change: Callable[[bytes], bytes], reason: str) -> None:
     data = _committed_index(tmp_path)
     _refused(_sealed(change(data[:-20])), reason)
+
+
+def test_a_sparse_index_is_read_and_marked_sparse(tmp_path: Path) -> None:
+    # bhn-gqey.4 final round, P2-3: the `sdir` extension no longer refuses the index; it marks it sparse, so the
+    # check can judge each path against its sparse-directory entries.
+    data = _committed_index(tmp_path)
+    plain = parse_index(data, 20)
+    assert not plain.sparse and plain.sparse_directories() == ()
+    sparse = parse_index(_sealed(data[:-20] + b"sdir" + struct.pack(">L", 0)), 20)
+    assert sparse.sparse and sparse.entries == plain.entries
 
 
 def test_a_link_extension_is_split_wherever_it_is(tmp_path: Path) -> None:

@@ -98,6 +98,7 @@ from typing import IO, Protocol
 
 __all__ = [
     "GIT_FLOOR",
+    "GIT_FLOOR_2_35",
     "GIT_OUTPUT_LIMIT",
     "GIT_TIMEOUT_SECONDS",
     "NO_LAZY_FETCH_SINCE",
@@ -107,7 +108,9 @@ __all__ = [
     "GitStore",
     "digest_git",
     "git_environment",
+    "git_supported",
     "git_version",
+    "parse_git_version",
     "run_git",
 ]
 
@@ -117,9 +120,14 @@ GIT_OUTPUT_LIMIT = 4 * 1024 * 1024
 # STUB(bhn-mol-9jv.9): the seconds one git call may run, start to exit; default 30, ceiling 300. As above.
 GIT_TIMEOUT_SECONDS = 30.0
 
-# The oldest git the check runs on (bhn-gqey.4, ruling 6): Ubuntu 22.04's, against whose source every command the
-# check runs is proven to read no index of the repository, convert no byte and write nowhere but its scratch folder.
-GIT_FLOOR = (2, 34)
+# The oldest git the check runs on (bhn-gqey.4, ruling 6, raised in its final round, F2): Ubuntu 22.04's line, against
+# whose source every command the check runs is proven to read no index of the repository, convert no byte and write
+# nowhere but its scratch folder, at the first patch release that enforces `safe.directory` ownership (2.34.2, and
+# 2.35.2 on the 2.35 line: CVE-2022-24765, `Documentation/RelNotes/2.34.2.txt` and `2.35.2.txt`). Any 2.36 or later
+# passes. `git_supported` reads it.
+GIT_FLOOR = (2, 34, 2)
+# The 2.35 line's first release with the ownership check; 2.35.0 and 2.35.1 lack it.
+GIT_FLOOR_2_35 = (2, 35, 2)
 # The first git that honours `GIT_NO_LAZY_FETCH` (`Documentation/RelNotes/2.45.0.txt` l.120; git 2.44's git(1) has no
 # such variable). Below it a partial clone is refused, as any read could fetch (ruling 9).
 NO_LAZY_FETCH_SINCE = (2, 45)
@@ -138,8 +146,9 @@ _ERRORS_KEPT = 4096
 # The start of git's refusal of a repository it takes for someone else's, in the `C` locale: git 2.35.2's
 # setup.c `unsafe repository ('%s' is owned by someone else)`, and 2.36 and later's `detected dubious ownership`.
 _OWNERSHIP = (b"fatal: detected dubious ownership in repository at ", b"fatal: unsafe repository (")
-# `git version` prints `git version <major>.<minor>.<patch>`, and a build may add its own suffix.
-_VERSION = re.compile(rb"git version (\d+)\.(\d+)(?:\.(\d+))?[^\n]*\n")
+# `git version` prints `git version <major>.<minor>.<patch>`, and a build may add its own suffix (`.windows.1`,
+# ` (Apple Git-146)`); the leading three numbers are read and the rest is ignored. Anything else is unreadable.
+_VERSION = re.compile(rb"git version (\d+)\.(\d+)\.(\d+)(?![0-9])[^\n]*\n")
 
 _FSMONITOR = ("-c", "core.fsmonitor=false")
 _CHUNK = 65536
@@ -466,10 +475,24 @@ def digest_git(
     return sink.value()
 
 
+def parse_git_version(printed: bytes) -> tuple[int, int, int] | None:
+    """The leading `major.minor.patch` of what `git version` printed, or `None` when it isn't in that form."""
+    found = _VERSION.fullmatch(printed)
+    return None if found is None else (int(found[1]), int(found[2]), int(found[3]))
+
+
+def git_supported(version: tuple[int, int, int]) -> bool:
+    """Whether `version` is at or above the floor: 2.34.2 on the 2.34 line, 2.35.2 on the 2.35 line, any 2.36 or
+    later (`GIT_FLOOR`, `GIT_FLOOR_2_35`)."""
+    if version[:2] == GIT_FLOOR_2_35[:2]:
+        return version >= GIT_FLOOR_2_35
+    return version >= GIT_FLOOR
+
+
 def git_version(root: Path) -> tuple[int, int, int]:
     """The version of the `git` the runner starts, from `git version`, which reads no repository; any other
     answer is `unreadable`."""
-    found = _VERSION.fullmatch(run_git(root, ["version"]))
+    found = parse_git_version(run_git(root, ["version"]))
     if found is None:
         raise GitRunError(GitFailure.unreadable)
-    return int(found[1]), int(found[2]), int(found[3] or 0)
+    return found
