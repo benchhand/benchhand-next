@@ -1213,6 +1213,70 @@ def _folder_handle(project: Path) -> int:
     return os.open(ProjectLayout(project).machine, os.O_RDONLY | os.O_DIRECTORY)
 
 
+@pytest.mark.parametrize("intent", ["fifo", "0666"])
+def test_an_unsafe_reset_intent_refuses_and_deletes_nothing(
+    project: Path, opened: list[StateOpening], connects: list[str], intent: str
+) -> None:
+    """T-C8c: an intent that is a FIFO, or at 0666, is refused by the `STATE` rules; nothing is deleted, not
+    even the torn database the reset would remove, and nothing is opened."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    for name in _SIDECARS:
+        path.with_name(name).write_bytes(b"stale sidecar")
+    marker = path.with_name("state.sqlite.reset")
+    if intent == "fifo":
+        os.mkfifo(marker, 0o600)
+    else:
+        marker.write_bytes(b"")
+        marker.chmod(0o666)
+    before = {entry.name: entry.read_bytes() for entry in path.parent.iterdir() if entry.is_file()}
+    connects.clear()
+    _refusal(_open(opened, project), StateUnavailableReason.state_unsafe)
+    assert connects == []
+    after = {entry.name: entry.read_bytes() for entry in path.parent.iterdir() if entry.is_file()}
+    assert after == before
+    assert marker.exists()
+
+
+def test_a_database_swapped_before_the_exclusive_lock_is_refused_and_nothing_is_deleted(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """T-C8e: a seam swaps the database between the shared-lock plan and the exclusive lock; the second plan
+    under that lock refuses it as changed, and nothing is deleted, the intent included."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    for name in _SIDECARS:
+        path.with_name(name).write_bytes(b"stale sidecar")
+    real_lock = state._folder_lock
+    at_swap: dict[str, bytes] = {}
+
+    def swapping(location: object, folder_fd: int, operation: int, limits: object) -> object:
+        if operation == fcntl.LOCK_EX:
+            swapped = path.with_name("swapped")
+            swapped.write_bytes(b"swapped in")
+            swapped.replace(path)
+            at_swap.update(
+                {entry.name: entry.read_bytes() for entry in path.parent.iterdir() if entry.is_file()}
+            )
+        return real_lock(location, folder_fd, operation, limits)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(state, "_folder_lock", swapping)
+    unlinked: list[object] = []
+    real_unlink = os.unlink
+    monkeypatch.setattr(
+        state.os, "unlink", lambda name, *a, **k: unlinked.append(name) or real_unlink(name, *a, **k)
+    )
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.path_refused)
+    assert unlinked == []
+    assert at_swap, "the reset never took the exclusive lock"
+    assert {entry.name: entry.read_bytes() for entry in path.parent.iterdir() if entry.is_file()} == at_swap
+    assert path.read_bytes() == b"swapped in"
+    assert not path.with_name("state.sqlite.reset").exists()
+
+
 def test_a_reset_holds_the_folder_lock_exclusively(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
 ) -> None:
