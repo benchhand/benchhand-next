@@ -19,12 +19,12 @@ The spec has no open clarification. Each entry records a design decision, the re
 ## R2. What the prior branch gives
 
 - **Decision**: rebase the prior branch's FreeCAD commits (`e2958384` to `aa7591cd`), keep the code and tests that match this spec, and change the rest as the plan's blocks say.
-- **Rationale**: Constitution VIII. The branch has 13 commits with about 1,550 test lines, and a security review of its install path that produced the ownership, ancestor and staging checks.
+- **Rationale**: Constitution VIII. The branch has 13 commits with about 1,550 test lines, and a security review of its install path that produced the ownership, ancestor and staging checks. Superseded by ADR-0026 for current work: the ownership and ancestor checks and the custom extractor are not ported. The install and the extraction follow spec 009 FR-068 (staging, the stdlib `data` filter or a zip member-name check, the fixed caps, one atomic rename); see FR-016 and FR-021. The text stays as history.
 - **Reused**:
   - `contracts/env/freecad-versions.tsp` and `freecad-install.tsp`, and `freecad-versions.toml` with 1.1.4 from FreeCAD's release checksums (F1);
   - `versions.py` and `test_freecad_versions.py` (F1);
   - the lookup and version judgement in `probe.py` and `test_freecad_probe.py`. The lookup order is already the variable, then the managed install, then PATH, as clarify Q2 chose (F2);
-  - `install.py`, `unpack.py` and `test_freecad_install.py`: staging, the extraction budgets, the entry counting, the ownership and ancestor checks, and the resolved launch path (F2, F3);
+  - `install.py`, `unpack.py` and `test_freecad_install.py`: staging, the extraction budgets, the entry counting, the ownership and ancestor checks, and the resolved launch path (F2, F3). Superseded by ADR-0026; see FR-016: port the staging, the launch path and the fixed caps, and use the stdlib `data` filter in place of the custom extractor and its ownership and ancestor checks;
   - `in_freecad.py`'s marker-line report, which ignores FreeCAD's own start-up output (F6);
   - `docs/freecad-install.md`'s accepted limits, as user docs (F3).
 - **Changed**:
@@ -69,7 +69,7 @@ The spec has no open clarification. Each entry records a design decision, the re
 
 ## R7. Fetching an addon at its commit
 
-- **Decision**: no git (lead ruling, 2026-12-03). For each addon, F4 builds the commit archive's URL from the addon's url and commit: for a GitHub repository, `https://codeload.github.com/<owner>/<repo>/tar.gz/<commit>`. It downloads the archive into private staging, streaming through SHA-256, under `freecad.addon_fetch_timeout_s` and `freecad.addon_fetch_max_bytes`. The digest must equal the one the provider's lock records for that url and commit, or the build stops before any extraction (FR-020). `tarfile` then extracts it into staging under bead `bhn-kumu`'s rules (FR-021):
+- **Decision**: no git (lead ruling, 2026-12-03). For each addon, F4 builds the commit archive's URL from the addon's url and commit: for a GitHub repository, `https://codeload.github.com/<owner>/<repo>/tar.gz/<commit>`. It downloads the archive into private staging, streaming through SHA-256, under `freecad.addon_fetch_timeout_s` and `freecad.addon_fetch_max_bytes`. The digest must equal the one the provider's lock records for that url and commit, or the build stops before any extraction (FR-020). `tarfile` then extracts it into staging under bead `bhn-kumu`'s rules (FR-021). Superseded by ADR-0026; see FR-021 and 009 FR-068: the extraction uses the stdlib `data` filter and the fixed caps, and the per-part no-link extractor below is history:
   - each member is created relative to the staging folder, one part at a time, with no link followed;
   - a symbolic or hard link, a device, a FIFO, an absolute path, a `..` part and a NUL are refused;
   - the entry count and the extracted bytes are bounded as F3's extractor bounds them.

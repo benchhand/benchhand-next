@@ -43,13 +43,14 @@ The schema can't say that two `PinnedFile` entries have different names. The man
 
 ### Provider settings
 
-Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is provisional at `0.2.0` (`0.2.0` adds `select`), and moves to `1.0.0` with the host in Phase 4. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
+Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is provisional at `0.2.0` (`0.2.0` adds `select`). `env_passthrough` is a minor bump in the PR that builds FR-002 (#217), and `PinnedManifest` read as its path is a patch (spec 009 FR-078). It stays at `0.x` while benchhand is pre-release (ADR-0026, cut 13); the earlier move to `1.0.0` with the host in Phase 4 is superseded by ADR-0026; see cut 13. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `manifests` | the providers a user or project adds, by manifest file | optional list; each item a non-empty path, relative to the file that holds it, or a `PinnedManifest`, which is read as its path (spec 009 FR-078) | FR-042, FR-074 |
 | `select` | the providers a file narrows to, by manifest name | optional list of unique `ProviderName`s. No key in any file means every authorized provider, and an empty list selects none. A project's value overrides the user's. It only narrows the authorized set and authorizes nothing. A refused item is dropped, and the key still counts as set (spec 009 FR-061) | FR-043, FR-074 |
-| `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 and at most the ceiling of its class entry, `providers.hook_timeout_s` or `providers.long_hook_timeout_s`; a project's value may only lower a deadline (spec 009 FR-074) | FR-019 |
+| `env_passthrough` | environment variable names the host forwards to a provider, beside the fixed default set of non-secret names and the `BENCHHAND_*` variables | optional list of unique names. Other names aren't passed and none is refused. No value is replaced or masked (ADR-0026, cut 9) | FR-002, FR-044 |
+| `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 and at most the ceiling of its class entry, `providers.hook_timeout_s` or `providers.long_hook_timeout_s`; a project's value overrides the user's within the ceiling (spec 009 FR-074; superseded by ADR-0026: it could once only lower a deadline) | FR-019 |
 
 The key rule of `timeouts` is a `propertyNames` pattern, written as an `@extension` value (`contracts/main.tsp`, conventions).
 
@@ -57,7 +58,7 @@ A `PinnedManifest` is `{ path, sha256 }`: a path and a SHA-256. It is read as it
 
 ### The provider CLI mount
 
-Source: `contracts/provider/cli.tsp`, namespace `Provider.Cli`. It is new and provisional at `0.1.0`, and moves to `1.0.0` with the mount in Phase 4. It holds the mount's input models and its two descriptors, in spec 011's form (spec 011, research R2).
+Source: `contracts/provider/cli.tsp`, namespace `Provider.Cli`. It is new and provisional at `0.1.0`, and stays at `0.x` while benchhand is pre-release (ADR-0026, cut 13; the earlier move to `1.0.0` with the mount in Phase 4 is superseded by ADR-0026). It holds the mount's input models and its two descriptors, in spec 011's form (spec 011, research R2).
 
 `ProviderCliArguments`, which both input models spread:
 
@@ -182,7 +183,7 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | A `cli` entry's name appears once in its manifest | discovery | FR-053 |
 | A `cli` entry's access matches the descriptor it runs under | the mount's tool body | FR-053 |
 | An `admin` entry doesn't run on a shared or prebuilt environment | the mount's tool body | FR-039 |
-| A provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
+| A manifest appears once by resolved path, a provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
 | A manifest location is authorized by the user's file and resolves under its root at launch | discovery | FR-074 |
 | A location on spec 009's unauthorized list is never read, built or started | discovery | FR-074 |
 | A lock path is relative, resolves inside the provider's package and is a regular file, and its bytes match its sha256 | the builder | FR-076 |

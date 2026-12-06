@@ -187,7 +187,7 @@ decision that rests on a probe made for this plan says so, with the command's re
       its findings as JSON lines of `Common.Finding`. It exits 0 on success, 1 on refusals and 2 on an
       infrastructure error.
     - `verify --scope <manifest> <list>` judges the list's bundle as the host does (FR-024), for the tool's
-      tampered-bundle cases (FR-035) and CI's stale-bundle step (FR-021).
+      stale-bundle cases (FR-035; the tampered-bundle cases are superseded by ADR-0026) and CI's stale-bundle step (FR-021).
     - `check --scope <manifest> <expression>` serves the cross-checker gate (FR-036).
     - `version` prints the checker as the bundle contract writes it.
   - `benchhand_core.cel.compile.compile_rule_list(list, kind)` runs the binary for the host (FR-040). Before it
@@ -263,7 +263,7 @@ decision that rests on a probe made for this plan says so, with the command's re
     - `presence/cases.yaml`;
     - `policy-refusals/`, one fixture per excluded cel-policy feature and one for a wrong slot type;
     - `explanations/`;
-    - `tampered/`, the four bundles;
+    - `stale/`, the stale bundles: an edited source, another profile's digest and a checker not of record (replaces `tampered/`, the four bundles; superseded by ADR-0026);
     - `extensions/`, the cases of FR-042, one file per extension.
   - The Go runner is `go test ./...` in `tools/celcheck/`. The Python runner is
     `packages/benchhand-core/tests/cel/test_conformance.py`.

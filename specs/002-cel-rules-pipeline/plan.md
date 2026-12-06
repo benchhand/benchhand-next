@@ -203,7 +203,7 @@ tests/
 ├── test_cel_contracts.py             # the three contracts, the checkers-of-record pins
 ├── test_contracts_gen_cel.py         # US1 generation, SC-002, FR-009
 └── fixtures/cel/                     # jcs-vector/, presence/, accept/, reject/, profile/, policy-refusals/,
-                                      # explanations/, tampered/, extensions/, spec-simple/
+                                      # explanations/, stale/, extensions/, spec-simple/
 
 docs/contract/cel.md, versioning.md   # the contract page and the version entries
 justfile                              # cel-tool, cel-bundles, cel-bundles-check, cel-conformance; Go lint
@@ -320,7 +320,7 @@ What each block holds:
   run by both engines (US6).
 - **B6**:
   - `bundle.py`, `rule_lists.py` and `compile.py`;
-  - the four tampered bundles of a provider, refused (SC-003);
+  - the stale bundles of a provider (an edited source, another profile's digest, a checker not of record), refused (SC-003; the tamper cases are superseded by ADR-0026);
   - a project's missing, stale and corrupt bundles, each compiled once and reported (SC-010);
   - a failed compile and a missing tool, each stopping the load;
   - the explanation text (FR-029) and the dispatch `"unknown"` (FR-030);
@@ -350,7 +350,7 @@ Added at analyze (FR-045 to FR-052):
 - **B4**: the tool reads a list's bytes from standard input, writes its bundle whole to the destination it is
   given inside its root (FR-046), and holds to the size and depth bounds (FR-048).
 - **B6**:
-  - trust by origin, the digest checks and the check order before any payload is deserialized (FR-045);
+  - the stale-bundle digest checks and the check order before any payload is deserialized (FR-045; superseded by ADR-0026: no trust by origin, MAC or key);
   - the root of each origin, the confined opens and the confined publish folder (FR-046);
   - the trusted tool lookup, with a development build only when explicitly selected, and its launch (FR-047);
   - the compile timeout and output caps from `CelSettings` (FR-048, FR-052);

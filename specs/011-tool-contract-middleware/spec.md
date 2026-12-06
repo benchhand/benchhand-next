@@ -157,12 +157,14 @@ open. This pass closes those findings and five smaller ones:
 - S4: the parser returns plain JSON values, and the body's model is built from the canonical bytes. A probe
   shows the frozen form fails both checks (research R4). Applied in FR-067.
 - S2: the file is opened without blocking, its type checked, then switched to blocking reads (research R18).
+  Superseded by ADR-0026; see FR-065: the type is checked by `stat` before the open.
 - C2: each failure row lists the kinds of call it's reached on, and FR-033 matches the outbound cache row.
   Applied in FR-021, FR-033, FR-061 and SC-007.
 - S5: the torn-tail check reads the file under a lock, so it works across processes and restarts. Applied in
   FR-068. Superseded (ADR-0026): the audit has no lock wait.
 - S3: an unknown tool name is digested, and the secret test seeds only sources the chain emits from. Applied in
-  FR-043, FR-066 and SC-009.
+  FR-043, FR-066 and SC-009. Superseded by ADR-0026; see FR-066: an unknown name is recorded as
+  `unknown_tool: true`, with no name and no hash, and there is no seeded-secret test.
 - C9: the host timeouts are 60 s, and the hit and miss difference is stated. Applied in FR-011, FR-050 and
   SC-005.
 
@@ -173,6 +175,7 @@ A third re-verify (`727103d1`) found two more gaps and one partial fix, closed i
 - S4: the body's model comes from the whole object, and the digest from the object less the idempotency key.
   Applied in FR-067.
 - S3: the secret test also seeds the sources around the metadata the allowlists copy. Applied in FR-066.
+  Superseded by ADR-0026; see FR-066: there is no seeded-secret test.
 
 ### Session 2026-11-28 (verify fix pass)
 
@@ -190,6 +193,8 @@ closes them:
 - C8: the raw arguments reach the validation step alone. Applied in FR-024.
 - C9: the threshold is 30 s, measured from the body's start. Applied in FR-011.
 - S2: the open walks from the root's folder, and the body reads through the chain's handle. Applied in FR-065.
+  Superseded by ADR-0026 in part; see FR-065: the path resolves inside a root and is a regular file, with no
+  walk from the root's folder.
 - S3: provider fields come from the registered manifest, and the digest's limit is stated. Applied in FR-066.
 - S4: the chain owns the one strict parser. Applied in FR-067.
 - S5: concurrent and partial appends. Applied in FR-068.
@@ -631,8 +636,8 @@ their calls, and compare the envelopes.
   the duration, the job id and the provenance stamp. The job id is on the entry of a `pending` start and on the
   entry that finalising the job writes (FR-062), and on no other entry. The reason code is the refusal's first
   finding code. The free-text reason MUST NOT be written. A dispatch refusal (FR-064) has no access or class. For an
-  unknown tool name, the entry and the stamp MUST NOT copy the name the caller sent: they carry the sha256 of its
-  UTF-8 bytes in its place. The telemetry record leaves the tool out, because it carries no digests (FR-066). (Source: owner, 2026-11-28, clarify; ADR-0003;
+  unknown tool name, the entry and the stamp MUST NOT copy the name the caller sent: they carry `unknown_tool: true`
+  in its place, with no name and no hash (FR-066). The telemetry record leaves the tool out (FR-066). (Source: owner, 2026-11-28, clarify; ADR-0003;
   analyze S3.)
 - **FR-044**: An entry MUST NOT hold argument values or file contents. (Source: constitution X; ADR-0026.)
 - **FR-045**: The audit MUST be disposable machine data, kept as log files in the logs zone of `.benchhand/`. A
@@ -660,7 +665,8 @@ their calls, and compare the envelopes.
   clarify; constitution V.)
 - **FR-049**: A stamp MUST hold:
   - the tool name, the benchhand version and the versions of the tool's input and payload contracts. For an
-    unknown tool name (FR-064), the stamp carries the name's sha256 and no contract versions;
+    unknown tool name (FR-064), the stamp carries `unknown_tool: true`, with no name, no hash and no contract
+    versions;
   - the arguments digest: the sha256 of the validated arguments in RFC 8785 canonical JSON, leaving out the
     descriptor's idempotency key field, so that a retry under the same key gives the same digest. A call that
     validation refused has no arguments digest;
@@ -847,7 +853,7 @@ their calls, and compare the envelopes.
   (Source: constitution I; ADR-0003; analyze S1; ledger 009-M7.)
 - **FR-065**: A file that a tool or a provider report names MUST resolve inside an allowed root and be a regular file. The allowed roots are the project folder for a call with a project, and the named roots `user-config`, `package` and `provider`, whose folders the edge sets in the call context. The chain:
   1. resolves the path and checks that the result lies inside a root;
-  2. checks that the opened file is a regular file.
+  2. checks that the resolved path is a regular file, by `stat`, before it opens the file for reading. An open of a FIFO would block, so the check MUST NOT wait for the opened descriptor.
 
   A body MUST read a reported input only through the file handle that the step interface returns for it, and the stamp's digest MUST be of the bytes read through that handle. A file under a named root is stamped by that root's name and a path relative to it. A path outside every root, or a file that isn't regular, MUST give a finding `chain.provenance.input_outside_roots` that names the path as given. It MUST NOT produce a digest or an outside path. (Source: analyze S2, ledger 009-M2 and verify 2026-11-28; PR #9 review; ADR-0026.)
 - **FR-066**: Each output MUST take its fields from its own allowlist, and copy no other value:

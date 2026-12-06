@@ -36,7 +36,7 @@ Expected, on fixture machines with stand-in executables:
 - with a supported managed install and an unsupported FreeCAD on PATH, the lookup selects the managed one;
 - an unusable or unsupported `FREECADCMD` is refused by name, with no fallback;
 - an unlisted version is refused without `--allow-unsupported`, and gives UNKNOWN with it;
-- a managed install in a folder others can write is skipped with `freecad.cache_unsafe`.
+- a managed install in a folder others can write is still used: no ownership or folder check runs (FR-012 is removed, ADR-0026).
 
 Then spec 010's swap test runs against the real locator:
 

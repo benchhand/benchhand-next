@@ -464,8 +464,9 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   3. judge each rule list's bundle. A bundle is missing when the list has none. It is stale when its profile
      digest differs, its checker isn't of record in the manifest, or the list's source SHA-256 differs from
      the one it records. It fails its payload check when a payload's SHA-256 differs from the one it records.
-     The checks of FR-045 come before any of these, each with its own reason. A bundle that fails its
-     contract, or whose payload won't deserialize, is `malformed`. One bound to another list, scope, kind or output type is `wrong_list`.
+     FR-045 alone sets the order of the checks, each with its own reason: the artifact size, the contract
+     (`malformed`), the expected list (`wrong_list`), then these judgements. A payload that won't deserialize is
+     `malformed`. One bound to another list, scope, kind or output type is `wrong_list`.
   For one of benchhand's own lists or a policy provider's, a bundle that is missing, stale or fails its payload
   check MUST stop the load. The refusal names the file and `benchhand rules compile`. A project's own list
   follows FR-040 instead. (Source: "Compilation and the rules bundle", amended 2026-11-28; owner, 2026-11-28
@@ -574,7 +575,9 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   1. the bundle's size against the fixed artifact cap (FR-048);
   2. its JSON against the bundle contract, each payload's base64 form included (`cel.bundle.malformed`);
   3. its `rule_list` against the expected list path, scope, kind and output type (`cel.bundle.wrong_list`);
-  4. FR-024's profile, checker, source and payload checks, each payload's SHA-256 taken over its base64-decoded bytes.
+  4. the profile, checker, source and payload judgements of FR-024 step 3, each payload's SHA-256 taken over its base64-decoded bytes.
+
+  These four checks run in this order, so a malformed, wrong-list or stale bundle gets the same finding on every path.
 
   A payload that then fails to deserialize as a `CheckedExpr` is `cel.bundle.malformed` too. A bundle isn't signed: there is no MAC and no per-user key. (Source: ADR-0026; ADR-0020, stale-bundle cases; analyze check C1, as history.)
 - **FR-046**: The host and the compile tool MUST read and write only paths that resolve inside the root their origin allows, and read only regular files. The roots are benchhand's installed package data for its own lists, manifests and descriptor sets; the provider's package folder for a provider's lists and bundles; `design/rules/` for a project's lists; and `.benchhand/rules/` for a project's bundles. A path outside its root, or a file that isn't regular, MUST be refused with `cel.path.outside_root` naming the path as given. Within a tool call, the loader reads each input it reports (FR-050) through the file handle that spec 011's step interface returns (its FR-065). The host MUST read a project list's bytes once, pass those bytes to the compile tool, and check that the published `source_sha256` is the SHA-256 of those bytes. A bundle MUST be published whole: written to a temporary file in its folder, then renamed into place. A reader or a concurrent compile never sees a partial bundle. No compile MAY write to a list source, `design/`, sealed or released output, or a provider's package. (Source: ADR-0026; spec 011, FR-065.)

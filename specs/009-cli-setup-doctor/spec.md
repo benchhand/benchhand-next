@@ -834,7 +834,7 @@ install one whose name matches a core command.
   bound. For a job tool, the MCP side is the starting call followed by the retrieval of the final result.
 - **SC-008**: `rules compile` compiles a synthetic policy provider's rule lists, and the host loads the bundle
   with 0 refusals. A project's own rule lists load with 0 runs of the command. When the command compiles a
-  project's lists, 100% of its bundles and MACs are byte-identical to the host's compile of the same lists.
+  project's lists, 100% of its bundles are byte-identical to the host's compile of the same lists.
 - **SC-009**: 0 read-only subcommands write a record file, decision or sealed version, and the drift check
   between each subcommand and its tool's contract is clean.
 - **SC-010**: On macOS arm64 and Linux x86_64, a user with only uv and an agent host gets a passing

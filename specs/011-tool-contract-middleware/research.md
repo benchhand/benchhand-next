@@ -218,6 +218,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R9. The audit
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-043, FR-066, FR-068 and FR-071. The 1 s lock wait and its skipped write, the 0700 and 0600 modes, the 64 MiB byte budget and the SHA-256 of an unknown tool name are gone: an unknown name is recorded as `unknown_tool: true`, with no name and no hash. The rest of this section stays as history.*
+
 - **Decision**:
   - The audit is JSON Lines, one file per UTC day, under `.benchhand/logs/audit/`, with one `AuditEntry` per call.
   - Each entry is the generated `AuditEntry` model's JSON, one line with control characters escaped, written with
@@ -422,6 +424,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R18. Containment of reported files
 
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-065. Current work resolves the path under an allowed root and checks by `stat`, before the open, that it is a regular file. The descriptor walk, `O_NOFOLLOW`, the post-open `fstat` and the identity pinning below are not required. The text stays as history.*
+
 - **Decision** (analyze S2; verify 2026-11-28): `containment.py` opens a reported path in three steps:
   1. `os.path.realpath` resolves it, and the result must lie under an allowed root;
   2. starting from a descriptor of the root folder, it opens each part of the resolved path relative to the one
@@ -455,6 +459,8 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R19. Startup integrity
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-070. A `contracts-check` test proves each bundled schema has no external `$ref`, and the runtime does not reject one. The registry load checks and the clean-environment smoke test stay. The text below stays as history.*
+
 - **Decision** (analyze S7): the runtime registry refuses to load when `registry.json` fails its contract, a
   bundled schema is missing or lies outside the installed `benchhand_contracts` package, a bundled schema holds a
   non-local `$ref`, a schema's `$id` or version differs from its entry, or a body and an entry don't pair up
@@ -475,7 +481,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R21. Tunable limits (ADR-0024)
 
-*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history. `audit.budget_bytes` and `audit.lock_wait_ms` are retired (FR-071).*
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `chain` and `audit` tables in

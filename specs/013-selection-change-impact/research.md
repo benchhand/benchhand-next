@@ -53,12 +53,12 @@ Each entry states the decision, the reason and the alternatives considered. All 
   - `absent`: there is no `selection.yaml`; no write, since candidates are authored and a placeholder is never
     written (IR-077).
 
-  `apply(plan)` writes through `record.store` while it holds spec 001's flow lock (001 FR-061, "One writer at a
+  `apply(plan)` writes through `record.store` while it holds the project lock (001 FR-061; ADR-0026 replaced the flow lock, "One writer at a
   time"). The engine calls the refresh after the transition's commit is done, so the transition's commit never
   includes it (plan, Refresh cost and the write boundary). The date comes from an injected clock, so the refresh
   tests are deterministic.
 - **Confirmation (D3, owner)**: the user confirms in chat, as a design decision before the gate.
-  `confirm(decision, reviewed_sha256)` re-runs the assessment under the flow lock and refuses when its report
+  `confirm(decision, reviewed_sha256)` re-runs the assessment under the project lock and refuses when its report
   digest differs from the one the user reviewed, or when the chosen candidate is ineligible (FR-049). Otherwise
   it gives the write of `status: confirmed` with that assessment, its input digest and `assessment.decision`,
   which publishes with the decision as one commit, or not at all (FR-051). The new decision cites the one it
@@ -158,7 +158,7 @@ Each entry states the decision, the reason and the alternatives considered. All 
   finding.
 - **Place (D2, lead ruling A)**: `.benchhand/recheck.json`, tool state outside the record, with the contract
   `record/recheck-stamp` (spec FR-045). Spec 003 FR-003 makes `.benchhand/` the tool's place for machine data.
-  The write takes spec 001's flow lock, goes to a temporary file, and is renamed over `recheck.json` in one step.
+  The write takes the project lock (superseded by ADR-0026: it was spec 001's flow lock), goes to a temporary file, and is renamed over `recheck.json` in one step.
   FR-003's list of places doesn't yet name `recheck.json`, and a note on `bhn-zmoz` asks for it.
 - **Rationale**: the stamp is written by a tool, and spec 003 FR-001 keeps generated output out of `design/`.
   The prototype's stamp sat in `hw/.cad/`, which ADR-0023 also moves into machine data. Because `.benchhand/`

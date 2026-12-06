@@ -46,9 +46,9 @@ and `rfc8785` through `middleware.digest`, all already in core. No new dependenc
 `git -C` subprocess pattern of `record/evidence/path_judge.py` (research R11).
 
 **Storage**: the refresh writes `assessment` and `status` in `manufacturing/selection.yaml` through
-`record.store` (FR-004), holding 001's flow lock (see [Refresh cost and the write
+`record.store` (FR-004), holding the project lock (`.benchhand/lock`, 003 FR-069; the earlier flow lock `.benchhand/flow/.lock` is superseded by ADR-0026) (see [Refresh cost and the write
 boundary](#refresh-cost-and-the-write-boundary)). The recheck stamp is tool state at `.benchhand/recheck.json`,
-written under the same lock and atomic publish as `.benchhand/flow/` (D2). Nothing goes in
+written under the same project lock, with an atomic write (D2). Nothing goes in
 `state.sqlite`, and no cache is added: every result is recomputed from the record (constitution VI).
 
 **Testing**: pytest, with the kinds in `docs/testing.md`:
@@ -307,8 +307,8 @@ the digest to be written inside the transition's commit, so the plan keeps the t
 - **Measured, not assumed.** Both figures are estimates. The closing test measures the transition with and
   without a changed selection, and the phase doc reports them. If the refresh after a change crosses the host's
   synchronous budget, the plan returns to the owner. It doesn't turn the refresh into a job on its own.
-- **Inside the lock span.** The refresh writes only while it holds 001's advisory flock on
-  `.benchhand/flow/.lock`. It takes the lock for its own read-check-write, from reading `selection.yaml` through
+- **Inside the lock span.** The refresh writes only while it holds the project lock (`.benchhand/lock`; superseded by ADR-0026: it was 001's advisory flock on
+  `.benchhand/flow/.lock`). It takes the lock for its own read-check-write, from reading `selection.yaml` through
   the write, as 001 FR-061 ("One writer at a time") requires of in-process record tools that write a flow file.
   It never writes while it doesn't hold the lock, and it never writes into another call's commit. FR-061 lists
   `product.yaml`, `policy.yaml` and `decisions/` as the files those tools write. The plan asks spec 001 to add
@@ -335,7 +335,7 @@ All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the ow
     `.benchhand/`" (`specs/003-project-storage/spec.md:349`). FR-003 lists the places explicitly, and
     `recheck.json` isn't among them. A second cross-epic note on `bhn-zmoz` asks for a `docs(spec):` addition,
     and replaces the earlier `design/` request.
-  - The stamp is written under spec 001's advisory flock on `.benchhand/flow/.lock` (001 FR-061). A new stamp
+  - The stamp is written under the project lock (`.benchhand/lock`, 001 FR-061; superseded by ADR-0026: it was 001's advisory flock on `.benchhand/flow/.lock`). A new stamp
     goes to a temporary file and is renamed over `recheck.json` in one step (spec FR-045; review round 1).
   - Spec 003 FR-027 ignores everything under `.benchhand/` by default, so the stamp isn't in git. Verify reads
     the decision and the profile from the index or HEAD, and compares the stamp's `record_sha256` with the
@@ -346,7 +346,7 @@ All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the ow
   msg_01M8XRHT2A8SRRCYAV9NHSZ6HY; the plan's recommendation).
   - The user confirms in chat. The design-decision tool, task `bhn-qnui` under epic `bhn-32ac` (the typed record
     operations spec), passes the reviewed digest to this spec's `confirm()`. `confirm()` validates it under
-    the flow lock before anything is published. The decision and the selection write then publish together
+    the project lock before anything is written. The decision and the selection write then publish together
     through 001's write boundary, or neither does (spec FR-051). A cross-epic note on `bhn-qnui` asks for this.
   - Once confirmed, `SelectionFacts.current` is true, so `layout_freeze` isn't blocked by the selection. The gate
     packet still lists the change, which list item 16 owns.

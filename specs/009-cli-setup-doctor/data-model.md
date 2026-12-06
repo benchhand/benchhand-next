@@ -41,14 +41,16 @@ Rules:
 - A later spec adds its table as a minor version, such as spec 42's `container`.
 - Each finding names the file, the line, the key and the expected type, and never copies the value (FR-063,
   FR-065, research R6).
-- `load_config` checks each path, links followed, before the read. A file that leads outside the folder that
+- Superseded by ADR-0026: `load_config` no longer checks links. It reads each file once, as a regular file up to
+  the fixed text cap, and raises no `settings.outside_roots` finding. The text below stays as history. `load_config` checks each path, links followed, before the read. A file that leads outside the folder that
   holds it is never read. The finding is `settings.outside_roots` (provisional wording). Its fix says to
   replace the link with the file, or to move the file inside that folder. The refused file contributes no
   settings, and the values of the other valid layer still apply, so its keys take their defaults only where no
   other layer sets them (FR-058, FR-061, FR-063, FR-065).
 - A field that is a registered limit takes its default and its minimum from its owner's model. The registry
-  adds its ceiling and whether a project may raise it. A layer's value outside the range is refused per layer,
-  and a project's raise of an entry without `project_may_raise` is ignored (FR-071 to FR-074, research R16).
+  adds its ceiling. A layer's value outside the range is refused per layer. Precedence is plain, so a project's
+  value overrides the user's within the range (FR-071 to FR-074, research R16; superseded by ADR-0026: the
+  `project_may_raise` field and the ignoring of a project's raise).
 - `config set` writes a file through `tomlkit`, which keeps its comments and layout
   (FR-075).
 
@@ -70,12 +72,11 @@ holds one `LimitReport` per limit, sorted by name. `get` and `set` return the on
 | `unit` | `bytes`, `entries`, `levels`, `seconds`, `milliseconds` or `days` | enum | FR-071 |
 | `source` | `default`, `user`, `project` or `cli` | enum | FR-075 |
 | `file` | the file that set it | for `user` and `project` only; shown by FR-065 | FR-075 |
-| `project_may_raise` | whether a project's file may raise it; it may always lower it | boolean | FR-074 |
+| ~~`project_may_raise`~~ | Superseded by ADR-0026; see FR-074: no such field exists. A project's value overrides the user's within the range. | removed | FR-074 |
 
-**The envelope**: `ok` with the list. `config.set` with a name no entry has, a value out of range, or for
-`project` a value above the lower layers' value on an entry without `project_may_raise` gives `refused` with
-`settings.limit_unknown`, `settings.limit_out_of_range` or `settings.limit_project_raise`, and the file is
-unchanged (FR-075).
+**The envelope**: `ok` with the list. `config.set` with a name no entry has, or a value out of range, gives
+`refused` with `settings.limit_unknown` or `settings.limit_out_of_range`, and the file is unchanged (FR-075).
+`settings.limit_project_raise` is superseded by ADR-0026; see FR-074.
 
 ### Provider trust (Removed, ADR-0026)
 
@@ -162,8 +163,8 @@ Source: `contracts/env/setup.tsp`, namespace `Env.Setup`.
 | `applied` | whether any step ran | boolean | FR-032 |
 | `steps` | the `SetupStep` list, in plan order | empty when nothing is missing | FR-032 |
 | `unavailable` | what stays unavailable, such as drawings, assemblies and FEA without FreeCAD | list of text, empty when nothing is | FR-035 |
-| `project_root` | the project root the plan was made for, by its resolved path | shown by FR-065; the digest also binds the folder's file-system identity, which is not shown | FR-067 |
-| `plan_sha256` | the digest of the project root, by resolved path and file-system identity, the planned steps, their destinations, the main-line branch and each download's pinned identity | spec 011's canonical digest of those fields; `Provider.Protocol.Sha256` | FR-067 |
+| `project_root` | the project root the plan was made for, by its resolved path | shown by FR-065; the digest binds this resolved path | FR-067 |
+| `plan_sha256` | the digest of the resolved project root path and the planned steps | spec 011's canonical digest of those two fields; `Provider.Protocol.Sha256` | FR-067 |
 
 `SetupStep`:
 
@@ -200,7 +201,7 @@ planner adds these codes beyond the two above, until the owner settles them:
 | --- | --- | --- |
 | `setup.source_failed` | A step source raised while making its plan, or gave a step the contract refuses. The planner refuses the planning call and any apply, and keeps none of that source's steps. | A setup step source couldn't plan its steps (errno or exception name), so the plan isn't complete. |
 | `setup.step_failed` | A step's source raised while it ran, or gave an outcome the planner doesn't know. Only that step fails. | The step (step id) failed (errno or exception name). |
-| `setup.root_unreadable` | The planner can't read the project root's file-system identity, which the digest binds. It refuses the planning call and any apply before it calls a source. | Setup can't read the project folder's identity (errno name), so it made no plan. |
+| `setup.root_unreadable` | Superseded by ADR-0026; see FR-067: the digest binds the resolved project root path and the steps, so no identity read exists and this finding is not raised. | Not shown. |
 | `setup.freecad_declined` | The user declined the FreeCAD download. This warning's action names both ways to add FreeCAD later. | The FreeCAD download was declined, so drawings, assemblies and FEA stay unavailable until a supported FreeCAD is present. |
 
 ### Warm-up (Phase 4)
@@ -255,8 +256,8 @@ tool call fits. The stub reads and writes nothing. Each owner replaces its stub:
 
 | Entity | What it holds | Rule |
 | --- | --- | --- |
-| `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; a command that works on a project, run outside one, is refused with finding `cli.project_required`, exit 1, and a fix that names `--project`. When a configuration file's bytes differ from those the edge parsed, the call gets finding `cli.config_changed` (provisional wording); FR-011, FR-013, FR-058, FR-072 |
-| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit, `project_may_raise` | declared once by its owner, in its `LIMITS` tuple; a name declared twice is refused at the registry's first read, and nothing is published; FR-071 |
+| `Edge` | the flag decisions, the loaded configuration, the `--limit` values, the project root or none, the registry and the chain | built once in `main()`, before any command runs; a command that works on a project, run outside one, is refused with finding `cli.project_required`, exit 1, and a fix that names `--project`. Superseded by ADR-0026: configuration is read once, so a call never gets finding `cli.config_changed`; FR-011, FR-013, FR-058, FR-072 |
+| `LimitEntry` | one registered limit: name, owner, settings field, ceiling, unit | declared once by its owner, in its `LIMITS` tuple; a name declared twice is refused at the registry's first read, and nothing is published; FR-071 |
 | `LimitValue` | a limit's value for one command and its source | from `resolve_limits()`, with a finding per refused or ignored value; FR-072 to FR-074 |
 | Command table | each fixed command with its role: launcher, admin, read-only, provider or dev | the names of FR-001; provider names that collide are refused; FR-053 |
 | `READ_ONLY_COMMANDS` | the command words of FR-049 and the tool name of each | names only; checked against the catalogue and the registry; research R3 |

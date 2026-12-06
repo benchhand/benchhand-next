@@ -42,21 +42,23 @@ Expected: all pass, and `just check` reports no lint, type or drift errors.
 
 ### 2a. Tunable limits (B13)
 
-1. In the user file, set `[jobs] result_max_bytes = 16777216` under a comment line. In the project file, set
-   `[cel] max_source_bytes = 1048576` and `[cel] max_json_depth = 32`. Load them. Expected:
-   `jobs.result_max_bytes` is 16 MiB from the user file; `cel.max_json_depth` is 32 from the project file,
-   because a project may lower a limit; `cel.max_source_bytes` keeps its default with one
-   `settings.limit_project_raise` warning that names the project file and the key.
-2. Set `[jobs] result_max_bytes = 999999999999` in the project file. Expected: `settings.limit_out_of_range`
-   names the project file, its line, the key and the range, and the value stays the user file's. Set it to
-   `33554432` instead, within the ceiling. Expected: `settings.limit_project_raise`, and the value stays the
-   user file's.
+1. In the user file, set `[jobs] journal_retention_days = 14` under a comment line. In the project file, set
+   `[jobs] journal_retention_days = 60` and `[audit] retention_days = 7`. Load them. Expected:
+   `jobs.journal_retention_days` is 60 from the project file, because precedence is plain and a project may
+   raise or lower a limit within its ceiling; `audit.retention_days` is 7 from the project file. No
+   `settings.limit_project_raise` warning exists.
+2. Set `[jobs] journal_retention_days = 999999` in the project file. Expected: `settings.limit_out_of_range`
+   names the project file, its line, the key and the range, and the value stays the user file's 14. Set it to
+   `90` instead, within the ceiling. Expected: no finding, and the value is 90 from the project file.
+   Then set the retired key `[jobs] result_max_bytes = 16777216` in the user file. Expected: one
+   `settings.retired_key` warning that names the file and the key, the value is ignored, and the result cap stays
+   the fixed 8 MiB. It isn't an unknown-key error.
 3. Run `uv run benchhand config list --project "$SCRATCH/project" --json`. Expected: one envelope whose
    `LimitList` shows each limit's value, default, minimum, ceiling and source.
 4. Run `uv run benchhand config set jobs.journal_retention_days 60`. Expected: the user file gains the key, and
    its comment line and other keys are byte for byte unchanged.
 5. Run `uv run benchhand doctor --project "$SCRATCH/project" --limit jobs.max_running_jobs=4`. Expected: the
-   `config` check lists `jobs.result_max_bytes` from the user file and `jobs.max_running_jobs` from
+   `config` check lists `jobs.journal_retention_days` from the user file and `jobs.max_running_jobs` from
    `--limit`, and fails on the out-of-range value of step 2.
 6. Run `uv run benchhand doctor --limit jobs.max_running_jobs=100000`. Expected: a usage error, exit 2, with
    `settings.limit_out_of_range`.
@@ -123,7 +125,7 @@ Expected: every gate is `ask` before the change. The middle gate changes and a d
 Compile a synthetic policy provider's rule lists with `uv run benchhand rules compile <dir>`. Expected: the
 bundles are written next to the lists and the host loads them. A list with a type error gives its file, line and
 column and exits 1. With the compile tool moved away, the command exits 2 and writes no bundle. Run it on a
-synthetic project's `design/rules/`. Expected: each bundle and its `.celbundle.mac` appear under the project's
+synthetic project's `design/rules/`. Expected: each bundle appears under the project's
 `.benchhand/rules/`, and `design/` is unchanged. Each file equals, byte for byte, the one a host load writes
 for the same lists.
 

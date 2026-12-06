@@ -70,6 +70,8 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 
 ## R9. The write guard
 
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-056. The audit hook, the `kernel.write_refused` refusal and K3's test are not built. The worker's working directory is `outDir`, the provider writes only under `outDir` (FR-055) and the server alone writes staging. The text below stays as history.*
+
 - **Decision.** A `sys.addaudithook` hook, installed in the worker before the model runs. It refuses `open` for writing, `os.rename`, `os.remove`, `shutil.rmtree`, `os.chdir` and `subprocess.Popen` outside the part's run folder. A refusal fails the part with `kernel.write_refused` and the path relative to the run folder. The lead accepted this guard on 2026-12-03 (plan, ruling D2). K3's test shows a write outside the run folder refused.
 - **Why.** IR-189 asks for a refused write. An audit hook gives that on both platforms without a native sandbox.
 - **Limit.** Spec FR-056 states it, and the `model.build` descriptor's `description` repeats it: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container."

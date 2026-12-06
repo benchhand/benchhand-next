@@ -220,11 +220,15 @@ relies on, in the form decision, rationale, alternatives.
   2. runs `record.evidence.assess` on it, and hashes the same bytes for the evidence digest;
   3. refuses, naming the refusal, when the acceptance is refused, when spec 003's presence check finds cited bytes
      absent, or when its collision check finds the label collided (ledger 003-M1);
-  4. assembles the commit with `flow.frozen {version, manifest_sha256, decision, evidence_sha256}` (FR-061);
-  5. verifies the manifest sha256 and the cited bytes again, and refuses with `flow.freeze.changed`, publishing
-     nothing, when either changed since step 1 (FR-065);
-  6. otherwise publishes the commit and completes it. The marker keeps the digest of the assessed bytes, so a
-     later check of the freeze sees a change after the publish as a mismatch.
+  4. assembles the decision and the marker `flow.frozen {version, manifest_sha256, decision, evidence_sha256}`
+     as the targets of one record transaction (FR-061; superseded by ADR-0026: it once assembled a flow
+     commit);
+  5. verifies the manifest sha256 and the cited bytes again, and refuses with `flow.freeze.changed`, writing
+     nothing, when either changed since step 1 (FR-065), and refuses with `flow.write.conflict` when a file it
+     read was edited meanwhile;
+  6. otherwise writes the transaction (FR-061; superseded by ADR-0026: it once published a flow commit and
+     completed it). The marker keeps the digest of the assessed bytes, so a later check of the freeze sees a
+     change after the write as a mismatch.
 
   The digest is the acceptance digest in `record/evidence/digest.py`, which hashes the cited files' bytes.
   `freeze.py` also holds the frozen-marker reader, which spec 003's baselines read (003 bead `bhn-psgd`).

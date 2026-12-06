@@ -52,8 +52,8 @@ TypeSpec 1.18.0).
   (`docs/design-plan.md:356`), and must turn off the SDK's own input validation (research R13).
 
 **Storage**: the audit is JSON Lines files under `.benchhand/logs/audit/`, or under `logs/audit/` in the user state
-directory for a call with no project (spec FR-045). The folder is mode 0700 and its files 0600, and it holds a byte
-budget of 64 MiB with rotation at 8 MiB or the UTC day (FR-068, FR-071). The chain log, `chain.log` beside it, takes
+directory for a call with no project (spec FR-045). It uses default folder and file modes and has no byte
+budget (superseded by ADR-0026: no 0700, 0600 or 64 MiB budget), with rotation at 8 MiB or the UTC day (FR-068, FR-071). The chain log, `chain.log` beside it, takes
 telemetry failures (FR-034). There is no table in `state.sqlite`, because spec 003, FR-043 forbids an audit table.
 Nothing else is stored.
 
@@ -180,7 +180,7 @@ packages/benchhand-core/src/benchhand_core/middleware/
 
 packages/benchhand-core/tests/
 ├── middleware/test_descriptors.py, test_digest.py, test_dispatch.py, test_parse.py, test_finaliser.py, test_containment.py,
-│   test_validation_step.py, test_policy_step.py, test_audit_step.py, test_audit_budget.py,
+│   test_validation_step.py, test_policy_step.py, test_audit_step.py,
 │   test_provenance_step.py, test_allowlists.py, test_cut_seam.py, test_chain_failures.py
 └── api/test_chain_wiring.py, test_chain_acceptance.py
 
@@ -239,7 +239,7 @@ Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contra
    - `job_id`, using `Jobs.Job.JobId`;
    - `provenance`.
 
-   A second model, `AuditSettings`, holds `retention_days`, `budget_bytes` and `rotate_bytes` (FR-047, FR-071).
+   A second model, `AuditSettings`, holds `retention_days` and `rotate_bytes` (FR-047, FR-071). `budget_bytes` and `lock_wait_ms` are retired (ADR-0026).
 
 **Changed, in contracts other specs own** (requested here, made in the owning spec's contract task):
 
@@ -299,8 +299,8 @@ What each block holds:
   - `containment.py` (FR-065);
   - `provenance.py` and the `tool/provenance` contract (FR-048 to FR-052);
   - `audit.py` and the `tool/audit` contract (FR-043 to FR-047, FR-068);
-  - the output allowlists and the seeded-secret test (FR-066);
-  - the audit byte budget and rotation (FR-071);
+  - the output allowlists (FR-066); the seeded-secret test is superseded by ADR-0026;
+  - the audit rotation and pruning by age (FR-071); the byte budget is superseded by ADR-0026;
   - `finaliser.py`, the chain's implementation of spec 004's `ResultFinaliser`, over the real steps (FR-062);
   - the cut-seam test, which waits on spec 008's B6 (FR-063, SC-012). It also checks the handle's
     `envelope.handle_not_saved` and `envelope.handle_expired` outcomes (FR-029) and the order of later findings
@@ -395,7 +395,7 @@ exception when it routes the command through the chain (FR-060).
 | VII | Not applicable | |
 | VIII | Pass | The oracle cases are ported as tests. No prototype code is ported. |
 | IX | Pass | The wiring test checks the order, and the final-chain acceptance test drives the real steps. The stand-in stage check is test-only, and no test checks a mock against itself. |
-| X | Pass | Each output has a field allowlist, and the audit holds digests and codes only. A seeded-secret test checks it, and SPDX headers are on every new file. |
+| X | Pass | Each output has a field allowlist, and the audit holds digests and codes only. The seeded-secret test is superseded by ADR-0026. SPDX headers are on every new file. |
 | Constraints | Pass | Every step method takes one argument (`PLR0913`). There is no flag (research R15). |
 
 ## Decisions on the plan's questions
@@ -428,7 +428,7 @@ The owner approved the analysis on 2026-11-28. How each finding lands in the des
 | C9 | the tool decides `pending` before it starts; hit and miss stamps differ only in `cached` | FR-011, FR-050 |
 | S1 | `dispatch.py` looks up per surface: `mcp` and `debug` leave out admin, `cli` includes it, from a surface set by edge code (ledger 009-M7) | B2; FR-064 |
 | S2 | `containment.py` resolves at open time, links followed, regular files only, inside the project or a named root (ledger 009-M2) | B3; FR-065; research R18 |
-| S3 | one allowlist per output, the seeded-secret test | B3; FR-066 |
+| S3 | one allowlist per output (the seeded-secret test is superseded by ADR-0026) | B3; FR-066 |
 | S4 | the I-JSON check before schema validation, one parsed value | B3; FR-067 |
 | S5 | best effort, private permissions, model-written lines, a finding on a failed append | B3; FR-068 |
 | S6 | 1 MiB and 64 levels at dispatch; result budgets in spec 008, request budgets in spec 24 | B2; FR-069 |

@@ -211,7 +211,9 @@ two new modules of `benchhand-core` (research R1).
 ## Contracts (TypeSpec under `contracts/`)
 
 Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contract/versioning.md:108`). The `env/*`
-and `rules/*` contracts move to `1.0.0` when spec 24 registers `env.doctor` in Phase 3. The fields are in
+and `rules/*` contracts stay at `0.x` while benchhand is pre-release: a breaking change bumps the minor
+version (ADR-0026, cut 13). The earlier plan to move them to `1.0.0` when spec 24 registers `env.doctor` in
+Phase 3 is superseded by ADR-0026; see cut 13. The fields are in
 [data-model.md](data-model.md); this section lists the models and their files.
 
 **New** (this spec):
@@ -397,27 +399,27 @@ The descriptions, each saying what the tool does and its preconditions (FR-057):
   next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads
   nothing."
 
-The `config` tools (FR-054). The `provider.trust` column below is removed (ADR-0026). Their titles, hints and descriptions are provisional, pending
+The `config` tools (FR-054). The earlier `provider.trust` column is removed (ADR-0026; see FR-078): its descriptor, `ProviderTrustInput` and `ProviderTrustResult` contracts and `benchhand provider trust` command no longer exist. Their titles, hints and descriptions are provisional, pending
 owner review (bead `bhn-xb05`):
 
-| Field | `config.list` | `config.get` | `config.set` | `provider.trust` |
-| --- | --- | --- | --- | --- |
-| `const` | `configListTool` | `configGetTool` | `configSetTool` | `providerTrustTool` |
-| File | `contracts/config/limits.tsp` | `contracts/config/limits.tsp` | `contracts/config/limits.tsp` | `contracts/config/trust.tsp` |
-| `title` | List the limits (provisional; owner review bhn-xb05) | Show a limit (provisional; owner review bhn-xb05) | Set a limit (provisional; owner review bhn-xb05) | Trust a provider manifest (provisional; owner review bhn-xb05) |
-| `access` | `admin` | `admin` | `admin` | `admin` |
-| `stage_gate_class` | `none` | `none` | `none` | `none` |
-| input | `LimitListInput` | `LimitGetInput` | `LimitSetInput` | `ProviderTrustInput` |
-| payload | `LimitList` | `LimitList` | `LimitList` | `ProviderTrustResult` |
-| `execution_mode` | `sync` | `sync` | `sync` | `sync` |
-| `idempotency_key` | none | none | none | none |
-| `phase` | 3 | 3 | 3 | 4 |
-| `flag` | none | none | none | none |
-| `read_only` | true | true | false | false |
-| `destructive` | false | false | false | false |
-| `idempotent` | true | true | true | true |
-| `open_world` | false | false | false | false |
-| CLI | `benchhand config list` | `benchhand config get` | `benchhand config set` | `benchhand provider trust` |
+| Field | `config.list` | `config.get` | `config.set` |
+| --- | --- | --- | --- |
+| `const` | `configListTool` | `configGetTool` | `configSetTool` |
+| File | `contracts/config/limits.tsp` | `contracts/config/limits.tsp` | `contracts/config/limits.tsp` |
+| `title` | List the limits (provisional; owner review bhn-xb05) | Show a limit (provisional; owner review bhn-xb05) | Set a limit (provisional; owner review bhn-xb05) |
+| `access` | `admin` | `admin` | `admin` |
+| `stage_gate_class` | `none` | `none` | `none` |
+| input | `LimitListInput` | `LimitGetInput` | `LimitSetInput` |
+| payload | `LimitList` | `LimitList` | `LimitList` |
+| `execution_mode` | `sync` | `sync` | `sync` |
+| `idempotency_key` | none | none | none |
+| `phase` | 3 | 3 | 3 |
+| `flag` | none | none | none |
+| `read_only` | true | true | false |
+| `destructive` | false | false | false |
+| `idempotent` | true | true | true |
+| `open_world` | false | false | false |
+| CLI | `benchhand config list` | `benchhand config get` | `benchhand config set` |
 
 Their descriptions (FR-057), each provisional; owner review bhn-xb05:
 
@@ -428,12 +430,9 @@ Their descriptions (FR-057), each provisional; owner review bhn-xb05:
   Refuses a name that no entry has. Writes nothing."
 - `config.set`: "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the
   file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it
-  refuses a name that no entry has and a value outside the entry's range. It also refuses a project value that
-  the project may not raise."
-- `provider.trust`: "Reads the provider manifest at one location and reports its name and the SHA-256 of its
-  bytes. With consent and the SHA-256 the user saw, pins that location and digest in the user's benchhand.toml.
-  A new pin replaces a stale one. Refuses, writing nothing, when the manifest's bytes differ from the digest the
-  user saw. Needs a terminal. Starts, builds, installs and downloads nothing."
+  refuses a name that no entry has and a value outside the entry's range. (Superseded by ADR-0026; see FR-074:
+  it no longer refuses a project value that the project may not raise.)"
+- `provider.trust`: Removed (ADR-0026; see FR-078). There is no descriptor and no description.
 
 `policy get` and `policy set` run spec 001's `policy.get` and `policy.set`. `install` will run spec 41's
 descriptor, and provider subcommands spec 010's mount descriptors. This spec declares none of them.

@@ -68,7 +68,7 @@ Expected:
 - each fixture under `tests/fixtures/cel/policy-refusals/` exits 1 with a finding that names the excluded
   feature or the wrong slot type (US2).
 
-## 6. The host refuses a provider's tampered bundle, and compiles a project's own list (B6)
+## 6. The host refuses a provider's stale bundle, and compiles a project's own list (B6)
 
 ```bash
 uv run pytest packages/benchhand-core/tests/cel/test_rule_lists.py -q
@@ -76,7 +76,7 @@ uv run pytest packages/benchhand-core/tests/cel/test_rule_lists.py -q
 
 Expected:
 
-- For a synthetic provider folder: each of the four tampered bundles, a list with no bundle and an edited source is
+- For a synthetic provider folder: each stale bundle (an edited source, another profile's digest, a checker not of record), a list with no bundle and a malformed bundle is
   refused. The refusal names the file and `benchhand rules compile`, and nothing is written into the folder
   (SC-003, FR-039).
 - For a synthetic project folder with its lists in `design/rules/`: a list with no bundle, one with each kind of
