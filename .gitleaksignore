@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# d46a3e29: invented M2 fixture (no credential), fixed forward in e5110522; the squash at landing drops the commit
+d46a3e29e117662acfe841a40471f95e7cc1dd0c:packages/benchhand-core/tests/storage/test_shown.py:generic-api-key:73
