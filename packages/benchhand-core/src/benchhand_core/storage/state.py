@@ -61,6 +61,9 @@ __all__ = [
 _SUBJECT = "state database"
 # SQLite's own sidecars of a database file; with the file they are the only names its folder may hold.
 _SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+_INTENT_SUFFIX = ".reset"  # the reset intent (C8): only this module names it, never a public SafeRoot route
+_GROUP_OR_OTHER = 0o077
+_GROUP_OR_OTHER_WRITE = 0o022
 _PRIVATE_FOLDER = 0o700
 _PRIVATE_FILE = 0o600
 _TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
@@ -397,6 +400,7 @@ class _ResetReason(StrEnum):
     unreadable = "it couldn't be read as a database"
     integrity = "it failed its integrity check"
     version = "it has a schema version this benchhand doesn't know"
+    interrupted = "an earlier reset of it was interrupted"
 
 
 class _Reset(Exception):
@@ -418,6 +422,18 @@ _LINKED = "is a link or not a regular file or folder"
 _HARD_LINKED = "has another hard link"
 _NOT_OWNED = "isn't owned by this user"
 _CHANGED = "changed between its check and its use"
+_SHARED_FILE = "may be read or written by group or others"
+_ACL_FILE = "carries an access-control entry that grants another user or a group access, or can't be checked"
+_SHARED_FOLDER = "may be written by group or others, or carries an access-control entry that grants that"
+_OPEN_FOLDER = "may be used by group or others, or carries an access-control entry that grants that"
+# The fix each refusal names (b1, lead rulings): by location, offending files only in the project.
+_FIX_IN_PROJECT = (
+    "Remove these files from .benchhand/: {names}. benchhand rebuilds them; keep the rest of .benchhand/."
+)
+_FIX_IN_PROJECT_FOLDER = (
+    "Remove group and other write access, and any access-control entry that grants write, from .benchhand/."
+)
+_FIX_MACHINE = "Remove the benchhand state folder ({kind}); benchhand rebuilds it."
 
 
 def _finding(location: _Location, severity: Severity, code: str, shown: str, message: str) -> Finding:
@@ -452,6 +468,73 @@ def _state_unsafe(location: _Location, shown: str, why: str = _LINKED) -> _Refus
     message = f"{_where(location, shown)} {why}, so the database wasn't opened."
     finding = _finding(location, Severity.error, "storage.state_unsafe", shown, message)
     return _Refusal(StateUnavailableReason.state_unsafe, finding)
+
+
+def _fixed(location: _Location, shown: str, why: str, fix: str) -> _Refusal:
+    """`storage.state_unsafe` with the fix for its location (b1). Nothing was narrowed or stripped, so the same
+    refusal repeats on every open until the fix is made (C3, Q12)."""
+    message = f"{_where(location, shown)} {why}, so the database wasn't opened. {fix}"
+    finding = _finding(location, Severity.error, "storage.state_unsafe", shown, message)
+    return _Refusal(StateUnavailableReason.state_unsafe, finding)
+
+
+def _machine_fix(location: _Location) -> str:
+    return _FIX_MACHINE.format(kind=f"state subfolder {'/'.join(location.folder)}")
+
+
+def _unsafe_file(location: _Location, folder_fd: int, name: str, why: str) -> _Refusal:
+    """The refusal of the state file `name`: in the project it lists every offending state file that exists, by
+    its name in `.benchhand/`, and nothing else; outside it, it names the state subfolder."""
+    if not location.in_project:
+        return _fixed(location, location.shown(name), why, _machine_fix(location))
+    names = ", ".join(_offending(location, folder_fd)) or name
+    return _fixed(location, location.shown(name), why, _FIX_IN_PROJECT.format(names=names))
+
+
+def _state_names(location: _Location) -> tuple[str, ...]:
+    base = location.name
+    return (base, *(base + suffix for suffix in _SIDECAR_SUFFIXES), base + _INTENT_SUFFIX)
+
+
+def _offending(location: _Location, folder_fd: int) -> list[str]:
+    """The state files that exist and fail their check, in order; an absent name is never listed (b1)."""
+    offending: list[str] = []
+    for name in _state_names(location):
+        try:
+            found = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            offending.append(name)  # it exists but can't be checked
+            continue
+        try:
+            refused = _file_reason(folder_fd, name, found) is not None
+        except OSError:
+            refused = True
+        if refused:
+            offending.append(name)
+    return offending
+
+
+def _file_reason(folder_fd: int, name: str, found: os.stat_result) -> str | None:
+    """Why the state file `name`, `found` by a no-follow `fstatat`, is refused, None if it passes: regular, one
+    link, this user's, no group or other bit, and no ACL entry granting anyone else any access (FR-065, Q4). An
+    `OSError` of the check's own open propagates to the caller's guard: unchecked is never passed."""
+    if not stat.S_ISREG(found.st_mode):
+        return _LINKED
+    if found.st_nlink > 1:
+        return _HARD_LINKED
+    if found.st_uid != os.geteuid():
+        return _NOT_OWNED
+    if found.st_mode & _GROUP_OR_OTHER:
+        return _SHARED_FILE
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | _NO_FOLLOW, dir_fd=folder_fd)
+    try:
+        if _identity(os.fstat(fd)) != _identity(found):
+            return _CHANGED
+        return None if ancestry._leaf_acl(fd, found, True) is None else _ACL_FILE
+    finally:
+        os.close(fd)
 
 
 def _foreign_project(location: _Location, why: str) -> _Refusal:
@@ -597,6 +680,8 @@ def _shared_open(
     with _folder_lock(location, folder_fd, fcntl.LOCK_SH, limits), ancestry.mutating(location.chain):
         if location.project_file is not None:
             _claim_subfolder(location, folder_fd, location.project_file, limits)
+        if _intent_present(location, folder_fd):
+            raise _Reset(_ResetReason.interrupted)  # completed under the exclusive lock, never reopened (C8)
         file_id = _database_file(location, folder_fd)
         _check_sidecars(location, folder_fd)
         _prove_writable(location, folder_fd, file_id)
@@ -702,10 +787,50 @@ def _read_whole(location: _Location, folder_fd: int, file_id: tuple[int, int]) -
 
 
 def _reset(location: _Location, folder_fd: int, file_id: tuple[int, int] | None, limits: StateLimits) -> None:
-    """Under the folder's exclusive lock: check, unlink the sidecars, then the file, then create the fresh one."""
+    """Under the folder's exclusive lock (C8): plan again, persist the intent first, unlink the database and then
+    its sidecars, create the fresh file, then remove the intent. A stop anywhere leaves the intent, and the next
+    open completes the reset instead of reopening what is left."""
     with _folder_lock(location, folder_fd, fcntl.LOCK_EX, limits), ancestry.mutating(location.chain):
         _remove_database(location, folder_fd, file_id)
         _database_file(location, folder_fd)
+        _synced(location, folder_fd)
+        intent = location.name + _INTENT_SUFFIX
+        with _guard(location, location.shown(intent)):
+            try:
+                os.unlink(intent, dir_fd=folder_fd)
+            except FileNotFoundError:
+                pass  # a stop after the unlink and before the sync: nothing left to remove
+        _synced(location, folder_fd)
+
+
+def _synced(location: _Location, folder_fd: int) -> None:
+    with _guard(location, location.shown()):
+        os.fsync(folder_fd)
+
+
+def _intent_present(location: _Location, folder_fd: int) -> bool:
+    """Whether an interrupted reset left its intent; one that fails the state file rules refuses (C8)."""
+    intent = location.name + _INTENT_SUFFIX
+    with _guard(location, location.shown(intent)):
+        try:
+            _existing_file(location, folder_fd, intent, _state_unsafe)
+        except FileNotFoundError:
+            return False
+    return True
+
+
+def _write_intent(location: _Location, folder_fd: int) -> None:
+    """The reset intent, created `O_EXCL` at exactly 0600 and synced with its folder before any deletion."""
+    intent = location.name + _INTENT_SUFFIX
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NO_FOLLOW
+    with _guard(location, location.shown(intent)):
+        fd = os.open(intent, flags, _PRIVATE_FILE, dir_fd=folder_fd)
+        try:
+            os.fchmod(fd, _PRIVATE_FILE)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    _synced(location, folder_fd)
 
 
 def _connect(location: _Location, checked: _Checked, limits: StateLimits) -> sqlite3.Connection:
@@ -778,40 +903,37 @@ def _state_root(location: _Location) -> SafeRoot | PathRefusal:
 
 
 def _own_folder(location: _Location, root: SafeRoot) -> None:
-    """The database's folder is this user's; a state subfolder is also made private (FR-065)."""
+    """The database's folder is this user's and passes its location's rule, never repaired (C3, Q15): the
+    in-project `.benchhand/` refuses group or other write and an ACL write grant, and allows read and search; the
+    state subfolder outside the project refuses any group or other bit and any ACL grant (FR-065)."""
     shown = location.shown()
     found = os.fstat(root.fd)
+    ancestry.check(root.held)  # an unprotected chain gives its own ancestry finding first
+    fix = _FIX_IN_PROJECT_FOLDER if location.in_project else _machine_fix(location)
     if found.st_uid != os.geteuid():
-        raise _state_unsafe(location, shown, _NOT_OWNED)
-    mode = stat.S_IMODE(found.st_mode)
-    if not location.in_project and mode & ~_PRIVATE_FOLDER:
-        with _guard(location, shown), ancestry.mutating(root.held):
-            os.fchmod(root.fd, mode & _PRIVATE_FOLDER)
+        raise _fixed(location, shown, _NOT_OWNED, fix)
+    if location.in_project:
+        why, bits, any_grant = _SHARED_FOLDER, _GROUP_OR_OTHER_WRITE, False
+    else:
+        why, bits, any_grant = _OPEN_FOLDER, _GROUP_OR_OTHER, True
+    if found.st_mode & bits or ancestry._leaf_acl(root.fd, found, any_grant) is not None:
+        raise _fixed(location, shown, why, fix)
 
 
 def _existing_file(
     location: _Location, folder_fd: int, name: str, not_regular: Callable[[_Location, str], _Refusal]
 ) -> os.stat_result:
-    """The file `name` in the folder, by fstatat(AT_SYMLINK_NOFOLLOW): regular, one link, this user's, and
-    private, its mode narrowed through a handle if needed (FR-063, FR-065). Raises FileNotFoundError if absent.
+    """The file `name` in the folder, by fstatat(AT_SYMLINK_NOFOLLOW): regular, one link, this user's, no group
+    or other bit and no ACL grant (FR-063, FR-065). A file that fails is refused with its location's fix and never
+    narrowed (C3). Raises FileNotFoundError if absent.
     """
     shown = location.shown(name)
     found = os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
     if not stat.S_ISREG(found.st_mode):
         raise not_regular(location, shown)
-    if found.st_nlink > 1:
-        raise _state_unsafe(location, shown, _HARD_LINKED)
-    if found.st_uid != os.geteuid():
-        raise _state_unsafe(location, shown, _NOT_OWNED)
-    mode = stat.S_IMODE(found.st_mode)
-    if mode & ~_PRIVATE_FILE:
-        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | _NO_FOLLOW, dir_fd=folder_fd)
-        try:
-            if _identity(os.fstat(fd)) != _identity(found):
-                raise _path_refused(location, shown, _CHANGED)
-            os.fchmod(fd, mode & _PRIVATE_FILE)
-        finally:
-            os.close(fd)
+    why = _file_reason(folder_fd, name, found)
+    if why is not None:
+        raise _unsafe_file(location, folder_fd, name, why)
     return found
 
 
@@ -971,20 +1093,27 @@ def _stamp(version: int) -> str:
 
 
 def _remove_database(location: _Location, folder_fd: int, file_id: tuple[int, int] | None) -> None:
-    """Delete the inspected database's sidecars, then the database, by unlinkat through the walked handle.
+    """Plan again, persist the intent, then delete the inspected database and then its sidecars, by unlinkat
+    through the walked handle (C8).
 
     The file under the name must still be the one the open inspected: another file there, such as a fresh
-    database another opener made after its own reset, is refused and nothing is deleted. The caller holds
-    the folder's exclusive lock, so no opener uses a name between this check and the fresh create.
+    database another opener made after its own reset, is refused and nothing is deleted. With an intent already
+    present (`file_id` None), an interrupted reset is completed: what is left is reset work, never an input. The
+    caller holds the folder's exclusive lock, so no opener uses a name between this check and the fresh create.
     """
     shown = location.shown(location.name)
+    resuming = _intent_present(location, folder_fd)
     with _guard(location, shown):
         try:
             found = _identity(os.stat(location.name, dir_fd=folder_fd, follow_symlinks=False))
         except FileNotFoundError:
             found = None
-    if file_id is None or found != file_id:
+    if not resuming and (file_id is None or found != file_id):
         raise _path_refused(location, shown, _CHANGED)
-    for name in (*(location.name + suffix for suffix in _SIDECAR_SUFFIXES), location.name):
+    _check_sidecars(location, folder_fd)
+    if not resuming:
+        _write_intent(location, folder_fd)
+    for name in (location.name, *(location.name + suffix for suffix in _SIDECAR_SUFFIXES)):
         with _guard(location, location.shown(name)), suppress(FileNotFoundError):
             os.unlink(name, dir_fd=folder_fd)
+    _synced(location, folder_fd)

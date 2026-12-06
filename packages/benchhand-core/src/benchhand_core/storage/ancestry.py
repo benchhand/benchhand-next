@@ -130,6 +130,7 @@ LEAF_SHARED = "is writable by group or others; remove group and other write from
 LEAF_PRIVATE = "may be read or written by group or others; remove every group and other permission from it"
 LEAF_LINKED = "has more than one hard link; remove its other names"
 LEAF_KIND = "is a link, FIFO, device or socket, or not the kind of entry expected there; remove it"
+_LEAF_REASONS = frozenset({LEAF_SHARED, LEAF_PRIVATE, LEAF_LINKED, LEAF_KIND})
 MOUNT_UNCHECKED = (
     "is on a mount this system can't identify (statx with STATX_MNT_ID, Linux 5.8 or later, is needed), so a "
     "mount placed below it can't be ruled out"
@@ -186,7 +187,7 @@ def describe(breach: Breach, anchor: str) -> str:
     if breach.above:
         where = f"A folder above the {anchor}"
     elif breach.parts:
-        where = "A storage folder"
+        where = "A storage entry" if breach.why in _LEAF_REASONS else "A storage folder"
     else:
         where = f"The {anchor}"
     suffix = f" ({breach.errno_name})" if breach.errno_name else ""

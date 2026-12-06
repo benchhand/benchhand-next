@@ -404,7 +404,7 @@ def test_a_manifest_read_error_closes_the_manifest(
         monkeypatch.undo()
 
     assert isinstance(result, BoundsRefusal) and result.finding.code == MANIFEST_UNREADABLE
-    assert len(closed) == 1
+    assert len(closed) == 2  # the primitive's lookup handle, then the read handle of the manifest
     with pytest.raises(OSError, match="Bad file descriptor"):
         os.fstat(closed[0])
 

@@ -33,6 +33,17 @@ from benchhand_core.storage.state import (
 _SIDECARS = ("state.sqlite-wal", "state.sqlite-shm", "state.sqlite-journal")
 
 
+@pytest.fixture(autouse=True)
+def private_umask() -> Iterator[None]:
+    """Files and folders a test plants stand in for the ones benchhand made, 0600 and 0700: under b1 a state file
+    open to group or others is refused, never narrowed, so a test that wants one sets its mode itself."""
+    before = os.umask(0o077)
+    try:
+        yield
+    finally:
+        os.umask(before)
+
+
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
     root = tmp_path / "project"
@@ -880,8 +891,13 @@ def test_an_unclaimed_subfolder_with_state_is_never_adopted(
     assert {entry.name: entry.read_bytes() for entry in subfolder.iterdir()} == before
 
 
-def test_existing_state_files_are_made_private(project: Path, opened: list[StateOpening]) -> None:
-    """FR-065: an existing subfolder, marker, database and sidecar of this user lose group and other bits."""
+@pytest.mark.parametrize("which", ["subfolder", "marker", "database", "wal"])
+def test_a_state_entry_open_to_others_is_refused_every_run_and_never_narrowed(
+    project: Path, opened: list[StateOpening], connects: list[str], which: str
+) -> None:
+    """T-C3, T-C3f (b1): a state subfolder, marker, database or sidecar of this user that group or others may use
+    is refused before SQLite, on this open and the next, its mode never narrowed; the finding names the machine
+    fix. Removing the state folder rebuilds it."""
     state_dir = project.parent / "state"
     database = _database(_open(opened, project, state_dir))
     database.close()
@@ -889,12 +905,70 @@ def test_existing_state_files_are_made_private(project: Path, opened: list[State
     subfolder, marker = layout.state_subfolder(state_dir), layout.state_project_file(state_dir)
     wal = database.path.with_name("state.sqlite-wal")
     wal.touch()
-    for entry, mode in ((subfolder, 0o755), (marker, 0o644), (database.path, 0o644), (wal, 0o666)):
-        entry.chmod(mode)
-    _database(_open(opened, project, state_dir))
-    assert stat.S_IMODE(subfolder.stat().st_mode) == 0o700
-    for entry in (marker, database.path, wal):
-        assert stat.S_IMODE(entry.stat().st_mode) == 0o600, entry.name
+    entry, mode = {
+        "subfolder": (subfolder, 0o755),
+        "marker": (marker, 0o644),
+        "database": (database.path, 0o644),
+        "wal": (wal, 0o666),
+    }[which]
+    entry.chmod(mode)
+    connects.clear()
+    opening = _open(opened, project, state_dir)
+    for _run in range(2):
+        _refusal(opening, StateUnavailableReason.state_unsafe)
+        assert stat.S_IMODE(entry.stat().st_mode) == mode
+        opening = _open(opened, project, state_dir)
+    assert connects == []
+    fix = f"Remove the benchhand state folder (state subfolder {subfolder.name}); benchhand rebuilds it."
+    assert opening.findings[-1].message.endswith(fix)
+    assert str(project.parent) not in opening.findings[-1].model_dump_json()
+
+
+def test_in_project_the_fix_lists_only_the_offending_files_that_exist(
+    project: Path, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """T-b1b and the delta check's change 3: a group-writable WAL next to a healthy database lists only the WAL;
+    with the database at 0660 too, exactly `state.sqlite, state.sqlite-wal`, never an absent name and never the
+    whole `.benchhand/`."""
+    path = _database(_open(opened, project)).path
+    wal = path.with_name("state.sqlite-wal")
+    wal.write_bytes(b"")
+    wal.chmod(0o660)
+    (project / ".benchhand" / "flow").mkdir()
+    (project / ".benchhand" / "flow" / "unrelated").write_bytes(b"")
+    connects.clear()
+    listed = "Remove these files from .benchhand/: {}. benchhand rebuilds them; keep the rest of .benchhand/."
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert opening.findings[-1].message.endswith(listed.format("state.sqlite-wal"))
+    path.chmod(0o660)
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert opening.findings[-1].message.endswith(listed.format("state.sqlite, state.sqlite-wal"))
+    assert connects == []
+
+
+def test_in_project_the_folder_fix_names_the_folder_and_every_file_is_still_checked(
+    project: Path, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """T-Q15: `.benchhand/` at 0775 refuses before SQLite (the ancestry walk refuses a group-writable storage
+    folder first); at 0755 it opens with 0600 sidecars; fixing the folder never lets an unsafe file through."""
+    path = _database(_open(opened, project)).path
+    folder = project / ".benchhand"
+    folder.chmod(0o775)
+    connects.clear()
+    opening = _open(opened, project)
+    assert isinstance(opening.state, StateUnavailable)
+    assert connects == []
+    folder.chmod(0o755)
+    _database(_open(opened, project)).close()
+    for sidecar in ("-wal", "-shm"):
+        assert stat.S_IMODE(path.with_name(f"state.sqlite{sidecar}").stat().st_mode) == 0o600
+    shm = path.with_name("state.sqlite-shm")
+    shm.chmod(0o620)
+    connects.clear()
+    _refusal(_open(opened, project), StateUnavailableReason.state_unsafe)
+    assert connects == []
 
 
 def test_state_another_user_owns_is_state_unsafe(
@@ -1002,8 +1076,8 @@ def test_a_state_file_another_user_owns_is_refused_never_narrowed_and_settles_on
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str], name: str
 ) -> None:
     """FR-065: an existing state file another user owns, open to group and other writes, is refused before any
-    read, narrowing or unlink: its bytes and its mode stay as they were. Once it is this user's, the same open
-    narrows it to 0600 through its descriptor and settles."""
+    read, narrowing or unlink: its bytes and its mode stay as they were. Once it is this user's it is still refused
+    while open to group and others (C3: never narrowed); the user's own fix settles it."""
     state_dir = project.parent / "state"
     _database(_open(opened, project, state_dir)).close()
     subfolder = ProjectLayout(project.resolve()).state_subfolder(state_dir)
@@ -1028,6 +1102,9 @@ def test_a_state_file_another_user_owns_is_refused_never_narrowed_and_settles_on
     _refusal(opening, StateUnavailableReason.state_unsafe)
     assert connects == []
     assert {entry.name: (entry.read_bytes(), _mode(entry)) for entry in subfolder.iterdir()} == before
+    _refusal(_open(opened, project, state_dir), StateUnavailableReason.state_unsafe)
+    assert _mode(target) == 0o666
+    target.chmod(0o600)  # the user's fix
     _database(_open(opened, project, state_dir))
     assert _mode(target) == 0o600
 
@@ -1128,9 +1205,10 @@ def test_a_reset_holds_the_folder_lock_exclusively(
     opening = _open(opened, project)
     monkeypatch.undo()
     assert _codes(opening) == [("state.database_reset", "info")]
-    assert len(shared_refused) == 4 and all(shared_refused)
-    # The sidecars go first, so no moment has a sidecar without the file it belongs to.
-    assert unlinked == [*_SIDECARS, "state.sqlite"]
+    assert len(shared_refused) == 5 and all(shared_refused)
+    # C8: the intent is persisted first, then the database goes before its sidecars, and the intent last; a stop
+    # anywhere leaves the intent, and the next open completes the reset.
+    assert unlinked == ["state.sqlite", *_SIDECARS, "state.sqlite.reset"]
 
 
 def test_a_check_that_fails_once_and_passes_on_a_fresh_connection_is_unavailable(

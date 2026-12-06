@@ -105,10 +105,14 @@ from benchhand_core.storage import ancestry
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import (
     PATH_REFUSED,
+    Entry,
     Folder,
+    Kind,
+    Need,
     PathRefusal,
     RootName,
     SafeRoot,
+    chain_entry,
     refusal,
     relative_parts,
 )
@@ -855,7 +859,7 @@ class _Owned:
         changed = self.placed(self.name)
         if changed is not None:
             return changed
-        stopped = _Removal(budgets).empty(self.folder.held, 0)
+        stopped = _Removal(budgets, acting=True, owned=True).empty(self.folder.held, 0)
         if stopped is not None:
             return stopped
         changed = self.placed(self.name)
@@ -917,16 +921,30 @@ def _fresh(fd: int, found: os.stat_result) -> bool:
         return next(iter(listing), None) is None
 
 
+_TREE = Kind.FILE | Kind.FOLDER
+
+
+def _leaf(held: ancestry.Held, name: str, kind: Kind = _TREE) -> Entry | None:
+    """The entry `name` in the last folder of `held`, through the primitive for `REMOVE` at writer trust, None
+    when it is gone. Its no-follow identity and its full leaf check (type, owner, mode, ACL, `st_dev`, mount) run
+    here; one that fails raises `EntryRefused`, an `ancestry.Breach`, and is kept (finding 1, Q13)."""
+    got = chain_entry(held, name, kind, Need.REMOVE)
+    return got if isinstance(got, Entry) else None
+
+
 class _Removal:
     """A bounded removal of a held folder's entries: the walk's depth and entry budgets, counted afresh."""
 
-    def __init__(self, budgets: Budgets) -> None:
+    def __init__(self, budgets: Budgets, *, acting: bool = False, owned: bool = False) -> None:
         self.budgets = budgets
+        self.acting = acting
+        self.owned = owned
         self.seen = 0
 
     def empty(self, held: ancestry.Held, depth: int) -> Finding | None:
-        """Remove every entry of the last folder of `held`, `depth` levels below the folder removed, under
-        `ancestry.mutating` with that folder's chain, which checks it before it is listed."""
+        """The act pass over one folder, a batch (Q13): `ancestry.mutating` of the folder's chain once, on the
+        descriptor this pass acquired itself, then each leaf's own identity and leaf check immediately before its
+        own `unlinkat` on that descriptor."""
         with ancestry.mutating(held):
             names = self._names(held.fd)
             if isinstance(names, Finding):
@@ -938,9 +956,10 @@ class _Removal:
         return None
 
     def count(self, held: ancestry.Held, depth: int) -> Finding | None:
-        """Walk the tree below the last folder of `held` against the budgets and remove nothing: each folder passes
-        the guarded walk (`ancestry.check`) before it is listed, each listing counts its entries as it takes them and
-        stops at the first past `max_walk_entries`, and a folder past `max_walk_depth` stops it."""
+        """The plan pass: walk the tree below the last folder of `held` against the budgets and remove nothing.
+        Each folder passes the guarded walk (`ancestry.check`) before it is listed, each entry passes its leaf
+        check, each listing counts its entries as it takes them and stops at the first past `max_walk_entries`,
+        and a folder past `max_walk_depth` stops it."""
         ancestry.check(held)
         names = self._names(held.fd)
         if isinstance(names, Finding):
@@ -952,19 +971,25 @@ class _Removal:
         return None
 
     def _count_entry(self, held: ancestry.Held, name: str, depth: int) -> Finding | None:
-        try:
-            found = os.stat(name, dir_fd=held.fd, follow_symlinks=False)
-        except FileNotFoundError:
+        entry = _leaf(held, name)
+        if entry is None:
             return None
-        if not stat.S_ISDIR(found.st_mode):
-            return None
+        with entry:
+            if not stat.S_ISDIR(entry.found.st_mode):
+                return None
+            return self._descend(held, name, entry.found, depth)
+
+    def _descend(self, held: ancestry.Held, name: str, found: os.stat_result, depth: int) -> Finding | None:
+        """The folder `name`, entered without following a link and compared with `found`, walked by this pass:
+        the act pass empties it (`empty`), the plan pass counts it (`count`)."""
         if depth + 1 > self.budgets.max_walk_depth:
-            return _exceeded(MAX_WALK_DEPTH, "removal").finding
+            return _exceeded(MAX_WALK_DEPTH, "cleanup" if self.acting else "removal").finding
         child = os.open(name, _FOLDER_FLAGS, dir_fd=held.fd)
         try:
             if _identity(os.fstat(child)) != _identity(found):
-                return _moved()
-            return self.count(held.below((child,), (name,)), depth + 1)
+                return _changed() if self.acting else _moved()
+            walk = self.empty if self.acting else self.count
+            return walk(held.below((child,), (name,)), depth + 1)
         finally:
             os.close(child)
 
@@ -979,27 +1004,43 @@ class _Removal:
         return names
 
     def _remove(self, held: ancestry.Held, name: str, depth: int) -> Finding | None:
-        """Remove `name` in the last folder of `held`: anything but a folder with `unlinkat`, a link as the link
-        itself, and a folder, entered without following a link, emptied and then removed."""
-        fd = held.fd
-        found = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        if not stat.S_ISDIR(found.st_mode):
-            os.unlink(name, dir_fd=fd)
+        """Remove `name` in the last folder of `held`, its leaf check run right before its own unlink: a file by
+        `unlinkat`, a folder entered without following a link, emptied as its own batch, then removed under a fresh
+        `ancestry.mutating` of this folder. A link, FIFO, device or socket, and a leaf another user owns or could
+        write, refuses and is kept (finding 1).
+
+        `owned`: this call's own assembly (`_Owned.remove`), in the folder it made exactly 0700 and holds by
+        identity, where only this user could have put an entry (FR-063): a leaf that isn't a folder is removed as
+        its own name, a link as the link, never opened."""
+        if self.owned:
+            try:
+                found = os.stat(name, dir_fd=held.fd, follow_symlinks=False)
+                if not stat.S_ISDIR(found.st_mode):
+                    os.unlink(name, dir_fd=held.fd)
+                    return None
+            except FileNotFoundError:
+                return None  # a name already gone is left gone
+        entry = _leaf(held, name)
+        if entry is None:
             return None
-        if depth + 1 > self.budgets.max_walk_depth:
-            return _exceeded(MAX_WALK_DEPTH, "cleanup").finding
-        child = os.open(name, _FOLDER_FLAGS, dir_fd=fd)
-        try:
-            if _identity(os.fstat(child)) != _identity(found):
-                return _changed()
-            stopped = self.empty(held.below((child,), (name,)), depth + 1)
-        finally:
-            os.close(child)
+        with entry:
+            if not stat.S_ISDIR(entry.found.st_mode):
+                entry.unlink()
+                return None
+            stopped = self._descend(held, name, entry.found, depth)
         if stopped is not None:
             return stopped
-        # Same-owner identity is where this check stops: a same-user process counts as the user (FR-063).
-        os.rmdir(name, dir_fd=fd)
-        return None
+        return _remove_emptied(held, name)
+
+
+def _remove_emptied(held: ancestry.Held, name: str) -> None:
+    """The `rmdir` of an emptied folder, under a fresh `ancestry.mutating` of its parent and a fresh leaf check."""
+    with ancestry.mutating(held):
+        emptied = _leaf(held, name, Kind.FOLDER)
+        if emptied is not None:
+            with emptied:
+                emptied.unlink()
+    return None
 
 
 class WalkStopped(Exception):
@@ -1023,29 +1064,48 @@ def listed(chain: ancestry.Held, budgets: Budgets) -> list[str]:
     return names
 
 
+def remove_folders(folder: Folder, names: tuple[str, ...], budgets: Budgets) -> None:
+    """Remove the existing folders `names` in `folder` and everything in them: a read-only plan pass over every
+    tree first (each folder checked before it is listed, each leaf through the primitive, the budgets counted
+    across all of them), then the act pass in held-descriptor batches (Q13). A leaf that fails its rules raises
+    `ancestry.Breach` before anything is removed in the plan, or at that leaf in the act, and is kept; a budget or
+    an entry moved while held raises `WalkStopped`. A name already gone is left gone; a retry once the cause is
+    fixed removes what is left."""
+    _remove_trees(folder.held, names, budgets)
+
+
 def remove_folder(chain: ancestry.Held, name: str, budgets: Budgets) -> None:
-    """Remove the existing folder `name` in the last folder of `chain` and everything in it, through the bounded
-    descriptor walker (`_Removal`); a name already gone is left gone. The folder is opened without following a
-    link, must be the entry its no-follow `stat` found, and passes the guarded walk of an existing child
-    (`ancestry.check_child`) before it is listed. The whole tree is then walked and counted against `budgets`, the
-    registry's `storage.max_walk_entries` and `storage.max_walk_depth`, each folder checked before it is listed
-    and each listing stopped at the first entry past the entry budget, and only a tree inside both is removed,
-    every unlink and `rmdir` under `ancestry.mutating` with the chain of the folder it changes. A folder another
-    local user could change raises `ancestry.Breach`; a budget, or an entry moved while it was held, raises
-    `WalkStopped`. Either way what is left stays, so a retry once the folder is fixed removes it."""
-    try:
-        found = os.stat(name, dir_fd=chain.fd, follow_symlinks=False)
-        fd = os.open(name, _FOLDER_FLAGS, dir_fd=chain.fd)
-    except FileNotFoundError:
-        return
-    try:
-        if _identity(os.fstat(fd)) != _identity(found):
-            raise WalkStopped(_moved())
-        held = chain.below((fd,), (name,))  # `count` walks it, `ancestry.check`, before anything is listed
-        stopped = _Removal(budgets).count(held, 0) or _Removal(budgets).empty(held, 0)
-        if stopped is not None:
-            raise WalkStopped(stopped)
-    finally:
-        os.close(fd)
-    with ancestry.mutating(chain), contextlib.suppress(FileNotFoundError):
-        os.rmdir(name, dir_fd=chain.fd)
+    """COMPAT (PENDING_P2B): the old signature, for `flow/commits.py` and `record/store.py`, which still hold a raw
+    chain. Routed through the same primitive plan and act as `remove_folders`, never the old unguarded walk."""
+    _remove_trees(chain, (name,), budgets)
+
+
+def _remove_trees(chain: ancestry.Held, names: tuple[str, ...], budgets: Budgets) -> None:
+    plan = _Removal(budgets)
+    for name in names:
+        _tree_pass(chain, name, lambda held: plan.count(held, 0))
+    for name in names:
+        removal = _Removal(budgets, acting=True)
+        if _tree_pass(chain, name, lambda held, removal=removal: removal.empty(held, 0)):
+            _remove_emptied(chain, name)
+
+
+def _tree_pass(chain: ancestry.Held, name: str, walk: Callable[[ancestry.Held], Finding | None]) -> bool:
+    """`walk` over the folder `name` held through the primitive; False when it is gone."""
+    entry = _leaf(chain, name, Kind.FOLDER)
+    if entry is None:
+        return False
+    with entry:
+        try:
+            fd = os.open(name, _FOLDER_FLAGS, dir_fd=chain.fd)
+        except FileNotFoundError:
+            return False
+        try:
+            if _identity(os.fstat(fd)) != _identity(entry.found):
+                raise WalkStopped(_moved())
+            stopped = walk(chain.below((fd,), (name,)))
+            if stopped is not None:
+                raise WalkStopped(stopped)
+        finally:
+            os.close(fd)
+    return True

@@ -124,6 +124,8 @@ _GUARDED_HELPERS = {
             "_write_marker",
             "_database_file",
             "_remove_database",
+            "_write_intent",
+            "_intent_present",
             "_claim_subfolder",
             "_check_sidecars",
             "_prepared",

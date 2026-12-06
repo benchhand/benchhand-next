@@ -49,6 +49,7 @@ __all__ = [
     "Entry",
     "EntryRefused",
     "EntryTooLarge",
+    "Grant",
     "Identity",
     "Kind",
     "Need",
@@ -70,6 +71,7 @@ UNBOUND = "was proved for another folder, name or operation, so it doesn't autho
 NOT_ABSENT = "was not proved absent by a writer's checked lookup"
 TOO_LARGE = "is larger than its bound"
 CLOSED = "its folder was closed"
+UNGRANTED = "has no authorized destination; a held folder alone never authorizes a change"
 
 
 class Kind(enum.Flag):
@@ -200,7 +202,7 @@ def _platform() -> str:
 def _rules(kind: Kind, need: Need) -> ancestry.LeafRules:
     strict = bool(need & (Need.STATE | Need.LOCK))
     return ancestry.LeafRules(
-        owner_only=bool(need & Need.STATE),
+        owner_only=strict,
         private=strict and kind is Kind.FILE,
         any_acl=strict,
         single_link=strict,
@@ -216,6 +218,37 @@ class Place:
 
     chain: ancestry.Held
     parts: tuple[str, ...] = ()
+
+
+_MINT = object()  # held by storage/paths.py, the only minter of a `Grant` (C9)
+
+
+class Grant:
+    """An authorized destination: one name in a held folder, for the destination `ops` the root's access allowed
+    for it. Only `storage.paths` mints one (`paths._grant`); a raw `ancestry.Held` never authorizes a rename or a
+    link (C9)."""
+
+    __slots__ = ("name", "ops", "place")
+    place: Place
+    name: str
+    ops: Need
+
+    def __init__(self, place: Place, name: str, ops: Need, *, key: object) -> None:
+        if key is not _MINT:
+            raise TypeError("a Grant is minted only by storage.paths")
+        object.__setattr__(self, "place", place)
+        object.__setattr__(self, "name", validate_name(name, place.parts))
+        object.__setattr__(self, "ops", ops)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a Grant is read-only")
+
+
+def _granted(into: object, op: Need, parts: tuple[str, ...]) -> Grant:
+    """`into` if it is a minted `Grant` holding `op`; `EntryRefused` for anything else, a raw `Held` included."""
+    if not isinstance(into, Grant) or op not in into.ops:
+        raise EntryRefused(parts, UNGRANTED)
+    return into
 
 
 @dataclass(frozen=True)
@@ -515,29 +548,38 @@ class Entry:
             except OSError as error:
                 raise EntryRefused(held.parts, ancestry.MOVED, ancestry._errno_name(error.errno)) from None
 
-    def rename(self, into: ancestry.Held, name: str, *, replacing: Entry | ProvenAbsent) -> None:
-        """Move this entry to `name` in the last folder of `into`: over `replacing`, an entry acquired there for
-        `REPLACE`, or never over anything when `replacing` is a writer's absence of that very name."""
+    def rename(self, into: Grant, *, replacing: Entry | ProvenAbsent) -> None:
+        """Move this entry to the granted name in the granted folder: over `replacing`, an entry acquired there
+        for `REPLACE`, or never over anything when `replacing` is a writer's absence of that very name. `into` must
+        be a `Grant` from `storage.paths` for `MOVE`; a raw folder chain refuses (C9)."""
         held = self._require(Need.MOVE)
-        validate_name(name, held.parts[:-1])
-        _bound(into, name, replacing, held.parts)
-        with ancestry.mutating(held.parent, into):
+        grant = _granted(into, Need.MOVE, held.parts)
+        folder, name = grant.place.chain, grant.name
+        _bound(folder, name, replacing, held.parts)
+        with ancestry.mutating(held.parent, folder):
             _placed(held.parent, held.name, held.found, held.parts)
             if isinstance(replacing, Entry):
                 target = replacing._require(Need.REPLACE)
-                _placed(into, name, target.found, target.parts)
-                _act(os.rename, held, name, into)
+                _placed(folder, name, target.found, target.parts)
+                _act(os.rename, held, name, folder)
             else:
-                bundles.rename_noreplace(held.parent, held.name, into, name)
+                bundles.rename_noreplace(held.parent, held.name, folder, name)
 
-    def link(self, into: ancestry.Held, name: str, *, absent: ProvenAbsent) -> None:
-        """A second name `name` for this file in the last folder of `into`, where `absent` proved it free."""
+    def link(self, into: Grant, *, absent: ProvenAbsent) -> None:
+        """A second name for this file, the granted name in the granted folder, where `absent` proved it free.
+        `into` must be a `Grant` from `storage.paths` for `LINK` (C9)."""
         held = self._require(Need.LINK)
-        validate_name(name, held.parts[:-1])
-        _bound(into, name, absent, held.parts)
-        with ancestry.mutating(held.parent, into):
+        grant = _granted(into, Need.LINK, held.parts)
+        folder, name = grant.place.chain, grant.name
+        _bound(folder, name, absent, held.parts)
+        with ancestry.mutating(held.parent, folder):
             _placed(held.parent, held.name, held.found, held.parts)
-            _act(os.link, held, name, into)
+            _act(os.link, held, name, folder)
+
+    def open_read(self) -> int:
+        """`READ`: a blocking read-only descriptor on the same inode; the caller closes it."""
+        held = self._require(Need.READ)
+        return self._reopen(held, write=False)
 
     @contextlib.contextmanager
     def lock(self, how: int) -> Iterator[None]:

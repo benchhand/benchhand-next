@@ -65,6 +65,10 @@ def _acquired(place: Place, name: str, need: Need, kind: Kind = Kind.FILE) -> En
     return got
 
 
+def _grant(place: Place, name: str, ops: Need = Need.MOVE) -> _entries.Grant:
+    return _entries.Grant(place, name, ops, key=_entries._MINT)
+
+
 def _setfacl(path: Path, spec: str) -> None:
     if shutil.which("setfacl") is None:
         pytest.skip("setfacl is not installed")
@@ -138,8 +142,20 @@ def test_an_absence_of_another_name_does_not_authorize_a_rename(place: Place, ro
     absent_c = acquire(place, "c", Kind.FILE, Need.REPLACE, Trust.WRITER)
     assert isinstance(absent_c, ProvenAbsent)
     with _acquired(place, "a", Need.MOVE) as entry, pytest.raises(EntryRefused) as refused:
-        entry.rename(place.chain, "b", replacing=absent_c)
+        entry.rename(_grant(place, "b"), replacing=absent_c)
     assert refused.value.why == _entries.UNBOUND
+    assert sorted(os.listdir(root)) == ["a"]
+
+
+def test_a_raw_folder_chain_never_authorizes_a_rename(place: Place, root: Path) -> None:
+    """C9: a raw `ancestry.Held` destination refuses; only a `Grant` minted by `storage.paths` authorizes."""
+    _file(root, "a")
+    absent = acquire(place, "b", Kind.FILE, Need.REPLACE, Trust.WRITER)
+    with _acquired(place, "a", Need.MOVE) as entry, pytest.raises(EntryRefused) as refused:
+        entry.rename(place.chain, replacing=absent)  # type: ignore[arg-type]
+    assert refused.value.why == _entries.UNGRANTED
+    with pytest.raises(TypeError):
+        _entries.Grant(place, "b", Need.MOVE, key=object())
     assert sorted(os.listdir(root)) == ["a"]
 
 
@@ -154,7 +170,7 @@ def test_a_receipt_from_another_folder_does_not_authorize_a_replace(place: Place
     try:
         elsewhere = _acquired(Place(other_chain, ("other",)), "b", Need.REPLACE)
         with elsewhere, _acquired(place, "a", Need.MOVE) as entry, pytest.raises(EntryRefused) as refused:
-            entry.rename(place.chain, "b", replacing=elsewhere)
+            entry.rename(_grant(place, "b"), replacing=elsewhere)
     finally:
         other_chain.close()
     assert refused.value.why == _entries.UNBOUND
@@ -168,7 +184,7 @@ def test_an_absence_proved_for_removal_does_not_authorize_a_replace(place: Place
     absent = acquire(place, "b", Kind.FILE, Need.REMOVE, Trust.WRITER)
     assert isinstance(absent, ProvenAbsent)
     with _acquired(place, "a", Need.MOVE) as entry, pytest.raises(EntryRefused) as refused:
-        entry.rename(place.chain, "b", replacing=absent)
+        entry.rename(_grant(place, "b"), replacing=absent)
     assert refused.value.why == _entries.UNBOUND
     assert sorted(os.listdir(root)) == ["a"]
 
@@ -178,7 +194,7 @@ def test_a_bound_absence_authorizes_the_no_replace_rename(place: Place, root: Pa
     absent = acquire(place, "b", Kind.FILE, Need.REPLACE, Trust.WRITER)
     assert isinstance(absent, ProvenAbsent)
     with _acquired(place, "a", Need.MOVE) as entry:
-        entry.rename(place.chain, "b", replacing=absent)
+        entry.rename(_grant(place, "b"), replacing=absent)
     assert sorted(os.listdir(root)) == ["b"]
 
 
@@ -290,7 +306,7 @@ def test_replace_over_a_checked_destination_moves(place: Place, root: Path) -> N
     _file(root, "a", data=b"new")
     _file(root, "b", data=b"old")
     with _acquired(place, "b", Need.REPLACE) as target, _acquired(place, "a", Need.MOVE) as source:
-        source.rename(place.chain, "b", replacing=target)
+        source.rename(_grant(place, "b"), replacing=target)
     assert sorted(os.listdir(root)) == ["b"]
     assert (root / "b").read_bytes() == b"new"
 

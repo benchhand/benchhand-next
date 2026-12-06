@@ -21,17 +21,44 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
-import stat
 from collections.abc import Iterator
 
 from benchhand_core.storage import ancestry
+from benchhand_core.storage.paths import Entry, EntryRefused, Kind, Need, Trust, chain_entry
 
 FENCE_MODE = 0o600  # the fence file holds no data; only its owner opens it
-_OPEN = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+_CREATE = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 class FenceNotRegularError(OSError):
     """The fence's name holds a link or something other than a regular file."""
+
+
+def _fence_entry(folder: ancestry.Held, name: str, need: Need, trust: Trust) -> Entry | None:
+    """The existing fence `name` through the primitive, None when absent. A link or anything but a regular file
+    gives `FenceNotRegularError`; a fence that fails the writer's rules (another owner, a group or other bit, an
+    ACL grant, a second link) raises `EntryRefused` and its mode is left as found (row 42)."""
+    try:
+        got = chain_entry(folder, name, Kind.FILE, need, trust)
+    except EntryRefused as refused:
+        if refused.why == ancestry.LEAF_KIND:
+            raise FenceNotRegularError("the fence is not a regular file") from None
+        raise
+    return got if isinstance(got, Entry) else None
+
+
+def _made(folder: ancestry.Held, name: str) -> None:
+    """A new fence `name`, `O_CREAT|O_EXCL` and exactly `FENCE_MODE` through its own handle; an existing name is
+    left for the next lookup to check."""
+    with ancestry.mutating(folder):
+        try:
+            fd = os.open(name, _CREATE, FENCE_MODE, dir_fd=folder.fd)
+        except FileExistsError:
+            return
+        try:
+            os.fchmod(fd, FENCE_MODE)  # this create's own file: the umask never decides its mode
+        finally:
+            os.close(fd)
 
 
 @contextlib.contextmanager
@@ -39,45 +66,35 @@ def file_fence(folder: ancestry.Held, name: str, *, wait: bool = True) -> Iterat
     """Hold an exclusive `flock` on the regular file `name` in the last folder of `folder`, waiting for it; with
     `wait` off, `BlockingIOError` when another open holds it.
 
-    The file is created, mode `FENCE_MODE`, when it is missing, and opened without following a link, under
-    `ancestry.mutating`: below a folder another local user could change it raises `ancestry.Breach` and nothing
-    is made. A link or a file that isn't regular gives `FenceNotRegularError`. The file is never removed."""
-    with ancestry.mutating(folder):
-        fd = os.open(name, _OPEN, FENCE_MODE, dir_fd=folder.fd)
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise FenceNotRegularError("the fence is not a regular file")
-            os.fchmod(fd, FENCE_MODE)
-        except BaseException:
-            os.close(fd)
-            raise
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
-
-
-_READ_OPEN = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    An existing fence is acquired through the primitive for `LOCK` and must be this user's, mode with no group or
+    other bit, no ACL grant and one link; it is never chmodded. An absent one is created with `O_EXCL` and mode
+    `FENCE_MODE` under `ancestry.mutating`, then acquired the same way. Below a folder another local user could
+    change it raises `ancestry.Breach` and nothing is made. The file is never removed."""
+    entry = _fence_entry(folder, name, Need.LOCK, Trust.WRITER)
+    if entry is None:
+        _made(folder, name)
+        entry = _fence_entry(folder, name, Need.LOCK, Trust.WRITER)
+        if entry is None:
+            raise FenceNotRegularError("the fence is not a regular file")
+    with entry, entry.lock(fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB):
+        yield
 
 
 @contextlib.contextmanager
 def shared_file_fence(folder_fd: int, name: str) -> Iterator[bool]:
     """Hold a shared `flock` on the regular file `name` in the folder `folder_fd`, waiting for it, and give True;
-    give False, holding nothing, when the file is absent. A reader's fence: it opens the file read-only, creates
-    nothing and changes no mode, so it needs no write access. A link or a file that isn't regular gives
-    `FenceNotRegularError`."""
-    try:
-        fd = os.open(name, _READ_OPEN, dir_fd=folder_fd)
-    except FileNotFoundError:
+    give False, holding nothing, when the file is absent. A reader's fence: acquired through the primitive at view
+    trust for `READ`, it creates nothing and changes no mode. A link or a file that isn't regular gives
+    `FenceNotRegularError`.
+
+    COMPAT (PENDING_P2B): `record/store.py` still passes a descriptor; p2b passes a `Folder`."""
+    entry = _fence_entry(ancestry.Held((folder_fd,), (), 1), name, Need.READ, Trust.VIEW)
+    if entry is None:
         yield False
         return
+    with entry:
+        fd = entry.open_read()
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise FenceNotRegularError("the fence is not a regular file")
         fcntl.flock(fd, fcntl.LOCK_SH)
         try:
             yield True

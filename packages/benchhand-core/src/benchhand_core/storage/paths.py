@@ -94,18 +94,39 @@ from typing import Self
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
-from benchhand_core.storage import ancestry
+from benchhand_core.storage import _entries, ancestry
+from benchhand_core.storage._entries import (
+    MUTATING,
+    Entry,
+    EntryRefused,
+    Grant,
+    Kind,
+    Need,
+    Place,
+    ProvenAbsent,
+    Trust,
+    ViewAbsent,
+)
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
     "PATH_REFUSED",
+    "Entry",
+    "EntryRefused",
     "Folder",
     "GitFile",
+    "Grant",
+    "Kind",
+    "Need",
     "PathRefusal",
     "ProjectAnchor",
+    "ProvenAbsent",
     "RootName",
     "SafeRoot",
     "StateAnchor",
+    "Trust",
+    "ViewAbsent",
+    "chain_entry",
     "open_git_target",
     "relative_parts",
 ]
@@ -673,6 +694,52 @@ _ACCESS: dict[RootName, Callable[[_Op, tuple[str, ...]], bool]] = {
 
 # The roots whose folders a walk from the anchor may create; `hw/` and `.git` are only ever read.
 _CREATABLE = frozenset(set(RootName) - {RootName.legacy, RootName.git})
+
+
+def _permits(root: RootName, op: _Op, parts: tuple[str, ...]) -> bool:
+    """The single access predicate (`_ACCESS`): whether `root` allows `op` on `parts` below it."""
+    return _ACCESS[root](op, parts)
+
+
+# What each `Need` bit asks of the root's access for the entry itself (design note section 2.1).
+_NEED_OPS: tuple[tuple[Need, _Op], ...] = (
+    (Need.READ, _Op.read),
+    (Need.REMOVE, _Op.remove),
+    (Need.MOVE, _Op.remove),
+    (Need.REPLACE, _Op.write),
+    (Need.LINK, _Op.read),
+    (Need.LOCK, _Op.write),
+    (Need.STATE, _Op.write),
+)
+# The roots that hold user documents, read as content (type and no-follow only); every other root is storage's own.
+_CONTENT_ROOTS = frozenset({RootName.design, RootName.design_flow, RootName.legacy, RootName.git})
+
+
+def _root_trust(name: RootName) -> Trust:
+    return Trust.CONTENT if name in _CONTENT_ROOTS else Trust.WRITER
+
+
+def _ops(need: Need) -> list[_Op]:
+    return [op for bit, op in _NEED_OPS if bit in need]
+
+
+def _grant(place: Place, name: str, ops: Need) -> Grant:
+    """The one minter of a `Grant` (C9): the caller has run `_permits` for `name` and every op in `ops`."""
+    return Grant(place, name, ops, key=_entries._MINT)
+
+
+def chain_entry(
+    chain: ancestry.Held, name: str, kind: Kind, need: Need, trust: Trust = Trust.WRITER
+) -> Entry | ProvenAbsent | ViewAbsent:
+    """COMPAT (PENDING_P2B): the existing entry `name` in the last folder of a raw held `chain`, through the
+    primitive, for `storage.bounds` and `storage.fences`, whose callers in `flow/` and `record/` still pass a chain
+    or a descriptor. It checks every leaf as `Folder.entry` does and never authorizes a destination: a rename or a
+    link needs a `Grant`, which only a `Folder` mints. Raises `EntryRefused` (a `Breach`)."""
+    return _entries.acquire(Place(chain), name, kind, need, trust)
+
+
+# The roots whose folders a walk from the anchor may create; `hw/` and `.git` are only ever read.
+_CREATABLE = frozenset(set(RootName) - {RootName.legacy, RootName.git})
 # The roots that make `.benchhand/staging/`, which is made exactly 0700 (`ProjectAnchor._made_with_staging`).
 _MAKES_STAGING = frozenset({RootName.staging, RootName.machine})
 
@@ -738,7 +805,7 @@ class SafeRoot:
         self.close()
 
     def _allow(self, op: _Op, parts: tuple[str, ...]) -> None:
-        if not _ACCESS[self.name](op, parts):
+        if not _permits(self.name, op, parts):
             raise _Breach((*self._chain.prefix, *self._chain.names, *parts), _NO_ACCESS)
 
     def _refused(self, breach: _Breach) -> PathRefusal:
@@ -853,6 +920,52 @@ class Folder:
         self.root._allow(op, (*self.parts, part))
         return part, (*self._chain.prefix, *self._chain.names, part)
 
+    @property
+    def _place(self) -> Place:
+        return Place(self._chain.held, (*self._chain.prefix, *self._chain.names))
+
+    def entry(
+        self, name: str, kind: Kind, need: Need, trust: Trust | None = None
+    ) -> Entry | ProvenAbsent | ViewAbsent | PathRefusal:
+        """The existing entry `name` in this folder, checked by the primitive for `need` at `trust` (the root's own
+        trust when None), or its absence: a `ProvenAbsent` only for a writer. The root's access is checked for every
+        op `need` asks; a reader trust with a mutating need refuses here (C9) and again at use."""
+        try:
+            return self._acquire(name, kind, need, trust)
+        except _Breach as breach:
+            return self.root._refused(breach)
+
+    def _acquire(
+        self, name: str, kind: Kind, need: Need, trust: Trust | None = None
+    ) -> Entry | ProvenAbsent | ViewAbsent:
+        trust = _root_trust(self.root.name) if trust is None else trust
+        part = _entries.validate_name(name, self._place.parts)
+        if need & MUTATING and trust is not Trust.WRITER:
+            raise EntryRefused((*self._place.parts, part), _entries.NEEDS_WRITER)
+        for op in _ops(need):
+            self.root._allow(op, (*self.parts, part))
+        return _entries.acquire(self._place, part, kind, need, trust)
+
+    def _grant(self, name: str, ops: Need) -> Grant:
+        """A `Grant` for `name` in this folder as a destination of `ops`, after the root allowed a write of it."""
+        part, _shown = self._entry(_Op.write, name)
+        return _grant(self._place, part, ops)
+
+    def sync(self) -> None | PathRefusal:
+        """`fsync` this folder through a fresh read handle on the same inode, compared by identity."""
+        try:
+            self._chain.check()
+            fd = os.open(".", _FOLDER_FLAGS, dir_fd=self.fd)
+            try:
+                if _identity(os.fstat(fd)) != _identity(os.fstat(self.fd)):
+                    raise _Breach(self._place.parts, _REPLACED)
+                os.fsync(fd)
+            finally:
+                _close(fd)
+        except _Breach as breach:
+            return self.root._refused(breach)
+        return None
+
     def check(self) -> None | PathRefusal:
         """A refusal unless every held folder is still the one its name points at, from the anchor down."""
         try:
@@ -863,16 +976,19 @@ class Folder:
 
     def open(self, name: str) -> int | PathRefusal:
         """The regular file `name`, opened read-only without following a link; the caller closes the handle. A
-        link, a FIFO or anything but a regular file is refused before a byte is read."""
+        link, a FIFO or anything but a regular file is refused before a byte is read; on a root of storage's own,
+        the file also passes the writer's leaf rules (owner, no group or other write, no ACL write grant, mount)."""
         try:
             part, shown = self._entry(_Op.read, name)
             self._chain.check()
-            with _Guard(shown, _NOT_REGULAR):
-                fd = os.open(part, _READ_FLAGS, dir_fd=self.fd)
+            got = self._acquire(part, Kind.FILE, Need.READ)
+            if not isinstance(got, Entry):
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+            with got:
+                fd = got.open_read()
             try:
                 _regular(fd, shown)
                 self._chain.check()
-                os.set_blocking(fd, True)
             except BaseException:
                 _close(fd)
                 raise
@@ -960,6 +1076,11 @@ class Folder:
         The access is checked for `name`; the temporary file is this call's own and never outlives it."""
         try:
             part, shown = self._entry(_Op.write, name)
+            target = self._acquire(
+                part, Kind.FILE, Need.REPLACE, Trust.WRITER
+            )  # an existing target passes the leaf rules
+            if isinstance(target, Entry):
+                target.close()
             with ancestry.mutating(self._chain.held):
                 _replace_in(self._chain, part, shown, data)
         except _Breach as breach:
@@ -967,18 +1088,18 @@ class Folder:
         return None
 
     def remove(self, name: str) -> None | PathRefusal:
-        """The regular file or the empty folder `name`, removed; a link or anything else is refused."""
+        """The regular file or the empty folder `name`, removed through the primitive: the leaf passes the writer's
+        rules (owner, no group or other write, no ACL write grant, same mount) and is checked still the acquired
+        inode at the unlink; a link, a FIFO or anything else is refused and kept. An absent name raises
+        `FileNotFoundError`."""
         try:
-            part, shown = self._entry(_Op.remove, name)
+            self._entry(_Op.remove, name)
             self._chain.check()
-            found = os.stat(part, dir_fd=self.fd, follow_symlinks=False)
-            with ancestry.mutating(self._chain.held), _Guard(shown, _NOT_REGULAR):
-                if stat.S_ISDIR(found.st_mode):
-                    os.rmdir(part, dir_fd=self.fd)
-                elif stat.S_ISREG(found.st_mode):
-                    os.unlink(part, dir_fd=self.fd)
-                else:
-                    raise _Breach(shown, _NOT_REGULAR)
+            got = self._acquire(name, Kind.FILE | Kind.FOLDER, Need.REMOVE, Trust.WRITER)
+            if not isinstance(got, Entry):
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+            with got, ancestry.mutating(self._chain.held):
+                got.unlink()
             self._chain.check()
         except _Breach as breach:
             return self.root._refused(breach)
@@ -998,42 +1119,48 @@ class Folder:
         local user could change is refused and never linked (PR #207 round 5)."""
         return self._move(name, target, new_name, link=True)
 
-    def _linked_source(self, part: str, shown: tuple[str, ...], found: os.stat_result) -> None:
-        """`ancestry.check_child` of the existing regular file `part`, the one `found` stat'ed, below this folder."""
-        with _Guard(shown, _NOT_REGULAR):
-            fd = os.open(part, _READ_FLAGS, dir_fd=self.fd)
-        try:
-            held = os.fstat(fd)
-            if (held.st_dev, held.st_ino) != (found.st_dev, found.st_ino):
-                raise _Breach(shown, _REPLACED)
-            ancestry.check_child(self._chain.held, fd, part)
-        finally:
-            _close(fd)
-
     def _move(self, name: str, target: Folder, new_name: str, *, link: bool) -> None | PathRefusal:
-        """The rename or the link, under `ancestry.mutating` with both folders' chains."""
+        """The rename or the link through the primitive: the source and an existing destination each pass the
+        writer's leaf rules, the destination is a `Grant` of `target`, and an absent one is a writer's proof."""
         try:
-            part, shown = self._entry(_Op.read if link else _Op.remove, name)
-            new_part, new_shown = target._entry(_Op.write, new_name)
+            self._entry(_Op.read if link else _Op.remove, name)
+            target._entry(_Op.write, new_name)
             self._chain.check()
             target._chain.check()
-            found = os.stat(part, dir_fd=self.fd, follow_symlinks=False)
-            if not stat.S_ISREG(found.st_mode) and (link or not stat.S_ISDIR(found.st_mode)):
-                raise _Breach(shown, _NOT_REGULAR)
-            if not link:
-                _plain_or_absent(target.fd, new_part, new_shown)
+            if link:
+                self._link(name, target, new_name)
             else:
-                self._linked_source(part, shown, found)
-            with ancestry.mutating(self._chain.held, target._chain.held), _Guard(new_shown, _NOT_REGULAR):
-                if link:
-                    os.link(part, new_part, src_dir_fd=self.fd, dst_dir_fd=target.fd, follow_symlinks=False)
-                else:
-                    os.rename(part, new_part, src_dir_fd=self.fd, dst_dir_fd=target.fd)
+                self._rename(name, target, new_name)
             self._chain.check()
             target._chain.check()
         except _Breach as breach:
             return self.root._refused(breach)
         return None
+
+    def _source(self, name: str, kind: Kind, need: Need) -> Entry:
+        got = self._acquire(name, kind, need, Trust.WRITER)
+        if not isinstance(got, Entry):
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+        return got
+
+    def _rename(self, name: str, target: Folder, new_name: str) -> None:
+        with self._source(name, Kind.FILE | Kind.FOLDER, Need.MOVE) as source:
+            replacing = target._acquire(new_name, Kind.FILE | Kind.FOLDER, Need.REPLACE, Trust.WRITER)
+            if isinstance(replacing, ViewAbsent):  # a writer's lookup never gives one
+                raise EntryRefused(replacing.parts, _entries.NOT_ABSENT)
+            try:
+                source.rename(target._grant(new_name, Need.MOVE | Need.REPLACE), replacing=replacing)
+            finally:
+                if isinstance(replacing, Entry):
+                    replacing.close()
+
+    def _link(self, name: str, target: Folder, new_name: str) -> None:
+        with self._source(name, Kind.FILE, Need.LINK) as source:
+            absent = target._acquire(new_name, Kind.FILE | Kind.FOLDER, Need.REPLACE, Trust.WRITER)
+            if isinstance(absent, Entry):
+                absent.close()
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST))
+            source.link(target._grant(new_name, Need.LINK), absent=_entries.require_proven(absent))
 
 
 def _regular(fd: int, shown: tuple[str, ...]) -> None:

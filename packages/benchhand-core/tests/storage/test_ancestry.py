@@ -301,7 +301,7 @@ def test_a_link_from_a_file_others_can_write_is_refused_and_links_nothing(
             before = _tree(project)
             refused = source.link("kept", target, "linked")
             assert _tree(project) == before
-            _unprotected(refused, tmp_path, ancestry.SHARED, ".benchhand/staging/kept")
+            _unprotected(refused, tmp_path, ancestry.LEAF_SHARED, ".benchhand/staging/kept")
             kept.chmod(0o600)  # the operator's fix
             assert source.link("kept", target, "linked") is None
             assert (project / ".benchhand" / "sealed" / "linked").read_bytes() == b"kept\n"
