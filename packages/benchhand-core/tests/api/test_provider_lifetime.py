@@ -415,9 +415,15 @@ def test_a_status_record_that_is_not_exactly_ended_leaves_the_exit_unconfirmed(
     tmp_path: Path, providers: list[ProviderProcess], status: bytes
 ) -> None:
     provider = spawn(providers, python("pass"), project_root=tmp_path)
-    with provider._lock:  # the supervisor's own record, swapped for a malformed one
-        provider._read_status()
-        provider._status = status
+
+    def supervisor_done() -> bool:
+        with provider._lock:
+            return not provider._read_status()[0]  # its status fd ended: every record it sent is in
+
+    assert wait_until(supervisor_done, STARTUP_SECONDS)
+    assert provider._status == b"ended\n"  # the supervisor's own record, exact
+    with provider._lock:
+        provider._status = status  # swapped for a malformed one
     with pytest.raises(ExitUnconfirmed):
         provider.wait(STARTUP_SECONDS)
     with pytest.raises(ExitUnconfirmed):
