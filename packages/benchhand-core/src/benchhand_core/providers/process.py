@@ -4,23 +4,29 @@
 
 """One provider process: the job service's supervisor, the provider under it, and three pipes.
 
-`ProviderProcess` starts the job supervisor (`benchhand_core.jobs.supervisor`), which starts the
-provider in a process group of its own and kills that group when the provider ends, when this
-process ends however abruptly, or when it is asked to stop; should the supervisor itself be killed,
-its anchor kills the group (research R3, FR-024). The provider runs in the project root (FR-002)
-with exactly the allowlisted environment of research R17 (A-4): the supervisor execs it with that
-mapping, so nothing the supervisor's own interpreter adds reaches it. Standard error is read
-continuously into a ring of its last bytes (FR-004) and never parsed.
+`ProviderProcess` starts the job supervisor (`benchhand_core.jobs.supervisor`) in provider mode,
+which starts the provider in a process group of its own and kills that group when the provider
+ends, when this process ends however abruptly, or when it is asked to stop; should the supervisor
+itself be killed, its anchor kills the group (research R3, FR-024). The provider runs in the project
+root (FR-002) with exactly the allowlisted environment of research R17 (A-4): the supervisor execs
+it with that mapping and refuses any other. Standard error is read continuously into a ring of its
+last bytes (FR-004) and never parsed.
 
 Teardown (FR-024, FR-025). `kill()` and `close()` send SIGKILL to the provider's group and to the
-supervisor's, by the two group ids recorded at start, and reap the supervisor without blocking
-within `TEARDOWN_SECONDS`; past it they raise `subprocess.TimeoutExpired`. Every signal and every
-reap runs under one lock, and no signal follows the supervisor's reap. The provider's group is
-signalled only while its id is the provider's: while the supervisor runs (its anchor holds the id
-until the supervisor has killed the group), or once the supervisor died without reporting that it
-ended the group, while the provider's standard error is still open. A reap that finds the supervisor
-died that way kills the group first, so the provider never outlives the reap. A process that left
-the group with `setsid` is outside this guarantee (bead bhn-arv0).
+supervisor's, by the two group ids recorded at start, and reap the supervisor without blocking.
+Every signal and every reap runs under one lock, and no signal follows the supervisor's reap. A
+teardown returns only once the provider's exit is confirmed: the supervisor is reaped within
+`TEARDOWN_SECONDS` of the kill, standard error reaches its end of file within `TEARDOWN_SECONDS` of
+the reap, which comes once every process holding the pipe is gone, and every status record after
+the start was exactly `ended`. Anything else raises `ExitUnconfirmed`; a deadline that runs out
+means that something outlived the teardown, never a clean end. A failure of the stderr reader
+itself raises `StderrReaderFailed`, a kind of `ExitUnconfirmed`.
+
+The provider's group is signalled only while its id is the provider's: while the supervisor runs,
+or once the supervisor died without reporting that it ended the group, while the provider's
+standard error is still open. Ownership of the group is unfixed until bead bhn-arv0: these checks
+rest on the status and stderr pipes, not on the operating system, and this module does not claim
+them closed. A process that left the group with `setsid` is outside them too (bead bhn-arv0).
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ import os
 import select
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -38,25 +45,42 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO
 
-from benchhand_core.jobs.identity import require_posix
+from benchhand_core.jobs.identity import Unsupported, require_posix
 from benchhand_core.jobs.process import (
     DEFAULT_GRACE_SECONDS,
+    RECORD_BYTES,
     STOP_MARGIN_SECONDS,
     read_start,
     supervisor_argv,
 )
-from benchhand_core.jobs.supervisor import ENVIRONMENT_VARIABLE
+from benchhand_core.jobs.supervisor import ENVIRONMENT_VARIABLE, HOST_VARIABLES, INHERITED_VARIABLES
 
 STDERR_RING_BYTES = 64 * 1024  # STUB(bhn-mol-psm3.7): providers.stderr_ring_bytes, research R9's default
 STDERR_TAIL_BYTES = 4 * 1024  # STUB(bhn-mol-psm3.7): providers.stderr_tail_bytes, research R9's default
-TEARDOWN_SECONDS = 5.0  # from the kill to the supervisor's reap; past it the teardown raises
-READER_SECONDS = 8.0  # how long kill() waits for the stderr reader: half for end of file, then a drain
+# STUB(bhn-mol-psm3.7): the teardown deadline, for the reap after the kill and for the end of file
+# after the reap; past it the provider's exit is unconfirmed.
+TEARDOWN_SECONDS = 5.0
 _POLL_SECONDS = 0.01  # between two non-blocking reaps
+# STUB(bhn-arv0.1): native provider launch on macOS waits for OS-backed group ownership.
+DARWIN_REFUSAL = (
+    "benchhand does not start a provider natively on macOS yet; run benchhand in its container, "
+    "the safe default."
+)
 
-# Research R17: passed on when set in the host's own environment.
-INHERITED_VARIABLES = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR")
-# Research R17: the variables the host sets for a provider. No proxy variable and no secret (A-4).
-HOST_VARIABLES = frozenset({"BENCHHAND_ENV_KEY", "BENCHHAND_PROVIDER_FILES", "FREECADCMD", "QT_QPA_PLATFORM"})
+
+class ExitUnconfirmed(RuntimeError):
+    """The provider's exit could not be confirmed: a process may have outlived the teardown."""
+
+    message = "the provider's exit is unconfirmed: a process may have outlived the teardown"
+
+    def __init__(self) -> None:
+        super().__init__(self.message)
+
+
+class StderrReaderFailed(ExitUnconfirmed):
+    """The stderr reader failed or did not end, so it could not confirm the provider's exit."""
+
+    message = "the provider's stderr reader failed, so its exit is unconfirmed"
 
 
 def provider_environment(
@@ -96,14 +120,17 @@ class StderrRing:
         self._tail_bytes = tail_bytes
         self._buffer = bytearray()
         self._lock = threading.Lock()
-        self._stop_by: float | None = None
+        self._stopped = False
+        self._end_of_file = False
+        self._failed = False
         self._wake_read, self._wake_write = os.pipe()  # closing the write end wakes the reader
+        self._wake_open = True
         self._thread = threading.Thread(target=self._drain, name="provider-stderr", daemon=True)
         try:
             self._thread.start()
         except BaseException:
             os.close(self._wake_read)
-            os.close(self._wake_write)
+            self._close_wake()
             raise
 
     def _drain(self) -> None:
@@ -114,27 +141,34 @@ class StderrRing:
             while self._read_some(poller):
                 pass
         except OSError:
-            pass  # the pipe broke; what was read stays
+            self._failed = True  # the pipe broke; what was read stays
         finally:
             self._pipe.close()
             os.close(self._wake_read)
+            self._close_wake()
 
     def _read_some(self, poller: select.poll) -> bool:
-        """Read one chunk when the pipe has one. Whether to go on: not at end of file, and either
-        not stopped or stopped with data still waiting and time left to drain it."""
-        stop_by = self._stop_by
-        if stop_by is not None and time.monotonic() >= stop_by:
+        """Read one chunk when the pipe has one. Whether to go on: not at end of file, not stopped."""
+        ready = dict(poller.poll())
+        if self._stopped:
             return False
-        ready = dict(poller.poll(None if stop_by is None else 0))
         if self._pipe.fileno() not in ready:
-            return stop_by is None  # woken by stop(); the next round drains or ends
+            return True
         chunk = os.read(self._pipe.fileno(), self._ring_bytes)
         if not chunk:
+            self._end_of_file = True
             return False
         with self._lock:
             self._buffer += chunk
             del self._buffer[: -self._ring_bytes]
         return True
+
+    def _close_wake(self) -> None:
+        """Close the wake pipe's write end, exactly once, whichever path comes first."""
+        with self._lock:
+            if self._wake_open:
+                self._wake_open = False
+                os.close(self._wake_write)
 
     def contents(self) -> bytes:
         """Everything the ring holds: at most the last `ring_bytes` bytes."""
@@ -146,24 +180,28 @@ class StderrRing:
         with self._lock:
             return bytes(self._buffer[-self._tail_bytes :])
 
+    @property
+    def reached_end_of_file(self) -> bool:
+        """Whether the reader saw the pipe's end of file: every process holding it was gone."""
+        return self._end_of_file
+
+    @property
+    def failed(self) -> bool:
+        """Whether reading the pipe failed."""
+        return self._failed
+
     def wait_closed(self, timeout: float) -> bool:
         """Wait up to `timeout` seconds for the reader to end: at end of file, which comes once every
         process holding the pipe is gone, or after `stop()`. Whether it ended."""
         self._thread.join(timeout)
         return not self._thread.is_alive()
 
-    def stop(self, timeout: float = READER_SECONDS) -> bool:
-        """End the reader within `timeout` seconds. It waits half of that for end of file, which comes
-        once every process holding the pipe is gone. Should a process outside the provider's group
-        still hold the pipe, it then reads what the pipe holds for a quarter more, closes its read
-        end and ends. Whether it ended. Idempotent."""
-        if self.wait_closed(timeout / 2):
-            return True
-        with self._lock:
-            if self._stop_by is None:
-                self._stop_by = time.monotonic() + timeout / 4
-                os.close(self._wake_write)
-        return self.wait_closed(timeout / 2)
+    def stop(self, timeout: float = TEARDOWN_SECONDS) -> bool:
+        """End the reader now, whether or not the pipe is at end of file, and wait up to `timeout`
+        seconds for it. Whether it ended. Idempotent."""
+        self._stopped = True
+        self._close_wake()
+        return self.wait_closed(timeout)
 
 
 class ProviderProcess:
@@ -187,9 +225,11 @@ class ProviderProcess:
         host_variables: Mapping[str, str] | None = None,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
     ) -> None:
-        """Raises ValueError for a variable `provider_environment` refuses, and what
-        `subprocess.Popen` raises when the command cannot be executed, for example
-        FileNotFoundError or PermissionError."""
+        """Raises Unsupported on macOS, before any process starts (bead bhn-arv0.1); ValueError for
+        a variable `provider_environment` refuses; and what `subprocess.Popen` raises when the
+        command cannot be executed, for example FileNotFoundError or PermissionError."""
+        if sys.platform == "darwin":  # STUB(bhn-arv0.1)
+            raise Unsupported(DARWIN_REFUSAL)
         require_posix()
         if not command:
             raise ValueError("a provider process needs a command")
@@ -203,7 +243,7 @@ class ProviderProcess:
             # STUB(bhn-iqe2): SupervisedProcess has no pipes mode yet (ledger 010-M2), so this starts
             # the supervisor itself with SupervisedProcess's arguments; swap to the pipes mode.
             self._popen = subprocess.Popen(
-                supervisor_argv(grace_seconds, write_fd, self.command),
+                supervisor_argv(grace_seconds, write_fd, self.command, provider=True),
                 cwd=project_root,
                 env={**environment, ENVIRONMENT_VARIABLE: json.dumps(environment)},
                 stdin=subprocess.PIPE,
@@ -220,7 +260,8 @@ class ProviderProcess:
             os.close(write_fd)
         self._lock = threading.Lock()  # every signal and every reap
         self._status_fd: int | None = read_fd  # open until the supervisor's end of file
-        self._status = b""  # what the supervisor reported after its start
+        self._status = b""  # what the supervisor reported after its start, at most RECORD_BYTES
+        self._status_overflow = False
         self._supervisor_group = self._popen.pid  # it leads its own session
         self._provider_group: int | None = None
         self._ring: StderrRing | None = None
@@ -241,7 +282,7 @@ class ProviderProcess:
 
     def _abandon(self) -> None:
         """Undo a start that failed after the spawn: kill, reap, and close every fd."""
-        with suppress(subprocess.TimeoutExpired):
+        with suppress(ExitUnconfirmed):
             self._kill_and_reap()
         for pipe in (self._popen.stdin, self._popen.stdout):
             if pipe is not None:
@@ -257,55 +298,61 @@ class ProviderProcess:
         return self._popen.pid
 
     def wait(self, timeout: float | None = None) -> int:
-        """Wait for the provider to end and its group to be gone, reaping without blocking. Returns
-        the provider's status (a negative status is the signal that ended it); raises
-        subprocess.TimeoutExpired after `timeout` seconds."""
+        """Wait for the provider to end and its exit to be confirmed, reaping without blocking.
+        Returns the provider's status (a negative status is the signal that ended it). Raises
+        subprocess.TimeoutExpired when the supervisor is not reaped within `timeout` seconds, and
+        ExitUnconfirmed when its exit is not confirmed within TEARDOWN_SECONDS of the reap."""
         deadline = None if timeout is None else time.monotonic() + timeout
-        while (code := self._poll()) is None:
-            if deadline is not None and time.monotonic() >= deadline:
-                raise subprocess.TimeoutExpired(self.command, timeout or 0.0)
-            time.sleep(_POLL_SECONDS)
+        if (code := self._reap(deadline)) is None:
+            raise subprocess.TimeoutExpired("provider", timeout or 0.0)
+        self._confirm()
         return code
 
     def terminate(self) -> int:
         """Stop the provider: TERM to its group, KILL after the grace period, by the supervisor's
         rules, then `kill()` should the supervisor not end in time. Returns the provider's status
-        once its group is gone. Idempotent."""
+        once its exit is confirmed; raises ExitUnconfirmed otherwise. Idempotent."""
         with self._lock:
             if self._popen.returncode is None:
                 with suppress(ProcessLookupError):
                     os.kill(self._supervisor_group, signal.SIGTERM)  # unreaped, so still ours
         try:
-            code = self.wait(self.grace_seconds + STOP_MARGIN_SECONDS)
+            return self.wait(self.grace_seconds + STOP_MARGIN_SECONDS)
         except subprocess.TimeoutExpired:
             return self.kill()
-        self.stderr.stop()
-        return code
 
     def kill(self) -> int:
         """End the provider now: SIGKILL to its group and the supervisor's, a non-blocking reap of
-        the supervisor, and then the end of the stderr reader, which comes at the pipe's end of file
-        once the provider's whole group has exited. The provider is dead when this returns.
-        Holds the lock only for a signal or a reap, writes nothing and waits for no protocol reader,
-        so a provider that never reads its input and has filled its output cannot hold it up
-        (security review S6). Returns the supervisor's status. Raises subprocess.TimeoutExpired when
-        the supervisor is not reaped within TEARDOWN_SECONDS. Idempotent."""
+        the supervisor, and the confirmation of its exit: the stderr end of file, which comes once
+        the provider's whole group has exited, and an exact `ended` record or none. Holds the lock
+        only for a signal or a reap, writes nothing and waits for no protocol reader, so a provider
+        that never reads its input and has filled its output cannot hold it up (security review S6).
+        Returns the supervisor's status. Raises ExitUnconfirmed when the supervisor is not reaped
+        within TEARDOWN_SECONDS, leaving the reader running so that a later call can confirm the
+        exit; and ExitUnconfirmed, or StderrReaderFailed, when the exit is not confirmed after the
+        reap, ending the reader. Idempotent."""
         code = self._kill_and_reap()
-        self.stderr.stop()
+        self._confirm()
         return code
 
     def close(self) -> None:
-        """`kill()`, then close the caller's pipes before the stderr reader ends. The pipes and the
-        reader are closed even when the reap passed its deadline."""
+        """`kill()`, closing the caller's pipes before the exit is confirmed and ending the stderr
+        reader whatever happened. Raises what `kill()` raises, and StderrReaderFailed when the
+        reader does not end."""
         try:
-            self._kill_and_reap()
+            try:
+                self._kill_and_reap()
+            finally:
+                for pipe in (self.stdin, self.stdout):
+                    with suppress(OSError):
+                        pipe.close()
+            self._confirm()
         finally:
-            for pipe in (self.stdin, self.stdout):
-                with suppress(OSError):
-                    pipe.close()
-            self.stderr.stop()
+            reader_ended = self.stderr.stop()
             with self._lock:
                 self._close_status()
+        if not reader_ended:
+            raise StderrReaderFailed()
 
     def _kill_and_reap(self) -> int:
         with self._lock:
@@ -313,7 +360,34 @@ class ProviderProcess:
                 self._kill_provider_group()
                 with suppress(ProcessLookupError):
                     os.killpg(self._supervisor_group, signal.SIGKILL)  # its unreaped leader holds it
-        return self.wait(TEARDOWN_SECONDS)
+        if (code := self._reap(time.monotonic() + TEARDOWN_SECONDS)) is None:
+            raise ExitUnconfirmed()
+        return code
+
+    def _reap(self, deadline: float | None) -> int | None:
+        """Reap the supervisor without blocking until `deadline`. Its status, or None at the deadline."""
+        while (code := self._poll()) is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                return None
+            time.sleep(_POLL_SECONDS)
+        return code
+
+    def _confirm(self) -> None:
+        """Confirm the reaped supervisor's exit within TEARDOWN_SECONDS: the stderr reader at end of
+        file, and the status records after the start exactly `ended` or none. Otherwise end the
+        reader and raise."""
+        ring = self.stderr
+        if not ring.wait_closed(TEARDOWN_SECONDS):
+            if not ring.stop():
+                raise StderrReaderFailed()
+            raise ExitUnconfirmed()  # something still holds the pipe: it outlived the teardown
+        if ring.failed:
+            raise StderrReaderFailed()
+        with self._lock:
+            self._read_status()
+            confirmed = self._status_fd is None and self._status in (b"", b"ended\n")
+        if not (ring.reached_end_of_file and confirmed and not self._status_overflow):
+            raise ExitUnconfirmed()
 
     def _poll(self) -> int | None:
         """Reap the supervisor without blocking. One that died without ending the provider's group
@@ -338,14 +412,16 @@ class ProviderProcess:
         return not ended and self._ring is not None and not self._ring.wait_closed(0)
 
     def _read_status(self) -> tuple[bool, bool]:
-        """Whether the supervisor still runs (its status fd is open) and whether it reported that it
-        ended the provider's group. Reads without blocking."""
+        """Whether the supervisor still runs (its status fd is open) and whether it reported, in one
+        exact record, that it ended the provider's group. Reads without blocking, and keeps at most
+        RECORD_BYTES: more than that is malformed and confirms nothing."""
         if self._status_fd is not None:
             with suppress(BlockingIOError):
-                while chunk := os.read(self._status_fd, 64):
-                    self._status += chunk
+                while chunk := os.read(self._status_fd, RECORD_BYTES):
+                    self._status = (self._status + chunk)[: RECORD_BYTES + 1]
                 self._close_status()
-        return self._status_fd is not None, b"ended" in self._status.split()
+            self._status_overflow = self._status_overflow or len(self._status) > RECORD_BYTES
+        return self._status_fd is not None, self._status == b"ended\n" and not self._status_overflow
 
     def _close_status(self) -> None:
         if self._status_fd is not None:

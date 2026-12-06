@@ -6,6 +6,11 @@
 
 from __future__ import annotations
 
-from benchhand_core.providers.process import ProviderProcess, provider_environment
+from benchhand_core.providers.process import (
+    ExitUnconfirmed,
+    ProviderProcess,
+    StderrReaderFailed,
+    provider_environment,
+)
 
-__all__ = ["ProviderProcess", "provider_environment"]
+__all__ = ["ExitUnconfirmed", "ProviderProcess", "StderrReaderFailed", "provider_environment"]

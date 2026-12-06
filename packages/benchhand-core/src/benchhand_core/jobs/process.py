@@ -13,6 +13,7 @@ never signals a process group: the supervisor, which holds the group's id, does.
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -21,7 +22,13 @@ from pathlib import Path
 from typing import IO
 
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
-from benchhand_core.jobs.supervisor import SUPERVISOR_SCRIPT
+from benchhand_core.jobs.supervisor import PROVIDER_MODE, REFUSED, SUPERVISOR_SCRIPT
+
+RECORD_BYTES = 256  # the longest status record the supervisor sends, its newline included
+_STARTED = re.compile(rb"started ([1-9][0-9]{0,9})\n")
+_ERROR = re.compile(rb"error ([0-9]{1,5}) ([^\n]*)\n")
+MALFORMED_RECORD = "the supervisor sent a malformed status record"
+REFUSED_ENVIRONMENT = "the supervisor refused the provider's environment"
 
 DEFAULT_GRACE_SECONDS = 2.0  # TERM to KILL
 STOP_MARGIN_SECONDS = 5.0  # beyond the grace, for a stuck supervisor to end before it is killed
@@ -88,14 +95,18 @@ class SupervisedProcess:
         return stop_supervisor(self._popen, self.grace_seconds)
 
 
-def supervisor_argv(grace_seconds: float, status_fd: int, command: Sequence[str]) -> list[str]:
-    """The command line that starts `command` under the supervisor, owned by this process."""
+def supervisor_argv(
+    grace_seconds: float, status_fd: int, command: Sequence[str], *, provider: bool = False
+) -> list[str]:
+    """The command line that starts `command` under the supervisor, owned by this process. With
+    `provider`, the supervisor runs in provider mode and execs exactly the environment payload."""
     return [
         sys.executable,
         "-I",
         "-S",
         "-B",
         str(SUPERVISOR_SCRIPT),
+        *([PROVIDER_MODE] if provider else []),
         str(os.getpid()),
         str(grace_seconds),
         str(status_fd),
@@ -114,24 +125,29 @@ def await_start(supervisor: subprocess.Popen[bytes], status_fd: int, program: st
 def read_start(supervisor: subprocess.Popen[bytes], status_fd: int, program: str) -> int:
     """Read the supervisor's start report from `status_fd` and leave the fd open. Returns the id of
     the process group the command runs in. Raises OSError, with the errno the supervisor reported
-    when it has one, when the command did not start."""
+    when it has one, when the command did not start, and with a fixed message when the supervisor
+    refused the environment or sent anything but an exact record of at most RECORD_BYTES."""
     line = _read_line(status_fd)
-    kind, _, rest = line.partition(" ")
-    if kind == "started" and rest.isdecimal():
-        return int(rest)
+    if started := _STARTED.fullmatch(line):
+        return int(started.group(1))
+    if line and line != f"{REFUSED}\n".encode() and not _ERROR.fullmatch(line):
+        raise OSError(MALFORMED_RECORD)  # the caller kills the supervisor; waiting could block
     code = supervisor.wait()
-    number, _, message = rest.partition(" ")
-    if kind == "error" and number.isdecimal() and int(number) > 0:
-        raise OSError(int(number), message, program)
+    if line == f"{REFUSED}\n".encode():
+        raise OSError(REFUSED_ENVIRONMENT)
+    if (error := _ERROR.fullmatch(line)) and int(error.group(1)) > 0:
+        message = error.group(2).decode("utf-8", errors="replace")
+        raise OSError(int(error.group(1)), message, program)
     raise OSError(f"the supervisor ended with status {code} before it started {program}")
 
 
-def _read_line(fd: int) -> str:
-    """One line from `fd`, read a byte at a time so that nothing after it is consumed."""
+def _read_line(fd: int) -> bytes:
+    """One line from `fd` with its newline, read a byte at a time so that nothing after it is
+    consumed, and at most RECORD_BYTES: a longer line is returned cut short, without a newline."""
     data = bytearray()
-    while not data.endswith(b"\n") and (byte := os.read(fd, 1)):
+    while not data.endswith(b"\n") and len(data) < RECORD_BYTES and (byte := os.read(fd, 1)):
         data += byte
-    return data.decode("utf-8", errors="replace").strip()
+    return bytes(data)
 
 
 def stop_supervisor(supervisor: subprocess.Popen[bytes], grace_seconds: float) -> int:

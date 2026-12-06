@@ -22,11 +22,15 @@ It exits with the command's status, or dies of the same signal. Should the super
 killed outright, the anchor sees it go and kills the group; the anchor ignores TERM, INT and HUP so
 that a stop request to the group cannot take the anchor away before then.
 
-When the variable `BENCHHAND_SUPERVISED_ENVIRONMENT` is set, it holds the command's whole
-environment as a JSON object. The supervisor takes it out of its own environment and execs the
-command with exactly that mapping, so nothing its own interpreter added (a coerced `LC_CTYPE`, the
-macOS `__CF_USER_TEXT_ENCODING`) reaches the command. Without it the command inherits the
-supervisor's environment.
+When it is started with `--provider` before its owner, the supervisor is in provider mode: the
+variable `BENCHHAND_SUPERVISED_ENVIRONMENT` must hold the command's whole environment as a JSON
+object of strings to strings, every name in `PROVIDER_VARIABLES` (research R17). The supervisor
+execs the command with exactly that mapping, never merged with its own environment, so nothing its
+own interpreter added (a coerced `LC_CTYPE`, the macOS `__CF_USER_TEXT_ENCODING`) reaches the
+command. A missing, empty or malformed payload, one that names the variable itself, or a name
+outside the allowlist is refused before anything is started: the supervisor reports `refused` and
+exits with START_FAILED. Without `--provider` (a job) the supervisor never reads the variable, and
+the command inherits the supervisor's environment as it is.
 """
 
 from __future__ import annotations
@@ -47,12 +51,31 @@ ANCHOR_POLL_SECONDS = 0.25  # how often the anchor checks its supervisor
 START_FAILED = 127
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 ENVIRONMENT_VARIABLE = "BENCHHAND_SUPERVISED_ENVIRONMENT"
+PROVIDER_MODE = "--provider"
+REFUSED = "refused"
+# Research R17: passed on to a provider when set in the host's own environment.
+INHERITED_VARIABLES = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR")
+# Research R17: the variables the host sets for a provider. No proxy variable and no secret (A-4).
+HOST_VARIABLES = frozenset({"BENCHHAND_ENV_KEY", "BENCHHAND_PROVIDER_FILES", "FREECADCMD", "QT_QPA_PLATFORM"})
+PROVIDER_VARIABLES = frozenset(INHERITED_VARIABLES) | HOST_VARIABLES
 
 
-def _take_environment() -> dict[str, str] | None:
-    """The command's environment its owner passed, removed from the supervisor's own."""
-    encoded = os.environ.pop(ENVIRONMENT_VARIABLE, None)
-    return None if encoded is None else dict(json.loads(encoded))
+def provider_payload(encoded: str | None) -> dict[str, str] | None:
+    """The provider's environment decoded from `encoded`, or None when it must be refused: missing,
+    not JSON, not a non-empty object of strings to strings, or naming a variable outside
+    PROVIDER_VARIABLES (the payload's own variable is never in it)."""
+    if not encoded:
+        return None
+    try:
+        decoded = json.loads(encoded)
+    except ValueError:
+        return None
+    if not isinstance(decoded, dict) or not decoded:
+        return None
+    for name, value in decoded.items():
+        if name not in PROVIDER_VARIABLES or not isinstance(value, str):
+            return None
+    return decoded
 
 
 def _install_stop_handler() -> list[float]:
@@ -139,14 +162,24 @@ def _wait_for(
                 os.killpg(group, signal.SIGKILL)
 
 
-def supervise(owner: int, grace_seconds: float, status_fd: int, command: list[str]) -> None:
+def supervise(
+    owner: int, grace_seconds: float, status_fd: int, command: list[str], *, provider: bool = False
+) -> None:
     stopping = _install_stop_handler()
     if os.getppid() != owner:
         os._exit(START_FAILED)
-    environment = _take_environment()
+    environment = None
+    if provider:
+        environment = provider_payload(os.environ.get(ENVIRONMENT_VARIABLE))
+        if environment is None:
+            _report(status_fd, REFUSED)
+            os._exit(START_FAILED)
     anchor = _fork_anchor(status_fd)
     try:
-        child = subprocess.Popen(command, process_group=anchor, env=environment)
+        if environment is None:
+            child = subprocess.Popen(command, process_group=anchor)
+        else:
+            child = subprocess.Popen(command, process_group=anchor, env=environment)
     except OSError as error:
         _report(status_fd, f"error {error.errno or 0} {str(error.strerror or error).splitlines()[0]}")
         _end_group(anchor)
@@ -159,4 +192,10 @@ def supervise(owner: int, grace_seconds: float, status_fd: int, command: list[st
 
 
 if __name__ == "__main__":
-    supervise(int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])
+    arguments = sys.argv[1:]
+    provider_mode = arguments[:1] == [PROVIDER_MODE]
+    if provider_mode:
+        arguments = arguments[1:]
+    supervise(
+        int(arguments[0]), float(arguments[1]), int(arguments[2]), arguments[3:], provider=provider_mode
+    )
