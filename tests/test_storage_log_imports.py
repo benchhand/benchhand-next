@@ -12,7 +12,8 @@ An import site is any `import` of the module, any `from` import of it or of its 
 `benchhand_core.storage`, a relative import that resolves to either, or a string that names the module, as
 `importlib.import_module` takes it or as a path to its file. A name that a storage module binds to the log writer,
 its names or its module, through any chain of storage modules, aliases and assignments (`storage_bindings`, a
-fixed point), counts as the log's name: taking it from that module is an import site too. A dynamic import, `__import__`,
+fixed point), counts as the log's name: taking it from that module is an import site too, and so is any attribute
+or string that names `StorageLog` or `create_log` (`storage.StorageLog`, `getattr(state, "create_log")`). A dynamic import, `__import__`,
 `importlib.import_module`, `importlib.util.find_spec` or `importlib.util.resolve_name`, is one too when its literal
 arguments resolve to the module or to its names through the package, or when any argument that decides the module
 is no literal, unless `COMPUTED` lists that call as reviewed; so is any other use of one of those functions, bound
@@ -37,6 +38,9 @@ MODULE = "benchhand_core.storage.logs"
 PACKAGE = "benchhand_core.storage"
 NAMES = frozenset({"StorageLog", "create_log", "logs", "*"})
 """What a `from benchhand_core.storage import ...` may not take: the log's names, the module, or everything."""
+WRITER = frozenset({"StorageLog", "create_log"})
+"""The log writer's own names: an attribute or a string that names one is a site wherever it is read, since a
+module import followed by an attribute (`storage.StorageLog`) or a `getattr` reaches the writer too."""
 SKIPPED = frozenset({".git", ".venv", "node_modules", "__pycache__", "reference", "tests", ".beads"})
 """Folders the walk doesn't enter: version control, installed environments, the prototype and every test folder."""
 ALLOWED: frozenset[str] = frozenset()
@@ -93,9 +97,11 @@ def _imports_log(node: ast.AST, package: list[str], bindings: Bindings) -> bool:
         if module == "importlib" and any(alias.name in DYNAMIC and alias.asname for alias in node.names):
             return True  # a dynamic importer bound to another name hides its calls
         return _logs_module(module, {alias.name for alias in node.names}, bindings)
+    if isinstance(node, ast.Attribute):
+        return node.attr in WRITER  # `storage.StorageLog` after `import benchhand_core.storage as storage`
     if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
         return False
-    return MODULE in node.value or MODULE_PATH in node.value or node.value in DYNAMIC
+    return MODULE in node.value or MODULE_PATH in node.value or node.value in DYNAMIC | WRITER
 
 
 def _logs_module(module: str, names: set[str] | None, bindings: Bindings) -> bool:
@@ -392,6 +398,8 @@ def _tree(root: Path, files: dict[str, str]) -> Path:
         "import importlib.util\nspec = importlib.util.find_spec('.logs', package='benchhand_core.storage')\n",
         "from importlib.util import resolve_name\nname = resolve_name('.logs', 'benchhand_core.storage')\n",
         "import importlib\nload = getattr(importlib, 'import_module')\n",
+        "import benchhand_core.storage as storage\nlog = storage.StorageLog\n",
+        "import benchhand_core.storage.state as state\nlog = getattr(state, 'create_log')\n",
         "import importlib.util\nspec = importlib.util.spec_from_file_location('x', 'src/benchhand_core/storage/logs.py')\n",
     ],
 )
