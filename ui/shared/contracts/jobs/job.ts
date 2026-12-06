@@ -138,7 +138,7 @@ export interface JobHandle {
   finishedAt: OptionalUtcTimestamp;
 }
 /**
- * The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.
+ * The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. A start's argument size is the chain's bound, and a worker's output and a finalised result have a fixed cap of 8 MiB, so neither is a field: jobs.max_arguments_bytes and jobs.result_max_bytes are retired keys, which the loader ignores with a warning.
  */
 export interface JobSettings {
   /**
@@ -154,17 +154,9 @@ export interface JobSettings {
    */
   max_running_jobs?: number;
   /**
-   * Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.
-   */
-  max_arguments_bytes?: number;
-  /**
    * Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.
    */
   log_max_bytes?: number;
-  /**
-   * Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.
-   */
-  result_max_bytes?: number;
   /**
    * Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned.
    */
@@ -219,7 +211,7 @@ export interface JobJournalEntry {
    */
   logPath: string;
   /**
-   * The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.
+   * The kept result file, once written. Null with resultSha256 set means the finalised result was over the fixed 8 MiB result cap and wasn't kept.
    */
   resultPath: JobFilePath | null;
   /**

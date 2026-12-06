@@ -17,6 +17,8 @@ from benchhand_contracts import ContractRefusal
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobRecord, JobStatus
 from benchhand_core.jobs import JobError, JobNotSucceeded, JobService, JobSpec, UnknownJob
 from benchhand_core.jobs import service as service_module
+from benchhand_core.jobs.errors import JobResultTooLarge
+from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from conftest import Pids
 from job_support import FAMILY, LEAVER, LINGERER, python, running, wait_until
 
@@ -306,6 +308,22 @@ def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
     assert finished(service, handle.job_id).result_path is None
     with pytest.raises(JobNotSucceeded):
         service.result(handle.job_id)
+
+
+def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobService) -> None:
+    """FR-055: a result file over 8 MiB, the fixed cap that replaced jobs.result_max_bytes, is refused by name; one
+    of exactly the cap is returned."""
+    assert RESULT_MAX_BYTES == 8 * 1024 * 1024
+    code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
+    at_cap = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES))))
+    over = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+
+    assert finished(service, at_cap.job_id).status is JobStatus.succeeded
+    assert service.result(at_cap.job_id).stat().st_size == RESULT_MAX_BYTES
+    assert finished(service, over.job_id).status is JobStatus.succeeded
+    with pytest.raises(JobResultTooLarge, match=f"over {RESULT_MAX_BYTES} bytes") as refused:
+        service.result(over.job_id)
+    assert refused.value.code == "jobs.result_too_large"
 
 
 def test_a_job_id_that_is_a_path_names_no_job(service: JobService, project: Path) -> None:

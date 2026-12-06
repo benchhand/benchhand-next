@@ -21,3 +21,9 @@ class JobNotSucceeded(JobError):
 
 class RecordError(JobError):
     """A run record is unreadable or does not match the job contract."""
+
+
+class JobResultTooLarge(JobError):
+    """A result file over the fixed result cap (``RESULT_MAX_BYTES``), refused before it is read."""
+
+    code = "jobs.result_too_large"

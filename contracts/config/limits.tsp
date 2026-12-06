@@ -50,7 +50,7 @@ const configGetTool: Tool.Descriptor.ToolDescriptor = #{
 const configSetTool: Tool.Descriptor.ToolDescriptor = #{
   name: "config.set",
   title: "Set a limit",
-  description: "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it refuses a name that no entry has and a value outside the entry's range. It also refuses a project value that the project may not raise.",
+  description: "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it refuses a name that no entry has and a value outside the entry's range.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -66,7 +66,7 @@ const configSetTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name */
 @summary("benchhand limit list, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/config/limits.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model LimitList {
   /** One entry per limit, sorted by name */
@@ -85,7 +85,7 @@ model LimitGetInput {
   name: LimitName;
 }
 
-/** The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, and for project against FR-074's rule, not this contract */
+/** The arguments of config.set, which benchhand config set runs. The body checks value against the entry's minimum and ceiling, not this contract */
 @extension("x-tool", configSetTool)
 @extension("x-tool-payload", LimitList)
 model LimitSetInput {
@@ -146,9 +146,6 @@ model LimitReport {
   /** The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source */
   @minLength(1)
   file?: string;
-
-  /** Whether a project's file may raise the limit. It may always lower it (FR-074) */
-  project_may_raise: boolean;
 }
 
 /** What a limit counts (ADR-0024, decision 2). The registry in benchhand_core.config.limits uses this vocabulary. attempts counts tries in a row, and chars counts the characters of a text */
@@ -171,7 +168,7 @@ enum LimitSource {
   cli,
 }
 
-/** A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes */
+/** A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s */
 @extension("x-inline", true)
 @pattern("^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$")
 scalar LimitName extends string;
@@ -200,7 +197,6 @@ scalar LimitName extends string;
         unit: LimitUnit.seconds,
         source: LimitSource.project,
         file: "~/projects/lamp/benchhand.toml",
-        project_may_raise: false,
       },
       #{
         name: "rules.max_walk_depth",
@@ -211,7 +207,6 @@ scalar LimitName extends string;
         ceiling: 256,
         unit: LimitUnit.levels,
         source: LimitSource.cli,
-        project_may_raise: false,
       },
       #{
         name: "setup.download_timeout_s",
@@ -223,7 +218,6 @@ scalar LimitName extends string;
         unit: LimitUnit.seconds,
         source: LimitSource.user,
         file: "~/.config/benchhand/benchhand.toml",
-        project_may_raise: false,
       },
       #{
         name: "setup.extract_max_entries",
@@ -234,7 +228,6 @@ scalar LimitName extends string;
         ceiling: 3200000,
         unit: LimitUnit.entries,
         source: LimitSource.default,
-        project_may_raise: false,
       }
     ],
   }

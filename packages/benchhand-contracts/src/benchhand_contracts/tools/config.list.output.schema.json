@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/tools/config.list.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
     "version": "0.3.1"
   },
   "x-payload": {
     "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again",
@@ -707,7 +707,7 @@
       "title": "benchhand limit list, provisional",
       "description": "Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name",
       "x-status": "provisional",
-      "x-version": "0.2.0",
+      "x-version": "0.3.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -734,8 +734,7 @@
               "ceiling": 80,
               "unit": "seconds",
               "source": "project",
-              "file": "~/projects/lamp/benchhand.toml",
-              "project_may_raise": false
+              "file": "~/projects/lamp/benchhand.toml"
             },
             {
               "name": "rules.max_walk_depth",
@@ -745,8 +744,7 @@
               "minimum": 1,
               "ceiling": 256,
               "unit": "levels",
-              "source": "cli",
-              "project_may_raise": false
+              "source": "cli"
             },
             {
               "name": "setup.download_timeout_s",
@@ -757,8 +755,7 @@
               "ceiling": 28800,
               "unit": "seconds",
               "source": "user",
-              "file": "~/.config/benchhand/benchhand.toml",
-              "project_may_raise": false
+              "file": "~/.config/benchhand/benchhand.toml"
             },
             {
               "name": "setup.extract_max_entries",
@@ -768,8 +765,7 @@
               "minimum": 1,
               "ceiling": 3200000,
               "unit": "entries",
-              "source": "default",
-              "project_may_raise": false
+              "source": "default"
             }
           ]
         }
@@ -787,12 +783,11 @@
         "minimum",
         "ceiling",
         "unit",
-        "source",
-        "project_may_raise"
+        "source"
       ],
       "properties": {
         "name": {
-          "description": "A limit's name, `<table>.<field>` in benchhand.toml, such as jobs.result_max_bytes",
+          "description": "A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s",
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
         },
@@ -829,10 +824,6 @@
           "description": "The file that set the value, shown with ~ for the home folder (FR-065). Only for a user or project source",
           "type": "string",
           "minLength": 1
-        },
-        "project_may_raise": {
-          "description": "Whether a project's file may raise the limit. It may always lower it (FR-074)",
-          "type": "boolean"
         }
       },
       "allOf": [

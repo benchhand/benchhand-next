@@ -12,7 +12,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from contracts_gen.breaking import check_against, compare, compare_contracts, last_release_tag
+from contracts_gen.breaking import (
+    BreakingChange,
+    ContractReport,
+    check_against,
+    compare,
+    compare_contracts,
+    last_release_tag,
+)
 from contracts_gen.sources import SCHEMAS_OUT
 from jsonschema import Draft202012Validator
 
@@ -466,12 +473,17 @@ def _write_contract(repo: Path, schema: dict[str, Any]) -> None:
 @pytest.fixture
 def released_repo(tmp_path: Path) -> Path:
     """A repository whose published record/widget.schema.json was released as v1.0.0."""
-    _git(tmp_path, "init", "-q")
-    _write_contract(tmp_path, {"$id": WIDGET_ID, "x-version": "1.0.0", **OBJECT})
-    _git(tmp_path, "add", ".")
-    _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "release")
-    _git(tmp_path, "tag", "v1.0.0")
-    return tmp_path
+    return _released(tmp_path, "1.0.0")
+
+
+def _released(repo: Path, version: str) -> Path:
+    """``repo`` with record/widget.schema.json at ``version``, committed and tagged ``v<version>``."""
+    _git(repo, "init", "-q")
+    _write_contract(repo, {"$id": WIDGET_ID, "x-version": version, **OBJECT})
+    _git(repo, "add", ".")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "release")
+    _git(repo, "tag", f"v{version}")
+    return repo
 
 
 def test_a_breaking_change_needs_a_major_bump_over_the_release_tag(released_repo: Path) -> None:
@@ -486,6 +498,42 @@ def test_a_breaking_change_needs_a_major_bump_over_the_release_tag(released_repo
     _write_contract(released_repo, {**breaking, "x-version": "2.0.0"})
     [report] = check_against(released_repo, "v1.0.0")
     assert report.allowed
+
+
+def test_a_breaking_change_on_a_0x_contract_needs_a_minor_bump_over_the_release_tag(tmp_path: Path) -> None:
+    """Below 1.0 a higher minor announces a break (semver §4; ADR-0026, cut 13), and a patch doesn't."""
+    repo = _released(tmp_path, "0.2.0")
+    breaking = {"$id": WIDGET_ID, **_with(required=["name", "kind"])}
+
+    _write_contract(repo, {**breaking, "x-version": "0.2.1"})
+    [report] = check_against(repo, "v0.2.0")
+    assert not report.allowed
+    assert [change.rule for change in report.changes] == ["required-added"]
+
+    _write_contract(repo, {**breaking, "x-version": "0.3.0"})
+    [report] = check_against(repo, "v0.2.0")
+    assert report.allowed
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "allowed"),
+    [
+        ("0.2.0", "0.3.0", True),
+        ("0.2.5", "0.10.0", True),
+        ("0.2.0", "1.0.0", True),
+        ("0.2.0", "0.2.1", False),
+        ("0.3.0", "0.2.0", False),
+        ("1.0.0", "1.1.0", False),
+        ("1.4.0", "2.0.0", True),
+        ("1.0.0", "0.9.0", False),
+        ("0.2.0", None, False),
+    ],
+)
+def test_a_break_is_announced_by_a_major_bump_or_a_minor_bump_below_1_0(
+    old: str, new: str | None, allowed: bool
+) -> None:
+    change = BreakingChange("/required", "required-added", "kind")
+    assert ContractReport("record/widget.schema.json", old, new, (change,)).allowed is allowed
 
 
 def test_removing_a_released_contract_is_breaking(released_repo: Path) -> None:

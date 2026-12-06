@@ -44,14 +44,14 @@ LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("flow.max_depth", OWNER, FlowSettings, LimitUnit.levels),
     LimitEntry("flow.max_issues", OWNER, FlowSettings, LimitUnit.entries),
     LimitEntry("flow.max_activation_entries", OWNER, FlowSettings, LimitUnit.entries),
-    LimitEntry("flow.excerpt_max_chars", OWNER, FlowSettings, LimitUnit.chars, project_may_raise=True),
-    LimitEntry("flow.settled_retention_days", OWNER, FlowSettings, LimitUnit.days, project_may_raise=True),
+    LimitEntry("flow.excerpt_max_chars", OWNER, FlowSettings, LimitUnit.chars),
+    LimitEntry("flow.settled_retention_days", OWNER, FlowSettings, LimitUnit.days),
     LimitEntry("flow.escalate_after_attempts", OWNER, FlowSettings, LimitUnit.attempts),
     LimitEntry("flow.max_view_packets", OWNER, FlowSettings, LimitUnit.entries),
 )
 """Research R19's eight entries, in its order. Each default and minimum comes from the `flow` table's generated
-field, and each ceiling is derived (ADR-0024, decision 7). A project may raise only the excerpt length and the
-retention (ADR-0024, decision 5). It may lower `flow.escalate_after_attempts`, which escalates sooner."""
+field, and each ceiling is derived (ADR-0024, decision 7). Each layer overrides the ones below it within that
+range (ADR-0026)."""
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
 """Each entry by its name."""
@@ -62,7 +62,7 @@ _BY_FIELD = MappingProxyType({entry.key_path[1]: entry for entry in LIMITS})
 @dataclass(frozen=True)
 class FlowLimits:
     """FR-063's bounds, FR-070's escalation bound and FR-067's packet bound. Each value is an estimate that a project and the CLI tune, up
-    to its ceiling (ADR-0024); a project may only lower them (research R19). A field is the limit
+    to its ceiling (ADR-0024, ADR-0026). A field is the limit
     `flow.<field>`."""
 
     max_file_bytes: int = ENTRIES["flow.max_file_bytes"].default

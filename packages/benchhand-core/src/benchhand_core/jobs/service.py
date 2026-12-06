@@ -41,8 +41,9 @@ from benchhand_contracts.models.jobs.job_schema import (
     ProcessIdentity,
 )
 
-from benchhand_core.jobs.errors import JobError, JobNotSucceeded, RecordError
+from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobResultTooLarge, RecordError
 from benchhand_core.jobs.identity import Unsupported, process_identity, process_runs, require_posix
+from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, SupervisedProcess
 from benchhand_core.jobs.store import RecordStore
 
@@ -261,13 +262,19 @@ class JobService:
             return handles
 
     def result(self, job_id: str) -> Path:
-        """The result file of a job that succeeded and wrote it."""
+        """The result file of a job that succeeded and wrote it. A file over ``RESULT_MAX_BYTES`` is refused with
+        ``JobResultTooLarge`` before anything reads it (FR-055)."""
         handle = self.status(job_id)
         if handle.status is not JobStatus.succeeded:
             raise JobNotSucceeded(f"job {job_id} is {handle.status.value}, not succeeded")
         if handle.result_path is None:
             raise JobNotSucceeded(f"job {job_id} succeeded without writing its result")
-        return Path(handle.result_path)
+        result = Path(handle.result_path)
+        if result.stat().st_size > RESULT_MAX_BYTES:
+            raise JobResultTooLarge(
+                f"job {job_id}'s result is over {RESULT_MAX_BYTES} bytes, so it isn't read"
+            )
+        return result
 
     def report_progress(
         self, job_id: str, *, fraction: float | None = None, message: str | None = None

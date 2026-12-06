@@ -498,7 +498,7 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/jobs/service.py:119
+      - packages/benchhand-core/src/benchhand_core/jobs/service.py:120
       - packages/benchhand-core/src/benchhand_core/jobs/supervisor.py
     note: The scoped run claims and the stray-run report of the prototype's
       process_lifecycle.py are left to Phase 4, with the tools that

@@ -54,7 +54,7 @@ Types of other contracts, drawn as stubs: [`cel/settings`](../cel/settings.md), 
 
 ### `DoctorSettings`
 
-The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -63,7 +63,7 @@ The doctor table of benchhand.toml. Each field is a limit in spec 009's limit re
 
 ### `SetupSettings`
 
-The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -74,7 +74,7 @@ The setup table of benchhand.toml. Each field is a limit in spec 009's limit reg
 
 ### `RulesSettings`
 
-The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -84,7 +84,7 @@ The rules table of benchhand.toml. Each field is a limit in spec 009's limit reg
 
 ### `FlowSettings`
 
-The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only excerpt_max_chars and settled_retention_days (spec 001, research R19)
+The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -99,7 +99,7 @@ The flow table of benchhand.toml. Each field is a limit in spec 009's limit regi
 
 ### `StorageSettings`
 
-The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 003, research R18)
+The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -108,7 +108,7 @@ The storage table of benchhand.toml. Each field is a limit in spec 009's limit r
 
 ### `AssemblySettings`
 
-The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)
+The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -120,7 +120,7 @@ The assembly table of benchhand.toml. Each field is a limit in spec 009's limit 
 
 ### `RecordSettings`
 
-The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only quote_max_chars (spec 007, research R16)
+The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -137,7 +137,7 @@ The record table of benchhand.toml. Each field is a limit in spec 009's limit re
 
 ### `EvidenceSettings`
 
-The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 007, research R16)
+The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -145,7 +145,7 @@ The evidence table of benchhand.toml. Each field is a limit in spec 009's limit 
 
 ### `ChainSettings`
 
-The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 011, research R21)
+The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)
 
 | Field | Type | Required | Description |
 |---|---|---|---|

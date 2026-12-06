@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json",
   "title": "benchhand job",
   "description": "A long-running job of the job service. JobRecord is the run record kept at <project>/.benchhand/runs/<jobId>.json; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. JobJournalEntry is the entry of one row of the jobs table in the state database, which replaces JobRecord.",
-  "x-version": "2.0.0",
+  "x-version": "3.0.0",
   "oneOf": [
     {
       "$ref": "#/$defs/JobRecord"
@@ -134,7 +134,7 @@
       ]
     },
     "JobSettings": {
-      "description": "The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling.",
+      "description": "The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. A start's argument size is the chain's bound, and a worker's output and a finalised result have a fixed cap of 8 MiB, so neither is a field: jobs.max_arguments_bytes and jobs.result_max_bytes are retired keys, which the loader ignores with a warning.",
       "type": "object",
       "properties": {
         "journal_retention_days": {
@@ -155,23 +155,11 @@
           "minimum": 1,
           "default": 8
         },
-        "max_arguments_bytes": {
-          "description": "Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large.",
-          "type": "integer",
-          "minimum": 1,
-          "default": 65536
-        },
         "log_max_bytes": {
           "description": "Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes.",
           "type": "integer",
           "minimum": 1,
           "default": 16777216
-        },
-        "result_max_bytes": {
-          "description": "Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large.",
-          "type": "integer",
-          "minimum": 1,
-          "default": 8388608
         },
         "writer_wait_ms": {
           "description": "Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned.",
@@ -542,7 +530,7 @@
           "$ref": "#/$defs/JobFilePath"
         },
         "resultPath": {
-          "description": "The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept.",
+          "description": "The kept result file, once written. Null with resultSha256 set means the finalised result was over the fixed 8 MiB result cap and wasn't kept.",
           "oneOf": [
             {
               "$ref": "#/$defs/JobFilePath"

@@ -27,7 +27,7 @@ namespace Jobs.Job;
 @summary("benchhand job")
 @id("https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "2.0.0")
+@extension("x-version", "3.0.0")
 union Job {
   JobRecord,
   JobHandle,
@@ -63,7 +63,7 @@ union OwnToolJobKind {
   "release/package",
 }
 
-/** The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. */
+/** The jobs table of benchhand.toml. Each field is the limit jobs.<field> of the settings registry, which holds its ceiling. A start's argument size is the chain's bound, and a worker's output and a finalised result have a fixed cap of 8 MiB, so neither is a field: jobs.max_arguments_bytes and jobs.result_max_bytes are retired keys, which the loader ignores with a warning. */
 model JobSettings {
   /** Days a finished entry is kept. Older ones are pruned at start and after each final write. */
   @minValue(1)
@@ -77,17 +77,9 @@ model JobSettings {
   @minValue(1)
   max_running_jobs?: integer = 8;
 
-  /** Bytes of a start's arguments in RFC 8785 JSON. Larger arguments are refused with jobs.arguments_too_large. */
-  @minValue(1)
-  max_arguments_bytes?: integer = 65536;
-
   /** Bytes of a job's log. A longer log is cut, ending with the line benchhand: log truncated at <N> bytes. */
   @minValue(1)
   log_max_bytes?: integer = 16777216;
-
-  /** Bytes of a worker's output and of a finalised result. A larger output isn't read and the job fails; a larger finalised result isn't kept, and jobs.result answers jobs.result_too_large. */
-  @minValue(1)
-  result_max_bytes?: integer = 8388608;
 
   /** Milliseconds a start waits for the journal's writer. Past it the start answers jobs.journal_busy and nothing is spawned. */
   @minValue(1)
@@ -261,7 +253,7 @@ model JobJournalEntry {
   /** The job's log, under .benchhand/logs/jobs/. */
   logPath: JobFilePath;
 
-  /** The kept result file, once written. Null with resultSha256 set means the finalised result was over result_max_bytes and wasn't kept. */
+  /** The kept result file, once written. Null with resultSha256 set means the finalised result was over the fixed 8 MiB result cap and wasn't kept. */
   @oneOf
   resultPath: JobFilePath | null;
 

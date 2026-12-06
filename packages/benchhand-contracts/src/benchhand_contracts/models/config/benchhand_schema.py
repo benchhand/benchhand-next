@@ -14,7 +14,7 @@ from ..tool import audit_schema
 
 class DoctorSettings(ContractModel):
     """
-    The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+    The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
     """
 
     model_config = ConfigDict(
@@ -33,7 +33,7 @@ class DoctorSettings(ContractModel):
 
 class SetupSettings(ContractModel):
     """
-    The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+    The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
     """
 
     model_config = ConfigDict(
@@ -60,7 +60,7 @@ class SetupSettings(ContractModel):
 
 class RulesSettings(ContractModel):
     """
-    The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (FR-074, FR-077)
+    The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
     """
 
     model_config = ConfigDict(
@@ -83,7 +83,7 @@ class RulesSettings(ContractModel):
 
 class FlowSettings(ContractModel):
     """
-    The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only excerpt_max_chars and settled_retention_days (spec 001, research R19)
+    The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
     """
 
     model_config = ConfigDict(
@@ -126,7 +126,7 @@ class FlowSettings(ContractModel):
 
 class StorageSettings(ContractModel):
     """
-    The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 003, research R18)
+    The storage table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 003, research R18)
     """
 
     model_config = ConfigDict(
@@ -145,7 +145,7 @@ class StorageSettings(ContractModel):
 
 class AssemblySettings(ContractModel):
     """
-    The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)
+    The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)
     """
 
     model_config = ConfigDict(
@@ -176,7 +176,7 @@ class AssemblySettings(ContractModel):
 
 class RecordSettings(ContractModel):
     """
-    The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each, and may raise only quote_max_chars (spec 007, research R16)
+    The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
     """
 
     model_config = ConfigDict(
@@ -227,7 +227,7 @@ class RecordSettings(ContractModel):
 
 class EvidenceSettings(ContractModel):
     """
-    The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 007, research R16)
+    The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
     """
 
     model_config = ConfigDict(
@@ -242,7 +242,7 @@ class EvidenceSettings(ContractModel):
 
 class ChainSettings(ContractModel):
     """
-    The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 011, research R21)
+    The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)
     """
 
     model_config = ConfigDict(

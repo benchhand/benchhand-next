@@ -9,7 +9,8 @@ TypeSpec, rather than the sources under contracts/.
 
 The rules are documented in docs/contract/versioning.md. A change is breaking when an instance that
 the old schema accepted can be rejected by the new one, or when a published definition disappears.
-Such a change needs a higher major ``x-version``.
+Such a change needs a higher major ``x-version`` at 1.0 and above. On a 0.x version, a higher minor
+``x-version`` announces it (semver §4; ADR-0026, cut 13).
 
 The check is conservative: it accepts only changes it can show to be widenings. Any other change to a
 validation keyword is reported as ``unproven-change``.
@@ -87,10 +88,10 @@ class ContractReport:
 
     @property
     def allowed(self) -> bool:
-        """No breaking change, or a major ``x-version`` bump that announces them."""
+        """No breaking change, or an ``x-version`` bump that announces them (``_announces_break``)."""
         if not self.changes:
             return True
-        return _major(self.new_version) > _major(self.old_version)
+        return _announces_break(self.old_version, self.new_version)
 
 
 class GitError(Exception):
@@ -682,10 +683,21 @@ def _types(value: Any) -> set[str]:
     return set(value) if isinstance(value, list) else {value}
 
 
-def _major(version: str | None) -> int:
+def _announces_break(old: str | None, new: str | None) -> bool:
+    """Whether going from ``old`` to ``new`` announces a breaking change: a higher major, or, while both are
+    0.x, a higher minor (semver §4; ADR-0026, cut 13). A missing version is below every version."""
+    old_major, old_minor = _major_minor(old)
+    new_major, new_minor = _major_minor(new)
+    if new_major != old_major:
+        return new_major > old_major
+    return new_major == 0 and new_minor > old_minor
+
+
+def _major_minor(version: str | None) -> tuple[int, int]:
     if not version:
-        return -1
-    return int(version.split(".", 1)[0])
+        return -1, -1
+    major, _, rest = version.partition(".")
+    return int(major), int(rest.split(".", 1)[0])
 
 
 def _escape(token: str) -> str:

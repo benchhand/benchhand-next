@@ -65,12 +65,23 @@ SETTINGS_UNREADABLE = "settings.unreadable"
 """A file that exists but can't be read, or isn't UTF-8 text."""
 SETTINGS_UNKNOWN_KEY = "settings.unknown_key"
 """A table or key the closed contract doesn't have, such as a typo."""
+SETTINGS_RETIRED_KEY = "settings.retired_key"
+"""A key of ``RETIRED_KEYS``: a warning, and its value is ignored (ADR-0024 amendment; ADR-0026)."""
 SETTINGS_INVALID_VALUE = "settings.invalid_value"
 """A value that breaks its key's contract, such as a string where an integer belongs."""
 SETTINGS_OUTSIDE_ROOTS = "settings.outside_roots"
 """A file whose path, links followed, lies outside the folder that holds it: the project folder or the
 ``user-config`` root. The loader refuses it before reading it, as it refuses an unreadable file (provisional,
 spec 009 data-model.md)."""
+
+RETIRED_KEYS: dict[KeyPath, str] = {
+    ("jobs", "max_arguments_bytes"): "the chain's argument bound applies (spec 011, FR-069)",
+    ("jobs", "result_max_bytes"): "a job's result is capped at a fixed 8 MiB",
+}
+"""The keys of ``benchhand.toml`` that were settings once and are no longer, each with what replaced it. The
+loader removes each from its file before the contract check and warns with ``settings.retired_key``, so an older
+file keeps loading. A retired key is never an unknown key, and never a setting that does nothing (ADR-0024
+amendment; ADR-0026). It is taken out of the contract in the same change that adds it here."""
 
 USER_CONFIG_LABEL = "<user-config>"
 """How a finding names the user configuration directory when the file isn't below the home folder, since a
@@ -425,10 +436,11 @@ def _load_source(
         line, column = _error_position(error, text)
         return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))], None
     try:
+        positions = key_positions(text)
+        retired = _without_retired(source, data, positions) if schema_id == BENCHHAND_CONFIG_SCHEMA_ID else []
         parsed = copy.deepcopy(data)
         pruner = _Pruner(data, schema_id)
         problems = pruner.run()
-        positions = key_positions(text)
     except (ValueError, RecursionError):
         # Input tomllib holds but the checks can't, such as a 5000-digit integer or a table nested near the
         # parser's depth. The error's text can quote the value, so it is never kept.
@@ -449,8 +461,31 @@ def _load_source(
         {parts: tuple(indices) for parts, indices in pruner.kept.items()},
         refusals,
     )
-    found = [finding for _, finding in refusals]
+    found = [*retired, *(finding for _, finding in refusals)]
     return data, sorted(found, key=lambda finding: (finding.line or 0, finding.column or 0)), layer
+
+
+def _without_retired(
+    source: _Source, data: dict[str, Any], positions: dict[KeyPath, Position]
+) -> list[Finding]:
+    """Remove each key of ``RETIRED_KEYS`` that ``data`` holds in its table, and give a warning for each, at its
+    line. The value is never read, and a key whose table isn't a table is left to the contract check."""
+    found = []
+    for parts, replaced in RETIRED_KEYS.items():
+        table = _value_at(data, parts[:-1])
+        if not isinstance(table, dict) or parts[-1] not in table:
+            continue
+        del table[parts[-1]]
+        at = locate(positions, parts)
+        place = _Place(
+            line=at.line if at else None, column=at.column if at else None, pointer=_pointer(parts)
+        )
+        what = f"{dotted_key(parts)} is retired, so its value is ignored: {replaced}"
+        retired = _finding(source, SETTINGS_RETIRED_KEY, what, place, Severity.warning)
+        found.append(
+            Finding.model_validate({**retired.model_dump(exclude_none=True), "action": "remove the key"})
+        )
+    return found
 
 
 def _layer_values(

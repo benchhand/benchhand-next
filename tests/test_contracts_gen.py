@@ -788,10 +788,10 @@ def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Pa
 
 def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> None:
     """jobs/job 1.1.0 (spec 004 B1) is additive: JobRecord stays in the root union, the entry stays outside it.
-    2.0.0 bounds the fields (FR-058) and keeps both."""
+    2.0.0 bounds the fields (FR-058) and keeps both, and 3.0.0 drops the two retired settings."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "2.0.0"
+    assert schema["x-version"] == "3.0.0"
     assert schema["oneOf"] == [{"$ref": "#/$defs/JobRecord"}, {"$ref": "#/$defs/JobHandle"}]
     assert "interrupted" in defs["JobStatus"]["enum"]
     tool_name = "../tool/descriptor.schema.json#/$defs/ToolName"
@@ -804,18 +804,16 @@ def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> Non
     assert all(handle["finishedAt"] is not None for handle in interrupted)
     entries = _job_examples("JobJournalEntry")
     assert {entry["recoveryAction"] is None for entry in entries} == {True, False}
-    assert len(JobSettings.model_fields) == 8
+    assert len(JobSettings.model_fields) == 6
 
 
 def test_jobs_job_settings_have_the_data_model_defaults() -> None:
-    """The eight JobSettings fields and their defaults, from spec 004 data-model.md, Job settings."""
+    """The six JobSettings fields and their defaults, from spec 004 data-model.md, Job settings."""
     assert JobSettings().model_dump() == {
         "journal_retention_days": 30,
         "journal_max_rows": 20_000,
         "max_running_jobs": 8,
-        "max_arguments_bytes": 65_536,
         "log_max_bytes": 16 * 1024 * 1024,
-        "result_max_bytes": 8 * 1024 * 1024,
         "writer_wait_ms": 5_000,
         "writer_hold_ms": 2_000,
     }

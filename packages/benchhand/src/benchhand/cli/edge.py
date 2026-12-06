@@ -238,7 +238,7 @@ class Edge:
     loaded: LoadedConfig[BenchhandConfig]
     limits: ResolvedLimits
     """Each registered limit's value in force from the user's and the project's file, and a finding for each value
-    refused or ignored (FR-072 to FR-074). No ``--limit`` layer yet (bhn-ut5o)."""
+    refused (FR-072, FR-073). No ``--limit`` layer yet (bhn-ut5o)."""
     project_given: Path | None
     """The ``--project`` value of the command line, or None."""
     project_root: Path | None
@@ -462,7 +462,7 @@ def reports_config(argv: Sequence[str]) -> bool:
 
 def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
     """Print each configuration finding on stderr, unless the command reports it itself (FR-063), then each limit
-    value the registry ignored (FR-074); the command goes on with the value in force. A limit value the loader or
+    finding of the registry; the command goes on with the value in force. A limit value the loader or
     the registry refused never gets here: ``require_known_limits`` refuses the command first (FR-073). The line
     is fixed text with the finding's code and which file it is in: never a host path, a value or an error string
     from the system (FR-065)."""
@@ -489,7 +489,7 @@ def _print_load_findings(findings: Sequence[Finding]) -> None:
 
 def _print_limit_findings(findings: Sequence[Finding]) -> None:
     """Print each limit finding with the resolver's own message: the file's label and line, the limit's name and
-    the value in force and its source (FR-074). It never quotes the refused value, and names a file only by its
+    its allowed range (FR-073). It never quotes the refused value, and names a file only by its
     label, ``~/…``, ``<user-config>/…`` or ``benchhand.toml`` (FR-065)."""
     for finding in findings:
         typer.echo(f"{finding.severity.value} {finding.code}: {finding.message}", err=True)
@@ -575,8 +575,8 @@ def _not_applied(name: str) -> Finding:
 
 
 def _print_with_fix(finding: Finding) -> None:
-    """Print a finding about a whole file, such as ``settings.outside_roots``, with its own fix, which needs no
-    other command (``doctor`` is bhn-wh1k). Its message and fix are the loader's fixed text, which names the
+    """Print a finding that carries its own fix, such as ``settings.outside_roots`` about a whole file or
+    ``settings.retired_key`` about one key, which needs no other command (``doctor`` is bhn-wh1k). Its message and fix are the loader's fixed text, which names the
     file and its folder as ``~/…``, ``<user-config>`` or the project folder, never a host path (FR-065)."""
     typer.echo(f"{finding.severity.value} {finding.code}: {finding.message}", err=True)
     typer.echo(f"  fix: {finding.action}", err=True)

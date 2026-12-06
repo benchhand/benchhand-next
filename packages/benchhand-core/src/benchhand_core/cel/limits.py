@@ -7,7 +7,8 @@ bounds the CEL pipeline reads and runs within, each a field of the ``cel`` table
 
 Each entry's default and minimum come from its generated field in ``cel/settings``'s ``CelLimits``, the part of
 the CEL settings that ``benchhand.toml`` holds. Each ceiling is derived (ADR-0024, decision 7): 16 times the
-default, or ``DEPTH_CEILING`` for the two depths. A project's file may lower each one and raise none (002 FR-052).
+default, or ``DEPTH_CEILING`` for the two depths. Each layer overrides the ones below it within that range
+(ADR-0026).
 The evaluation cost stays deferred under ``cel-evaluation-cost``, so it has no entry."""
 
 from __future__ import annotations
