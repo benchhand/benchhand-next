@@ -12,8 +12,13 @@ the packaged ``registry.json`` holds, so it reaches the real tools once Phase 3 
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
+import re
+import subprocess
+import sys
+import types
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
@@ -31,6 +36,7 @@ from benchhand_contracts.models.envelope.envelope_schema import (
 )
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildParams
 from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
+from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
 from benchhand_contracts.validation import redacted_pointer
 from benchhand_core.middleware import (
     BoundTool,
@@ -46,6 +52,7 @@ from benchhand_core.middleware import (
     ToolRegistry,
     findings,
     parse_arguments,
+    validation,
 )
 from benchhand_core.middleware.chain import ChainSteps, PassThroughStep, _steps_for
 from benchhand_core.middleware.descriptors import defined_flags
@@ -61,9 +68,10 @@ from benchhand_core.middleware.validation import (
 )
 from benchhand_core.record.finding import Finding, Severity
 from contracts_gen.normalise import LiftedTool
+from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
 from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError, create_model
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -559,6 +567,93 @@ def test_a_valid_payload_leaves_the_result_as_the_body_gave_it(tools: Tools) -> 
     assert without_stamp(result) == ok(PAYLOAD)
 
 
+PARTS_TOOL = "version.parts"
+DIGEST = "9f2c4e1a7b3d5f6e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7"
+SEALED_PARTS: JsonObject = {
+    "version": "v4",
+    "path": ".benchhand/sealed/versions/v4",
+    "manifest_sha256": DIGEST,
+    "build_digest": DIGEST,
+    "parts": [
+        {
+            "pn": "LMP-0001",
+            "rev": "X2",
+            "outputs": [{"path": "build/parts/LMP-0001.step", "sha256": DIGEST, "present": True}],
+        }
+    ],
+    "assembly_outputs": [],
+}
+
+
+def _with_output_path(path: str) -> JsonObject:
+    part = {**SEALED_PARTS["parts"][0], "outputs": [{"path": path, "sha256": DIGEST, "present": True}]}
+    return {**SEALED_PARTS, "parts": [part]}
+
+
+@pytest.mark.parametrize(
+    ("payload", "model_accepts"),
+    [
+        pytest.param(_with_output_path(f"build/{SEED}\u0000.step"), False, id="nul-in-output-path"),
+        pytest.param(_with_output_path(f"build/{SEED}/../../.git"), True, id="dot-dot-in-output-path"),
+        pytest.param({**SEALED_PARTS, "path": "hw/versions/v4"}, True, id="prototype-path-with-build-digest"),
+        pytest.param(
+            {k: v for k, v in SEALED_PARTS.items() if k != "build_digest"},
+            True,
+            id="sealed-path-without-digest",
+        ),
+    ],
+)
+def test_a_version_parts_payload_its_published_schema_refuses_is_withheld(
+    tools: Tools, payload: JsonObject, model_accepts: bool
+) -> None:
+    output = tools.registered.schemas(PARTS_TOOL).output_schema
+    model_refusal = None
+    try:
+        VersionPartsPayload.model_validate(payload)
+    except ValidationError as refusal:
+        model_refusal = refusal
+    tools.bodies.result[PARTS_TOOL] = ok(payload)
+
+    result = tools.call(PARTS_TOOL, encoded({}))
+
+    # The `not` and `if`/`else` rules are in the published schema only; the generated model passes those payloads.
+    assert len(tools.bodies.calls) == 1
+    assert result.status is EnvelopeStatus.error
+    assert result.payload is None
+    assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert f"(rule {output['$id']}#/$defs/" in result.findings[0].message
+    assert SEED not in result.model_dump_json()
+    assert_findings_match_contract(result.findings)
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+    assert (model_refusal is None) is model_accepts
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(SEALED_PARTS, id="sealed"),
+        pytest.param(
+            {
+                "version": "v1",
+                "path": "hw/versions/v1",
+                "manifest_sha256": DIGEST,
+                "parts": [{"pn": "LMP-0001", "outputs": []}],
+            },
+            id="prototype",
+        ),
+    ],
+)
+def test_a_version_parts_payload_its_schema_accepts_reaches_the_caller_as_given(
+    tools: Tools, payload: JsonObject
+) -> None:
+    tools.bodies.result[PARTS_TOOL] = ok(payload)
+
+    result = tools.call(PARTS_TOOL, encoded({"version": "v4"}))
+
+    assert result.status is EnvelopeStatus.ok
+    assert without_stamp(result) == ok(payload)
+
+
 class AddsAnInvalidFinding(PassThroughStep):
     def outbound(self, call: CallState) -> None:
         call.add_finding(
@@ -739,6 +834,118 @@ def test_a_root_model_input_is_built_and_reaches_the_body() -> None:
     [call] = seen
     assert isinstance(call.input, KernelBuildParams)
     assert call.input.model_dump(mode="json", by_alias=True) == instance
+
+
+def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "benchhand_contracts.models.tool.collision_schema"
+    module = types.ModuleType(name)
+    vars(module).update(
+        Root=create_model("Root", __module__=name), Other=create_model("Other", __module__=name)
+    )
+    monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(validation, "schema_at", lambda _document: {"$defs": {"sealed_part": {}}})
+
+    with pytest.raises(InputModelMissing):
+        input_model(f"{CONTRACTS}tool/collision.schema.json")
+
+
+def test_a_root_title_and_defs_that_collide_after_normalisation_raise_on_a_generated_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The pinned generator's own output for a root titled FOOBAR with the definitions foo_bar and fooBar: it
+    # emits FooBar, FooBar1 and FOOBAR, so no class name tells the root from a definition.
+    schema = {
+        "title": "FOOBAR",
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/foo_bar"}, "b": {"$ref": "#/$defs/fooBar"}},
+        "$defs": {
+            "foo_bar": {"type": "object", "properties": {"x": {"type": "string"}}},
+            "fooBar": {"type": "object", "properties": {"y": {"type": "string"}}},
+        },
+    }
+    source = tmp_path / "in" / "collision.schema.json"
+    source.parent.mkdir()
+    source.write_text(json.dumps(schema), encoding="utf-8")
+    generated = tmp_path / "out"
+    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(source.parent)]
+    command += ["--output", str(generated), *DATAMODEL_CODEGEN_OPTIONS]
+    subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)  # noqa: S603
+    name = "benchhand_contracts.models.tool.collision_schema"
+    spec = importlib.util.spec_from_file_location(name, generated / "collision_schema.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    assert {"FooBar", "FooBar1", "FOOBAR"} <= set(vars(module))
+    monkeypatch.setattr(validation, "schema_at", lambda _document: schema)
+
+    with pytest.raises(InputModelMissing, match="collide"):
+        input_model(f"{CONTRACTS}tool/collision.schema.json")
+
+
+def _generate_collision_module(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: dict[str, Any]
+) -> None:
+    """Generate ``schema`` with the pinned generator and install it as ``tool.collision_schema``."""
+    source = tmp_path / "in" / "collision.schema.json"
+    source.parent.mkdir()
+    source.write_text(json.dumps(schema), encoding="utf-8")
+    generated = tmp_path / "out"
+    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(source.parent)]
+    command += ["--output", str(generated), *DATAMODEL_CODEGEN_OPTIONS]
+    subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)  # noqa: S603
+    name = "benchhand_contracts.models.tool.collision_schema"
+    spec = importlib.util.spec_from_file_location(name, generated / "collision_schema.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(validation, "schema_at", lambda _document: schema)
+
+
+def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_construction(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The pinned generator emits FooBar for foo_bar and FooBar1 for FooBar, so a chain that bound the class
+    # named after #/$defs/FooBar would validate against the wrong model.
+    schema = {
+        "title": "Root",
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/foo_bar"}, "b": {"$ref": "#/$defs/FooBar"}},
+        "$defs": {
+            "foo_bar": {"type": "object", "properties": {"x": {"type": "string"}}},
+            "FooBar": {"type": "object", "properties": {"y": {"type": "string"}}},
+        },
+    }
+    _generate_collision_module(monkeypatch, tmp_path, schema)
+    module = sys.modules["benchhand_contracts.models.tool.collision_schema"]
+    assert {"FooBar", "FooBar1"} <= set(vars(module))
+    schemas = no_argument_schemas("example.kernel")
+    schemas.input.id = f"{CONTRACTS}tool/collision.schema.json#/$defs/FooBar"
+
+    with pytest.raises(InputModelMissing, match="collide"):
+        Chain(
+            {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
+            schemas={"example.kernel": schemas},
+        )
+
+
+def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
+    inputs = _registered_inputs()
+    assert inputs
+    for schema_id in inputs.values():
+        document, _, fragment = schema_id.partition("#")
+        model = input_model(schema_id)
+        if fragment:
+            assert model.__name__ == fragment.rsplit("/", 1)[-1]
+        else:
+            assert model.__name__.lower() == re.sub(
+                r"[^0-9a-z]", "", validation.schema_at(document)["title"].lower()
+            )
 
 
 class AddsAFinding(PassThroughStep):

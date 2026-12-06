@@ -103,9 +103,10 @@ class ToolContractsMissing(LookupError):
 def input_model(schema_id: str) -> type[BaseModel]:
     """The generated model of the contract at ``schema_id``, by the generator's naming rule:
     ``<area>/<stem>.schema.json#/$defs/<Name>`` is ``benchhand_contracts.models.<area>.<stem>_schema.<Name>``, and
-    the contract's root is that module's one model that is no ``$defs`` entry. A model is any pydantic model the
-    module defines, a ``RootModel`` included, as the generator counts them. Raise ``InputModelMissing`` when there
-    is none."""
+    the contract's root is that module's one model that is no ``$defs`` entry, case and separators aside. A
+    model is any pydantic model the module defines, a ``RootModel`` included, as the generator counts them.
+    Raise ``InputModelMissing`` when there is none, or more than one, or when two names of the schema collide
+    after normalisation: a collision fails loudly, never picks one."""
     document, _, fragment = schema_id.partition("#")
     stem = document.removeprefix(CONTRACTS_URI).removesuffix(SCHEMA_SUFFIX)
     if stem in (document, document.removeprefix(CONTRACTS_URI)):
@@ -115,15 +116,29 @@ def input_model(schema_id: str) -> type[BaseModel]:
         module = importlib.import_module(module_name)
     except ImportError as error:
         raise InputModelMissing(f"{schema_id}: no module {module_name}") from error
+    schema = schema_at(document)
+    _refuse_collision(schema_id, schema)
     if fragment:
         found = _defs_model(module, fragment)
     else:
-        defs = set(schema_at(document).get("$defs", {}))
-        roots = [model for model in _models_of(module) if model.__name__ not in defs]
+        defs = {_class_key(name) for name in schema.get("$defs", {})}
+        roots = [model for model in _models_of(module) if _class_key(model.__name__) not in defs]
         found = roots[0] if len(roots) == 1 else None
     if found is None:
         raise InputModelMissing(f"{schema_id}: no one generated model in {module_name}")
     return found
+
+
+def _refuse_collision(schema_id: str, schema: Any) -> None:
+    """Raise ``InputModelMissing`` when two names of the schema (its root title and its ``$defs`` keys) share a
+    ``_class_key``: the generator suffixes the later class (``FooBar1``), so no name tells the root apart."""
+    names = [*schema.get("$defs", {}), *([schema["title"]] if isinstance(schema.get("title"), str) else [])]
+    seen: dict[str, str] = {}
+    for name in names:
+        key = _class_key(name)
+        if key in seen:
+            raise InputModelMissing(f"{schema_id}: {seen[key]!r} and {name!r} collide as {key!r}")
+        seen[key] = name
 
 
 def _defs_model(module: Any, fragment: str) -> type[BaseModel] | None:
@@ -132,6 +147,12 @@ def _defs_model(module: Any, fragment: str) -> type[BaseModel] | None:
         return None
     found = getattr(module, parts[2], None)
     return found if found in _models_of(module) else None
+
+
+def _class_key(name: str) -> str:
+    """A ``$defs`` name or a generated class name with case and separators set aside. The generator spells a
+    snake_case definition as a PascalCase class, so ``sealed_part`` and ``SealedPart`` share one key."""
+    return re.sub(r"[^0-9a-z]", "", name.lower())
 
 
 def _models_of(module: Any) -> list[type[BaseModel]]:
