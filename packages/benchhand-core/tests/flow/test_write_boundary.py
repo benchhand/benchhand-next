@@ -12,6 +12,7 @@ import errno
 import fcntl
 import multiprocessing
 import os
+import queue
 import shutil
 import stat
 import time
@@ -42,6 +43,7 @@ from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import flow_lock, read_decision
+from job_support import STARTUP_SECONDS
 
 PRODUCT = documents.PRODUCT.path
 SOURCE = "DR-003-press-fit-pivot-pins.md"  # the lamp-arm decision each write records again, under a new id
@@ -50,6 +52,33 @@ NEW_DECISION = documents.decision_path(f"{NEW_ID}-press-fit-pivot-pins.md")
 FLOW = ".benchhand/flow"
 # a child process starts fresh: no thread of the test process and no monkeypatch reaches it
 _SPAWN = multiprocessing.get_context("spawn")
+# A spawned child imports the whole package before it does anything; on a loaded host that takes a while.
+# This is only the safety net: a child that is gone ends the wait at once (`answer_from`).
+_PATIENCE = STARTUP_SECONDS
+
+
+def answer_from(answers: Any, *children: Any) -> Any:
+    """The next answer a spawned child puts on `answers`. It waits for the answer itself, not for a fixed time:
+    it gives up when every child has ended without one (a clear failure at once), or after `_PATIENCE`."""
+    deadline = time.monotonic() + _PATIENCE
+    while time.monotonic() < deadline:
+        try:
+            return answers.get(timeout=0.2)
+        except queue.Empty:
+            pass
+        if not any(child.is_alive() for child in children):
+            try:
+                return answers.get(timeout=2)  # what the child put just before it ended
+            except queue.Empty:
+                codes = [child.exitcode for child in children]
+                pytest.fail(f"the child process(es) ended with exit code(s) {codes} without answering")
+    pytest.fail(f"no answer from the child process(es) within {_PATIENCE}s")
+
+
+def ended(child: Any) -> None:
+    """Wait for a spawned child to end, and fail clearly when it doesn't."""
+    child.join(_PATIENCE)
+    assert child.exitcode is not None, f"the child process did not end within {_PATIENCE}s"
 
 
 def make_boundary(root: Path) -> WriteBoundary:
@@ -139,11 +168,11 @@ class FlockProbe:
 
     def held(self) -> bool:
         self._asks.put("probe")
-        return self._answers.get(timeout=60)
+        return answer_from(self._answers, self._process)
 
     def stop(self) -> None:
         self._asks.put("stop")
-        self._process.join(30)
+        ended(self._process)
 
 
 @pytest.fixture
@@ -153,6 +182,34 @@ def flock_probe(lamp_arm: Path) -> Iterator[FlockProbe]:
     probe = FlockProbe(lamp_arm)
     yield probe
     probe.stop()
+
+
+def _answer_after(answers: Any, delay: float) -> None:
+    time.sleep(delay)  # a child that starts slowly, as on a loaded host
+    answers.put("late")
+
+
+def _end_without_answering() -> None:
+    os._exit(5)
+
+
+def test_a_slow_child_is_waited_for_not_timed_out() -> None:
+    answers: Any = _SPAWN.Queue()
+    child = _SPAWN.Process(target=_answer_after, args=(answers, 6))
+    child.start()
+    try:
+        assert answer_from(answers, child) == "late"
+    finally:
+        ended(child)
+
+
+def test_a_child_that_ends_without_answering_fails_the_wait_at_once() -> None:
+    answers: Any = _SPAWN.Queue()
+    child = _SPAWN.Process(target=_end_without_answering)
+    child.start()
+    with pytest.raises(pytest.fail.Exception, match=r"exit code\(s\) \[5\] without answering"):
+        answer_from(answers, child)
+    ended(child)
 
 
 def fail_at_call(
@@ -222,15 +279,15 @@ def test_boundary_commit_one_winner(lamp_arm: Path) -> None:
     """Two writers whose flock doesn't reach each other read the same state and race for one id: the
     no-replace rename publishes exactly one commit."""
     texts = [moved_text(lamp_arm, "first"), moved_text(lamp_arm, "second")]
-    barrier = _SPAWN.Barrier(2)
+    barrier = _SPAWN.Barrier(2, timeout=_PATIENCE)  # a racer that never arrives breaks the other's wait
     results: Any = _SPAWN.Queue()
 
     racers = [_SPAWN.Process(target=_race, args=(lamp_arm, text, barrier, results)) for text in texts]
     for racer in racers:
         racer.start()
-    outcomes = sorted((results.get(timeout=60) for _ in racers), key=lambda found: found[1] is None)
+    outcomes = sorted((answer_from(results, *racers) for _ in racers), key=lambda found: found[1] is None)
     for racer in racers:
-        racer.join(30)
+        ended(racer)
 
     (winner, won, _, _), (loser, lost, lost_codes, collided) = outcomes
     assert (won, lost, lost_codes, collided) == (NEW_ID, None, [CONFLICT], True)  # the rename collided
@@ -361,7 +418,7 @@ def test_a_record_save_holds_the_flock_from_its_checks_through_its_replace(
     """A save checks a decision id is free and replaces the file inside one hold of the flow flock, so a flow
     write can't publish the id between them."""
     seen: dict[str, list[bool]] = {"check": [], "replace": []}
-    check, replace = store._check_one_file_per_decision, store._replace
+    check, replace = store._check_one_file_per_decision, store._replace_through
 
     def probed_check(*args: Any) -> None:
         seen["check"].append(flock_probe.held())
@@ -372,7 +429,7 @@ def test_a_record_save_holds_the_flock_from_its_checks_through_its_replace(
         replace(*args)
 
     monkeypatch.setattr(store, "_check_one_file_per_decision", probed_check)
-    monkeypatch.setattr(store, "_replace", probed_replace)
+    monkeypatch.setattr(store, "_replace_through", probed_replace)
     if save == "save_decision":
         store.save_decision(lamp_arm, _changed_decision(lamp_arm))
     else:
@@ -1169,7 +1226,7 @@ def test_a_stop_while_marking_done_leaves_no_marker_and_recovery_completes(lamp_
     text = moved_text(lamp_arm)
     stopped = _SPAWN.Process(target=_stopped_marking, args=(lamp_arm, at))
     stopped.start()
-    stopped.join(120)
+    ended(stopped)
 
     assert stopped.exitcode == _STOPPED
     assert not (lamp_arm / FLOW / "commits" / NEW_ID / ".done").exists()
