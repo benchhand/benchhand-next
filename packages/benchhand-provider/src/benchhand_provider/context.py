@@ -88,7 +88,19 @@ class Context:
         self._notify("$/log", to_wire(params))
 
     def out_path(self, name: str) -> Path:
-        """``outDir/<name>``. Raises :class:`RuleViolation` unless it stays under ``outDir`` (FR-056)."""
+        """``outDir/<name>``, for a hook that writes the file itself. Raises :class:`RuleViolation` unless it
+        stays under ``outDir``, and for a name that is already a symlink, wherever it points (FR-056).
+
+        It checks the path when called and can't stop a link swapped in after the check: the write follows
+        it. :meth:`write_artifact` can't be redirected that way; prefer it where the bytes are at hand."""
+        path = self._under_out_dir(name)
+        if path.is_symlink():  # with its folder under outDir, a leaf that is no link stays there too
+            raise RuleViolation(f"{path} is a symlink")
+        return path
+
+    def _under_out_dir(self, name: str) -> Path:
+        """``outDir/<name>`` for a plain relative name whose folder is under ``outDir``; the leaf may be
+        anything."""
         relative = Path(name)
         if relative.is_absolute() or ".." in relative.parts or not relative.parts:
             raise RuleViolation(f"{name!r} is not a plain path under outDir")
@@ -104,7 +116,7 @@ class Context:
         there is replaced, never written through, and concurrent writers of one name never mix their
         bytes. Refused unless the host offered ``artifacts``."""
         self._need_artifacts()
-        path = self.out_path(name)
+        path = self._under_out_dir(name)
         temporary = path.with_name(f".{path.name}.{self.request_id}.{threading.get_ident()}.tmp")
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         descriptor = os.open(temporary, flags, 0o644)
@@ -127,7 +139,7 @@ class Context:
             if not file.is_relative_to(self.out_dir):
                 raise RuleViolation(f"{file} is not under outDir {self.out_dir}")
             file = file.relative_to(self.out_dir)
-        file = self.out_path(str(file))
+        file = self._under_out_dir(str(file))
         if file.is_symlink() or not file.is_file():
             raise ValueError(f"artifact {file} is not a regular file")
         return self._describe(file, file.read_bytes(), media_type, role)
