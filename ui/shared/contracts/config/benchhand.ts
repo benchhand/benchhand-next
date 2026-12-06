@@ -196,6 +196,10 @@ export interface StorageSettings {
    * The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
    */
   max_path_bytes?: number;
+  /**
+   * The largest git metadata file, in bytes, that storage reads to find the current branch: the .git file, and its gitdir target's HEAD, commondir and gitdir (spec 003, FR-023, research R8)
+   */
+  max_git_file_bytes?: number;
 }
 /**
  * The jobs table, spec 004's job settings (spec 004, research R21)
@@ -291,6 +295,14 @@ export interface RecordSettings {
    * The most part folders a record may hold (spec 007, FR-041)
    */
   max_part_folders?: number;
+  /**
+   * The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
+   */
+  max_journal_entries?: number;
+  /**
+   * The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
+   */
+  max_journal_bytes?: number;
   /**
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
@@ -435,6 +447,10 @@ export interface StorageSettings1 {
    * The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
    */
   max_path_bytes?: number;
+  /**
+   * The largest git metadata file, in bytes, that storage reads to find the current branch: the .git file, and its gitdir target's HEAD, commondir and gitdir (spec 003, FR-023, research R8)
+   */
+  max_git_file_bytes?: number;
 }
 /**
  * The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; a project's benchhand.toml may lower each and raise none (spec 006, research R21)
@@ -493,6 +509,14 @@ export interface RecordSettings1 {
    * The most part folders a record may hold (spec 007, FR-041)
    */
   max_part_folders?: number;
+  /**
+   * The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
+   */
+  max_journal_entries?: number;
+  /**
+   * The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
+   */
+  max_journal_bytes?: number;
   /**
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */

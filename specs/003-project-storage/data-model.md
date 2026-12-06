@@ -235,7 +235,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `version.no_staged_build` | error | a seal with no completed staged build; next action a build | edge cases |
 | `version.not_main_line` | error | a seal off the recorded branch, or on a detached `HEAD`; names the recorded branch | FR-023 |
 | `version.main_line_unset` | error | a seal in git with no recorded branch; next action the storage setup (`benchhand setup` from phase 3) | FR-023, FR-066 |
-| `version.git_unreadable` | error | a `.git` that is malformed, oversized, unreadable or points outside the allowed reads | FR-023 |
+| `version.git_unreadable` | error | a `.git` that is malformed, oversized, unreadable or points outside the allowed reads; a bare git folder at or above the project folder; a git environment override set (lead ruling 2026-12-04, bhn-ji8c r2b) | FR-023 |
 | `version.flow_unsettled` | error | a build's input hash or a seal's snapshot that finds a `*.flow-prev-*` file under `design/`; names it, with a flow call as next action | FR-070 |
 | `version.git_unsupported` | error | a `gitdir:` target that is neither a linked worktree's admin folder nor a submodule's folder; names the target | FR-023 |
 | `version.label_collision` | error | validation, seal and freeze; names both seals | FR-024 |
