@@ -22,21 +22,56 @@ A provider registers its hooks on a :class:`Provider` and calls :meth:`Provider.
 A provider whose own imports may write to standard output calls :func:`claim_stdout` before them.
 
 :mod:`benchhand_provider.framing` and :mod:`benchhand_provider.contract` import nothing else of the runtime,
-so the host's side of the connection uses the same framing and validator (research R4).
+so the host's side of the connection uses the same framing and validator (research R4). The names below load
+on first use, so importing either of those two loads no more of the runtime.
 """
 
-from benchhand_contracts.models.provider.protocol_schema import (
-    Artifact,
-    CliRunParams,
-    Coverage,
-    HookParamsBase,
-    HookResultBase,
-    Needs,
-)
+from __future__ import annotations
 
-from .context import Context
-from .errors import ExternalMissing, InputUnsupported, ProtocolError, RequestCancelled, RuleViolation
-from .provider import Provider, ProviderOptions, claim_stdout
+import importlib
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from benchhand_contracts.models.provider.protocol_schema import (
+        Artifact,
+        CliRunParams,
+        Coverage,
+        HookParamsBase,
+        HookResultBase,
+        Needs,
+    )
+
+    from .context import Context
+    from .errors import ExternalMissing, InputUnsupported, ProtocolError, RequestCancelled, RuleViolation
+    from .provider import Provider, ProviderOptions, claim_stdout
+
+_SCHEMA = "benchhand_contracts.models.provider.protocol_schema"
+_FROM = {
+    **dict.fromkeys(
+        ("Artifact", "CliRunParams", "Coverage", "HookParamsBase", "HookResultBase", "Needs"), _SCHEMA
+    ),
+    "Context": ".context",
+    **dict.fromkeys(
+        ("ExternalMissing", "InputUnsupported", "ProtocolError", "RequestCancelled", "RuleViolation"),
+        ".errors",
+    ),
+    **dict.fromkeys(("Provider", "ProviderOptions", "claim_stdout"), ".provider"),
+}
+"""Where each exported name lives."""
+
+
+def __getattr__(name: str) -> Any:
+    module = _FROM.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module, __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_FROM})
+
 
 __all__ = [
     "Artifact",
