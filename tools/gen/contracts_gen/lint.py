@@ -28,6 +28,13 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
         "/$defs/not_assessed_rule/then/required/0": ("reason", CONDITION),
         "/$defs/not_assessed_rule/else/not/required/0": ("reason", CONDITION),
     },
+    "record/decision.schema.json": {
+        # A gate decision without a version holds no manifest hash; approval declares manifest_sha256.
+        "/$defs/gate_decision/allOf/2/then/properties/approval/not/required/0": (
+            "manifest_sha256",
+            CONDITION,
+        ),
+    },
     "flow/rules.schema.json": {
         # contains selects the unconditional choices of RuleMatch, which declares condition.
         "/$defs/Rule/properties/match/contains/not/required/0": ("condition", CONDITION),

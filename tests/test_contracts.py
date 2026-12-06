@@ -4,6 +4,7 @@
 
 """Every published contract is a valid JSON Schema 2020-12, every $ref resolves, and every example validates.
 The provider/manifest section checks the FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082).
+The record/decision section checks approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028).
 The record/manufacturing-capabilities section checks a calibration's samples and revision rule (spec 005, FR-018).
 
 The published schemas are generated from contracts/*.tsp into the benchhand_contracts package (ADR-0017)."""
@@ -21,12 +22,15 @@ from typing import Annotated, Any
 
 import pytest
 import regress
+from benchhand_contracts.models.record.decision_schema import (
+    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
+)
 from benchhand_contracts.validation import ContractValidator, violations
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordSchemaError
-from benchhand_core.record.store import check_document
+from benchhand_core.record.store import check_document, decision_from_text
 from jsonschema import Draft202012Validator
-from pydantic import Field, TypeAdapter
+from pydantic import Field, TypeAdapter, ValidationError
 from referencing import Registry, Resource
 
 CONTRACTS = (
@@ -547,6 +551,213 @@ def test_a_version_is_never_a_staged_check_the_seal_carries_or_leaves(field: str
     assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
         (f"/{field}/0/kind", f"{SEAL}#/$defs/{rule}/properties/kind/not")
     ]
+
+
+# --- record/decision 2.0.0: approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028) ----------
+
+DECISION = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
+MANIFEST_SHA256 = "3f" * 32
+# The examples record/decision 1.2.1 published, at the stack base of this change (FR-027).
+DECISION_EXAMPLES_BEFORE = ("DR-012", "DR-013", "DR-014", "DR-020", "DR-021", "DR-024", "DR-003", "DR-005")
+
+
+def _decision_examples() -> dict[str, dict[str, Any]]:
+    examples = json.loads((CONTRACTS / "record/decision.schema.json").read_text())["examples"]
+    return {example["id"]: example for example in examples}
+
+
+def _approved_gate(**approval: Any) -> dict[str, Any]:
+    decision = copy.deepcopy(_decision_examples()["DR-013"])
+    decision["approval"].update(approval)
+    return decision
+
+
+def _without_version(decision: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in decision.items() if key != "version"}
+
+
+def _read_front(front: dict[str, Any]) -> Any:
+    text = f"---\n{json.dumps(front)}\n---\n"
+    return decision_from_text(f"{front['id']}-layout-freeze.md", text)
+
+
+@pytest.mark.parametrize("decision_id", DECISION_EXAMPLES_BEFORE)
+def test_a_decision_example_without_the_manifest_hash_still_validates(decision_id: str) -> None:
+    example = _decision_examples()[decision_id]
+    assert "manifest_sha256" not in example.get("approval", {})
+    assert violations(DECISION, example) == []
+
+
+def test_the_decision_examples_hold_a_gate_decision_with_the_manifest_hash() -> None:
+    hashed = [
+        example
+        for example in _decision_examples().values()
+        if "manifest_sha256" in example.get("approval", {})
+    ]
+    assert [(example["kind"], "version" in example) for example in hashed] == [("gate", True)]
+
+
+def test_a_gate_decision_with_the_manifest_hash_and_a_version_validates() -> None:
+    decision = _approved_gate(manifest_sha256=MANIFEST_SHA256)
+    assert violations(DECISION, decision) == []
+    assert _read_front(decision).id == "DR-013"
+
+
+def test_a_gate_decision_with_the_manifest_hash_and_no_version_is_refused_as_record_schema() -> None:
+    decision = _without_version(_approved_gate(manifest_sha256=MANIFEST_SHA256))
+    # The rule is the contrapositive, a gate decision without a version carries no hash, so the refusal points
+    # at the approval that holds the hash, not at the root, where the design branch's /kind would win.
+    found = {(violation.pointer, violation.schema_path) for violation in violations(DECISION, decision)}
+    gate = f"{DECISION}#/$defs/gate_decision"
+    assert found == {("/approval", f"{gate}/allOf/2/then/properties/approval/not")}
+    with pytest.raises(RecordSchemaError) as refused:
+        _read_front(decision)
+    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
+        ("record.schema", "/approval")
+    ]
+
+
+def test_a_gate_decision_without_the_manifest_hash_needs_no_version() -> None:
+    assert violations(DECISION, _without_version(_approved_gate())) == []
+
+
+@pytest.mark.parametrize("digest", ["3F" * 32, "3f" * 31, "3f" * 33, f"sha256:{'3f' * 32}"])
+def test_a_decision_manifest_hash_that_is_not_a_sha256_is_refused(digest: str) -> None:
+    decision = _approved_gate(manifest_sha256=digest)
+    assert [(found.pointer, found.schema_path) for found in violations(DECISION, decision)] == [
+        (
+            "/approval/manifest_sha256",
+            "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/sha256/pattern",
+        )
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_decision_validator_agrees_on_the_manifest_hash(tmp_path: Path) -> None:
+    hashed = _approved_gate(manifest_sha256=MANIFEST_SHA256)
+    instances = [
+        _approved_gate(),
+        hashed,
+        _without_version(_approved_gate()),
+        _without_version(hashed),
+        _approved_gate(manifest_sha256="3F" * 32),
+    ]
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/decision.validate.js').as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [True, True, True, False, False]
+
+
+# --- record/decision 2.0.0: a title is one line and refuses every line break (#204 review r2) --------------
+
+# The characters str.splitlines breaks a line at: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS.
+LINE_BREAKS = "\n\v\f\r\x1c\x1d\x1e\x85\u2028\u2029"
+TITLE_TEXTS = [
+    (f"U+{ord(char):04X}-{where}", text)
+    for char in LINE_BREAKS
+    for where, text in (
+        ("trailing", f"Layout freeze{char}"),
+        ("embedded", f"Layout{char}freeze"),
+        ("leading", f"{char}Layout freeze"),
+    )
+] + [("CRLF-trailing", "Layout freeze\r\n")]
+TITLE_PROBES = [pytest.param(text, id=label) for label, text in TITLE_TEXTS]
+TITLE_KEPT = [
+    "Layout\tfreeze of v3",
+    "Layout\u00a0freeze of v3",
+    "Gelöste Größe für Ünterteil",
+    "版本三的布局冻结",
+]
+
+
+def _decision_title_schema() -> dict[str, Any]:
+    return json.loads((CONTRACTS / "record/decision.schema.json").read_text())["$defs"]["title"]
+
+
+def _decision_with_title(title: str) -> dict[str, Any]:
+    return copy.deepcopy(_decision_examples()["DR-013"]) | {"title": title}
+
+
+def _decision_with_person(person: str) -> dict[str, Any]:
+    return copy.deepcopy(_decision_examples()["DR-020"]) | {"decision_makers": [person]}
+
+
+def _ajv_decision_verdicts(instances: list[dict[str, Any]], tmp_path: Path) -> list[bool]:
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'record/decision.validate.js').as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
+    )
+    return json.loads(
+        subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    )
+
+
+def test_the_decision_title_refuses_exactly_the_line_breaks_of_str_splitlines() -> None:
+    # The schema-level prohibition and the pattern's padding classes name one set, the set str.splitlines uses.
+    title = _decision_title_schema()
+    breaks = re.compile(title["not"]["pattern"])
+    refused = {chr(code) for code in range(0x110000) if breaks.search(chr(code))}
+    splits = {chr(code) for code in range(0x110000) if len(f"a{chr(code)}a".splitlines()) > 1}
+    assert refused == splits == set(LINE_BREAKS)
+    padding = f"[^{title['not']['pattern'][1:-1]}]*"
+    assert title["pattern"].startswith(f"^{padding}[^") and title["pattern"].endswith(f"]{padding}$")
+
+
+@pytest.mark.parametrize("text", TITLE_PROBES)
+def test_a_gate_decision_title_holding_a_line_break_is_refused_as_record_schema(text: str) -> None:
+    decision = _decision_with_title(text)
+    # The root oneOf's best match names /kind for any refused gate field (best_match ranks the design branch's
+    # kind const first), so the field's pointer is read from the gate branch, where pattern and not both refuse.
+    gate = ContractValidator({"$ref": f"{DECISION}#/$defs/gate_decision"}, registry=_registry())
+    found = {
+        ("/".join(["", *map(str, error.absolute_path)]), error.validator)
+        for error in gate.iter_errors(decision)
+    }
+    assert found == {("/title", "pattern"), ("/title", "not")}
+    assert violations(DECISION, decision) != []
+    with pytest.raises(RecordSchemaError) as refused:
+        _read_front(decision)
+    assert {finding.code for finding in refused.value.findings()} == {"record.schema"}
+    with pytest.raises(ValidationError):
+        DecisionFront.model_validate(decision)
+
+
+@pytest.mark.parametrize("char", list(LINE_BREAKS))
+def test_a_design_decision_person_holding_a_line_break_is_refused(char: str) -> None:
+    decision = _decision_with_person(f"A.{char}Owner")
+    assert {violation.pointer for violation in violations(DECISION, decision)} == {"/decision_makers/0"}
+    with pytest.raises(ValidationError):
+        DecisionFront.model_validate(decision)
+
+
+@pytest.mark.parametrize("text", TITLE_KEPT)
+def test_a_decision_title_with_a_tab_a_no_break_space_or_unicode_letters_still_validates(text: str) -> None:
+    assert violations(DECISION, _decision_with_title(text)) == []
+    assert violations(DECISION, _decision_with_person(text)) == []
+    DecisionFront.model_validate(_decision_with_title(text))
+    DecisionFront.model_validate(_decision_with_person(text))
+
+
+@pytest.mark.parametrize("decision_id", sorted(_decision_examples()))
+def test_every_decision_example_still_validates_under_the_one_line_title(decision_id: str) -> None:
+    assert violations(DECISION, _decision_examples()[decision_id]) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the generated Ajv validator")
+def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_person(tmp_path: Path) -> None:
+    refused = [_decision_with_title(text) for _, text in TITLE_TEXTS]
+    refused += [_decision_with_person(f"A.{char}Owner") for char in LINE_BREAKS]
+    kept = [_decision_with_title(text) for text in TITLE_KEPT] + [
+        _decision_with_person(text) for text in TITLE_KEPT
+    ]
+    verdicts = _ajv_decision_verdicts(refused + kept, tmp_path)
+    labels = [label for label, _ in TITLE_TEXTS] + [f"person-U+{ord(char):04X}" for char in LINE_BREAKS]
+    assert [label for label, ok in zip(labels, verdicts, strict=False) if ok] == []
+    assert verdicts == [False] * len(refused) + [True] * len(kept)
 
 
 # --- record/manufacturing-capabilities: a calibration's samples and revision (spec 005, FR-018, FR-046) ----

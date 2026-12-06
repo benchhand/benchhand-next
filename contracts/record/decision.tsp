@@ -13,7 +13,7 @@ namespace Records.Decision;
 /** The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted */
 @summary("benchhand decision record front matter (design/decisions/DR-###-<slug>.md)")
 @id("https://benchhand.github.io/benchhand/contracts/record/decision.schema.json")
-@extension("x-version", "1.2.1")
+@extension("x-version", "2.0.0")
 @extension(
   "oneOf",
   #[#{ $ref: "#/$defs/gate_decision" }, #{ $ref: "#/$defs/design_decision" }]
@@ -24,8 +24,12 @@ model Decision {
   ...Record<unknown>;
 }
 
-/** One line of text */
-@pattern("^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$")
+/** The characters str.splitlines breaks a line at: LF, VT, FF, CR, U+001C to U+001E, NEL, LS and PS. The title pattern's padding classes and its not name this one set */
+const lineBreaks = "\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029";
+
+/** One line of text: at least one character that isn't whitespace, and no line break of any kind */
+@pattern("^[^${lineBreaks}]*[^${lineBreaks}\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^${lineBreaks}]*$")
+@extension("not", #{ pattern: "[${lineBreaks}]" })
 scalar title extends string;
 
 @minItems(1)
@@ -35,7 +39,7 @@ model decisions is Common.decision[];
 @minItems(1)
 model people is title[];
 
-/** Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words */
+/** Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030) */
 @extension("if", #{ properties: #{ channel: #{ `const`: "auto" } } })
 @extension("then", #{ not: #{ required: #["quote"] } })
 @extension("else", #{ required: #["by", "quote"] })
@@ -43,6 +47,9 @@ model approval {
   channel: approval_channel;
   by?: Common.text;
   quote?: Common.text;
+
+  /** The sha256 of the sealed version manifest the approver saw */
+  manifest_sha256?: Common.sha256;
 }
 
 @extension("x-inline", true)
@@ -81,6 +88,14 @@ union approval_channel {
       then: #{
         properties: #{
           approval: #{ properties: #{ channel: #{ `const`: "auto" } } },
+        },
+      },
+    },
+    #{
+      `if`: #{ not: #{ required: #["version"] } },
+      then: #{
+        properties: #{
+          approval: #{ not: #{ required: #["manifest_sha256"] } },
         },
       },
     }
@@ -221,6 +236,25 @@ model migrated_gate {
       kind: "approach",
       version: "v3",
       basis: "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6",
+    },
+  }
+);
+@@example(
+  Decision,
+  #{
+    id: "DR-015",
+    kind: "gate",
+    title: "Design freeze of v3, on the manifest the owner saw",
+    date: "2026-11-27",
+    status: "approved",
+    gate: "design_freeze",
+    stage: "design_freeze",
+    version: "v3",
+    approval: #{
+      channel: "app",
+      by: "A. Owner",
+      quote: "Freeze v3.",
+      manifest_sha256: "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c",
     },
   }
 );
