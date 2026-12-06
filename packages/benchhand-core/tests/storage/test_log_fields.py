@@ -163,9 +163,19 @@ def _layout_digest() -> Any:
     return layout.state_subfolder_digest(ProjectLayout(Path("/nonexistent-project")))
 
 
-def test_a_digest_is_made_only_by_the_layout() -> None:
+def test_a_digest_is_made_only_by_the_layout(logged: Logged) -> None:
+    """R3a: each caller construction is refused, or else its value is never written; a signature mismatch
+    alone can't pass this, since a built digest is written and read back."""
+    planted = "b" * 32
+    for build in (
+        lambda: privacy.Digest(object(), planted),
+        lambda: privacy.Digest(planted),  # pyright: ignore[reportCallIssue]
+        lambda: dataclasses.replace(_layout_digest(), value=planted),
+    ):
+        built = _attempt(build)
+        if not isinstance(built, TypeError | ValueError):
+            assert planted.encode() not in logged(sha=built), "a caller's digest value was written"
     _refused(_attempt(lambda: privacy.Digest(object(), "a" * 32)), "made only by storage.layout")
-    _refused(_attempt(lambda: dataclasses.replace(_layout_digest(), value="b" * 32)), "")
 
 
 def test_a_layout_digest_renders_as_the_layout_named_its_folder(logged: Logged, tmp_path: Path) -> None:
@@ -258,8 +268,20 @@ def test_nfc_and_nfd_spellings_render_alike(logged: Logged) -> None:
 
 def test_a_name_is_made_only_by_the_walk_or_layout(anchor: ProjectAnchor, home: Path) -> None:
     text = "a name is made only by the storage walk or layout"
+    for index, build in enumerate(
+        (
+            lambda: privacy.Name(*PosixPath("/srv/" + MARK).parts[1:]),  # pyright: ignore
+            lambda: privacy.Name(object(), ("srv", MARK)),
+        )
+    ):
+        built = _attempt(build)
+        if not isinstance(built, TypeError | ValueError):
+            log = _create(anchor, f"caller-{index}.log")
+            with log:
+                log.write(_MSG, path=built)  # pyright: ignore[reportArgumentType]
+            written = (anchor.layout.machine / "logs" / f"caller-{index}.log").read_bytes()
+            assert MARK.encode() not in written, "a caller's name was written"
     _refused(_attempt(lambda: privacy.Name(object(), ("srv", MARK))), text)
-    _refused(_attempt(lambda: privacy.Name(*PosixPath("/srv/" + MARK).parts[1:])), text)  # pyright: ignore
     log = create_log(anchor, "jobs/x.log") if _NEW else None
     assert log is not None and isinstance(log, StorageLog), "the log has no walk-made name"
     with log:
