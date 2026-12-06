@@ -100,7 +100,8 @@ The owner's answers in Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`, appli
 - Tunable limits ([ADR-0024](../../docs/adr/0024-settings-tunable-limits.md)): this spec's loader owns one
   registry of named limits, and every spec registers its limits there. A limit's value comes from its default,
   the user's file, the project's file, then `--limit`. A hard ceiling and a minimum in code bound every layer,
-  and a value outside them is refused with `settings.limit_out_of_range`. `benchhand config get|set|list`
+  and a value outside them is refused with `settings.limit_out_of_range`: a command that reads the limit
+  refuses, and `doctor` reports it. `benchhand config get|set|list`
   reads and writes the values, and `doctor` lists each value that isn't its default, with its source.
   (FR-061, FR-071 to FR-077)
 - Lead, 2026-11-29, confirmed by the supervisor: the ceiling binds the user's file and `config set` too.
@@ -707,13 +708,14 @@ install one whose name matches a core command.
 - **FR-073**: The loader MUST check each layer's value against the entry's minimum and ceiling, after the
   contract check of FR-063 for that file. The check MUST hold for every layer, the user's file and `config set`
   included. A value outside them MUST be refused with `settings.limit_out_of_range`, naming the source, the key
-  and the allowed range, and the limit MUST take the value of the layer below.
-  - `doctor` MUST report a refused file value as a failed `config` check. Other commands MUST print its
-    finding on stderr and go on.
+  and the allowed range. The same rule MUST hold for a limit's file value that the contract check of FR-063
+  prunes from its layer, such as one of the wrong type, refused with that check's own finding.
+  - A command that reads the limit MUST refuse with the finding; `doctor` MUST report it and go on, as a
+    failed `config` check. A finding names the file and the key, and never quotes the value (FR-065).
   - A `--limit` out of range, or one whose name no entry has (`settings.limit_unknown`), MUST be a usage
     error by FR-064.
 
-  (Source: ADR-0024, decision 4; lead, 2026-11-29.)
+  (Source: ADR-0024, decision 4; lead, 2026-11-29; owner ruling, 2026-12-05: a bad limit value refuses.)
 - **FR-074**: Precedence MUST be plain: each later layer overrides the earlier ones, within each entry's
   minimum and ceiling (FR-072, FR-073). A project's file MAY raise or lower any limit, and there is no
   `project_may_raise` field and no `settings.limit_project_raise` warning. A limit setting that became a fixed

@@ -12,9 +12,11 @@ import shutil
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 import typer.main
+from benchhand import cli as cli_package
 from benchhand.cli import cli_app as app
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
@@ -24,6 +26,7 @@ from benchhand.flags import RECORD_MIGRATION
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.config.limits import (
+    REGISTRY,
     SETTINGS_LIMIT_NOT_APPLIED,
     SETTINGS_LIMIT_OUT_OF_RANGE,
     SETTINGS_LIMIT_PROJECT_RAISE,
@@ -304,25 +307,267 @@ def test_a_project_raise_of_a_limit_is_warned_and_ignored(
     assert "5" not in err.replace(SETTINGS_LIMIT_PROJECT_RAISE, "")
 
 
-def test_an_out_of_range_user_value_is_warned_and_the_command_runs(
+BAD_LIMIT_VALUES: dict[str, tuple[str, str, str, str]] = {
+    # Each kind of bad value of one registered limit that isn't a journal bound, flow.max_issues (minimum 1, ceiling
+    # 1600): the file's text, the finding code that refuses it, the key the finding names, and the value as the
+    # file writes it, which no line of the output may quote.
+    "wrong-type": ('[flow]\nmax_issues = "37"\n', "settings.invalid_value", "flow.max_issues", '"37"'),
+    "float": ("[flow]\nmax_issues = 37.5\n", "settings.invalid_value", "flow.max_issues", "37.5"),
+    "contract-invalid-table": ("flow = 37\n", "settings.invalid_value", "flow", "37"),
+    "above-ceiling": (
+        "[flow]\nmax_issues = 987654\n",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        "flow.max_issues",
+        "987654",
+    ),
+    "below-minimum": ("[flow]\nmax_issues = -5\n", SETTINGS_LIMIT_OUT_OF_RANGE, "flow.max_issues", "-5"),
+}
+LIMIT_READERS = [["version"], ["record", "migrate", "hw"]]
+"""Every registered command: each one loads both files, and the edge resolves every registered limit for it."""
+LAYER_LABELS = {"user": "<user-config>/benchhand.toml", "project": "benchhand.toml"}
+"""How a finding names each layer's file (FR-065)."""
+
+
+@pytest.mark.parametrize("command", LIMIT_READERS, ids=[" ".join(command) for command in LIMIT_READERS])
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("case", BAD_LIMIT_VALUES.values(), ids=BAD_LIMIT_VALUES.keys())
+def test_a_bad_limit_value_refuses_a_command_that_reads_it(
+    case: tuple[str, str, str, str],
+    layer: str,
+    command: list[str],
+    isolated_host: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Spec 009, FR-073 (owner ruling REFUSE, 2026-12-05): the user's or the project's file sets a registered limit
+    to a value of the wrong type, one the contract check prunes, or one out of its range. The command never runs on
+    the layer below: the edge refuses it before dispatch with the loader's or the registry's own finding (FR-064:
+    exit 2, stderr only), naming the file by its label and the key, and quoting neither the value nor a host path."""
+    text, code, key, written = case
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(command, capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    [line] = [line for line in err.splitlines() if line.startswith(f"  {code}: ")]
+    assert f"{LAYER_LABELS[layer]} line " in line, line
+    assert key in line, line
+    assert written not in err
+    assert "takes its default" not in err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+
+
+REPORTED_BAD_VALUES = {
+    **{kind: (text, code) for kind, (text, code, _, _) in BAD_LIMIT_VALUES.items()},
+    "journal-bound-quoted": ('[record]\nmax_journal_entries = "5"\n', "settings.invalid_value"),
+    "journal-bound-below": ("[record]\nmax_journal_entries = 0\n", SETTINGS_LIMIT_OUT_OF_RANGE),
+}
+"""Each bad limit value of the refusal matrix, and two of a record journal bound, which shares the gate."""
+
+
+class Reported(NamedTuple):
+    """What the stand-in reporter was handed: each error finding's code, and each limit in force at a value that
+    isn't its default, by name, as its value and the source that set it."""
+
+    codes: tuple[str, ...]
+    changed: dict[str, tuple[int, str]]
+
+
+def _stand_in_reporter(monkeypatch: pytest.MonkeyPatch) -> list[Reported]:
+    """Swap the CLI app for one whose ``doctor`` is a stand-in reporter: it records the code of each error finding
+    about the configuration that the edge hands it, and each limit's value in force that isn't its default, with
+    the source that set it, and returns, so ``main`` exits 0. ``doctor``'s own ``config`` check is bhn-95yf; this
+    pins only what the edge gives it. A second command keeps the app a group."""
+    stand_in = typer.Typer()
+    seen: list[Reported] = []
+    defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
+
+    def report(ctx: typer.Context) -> None:
+        edge = ctx.find_object(Edge)
+        assert edge is not None
+        found = (*edge.loaded.findings, *edge.limits.findings)
+        changed = {
+            name: (value.value, value.source.value)
+            for name, value in edge.limits.values.items()
+            if value.value != defaults[name]
+        }
+        seen.append(Reported(tuple(f.code for f in found if f.severity.value == "error"), changed))
+
+    stand_in.command("doctor")(report)
+    stand_in.command("version")(lambda: typer.echo("stand-in"))
+    monkeypatch.setattr(cli_package, "cli_app", stand_in)
+    return seen
+
+
+@pytest.mark.parametrize("layer", ["user", "project"])
+@pytest.mark.parametrize("case", REPORTED_BAD_VALUES.values(), ids=REPORTED_BAD_VALUES.keys())
+def test_a_bad_limit_value_leaves_the_config_reporter_running_with_its_finding(
+    case: tuple[str, str],
+    layer: str,
+    isolated_host: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spec 009, FR-073 and FR-076: ``doctor`` reports a bad limit value and goes on, so the edge never refuses it,
+    journal bounds included, and hands it the loader's or the registry's finding to report. The edge prints
+    nothing for it, so no value is quoted."""
+    text, code = case
+    seen = _stand_in_reporter(monkeypatch)
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["doctor"], capsys)
+
+    assert status == OK, err
+    assert seen == [Reported((code,), {})]
+    assert out == "" and err == ""
+
+
+MIXED_LAYERS = {
+    # A bad value in one layer and a valid lowered value of the same limit, flow.max_issues (default 100), in the
+    # other: the layer that holds the bad value, its text, the finding code, and the valid layer's text.
+    "user-valid-project-bad": ("project", '[flow]\nmax_issues = "37"\n', "settings.invalid_value", "user"),
+    "project-valid-user-bad": (
+        "user",
+        "[flow]\nmax_issues = 987654\n",
+        SETTINGS_LIMIT_OUT_OF_RANGE,
+        "project",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", MIXED_LAYERS.values(), ids=MIXED_LAYERS.keys())
+def test_a_bad_limit_value_over_a_valid_lowered_one_leaves_the_config_reporter_running_with_both(
+    case: tuple[str, str, str, str],
+    isolated_host: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #210 review r1, P1 (spec 009, FR-073 and FR-076): one layer sets flow.max_issues to a bad value and the
+    other lowers it to a valid 37, so the value in force isn't the default. ``doctor`` still reaches dispatch, and
+    the edge hands it both the bad value's finding and the valid layer's value with its source; the default-only
+    guard of bhn-ut5o never stops the reporter. Every other command is still refused before dispatch."""
+    bad_layer, bad_text, code, valid_layer = case
+    seen = _stand_in_reporter(monkeypatch)
+    _write_config(isolated_host, **{bad_layer: bad_text, valid_layer: "[flow]\nmax_issues = 37\n"})
+
+    status, out, err = _run_main_split(["doctor"], capsys)
+
+    assert status == OK, err
+    assert seen == [Reported((code,), {"flow.max_issues": (37, valid_layer)})]
+    assert out == "" and err == ""
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == "" and "stand-in" not in err
+    assert f"  {code}: " in err
+    assert len(seen) == 1
+
+
+def test_a_refused_setting_outside_every_limit_table_leaves_the_command_running(
     isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """FR-073: a value above its ceiling is refused with a finding on stderr; the layer below, the default,
-    gives the limit and the command runs."""
-    _write_config(isolated_host, user="[flow]\nmax_issues = 987654\n")
+    """An unknown table holds no registered limit, so its refusal leaves every limit known: the loader's finding is
+    printed and the command runs (FR-063)."""
+    _write_config(isolated_host, user="[nonsense]\nkey = 1\n")
 
-    code, out, err = _run_main_split(["version"], capsys)
+    status, out, err = _run_main_split(["version"], capsys)
 
-    assert code == OK, err
+    assert status == OK, err
     assert out.startswith("0."), out
-    [line] = [line for line in err.splitlines() if SETTINGS_LIMIT_OUT_OF_RANGE in line]
-    assert line.startswith(f"error {SETTINGS_LIMIT_OUT_OF_RANGE}: "), line
-    assert line.endswith(
-        "benchhand.toml line 2: flow.max_issues is out of range: it must be 1 to 1600 entries"
+    assert "settings.unknown_key" in err
+
+
+def test_a_misspelt_key_in_the_providers_table_leaves_the_command_running(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #210 review r2 (spec 009, FR-073): a key of ``[providers]`` that is no limit, such as a misspelt
+    ``manifests``, with both provider limits set to valid values, refuses nothing: the loader's finding is printed
+    and the command runs. Only an unusable limit value refuses; ``[record]`` is the one table whose unknown key
+    does."""
+    _write_config(
+        isolated_host, user="[providers]\nmanfiests = []\nhook_timeout_s = 300\nlong_hook_timeout_s = 3600\n"
     )
-    assert "987654" not in err
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert out.startswith("0."), out
+    assert "error settings.unknown_key: the user's " in err, err
+
+
+NON_LIMIT_FIELDS = {
+    # A malformed value of a field the contract declares in a limit's table that isn't a registered limit, beside a
+    # valid value of each provider limit: the layer, the file's text, and the value as written.
+    "manifests-not-an-array": ("user", "[providers]\nmanifests = 5\nhook_timeout_s = 300\n", "5"),
+    "manifest-entry-malformed": (
+        "project",
+        "[providers]\nmanifests = [7]\nlong_hook_timeout_s = 3600\n",
+        "7",
+    ),
+    "timeouts-not-a-table": ("user", '[providers]\ntimeouts = "x"\n', '"x"'),
+    "timeout-entry-below-one": ("project", '[providers.timeouts]\n"solver/solve" = -9\n', "-9"),
+}
+
+
+@pytest.mark.parametrize("case", NON_LIMIT_FIELDS.values(), ids=NON_LIMIT_FIELDS.keys())
+def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_running(
+    case: tuple[str, str, str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #210 review r1, medium (spec 009, FR-063, FR-073): ``providers.manifests`` and the ``providers.timeouts``
+    overrides are fields of the providers table that aren't registered limits, so a refused value there leaves
+    providers.hook_timeout_s and providers.long_hook_timeout_s known. The loader's finding is printed and the command
+    runs, quoting no value."""
+    layer, text, written = case
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert out.startswith("0."), out
+    assert f"error settings.invalid_value: the {'project' if layer == 'project' else 'user'}'s " in err, err
+    assert written not in err
+
+
+@pytest.mark.parametrize(
+    ("layer", "text", "code"),
+    [
+        pytest.param(
+            "user", "[record]\nmax_journal_entires = 1\n", "settings.unknown_key", id="misspelt in [record]"
+        ),
+        pytest.param(
+            "project",
+            '[providers]\nhook_timeout_s = "30"\n',
+            "settings.invalid_value",
+            id="provider limit quoted",
+        ),
+        pytest.param(
+            "user",
+            "[providers]\nlong_hook_timeout_s = 99999999\n",
+            SETTINGS_LIMIT_OUT_OF_RANGE,
+            id="above ceiling",
+        ),
+    ],
+)
+def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
+    layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #184 review r3 and PR #210 review r1 (spec 009, FR-073): a key of ``[record]`` the contract doesn't
+    declare may be a journal bound spelt wrong, so it leaves the table's limits unknown, as the store refuses it,
+    and a bad value at a provider limit's own path is that limit's. Either refuses the command before dispatch
+    with the loader's or the registry's finding, quoting no value."""
+    _write_config(isolated_host, **{layer: text})
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {code}: " in err
+    assert '"30"' not in err and "99999999" not in err
     assert str(isolated_host.parent) not in err
-    assert SETTINGS_LIMIT_NOT_APPLIED not in err
 
 
 @pytest.mark.parametrize(
@@ -388,20 +633,6 @@ def test_a_journal_bound_a_file_leaves_unknown_refuses_the_command(
     assert '"5"' not in err and '"64"' not in err
     assert str(isolated_host.parent) not in err
     assert "Traceback" not in err
-
-
-def test_a_refused_setting_outside_the_record_table_leaves_the_command_running(
-    isolated_host: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A refused value outside [record] says nothing about the journal bounds: the loader's finding is printed and
-    the command runs."""
-    _write_config(isolated_host, user='[flow]\nmax_issues = "3"\n')
-
-    status, out, err = _run_main_split(["version"], capsys)
-
-    assert status == OK, err
-    assert out.startswith("0."), out
-    assert "settings.invalid_value" in err
 
 
 def _config_file(isolated_host: Path, layer: str) -> Path:

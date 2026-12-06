@@ -4,7 +4,8 @@
 
 """``benchhand.toml``, the configuration file (spec 009, FR-061 to FR-063): ``load_config`` reads the user's and
 the project's file, which ``ConfigPaths`` names, and returns their merge, each file as a layer and a finding for
-each refused part. ``resolve_limits`` gives each registered limit's value from those layers (FR-071 to FR-074)."""
+each refused part. ``resolve_limits`` gives each registered limit's value from those layers (FR-071 to FR-074), and
+``limit_refusals`` the findings a command that reads a limit refuses on (FR-073)."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from .limits import (
     LimitUnit,
     LimitValue,
     ResolvedLimits,
+    limit_refusals,
     resolve_limits,
 )
 from .load import (
@@ -83,5 +85,6 @@ __all__ = [
     "UnauthorizedLocation",
     "UnauthorizedReason",
     "load_config",
+    "limit_refusals",
     "resolve_limits",
 ]

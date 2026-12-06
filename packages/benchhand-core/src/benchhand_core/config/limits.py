@@ -31,6 +31,9 @@ from benchhand_core.config.lines import KeyPath
 from benchhand_core.config.load import ConfigLayer
 from benchhand_core.record.finding import Severity
 
+RECORD_TABLE = "record"
+"""The table whose every key a refusal leaves its limits unknown (``_leaves_unknown``)."""
+
 DEFAULT_CEILING_FACTOR = 16
 """An entry's ceiling is this many times its default unless it states its own (ADR-0024, decision 7)."""
 DEPTH_CEILING = 256
@@ -38,7 +41,8 @@ DEPTH_CEILING = 256
 (ADR-0024, decision 7)."""
 
 SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
-"""A limit's value above its ceiling or below its minimum, at any layer. The layer below gives the value."""
+"""A limit's value above its ceiling or below its minimum, at any layer. A command that reads the limit refuses with
+it (``limit_refusals``); the layer below gives only the value a reporter shows."""
 SETTINGS_LIMIT_PROJECT_RAISE = "settings.limit_project_raise"
 """A project file's value above the value of the default and the user's file, for an entry a project may not
 raise. It is ignored."""
@@ -226,8 +230,9 @@ def resolve_limits(
 ) -> ResolvedLimits:
     """Each registered limit's value from its default, the user's file, the project's file and ``cli``, the
     ``--limit`` values by name (FR-072). ``layers`` are ``LoadedConfig.layers``, each already checked against
-    its contract. A value out of range is refused and the layer below gives the limit (FR-073); a project's
-    raise of an entry without ``project_may_raise`` is ignored (FR-074)."""
+    its contract. A value out of range is refused with a finding, and the layer below gives the value a reporter
+    shows; a command that reads the limit refuses through ``limit_refusals`` (FR-073). A project's raise of an
+    entry without ``project_may_raise`` is ignored (FR-074)."""
     cli = dict(cli or {})
     user = [layer for layer in layers if not layer.in_project]
     project = [layer for layer in layers if layer.in_project]
@@ -323,3 +328,57 @@ def _unknown(name: str) -> Finding:
 def _value_at(values: Mapping[str, Any], key_path: tuple[str, str]) -> Any:
     table = values.get(key_path[0])
     return table.get(key_path[1]) if isinstance(table, dict) else None
+
+
+def limit_refusals(
+    layers: Iterable[ConfigLayer],
+    resolved: ResolvedLimits,
+    reads: Iterable[str],
+    *,
+    registry: LimitRegistry = REGISTRY,
+) -> tuple[Finding, ...]:
+    """The one rule for a registered limit that a file which was read sets to a value that can't be applied, for
+    every reader alike: today the CLI edge, which reads every limit (spec 009, FR-073, owner ruling REFUSE of
+    2026-12-05). ``reads`` names the limits the reader reads. Each refusal is the loader's or the resolver's own finding, which names the file and the key and
+    never quotes the value:
+
+    - a value or key the loader refused at the limit or below it, at the table or document that holds it, or
+      anywhere in the ``[record]`` table for a limit of that table, quoted, wrong-typed, malformed or misspelt
+      (PR #184 review r3), from ``ConfigLayer.refusals`` (``_leaves_unknown``);
+    - a value the resolver refused as out of the limit's range, from ``ResolvedLimits.by_limit``.
+
+    Each is matched by its key path or limit name, never by a finding's text. A project's raise that FR-074
+    ignores is a warning and refuses nothing. A reader that gets a finding refuses; only a reporter, ``doctor``,
+    goes on. A file that exists and gave no layer is the reader's own check (``LoadedConfig.unusable``)."""
+    names = frozenset(reads)
+    entries = [entry for entry in registry.entries() if entry.name in names]
+    pruned = [
+        finding
+        for layer in layers
+        for parts, finding in layer.refusals
+        if any(_leaves_unknown(parts, entry.key_path) for entry in entries)
+    ]
+    out_of_range = [
+        finding
+        for entry in entries
+        for finding in resolved.by_limit.get(entry.name, ())
+        if finding.severity is Severity.error
+    ]
+    return (*pruned, *out_of_range)
+
+
+def _leaves_unknown(parts: KeyPath, key_path: tuple[str, str]) -> bool:
+    """Whether the loader's refusal of the value or key at ``parts`` leaves the limit at ``key_path`` unknown
+    (spec 009, FR-063, FR-073; PR #184 review r3; PR #210 review r1). It does when ``parts`` is
+
+    - the limit itself, or anything below it;
+    - an ancestor of the limit: the table that holds it, or the whole document;
+    - anything in the ``[record]`` table when the limit is one of its own, as the store refuses a save
+      (``journal_bound_refusal``), since a key of it that the contract doesn't declare may be a bound spelt wrong.
+
+    Another table's refusal is the limit's only when it is at the limit's own path. A key there that is no limit,
+    such as a misspelt ``providers.manifests``, or the ``providers.timeouts`` overrides, leaves every limit known,
+    however it is malformed; the loader's finding reports it and the command runs."""
+    if key_path[: len(parts)] == parts or parts[: len(key_path)] == key_path:
+        return True
+    return key_path[0] == RECORD_TABLE and parts[:1] == key_path[:1]

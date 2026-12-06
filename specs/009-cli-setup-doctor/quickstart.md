@@ -49,8 +49,8 @@ Expected: all pass, and `just check` reports no lint, type or drift errors.
    plain within the ceiling; `audit.retention_days` is 7 from the project file. No `settings.limit_project_raise`
    warning exists.
 2. Set `[jobs] journal_retention_days = 999999` in the project file. Expected: `settings.limit_out_of_range`
-   names the project file, its line, the key and the range, and the value stays the user file's 14. Set it to
-   `90` instead, within the ceiling. Expected: no finding, and the value is 90 from the project file.
+   names the project file, its line, the key and the range, and a command that reads the limit refuses with
+   it. Set it to `90` instead, within the ceiling. Expected: no finding, and the value is 90 from the project file.
    Then set the retired key `[jobs] result_max_bytes = 16777216` in the user file. Expected: one
    `settings.retired_key` warning that names the file and the key, the value is ignored, and the result cap stays
    the fixed 8 MiB. It isn't an unknown-key error.
