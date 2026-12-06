@@ -98,6 +98,10 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _too_large(job_id: str) -> JobResultTooLarge:
+    return JobResultTooLarge(f"job {job_id}'s result is over {RESULT_MAX_BYTES} bytes, so it isn't read")
+
+
 def _check_job_file_paths(**paths: str) -> None:
     """Refuse, before anything is recorded or spawned, a log or result path that the handle's JobFilePath
     would refuse: over 512 characters, with a control character, or not I-JSON. The ContractRefusal names the
@@ -263,18 +267,32 @@ class JobService:
 
     def result(self, job_id: str) -> Path:
         """The result file of a job that succeeded and wrote it. A file over ``RESULT_MAX_BYTES`` is refused with
-        ``JobResultTooLarge`` before anything reads it (FR-055)."""
+        ``JobResultTooLarge`` (FR-055). Read the content with ``read_result``, which bounds the read itself."""
+        result = self._delivered_result(job_id)
+        if result.stat().st_size > RESULT_MAX_BYTES:
+            raise _too_large(job_id)
+        return result
+
+    def read_result(self, job_id: str) -> bytes:
+        """The content of the result of a job that succeeded and wrote it. The file is opened once: its size, as
+        the open handle reports it, is checked against ``RESULT_MAX_BYTES`` before anything is read, and the read
+        takes at most one byte more than the cap, so a file that grew or was replaced after the check is
+        refused with ``JobResultTooLarge`` too (FR-055)."""
+        with open(self._delivered_result(job_id), "rb") as stream:
+            if os.fstat(stream.fileno()).st_size > RESULT_MAX_BYTES:
+                raise _too_large(job_id)
+            content = stream.read(RESULT_MAX_BYTES + 1)
+        if len(content) > RESULT_MAX_BYTES:
+            raise _too_large(job_id)
+        return content
+
+    def _delivered_result(self, job_id: str) -> Path:
         handle = self.status(job_id)
         if handle.status is not JobStatus.succeeded:
             raise JobNotSucceeded(f"job {job_id} is {handle.status.value}, not succeeded")
         if handle.result_path is None:
             raise JobNotSucceeded(f"job {job_id} succeeded without writing its result")
-        result = Path(handle.result_path)
-        if result.stat().st_size > RESULT_MAX_BYTES:
-            raise JobResultTooLarge(
-                f"job {job_id}'s result is over {RESULT_MAX_BYTES} bytes, so it isn't read"
-            )
-        return result
+        return Path(handle.result_path)
 
     def report_progress(
         self, job_id: str, *, fraction: float | None = None, message: str | None = None

@@ -305,6 +305,20 @@ def test_a_retired_key_is_warned_and_ignored(isolated_host: Path, capsys: pytest
     assert "5" not in err.replace("8 MiB", "")
 
 
+def test_a_valid_project_raise_of_a_limit_lets_a_command_that_reads_no_limit_run(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A project's raise of flow.escalate_after_attempts is valid, so it applies and refuses nothing. ``version``
+    reads no limit, so the not-yet-applied guard (bhn-ut5o) doesn't stop it."""
+    _write_config(isolated_host, project="[flow]\nescalate_after_attempts = 5\n")
+
+    code, out, err = _run_main_split(["version"], capsys)
+
+    assert code == OK, err
+    assert out.startswith("0."), out
+    assert SETTINGS_LIMIT_NOT_APPLIED not in err
+
+
 BAD_LIMIT_VALUES: dict[str, tuple[str, str, str, str]] = {
     # Each kind of bad value of one registered limit that isn't a journal bound, flow.max_issues (minimum 1, ceiling
     # 1600): the file's text, the finding code that refuses it, the key the finding names, and the value as the
@@ -584,10 +598,10 @@ def test_a_limit_changed_from_its_default_refuses_the_command(
 ) -> None:
     """Until each consumer reads its resolved value (bhn-ut5o), a limit in force at a value other than its
     default refuses the command before any call, as an edge failure (FR-064): exit 2, stderr only, naming the
-    limit and never the value or a path."""
+    limit and never the value or a path. ``version`` reads no limit, so it is exempt."""
     _write_config(isolated_host, **{layer: text})
 
-    code, out, err = _run_main_split(["version"], capsys)
+    code, out, err = _run_main_split(["record", "migrate"], capsys)
 
     assert code == 2, err
     assert out == ""

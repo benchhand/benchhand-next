@@ -11,6 +11,7 @@ import os
 import signal
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts import ContractRefusal
@@ -324,6 +325,46 @@ def test_a_result_over_the_fixed_cap_is_refused_before_it_is_read(service: JobSe
     with pytest.raises(JobResultTooLarge, match=f"over {RESULT_MAX_BYTES} bytes") as refused:
         service.result(over.job_id)
     assert refused.value.code == "jobs.result_too_large"
+
+
+def test_the_result_read_returns_a_result_of_exactly_the_cap(service: JobService) -> None:
+    code = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').write(b'x' * {RESULT_MAX_BYTES})"
+    handle = service.start(JobSpec("kernel/build", python(code)))
+    assert finished(service, handle.job_id).status is JobStatus.succeeded
+    assert service.read_result(handle.job_id) == b"x" * RESULT_MAX_BYTES
+
+
+def test_an_oversized_result_is_refused_before_its_content_is_read(
+    service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
+    handle = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+    assert finished(service, handle.job_id).status is JobStatus.succeeded
+    reads: list[int] = []
+    real_open = open
+
+    def spying_open(path: Path, mode: str) -> Any:
+        stream = real_open(path, mode)
+        read = stream.read
+        stream.read = lambda size=-1: reads.append(size) or read(size)  # type: ignore[method-assign]
+        return stream
+
+    monkeypatch.setattr(service_module, "open", spying_open, raising=False)
+    with pytest.raises(JobResultTooLarge) as refused:
+        service.read_result(handle.job_id)
+    assert refused.value.code == "jobs.result_too_large"
+    assert reads == []
+
+
+def test_the_result_read_is_bounded_even_when_the_file_grew_after_the_size_check(
+    service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
+    handle = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
+    assert finished(service, handle.job_id).status is JobStatus.succeeded
+    monkeypatch.setattr(service_module.os, "fstat", lambda _fd: os.stat_result((0,) * 10))
+    with pytest.raises(JobResultTooLarge):
+        service.read_result(handle.job_id)
 
 
 def test_a_job_id_that_is_a_path_names_no_job(service: JobService, project: Path) -> None:
