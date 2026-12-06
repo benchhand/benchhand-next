@@ -15,7 +15,6 @@ import inspect
 import json
 import os
 import sqlite3
-import stat
 import time
 from collections.abc import Iterator
 from contextlib import closing
@@ -773,59 +772,9 @@ def test_an_entry_nested_deeper_than_the_bound_is_refused_on_write(
     assert not has_row(project, "job000000001")
 
 
-def test_an_existing_database_and_sidecar_wider_than_0600_are_narrowed_on_open(project: Path) -> None:
-    first = open_journal(project)
-    started(first, queued())  # the open connection keeps the WAL sidecars
-    folder = project / ".benchhand"
-    for name in ("state.sqlite", "state.sqlite-wal"):
-        (folder / name).chmod(0o644)
-    with closing(open_journal(project)) as second:
-        assert second.available
-        for name in ("state.sqlite", "state.sqlite-wal"):
-            assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600, name
-    first.close()
-
-
 def test_a_linked_database_file_turns_the_journal_off_as_unsafe(project: Path, tmp_path: Path) -> None:
     (project / ".benchhand").mkdir()
     elsewhere = tmp_path / "elsewhere.sqlite"
     elsewhere.write_bytes(b"")
     (project / ".benchhand" / "state.sqlite").symlink_to(elsewhere)
     assert_off(open_journal(project), JournalOffReason.unsafe_file)
-
-
-def test_paths_the_stand_in_creates_get_their_exact_modes_under_an_owner_masking_umask(project: Path) -> None:
-    umask = os.umask(0o277)
-    try:
-        journal = open_journal(project)
-        started(journal, queued())
-    finally:
-        os.umask(umask)
-    assert journal.available
-    folder = project / ".benchhand"
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    for name in ("state.sqlite", "state.sqlite-wal", "state.sqlite-shm"):
-        assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600, name
-    journal.close()
-
-
-def test_an_existing_folder_keeps_its_mode(project: Path) -> None:
-    (project / ".benchhand").mkdir()
-    (project / ".benchhand").chmod(0o755)
-    with closing(open_journal(project)) as journal:
-        assert journal.available
-    assert stat.S_IMODE((project / ".benchhand").stat().st_mode) == 0o755
-
-
-def test_the_state_file_is_mode_0600_in_a_0700_folder(project: Path) -> None:
-    umask = os.umask(0o022)
-    try:
-        journal = open_journal(project)
-        started(journal, queued())
-    finally:
-        os.umask(umask)
-    folder = project / ".benchhand"
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    for name in ("state.sqlite", "state.sqlite-wal", "state.sqlite-shm"):
-        assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600, name
-    journal.close()

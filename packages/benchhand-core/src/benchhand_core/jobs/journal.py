@@ -26,6 +26,7 @@ under its lock.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sqlite3
@@ -50,20 +51,10 @@ from benchhand_contracts.models.jobs.job_schema import (
 
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
+from benchhand_core.storage.atomic import make_dirs
+from benchhand_core.storage.inside import PathOutsideRootError, inside
 from benchhand_core.storage.layout import ProjectLayout
-
-# STUB(bhn-3hdo): the private names are spec 003's open path, reused by the stand-in for its no-link walk and its
-# private-file checks (FR-063, FR-065). The swap opens through spec 003's TableRegistry instead, and they go.
-from benchhand_core.storage.state import (
-    StateLimits,
-    StateUnavailableReason,
-    TableSchema,
-    _location,
-    _Refusal,
-    _Reset,
-    _shared_open,
-    _walk,
-)
+from benchhand_core.storage.state import TableSchema, connect
 
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
 _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
@@ -101,7 +92,7 @@ _INTERRUPTED = 9  # SQLITE_INTERRUPT: only the start transaction's hold limit in
 # The virtual machine steps between two looks at the start transaction's hold deadline; during its COMMIT the
 # deadline is looked at on every step.
 _PROGRESS_STEPS = 1000
-_PRIVATE_FOLDER = 0o700
+_READ_ONLY_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
 # STUB(bhn-05iz): spec 009's limit registry gives `jobs.journal_queue_max` (ceiling 4,096, 16 times the
 # default). The writes held for the next call; past it a write raises JournalBusy, and none held is dropped.
 JOURNAL_QUEUE_MAX = 256
@@ -113,7 +104,7 @@ class JournalOffReason(StrEnum):
     folder_unavailable = "folder_unavailable"  # the database's folder can't be created, or isn't a folder
     read_only = "read_only"
     torn = "torn"  # the file isn't a database, or SQLite reports it damaged
-    unsafe_file = "unsafe_file"  # spec 003 FR-063, FR-065: a link, a hard link, another user's, or swapped
+    unsafe_file = "unsafe_file"  # spec 003 FR-063: the database's path resolves outside the project
     schema_mismatch = "schema_mismatch"  # the file holds a jobs table with other statements
     sqlite_too_old = "sqlite_too_old"  # the SQLite library predates STRICT tables (3.37.0)
     cannot_open = "cannot_open"
@@ -228,31 +219,34 @@ class JobsDatabase(Protocol):
 # this stand-in, and test_job_journal.py reruns against it.
 class LocalStateDatabase:
     """`.benchhand/state.sqlite` in WAL with only the `jobs` table: no schema version, no reset, and no
-    state-directory move, which are spec 003's (FR-010). Spec 003's open path walks to the folder without
-    following a link, creates the file 0600 with `O_EXCL`, narrows an existing database or sidecar wider than
-    0600 through a handle, refuses a link, a hard link or another user's file, and checks the file again after
-    SQLite opens it (spec 003 FR-063, FR-065). A `.benchhand/` the stand-in creates is set to exactly 0700 through
-    the handle of the folder it made, whatever the umask, before the walk uses it (security review S3); one that
-    exists keeps its mode, as spec 003 keeps it."""
+    state-directory move, which are spec 003's (FR-010). It opens through spec 003's plain `connect`, by the
+    path resolved inside the project (spec 003 FR-063), and creates `.benchhand/` and the file with the
+    default modes. It never resets or deletes the file."""
 
     def __init__(self, project_root: Path) -> None:
         self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
-        location = _location(self._layout, None)
-        _make_private_folder(self._layout.machine)
+        root = self._layout.root
         try:
-            folder_fd = _walk(location)
-        except _Refusal:
+            path = inside(root, self._layout.state_database.relative_to(root))
+        except (PathOutsideRootError, OSError, RuntimeError):
+            raise JournalUnavailable(JournalOffReason.unsafe_file) from None
+        try:
+            make_dirs(path.parent)
+        except OSError:
             raise JournalUnavailable(JournalOffReason.folder_unavailable) from None
         try:
-            connection, _ = _shared_open(location, folder_fd, StateLimits(busy_timeout_s=wait_ms / 1000))
-        except _Refusal as refusal:
-            raise _refused_open(refusal.reason) from None
-        except _Reset:
-            raise JournalUnavailable(JournalOffReason.torn) from None
-        finally:
-            os.close(folder_fd)
+            connection = connect(path, wait_ms / 1000)
+        except OSError as error:
+            reason = (
+                JournalOffReason.read_only
+                if error.errno in _READ_ONLY_ERRNOS
+                else JournalOffReason.cannot_open
+            )
+            raise JournalUnavailable(reason) from None
+        except sqlite3.Error as error:
+            raise _failure(error, opening=True) from None
         try:
             _prepare(connection)
         except BaseException:
@@ -261,40 +255,10 @@ class LocalStateDatabase:
         return connection
 
 
-def _make_private_folder(folder: Path) -> None:
-    """Create `folder` and set it to exactly 0700 through its handle, as `mkdir`'s mode passes through the umask.
-    A folder that exists keeps its mode; one that can't be made or opened is the walk's to name."""
-    try:
-        os.mkdir(folder, _PRIVATE_FOLDER)
-    except OSError:
-        return
-    with suppress(OSError):
-        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            os.fchmod(descriptor, _PRIVATE_FOLDER)
-        finally:
-            os.close(descriptor)
-
-
-def _refused_open(reason: StateUnavailableReason) -> JournalError:
-    """The journal's error for spec 003's refusal of the file: a lock is contention (critique C5)."""
-    match reason:
-        case StateUnavailableReason.locked:
-            return JournalBusy()
-        case StateUnavailableReason.read_only:
-            return JournalUnavailable(JournalOffReason.read_only)
-        case StateUnavailableReason.path_refused | StateUnavailableReason.state_unsafe:
-            return JournalUnavailable(JournalOffReason.unsafe_file)
-        case _:
-            return JournalUnavailable(JournalOffReason.cannot_open)
-
-
 def _prepare(connection: sqlite3.Connection) -> None:
     if sqlite3.sqlite_version_info < _STRICT_SINCE:
         raise JournalUnavailable(JournalOffReason.sqlite_too_old)
     try:
-        if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
-            raise JournalUnavailable(JournalOffReason.cannot_open)
         # A committed start must survive a power cut too (FR-004).
         connection.execute("PRAGMA synchronous=FULL")
         if _jobs_statements(connection) is None:
