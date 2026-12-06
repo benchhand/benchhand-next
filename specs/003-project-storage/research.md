@@ -616,6 +616,7 @@ carried them name the answer. R16 and R17 were added at analyze, for plan-review
   | `storage.attribute_max_files` | 1,000 | 16,000 | no | FR-071, CWE-400; `storage/oracle.py` `ATTRIBUTE_FILE_LIMIT` |
   | `storage.attribute_max_bytes` | 16 MiB | 256 MiB | no | FR-071, CWE-400; `storage/oracle.py` `ATTRIBUTE_BYTES_LIMIT` |
   | `storage.git_plain_file_max_bytes` | 16 MiB | 256 MiB | no | FR-063, FR-071, CWE-400; `storage/plain.py` `PLAIN_FILE_LIMIT` (bhn-gqey.2) |
+  | `storage.git_index_file_max_bytes` | 64 MiB | 1 GiB | no | FR-063, FR-071, CWE-400; `storage/index.py` `INDEX_FILE_LIMIT` (bhn-gqey.4) |
 
   The last seven bound the tracking check (bhn-mol-9jv.8, bhn-gqey.2). Each is a constant marked
   `# STUB(bhn-mol-9jv.9)`,

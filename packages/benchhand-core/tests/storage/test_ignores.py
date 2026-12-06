@@ -29,6 +29,7 @@ from benchhand_core.storage import ProjectLayout
 from benchhand_core.storage import git as git_module
 from benchhand_core.storage import ignores as ignores_module
 from benchhand_core.storage import oracle as oracle_module
+from benchhand_core.storage import repository as repository_module
 from benchhand_core.storage.git import GitFailure
 from benchhand_core.storage.ignores import (
     BINARY_EXTENSIONS,
@@ -1134,6 +1135,33 @@ def test_a_driver_named_unset_or_unspecified_is_refused_and_never_run(
     assert list(markers.iterdir()) == []
     if kind == "filter":
         _runs_both_ways(project, f"{_RECORD}/model.py", markers)
+
+
+@pytest.mark.usefixtures("own_home")
+@pytest.mark.parametrize("name", ["unset", "unspecified", "lfs"])
+def test_the_byte_oracle_never_runs_a_driver_inside_v2(project: Path, tmp_path: Path, name: str) -> None:
+    # bhn-gqey.4 final round, M3 (design-note mutation 3): through `check_tracking` every driver V2 could run is
+    # refused first (`state_drivers`, the attribute stage), so this fixture passes every pre-V2 refusal by asking
+    # the oracle itself. Each view holds `filter=<name>` and the repository configures a marking driver of that
+    # name; V2 (`hash-object -w --path`) and V3 (`cat-file --filters`) must keep the bytes and never run it.
+    _set_up(project, SealedBinaries.git)
+    record = f"{_RECORD}/model.py"
+    _plant(project, record, b"a\nb\n")
+    markers = _marking_driver(project, tmp_path, name)
+    (project / ".git" / "info" / "attributes").write_bytes(f".benchhand/** filter={name}\n".encode())
+    found = repository_module.repository(project)
+    managed = (project / _MACHINE / GITATTRIBUTES).read_bytes()
+    with oracle_module.Scratch() as scratch:
+        isolated = oracle_module.isolation(project, found, scratch, read_index(project / ".git", 20))
+        views = oracle_module.attribute_views(isolated, (record,), managed)
+        fd = os.open(project / record, os.O_RDONLY)
+        try:
+            flags = oracle_module.kept(isolated, views, record, fd, {})
+        finally:
+            os.close(fd)
+    assert flags and all(flags)
+    assert list(markers.iterdir()) == []  # the failure this prevents: git's own add runs it
+    _runs_both_ways(project, record, markers)
 
 
 @pytest.mark.usefixtures("own_home")
