@@ -28,9 +28,9 @@ The plan builds ADR-0023's three zones and the services under them, in this orde
 6. The `version.parts` and `version.seal` descriptors as spec 011 `const`s once its descriptor contract lands.
    `version.seal`'s `const` lands once, with spec 004's typed key. The MCP tools are phase 3.
 
-Everything but the MCP tools is Phase 2, and nothing needs a feature flag. A bundle is published by one
-no-replace rename, refused onto any existing target, an empty folder included. That rename, not a lock,
-keeps every label unique, so a deleted database can't corrupt history (research R2). The version folder's
+Everything but the MCP tools is Phase 2, and nothing needs a feature flag. A bundle is published under
+the project lock by one rename, refused onto any existing target, an empty folder included. The lock and that
+check keep every label unique, so a deleted database can't corrupt history (FR-008, FR-069). The version folder's
 rename is the seal's commit point, and the next seal completes an interrupted one (FR-060, research R6).
 
 ## Technical Context
@@ -42,8 +42,7 @@ rename is the seal's commit point, and the next seal completes an interrupted on
 
 - `benchhand-contracts`: the generated models and the validator for the changed and new contracts.
 - The standard library: `sqlite3` (WAL), `hashlib.file_digest`, `os.link`, `os.open` and `os.fsync`
-  (the `dir_fd` and `O_NOFOLLOW` opens of the earlier design are history, ADR-0026). The no-replace rename is `renameat2(RENAME_NOREPLACE)` on Linux and
-  `renameatx_np(RENAME_EXCL)` on macOS, called through `ctypes` relative to folder handles (research R2).
+  (the `dir_fd` and `O_NOFOLLOW` opens of the earlier design are history, ADR-0026). A bundle is published by `os.rename` after a check that the target is absent, under the project lock (FR-008; research R2 is history on the no-replace calls).
 - Spec 011's `benchhand_core.middleware.digest` for the RFC 8785 build digest. It brings in `rfc8785`, which
   spec 011 adds.
 - `platformdirs` for the user state and cache folders, which spec 011 adds for its audit (FR-042).
@@ -154,7 +153,7 @@ packages/benchhand-core/src/benchhand_core/storage/
 ├── bounds.py                         # parse and walk budgets, disk-full and cancellation refusals (FR-064, R17)
 ├── hashing.py                        # streamed sha256 of files and trees (FR-009)
 ├── objects.py                        # ObjectStore protocol, the filesystem store, collection (R4; its pins are history)
-├── bundles.py                        # assemble, no-replace publish, verify (R2, FR-010, FR-011)
+├── bundles.py                        # assemble, publish by rename, verify (R2, FR-010, FR-011)
 ├── staging.py                        # staged builds and results, the order, the take, trust rows (R5)
 ├── seal.py                           # the seal service, its publish order and recovery (R6, R7)
 ├── labels.py                         # the next label, label claims, collisions (R8, R9)
@@ -282,8 +281,8 @@ is possible (beads ledger rule).
 | **B3. State database** (early deliverable for spec 004) | 2 | nothing | The schema registers `objects_index`, `object_uses` and `staged_results` (FR-043: no `leases` table). **Swap**: spec 004 registers `jobs` when its journal lands (its `bhn-3hdo`). |
 | **B4. Leases** | removed (ADR-0026) | | The project lock of B5 replaces it (FR-069). The number stays so the other blocks keep theirs. |
 | **B5. Paths, bounds, object store, publish and verify** | 2 | B1's layout, B2, B3 | Borrowed-part roots are an empty set. **Swap**: Phase 4 part sourcing supplies them (FR-038). |
-| **B6. Staged builds and staged results** | 2 | B2, B4, B5; spec 004's staging rule (M5); spec 011's `digest.py` (M10) | No stub for the digest: a second JCS function would break spec 004's FR-020. The job id is the caller's argument, so no swap is needed. |
-| **B7. Seal, labels, main line, baselines and setup** | 2 | B1, B4, B5, B6, B8 | None. The baseline reads the frozen marker, `Records.Product`'s `frozen`, which is on `main` (ledger 003-M1). |
+| **B6. Staged builds and staged results** | 2 | B2, B5; spec 004's staging rule (M5); spec 011's `digest.py` (M10) | No stub for the digest: a second JCS function would break spec 004's FR-020. The job id is the caller's argument, so no swap is needed. |
+| **B7. Seal, labels, main line, baselines and setup** | 2 | B1, B5, B6, B8 | None. The baseline reads the frozen marker, `Records.Product`'s `frozen`, which is on `main` (ledger 003-M1). |
 | **B8. Managed ignores** | 2 | B2 | None. B7's setup entry point calls it; spec 009's setup calls that in phase 3 (M9). |
 | **B9. Evidence sealed paths and digest keys** | 2 | B1, B2, B5, B6; spec 007 coordination (M8) | None. |
 | **B10. The two tools** | consts 2, tools 3 | spec 011 B1 for the consts; spec 004's key scalar for `VersionSealTool`; spec 011 B2 and B3, spec 24 for the tools; B7 | The input and payload models land in B2 without `x-tool`. `VersionPartsTool` goes in once spec 011 B1 merges. `VersionSealTool` and its key go in together, once spec 004's scalar lands too (analyze C6), so no descriptor without its key exists. |

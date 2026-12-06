@@ -127,8 +127,8 @@ Expected:
   a manifest, staged build or staging folder names survives, and so does an unreferenced object younger than 24
   hours (FR-034, FR-035).
 - An unreadable or over-budget manifest stops collection with a named finding, and nothing is removed.
-- A link swapped in at any path part, a `..` or absolute manifest key and a FIFO are each refused with
-  `storage.path_refused`.
+- A path that resolves outside its root (through a link or otherwise), a `..` or absolute manifest key and a FIFO
+  read are each refused with `storage.path_refused` (FR-063).
 - An injected `ENOSPC` while publishing or putting leaves `sealed/` unchanged and removes no cited object.
 - A freeze precondition on a version whose cited binary is absent gives `objects.absent`, naming it.
 

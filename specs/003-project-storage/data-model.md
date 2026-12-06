@@ -249,10 +249,10 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `bundle.exists` | error | a publish of a non-version bundle onto any entry at its target; also a check of a sealed version whose bundle already stands | FR-008, FR-067 |
 | `staging.build_gone` | error | a staged result for a build whose folder is gone; names the build | FR-055 |
 | `staging.build_taken` | error | a staged result that would land after a seal took its build; next action: run seal recovery, then check the published version if one exists, and retry staging only if the build is still eligible | FR-061 |
-| `storage.path_refused` | error | a path or manifest key outside its root, with `..`, an absolute or empty part, a link at any part, or a non-regular file | FR-063 |
+| `storage.path_refused` | error | a path that resolves outside its root, or a manifest key with `..` or an absolute or empty part, or a read of a file that isn't regular | FR-063 |
 | `storage.budget_exceeded` | error | a manifest or tree walk past its byte, entry or depth budget; names the budget | FR-064 |
 | `storage.disk_full`, `storage.cancelled` | error | a publish, `put` or seal stopped by `ENOSPC` or a cancellation before its commit point; nothing published | FR-064 |
-| `storage.publish_unsupported` | error | a publish on a file system without a no-replace rename; names the file system | FR-008 |
+| `storage.publish_unsupported` | superseded | not raised: the publish checks that the target is absent and calls `os.rename` under the project lock (FR-008, ADR-0026) | FR-008 |
 | `storage.busy` | error | a step that couldn't take the project lock within 10 s; nothing done | FR-069 |
 | `storage.fence_busy`, `storage.fence_unsupported`, `storage.collect_deferred` | superseded | not raised: the project lock replaces the folder and object-store fences (ADR-0026); a failure to take the lock that isn't contention refuses and changes nothing | FR-069 |
 | `storage.cleanup_failed` | warning | a seal's staging cleanup that failed after the commit point; reported apart from a collection failure | FR-060 |
@@ -263,7 +263,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `state.reset` | info | a database with confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) moved aside with its `-wal` and `-shm`, and a fresh file started; names the kept copy | FR-041 |
 | `jobs.journal_reset` | info | jobs held only in the moved-aside file, reported once | FR-041 |
 | `state.unavailable` | info | a busy, locked or read-only database, an open failure or a `quick_check` timeout; the file stays in place and the work runs without it | FR-041 |
-| `storage.state_unsafe` | error | a database sidecar, `-wal`, `-shm` or `-journal`, that is a link or not a regular file before the open; names it, and the database isn't opened | FR-063 |
+| `storage.state_unsafe` | superseded | not raised: storage makes no link, owner, mode or identity check on the database or its sidecars (FR-063, ADR-0026) | FR-063 |
 | `state.foreign_project` | info | a state subfolder that records another path, left unread | FR-042 |
 | `lease.held`, `lease.taken_over`, `lease.lost`, `lease.unavailable` | superseded | not raised: the run leases are removed and the project lock replaces them (FR-046 to FR-048, ADR-0026) | FR-069 |
 | `ignores.restored` | info | a managed file restored to its managed content | FR-030 |
@@ -295,7 +295,7 @@ above.
 | Entity | Holds | Notes |
 | --- | --- | --- |
 | `ProjectLayout` | the project root, every zone path, `legacy_record` (the flag's value from the edge) | the one source of zone paths; research R13 |
-| `SafeRoot` | an open folder handle on one allowed root, and the opens, links, renames and removals relative to it | FR-063; research R16 |
+| `SafeRoot` | one allowed root, with its listed access; a path is accepted only when it resolves inside the root, and a read opens regular files only | FR-063; research R16 is history |
 | `Budgets` | the byte, entry and depth limits, and a cancellation token | FR-064; research R17 |
 | `StateDatabase` or `StateUnavailable` | an open connection, or the reason none could be opened | research R11 |
 | `TableSchema` | a table's name and statements, registered by its owner, who learns from the registry whether the database is available | spec 004 registers `jobs` |
