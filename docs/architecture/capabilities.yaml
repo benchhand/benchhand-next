@@ -5072,10 +5072,25 @@ cli:
     status: planned
     phase: 4
     access: read
-    role: admin
+    role: provider
     source:
       kind: plan
       ref: docs/design-plan.md:254
+    note: A provider's `read` entry, served by the `provider.cli`
+      descriptor. Stage-gate class `none`. It never writes the record
+      (spec 010 FR-053, FR-068).
+  - name: <provider> <admin-cmd>
+    capability: provider-cli
+    status: planned
+    phase: 4
+    access: admin
+    role: provider
+    source:
+      kind: plan
+      ref: docs/design-plan.md:254
+    note: A provider's `admin` entry, served by the
+      `provider.cli_admin` descriptor. Stage-gate class `none`. It has no
+      MCP tool (spec 010 FR-053; spec 011 FR-007).
   - name: freecad probe
     capability: freecad-runtime
     status: planned
