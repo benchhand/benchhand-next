@@ -45,6 +45,8 @@ _DROPPED = [
     "BENCHHAND_PROBE_DROPPED",
 ]
 _PASSED = {"PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR"}
+# Every Trace2 target, switched off on every call (round 6, finding 7).
+_NO_TRACE = {"GIT_TRACE2": "0", "GIT_TRACE2_PERF": "0", "GIT_TRACE2_EVENT": "0"}
 _SHELL = {"PWD", "OLDPWD", "SHLVL", "_"}  # what `/bin/sh` adds of its own
 
 FakeGit = Callable[[str], None]
@@ -72,20 +74,21 @@ def _variables(output: bytes) -> dict[str, str]:
 def test_the_child_sees_only_the_allowlist_and_the_c_locale(
     fake_git: FakeGit, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in [*_DROPPED, "HOME", "XDG_CONFIG_HOME", "TMPDIR"]:
+    for name in [*_DROPPED, "HOME", "XDG_CONFIG_HOME", "TMPDIR", *_NO_TRACE]:
         monkeypatch.setenv(name, str(tmp_path / "elsewhere"))
     monkeypatch.setenv("LANG", "fr_FR.UTF-8")
     monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
     fake_git("exec env")
     seen = _variables(run_git(tmp_path, ["status"]))
-    assert set(seen) - _SHELL == {*_PASSED, "LANG", "LC_ALL"}
+    assert set(seen) - _SHELL == {*_PASSED, "LANG", "LC_ALL", *_NO_TRACE}
     assert (seen["LANG"], seen["LC_ALL"]) == ("C", "C")
+    assert {name: seen[name] for name in _NO_TRACE} == _NO_TRACE  # the caller's targets never reach git
     assert seen["HOME"] == str(tmp_path / "elsewhere")
 
 
 def test_the_environment_keeps_only_the_allowlisted_variables_that_are_set() -> None:
     source = {name: "x" for name in _DROPPED} | {"PATH": "/bin", "HOME": "/h", "LANG": "fr_FR.UTF-8"}
-    assert git_environment(source) == {"PATH": "/bin", "HOME": "/h", "LANG": "C", "LC_ALL": "C"}
+    assert git_environment(source) == {"PATH": "/bin", "HOME": "/h", "LANG": "C", "LC_ALL": "C", **_NO_TRACE}
 
 
 def _plain_git(root: Path, *args: str, **extra: str) -> str:
@@ -522,12 +525,12 @@ def test_a_store_sets_only_its_own_folders_for_the_call(
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "the callers index"))
     fake_git("exec env")
     assert not {"GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE"} & set(_variables(run_git(tmp_path, ["status"])))
-    store = GitStore(objects=tmp_path / "o", alternates=tmp_path / 'a:b"c', index=tmp_path / "i")
+    store = GitStore(objects=tmp_path / "o", index=tmp_path / "i")
     seen = _variables(run_git(tmp_path, ["status"], store=store))
     assert seen["GIT_OBJECT_DIRECTORY"] == str(tmp_path / "o")
-    assert seen["GIT_ALTERNATE_OBJECT_DIRECTORIES"] == '"' + str(tmp_path) + '/a:b\\"c"'
     assert seen["GIT_INDEX_FILE"] == str(tmp_path / "i")
     assert not {"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_GLOBAL", "GIT_NO_REPLACE_OBJECTS"} & set(seen)
+    assert "GIT_ALTERNATE_OBJECT_DIRECTORIES" not in seen  # round 6, finding 10: no call names an alternate
     view = GitStore(git_dir=tmp_path / "g", work_tree=tmp_path / "w", user_config=False)
     seen = _variables(run_git(tmp_path, ["status"], store=view))
     assert {name: seen[name] for name in seen if name.startswith("GIT_")} == {
@@ -536,6 +539,7 @@ def test_a_store_sets_only_its_own_folders_for_the_call(
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_NO_REPLACE_OBJECTS": "1",
+        **_NO_TRACE,
     }
 
 
@@ -551,7 +555,6 @@ def test_real_git_writes_into_and_reads_from_a_store_whose_path_holds_a_colon(
     blob = written.decode().strip()
     with pytest.raises(GitRunError):
         run_git(probe_repo, ["cat-file", "blob", blob])  # the repository itself doesn't hold it
-    assert (
-        run_git(probe_repo, ["cat-file", "blob", blob], store=GitStore(alternates=objects)) == b"only here\n"
-    )
+    assert run_git(probe_repo, ["cat-file", "blob", blob], store=GitStore(objects)) == b"only here\n"
     assert sorted(path.relative_to(probe_repo) for path in (probe_repo / ".git").rglob("*")) == before
+    assert not list(objects.rglob("alternates"))
