@@ -177,6 +177,14 @@ def test_a_scheme_then_a_marker_is_removed_from_a_log_line() -> None:
     assert MARK not in line and "removed=" in line
 
 
+def test_a_tool_secret_flag_in_a_name_in_its_shape_is_removed() -> None:
+    """A name component in the shown shape (single interior spaces) still meets every row: the tool-flag row
+    removes `sshpass -p <marker>` where the shape rule alone would show it."""
+    component = "ssh" + "pass -p " + MARK
+    assert privacy.shown_name(component) == privacy.REMOVED
+    assert MARK not in privacy.shown_line(_MSG, {"at": privacy.Name("bin", component)}, None)
+
+
 # F3b: containment on normalised components.
 
 

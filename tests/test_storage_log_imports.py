@@ -383,17 +383,24 @@ def _resolved_sites(tree: ast.AST, package: list[str], bindings: Bindings) -> It
     `__dict__`) is a site too (bhn-gqey.3 P2)."""
     aliases = _module_aliases(tree, package)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute):
-            module = _storage_target(node.value, aliases)
-            if module and (node.attr == "__dict__" or _logs_module(module, {node.attr}, bindings)):
-                yield node
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.args:
-            if node.func.id not in ("getattr", "vars"):
-                continue
-            module = _storage_target(node.args[0], aliases)
-            attr = _literal(node.args[1]) if node.func.id == "getattr" and len(node.args) > 1 else None
-            if module and (attr is None or _logs_module(module, {attr}, bindings)):
-                yield node
+        if isinstance(node, ast.Attribute) and _attribute_site(node, aliases, bindings):
+            yield node
+        elif isinstance(node, ast.Call) and _call_site(node, aliases, bindings):
+            yield node
+
+
+def _attribute_site(node: ast.Attribute, aliases: Mapping[str, str], bindings: Bindings) -> bool:
+    module = _storage_target(node.value, aliases)
+    return module is not None and (node.attr == "__dict__" or _logs_module(module, {node.attr}, bindings))
+
+
+def _call_site(node: ast.Call, aliases: Mapping[str, str], bindings: Bindings) -> bool:
+    """`getattr(<storage module>, ...)` that reaches the log or takes a computed name, and any `vars(...)` of one."""
+    if not (isinstance(node.func, ast.Name) and node.func.id in ("getattr", "vars") and node.args):
+        return False
+    module = _storage_target(node.args[0], aliases)
+    attr = _literal(node.args[1]) if node.func.id == "getattr" and len(node.args) > 1 else None
+    return module is not None and (attr is None or _logs_module(module, {attr}, bindings))
 
 
 def import_sites(root: Path) -> list[str]:
