@@ -82,16 +82,24 @@ def dispatch(
     return Dispatched(tool, arguments)
 
 
+NO_CLI_COMMAND = frozenset({"provider.cli_admin"})
+"""The admin tools whose command-line form is not ``benchhand <tool name>``: the real form, ``benchhand
+<provider> <admin-cmd>``, is carried by nothing the runtime reads yet (bhn-mol-rk7c.11), so a refusal names no
+command for them. The generated contracts carry no name constant for it, so the name is spelled once, here."""
+
+
 def _admin_refused(descriptor: ToolDescriptor, surface: Surface) -> Envelope:
     name = descriptor.name
-    command = admin_command(name)
     message = f"The admin command {name} runs only from the command line, not on surface {surface}."
     finding = codes.chain_finding(codes.DISPATCH_ADMIN_REFUSED, Severity.error, name, message)
-    action = EnvelopeNextAction(
-        tool=name,
-        reason=f"Ask the user to run `{command}` from the command line; it is an admin command.",
-        needs_user=True,
-    )
+    if name in NO_CLI_COMMAND:
+        reason = (
+            f"Ask the user to run it from the command line: {descriptor.title} is an admin capability, "
+            "granted only there."
+        )
+    else:
+        reason = f"Ask the user to run `{admin_command(name)}` from the command line; it is an admin command."
+    action = EnvelopeNextAction(tool=name, reason=reason, needs_user=True)
     return _error(finding, action)
 
 

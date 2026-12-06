@@ -32,7 +32,7 @@ from benchhand_core.middleware import (
     findings,
 )
 from benchhand_core.middleware.chain import ChainSteps, _steps_for
-from benchhand_core.middleware.dispatch import admin_command
+from benchhand_core.middleware.dispatch import DispatchRefused, admin_command, dispatch
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 
@@ -193,6 +193,25 @@ def test_an_admin_tool_off_the_cli_surface_is_refused_and_its_body_never_runs(
     [action] = result.next_actions
     assert (action.tool, action.needs_user) == (ADMIN, True)
     assert "`benchhand policy set`" in action.reason
+
+
+def test_the_provider_admin_refusal_names_no_command_that_does_not_exist() -> None:
+    name = "provider.cli_admin"
+    descriptor = tool_descriptor(name, Access.admin).model_copy(
+        update={"title": "Run a provider's subcommand"}
+    )
+    tool = BoundTool(descriptor, lambda *_: None)  # type: ignore[arg-type,return-value]
+
+    refused = dispatch({name: tool}, name, b"{}", Surface.mcp)
+
+    assert isinstance(refused, DispatchRefused)
+    [action] = refused.envelope.next_actions
+    assert action.reason == (
+        "Ask the user to run it from the command line: Run a provider's subcommand is an admin capability, "
+        "granted only there."
+    )
+    assert "`" not in action.reason
+    assert "benchhand " not in action.reason
 
 
 def test_a_request_a_provider_forwards_is_refused_an_admin_tool(registry: ToolRegistry) -> None:

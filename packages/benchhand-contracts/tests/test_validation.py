@@ -315,34 +315,54 @@ def test_schema_at_an_unknown_id_is_an_error() -> None:
         schema_at(f"{CONTRACTS}provider/settings.schema.json#/$defs/PinnedManifest/required/not-an-index")
 
 
-def _redacted(
-    schema: dict[str, Any], *parts: str | int, union_labels: bool = False, branch_keys: bool = False
-) -> str:
+SETTINGS_ID = f"{CONTRACTS}provider/settings.schema.json"
+ROOT_SPELLINGS = {
+    "the-id": SETTINGS_ID,
+    "a-trailing-hash": SETTINGS_ID + "#",
+    "an-upper-case-scheme": "HTTPS" + SETTINGS_ID.removeprefix("https") + "#",
+    "an-empty-query": SETTINGS_ID + "?#",
+    "empty-parameters": SETTINGS_ID + ";#",
+    "a-leading-space": " " + SETTINGS_ID + "#",
+    "a-leading-control": "\x01" + SETTINGS_ID + "#",
+    "a-tab-inside": "https:\t" + SETTINGS_ID.removeprefix("https:") + "#",
+    "a-line-feed-inside": "https:\n" + SETTINGS_ID.removeprefix("https:") + "#",
+    "a-carriage-return": SETTINGS_ID + "\r#",
+}
+NOT_THE_ROOT = {
+    "an-upper-case-scheme-without-a-hash": "HTTPS" + SETTINGS_ID.removeprefix("https"),
+    "a-trailing-space": SETTINGS_ID + " #",
+    "two-hashes": SETTINGS_ID + "##",
+    "a-root-pointer-slash": SETTINGS_ID + "#/",
+    "an-upper-case-host": SETTINGS_ID.replace("benchhand.github.io", "BENCHHAND.github.io") + "#",
+    "a-dot-segment": SETTINGS_ID.replace("/provider/", "/provider/./") + "#",
+}
+
+
+@pytest.mark.parametrize("spelling", ROOT_SPELLINGS.values(), ids=ROOT_SPELLINGS.keys())
+def test_root_schema_id_folds_each_spelling_the_validator_takes_for_the_root(spelling: str) -> None:
+    """PR #213 review r2, P1: the validator takes a contract's ``$id`` in more than one spelling, so a table
+    keyed by ``$id`` looks up ``root_schema_id``, which resolves as the validator does."""
+    assert violations(spelling, {"select": ["Not_A_Name"]}) != []
+    assert validation.root_schema_id(spelling) == SETTINGS_ID
+
+
+@pytest.mark.parametrize("spelling", NOT_THE_ROOT.values(), ids=NOT_THE_ROOT.keys())
+def test_root_schema_id_refuses_each_spelling_the_validator_refuses(spelling: str) -> None:
+    with pytest.raises(UnknownSchemaError):
+        violations(spelling, {})
+    with pytest.raises(UnknownSchemaError):
+        validation.root_schema_id(spelling)
+
+
+def test_root_schema_id_of_a_part_of_a_contract_is_none() -> None:
+    assert validation.root_schema_id(f"{CONTRACTS}config/benchhand.schema.json#/properties/providers") is None
+    assert validation.root_schema_id(f"{SETTINGS_ID}#/$defs/PinnedManifest") is None
+
+
+def _redacted(schema: dict[str, Any], *parts: str | int, union_labels: bool = False) -> str:
     document = _synthetic_document(schema)
     fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(document))
-    return validation.redacted_pointer(
-        SYNTHETIC, parts, registry=fresh, union_labels=union_labels, branch_keys=branch_keys
-    )
-
-
-def test_branch_keys_shows_a_key_only_a_branch_names_and_keeps_a_map_key_masked() -> None:
-    """PR #210 review r1 (spec 009, FR-063, FR-065): ``branch_keys`` shows a key that a union branch names, which is
-    the contract's own name, and still masks a map's key, which is the instance's, and a key no schema names."""
-    schema = {
-        "type": "object",
-        "properties": {
-            "items": {
-                "type": "array",
-                "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"sha": {}}}]},
-            },
-            "map": {"type": "object", "additionalProperties": {"type": "integer"}},
-        },
-        "additionalProperties": False,
-    }
-    assert _redacted(schema, "items", 0, "sha") == "/items/0/*"
-    assert _redacted(schema, "items", 0, "sha", branch_keys=True) == "/items/0/sha"
-    assert _redacted(schema, "map", "sha", branch_keys=True) == "/map/*"
-    assert _redacted(schema, "typo", branch_keys=True) == "/*"
+    return validation.redacted_pointer(SYNTHETIC, parts, registry=fresh, union_labels=union_labels)
 
 
 def test_an_allof_conjunct_that_declares_a_key_keeps_it_while_a_map_key_stays_masked() -> None:

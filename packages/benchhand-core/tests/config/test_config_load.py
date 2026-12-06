@@ -323,17 +323,11 @@ def test_a_user_file_outside_home_never_shows_its_full_path(tmp_path: Path) -> N
 
 
 def test_a_key_that_looks_like_a_number_is_a_key(tmp_path: Path) -> None:
-    """Each is a key, not an array index. ``7`` is a bare key, so its finding names it; ``²`` isn't, so its finding
-    names only the document it is in (FR-065, PR #210 review r1)."""
     loaded = load_config(_paths(tmp_path, project='"\u00b2" = 1\n"7" = 2\n'))
 
     assert [(finding.code, finding.pointer, finding.line) for finding in loaded.findings] == [
-        (SETTINGS_UNKNOWN_KEY, "", 1),
+        (SETTINGS_UNKNOWN_KEY, "/\u00b2", 1),
         (SETTINGS_UNKNOWN_KEY, "/7", 2),
-    ]
-    assert [finding.message for finding in loaded.findings] == [
-        "benchhand.toml line 1: a key in the file is not a setting",
-        "benchhand.toml line 2: 7 is not a setting",
     ]
     assert loaded.config == BenchhandConfig()
 
@@ -409,7 +403,8 @@ def test_a_header_tomllib_reads_but_too_deep_to_check_gives_one_finding(tmp_path
     finding = _only(loaded.findings)
     assert (finding.code, finding.path, finding.line) == (SETTINGS_INVALID_VALUE, "benchhand.toml", None)
     assert finding.message == "benchhand.toml: can't be checked: a value is too large or too deep"
-    assert loaded.config == BenchhandConfig()
+    # The file gave no layer and may have set the selection, so the merged config selects none (PR #213 r1, P1).
+    assert loaded.config == BenchhandConfig.model_validate({"providers": {"select": []}})
 
 
 def test_an_integer_too_long_to_check_gives_one_finding(tmp_path: Path) -> None:
@@ -430,17 +425,15 @@ def test_one_bad_key_of_a_map_drops_only_that_key(tmp_path: Path) -> None:
     assert loaded.config.timeouts is not None
     assert dict(loaded.config.timeouts) == {"solver/solve": 200, "collision/sweep": 50}
     finding = _only(loaded.findings)
-    # A map's key is the user's own name, so the finding names only the map and the key's line (PR #210 review r1).
     assert (finding.code, finding.line, finding.column, finding.pointer) == (
         SETTINGS_UNKNOWN_KEY,
         3,
         1,
-        "/timeouts",
+        "/timeouts/typo",
     )
     assert finding.message.startswith(
-        "benchhand.toml line 3: a key in timeouts is not a valid key here: a key must match "
+        "benchhand.toml line 3: timeouts.typo is not a valid key here: a key must match "
     )
-    assert "typo" not in finding.model_dump_json()
 
 
 def test_items_removed_in_separate_passes_keep_their_original_indices(tmp_path: Path) -> None:

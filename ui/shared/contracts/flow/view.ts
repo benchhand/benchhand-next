@@ -20,7 +20,7 @@ export type GateDecision = {
   id: string;
   kind: "gate";
   /**
-   * One line of text
+   * One line of text: at least one character that isn't whitespace, and no line break of any kind
    */
   title: string;
   date: string;
@@ -71,7 +71,7 @@ export type Decisions = [string, ...string[]];
 /**
  * @minItems 1
  *
- * Items: One line of text
+ * Items: One line of text: at least one character that isn't whitespace, and no line break of any kind
  */
 export type People = [string, ...string[]];
 /**
@@ -704,12 +704,16 @@ export interface FlowPhase {
   optional?: boolean;
 }
 /**
- * Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words
+ * Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030)
  */
 export interface Approval {
   channel: "app" | "form" | "chat" | "auto";
   by?: string;
   quote?: string;
+  /**
+   * The sha256 of the sealed version manifest the approver saw
+   */
+  manifest_sha256?: string;
 }
 /**
  * The owner's commitment this decision records. Only a decision with this scope satisfies a commitment, and only for the kind, the version and the basis it names; an accepted decision with another scope, or none, authorizes no commitment
@@ -735,7 +739,7 @@ export interface DesignDecision {
   id: string;
   kind: "design";
   /**
-   * One line of text
+   * One line of text: at least one character that isn't whitespace, and no line break of any kind
    */
   title: string;
   date: string;

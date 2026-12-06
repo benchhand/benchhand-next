@@ -515,7 +515,7 @@ def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
     TOML (``settings.parse_error``), or it can't be checked as a whole (``settings.invalid_value``). Each leaves
     every setting the file may set unknown, a limit the user lowered there included, so only a missing file gives
     the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). It is the same
-    rule the record store refuses a save on. The finding names the file alone, never its
+    rule the store's ``journal_settings_refusal`` refuses a save on. The finding names the file alone, never its
     text. The config reporter, ``doctor``, is exempt: it reports each finding itself."""
     if reports_config(argv):
         return
@@ -533,7 +533,7 @@ LIMIT_SETTINGS_MESSAGE = (
 def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` when the user's or the project's file sets a registered limit to a value that can't be
     applied, by the one rule every reader of a limit refuses by (``config.limit_refusals``; spec 009, FR-073, owner
-    ruling REFUSE of 2026-12-05; spec 005, FR-081): a value of the wrong type, one the contract check pruned, or one
+    ruling REFUSE of 2026-12-05): a value of the wrong type, one the contract check pruned, or one
     out of its range. Today every command reads every limit, through ``require_default_limits``, so any such value
     refuses it, journal bounds included; when ``config get`` / ``config set`` land (bhn-4fhw), they pass only the
     limits they read to ``limit_refusals`` (FR-075). The findings are the loader's or the resolver's own,

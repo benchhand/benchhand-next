@@ -116,6 +116,11 @@ The owner's answers in Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`, appli
   FR-078; spec 010,
   FR-045 and FR-074)
 
+### Session 2026-12-06 (lead ruling, gap bhn-fw0s)
+
+- A project selects providers by name with `providers.select`; selection only narrows. (FR-061; spec 010,
+  FR-074)
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - The user checks the machine, and every failed check names its fix (Priority: P1)
@@ -677,8 +682,14 @@ install one whose name matches a core command.
   project root, beside the record folder. A user's file MUST live in the user configuration directory of the
   platform. A setting in the project's file MUST override the same setting in the user's file, and a `--limit`
   option MUST override both for a registered limit (FR-072). No other setting has an option or an environment
-  variable. A project's file MAY select among the providers the user
-  installed or authorized, and MAY override their deadlines. It MUST NOT make a provider runnable by itself: a
+  variable. A project's file MAY narrow the providers that project uses with `providers.select`, a list of
+  provider names, and MAY override their deadlines. When the merged config sets the key, only the providers
+  whose registered manifest name it lists are used, whether built-in, registered by an installed package, or
+  at a location the user's file authorized; every other provider stays unstarted. When no file sets the key,
+  every authorized provider is used. An empty list selects none. Selection only narrows: a listed name that no
+  authorized provider has grants nothing and gives the warning `settings.provider_not_selectable`. A refused
+  item of the list is dropped and the key still counts as set, so a refusal never widens the selection. It
+  MUST NOT make a provider runnable by itself: a
   manifest location that only a project's file names MUST stay unstarted until the user authorizes it in the
   user's file, and an authorized location MUST resolve under its configured root before launch. This spec's
   loader hands spec 010's discovery only the locations the user authorized, each resolved under its root, and

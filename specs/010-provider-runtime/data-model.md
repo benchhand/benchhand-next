@@ -43,11 +43,12 @@ The schema can't say that two `PinnedFile` entries have different names. The man
 
 ### Provider settings
 
-Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is new and provisional at `0.1.0`, and moves to `1.0.0` with the host in Phase 4. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
+Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is provisional at `0.2.0` (`0.2.0` adds `select`), and moves to `1.0.0` with the host in Phase 4. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `manifests` | the providers a user or project adds, by manifest file | optional list; each item a non-empty path, relative to the file that holds it, or a `PinnedManifest` | FR-042, FR-074 |
+| `select` | the providers a file narrows to, by manifest name | optional list of unique `ProviderName`s. No key in any file means every authorized provider, and an empty list selects none. A project's value overrides the user's. It only narrows the authorized set and authorizes nothing. A refused item is dropped, and the key still counts as set (spec 009 FR-061) | FR-043, FR-074 |
 | `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 and at most the ceiling of its class entry, `providers.hook_timeout_s` or `providers.long_hook_timeout_s`; a project's value may only lower a deadline (spec 009 FR-074) | FR-019 |
 
 The key rule of `timeouts` is a `propertyNames` pattern, written as an `@extension` value (`contracts/main.tsp`, conventions).
@@ -106,6 +107,7 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `ProviderUse` | name and version from the registered manifest, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
 | `ProviderFileRead` | a settings, manifest or lock file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated, or the lock's sha256 | the tool opens each through spec 011's step-interface opener, and the host uses that handle's bytes; differing manifest bytes give `infra.provider.manifest_changed`, before negotiation (FR-066) |
 | `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it with the fix `benchhand provider trust <location>`, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
+| selection | the provider names of `providers.select` that spec 009's loader hands discovery beside the locations, or no selection when no file sets the key | discovery applies it after precedence, by the registered manifest's name. An unselected provider is inert, and the inspection lists it with `provider.unselected`. A selection authorizes nothing (FR-043, FR-074; spec 009 FR-061) |
 | `ManifestIdentity` | one location's resolved path, the manifest's `name` and the SHA-256 of the bytes read | returned by `read_manifest_identity()` for spec 009's `provider trust`, the one read allowed at an unauthorized location; it opens only the manifest and grants nothing (FR-074, R13) |
 | `TrustStale` | a pinned location whose manifest bytes differ from the pin: the location, the pinned SHA-256 and the SHA-256 read | the provider isn't started; the inspection lists it with `provider.trust_stale` and the fix `benchhand provider trust <location>` (FR-045, FR-074) |
 | `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |

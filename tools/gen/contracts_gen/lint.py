@@ -28,6 +28,13 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
         "/$defs/not_assessed_rule/then/required/0": ("reason", CONDITION),
         "/$defs/not_assessed_rule/else/not/required/0": ("reason", CONDITION),
     },
+    "record/decision.schema.json": {
+        # A gate decision without a version holds no manifest hash; approval declares manifest_sha256.
+        "/$defs/gate_decision/allOf/2/then/properties/approval/not/required/0": (
+            "manifest_sha256",
+            CONDITION,
+        ),
+    },
     "flow/rules.schema.json": {
         # contains selects the unconditional choices of RuleMatch, which declares condition.
         "/$defs/Rule/properties/match/contains/not/required/0": ("condition", CONDITION),
@@ -55,6 +62,13 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     },
     "record/manufacturing-materials.schema.json": {
         "/$defs/property/allOf/5/then/properties/conditions/not/required/0": ("gauge", CONDITION),
+    },
+    "record/manufacturing-capabilities.schema.json": {
+        # A calibration's samples, required unless its source is a supplier, and its source's revision, required
+        # without samples (spec 005, FR-018); calibration declares result and source, which declare both.
+        "/$defs/calibration/allOf/7/else/properties/result/required/0": ("samples", CONDITION),
+        "/$defs/calibration/allOf/8/if/properties/result/not/required/0": ("samples", CONDITION),
+        "/$defs/calibration/allOf/8/then/properties/source/required/0": ("revision", CONDITION),
     },
     "record/manufacturing-selection.schema.json": {
         "/$defs/candidate_part/allOf/0/then/properties/route/contains/required/0": ("purchase", CONDITION),

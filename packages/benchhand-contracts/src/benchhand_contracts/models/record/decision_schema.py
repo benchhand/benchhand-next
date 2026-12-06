@@ -19,7 +19,7 @@ class Channel(Enum):
 
 class Approval(ContractModel):
     """
-    Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words
+    Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030)
     """
 
     model_config = ConfigDict(
@@ -29,6 +29,10 @@ class Approval(ContractModel):
     channel: Channel
     by: Annotated[str | None, Field(min_length=1)] = None
     quote: Annotated[str | None, Field(min_length=1)] = None
+    manifest_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the sealed version manifest the approver saw
+    """
 
 
 class Status(Enum):
@@ -132,11 +136,11 @@ class GateDecision(ContractModel):
     title: Annotated[
         str,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ]
     """
-    One line of text
+    One line of text: at least one character that isn't whitespace, and no line break of any kind
     """
     date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
     status: Status
@@ -185,11 +189,11 @@ class DesignDecision(ContractModel):
     title: Annotated[
         str,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ]
     """
-    One line of text
+    One line of text: at least one character that isn't whitespace, and no line break of any kind
     """
     date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
     status: Status1
@@ -201,7 +205,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]
@@ -213,7 +217,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]
@@ -225,7 +229,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]
@@ -328,6 +332,22 @@ class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
                         "kind": "approach",
                         "version": "v3",
                         "basis": "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6",
+                    },
+                },
+                {
+                    "id": "DR-015",
+                    "kind": "gate",
+                    "title": "Design freeze of v3, on the manifest the owner saw",
+                    "date": "2026-11-27",
+                    "status": "approved",
+                    "gate": "design_freeze",
+                    "stage": "design_freeze",
+                    "version": "v3",
+                    "approval": {
+                        "channel": "app",
+                        "by": "A. Owner",
+                        "quote": "Freeze v3.",
+                        "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c",
                     },
                 },
                 {

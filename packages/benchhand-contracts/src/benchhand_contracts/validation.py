@@ -34,7 +34,7 @@ from jsonschema import Draft202012Validator, validators
 from jsonschema.exceptions import ValidationError, best_match
 from referencing import Registry, Resource
 from referencing._core import Resolver
-from referencing.exceptions import Unresolvable
+from referencing.exceptions import NoSuchResource, Unresolvable
 from referencing.jsonschema import DRAFT202012
 
 SCHEMA_SUFFIX = ".schema.json"
@@ -82,8 +82,33 @@ def schema_at(schema_id: str) -> Any:
     """A copy of the schema at ``schema_id``, a packaged contract's ``$id`` with an optional JSON pointer
     fragment, such as a violation's ``schema_path`` without its keyword. Raise :class:`UnknownSchemaError` if
     no packaged contract has it, or its fragment points at nothing or isn't a valid pointer."""
+    return copy.deepcopy(_resolved(schema_id))
+
+
+def root_schema_id(schema_id: str) -> str | None:
+    """The ``$id`` of the packaged contract that ``schema_id`` names as a whole, or None when it names a part of
+    one, such as ``…#/$defs/Name``. It resolves ``schema_id`` as the validator does, so every spelling the
+    validator takes for a contract's root gives that contract's ``$id``: the ``$id`` itself, and, once the
+    reference holds a ``#``, every form the URL parser folds when it splits the fragment off. Those are an empty
+    fragment (a trailing ``#``), the scheme in any case, an empty query or empty parameters, leading spaces and C0
+    controls, and a tab, line feed or carriage return anywhere. A caller that keys a table by a contract's ``$id``
+    looks up this, never the reference as spelled (PR #213 review r2, P1). Raise :class:`UnknownSchemaError` as
+    :func:`schema_at` does."""
+    node = _resolved(schema_id)
+    found = node.get("$id") if isinstance(node, dict) else None
+    if not isinstance(found, str):
+        return None
     try:
-        return copy.deepcopy(_registry().resolver().lookup(schema_id).contents)
+        root = _registry()[found].contents
+    except NoSuchResource:
+        return None
+    return found if root is node else None
+
+
+def _resolved(schema_id: str) -> Any:
+    """The packaged schema at ``schema_id`` itself, not a copy, by the resolver the validator uses."""
+    try:
+        return _registry().resolver().lookup(schema_id).contents
     except (Unresolvable, ValueError) as error:  # A non-numeric index into an array is a ValueError.
         raise UnknownSchemaError(schema_id) from error
 
@@ -424,7 +449,6 @@ def redacted_pointer(
     *,
     registry: Registry | None = None,
     union_labels: bool = False,
-    branch_keys: bool = False,
 ) -> str:
     """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key written
     as ``*`` unless a subschema that always applies at that depth names it under ``properties``: one reached
@@ -441,12 +465,7 @@ def redacted_pointer(
     the schema says nothing there. The one exception, only when ``union_labels`` says ``parts`` is a pydantic
     location, is the label pydantic writes for a union's branch, which is not in the instance: it is masked,
     and past it the walk stays at the union. An instance path holds no such label, so by default every
-    unmatched key clears the walk. Array indices stay. ``registry`` replaces the packaged contracts.
-
-    ``branch_keys`` also shows a key that some branch at that depth names under ``properties``, an ``anyOf``/
-    ``oneOf`` branch or ``then``/``else`` included: such a key is the contract's own name, whichever branch applies,
-    so a settings file's finding can name it (spec 009, FR-063). A map's keys stay masked, and so does every key no
-    schema names."""
+    unmatched key clears the walk. Array indices stay. ``registry`` replaces the packaged contracts."""
     nodes = _lookup((_registry() if registry is None else registry).resolver(), schema_id)
     fixed = nodes
     shown: list[str | int] = []
@@ -458,9 +477,7 @@ def redacted_pointer(
             nodes, fixed = _items_at(leaves, part), _items_at(always, part)
             continue
         named, mapped, below = _key_in(leaves, part)
-        declared = any(
-            part in schema.get("properties", {}) for schema, _ in (leaves if branch_keys else always)
-        )
+        declared = any(part in schema.get("properties", {}) for schema, _ in always)
         shown.append(part if declared else "*")
         if named or mapped:
             nodes, fixed = below, _key_in(always, part)[2]

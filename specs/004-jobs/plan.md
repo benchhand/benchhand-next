@@ -314,7 +314,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
   - FR-010 and FR-043 split the database file from the `jobs` table as this spec does;
   - FR-022 and FR-058 spare completed staged builds, matching FR-033;
   - FR-050's `version.seal` names `idempotency_key` with this spec's rules;
-  - its leases (FR-045 to FR-049) stay separate, as A-2 says.
+  - its run leases are removed (ADR-0026, FR-046 to FR-048); the project lock (FR-069) stays separate from this spec's job fence (FR-014).
 - Specs 005, 006 and 007: none. Spec 007 says so (its line 314).
 - Spec 008: FR-006's follow-up calls `jobs.status` and `jobs.result`, FR-040's session lifetime and the dependency list (line 356) match.
 - Spec 010: FR-025 cites FR-015 here. FR-049's cancel is TERM, grace and KILL, as FR-047 here.
@@ -396,7 +396,7 @@ The analyze pass (2026-11-28, [analyze.md](analyze.md)) applied the plan-level a
 - **M3 and M4** are settled: spec 011 names `CallState.job_finaliser()` and moved `digest.py` into its B1.
 - **Limits**: the `JobSettings` defaults and finding codes of data-model.md (S5, T12).
 - **`jobs.result`** serves `succeeded`, `failed` and `cancelled` jobs, and refuses others with `jobs.not_finalised` (C4).
-- **Second fix pass** (the analyze check, [analyze-check.md](analyze-check.md)): this spec owns `JOB_HANDLE_MAX_BYTES` (A8). The recovery action is journaled (C3). The claim moves in a fixed transaction order (C1, C2). The staging removal claims a folder by rename (S2). The worker output is redacted and deleted at reap (S3). A `JobWork` names its approved provider (S4). The limits hold within a session (S5).
+- **Second fix pass** (the analyze check, [analyze-check.md](analyze-check.md)): this spec owns `JOB_HANDLE_MAX_BYTES` (A8). The recovery action is journaled (C3). The claim moves in a fixed transaction order (C1, C2). The staging removal claims a folder by rename (S2). The worker output is redacted and deleted at reap (S3). _Both are superseded by ADR-0026: the removal runs under spec 003's project lock with `shutil.rmtree` (FR-052), and the host doesn't redact (FR-053 is removed)._ A `JobWork` names its approved provider (S4). The limits hold within a session (S5).
 
 ## Extension hooks
 
