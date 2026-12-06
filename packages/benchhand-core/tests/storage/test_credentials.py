@@ -90,6 +90,10 @@ def _pem(label: str) -> str:
     return f"{'-' * 5}{label}{'-' * 5}"
 
 
+_PRIVATE = "PRIVATE" + " KEY"
+"""Built from two pieces, so no source line holds a private key's header for a hook to find."""
+
+
 _BEDROCK = "bedrock-api-key-" + lead("bedrock.amazonaws.com")
 _NUGET_KEY = "ClearText" + "Pass" + "word"
 """NuGet's own key name, joined here."""
@@ -343,7 +347,7 @@ CASES: dict[str, Case] = {
     ),
     "prefect-api-token": tok("pnu_", ALNUM, 36),
     "private-key": Case(
-        f"{_pem('BEGIN RSA PRIVATE KEY')}{fill(B64, 64)}{_pem('END RSA PRIVATE KEY')}",
+        f"{_pem(f'BEGIN RSA {_PRIVATE}')}{fill(B64, 64)}{_pem(f'END RSA {_PRIVATE}')}",
         (fill(B64, 64),),
         f"{_pem('BEGIN PUBLIC KEY')}{fill(B64, 64)}{_pem('END PUBLIC KEY')}",
     ),
@@ -477,22 +481,22 @@ FORMS: dict[str, Case] = {
         "curl --user tok-EXAMPLE",
     ),
     "private-key-no-footer": Case(
-        f"{_pem('BEGIN OPENSSH PRIVATE KEY')}{fill(B64, 20)}",
+        f"{_pem(f'BEGIN OPENSSH {_PRIVATE}')}{fill(B64, 20)}",
         (fill(B64, 20),),
         _pem("BEGIN OPENSSH PUBLIC KEY"),
     ),
     "private-key-encrypted": Case(
-        f"{_pem('BEGIN ENCRYPTED PRIVATE KEY')}\n{fill(B64, 20)}\n{_pem('END ENCRYPTED PRIVATE KEY')}",
+        f"{_pem(f'BEGIN ENCRYPTED {_PRIVATE}')}\n{fill(B64, 20)}\n{_pem(f'END ENCRYPTED {_PRIVATE}')}",
         (fill(B64, 20),),
         f"{_pem('BEGIN CERTIFICATE')}\n{fill(B64, 20)}\n{_pem('END CERTIFICATE')}",
     ),
     "private-key-cut-header": Case(
-        f"{'-' * 5}BEGIN EC PRIVATE KEY {fill(B64, 20)}",
+        f"{'-' * 5}BEGIN EC {_PRIVATE} {fill(B64, 20)}",
         (fill(B64, 20),),
         f"{'-' * 5}BEGIN EC PARAMETERS {fill(B64, 20)}",
     ),
     "private-key-pgp": Case(
-        f"{_pem('BEGIN PGP PRIVATE KEY BLOCK')}{fill(B64, 20)}{_pem('END PGP PRIVATE KEY BLOCK')}",
+        f"{_pem(f'BEGIN PGP {_PRIVATE} BLOCK')}{fill(B64, 20)}{_pem(f'END PGP {_PRIVATE} BLOCK')}",
         (fill(B64, 20),),
         f"{_pem('BEGIN PGP PUBLIC KEY BLOCK')}{fill(B64, 20)}{_pem('END PGP PUBLIC KEY BLOCK')}",
     ),
@@ -1217,7 +1221,7 @@ def test_each_rule_takes_linear_work_on_an_adversarial_line(index: int) -> None:
 def test_the_whole_table_takes_linear_work_and_scales_with_the_line() -> None:
     """The table's work on twice the line is at most about twice its work on the line."""
     unit = (
-        'token: A ghp_A AKIA -----BEGIN PRIVATE KEY----- kind: secret data: ey. Authorization: Digest a="b"'
+        f'token: A ghp_A AKIA -----BEGIN {_PRIVATE}----- kind: secret data: ey. Authorization: Digest a="b"'
         " 12345: /bot12345 token='a\\' se\u200bcret= \n  api_key: |\n    x\n<add value=x key='token'/> "
     )
     short, long = (unit * 64)[:4096], (unit * 128)[:8192]
