@@ -19,9 +19,12 @@
 # and in the called workflows takes that default commit, never one handed on as an input or a job output, so a
 # tag moved during the run can't swap the tree; each job that builds from its checkout first checks HEAD is
 # GITHUB_SHA. The release job asks the API where the tag points just before
-# it creates the release and again before it publishes it, and stops unless it is still that commit. It creates
-# the release through the API, keeps the id the API returns, and uploads to, checks and publishes that id only:
-# it never looks the release up by its tag again, so another release of the same tag can't take its place.
+# it adopts or creates the release and again before it publishes it, and stops unless it is still that commit. It
+# looks the release up by its tag once: release-please (release-please.yml) creates the tag with a draft prerelease on
+# that commit, and the job adopts exactly that draft. A hand-pushed tag has none, so the job creates one through the
+# API. Two releases of the tag, or one that isn't a draft on that commit, fail the job. From then on it keeps that id
+# and uploads to, checks and publishes that id only: it never looks the release up by its tag again, so another
+# release of the same tag can't take its place.
 #
 # A stable tag `vX.Y.Z` creates no release. validate fails on it: stable publication is tracked in the bead
 # bhn-bn3w.1, which ships it before 0.3.0 final. The `v[0-9]*` trigger stays so a pushed stable tag gets a
@@ -70,13 +73,17 @@ jobs:
       - name: The checkout is the event's commit
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
       # Runs first, before any checked-out code, so none of it runs before the commit is known to be on main.
-      # A release is cut from main: a tag on a commit that main doesn't hold publishes nothing.
+      # A release is cut from main: a tag on a commit that main doesn't hold publishes nothing. The one other branch
+      # accepted is release-please's release PR for component `rc`, so a candidate can be cut on that PR's head.
       - name: The tagged commit is on main
         if: github.event_name == 'push'
         run: |
           set -euo pipefail
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
-            echo "::error::${GITHUB_SHA} is not on main; tag a commit of main"
+          release_pr=origin/release-please--branches--main--components--rc
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main \
+            && ! { git rev-parse --verify --quiet "${release_pr}" > /dev/null \
+              && git merge-base --is-ancestor "${GITHUB_SHA}" "${release_pr}"; }; then
+            echo "::error::${GITHUB_SHA} is not on main or the release PR branch; tag a commit of main"
             exit 1
           fi
       # tools/release is standard library only, so the runner's python3 runs it without a sync.
@@ -271,9 +278,12 @@ jobs:
             echo "Install and try it: docs/release/candidates.md, \"Install a candidate\". Verify a file with"
             echo "\`gh attestation verify <file> -R ${GH_REPO}\`."
           } > notes.md
-      # The API returns the new release's id, and every later step works on that id. A lookup by tag could find
-      # another release of the same tag.
-      - name: Create the draft prerelease on the validated commit
+      # The one lookup by tag. release-please creates the tag, then its draft prerelease on the tagged commit, so an
+      # absent release is looked up again with a short backoff before the job creates one. Only a list call that
+      # succeeds counts; a failed call stops the job. Exactly one release of the tag, a draft on the validated commit,
+      # is adopted, and the install pointer is appended to its changelog body. Two releases, or one that is published
+      # or on another commit, fail the job. Every later step works on the id kept here.
+      - name: Adopt or create the draft prerelease on the validated commit
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -285,7 +295,32 @@ jobs:
             exit 1
           fi
           python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"
-          id="$(gh api -X POST "repos/${GH_REPO}/releases" -f tag_name="${TAG}" -f target_commitish="${SHA}" -F draft=true -F prerelease=true -f name="${TAG}" -F body=@notes.md --jq .id)"
+          found=""
+          for delay in 2 4 8 16 0; do
+            found="$(gh api --paginate "repos/${GH_REPO}/releases" --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft) \(.target_commitish)"')"
+            if [ -n "${found}" ] || [ "${delay}" = 0 ]; then break; fi
+            sleep "${delay}"
+          done
+          if [ -z "${found}" ]; then
+            id="$(gh api -X POST "repos/${GH_REPO}/releases" -f tag_name="${TAG}" -f target_commitish="${SHA}" -F draft=true -F prerelease=true -f name="${TAG}" -F body=@notes.md --jq .id)"
+          else
+            if [ "$(wc -l <<< "${found}")" -ne 1 ]; then
+              echo "::error::${TAG} has more than one release; adopt none:"
+              echo "${found}"
+              exit 1
+            fi
+            read -r id draft target <<< "${found}"
+            if [ "${draft}" != true ] || [ "${target}" != "${SHA}" ]; then
+              echo "::error::release ${id} of ${TAG} is at ${target} (draft ${draft}), not a draft at ${SHA}"
+              exit 1
+            fi
+            { gh api "repos/${GH_REPO}/releases/${id}" --jq '.body // ""'; echo; cat notes.md; } > body.md
+            adopted="$(gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F body=@body.md --jq '"\(.tag_name) \(.draft)"')"
+            if [ "${adopted}" != "${TAG} true" ]; then
+              echo "::error::adding the notes to release ${id} returned ${adopted}"
+              exit 1
+            fi
+          fi
           if [[ ! "${id}" =~ ^[0-9]+$ ]]; then
             echo "::error::the API returned no release id for ${TAG} (got '${id}')"
             exit 1

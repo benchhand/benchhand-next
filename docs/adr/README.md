@@ -25,3 +25,4 @@
 - [ADR-0023: The project storage layout](0023-storage-layout.md), superseded in part by ADR-0026
 - [ADR-0024: Settings and tunable limits](0024-settings-tunable-limits.md), superseded in part by ADR-0026
 - [ADR-0026: Threat model: honest mistakes, crashes, bugs and ordinary concurrent edits](0026-threat-model.md)
+- [ADR-0027: release-please cuts the release candidates](0027-release-please.md)
