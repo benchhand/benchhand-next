@@ -128,6 +128,8 @@ decision that rests on a probe made for this plan says so, with the command's re
 
 ## R8. The bundle file
 
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) where it describes a bundle MAC, a per-user key, `untrusted` or `cel.bundle.key_unavailable`. A bundle is used when its source and profile digests match (FR-045; the profile digest binds the descriptor set), and is otherwise stale, malformed or bound to another list. The text below stays as history.*
+
 - **Decision**:
   - A list `<stem>.celpolicy` has its bundle `<stem>.celbundle.json` in the same folder (FR-013). The bundle
     contract states the rule.
@@ -185,7 +187,7 @@ decision that rests on a probe made for this plan says so, with the command's re
       its findings as JSON lines of `Common.Finding`. It exits 0 on success, 1 on refusals and 2 on an
       infrastructure error.
     - `verify --scope <manifest> <list>` judges the list's bundle as the host does (FR-024), for the tool's
-      tampered-bundle cases (FR-035) and CI's stale-bundle step (FR-021).
+      stale-bundle cases (FR-035; the tampered-bundle cases are superseded by ADR-0026) and CI's stale-bundle step (FR-021).
     - `check --scope <manifest> <expression>` serves the cross-checker gate (FR-036).
     - `version` prints the checker as the bundle contract writes it.
   - `benchhand_core.cel.compile.compile_rule_list(list, kind)` runs the binary for the host (FR-040). Before it
@@ -207,15 +209,17 @@ decision that rests on a probe made for this plan says so, with the command's re
   `version` isn't a checker of record gives `infra.celcheck.version`. Either stops the load of a project list
   that needs compiling (FR-040), and spec 009's command exits 2 on them. Tests pass the binary's path to
   `compile_rule_list` instead of searching.
-- **Bounds** (FR-048, FR-052): the host reads the bounds from `CelSettings`, with FR-048's defaults. The tool's
-  output is read up to its bound; past it the host kills the tool, refuses with `cel.limit.exceeded`, writes no
-  MAC and evaluates nothing from that compile. The error stream is cut at its bound and dropped. The defaults are
-  unvalidated estimates, and the Phase 2 review gate (`bhn-b52q`) measures them.
+- **Bounds** (FR-048, FR-052): the host reads the compile time from `CelSettings` and holds the other bounds as fixed constants (FR-048; superseded by ADR-0026: it once read them all from `CelSettings`). The tool's
+  output is read up to its bound; past it the host kills the tool, refuses with `cel.limit.exceeded` and
+  evaluates nothing from that compile. The error stream is cut at its bound and dropped. The compile time default is
+  an unvalidated estimate, and the Phase 2 review gate (`bhn-b52q`) measures it.
 - **Stub**: in Phase 2 no wheel exists, so CI and development select the repository build through
   `BENCHHAND_CELCHECK`. **Swap** (Phase 3, `bhn-mol-s83.4`): distribution (list item 42) ships the wheel, and the
   lookup then finds it first.
 
 ## R12. Judging a bundle, by origin
+
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) where it describes a bundle MAC, a per-user key, `untrusted` or `cel.bundle.key_unavailable`. A bundle is used when its source and profile digests match (FR-045; the profile digest binds the descriptor set), and is otherwise stale, malformed or bound to another list. The text below stays as history.*
 
 - **Decision**: `benchhand_core.cel.rule_lists` judges a bundle in FR-045's order, then FR-024's. The result is
   `valid`, `missing`, `untrusted`, `malformed`, `wrong_list`, `stale` (with its cause: profile, checker or
@@ -259,7 +263,7 @@ decision that rests on a probe made for this plan says so, with the command's re
     - `presence/cases.yaml`;
     - `policy-refusals/`, one fixture per excluded cel-policy feature and one for a wrong slot type;
     - `explanations/`;
-    - `tampered/`, the four bundles;
+    - `stale/`, the stale bundles: an edited source, another profile's digest and a checker not of record (replaces `tampered/`, the four bundles; superseded by ADR-0026);
     - `extensions/`, the cases of FR-042, one file per extension.
   - The Go runner is `go test ./...` in `tools/celcheck/`. The Python runner is
     `packages/benchhand-core/tests/cel/test_conformance.py`.
@@ -316,11 +320,13 @@ decision that rests on a probe made for this plan says so, with the command's re
 
 ## R20. Tunable limits (ADR-0024)
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `cel` table in `benchhand.toml`. Its
   default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
   depth, unless the table gives another value and its reason. A project's file may lower each one and may raise
-  none (009 FR-074), which keeps FR-052.
+  none (009 FR-074), which keeps FR-052. *Superseded by ADR-0026, cut 8 (FR-048, FR-052): only the compile time stays a setting, with plain precedence within its ceiling. Every other bound is a fixed constant, and only the user's file sets `celcheck_path`.*
 
   | Name | Default | Ceiling | Project may raise | Source |
   | --- | --- | --- | --- | --- |

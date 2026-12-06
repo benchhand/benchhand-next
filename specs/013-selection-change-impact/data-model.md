@@ -56,7 +56,7 @@ integer with its default from the settings model (ADR-0024).
 ### Recheck stamp (`record/recheck-stamp`, new)
 
 One document of tool state at `.benchhand/recheck.json`, outside the record (D2; spec FR-045). It is written under
-spec 001's flow lock to a temporary file, then renamed over `recheck.json` in one step.
+the project lock (`.benchhand/lock`; superseded by ADR-0026: spec 001's flow lock) to a temporary file, then renamed over `recheck.json` in one step.
 
 | Field | Type | Rule |
 | --- | --- | --- |
