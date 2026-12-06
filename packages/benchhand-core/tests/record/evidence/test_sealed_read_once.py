@@ -295,8 +295,9 @@ def test_a_relied_on_bundle_inside_another_refuses_both_before_either_is_read(
     _assert_refused(result, digest, DigestRefusal.UNSEALED)
 
 
+@pytest.mark.usefixtures("case_blind")
 def test_the_same_bundle_folder_relied_on_under_two_names_refuses_both(
-    relied_on: tuple[Path, Path], case_blind: None
+    relied_on: tuple[Path, Path],
 ) -> None:
     """On a case-blind file system, hw/captures/v1/BENCH is the folder hw/captures/v1/bench: a disposition and a
     citation that name it both ways are both refused, by folder identity, not by their spelling."""
@@ -312,8 +313,9 @@ def test_the_same_bundle_folder_relied_on_under_two_names_refuses_both(
     _assert_refused(result, digest, DigestRefusal.UNSEALED)
 
 
+@pytest.mark.usefixtures("case_blind")
 def test_a_case_alias_nested_in_a_relied_on_bundle_refuses_both(
-    built: tuple[Path, str], case_blind: None
+    built: tuple[Path, str],
 ) -> None:
     """bench and BENCH/inner: no lexical check sees the nesting; the held folder identities do."""
     root, _ = built
@@ -330,8 +332,9 @@ def test_a_case_alias_nested_in_a_relied_on_bundle_refuses_both(
 # --- design rows: membership, Unicode form, stability -------------------------------------------------------
 
 
+@pytest.mark.usefixtures("case_blind")
 def test_a_case_alias_key_is_missing_and_never_opened(
-    relied_on: tuple[Path, Path], case_blind: None, folder_opens: list[str]
+    relied_on: tuple[Path, Path], folder_opens: list[str]
 ) -> None:
     """Row 1: the manifest lists report.txt and REPORT.txt, which a case-blind system opens as one file."""
     root, producer = relied_on
@@ -353,7 +356,7 @@ def test_a_payload_whose_unicode_form_changed_on_disk_is_refused_with_its_cause(
     """Row 1u: the manifest key is NFC, the file is stored NFD (as HFS+ stores it). The refusal names the cause
     and quotes neither form of the name."""
     root, producer = relied_on
-    composed = unicodedata.normalize("NFC", "caf\u00e9.txt")
+    composed = unicodedata.normalize("NFC", "\u00e9t\u00e9.txt")
     decomposed = unicodedata.normalize("NFD", composed)
     (producer / decomposed).write_text("accented\n", encoding="utf-8")
     files = {"report.txt": sha256(producer / "report.txt"), composed: sha256(producer / decomposed)}
@@ -364,7 +367,7 @@ def test_a_payload_whose_unicode_form_changed_on_disk_is_refused_with_its_cause(
     built_version, result, digest = _both(root)
     [message] = _messages(built_version, f"{BUNDLE}/manifest.json")
     assert message == f"{BUNDLE}: {_sealed_read().UNICODE_FORM}"
-    assert composed not in message and decomposed not in message and "caf" not in message
+    assert composed not in message and decomposed not in message and ".txt" not in message
     _assert_refused(result, digest, DigestRefusal.UNSEALED)
 
 
