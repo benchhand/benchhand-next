@@ -107,12 +107,17 @@ DETACHER = textwrap.dedent("""
 """)
 
 
+def open_channel(folder: Path) -> tuple[Path, int]:
+    """A FIFO in `folder`, and a writer the caller holds: a watcher blocks until it is closed."""
+    channel = folder / "shutdown"
+    os.mkfifo(channel)
+    return channel, os.open(channel, os.O_RDWR | os.O_NONBLOCK)
+
+
 @pytest.fixture
 def shutdown(tmp_path: Path) -> Iterator[Path]:
     """A FIFO held open from before the spawn: closing it ends every process that watches it."""
-    channel = tmp_path / "shutdown"
-    os.mkfifo(channel)
-    held = os.open(channel, os.O_RDWR | os.O_NONBLOCK)  # a writer, so a watcher blocks until the close
+    channel, held = open_channel(tmp_path)
     try:
         yield channel
     finally:
@@ -411,6 +416,21 @@ def test_a_detached_process_holding_stderr_makes_the_exit_unconfirmed(
         provider.kill()  # still unconfirmed: the end of file was never seen
 
 
+def test_the_shutdown_channel_ends_a_detached_process_whose_pid_was_never_recorded(
+    tmp_path: Path, providers: list[ProviderProcess]
+) -> None:
+    channel, held = open_channel(tmp_path)
+    try:
+        provider = spawn(providers, python(DETACHER, str(channel)), project_root=tmp_path)
+        detached = int(line_within(provider.stdout.fileno()))  # observed only, never recorded for cleanup
+    finally:
+        os.close(held)  # what the fixture does, whatever the test reached
+    ended = wait_until(lambda: not running(detached), KILL_SECONDS)
+    if not ended:
+        os.kill(detached, signal.SIGKILL)
+    assert ended, "the detached process outlived its shutdown channel"
+
+
 def test_a_failed_stderr_reader_is_reported_apart_from_the_exit(
     tmp_path: Path, providers: list[ProviderProcess], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -463,27 +483,42 @@ def held_status_pipe(provider: ProviderProcess) -> int:
     return write_fd
 
 
-@pytest.mark.parametrize("after_close", [b"", b"bogus\n"], ids=["nothing", "a malformed record"])
-def test_a_retry_after_a_failed_close_never_confirms_from_the_closed_status_fd(
-    tmp_path: Path, providers: list[ProviderProcess], monkeypatch: pytest.MonkeyPatch, after_close: bytes
+@pytest.mark.parametrize(
+    ("record", "ends"),
+    [(b"", False), (b"bogus\n", False), (b"bogus\n", True), (b"", True)],
+    ids=["nothing, still held", "a malformed record, still held", "a malformed record, then its end",
+         "nothing, then its end"],
+)  # fmt: skip
+def test_a_retry_after_a_failed_close_confirms_only_from_a_status_end_of_file_it_read(
+    tmp_path: Path,
+    providers: list[ProviderProcess],
+    monkeypatch: pytest.MonkeyPatch,
+    record: bytes,
+    ends: bool,
 ) -> None:
     monkeypatch.setattr(provider_process, "TEARDOWN_SECONDS", 0.5)
     provider = spawn(providers, python("pass"), project_root=tmp_path)
-    writer = held_status_pipe(provider)
+    writers = [held_status_pipe(provider)]
     real_stop = provider.stderr.stop
 
     def stop_once_the_record_is_in(timeout: float = 5.0) -> bool:
         monkeypatch.setattr(provider.stderr, "stop", real_stop)  # once
-        os.write(writer, after_close)  # comes in after the close's last read of the status fd
+        os.write(writers[0], record)  # comes in after the close's last confirming read
+        if ends:
+            os.close(writers.pop())
         return real_stop(timeout)
 
     monkeypatch.setattr(provider.stderr, "stop", stop_once_the_record_is_in)
     try:
         with pytest.raises(ExitUnconfirmed):
-            provider.close()  # the status pipe never reached its end of file
+            provider.close()  # the status pipe had not reached its end of file
         assert provider.stderr.reached_end_of_file, "stderr ended: only the status record is missing"
     finally:
-        os.close(writer)  # an end of file now, but on a pipe the close already shut
+        for writer in writers:
+            os.close(writer)  # an end of file now, but on a pipe the close already shut
+    if ends and not record:  # the close read the end of file before it shut the fd: a fact
+        assert provider.kill() in (0, -signal.SIGKILL)  # confirmed: no ExitUnconfirmed
+        return
     with pytest.raises(ExitUnconfirmed):
         provider.kill()
     with pytest.raises(ExitUnconfirmed):
