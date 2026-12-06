@@ -1,0 +1,407 @@
+{
+ "id": "IF-012",
+ "history": [
+  {
+   "version": "v3",
+   "change": "added",
+   "fields": [
+    {
+     "path": "description",
+     "from": null,
+     "to": "Class S: the 6808-2RS inner race sits on the collar journal against the flange and is clamped there by the C-ring in its groove. The collar turns with the shaft, so the load rotates relative to the inner race: a transition fit plus the axial clamp keeps the race from creeping."
+    },
+    {
+     "path": "from",
+     "from": null,
+     "to": "GHA-0101"
+    },
+    {
+     "path": "functional.critical.basis",
+     "from": null,
+     "to": "user_declared"
+    },
+    {
+     "path": "functional.critical.sources[0].decision",
+     "from": null,
+     "to": "DR-006"
+    },
+    {
+     "path": "functional.critical.sources[0].kind",
+     "from": null,
+     "to": "decision"
+    },
+    {
+     "path": "functional.critical.sources[0].reference",
+     "from": null,
+     "to": "DR-006 snap-ring capture; DR-007 clamp hub"
+    },
+    {
+     "path": "functional.critical.status",
+     "from": null,
+     "to": "known"
+    },
+    {
+     "path": "functional.critical.value",
+     "from": null,
+     "to": true
+    },
+    {
+     "path": "functional.environment",
+     "from": null,
+     "to": "-10 to 40 deg C, dew and frost."
+    },
+    {
+     "path": "functional.functions[0].description",
+     "from": null,
+     "to": "Locates and clamps the bearing inner race on the collar"
+    },
+    {
+     "path": "functional.functions[0].function",
+     "from": null,
+     "to": "locating"
+    },
+    {
+     "path": "functional.functions[0].requirements[0]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "functional.requirements[0]",
+     "from": null,
+     "to": "REQ-005"
+    },
+    {
+     "path": "functional.requirements[1]",
+     "from": null,
+     "to": "REQ-009"
+    },
+    {
+     "path": "id",
+     "from": null,
+     "to": "IF-012"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.parts[0]",
+     "from": null,
+     "to": "GHA-0003"
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": null,
+     "to": "circlip"
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": null,
+     "to": 7.0
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": null,
+     "to": "40 H7/k6"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": null,
+     "to": "ISO 286 intent for the printed journal; the bearing bore tolerance is the catalogue value cited at L2"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": null,
+     "to": "GHA-0101"
+    },
+    {
+     "path": "to",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "type",
+     "from": null,
+     "to": "mounting"
+    }
+   ]
+  },
+  {
+   "version": "v5",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "40 H7/k6",
+     "to": "40 H7/js6"
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "ISO 286 intent for the printed journal; the bearing bore tolerance is the catalogue value cited at L2",
+     "to": "ISO 286 intent for the printed journal; the bearing bore is ISO Normal 0/-12 um, and js6 is the recommended shaft class for a light rotating inner-ring load (JTEKT Table 9-4(1), steel shafts); the printed journal is calibrated at L3"
+    }
+   ]
+  },
+  {
+   "version": "v7",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the 6808-2RS inner race sits on the collar journal against the flange and is clamped there by the C-ring in its groove. The collar turns with the shaft, so the load rotates relative to the inner race: a transition fit plus the axial clamp keeps the race from creeping.",
+     "to": "Class S: the NSK 6808DD inner race sits on the collar journal between the flange and the C-ring (GHA-0003) in a 1.9 mm groove, with up to 0.3 mm axial play (the C-ring locates, it does not clamp). The collar turns with the shaft, so the load rotates relative to the inner race; creep is resisted by the js6 transition fit of the printed journal, calibrated at L3. A wave washer or shim to preload the race is the L3 option if the creep or play check fails."
+    }
+   ]
+  },
+  {
+   "version": "v12",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the NSK 6808DD inner race sits on the collar journal between the flange and the C-ring (GHA-0003) in a 1.9 mm groove, with up to 0.3 mm axial play (the C-ring locates, it does not clamp). The collar turns with the shaft, so the load rotates relative to the inner race; creep is resisted by the js6 transition fit of the printed journal, calibrated at L3. A wave washer or shim to preload the race is the L3 option if the creep or play check fails.",
+     "to": "Class S: the NSK 6808DD inner race sits on the collar journal between the flange and the C-ring (GHA-0003) in a 1.8 mm groove, with 0.2 mm nominal axial play (limit 0.3 mm) (the C-ring locates, it does not clamp). The collar turns with the shaft, so the load rotates relative to the inner race; creep is resisted by the js6 transition fit of the printed journal, calibrated at L3. A wave washer or shim to preload the race is the L3 option if the creep or play check fails."
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": null,
+     "to": "GHA-0101"
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": null,
+     "to": "bore"
+    },
+    {
+     "path": "limits.locating_fit.pair[0]",
+     "from": "GHA-0001",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.pair[1]",
+     "from": "GHA-0101",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": null,
+     "to": "bearing_journal"
+    },
+    {
+     "path": "limits.retaining_ring.feature",
+     "from": null,
+     "to": "cring_groove"
+    },
+    {
+     "path": "limits.retaining_ring.groove_d",
+     "from": null,
+     "to": "38 h9"
+    },
+    {
+     "path": "limits.retaining_ring.pair[0]",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.retaining_ring.pair[1]",
+     "from": null,
+     "to": "GHA-0003"
+    },
+    {
+     "path": "limits.retaining_ring.ring",
+     "from": null,
+     "to": "printed C-ring GHA-0003, class S; its bore is IF-023"
+    }
+   ]
+  },
+  {
+   "version": "v13",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the NSK 6808DD inner race sits on the collar journal between the flange and the C-ring (GHA-0003) in a 1.8 mm groove, with 0.2 mm nominal axial play (limit 0.3 mm) (the C-ring locates, it does not clamp). The collar turns with the shaft, so the load rotates relative to the inner race; creep is resisted by the js6 transition fit of the printed journal, calibrated at L3. A wave washer or shim to preload the race is the L3 option if the creep or play check fails.",
+     "to": "Class S: the NSK 6808DD inner race sits on the collar journal between the flange and the C-ring (GHA-0003) in a 1.8 mm groove, with 0.2 mm nominal axial play (limit 0.45 mm, DR-038) (the C-ring locates, it does not clamp). The collar turns with the shaft, so the load rotates relative to the inner race; creep is resisted by the js6 transition fit of the printed journal, calibrated at L3. A wave washer or shim to preload the race is the L3 option if the creep or play check fails."
+    }
+   ]
+  },
+  {
+   "version": "v15",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "functional.variation.contributors[0]",
+     "from": null,
+     "to": "manufacture"
+    },
+    {
+     "path": "functional.variation.contributors[1]",
+     "from": null,
+     "to": "assembly"
+    },
+    {
+     "path": "functional.variation.contributors[2]",
+     "from": null,
+     "to": "thermal"
+    },
+    {
+     "path": "functional.variation.contributors[3]",
+     "from": null,
+     "to": "moisture"
+    },
+    {
+     "path": "functional.variation.contributors[4]",
+     "from": null,
+     "to": "deformation"
+    },
+    {
+     "path": "functional.variation.method",
+     "from": null,
+     "to": "worst_case"
+    },
+    {
+     "path": "functional.variation.stack_case",
+     "from": null,
+     "to": "if-012-axial-play"
+    }
+   ]
+  },
+  {
+   "version": "v16",
+   "change": "changed",
+   "fields": [
+    {
+     "path": "description",
+     "from": "Class S: the NSK 6808DD inner race sits on the collar journal between the flange and the C-ring (GHA-0003) in a 1.8 mm groove, with 0.2 mm nominal axial play (limit 0.45 mm, DR-038) (the C-ring locates, it does not clamp). The collar turns with the shaft, so the load rotates relative to the inner race; creep is resisted by the js6 transition fit of the printed journal, calibrated at L3. A wave washer or shim to preload the race is the L3 option if the creep or play check fails.",
+     "to": "Class S: the NSK 6808DD inner race is pressed onto twelve printed crush ribs on the collar journal (DR-042) between the flange and the C-ring (GHA-0003) in a 1.8 mm groove, with 0 to 0.45 mm axial play (DR-038; 0.10 to 0.42 mm by stack case if-012-axial-play; the C-ring locates, it does not clamp). The collar does not turn on the shaft, so the load rotates relative to the inner race; creep is resisted by the crushed rib tips. The shaft does not touch the collar under the journal (IF-001), so the thumbscrew load never reaches the race. A wave washer or shim to preload the race is the L3 option if the creep or play check fails."
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.parts[0]",
+     "from": "GHA-0003",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.axial_retainer.type",
+     "from": "circlip",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.engagement_length_mm",
+     "from": 7.0,
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.fit",
+     "from": "40 H7/js6",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.PN",
+     "from": "GHA-0101",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.hole.feature",
+     "from": "bore",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.note",
+     "from": "ISO 286 intent for the printed journal; the bearing bore is ISO Normal 0/-12 um, and js6 is the recommended shaft class for a light rotating inner-ring load (JTEKT Table 9-4(1), steel shafts); the printed journal is calibrated at L3",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.PN",
+     "from": "GHA-0001",
+     "to": null
+    },
+    {
+     "path": "limits.locating_fit.shaft.feature",
+     "from": "bearing_journal",
+     "to": null
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.parts[0]",
+     "from": null,
+     "to": "GHA-0003"
+    },
+    {
+     "path": "limits.press_fit.axial_retainer.type",
+     "from": null,
+     "to": "circlip"
+    },
+    {
+     "path": "limits.press_fit.engagement_length_mm",
+     "from": null,
+     "to": 7.0
+    },
+    {
+     "path": "limits.press_fit.fit",
+     "from": null,
+     "to": "crush-rib interference, twelve rib tips 40.5 +/-0.5 on the 6808DD bore 40 0/-0.012: 0 to 1.012 mm on the diameter"
+    },
+    {
+     "path": "limits.press_fit.limits_mm.decision",
+     "from": null,
+     "to": "DR-042"
+    },
+    {
+     "path": "limits.press_fit.limits_mm.hole[0]",
+     "from": null,
+     "to": 39.988
+    },
+    {
+     "path": "limits.press_fit.limits_mm.hole[1]",
+     "from": null,
+     "to": 40.0
+    },
+    {
+     "path": "limits.press_fit.limits_mm.shaft[0]",
+     "from": null,
+     "to": 40.0
+    },
+    {
+     "path": "limits.press_fit.limits_mm.shaft[1]",
+     "from": null,
+     "to": 41.0
+    },
+    {
+     "path": "limits.press_fit.note",
+     "from": null,
+     "to": "DR-042, no ISO class on a printed journal: twelve 1.2 mm wide printed ASA axial ribs on a 39.0 core (GHA-0001 bearing_journal, rib_side_a, rib_side_b), from the flange shoulder to 0.2 mm short of the groove, each with a 1.0 mm lead-in to 39.4 at the race's entry end (rib_lead_in). The rib-tip circle 40.0 to 41.0 grips the race from 0.000 at the -0.5 print to 1.012 mm at the +0.5 print. The ribs crush as the race is pressed on with the push tube on the inner race. The core and the end land (39.4 +/-0.5, end_land) clear the race by at least 0.088 mm at the +0.5 print."
+    },
+    {
+     "path": "limits.press_fit.pair[0]",
+     "from": null,
+     "to": "GHA-0101"
+    },
+    {
+     "path": "limits.press_fit.pair[1]",
+     "from": null,
+     "to": "GHA-0001"
+    },
+    {
+     "path": "limits.retaining_ring.feature",
+     "from": "cring_groove",
+     "to": null
+    },
+    {
+     "path": "limits.retaining_ring.groove_d",
+     "from": "38 h9",
+     "to": "37.4 +/-0.5"
+    },
+    {
+     "path": "limits.retaining_ring.ring",
+     "from": "printed C-ring GHA-0003, class S; its bore is IF-023",
+     "to": "printed C-ring GHA-0003, class S; its bore is IF-023. Groove root 37.4 +/-0.5 mm (DR-042 print band, no ISO class); the outboard groove wall that backs the ring stands from the root to the 39.4 +/-0.5 end land, 1.0 mm (0.5 mm at the worst print); the groove is 1.8 mm wide and its outboard wall 8.7 to 8.8 mm from the flange shoulder, both on the 0.2 mm layer grid"
+    }
+   ]
+  }
+ ]
+}

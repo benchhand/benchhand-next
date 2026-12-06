@@ -1,0 +1,855 @@
+{
+ "version": "v2",
+ "units": {
+  "length": "mm",
+  "mass": "g"
+ },
+ "parts": {
+  "GHA-0001": {
+   "volume_mm3": 20903.18349882929,
+   "area_mm2": 11023.505405229555,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -21.5,
+     31.5,
+     -21.5
+    ],
+    "max": [
+     21.5,
+     64.5,
+     30.5
+    ],
+    "size": [
+     43.0,
+     33.0,
+     52.0
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0002": {
+   "volume_mm3": 7082.834422214666,
+   "area_mm2": 5793.489038528376,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -29.5,
+     32.5,
+     -43.0
+    ],
+    "max": [
+     29.5,
+     41.5,
+     29.5
+    ],
+    "size": [
+     59.0,
+     9.0,
+     72.5
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0003": {
+   "volume_mm3": 484.84899259423344,
+   "area_mm2": 1002.0294956814073,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -21.5,
+     41.5,
+     -21.5
+    ],
+    "max": [
+     21.5,
+     43.1,
+     21.289668856044
+    ],
+    "size": [
+     43.0,
+     1.6000000000000014,
+     42.789668856044
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0004": {
+   "volume_mm3": 5598.318108697013,
+   "area_mm2": 5937.61011528434,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -14.5,
+     31.5,
+     -14.5
+    ],
+    "max": [
+     14.5,
+     64.5,
+     14.5
+    ],
+    "size": [
+     29.0,
+     33.0,
+     29.0
+    ]
+   },
+   "solids": 1,
+   "material": "TPU 95A (generic)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0005": {
+   "volume_mm3": 4291.801942600527,
+   "area_mm2": 2990.596247434135,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -25.0,
+     30.0,
+     -50.5
+    ],
+    "max": [
+     25.0,
+     44.0,
+     -34.3
+    ],
+    "size": [
+     50.0,
+     14.0,
+     16.200000000000003
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0006": {
+   "volume_mm3": 14346.458084121412,
+   "area_mm2": 7273.060791474519,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -25.0,
+     11.999999999998053,
+     -62.90000000000196
+    ],
+    "max": [
+     25.0,
+     62.00000000000402,
+     -50.89999999999931
+    ],
+    "size": [
+     50.0,
+     50.00000000000597,
+     12.00000000000265
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0011": {
+   "volume_mm3": 348.39999999999907,
+   "area_mm2": 1571.9999999999998,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -26.0,
+     30.5,
+     -53.9
+    ],
+    "max": [
+     26.0,
+     43.5,
+     -50.5
+    ],
+    "size": [
+     52.0,
+     13.0,
+     3.3999999999999986
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0012": {
+   "volume_mm3": 5707.738359116582,
+   "area_mm2": 5077.484883976724,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -12.5,
+     31.5,
+     -12.477479713467753
+    ],
+    "max": [
+     12.5,
+     64.5,
+     12.5
+    ],
+    "size": [
+     25.0,
+     33.0,
+     24.97747971346775
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0021": {
+   "volume_mm3": 26497.79725453476,
+   "area_mm2": 13756.005687198402,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     163.5,
+     31.5,
+     -26.5
+    ],
+    "max": [
+     216.5,
+     64.5,
+     35.5
+    ],
+    "size": [
+     53.0,
+     33.0,
+     62.0
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0022": {
+   "volume_mm3": 8558.076424003677,
+   "area_mm2": 6994.804183115619,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     154.0,
+     32.5,
+     -50.0
+    ],
+    "max": [
+     226.0,
+     41.5,
+     36.0
+    ],
+    "size": [
+     72.0,
+     9.0,
+     86.0
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0023": {
+   "volume_mm3": 610.5447475260783,
+   "area_mm2": 1259.6737188407942,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     163.5,
+     41.5,
+     -26.5
+    ],
+    "max": [
+     216.5,
+     43.1,
+     26.329641091363168
+    ],
+    "size": [
+     53.0,
+     1.6000000000000014,
+     52.82964109136317
+    ]
+   },
+   "solids": 1,
+   "material": "ASA (generic, unfilled)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0024": {
+   "volume_mm3": 7671.769260066265,
+   "area_mm2": 8136.724972797059,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     170.5,
+     31.5,
+     -19.5
+    ],
+    "max": [
+     209.5,
+     64.5,
+     19.5
+    ],
+    "size": [
+     39.0,
+     33.0,
+     39.0
+    ]
+   },
+   "solids": 1,
+   "material": "TPU 95A (generic)",
+   "mass_status": "unknown",
+   "print": {
+    "process": "fdm",
+    "route": [
+     {
+      "kind": "fdm",
+      "capability": "bambu_h2d_owner"
+     }
+    ],
+    "kernel_valid": true,
+    "complete": false,
+    "status": "warn"
+   }
+  },
+  "GHA-0101": {
+   "volume_mm3": 6069.557006735487,
+   "area_mm2": 3757.34481369326,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -26.0,
+     34.5,
+     -26.0
+    ],
+    "max": [
+     26.0,
+     41.5,
+     26.0
+    ],
+    "size": [
+     52.0,
+     7.0,
+     52.0
+    ]
+   },
+   "solids": 1,
+   "material": "bearing steel, 2RS seals",
+   "mass_status": "unknown"
+  },
+  "GHA-0102": {
+   "volume_mm3": 392.6990816987241,
+   "area_mm2": 314.1592653589896,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -5.0,
+     -5.0,
+     0.0
+    ],
+    "max": [
+     5.0,
+     5.0,
+     5.0
+    ],
+    "size": [
+     10.0,
+     10.0,
+     5.0
+    ]
+   },
+   "solids": 1,
+   "material": "NdFeB N42, Ni-Cu-Ni coated",
+   "mass_status": "unknown"
+  },
+  "GHA-0103": {
+   "volume_mm3": 776.9551331409257,
+   "area_mm2": 661.6979526623865,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -14.9,
+     32.75,
+     -42.75
+    ],
+    "max": [
+     18.1,
+     41.25,
+     -34.25
+    ],
+    "size": [
+     33.0,
+     8.5,
+     8.5
+    ]
+   },
+   "solids": 1,
+   "material": "stainless steel",
+   "mass_status": "unknown"
+  },
+  "GHA-0104": {
+   "volume_mm3": 149.34437085540418,
+   "area_mm2": 243.81315794379432,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     10.9,
+     32.95854811567172,
+     -42.0
+    ],
+    "max": [
+     15.9,
+     41.04145188432828,
+     -35.0
+    ],
+    "size": [
+     5.0,
+     8.082903768656564,
+     7.0
+    ]
+   },
+   "solids": 1,
+   "material": "stainless steel A2",
+   "mass_status": "unknown"
+  },
+  "GHA-0105": {
+   "volume_mm3": 39.276191355179634,
+   "area_mm2": 131.61702422214663,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     10.1,
+     32.5,
+     -43.0
+    ],
+    "max": [
+     10.9,
+     41.5,
+     -34.0
+    ],
+    "size": [
+     0.8000000000000007,
+     9.0,
+     9.0
+    ]
+   },
+   "solids": 1,
+   "material": "stainless steel A2",
+   "mass_status": "unknown"
+  },
+  "GHA-0106": {
+   "volume_mm3": 354.99996985564655,
+   "area_mm2": 365.99554414322995,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -14.0,
+     52.0,
+     21.5
+    ],
+    "max": [
+     6.0,
+     59.0,
+     28.5
+    ],
+    "size": [
+     20.0,
+     7.0,
+     7.0
+    ]
+   },
+   "solids": 1,
+   "material": "stainless steel A2-70",
+   "mass_status": "unknown"
+  },
+  "GHA-0107": {
+   "volume_mm3": 104.90484728683381,
+   "area_mm2": 272.73736622141416,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     1.9,
+     52.65,
+     22.15
+    ],
+    "max": [
+     10.0,
+     58.35,
+     27.85
+    ],
+    "size": [
+     8.1,
+     5.700000000000003,
+     5.700000000000003
+    ]
+   },
+   "solids": 1,
+   "material": "brass",
+   "mass_status": "unknown"
+  },
+  "GHA-0110": {
+   "volume_mm3": 1523.3530112823291,
+   "area_mm2": 2788.651687320683,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -15.2,
+     -6.1,
+     -13.699999999999998
+    ],
+    "max": [
+     15.2,
+     6.1,
+     17.634
+    ],
+    "size": [
+     30.4,
+     12.2,
+     31.333999999999996
+    ]
+   },
+   "solids": 1,
+   "material": "PA66HIR(S)",
+   "mass_status": "unknown"
+  },
+  "GHA-0121": {
+   "volume_mm3": 9483.682823024199,
+   "area_mm2": 5238.605749860813,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     157.5,
+     34.5,
+     -32.5
+    ],
+    "max": [
+     222.5,
+     41.5,
+     32.5
+    ],
+    "size": [
+     65.0,
+     7.0,
+     65.0
+    ]
+   },
+   "solids": 1,
+   "material": "bearing steel, 2RS seals",
+   "mass_status": "unknown"
+  },
+  "GHA-0901": {
+   "volume_mm3": 98646.00932271953,
+   "area_mm2": 20357.520395260563,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -10.0,
+     0.0,
+     -10.0
+    ],
+    "max": [
+     10.0,
+     314.0,
+     10.0
+    ],
+    "size": [
+     20.0,
+     314.0,
+     20.0
+    ]
+   },
+   "solids": 1,
+   "material": "steel (customer equipment)",
+   "mass_status": "unknown"
+  },
+  "GHA-0902": {
+   "volume_mm3": 624133.9258442771,
+   "area_mm2": 136122.91406608134,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -100.0,
+     -10.0,
+     -100.0
+    ],
+    "max": [
+     290.0,
+     0.0,
+     100.0
+    ],
+    "size": [
+     390.0,
+     10.0,
+     200.0
+    ]
+   },
+   "solids": 1,
+   "material": "customer equipment",
+   "mass_status": "unknown"
+  },
+  "GHA-0903": {
+   "volume_mm3": 643241.0958225102,
+   "area_mm2": 46966.81017116552,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -55.0,
+     95.0,
+     -55.0
+    ],
+    "max": [
+     55.0,
+     165.0,
+     55.0
+    ],
+    "size": [
+     110.0,
+     70.0,
+     110.0
+    ]
+   },
+   "solids": 1,
+   "material": "customer equipment",
+   "mass_status": "unknown"
+  },
+  "GHA-0905": {
+   "volume_mm3": 24543.692606170254,
+   "area_mm2": 4908.738521233793,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     -12.5,
+     12.0,
+     -85.834
+    ],
+    "max": [
+     12.5,
+     62.0,
+     -60.834
+    ],
+    "size": [
+     25.0,
+     50.0,
+     25.0
+    ]
+   },
+   "solids": 1,
+   "material": "customer equipment",
+   "mass_status": "unknown"
+  },
+  "GHA-0911": {
+   "volume_mm3": 288633.8250485624,
+   "area_mm2": 34910.9483630144,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     172.5,
+     0.0,
+     -17.5
+    ],
+    "max": [
+     207.5,
+     300.0,
+     17.5
+    ],
+    "size": [
+     35.0,
+     300.0,
+     35.0
+    ]
+   },
+   "solids": 1,
+   "material": "steel (customer equipment)",
+   "mass_status": "unknown"
+  },
+  "GHA-0913": {
+   "volume_mm3": 597884.3518863077,
+   "area_mm2": 48969.57548782879,
+   "mass_g": null,
+   "density_g_cm3": null,
+   "bbox_mm": {
+    "min": [
+     135.0,
+     95.0,
+     -55.0
+    ],
+    "max": [
+     245.0,
+     165.0,
+     55.0
+    ],
+    "size": [
+     110.0,
+     70.0,
+     110.0
+    ]
+   },
+   "solids": 1,
+   "material": "customer equipment",
+   "mass_status": "unknown"
+  }
+ }
+}

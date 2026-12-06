@@ -1,0 +1,67 @@
+{
+ "_note": "PROPOSED GET /api/phases fields. Hand-written from the test project's record; the record has no field for these yet. `derived_from` names each entry's source and is not rendered. HANDOVER.md, Council round, lists them.",
+ "accepted": [
+  {
+   "decision": "DR-036",
+   "version": "v10",
+   "gate": "parts",
+   "derived_from": "hw/decisions/DR-036; the owner accepted it at the Parts gate (DR-037)."
+  }
+ ],
+ "risks": [
+  {
+   "id": "assembly-access",
+   "severity": "High",
+   "title": "Assembly access",
+   "requirement": "REQ-004",
+   "check": "assembly-access"
+  },
+  {
+   "id": "pivot-range",
+   "severity": "Medium",
+   "title": "Cradle pivot range",
+   "requirement": "REQ-009",
+   "decisions": [
+    "DR-044",
+    "DR-036"
+   ]
+  },
+  {
+   "id": "release-force",
+   "severity": "Medium",
+   "title": "Breakaway release force",
+   "requirement": "REQ-007",
+   "decisions": [
+    "DR-061"
+   ]
+  }
+ ],
+ "trials": [
+  {
+   "id": "print-inspection",
+   "title": "Print inspection",
+   "aim": "Check the bearing seat on the printed shaft collar and the thread on its retaining ring.",
+   "parts": [
+    "GHA-0001",
+    "GHA-0114"
+   ]
+  },
+  {
+   "id": "assembly-trial",
+   "title": "Assembly trial",
+   "aim": "Record the installation order, and whether both ties pass the drop tie tab around the bundle.",
+   "parts": [
+    "GHA-0006",
+    "GHA-0113"
+   ]
+  },
+  {
+   "id": "hinge-travel",
+   "title": "Hinge travel",
+   "aim": "Measure hinge travel on the assembled hanger against the −20 to +90° range DR-044 set.",
+   "parts": [
+    "GHA-0005"
+   ]
+  }
+ ]
+}
