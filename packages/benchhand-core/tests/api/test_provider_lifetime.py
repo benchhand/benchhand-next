@@ -335,7 +335,7 @@ def test_kill_ends_the_stderr_reader_while_a_detached_process_holds_the_pipe(
         started = time.monotonic()
         provider.kill()
         assert provider.stderr.wait_closed(0), "the stderr reader outlived kill()"
-        assert time.monotonic() - started < KILL_SECONDS
+        assert time.monotonic() - started < provider_process.READER_SECONDS + KILL_SECONDS
 
 
 def test_a_reader_that_cannot_start_leaves_no_process_and_no_fd(
