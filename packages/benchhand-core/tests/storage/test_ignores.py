@@ -3086,7 +3086,8 @@ def test_a_fifo_with_no_writer_is_refused_promptly(project: Path, name: str) -> 
     (project / ".git" / name).unlink(missing_ok=True)
     os.mkfifo(project / ".git" / name)
     found = _bounded_track(project)
-    if _REAL_GIT is not None and not git_supported(_REAL_GIT):  # the child has no stand-in: refused first, promptly
+    if _REAL_GIT is not None and not git_supported(_REAL_GIT):
+        # The child Python has no stand-in: below the floor it is refused first, and promptly.
         assert found and all("older than 2.34.2" in message for _, message in found), found
         return
     assert found and all(_UNREAD in message and "(not a regular file)" in message for _, message in found), (
