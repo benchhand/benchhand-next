@@ -78,7 +78,7 @@ from benchhand_core.flow.boundary import (
     effective_from,
     unsettled_effect_at,
 )
-from benchhand_core.flow.commits import commit_states
+from benchhand_core.flow.commits import CommitState, commit_states
 from benchhand_core.flow.definition import Flow, RuleListKind
 from benchhand_core.flow.files import (
     FileOverBoundError,
@@ -488,22 +488,36 @@ class _ChangedWhileRead(Exception):
     """A write ran during each of the reader's passes over the policy: the read is refused."""
 
 
+def _flow_changed(at: ProjectAnchor, commits: Mapping[str, CommitState]) -> bool:
+    """Whether the flow's commit state changed since `commits` or holds an unsettled effect at the policy. A
+    manifest the check can't read, an `OSError`, counts as changed."""
+    try:
+        return commit_states(at) != commits or unsettled_effect_at(at, POLICY, commits)
+    except OSError:
+        return True
+
+
 def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
     """design/policy.yaml's bytes as a reader takes them (FR-061), with the commit state as one snapshot, read
     without a lock and creating nothing. Each pass samples the record transaction state, a journal check and then
     the generation (spec 005, FR-081), and the flow's commit state, before and after it reads the bytes; a pass
     that saw either change is read once more. A pass that saw an unsettled commit with an effect at the policy is
     read once more too: its swap may be between the set-aside and `.done`, where equal markers don't mean the
-    bytes were settled. S13's settler replaces that rule. A journal open at a pass's start raises its
+    bytes were settled. S13's settler replaces that rule. A commit manifest that can't be read, an `OSError`, is
+    an unstable sample too; an error reading the policy file itself is not and propagates. A journal open at a pass's start raises its
     `RecordTransactionError`. When the last pass saw the record transaction state change it raises
     `record.read_inconsistent`, and when it saw only the flow change or unsettled, `_ChangedWhileRead`."""
     read = _policy_bytes(limits)
     records_changed = False
     for _ in range(READ_PASSES):
         records, commits = settled_transaction_state(at.fd), commit_states(at)
-        raw = effective_from(at, POLICY, read(at, POLICY))
+        current = read(at, POLICY)
+        try:
+            raw, manifest_failed = effective_from(at, POLICY, current), False
+        except OSError:  # a commit's manifest, not the policy file, can't be read: an unstable sample
+            raw, manifest_failed = None, True
         records_changed = transaction_state(at.fd) != records
-        flow_changed = commit_states(at) != commits or unsettled_effect_at(at, POLICY, commits)
+        flow_changed = manifest_failed or _flow_changed(at, commits)
         if not (records_changed or flow_changed):
             return raw
     if records_changed:

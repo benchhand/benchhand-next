@@ -18,6 +18,7 @@ import errno
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -279,6 +280,28 @@ def test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file(
 
 
 # --- one writer at a time -----------------------------------------------------------------------------------
+
+
+def test_a_save_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """PR #226 review r2, P1 (spec 003 FR-063): `.benchhand` is a link to a folder outside the project. A record
+    transaction's lock path resolves outside, so it is refused with one storage.path_refused, changes no record
+    file and creates nothing outside."""
+    shutil.rmtree(lamp_arm / ".benchhand", ignore_errors=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (lamp_arm / ".benchhand").symlink_to(outside)
+    before = tree(lamp_arm, documents.DESIGN)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n")
+
+    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+        ("storage.path_refused", LOCK_PATH)
+    ]
+    assert list(outside.iterdir()) == []
+    assert tree(lamp_arm, documents.DESIGN) == before
 
 
 def test_a_second_writer_is_refused_with_one_record_busy_and_writes_nothing(

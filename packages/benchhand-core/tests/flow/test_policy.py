@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import os
 import shutil
 import stat
@@ -1158,6 +1159,74 @@ def test_a_load_during_a_policy_swap_never_reads_the_set_aside_policy_as_absent(
     monkeypatch.undo()
     final = _loaded(lamp_arm, legacy)
     assert (final.mode("parts").mode, final.rigor) == (Mode.auto, Rigor.regulated)
+
+
+def test_an_io_error_reading_an_unsettled_commits_manifest_is_retried_once(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #226 review r2, P1: a commit of product.yaml stays unsettled, and the first read of a commit manifest
+    fails with EIO. That is an unstable sample, not an unreadable policy: the load reads once more and gives the
+    policy. A manifest that fails on every read refuses with flow.write.conflict, as any unstable sample does."""
+    _write_policy(lamp_arm, {"policy_version": 1, "rigor": "regulated"})
+    product = documents.PRODUCT.path
+    text = (lamp_arm / product).read_text(encoding="utf-8") + "# flow\n"
+    decision = store.read_decision(lamp_arm, sorted((lamp_arm / documents.DECISIONS_DIR).iterdir())[0].name)
+    with pytest.MonkeyPatch.context() as inner:
+        _fail_done_mark(inner)
+        with (
+            pytest.raises(OSError),
+            WriteBoundary(lamp_arm, RecordStoreDecisionWriter()).write([product]) as session,
+        ):
+            session.commit(decision, {product: text})
+    assert list(commit_states(lamp_arm).values())[-1] is CommitState.unsettled
+    real_read_commit = boundary_module.read_commit
+    calls: list[str] = []
+
+    def failing_first(root: object, key: str) -> object:
+        calls.append(key)
+        if len(calls) == 1:
+            raise OSError(errno.EIO, "injected")
+        return real_read_commit(root, key)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(boundary_module, "read_commit", failing_first)
+    service = _service(lamp_arm, legacy)
+
+    load = service.load()
+
+    assert load.policy is not None, load.findings
+    assert load.policy.rigor is Rigor.regulated
+    assert len(calls) > 1
+
+    def always_failing(root: object, key: str) -> object:
+        raise OSError(errno.EIO, "injected")
+
+    monkeypatch.setattr(boundary_module, "read_commit", always_failing)
+    refused = service.load()
+    assert refused.policy is None
+    assert [(finding.code, finding.path) for finding in refused.findings] == [(CONFLICT, POLICY)]
+
+
+def test_a_policy_change_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused(
+    lamp_arm: Path, legacy: Flow, tmp_path: Path
+) -> None:
+    """PR #226 review r2, P1 (spec 003 FR-063): `.benchhand` is a link to a folder outside the project. The flow
+    write's lock path resolves outside, so the call gives one storage.path_refused, writes nothing and creates
+    nothing outside."""
+    shutil.rmtree(lamp_arm / ".benchhand", ignore_errors=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (lamp_arm / ".benchhand").symlink_to(outside)
+    before = _tree(lamp_arm)
+
+    outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+
+    assert outcome.decision_id is None
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        ("storage.path_refused", ".benchhand/lock")
+    ]
+    assert [finding.code for finding in outcome.records] == ["storage.path_refused"]
+    assert list(outside.iterdir()) == []
+    assert _tree(lamp_arm) == before
 
 
 def test_a_crash_left_commit_to_another_file_does_not_block_the_load(
