@@ -495,12 +495,17 @@ def test_conflicting_pins_for_one_file_authorize_neither(tmp_path: Path) -> None
         (f"p/{MANIFEST}", UnauthorizedReason.CONFLICTING_PINS),
         (f"p/{MANIFEST}", UnauthorizedReason.CONFLICTING_PINS),
     ]
-    # A finding about the user's file has its line in the message alone (STUB(bhn-bpvi) in load.py).
+    # A finding about the user's file carries its line beside host_path (common/finding 1.3.0), as well as in the
+    # message, and no pointer, which needs a project path.
     assert [(f.code, f.severity, f.message.split(":", 1)[0]) for f in loaded.findings] == [
         (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 3"),
         (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 5"),
         (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 6"),
     ]
+    assert [(f.host_path, f.line, f.path, f.pointer) for f in loaded.findings] == [
+        ("~/.config/benchhand/benchhand.toml", line, None, None) for line in (3, 5, 6)
+    ]
+    assert all(f.column is not None and f.column >= 1 for f in loaded.findings)
     assert loaded.findings[2].message.split(": ", 1)[1].startswith("providers.manifests[3] names ")
     _assert_no_location_quoted(loaded, str(manifest), PIN, OTHER_PIN)
 
