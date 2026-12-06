@@ -223,7 +223,7 @@ Option (c), no skipping and only parallelism, is the choice. A hash stamp would 
 | Merge conflicts, private keys, line endings | astro-up, platevault | baseline hooks | None | Added merge-conflict, detect-private-key, trailing-whitespace and end-of-file. `mixed-line-ending` is left out: nothing has CRLF. |
 | Commit messages | platevault cocogitto; astro-up `semantic-pr` | conventional-pre-commit `--strict` at commit-msg, plus a CI check over the PR range | None; the log already follows `type(scope): subject` | Recommend only: add a commit-msg hook and a CI check, once the owner confirms the scopes. |
 | Supply chain and provenance | slopvac `release-provenance.yml`, SHA-checked mise installs | `actions/attest-build-provenance`, OIDC publishing, SBOM | No releases yet | `mise.lock` checksums added. Provenance and SBOM are recommend only until there is a release. |
-| Dependabot or Renovate | slopvac and harness-plugins use Renovate | One updater, with cooldowns and action-pin updates | None | Recommend Renovate, since both peers use it: action SHAs, `uv.lock`, the pnpm lockfiles and `mise.toml` would drift without it. Needs the Renovate app installed on the repo. |
+| Dependabot or Renovate | slopvac and harness-plugins use Renovate | One updater, with cooldowns and action-pin updates | None | Added Renovate, since both peers use it. It updates the action SHAs, `uv.lock`, the pnpm lockfiles, `mise.toml` and the pins in provider manifests. See [Dependency updates](#dependency-updates). |
 | Required check | astro-up and slopvac have a gate job | one `ci-gate` job as the only required check | `check` job; `paths-ignore: reference/**` on the PR trigger | Recommend only: a `ci-gate` job (`re-actors/alls-green`) and branch protection naming it. The `paths-ignore` on the trigger would block merges once the check is required. |
 
 ## Trivy against osv-scanner and gitleaks
@@ -273,7 +273,6 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 
 ## Left for the owner
 
-- Renovate (or Dependabot) for the action SHAs, lockfiles and `mise.toml`. Both peers with an updater use Renovate.
 - A `ci-gate` job, and branch protection that names it. See the `paths-ignore` note in the table.
 - ruff's `S` rules, for SAST; they are free. CodeQL runs: first as GitHub's default setup, now as the `codeql` workflow, on pull requests and nightly.
 - Semgrep or Opengrep. The container image scan (`trivy image`) waits for the Phase 7 image.
@@ -286,6 +285,23 @@ osv-scanner can emit SARIF (`--format sarif`) for the Security tab; that is a po
 - `jscpd` as a duplication report.
 - `mypy` is in the dev group and unused since pyright is the gate; drop it if the owner agrees.
 - Hooks live in the clone's `.git/hooks`, which the worktrees share. This machine's `core.hooksPath` points at a system-wide directory, so `prek install` refuses without `--force`. `just hooks-install` doesn't pass it: it is the owner's call whether to chain the system hooks.
+
+## Dependency updates
+
+Renovate owns every version pin. The config is `.github/renovate.json5`, and the Renovate app is installed on the `benchhand` organisation.
+
+- **What it updates:**
+  - the Python workspace (`pyproject.toml` and `uv.lock`);
+  - the pnpm workspaces (`contracts/`, `ui/`, `site/`);
+  - the mise tools in `mise.toml`;
+  - GitHub Actions, pinned by full SHA with a version comment;
+  - the lockfiles, refreshed weekly.
+- **Provider manifests:** in `benchhand-provider.toml`, a FreeCAD addon pin (`url` and a 40-digit `commit`) moves to the head of the addon's default branch, and an exact uv dependency such as `build123d==0.13.0` moves to the next PyPI release. Each addon gets its own PR, labelled `freecad-addon`, because each needs its geometry comparison test (design D-8).
+- **D2 and buf:** the contract generators refuse any version other than the one they name (`domain_d2.py`, `cel_proto.py`). Renovate moves those constants together with `mise.toml`. These PRs change committed generated output, so they wait for approval on the Dependency Dashboard.
+- **When:** updates run before 06:00 on Mondays, with at most 6 PRs open at a time. A new release waits 7 days. Security fixes skip both the wait and the schedule.
+- **Grouping:** minor and patch updates are grouped per ecosystem. A major update, and a minor on a 0.x package (a break under semver item 4), wait for approval on the Dependency Dashboard.
+- **Titles:** every PR title has the form `chore(deps): …`, which passes the `pr-title` check that release-please reads.
+- **Not covered:** `reference/`, `research/`, `.specify/` and `tests/fixtures/` are ignored. A `mise.toml` bump also needs `mise.lock` regenerated. The hosted app can't run `mise lock`, so that is done on the PR before it merges.
 
 ## Worktrees
 
