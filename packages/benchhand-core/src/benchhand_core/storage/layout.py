@@ -113,6 +113,11 @@ class ProjectLayout:
         return (self.managed_gitignore, self.managed_gitattributes)
 
     @property
+    def lock(self) -> Path:
+        """The project lock file (FR-069)."""
+        return self.machine / "lock"
+
+    @property
     def state_database(self) -> Path:
         """The default database path; the edge's state directory moves it out of the project (FR-042)."""
         return self.machine / "state.sqlite"

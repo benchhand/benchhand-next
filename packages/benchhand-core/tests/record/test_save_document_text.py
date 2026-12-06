@@ -27,8 +27,7 @@ from benchhand_core.record.errors import RecordError, RecordSchemaError
 
 OUTSIDE_TEXT = b"record_version: 3\nid: outside-the-root\n"
 OUTSIDE_MTIME_NS = 1_000_000_000_000_000_000  # set on the outside folder, so any entry made in it shows
-FLOW_LOCK = ".benchhand/flow/.lock"  # a save of product.yaml holds the flow write boundary's flock
-TXN_LOCK = ".benchhand/record-txn/lock"  # and, after it, the record transaction's lock
+LOCK = ".benchhand/lock"  # a save holds the project lock (005 FR-081)
 GENERATION = (
     ".benchhand/record-txn/generation"  # bumped when its journal is written and again when it settles
 )
@@ -377,7 +376,7 @@ def test_a_project_folder_that_cannot_be_opened_names_no_host_path(tmp_path: Pat
         store.save_document_text(tmp_path / "absent", documents.PRODUCT, flow_style_text())
 
     [finding] = caught.value.findings()
-    assert finding.path == FLOW_LOCK  # the first thing the save reaches in the project is its lock
+    assert finding.path == LOCK  # the first thing the save reaches in the project is its lock
     assert str(tmp_path) not in finding.message and str(tmp_path) not in str(caught.value)
     assert not (tmp_path / "absent").exists()
 
@@ -432,8 +431,7 @@ def test_a_temporary_name_already_taken_is_refused_and_left_alone(
     assert finding.message == "cannot be written: the system refused it (EEXIST)"
     assert files_under(root) == {
         f"design/{taken.name}": b"another writer's bytes\n",
-        FLOW_LOCK: b"",
-        TXN_LOCK: b"",
+        LOCK: b"",
         GENERATION: b"2\n",  # the journal was written, then rolled back
     }
 
@@ -470,8 +468,7 @@ def test_a_file_that_cannot_be_flushed_is_not_renamed_into_place(
     assert caught.value.message == "cannot be written: the system refused it (EIO)"
     assert files_under(root) == {
         documents.PRODUCT.path: b"record_version: 3\n",
-        FLOW_LOCK: b"",
-        TXN_LOCK: b"",
+        LOCK: b"",
         GENERATION: b"2\n",
     }  # the temporary is removed
 

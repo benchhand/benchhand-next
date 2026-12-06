@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The record transaction (spec 005, FR-006, FR-080, FR-081, SC-017; data-model.md, Record transaction; beads
-bhn-t442 and bhn-6rao): one writer at a time, the flow lock before the record transaction lock, a journal of
-earlier bytes that the next store open restores, and reads that see one committed state.
+bhn-t442 and bhn-6rao): one writer at a time under the project lock, a journal of earlier bytes that the next
+store open restores, and reads that see one committed state.
 
 Every test runs on a copy of the migrated lamp-arm record in tmp_path. A second writer is a real child process
 that stops at a named write and waits for its input to close, or a thread of this one; each step waits on a line,
@@ -15,10 +15,10 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
-import fcntl
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -37,7 +37,8 @@ from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordTooLargeError, RecordTransactionError, WorkLimit
 from benchhand_core.record.model import as_json
 from benchhand_core.record.validate import validate
-from benchhand_core.storage import fences as fences_module
+from benchhand_core.storage import lock as lock_module
+from benchhand_core.storage.lock import LOCK_PATH
 
 WAIT = 60  # seconds: the most any step waits for another process or thread
 PRODUCT = documents.PRODUCT.path
@@ -78,9 +79,8 @@ if plan["kind"] == "save_decision":
     found = plan["id"]
     store.save_decision(root, decision(found))
 else:
-    allocates = plan["kind"] == "allocate"
-    with store.RecordTransaction(root, targets=list(plan["writes"]), allocates=allocates) as transaction:
-        if allocates:
+    with store.RecordTransaction(root) as transaction:
+        if plan["kind"] == "allocate":
             found = transaction.allocate_decision_id()
             transaction.write(*store.render_new_decision(decision(found)))
         for path, text in plan["writes"].items():
@@ -90,32 +90,20 @@ print("committed " + json.dumps(found), flush=True)
 """A writer process: it runs the transaction `plan` names, says `stopped` after its first replace of a path
 that starts with `plan["stop_after"]`, waits there for its input to close, and says `committed` at the end."""
 
-_FLOW_HOLDER = """
-import sys
-from pathlib import Path
-
-from benchhand_core.record.store import flow_lock
-
-with flow_lock(Path(sys.argv[1])):
-    print("held", flush=True)
-    sys.stdin.read()
-"""
-"""A flow write boundary stand-in: it holds only spec 001's flow lock until its input closes."""
-
 _BOUNDARY = """
 import json, sys
 from pathlib import Path
 
-from benchhand_core.record.store import flow_lock
+from benchhand_core.storage.lock import ProjectLock
 
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
-with flow_lock(root):
+with ProjectLock.hold(root):
     print("held", flush=True)
     sys.stdin.readline()
     (root / plan["path"]).write_text(plan["text"], encoding="utf-8")
 print("written", flush=True)
 """
-"""A flow write boundary stand-in that publishes a decision (spec 001, FR-061): under the flow lock alone, it writes
+"""A flow write boundary stand-in that publishes a decision (spec 001, FR-061): under the project lock, it writes
 the decision file `plan` names once it reads a line."""
 
 
@@ -154,7 +142,7 @@ def pair_of(read: store.RecordRead) -> tuple[str, str]:
 
 
 def commit(root: Path, writes: dict[str, str]) -> None:
-    with store.RecordTransaction(root, targets=list(writes)) as transaction:
+    with store.RecordTransaction(root) as transaction:
         for path, text in writes.items():
             transaction.write(path, text)
 
@@ -201,21 +189,6 @@ def kill(process: subprocess.Popen[str]) -> None:
     assert process.wait(WAIT) == -signal.SIGKILL
 
 
-def held(path: Path) -> bool:
-    """Whether another open holds the file or folder at `path` under any flock; False when it is absent."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except FileNotFoundError:
-        return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(fd)
-    return False
-
-
 def interrupted(root: Path, writes: dict[str, str], stop_after: str) -> None:
     """A transaction of `writes` in a child process, killed once it has replaced `stop_after`."""
     plan = {"kind": "writes", "writes": writes, "stop_after": stop_after}
@@ -225,20 +198,25 @@ def interrupted(root: Path, writes: dict[str, str], stop_after: str) -> None:
 
 
 def wait_flagged(monkeypatch: pytest.MonkeyPatch, thread_name: str) -> threading.Event:
-    """An event set when the thread `thread_name` would wait for an exclusive flock another open holds."""
+    """An event set when the thread `thread_name` finds the project lock held by another open and waits."""
     waiting = threading.Event()
-    real_flock = fences_module.fcntl.flock
+    real_flock = lock_module.fcntl.flock
 
     def flock(fd: int, operation: int) -> None:
-        if threading.current_thread().name == thread_name and operation == fcntl.LOCK_EX:
-            try:
-                return real_flock(fd, operation | fcntl.LOCK_NB)
-            except BlockingIOError:
+        try:
+            return real_flock(fd, operation)
+        except BlockingIOError:
+            if threading.current_thread().name == thread_name:
                 waiting.set()
-        return real_flock(fd, operation)
+            raise
 
-    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
+    monkeypatch.setattr(lock_module.fcntl, "flock", flock)
     return waiting
+
+
+def short_lock_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shorten the project lock's bound in this process, so a wait that runs out does so at once."""
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
 
 
 def run_in_thread(name: str, work: Callable[[], Any], results: list[Any]) -> threading.Thread:
@@ -304,10 +282,35 @@ def test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file(
 # --- one writer at a time -----------------------------------------------------------------------------------
 
 
-def test_a_second_writer_is_refused_with_one_record_busy_and_writes_nothing(lamp_arm: Path) -> None:
+def test_a_save_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """PR #226 review r2, P1 (spec 003 FR-063): `.benchhand` is a link to a folder outside the project. A record
+    transaction's lock path resolves outside, so it is refused with one storage.path_refused, changes no record
+    file and creates nothing outside."""
+    shutil.rmtree(lamp_arm / ".benchhand", ignore_errors=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (lamp_arm / ".benchhand").symlink_to(outside)
+    before = tree(lamp_arm, documents.DESIGN)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n")
+
+    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+        ("storage.path_refused", LOCK_PATH)
+    ]
+    assert list(outside.iterdir()) == []
+    assert tree(lamp_arm, documents.DESIGN) == before
+
+
+def test_a_second_writer_is_refused_with_one_record_busy_and_writes_nothing(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """SC-017: a child holds a transaction of two files mid-way, after its first write. A second transaction
-    from this process is refused with one record.busy and changes no record file and no transaction state; the
-    child then commits."""
+    from this process waits out the project lock's bound, here shortened, and is refused with one record.busy
+    naming the lock; it changes no record file and no transaction state, and the child then commits."""
+    short_lock_wait(monkeypatch)
     writes = {
         REQUIREMENTS: changed_pair(lamp_arm)[REQUIREMENTS],
         INTERFACES: (lamp_arm / INTERFACES).read_text(),
@@ -322,19 +325,21 @@ def test_a_second_writer_is_refused_with_one_record_busy_and_writes_nothing(lamp
         after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
         assert finish(process).startswith("committed")
 
-    assert codes(caught) == ["record.busy"]
+    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+        ("record.busy", LOCK_PATH)
+    ]
     assert after == before
     assert (lamp_arm / REQUIREMENTS).read_text(encoding="utf-8") == writes[REQUIREMENTS]
 
 
 @pytest.mark.parametrize("holder", ["allocate", "save_decision"])
-def test_a_decision_id_is_allocated_under_the_flow_lock_so_two_writers_never_share_one(
+def test_a_decision_id_is_allocated_under_the_project_lock_so_two_writers_never_share_one(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, holder: str
 ) -> None:
     """FR-081's allocation, and the contention test of lead ruling 1 (bhn-6rao, spec 012 FR-005): a child writes a
     new decision, by a transaction that allocates its id or by save_decision, and stops before it commits. A
-    transaction here that allocates an id waits for the flow lock, so it allocates only once the child's decision
-    is in place: the two ids differ, and each is held by one file."""
+    transaction here that allocates an id waits for the project lock, so it allocates only once the child's
+    decision is in place: the two ids differ, and each is held by one file."""
     plan = {
         "kind": holder,
         "writes": {},
@@ -347,7 +352,7 @@ def test_a_decision_id_is_allocated_under_the_flow_lock_so_two_writers_never_sha
 
     def allocate() -> str:
         source = store.read_decision(lamp_arm, SOURCE_DECISION)
-        with store.RecordTransaction(lamp_arm, allocates=True) as transaction:
+        with store.RecordTransaction(lamp_arm) as transaction:
             found = transaction.allocate_decision_id()
             front = source.front.model_copy(update={"id": found})
             transaction.write(
@@ -369,12 +374,12 @@ def test_a_decision_id_is_allocated_under_the_flow_lock_so_two_writers_never_sha
     assert names == ["DR-011-child-decision.md", "DR-012-this-one.md"]
 
 
-def test_an_allocation_waits_for_a_boundary_writer_that_holds_only_the_flow_lock(
+def test_an_allocation_waits_for_a_boundary_writer_that_holds_the_project_lock(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Lead ruling 1 (bhn-6rao, spec 012 FR-005): spec 001's write boundary publishes a decision under the flow
-    lock alone. A transaction that allocates an id takes that lock first, so it waits while the boundary holds it
-    and then allocates past the boundary's decision; it never takes the same id."""
+    """Lead ruling 1 (bhn-6rao, spec 012 FR-005): spec 001's write boundary publishes a decision under the project
+    lock. A transaction that allocates an id takes that lock first, so it waits while the boundary holds it and
+    then allocates past the boundary's decision; it never takes the same id."""
     source = store.read_decision(lamp_arm, SOURCE_DECISION)
     front = source.front.model_copy(update={"id": NEXT_FREE})
     path, text = store.render_new_decision(dataclasses.replace(source, slug="boundary-decision", front=front))
@@ -383,7 +388,7 @@ def test_an_allocation_waits_for_a_boundary_writer_that_holds_only_the_flow_lock
 
     def allocate() -> str:
         try:
-            with store.RecordTransaction(lamp_arm, allocates=True) as transaction:
+            with store.RecordTransaction(lamp_arm) as transaction:
                 found = transaction.allocate_decision_id()
                 mine = dataclasses.replace(
                     source, slug="this-one", front=source.front.model_copy(update={"id": found})
@@ -408,68 +413,10 @@ def test_an_allocation_waits_for_a_boundary_writer_that_holds_only_the_flow_lock
     assert names == ["DR-011-boundary-decision.md", "DR-012-this-one.md"]
 
 
-def test_the_flow_lock_is_taken_before_the_record_transaction_lock(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Lead ruling 1 (bhn-6rao): a transaction that writes a flow effect target takes `.benchhand/flow/.lock`,
-    waiting, and only then `.benchhand/record-txn/lock`, without waiting. Every exclusive flock it takes is noted
-    by the file it locks."""
-    taken: list[tuple[tuple[int, int], int]] = []
-    real_flock = fences_module.fcntl.flock
-
-    def flock(fd: int, operation: int) -> None:
-        if not operation & fcntl.LOCK_UN:
-            status = os.fstat(fd)
-            taken.append(((status.st_dev, status.st_ino), operation))
-        return real_flock(fd, operation)
-
-    monkeypatch.setattr(fences_module.fcntl, "flock", flock)
-    store.save_document_text(lamp_arm, documents.PRODUCT, changed_pair(lamp_arm)[PRODUCT])
-
-    def identity(path: str) -> tuple[int, int]:
-        status = (lamp_arm / path).stat()
-        return status.st_dev, status.st_ino
-
-    order = [
-        (identity_, operation) for identity_, operation in taken if identity_ != identity(".benchhand/flow")
-    ]
-    assert order == [
-        (identity(store.FLOW_LOCK_PATH), fcntl.LOCK_EX),
-        (identity(store.TXN_LOCK), fcntl.LOCK_EX | fcntl.LOCK_NB),
-    ]
-
-
-def test_a_writer_waiting_for_the_flow_lock_holds_no_record_transaction_lock(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Lead ruling 1 (bhn-6rao): while another process holds the flow lock, a transaction of a flow effect target
-    waits for it holding nothing of `.benchhand/record-txn/lock`, so it never takes that lock before the flow
-    lock; a transaction of other files meanwhile writes."""
-    store.recover(lamp_arm)  # the lock files exist
-    waiting = wait_flagged(monkeypatch, "flow-writer")
-    results: list[Any] = []
-    texts = changed_pair(lamp_arm)
-    with writer(lamp_arm, {}, _FLOW_HOLDER) as process:
-        assert _line(process) == "held\n"
-        thread = run_in_thread("flow-writer", lambda: commit(lamp_arm, {PRODUCT: texts[PRODUCT]}), results)
-        assert waiting.wait(WAIT)
-        txn_lock_held_while_waiting = held(lamp_arm / store.TXN_LOCK)
-        commit(
-            lamp_arm, {REQUIREMENTS: texts[REQUIREMENTS]}
-        )  # not a flow effect target: it needs no flow lock
-        finish(process)
-        thread.join(WAIT)
-
-    assert not txn_lock_held_while_waiting
-    assert not thread.is_alive() and results == [None]
-    assert record_files(lamp_arm)[PRODUCT].decode() == texts[PRODUCT]
-    assert record_files(lamp_arm)[REQUIREMENTS].decode() == texts[REQUIREMENTS]
-
-
 def test_a_new_decision_id_that_is_taken_or_malformed_is_refused(lamp_arm: Path) -> None:
     """FR-005 and FR-081: under the lock, an existing id is refused, a malformed one too, and nothing is written."""
     before = record_files(lamp_arm)
-    with store.RecordTransaction(lamp_arm, allocates=True) as transaction:
+    with store.RecordTransaction(lamp_arm) as transaction:
         with pytest.raises(RecordError) as taken:
             transaction.claim_decision_id("DR-004")
         with pytest.raises(RecordError) as malformed:
@@ -835,46 +782,36 @@ def test_a_new_folder_is_flushed_into_its_parent_before_the_first_replace_and_th
     assert (lamp_arm / part).read_text(encoding="utf-8") == text
 
 
-# --- round 1: live contention is record.busy ------------------------------------------------------------------
+# --- round 1: live contention waits out the lock's bound, then is record.busy ----------------------------------
 
 
 def test_a_save_that_meets_a_live_flow_transaction_is_refused_with_one_record_busy(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """SC-017 (PR #184 review r1, medium): a child holds a transaction of product.yaml, a flow effect target,
-    mid-way, with both locks and its journal. A save of another file in a thread here is refused with exactly one
-    record.busy before it waits for any lock, and changes no record file and no transaction state; the child then
-    commits."""
+    mid-way, with the project lock and its journal. A save of another file in a thread here waits out the lock's
+    bound, here shortened, and is refused with exactly one record.busy; it changes no record file and no
+    transaction state, and the child then commits."""
+    short_lock_wait(monkeypatch)
     writes = {PRODUCT: changed_pair(lamp_arm)[PRODUCT]}
-    blocked_or_done = wait_flagged(monkeypatch, "saver")
     results: list[Any] = []
 
-    def save() -> None:
-        try:
-            results.append(
-                store.save_document_text(
-                    lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n"
-                )
-            )
-        except BaseException as failure:  # handed to the test, which asserts on it
-            results.append(failure)
-        finally:
-            blocked_or_done.set()
+    def save() -> list[Any]:
+        return store.save_document_text(
+            lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n"
+        )
 
     with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": PRODUCT}) as process:
         assert _line(process) == "stopped\n"
         before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-        thread = threading.Thread(target=save, name="saver")
-        thread.start()
-        assert blocked_or_done.wait(WAIT)
-        answered = list(results)  # empty when the save waits for a lock instead
+        thread = run_in_thread("saver", save, results)
+        thread.join(WAIT)
         after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
         assert finish(process).startswith("committed")
-        thread.join(WAIT)
 
     assert not thread.is_alive()
-    assert len(answered) == 1 and isinstance(answered[0], RecordError)
-    assert codes(answered[0]) == ["record.busy"]
+    assert len(results) == 1 and isinstance(results[0], RecordError)
+    assert codes(results[0]) == ["record.busy"]
     assert after == before
     assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == writes[PRODUCT]
 
@@ -929,7 +866,7 @@ def test_a_transaction_past_the_lowered_entry_bound_reads_no_earlier_bytes(
     before = record_files(lamp_arm)
 
     with pytest.raises(RecordTooLargeError) as caught:
-        with store.RecordTransaction(lamp_arm, targets=list(texts), limits=limits) as transaction:
+        with store.RecordTransaction(lamp_arm, limits=limits) as transaction:
             for path, text in texts.items():
                 transaction.write(path, text)
 
@@ -952,7 +889,7 @@ def test_a_transaction_past_the_lowered_byte_bound_stops_before_the_read_that_wo
     before = record_files(lamp_arm)
 
     with pytest.raises(RecordTooLargeError) as caught:
-        with store.RecordTransaction(lamp_arm, targets=list(texts), limits=limits) as transaction:
+        with store.RecordTransaction(lamp_arm, limits=limits) as transaction:
             for path, text in texts.items():
                 transaction.write(path, text)
 
@@ -1026,7 +963,7 @@ def test_the_boundary_refuses_to_publish_over_a_record_journal_it_cant_restore(l
 def record_allocation(root: Path, slug: str) -> str:
     """A new decision through a record transaction that allocates its id; it gives the id."""
     source = store.read_decision(root, SOURCE_DECISION)
-    with store.RecordTransaction(root, allocates=True) as transaction:
+    with store.RecordTransaction(root) as transaction:
         found = transaction.allocate_decision_id()
         mine = dataclasses.replace(source, slug=slug, front=source.front.model_copy(update={"id": found}))
         transaction.write(*store.render_new_decision(mine))
@@ -1122,44 +1059,38 @@ def test_folders_an_interrupted_writer_made_are_flushed_before_the_first_replace
     assert (lamp_arm / part).read_text(encoding="utf-8") == text
 
 
-# --- round 2: the boundary never waits for a live record writer ----------------------------------------------
+# --- round 2: the boundary meets a live record writer -----------------------------------------------------------
 
 
-def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_one_record_busy(
+def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_one_storage_busy(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PR #184 review r2, medium (bhn-6rao): a child holds a record transaction of assembly.yaml, no flow effect
-    target, mid-way, with the record transaction lock and its journal. A publication through the real write
-    boundary in a thread here holds the flow lock, and is refused with exactly one record.busy before it waits for
-    the record transaction lock; it publishes nothing and changes no file. The child then commits."""
-    assert not store._is_flow_effect_target(ASSEMBLY)
+    """PR #184 review r2, medium (bhn-6rao): a child holds a record transaction of assembly.yaml mid-way, with the
+    project lock and its journal. A publication through the real write boundary in a thread here waits out the
+    lock's bound, here shortened, and is refused with exactly one storage.busy naming the lock; it publishes
+    nothing and changes no file. The child then commits."""
+    short_lock_wait(monkeypatch)
     writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
-    blocked_or_done = wait_flagged(monkeypatch, "boundary")
     results: list[Any] = []
 
     def publish() -> tuple[WriteOutcome, dict[str, bytes | None], list[str]]:
-        try:
-            return boundary_write(lamp_arm, (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n")
-        finally:
-            blocked_or_done.set()
+        return boundary_write(lamp_arm, (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n")
 
     with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": ASSEMBLY}) as process:
         assert _line(process) == "stopped\n"
         before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
         thread = run_in_thread("boundary", publish, results)
-        assert blocked_or_done.wait(WAIT)
-        answered = list(results)  # empty when the boundary waits for the record transaction lock instead
+        thread.join(WAIT)
         after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
         published = commit_states(lamp_arm)
         assert finish(process).startswith("committed")
-        thread.join(WAIT)
 
     assert not thread.is_alive()
-    assert len(answered) == 1 and isinstance(answered[0], tuple), answered
-    outcome, _, settled = answered[0]
+    assert len(results) == 1 and isinstance(results[0], tuple), results
+    outcome, _, settled = results[0]
     assert not outcome.written
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.busy", store.TXN_LOCK)]
-    assert settled == ["record.busy"]
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("storage.busy", LOCK_PATH)]
+    assert settled == ["storage.busy"]
     assert after == before
     assert published == {}
     assert (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") == writes[ASSEMBLY]
@@ -1300,23 +1231,26 @@ root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
 source = store.read_decision(root, plan["source"])
 product = documents.PRODUCT.path
 real_flock = fcntl.flock
+said = []
 
 def flock(fd, operation):
-    # a lock another writer holds: say `blocked` before this writer waits for it, so the parent knows it contends
-    if operation == fcntl.LOCK_EX:
-        try:
-            return real_flock(fd, operation | fcntl.LOCK_NB)
-        except BlockingIOError:
+    # a lock another writer holds: say `blocked` once a turn as this writer waits, so the parent knows it contends
+    try:
+        return real_flock(fd, operation)
+    except BlockingIOError:
+        if not said:
+            said.append(True)
             print("blocked", flush=True)
-    return real_flock(fd, operation)
+        raise
 
 fcntl.flock = flock
 turn = 0
 while sys.stdin.readline() == "go\n":  # one turn per line; the parent closes the input at the end
+    said.clear()
     slug = f"{plan['kind']}-{turn}"
     turn += 1
     if plan["kind"] == "record":
-        with store.RecordTransaction(root, allocates=True) as transaction:
+        with store.RecordTransaction(root) as transaction:
             print("held", flush=True)
             assert sys.stdin.readline() == "proceed\n"
             key = transaction.allocate_decision_id()
@@ -1335,9 +1269,9 @@ while sys.stdin.readline() == "go\n":  # one turn per line; the parent closes th
     print("done " + json.dumps(key), flush=True)
 """
 """A contender: for each `go` line it reads, it makes one new decision, through a record transaction that
-allocates or through the real write boundary. It says `blocked` when the flow lock is held by another writer and
-it is about to wait for it, `held` once it holds the flow lock, its allocator's lock, then waits for `proceed`
-before it allocates, and says `done` with the id once its locks are released."""
+allocates or through the real write boundary. It says `blocked` when the project lock is held by another writer and
+it waits for it, `held` once it holds the lock, then waits for `proceed` before it allocates, and says `done` with
+the id once the lock is released."""
 
 
 def _send(process: subprocess.Popen[str], line: str) -> None:
@@ -1347,7 +1281,7 @@ def _send(process: subprocess.Popen[str], line: str) -> None:
 
 
 def _release_turn(process: subprocess.Popen[str]) -> None:
-    """Release `process` for one turn: it then takes the flow lock, or says `blocked` and waits for it."""
+    """Release `process` for one turn: it then takes the project lock, or says `blocked` and waits for it."""
     _send(process, "go\n")
 
 
@@ -1356,7 +1290,7 @@ def test_a_record_writer_and_the_boundary_in_either_forced_lock_order_never_shar
     lamp_arm: Path, first: str
 ) -> None:
     """PR #184 review r2, P2, r3 and r4 (spec 001 FR-061, spec 012 FR-005): a record writer and the real write
-    boundary, each in its own process, take the flow lock in turns, `first` first, four decisions in all. Each
+    boundary, each in its own process, take the project lock in turns, `first` first, four decisions in all. Each
     order and each overlap is forced, not left to start-up or timing: a writer that holds the lock allocates only
     once the next one says it is `blocked` on that lock, so the two always contend and the next takes the lock
     only after the holder released it. So the boundary allocates both with a flow parent older than the record
@@ -1647,16 +1581,16 @@ def session_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return ran
 
 
-def test_a_publication_that_meets_a_live_record_writer_gives_record_busy_before_it_reads_or_allocates(
+def test_a_publication_that_meets_a_live_record_writer_gives_storage_busy_before_it_reads_or_allocates(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #184 review r3, medium (spec 001 FR-061): the project's decision ids are exhausted, and a child holds a
-    record transaction of assembly.yaml mid-way, no flow effect target, with its lock. A publication through the
-    real write boundary gives exactly one record.busy, not decision.ids_exhausted: the settle refuses first, and
-    the session reads no file, parent or decision id and runs no flow recovery. Every file is byte-identical."""
+    record transaction of assembly.yaml mid-way, with the project lock. A publication through the real write
+    boundary waits out the lock's bound, here shortened, and gives exactly one storage.busy, not
+    decision.ids_exhausted: the lock refuses first, and the session reads no file, parent or decision id and runs
+    no flow recovery. Every file is byte-identical."""
+    short_lock_wait(monkeypatch)
     exhaust_decision_ids(lamp_arm)
-    with store.flow_lock(lamp_arm):  # the lock file exists before the snapshot, so the comparison holds it
-        pass
     writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
     flow_text = (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n"
     ran = session_reads(monkeypatch)
@@ -1668,8 +1602,8 @@ def test_a_publication_that_meets_a_live_record_writer_gives_record_busy_before_
         after = tree(lamp_arm)
         assert finish(process).startswith("committed")
 
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.busy", store.TXN_LOCK)]
-    assert not outcome.written and read == {} and settled == ["record.busy"]
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [("storage.busy", LOCK_PATH)]
+    assert not outcome.written and read == {} and settled == ["storage.busy"]
     assert ran == []
     assert after == before
     assert commit_states(lamp_arm) == {}

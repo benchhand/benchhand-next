@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import errno
 import fcntl
@@ -42,7 +41,10 @@ from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
-from benchhand_core.record.store import flow_lock, read_decision
+from benchhand_core.record.store import read_decision
+from benchhand_core.storage import lock as lock_module
+from benchhand_core.storage.lock import LOCK_PATH as LOCK
+from benchhand_core.storage.lock import ProjectLock
 from job_support import STARTUP_SECONDS
 
 PRODUCT = documents.PRODUCT.path
@@ -98,9 +100,9 @@ def write(root: Path, text: str) -> WriteOutcome:
         return session.commit(the_decision(root), {PRODUCT: text})
 
 
-def _unlocked(_root: Path) -> contextlib.AbstractContextManager[None]:
-    """A flow lock that doesn't reach the other writer, as on a file system where flock is local."""
-    return contextlib.nullcontext()
+def _unlocked(_fd: int) -> None:
+    """The project lock's take when it doesn't reach the other writer, as on a file system where flock is
+    local."""
 
 
 def files_under(folder: Path) -> dict[str, bytes]:
@@ -123,7 +125,7 @@ def _race(root: Path, text: str, barrier: Any, results: Any) -> None:
     """One racer of `test_boundary_commit_one_winner`, in a process of its own, whose flock doesn't reach the
     other racer. Both pass every check, then meet at the barrier right before the publish, so their no-replace
     renames collide; it reports whether its publish found the id taken."""
-    setattr(boundary_module, "flow_lock", _unlocked)  # noqa: B010 - this process only
+    setattr(lock_module, "_take", _unlocked)  # noqa: B010 - this process only
     publish, collided = boundary_module.publish, [False]
 
     def publish_together(at: Path, assembly: str, key: str) -> None:
@@ -142,10 +144,10 @@ def _race(root: Path, text: str, barrier: Any, results: Any) -> None:
 
 
 def _flock_probe(root: Path, asks: Any, answers: Any) -> None:
-    """A process of its own that answers each ask with whether another process holds the flow flock: a
-    non-blocking flock on its own open of `.benchhand/flow/.lock`, released at once when it gets it."""
+    """A process of its own that answers each ask with whether another process holds the project lock: a
+    non-blocking flock on its own open of `.benchhand/lock`, released at once when it gets it."""
     while asks.get() == "probe":
-        fd = os.open(root / FLOW / ".lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(root / LOCK, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -158,7 +160,7 @@ def _flock_probe(root: Path, asks: Any, answers: Any) -> None:
 
 
 class FlockProbe:
-    """Asks `_flock_probe` in its own process whether the flow flock is held, and waits for its answer."""
+    """Asks `_flock_probe` in its own process whether the project lock is held, and waits for its answer."""
 
     def __init__(self, root: Path) -> None:
         self._asks: Any = _SPAWN.Queue()
@@ -177,7 +179,7 @@ class FlockProbe:
 
 @pytest.fixture
 def flock_probe(lamp_arm: Path) -> Iterator[FlockProbe]:
-    with flow_lock(lamp_arm):
+    with ProjectLock.hold(lamp_arm):
         pass  # the lock file exists for the probe to open
     probe = FlockProbe(lamp_arm)
     yield probe
@@ -319,7 +321,7 @@ def test_a_decision_carrying_a_migrated_gate_is_refused_and_nothing_is_written(l
     decision = the_decision(lamp_arm)
     trace = MigratedGate.model_validate({"from": "layout", "to": "parts"})
     traced = dataclasses.replace(decision, front=decision.front.model_copy(update={"migrated_gate": trace}))
-    before = {p: d for p, d in files_under(lamp_arm).items() if not p.startswith(FLOW)}
+    before = {p: d for p, d in files_under(lamp_arm).items() if not p.startswith((FLOW, LOCK))}
     with make_boundary(lamp_arm).write([PRODUCT]) as session:
         outcome = session.commit(traced, {PRODUCT: moved_text(lamp_arm)})
 
@@ -328,14 +330,14 @@ def test_a_decision_carrying_a_migrated_gate_is_refused_and_nothing_is_written(l
         (MIGRATED_GATE, documents.DECISIONS_DIR, boundary_module._MIGRATED_GATE)
     ]
     assert commit_states(lamp_arm) == {}
-    assert {p: d for p, d in files_under(lamp_arm).items() if not p.startswith(FLOW)} == before
+    assert {p: d for p, d in files_under(lamp_arm).items() if not p.startswith((FLOW, LOCK))} == before
     assert write(lamp_arm, moved_text(lamp_arm)).decision_id == NEW_ID  # the same decision without it writes
 
 
 def test_boundary_parent_mismatch(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Writers the flock doesn't reach: a call whose parent another write settled after it read is refused as
     stale, naming the commit now last settled."""
-    monkeypatch.setattr(boundary_module, "flow_lock", _unlocked)
+    monkeypatch.setattr(lock_module, "_take", _unlocked)
     boundary, decision = make_boundary(lamp_arm), the_decision(lamp_arm)
     with boundary.write([PRODUCT]) as before_first:
         assert write(lamp_arm, moved_text(lamp_arm)).decision_id == NEW_ID
@@ -355,7 +357,7 @@ def test_boundary_parent_mismatch(lamp_arm: Path, monkeypatch: pytest.MonkeyPatc
 def test_boundary_taken_id(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Writers the flock doesn't reach: another write published the id and stopped before settling it, so the
     parent is unchanged but the id is taken; the call is refused and writes nothing."""
-    monkeypatch.setattr(boundary_module, "flow_lock", _unlocked)
+    monkeypatch.setattr(lock_module, "_take", _unlocked)
     decision = the_decision(lamp_arm)
     with make_boundary(lamp_arm).write([PRODUCT]) as session:
         with monkeypatch.context() as crashing:
@@ -372,10 +374,10 @@ def test_boundary_taken_id(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert files_under(lamp_arm) == before
 
 
-def test_the_flock_is_held_from_the_read_through_done(
+def test_the_project_lock_is_held_from_the_read_through_done(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, flock_probe: FlockProbe
 ) -> None:
-    """A process of its own probes the flock without blocking: it is held after the read, while the commit
+    """A process of its own probes the project lock without blocking: it is held after the read, while the commit
     is marked done and while recovery runs, and free once the write ends. The lock file names no owner."""
     held: dict[str, bool] = {}
     mark, recover = boundary_module.mark, WriteBoundary._recover
@@ -402,8 +404,8 @@ def test_the_flock_is_held_from_the_read_through_done(
     assert outcome.decision_id == NEW_ID
     assert held == {"recovery": True, "read": True, "done": True, "after": False}
     assert not flock_probe.held()
-    assert sorted(os.listdir(lamp_arm / FLOW)) == [".lock", "commits", "settled"]
-    assert (lamp_arm / FLOW / ".lock").read_bytes() == b""  # it names no owner
+    assert sorted(os.listdir(lamp_arm / FLOW)) == ["commits", "settled"]
+    assert (lamp_arm / LOCK).read_bytes() == b""  # it names no owner
 
 
 def _changed_decision(root: Path) -> Decision:
@@ -412,10 +414,10 @@ def _changed_decision(root: Path) -> Decision:
 
 
 @pytest.mark.parametrize("save", ["save_decision", "save_record"])
-def test_a_record_save_holds_the_flock_from_its_checks_through_its_replace(
+def test_a_record_save_holds_the_project_lock_from_its_checks_through_its_replace(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, flock_probe: FlockProbe, save: str
 ) -> None:
-    """A save checks a decision id is free and replaces the file inside one hold of the flow flock, so a flow
+    """A save checks a decision id is free and replaces the file inside one hold of the project lock, so a flow
     write can't publish the id between them."""
     seen: dict[str, list[bool]] = {"check": [], "replace": []}
     check, replace = store._check_one_file_per_decision, store._replace_through
@@ -691,18 +693,18 @@ def test_settled_pruned_after_retention(lamp_arm: Path, monkeypatch: pytest.Monk
     assert write(lamp_arm, moved_text(lamp_arm)).written
     settled = lamp_arm / FLOW / "settled" / NEW_ID
     later = time.time() + (SETTLED_RETENTION_DAYS + 1) * 86_400
-    with flow_lock(lamp_arm):
+    with ProjectLock.hold(lamp_arm):
         assert prune(lamp_arm, time.time()) == ()
     fail_at_call(monkeypatch, "settle", 1)
     with pytest.raises(OSError):
         write(lamp_arm, moved_text(lamp_arm, "unsettled"))
     monkeypatch.undo()
 
-    with flow_lock(lamp_arm):
+    with ProjectLock.hold(lamp_arm):
         assert prune(lamp_arm, later) == ()  # a commit is unsettled: the flow isn't idle
     assert settled.is_dir()
     make_boundary(lamp_arm).recover()  # recovery settles DR-012
-    with flow_lock(lamp_arm):
+    with ProjectLock.hold(lamp_arm):
         assert NEW_ID in prune(lamp_arm, later)
     assert not settled.exists()
 
@@ -1150,7 +1152,7 @@ def test_an_effect_past_its_bound_is_refused_before_the_publish(
     assert not (lamp_arm / FLOW / "commits").exists()  # nothing was assembled
 
 
-@pytest.mark.parametrize("target", [NEW_DECISION, f"{FLOW}/.lock", documents.REQUIREMENTS.path])
+@pytest.mark.parametrize("target", [NEW_DECISION, LOCK, documents.REQUIREMENTS.path])
 def test_an_effect_targets_only_a_flow_effect_document(lamp_arm: Path, target: str) -> None:
     decision = the_decision(lamp_arm)
     before = files_under(lamp_arm / documents.DESIGN)

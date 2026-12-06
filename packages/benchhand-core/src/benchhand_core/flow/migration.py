@@ -55,7 +55,7 @@ Known limits:
   was already in the record before the call ran. The judgment's own reads (product.yaml and the decisions) go
   through the anchor and refuse a symbolic link; no read here detects a hard link.
 - The identity checks around that by-path read catch a folder replaced at the project's path. A folder swapped
-  in and back again between them needs a writer outside the flow lock, which the single-user model (spec 003,
+  in and back again between them needs a writer outside the project lock, which the single-user model (spec 003,
   FR-063) doesn't have.
 
 STUB(bhn-bmzl): the failed versions, the newly expected checks and the commitment states, with the record a
