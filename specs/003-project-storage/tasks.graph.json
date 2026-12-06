@@ -107,8 +107,8 @@
       "type": "task",
       "priority": 2,
       "title": "Legacy read: prototype history under hw/ read where it lies, behind legacy_record",
-      "description": "B1 (research R13; FR-002, FR-005, FR-013). The edge evaluates the `record-migration` flag once and passes `legacy_record` into `ProjectLayout`; the core never reads the flag. With it on, the evidence reader verifies `hw/versions/`, `hw/checks/` and the other prototype bundle folders where they lie, and a prototype digest with `hw/` keys verifies. With it off, nothing under `hw/` is opened. Every legacy read goes through `SafeRoot` over `hw/` (bhn-kumu), so a link inside the prototype tree is refused.\n\nTests (unit, `tests/storage/test_layout.py`, `tests/record/evidence/`): a synthetic prototype tree with sealed versions verifies with the flag on; the sha256 of every file under `hw/versions/`, `hw/checks/` and `hw/releases/` is unchanged after every read; with the flag off a read of the tree opens no `hw/` file. quickstart.md scenario 2. US1 scenario 3.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_layout.py packages/benchhand-core/tests/record/evidence -k legacy` passes: flag on, the prototype tree's sealed versions verify and every `hw/` file's sha256 is unchanged; flag off, no file under `hw/` is opened (checked by an audit hook or a tripwire test); `lamp_arm_acceptance.412b5d9.json` still verifies with `legacy_record` on; only the edge reads the flag; a link planted in the prototype tree is refused with `storage.path_refused`.",
+      "description": "B1 (research R13; FR-002, FR-005, FR-013). The edge evaluates the `record-migration` flag once and passes `legacy_record` into `ProjectLayout`; the core never reads the flag. With it on, the evidence reader verifies `hw/versions/`, `hw/checks/` and the other prototype bundle folders where they lie, and a prototype digest with `hw/` keys verifies. With it off, nothing under `hw/` is opened. Every legacy read goes through `SafeRoot` over `hw/` (bhn-kumu), so a link inside the prototype tree whose target resolves outside `hw/` is refused, and one that resolves inside is read (FR-063, ADR-0026).\n\nTests (unit, `tests/storage/test_layout.py`, `tests/record/evidence/`): a synthetic prototype tree with sealed versions verifies with the flag on; the sha256 of every file under `hw/versions/`, `hw/checks/` and `hw/releases/` is unchanged after every read; with the flag off a read of the tree opens no `hw/` file. quickstart.md scenario 2. US1 scenario 3.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_layout.py packages/benchhand-core/tests/record/evidence -k legacy` passes: flag on, the prototype tree's sealed versions verify and every `hw/` file's sha256 is unchanged; flag off, no file under `hw/` is opened (checked by an audit hook or a tripwire test); `lamp_arm_acceptance.412b5d9.json` still verifies with `legacy_record` on; only the edge reads the flag; a link planted in the prototype tree whose target resolves outside `hw/` is refused with `storage.path_refused`, and a link that resolves inside `hw/` is read.",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -119,7 +119,7 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": ""
+      "notes": "Replaced by bhn-5wqf.27 (history, description): \"so a link inside the prototype tree is refused.\"\n\nReplaced by bhn-5wqf.27 (history, acceptance_criteria): \"a link planted in the prototype tree is refused with `storage.path_refused`.\""
     },
     {
       "key": "T008",
@@ -189,7 +189,7 @@
       "priority": 2,
       "title": "Storage privacy: private permissions, home paths shown with ~, escaped findings",
       "description": "Superseded in part by ADR-0026 and the S2 spec cut; the spec's FRs govern this task, and the rest stands. Where this task says otherwise: the 0700 and 0600 modes, the umask tests and `test_privacy.py` are removed. Storage uses the default modes and does no redaction (FR-065).\n\nB3, cross-cutting (FR-065; plan-review S5; constitution X; research R11). The state subfolder is created mode 0700, and its `project` file, the database and its `-wal` and `-shm` files 0600; `.benchhand/logs/` is 0700 when storage creates it. A storage finding that names a host path outside the project carries it in spec 008's `host_path`, shown with `~` for the home folder, never an absolute home path. Control characters in a path or label are escaped in every storage finding. No storage finding, manifest, claim or state row carries a credential-bearing value, such as a remote URL with a token read from `.git`. The audit's own rules stay spec 011's.\n\nProducer: spec 008's finding contract with `host_path`, bhn-ivuq (008 B1; ledger 010-Q3). Related, not blocked: until it lands, the finding's message shows the path with `~`.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_privacy.py`): the modes on a fresh state folder and database; a `state.foreign_project` finding shows `~`; a file name with a newline is escaped in `version.file_unlisted`; a `.git/config` with a token URL leaves no token in any finding or row.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_privacy.py` passes: the state folder is 0700 and its `project` file, `state.sqlite`, `-wal` and `-shm` are 0600, and `.benchhand/logs/` is 0700 when storage creates it; the storage log writer creates each log file 0600 under a umask of 0022 and of 0000, and so does a file it opens under `logs/jobs/`; a log line holding a control character is written escaped, and one holding a remote URL with a token is written without the token (FR-065; analyze check S5); no storage finding message or `host_path` holds the absolute home path; a path with a control character appears escaped; a remote URL with a token in `.git/config` appears in no finding, manifest, claim, state row or log line; manifests hold project-relative paths only; with `.benchhand/logs` replaced by a link, the log writer refuses with `storage.path_refused` and writes nothing outside the project (FR-063).",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_privacy.py` passes: the state folder is 0700 and its `project` file, `state.sqlite`, `-wal` and `-shm` are 0600, and `.benchhand/logs/` is 0700 when storage creates it; the storage log writer creates each log file 0600 under a umask of 0022 and of 0000, and so does a file it opens under `logs/jobs/`; a log line holding a control character is written escaped, and one holding a remote URL with a token is written without the token (FR-065; analyze check S5); no storage finding message or `host_path` holds the absolute home path; a path with a control character appears escaped; a remote URL with a token in `.git/config` appears in no finding, manifest, claim, state row or log line; manifests hold project-relative paths only; with `.benchhand/logs` replaced by a link to a folder outside the project, the log writer refuses with `storage.path_refused` and writes nothing outside the project (FR-063).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -201,7 +201,7 @@
         "external_dependency": "spec 008 (bhn-mol of 008) bhn-ivuq, B1: `Finding.host_path` (008 finding contract 1.1.0; ledger 010-Q3). Related, not a wait.",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: needs-analyze resolved as FR-065."
+      "notes": "analyze: needs-analyze resolved as FR-065.\n\nReplaced by bhn-5wqf.27 (history, acceptance_criteria): \"with `.benchhand/logs` replaced by a link, the log writer refuses\""
     },
     {
       "key": "T012",
@@ -248,8 +248,8 @@
       "type": "task",
       "priority": 2,
       "title": "Hashing and the fixed junk rule set (storage/hashing.py)",
-      "description": "B5 (research R3; FR-009, FR-017, FR-018; ledger 003-M13). Add `storage/hashing.py`: streamed sha256 of files and trees through `hashlib.file_digest`, walking through `SafeRoot` (bhn-kumu) within the budgets of `bounds.py` (bhn-fn9s), skipping junk by the fixed rule set in `record/ignore.py` (no git, no global excludes). Remove the TODO in `record/ignore.py`. Change `docs/design-plan.md`'s Phase 2 bullet and the `version-snapshots` purpose in `docs/architecture/capabilities.yaml` from \"the project ignore rules\" to the fixed rule set, and regenerate `docs/architecture/capabilities.md`.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_hashing.py`): oracle `reference/skills/cad-model/tests/test_store.py:277` (junk is never a build input) and `reference/skills/cad-record/tests/test_layout.py:544` (junk and strays); a tree hash is the same in and outside git, with a global excludes file set; a test parameterised over every pattern of the junk rule set plants a matching file in `design/` and finds it in no snapshot; a link in the record tree is refused (adoption of bhn-kumu). SC-004.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_hashing.py` passes: for every pattern of the junk rule set, one parameterised case plants a matching file, and it enters no snapshot and changes no tree hash (SC-004); a link in the record tree is refused with `storage.path_refused`; the same tree hashes the same inside a git repo with a global excludes file and outside git; no size, mtime or inode short cut exists; `record/ignore.py` has no TODO; `just capabilities` passes and both docs name the fixed rule set. A `design/policy.yaml.flow-prev-DR-003` file makes both the build's input hash and the seal's snapshot walk refuse with `version.flow_unsettled`, naming it, with a flow call as next action; nothing is hashed as record (FR-070).",
+      "description": "B5 (research R3; FR-009, FR-017, FR-018; ledger 003-M13). Add `storage/hashing.py`: streamed sha256 of files and trees through `hashlib.file_digest`, walking through `SafeRoot` (bhn-kumu) within the budgets of `bounds.py` (bhn-fn9s), skipping junk by the fixed rule set in `record/ignore.py` (no git, no global excludes). Remove the TODO in `record/ignore.py`. Change `docs/design-plan.md`'s Phase 2 bullet and the `version-snapshots` purpose in `docs/architecture/capabilities.yaml` from \"the project ignore rules\" to the fixed rule set, and regenerate `docs/architecture/capabilities.md`.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_hashing.py`): oracle `reference/skills/cad-model/tests/test_store.py:277` (junk is never a build input) and `reference/skills/cad-record/tests/test_layout.py:544` (junk and strays); a tree hash is the same in and outside git, with a global excludes file set; a test parameterised over every pattern of the junk rule set plants a matching file in `design/` and finds it in no snapshot; a link in the record tree whose target resolves outside the project is refused, and one that resolves inside is allowed (adoption of bhn-kumu; FR-063). SC-004.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_hashing.py` passes: for every pattern of the junk rule set, one parameterised case plants a matching file, and it enters no snapshot and changes no tree hash (SC-004); a link in the record tree whose target resolves outside the project is refused with `storage.path_refused`, and a link that resolves inside the project is allowed; the same tree hashes the same inside a git repo with a global excludes file and outside git; no size, mtime or inode short cut exists; `record/ignore.py` has no TODO; `just capabilities` passes and both docs name the fixed rule set. A `design/policy.yaml.flow-prev-DR-003` file makes both the build's input hash and the seal's snapshot walk refuse with `version.flow_unsettled`, naming it, with a flow call as next action; nothing is hashed as record (FR-070).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -260,7 +260,7 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": ""
+      "notes": "Replaced by bhn-5wqf.27 (history, description): \"a link in the record tree is refused (adoption of bhn-kumu).\"\n\nReplaced by bhn-5wqf.27 (history, acceptance_criteria): \"a link in the record tree is refused with `storage.path_refused`;\""
     },
     {
       "key": "T016",
@@ -327,7 +327,7 @@
       "priority": 2,
       "title": "Garbage collection from the manifests, with the link-count guard",
       "description": "Superseded in part by ADR-0026 and the S2 spec cut; the spec's FRs govern this task, and the rest stands. Where this task says otherwise: pins, the link-count rule and the object store's fence are removed. Collection holds the project lock and skips an unreferenced object younger than 24 hours (FR-035, FR-069).\n\nB5 (research R4; FR-034, FR-035, FR-068, SC-010; data-model.md, `objects_index` and `object_uses`). Collection's roots are the sha256 values named by every sealed manifest under `sealed/**`, every staged `build.json` and staged result manifest under `staging/`, and the borrowed-part roots (an empty set until bhn-t5xe, marked `STUB(bhn-t5xe)`). Collection first removes the pin folders whose holder's process is gone, then judges objects: one that no root names and whose link count is 1 may go. A live pin keeps its object through the link count, so a copy-fallback writer and a collector that scanned before the writer's manifest never race, with or without SQLite (plan-review S3). A manifest that can't be read, or breaks its budget, stops collection with a named finding and removes nothing. `objects_index` and `object_uses` are refreshed, and never trusted alone. Manifest parses and walks adopt `bounds.py` (bhn-fn9s) and `SafeRoot` (bhn-kumu).\n\nThis spec invokes collection itself (FR-068): the seal after its cleanup (bhn-5tze) and the library entry point `storage.collect(layout)`. Spec 004's start doesn't run it, and nor does a project open. Collection doesn't call spec 004's `staging_state()`: the manifests, the link counts, the pins and the object store's fence (bhn-4npe; FR-035, FR-069; analyze check S3) protect every live object, so no swap is needed (task-review T10).\n\nTests (unit, `packages/benchhand-core/tests/storage/test_collect.py`): with `objects_index` deleted nothing a manifest names goes; an unnamed, unlinked object goes; an unreadable or over-budget manifest removes nothing; a deterministic interleaving test, with the database made unavailable, steps a publisher and the collector through each order of put, link or copy fallback, manifest publish and collect scan, with a live staged reference, and loses no object; a dead holder's pin is removed and its object then judged. quickstart.md scenario 6.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_collect.py` passes: with the object index deleted collection removes 0 objects a sealed manifest names (SC-010); an unnamed object with link count 1 is removed; an unreadable or over-budget manifest gives a named finding and removes nothing; a leftover staging folder doesn't block collection; a collection holds the object store's fence exclusively from its scan to its last removal, and while a writer holds it shared the collection removes nothing and reports `storage.collect_deferred`; a killed writer's share doesn't defer the next collection; with the state database unavailable, the forced order of a scan before a copied bundle's manifest lands, then the writer's last pin removal, then the link-count read can't occur, and the copied object exists afterwards; in every forced interleaving of put, link or copy, publish, pin removal and collect, with a live staged reference present, every object the published bundle or the staged build names exists afterwards; a pin whose holder's process is gone is removed, and a live pin keeps its object; `storage.collect(layout)` is importable from `benchhand_core.storage` (FR-034, FR-035, FR-069; analyze check S3). A collection neither reads `.benchhand/flow/` as a root nor removes anything under it: a tree there is byte-identical after collection (FR-070). A collection neither reads `.benchhand/jobs/` as a root nor removes anything under it: its fence files are byte-identical afterwards (FR-063).",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_collect.py` passes: with the object index deleted collection removes 0 objects a sealed manifest names (SC-010); an unreferenced object at least 24 hours old is removed, and an unreferenced object younger than 24 hours is kept; an unreadable or over-budget manifest gives a named finding and removes nothing; a leftover staging folder doesn't block collection; collection holds the project lock from its scan through its last removal; if the lock wait times out, collection removes nothing and reports `storage.busy`; a killed lock holder doesn't block the next collection; with the state database unavailable, exercise both orders of publication and collection and verify that no object named by a published bundle or a live staged reference is removed; `storage.collect(layout)` is importable from `benchhand_core.storage` (FR-034, FR-035, FR-069; analyze check S3). A collection neither reads `.benchhand/flow/` as a root nor removes anything under it: a tree there is byte-identical after collection (FR-070). A collection neither reads `.benchhand/jobs/` as a root nor removes anything under it: its fence files are byte-identical afterwards (FR-063).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -340,7 +340,7 @@
         "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
       },
-      "notes": "analyze: needs-analyze resolved as FR-034, FR-035 and FR-068; deterministic interleavings and the unavailable database (task-review T8); no staging_state() adoption (T10)."
+      "notes": "analyze: needs-analyze resolved as FR-034, FR-035 and FR-068; deterministic interleavings and the unavailable database (task-review T8); no staging_state() adoption (T10). Superseded acceptance text (object-store fence, pins, link counts; replaced by the project-lock criteria): an unnamed object with link count 1 is removed; an unreadable or over-budget manifest gives a named finding and removes nothing; a leftover staging folder doesn't block collection; a collection holds the object store's fence exclusively from its scan to its last removal, and while a writer holds it shared the collection removes nothing and reports `storage.collect_deferred`; a killed writer's share doesn't defer the next collection; with the state database unavailable, the forced order of a scan before a copied bundle's manifest lands, then the writer's last pin removal, then the link-count read can't occur, and the copied object exists afterwards; in every forced interleaving of put, link or copy, publish, pin removal and collect, with a live staged reference present, every object the published bundle or the staged build names exists afterwards; a pin whose holder's process is gone is removed, and a live pin keeps its object"
     },
     {
       "key": "T020",
@@ -388,7 +388,7 @@
       "priority": 2,
       "title": "Staged-result writer: check results beside their build, bound by build digest",
       "description": "Superseded in part by ADR-0026 and the S2 spec cut; the spec's FRs govern this task, and the rest stands. Where this task says otherwise: admission holds the project lock (FR-061, FR-069), not a build fence; a seal intent or label claim naming the build refuses it with `staging.build_taken`.\n\nB6 (research R5; FR-055; data-model.md, Bundle manifest: `BundleManifest.build_digest`, `BundleManifest.inputs`). The writer the check tools call: a result goes to `staging/<job-id>/results/<kind>/<S>/` of the build it ran against, published by bhn-q6ve's no-replace rename, with a bundle manifest holding the build digest and the sha256 of each other input read, naming artifacts by sha256, never a staging path. If the build's folder is gone, the write fails with `staging.build_gone` naming the build.\n\nA late writer (FR-061; plan-review C4): the writer creates `results/<kind>/` but never `results/`, and it admits a result only under the build's fence (bhn-4npe), finding `results/` by name under it, never through an earlier handle, so after a seal's take (bhn-mol-9jv.2) it answers `staging.build_taken` (FR-061; analyze check C4), with a check of the sealed version as next action.\n\nTrust (FR-062; plan-review S2; analyze check S2): inside the admission, before the rename, the writer inserts a `staged_results` row through bhn-n5h2's registry, with the build digest, kind, subject and manifest sha256. With the database unavailable, the result is published and the writer says the seal won't carry it. The seal carries only results with a matching row (bhn-9fx2). The trust boundary is the writer: the rule guards against results that didn't come through it, not against another process of the same user.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_staging.py -k result`): a result lands beside its build with its `staged_results` row; a result for a removed build gets `staging.build_gone`; a result after a take gets `staging.build_taken`; a row survives a process restart. The evidence reader's scratch classification of a staged result is tested in bhn-9rr9 (task-review T6).\n\nAnalyze added the cutoff as FR-061 and the trust row as FR-062.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_staging.py -k result` passes: a staged result is published under its build's `results/<kind>/<S>/` with `build_digest` and `inputs`, and its manifest names no staging path; the writer admits it under the build's fence, finding `results/` by name, and inserts its `staged_results` row before it renames the result in; the row still exists after the writer's process exits and a new one opens the database; a writer killed between the insert and the rename leaves a row and no result, and the next seal carries nothing from it and raises nothing; in a forced interleaving of admission and take, the take never lists a result whose row is missing; writing a result for a build whose folder is gone gives `staging.build_gone`, and after a seal's take `staging.build_taken`, each naming the build; with the database unavailable the result is published and the answer says it won't be carried (FR-062, FR-069; analyze check S2, T3).",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_staging.py -k result` passes: a staged result is published under its build's `results/<kind>/<S>/` with `build_digest` and `inputs`, and its manifest names no staging path; the writer admits it under the project lock, finding the build and `results/` by name and checking that no seal intent or label claim names its build digest, then inserts its `staged_results` row before it renames the result in; the row still exists after the writer's process exits and a new one opens the database; a writer killed between the insert and the rename leaves a row and no result, and the next seal carries nothing from it and raises nothing; in a forced interleaving of admission and take, the take never lists a result whose row is missing; a seal intent or label claim naming the build digest gives `staging.build_taken`, even if the build folder is gone; the next action is to run seal recovery, check the published version if one exists, and retry staging only if the build is still eligible; a missing build folder with no claim gives `staging.build_gone`; a lock wait timeout gives `storage.busy` and admits nothing; with the database unavailable the result is published and the answer says it won't be carried (FR-062, FR-069; analyze check S2, T3).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -399,15 +399,15 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: needs-analyze resolved as FR-061 and FR-062 (task-review T3, T6)."
+      "notes": "analyze: needs-analyze resolved as FR-061 and FR-062 (task-review T3, T6). Superseded acceptance text (build fence; replaced by the project-lock criteria): \"the writer admits it under the build's fence, finding `results/` by name, and inserts its `staged_results` row before it renames the result in\"; \"writing a result for a build whose folder is gone gives `staging.build_gone`, and after a seal's take `staging.build_taken`, each naming the build\"."
     },
     {
       "key": "T023",
       "type": "task",
       "priority": 2,
       "title": "Main line: read HEAD without git, and refuse a seal off the recorded branch",
-      "description": "B7 (research R8; FR-023; lead decision 003-Q2; data-model.md, `storage.main_line`). Add `storage/mainline.py`: find `.git` above the project; follow a `.git` file's `gitdir:` for a worktree; read `HEAD`; a symbolic ref names the branch. Compare it with `design/product.yaml` `storage.main_line`: another branch or a detached `HEAD` gives `version.not_main_line` naming the recorded branch; none recorded in git gives `version.main_line_unset` with next action `benchhand setup`; no `.git` is outside git and on the main line.\n\nBounded metadata reads (plan-review S7): read only `.git`, its `gitdir:` target's `HEAD` and `commondir`, each a regular file under a size limit; a malformed, oversized or unreadable `.git` is `version.git_unreadable` that refuses the seal, never \"outside git\". No subprocess.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_mainline.py`, real git in tests only): main line, other branch, detached, a valid worktree, outside git; beside the valid worktree case, a `gitdir:` naming a folder with no `HEAD`, a `HEAD` over the size limit, a `.git` that is a link, and a malformed `gitdir:` line.\n\nAnalyze applied S7 to FR-023 and research R8.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_mainline.py` passes: a seal on the recorded branch is allowed; on another branch and on a detached `HEAD` it gives `version.not_main_line` naming the recorded branch; in git with no recorded branch `version.main_line_unset`; a linked worktree whose admin folder names this `.git` file back resolves its branch, and so does a submodule's `.git` file; outside git is allowed; a `gitdir:` that names another repository's git folder with a valid `HEAD`, a worktree admin folder whose `gitdir` back-reference names another worktree, and any other target with valid metadata each refuse with `version.git_unsupported` naming the target (FR-023; analyze check S7); a malformed `gitdir:` line, a `gitdir:` target without `HEAD`, an oversized `HEAD`, a `.git` that is a link and a link at any part of the `gitdir:` target's path each refuse with `version.git_unreadable` or `storage.path_refused` and never count as outside git; no file under the git folder other than `.git`, `HEAD`, `commondir` and the worktree's `gitdir` back-reference is opened; no subprocess is started (checked).",
+      "description": "B7 (research R8; FR-023; lead decision 003-Q2; data-model.md, `storage.main_line`). Add `storage/mainline.py`: find `.git` above the project; follow a `.git` file's `gitdir:` for a worktree; read `HEAD`; a symbolic ref names the branch. Compare it with `design/product.yaml` `storage.main_line`: another branch or a detached `HEAD` gives `version.not_main_line` naming the recorded branch; none recorded in git gives `version.main_line_unset` with next action `benchhand setup`; no `.git` is outside git and on the main line.\n\nBounded metadata reads (plan-review S7): read only `.git`, its `gitdir:` target's `HEAD` and `commondir`, each a regular file under a size limit; a malformed, oversized or unreadable `.git` is `version.git_unreadable` that refuses the seal, never \"outside git\". No subprocess.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_mainline.py`, real git in tests only): main line, other branch, detached, a valid worktree, outside git; beside the valid worktree case, a `gitdir:` naming a folder with no `HEAD`, a `HEAD` over the size limit, a `.git` that is a link whose target resolves outside the project and git anchors, and a malformed `gitdir:` line.\n\nAnalyze applied S7 to FR-023 and research R8.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_mainline.py` passes: a seal on the recorded branch is allowed; on another branch and on a detached `HEAD` it gives `version.not_main_line` naming the recorded branch; in git with no recorded branch `version.main_line_unset`; a linked worktree whose admin folder names this `.git` file back resolves its branch, and so does a submodule's `.git` file; outside git is allowed; a `gitdir:` that names another repository's git folder with a valid `HEAD`, a worktree admin folder whose `gitdir` back-reference names another worktree, and any other target with valid metadata each refuse with `version.git_unsupported` naming the target (FR-023; analyze check S7); a malformed `gitdir:` line, a `gitdir:` target without `HEAD`, an oversized `HEAD`, a `.git` that is a link, and a link at any part of the `gitdir:` target's path, whose target resolves outside the project and git anchors, each refuse with `version.git_unreadable` or `storage.path_refused` and never count as outside git; no file under the git folder other than `.git`, `HEAD`, `commondir` and the worktree's `gitdir` back-reference is opened; no subprocess is started (checked).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -418,7 +418,7 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: needs-analyze resolved as FR-023 (task-review T12).\n\nADR-0024 (owner, 2026-11-29): the git metadata read bound is the registry entry `storage.max_git_file_bytes` (64 KiB, ceiling 1 MiB), per research R18. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them."
+      "notes": "analyze: needs-analyze resolved as FR-023 (task-review T12).\n\nADR-0024 (owner, 2026-11-29): the git metadata read bound is the registry entry `storage.max_git_file_bytes` (64 KiB, ceiling 1 MiB), per research R18. Read the values from spec 009's registry (bhn-5gsb). If this task lands first, keep the defaults as constants marked `# STUB(bhn-5gsb)`; spec 009's swap (bhn-ektj) moves them.\n\nReplaced by bhn-5wqf.27 (history, description): \"a `.git` that is a link, and a malformed `gitdir:` line.\"\n\nReplaced by bhn-5wqf.27 (history, acceptance_criteria): \"a `.git` that is a link and a link at any part of the `gitdir:` target's path each refuse\""
     },
     {
       "key": "T024",
@@ -446,7 +446,7 @@
       "priority": 2,
       "title": "Managed ignores: .benchhand/.gitignore and .gitattributes from the storage choice",
       "description": "Superseded in part by ADR-0026 and the S2 spec cut; the spec's FRs govern this task, and the rest stands. Where this task says otherwise: `flow/commits` and `flow/.lock` are gone (FR-070); the ignore check for `jobs/<job-id>.fence` stands.\n\nB8 (research R10; FR-026 to FR-031; data-model.md, `storage.sealed_binaries`). Add `storage/ignores.py`: render both managed files from the storage choice; compare bytes and rewrite atomically on a difference, reporting `ignores.restored`. `.gitignore` ignores `/*` under `.benchhand/`, un-ignores itself, `.gitattributes` and `sealed/`'s text, and under `lfs` and `git` the binary extensions of FR-032; `.benchhand/rules/` (lead 002-Q1), objects, staging, the database, `work/`, `logs/` and `migrate-backups/` stay ignored. `.gitattributes` marks `sealed/**` `linguist-generated -diff`, and under `lfs` routes the binaries to LFS. Nothing in `design/` or `releases/` is covered.\n\nClone fidelity (FR-015, FR-027, FR-029; plan-review C2): every file under `sealed/versions/*/record/` is un-ignored whatever its extension (model source, a supplier STEP), `sealed/**` is `-text` so checkout conversion can't change a hashed byte, and under `lfs` a later line takes `sealed/versions/*/record/**` back out of LFS.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_ignores.py`, real git, no seal): the renderer's output per storage choice; `git check-ignore -v` on planted paths under each `.benchhand/` zone, on a supplier STEP and a model source under `sealed/versions/v1/record/`, with a top-level `*.step` rule present; `git check-attr -a` showing `-text` on `sealed/**` and LFS routing only for generated binaries under `lfs`; a hand-edited managed file restored and reported. The ten seals and the clone of SC-003 are in the API test, bhn-x94n (task-review T7).\n\nAnalyze applied C2 to FR-015, FR-027, FR-029 and SC-003.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_ignores.py` passes: `git check-ignore` reports every path under `objects/`, `staging/`, `state.sqlite`, `rules/`, `work/` and `logs/` ignored, and sealed text, the two managed files and every file under `sealed/versions/v1/record/` (a `.step` and a `.py` included, with a top-level `*.step` rule present) not ignored; generated binaries under `sealed/` are ignored under `ignored` and not under `lfs` and `git`; `git check-attr` shows `text: unset` and `diff: unset` on `sealed/**`, and `filter: lfs` under `lfs` only on generated binaries, never under `record/`; a hand-edited managed file is restored with `ignores.restored`; nothing in `design/` or `releases/` is matched by either managed file. With `.benchhand` replaced by a link, restoring the managed files is refused with `storage.path_refused` and nothing outside the project is written (FR-063; analyze check S1). `git check-ignore` reports `.benchhand/flow/commits/DR-001/commit.json` and `.benchhand/flow/.lock` as ignored, and the managed `.gitignore` un-ignores nothing under `flow/` (FR-027, FR-070). `git check-ignore` reports `.benchhand/jobs/J1.fence` as ignored, and the managed `.gitignore` un-ignores nothing under `jobs/` (FR-027, FR-063).",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_ignores.py` passes: `git check-ignore` reports every path under `objects/`, `staging/`, `state.sqlite`, `rules/`, `work/` and `logs/` ignored, and sealed text, the two managed files and every file under `sealed/versions/v1/record/` (a `.step` and a `.py` included, with a top-level `*.step` rule present) not ignored; generated binaries under `sealed/` are ignored under `ignored` and not under `lfs` and `git`; `git check-attr` shows `text: unset` and `diff: unset` on `sealed/**`, and `filter: lfs` under `lfs` only on generated binaries, never under `record/`; a hand-edited managed file is restored with `ignores.restored`; nothing in `design/` or `releases/` is matched by either managed file. With `.benchhand` replaced by a link to a folder outside the project, restoring the managed files is refused with `storage.path_refused` and nothing outside the project is written (FR-063; analyze check S1). `git check-ignore` reports `.benchhand/flow/commits/DR-001/commit.json` and `.benchhand/flow/.lock` as ignored, and the managed `.gitignore` un-ignores nothing under `flow/` (FR-027, FR-070). `git check-ignore` reports `.benchhand/jobs/J1.fence` as ignored, and the managed `.gitignore` un-ignores nothing under `jobs/` (FR-027, FR-063).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -457,7 +457,7 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: needs-analyze resolved as FR-027 and FR-029; ten seals and the clone moved to bhn-x94n (task-review T7)."
+      "notes": "analyze: needs-analyze resolved as FR-027 and FR-029; ten seals and the clone moved to bhn-x94n (task-review T7).\n\nReplaced by bhn-5wqf.27 (history, acceptance_criteria): \"With `.benchhand` replaced by a link, restoring\""
     },
     {
       "key": "T026",
@@ -465,7 +465,7 @@
       "priority": 2,
       "title": "Storage setup entry point: record the main line and restore the managed files",
       "description": "B7 and B8 (plan-review C5; plan M9; spec 009 B5). A Phase 2 library entry point, `storage.setup(layout)`, that records the current branch as `storage.main_line` in `design/product.yaml` when none is recorded (once, never overwriting) and restores the two managed files, returning what it did. The Phase 2 gate run (bhn-nsrm) calls it; spec 009's `benchhand setup` calls it in Phase 3.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_setup.py`): a fresh git project gets its branch recorded and both managed files; a second call changes nothing; a project outside git records no branch.\n\nAnalyze added it as FR-066 and to plan B7.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_setup.py` passes: the first call records the current branch in `design/product.yaml` `storage.main_line` and writes both managed files, a second call changes no byte, and a project outside git gets no `main_line`; the edited `product.yaml` validates against `record/product` 1.1.0. With `design` replaced by a link, setup refuses with `storage.path_refused` and writes no `product.yaml` outside the project (FR-063; analyze check S1).",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_setup.py` passes: the first call records the current branch in `design/product.yaml` `storage.main_line` and writes both managed files, a second call changes no byte, and a project outside git gets no `main_line`; the edited `product.yaml` validates against `record/product` 1.1.0. With `design` replaced by a link to a folder outside the project, setup refuses with `storage.path_refused` and writes no `product.yaml` outside the project (FR-063; analyze check S1).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -478,7 +478,7 @@
         "external_dependency": "spec 009 (bhn-3muc) B5: `benchhand setup` calls this entry point in Phase 3 (009 FR-039, plan M9). Consumer, not a wait.",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: needs-analyze resolved as FR-066."
+      "notes": "analyze: needs-analyze resolved as FR-066.\n\nReplaced by bhn-5wqf.27 (history, acceptance_criteria): \"With `design` replaced by a link, setup refuses\""
     },
     {
       "key": "T027",
@@ -526,7 +526,7 @@
       "priority": 2,
       "title": "Post-seal cleanup and collection (seal step 13)",
       "description": "Superseded in part by ADR-0026 and the S2 spec cut; the spec's FRs govern this task, and the rest stands. Where this task says otherwise: the object store's fence share is removed; the seal holds the project lock through its cleanup and collection (FR-060, FR-068).\n\nB7 (FR-058, FR-064, FR-068, SC-012; research R6 step 13; data-model.md, State transitions, A staging folder). After the version publishes and its carried checks are sealed, remove the sealed staged build and every staged build before it in bhn-mol-9jv.2's `(completed_at, job_id)` order, with their results; keep later ones and every running job's folder; report the job ids in `staging_removed` and the bytes still held in `staging_retained_bytes`; run `storage.collect(layout)` (bhn-xgdg, FR-068), reporting a collection failure as a warning without failing the seal; refresh `objects_index`. Every object the version cites stays.\n\nTests (unit, `packages/benchhand-core/tests/storage/test_seal.py -k cleanup`): after a seal, older and sealed builds are gone and a later one stays; a running job's folder stays; a collection failure is a warning and the seal succeeds.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_seal.py -k cleanup` passes: after a successful seal 0 staged builds at or before the sealed one in the `(completed_at, job_id)` order remain and every later one remains (SC-012); a running job's folder is kept; `staging_retained_bytes` equals the bytes left under `staging/`; collection ran, and an injected collection failure is a warning while the seal succeeds; every object the new version names is still in the store. The seal drops its own share of the object store's fence before it collects, so its own collection isn't deferred by it; the sealed build's intent `seal.json` is removed before its results, outputs and folder, and the fence is released after them; an injected staging cleanup failure gives the warning `storage.cleanup_failed`, apart from an injected collection failure's warning, and the seal succeeds either way (FR-060, FR-069). Removing the staged builds that a label claim names never removes the build holding the current seal's intent, even though the claim just written names it; that build loses its intent first and then its folder; the claim, each carried bundle and their folders are synced before the intent is removed (checked by a spy) (FR-060, re-check rulings 2 and 3).",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_seal.py -k cleanup` passes: after a successful seal 0 staged builds at or before the sealed one in the `(completed_at, job_id)` order remain and every later one remains (SC-012); a running job's folder is kept; `staging_retained_bytes` equals the bytes left under `staging/`; collection ran, and an injected collection failure is a warning while the seal succeeds; every object the new version names is still in the store. The seal holds the project lock (`.benchhand/lock`, bhn-5wqf.5) through its cleanup and collection; the sealed build's intent `seal.json` is removed before its results, outputs and folder, and the lock is released after them; an injected staging cleanup failure gives the warning `storage.cleanup_failed`, apart from an injected collection failure's warning, and the seal succeeds either way (FR-060, FR-068, FR-069). Removing the staged builds that a label claim names never removes the build holding the current seal's intent, even though the claim just written names it; that build loses its intent first and then its folder; the claim, each carried bundle and their folders are synced before the intent is removed (checked by a spy) (FR-060, re-check rulings 2 and 3).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -537,7 +537,7 @@
         "phase": "2",
         "execution_agent_type": "worker"
       },
-      "notes": "analyze: the order moved to bhn-mol-9jv.2, before the seal (task-review T2); collection invoked here (FR-068, T9)."
+      "notes": "analyze: the order moved to bhn-mol-9jv.2, before the seal (task-review T2); collection invoked here (FR-068, T9).\n\nReplaced by bhn-5wqf.27 (history, acceptance_criteria): \"The seal drops its own share of the object store's fence before it collects, so its own collection isn't deferred by it; the sealed build's intent `seal.json` is removed before its results, outputs and folder, and the fence is released after them;\"\n\nReplaced by bhn-5wqf.27 (history, acceptance_criteria): \"(FR-060, FR-069). Removing\""
     },
     {
       "key": "T030",
@@ -740,7 +740,7 @@
       "priority": 1,
       "title": "Staged-build order and the results take (storage/staging.py)",
       "description": "Superseded in part by ADR-0026 and the S2 spec cut; the spec's FRs govern this task, and the rest stands. Where this task says otherwise: `take_results` holds the project lock (FR-061), not the build's fence.\n\nB6 (FR-058, FR-061; research R5 and R6 step 3; data-model.md, Staged build manifest, Order; plan-review C4; task-review T2). In `storage/staging.py`: `latest_staged_build(layout)` orders the completed staged builds by `(completed_at, job_id)`, the one order that the seal's choice (bhn-4wby) and its cleanup (bhn-5tze) use. `take_results(build)` renames `staging/<job-id>/results/` to `results.taken/`, the cutoff for late check writers, and `hand_back(build)` renames it back for a refused seal. A dead seal's taken results are handed back by the next seal (bhn-mol-9jv.3).\n\nTests (unit, `packages/benchhand-core/tests/storage/test_staging.py -k order`): two builds with equal `completed_at` order by job id, the same in selection and cleanup; after `take_results` a result writer's rename fails, and `hand_back` restores `results/` byte-identical.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_staging.py -k order` passes: builds with equal `completed_at` order by job id; `latest_staged_build` returns the last in that order; `take_results` holds the build's fence exclusively, returns the list of results it took, and after it no `results/` exists; a result writer paused after it opened its `results/<kind>/` handle before the take, and resumed after it, is refused with `staging.build_taken`, and nothing it writes is on the take's list or judged; a take started while a writer holds the fence shared waits for that admission and lists its result; after `hand_back` the `results/` tree is byte-identical to before the take (FR-061, FR-069; analyze check C4).",
+      "acceptance_criteria": "`uv run pytest packages/benchhand-core/tests/storage/test_staging.py -k order` passes: builds with equal `completed_at` order by job id; `latest_staged_build` returns the last in that order; `take_results` uses the project lock already held by the seal, returns the list of results it took, and after it no `results/` exists; a result writer paused after it opened its `results/<kind>/` handle before the take, and resumed after it, is refused with `staging.build_taken`, and nothing it writes is on the take's list or judged; a seal started while a writer holds the project lock waits for that admission and lists the admitted result if the writer releases the lock within the wait bound; after `hand_back` the `results/` tree is byte-identical to before the take (FR-061, FR-069; analyze check C4).",
       "parent_id": "bhn-mol-9jv",
       "spec_id": "003-project-storage",
       "labels": [
@@ -752,7 +752,7 @@
         "execution_agent_type": "worker",
         "execution_reasoning_effort": "high"
       },
-      "notes": ""
+      "notes": "Superseded acceptance text (build fence; replaced by the project-lock criteria): \"`take_results` holds the build's fence exclusively\"; \"a take started while a writer holds the fence shared waits for that admission and lists its result\"."
     },
     {
       "key": "T042",
@@ -1393,11 +1393,6 @@
     },
     {
       "from_key": "T045",
-      "to_key": "T012",
-      "type": "blocks"
-    },
-    {
-      "from_key": "T045",
       "to_key": "T011",
       "type": "blocks"
     },
@@ -1619,11 +1614,6 @@
     {
       "from_key": "T040",
       "to_key": "T003",
-      "type": "blocks"
-    },
-    {
-      "from_key": "T040",
-      "to_key": "T012",
       "type": "blocks"
     },
     {
@@ -1973,8 +1963,8 @@
     },
     {
       "from_key": "T019",
-      "to_key": "T046",
-      "type": "blocks"
+      "type": "blocks",
+      "to_id": "bhn-5wqf.5"
     },
     {
       "from_key": "T020",
@@ -1983,13 +1973,13 @@
     },
     {
       "from_key": "T022",
-      "to_key": "T046",
-      "type": "blocks"
+      "type": "blocks",
+      "to_id": "bhn-5wqf.5"
     },
     {
       "from_key": "T027",
-      "to_key": "T046",
-      "type": "blocks"
+      "type": "blocks",
+      "to_id": "bhn-5wqf.5"
     },
     {
       "from_key": "T037",
@@ -1998,13 +1988,13 @@
     },
     {
       "from_key": "T040",
-      "to_key": "T046",
-      "type": "blocks"
+      "type": "blocks",
+      "to_id": "bhn-5wqf.5"
     },
     {
       "from_key": "T041",
-      "to_key": "T046",
-      "type": "blocks"
+      "type": "blocks",
+      "to_id": "bhn-5wqf.5"
     },
     {
       "from_key": "T042",
@@ -2018,8 +2008,8 @@
     },
     {
       "from_key": "T045",
-      "to_key": "T046",
-      "type": "blocks"
+      "type": "blocks",
+      "to_id": "bhn-5wqf.5"
     },
     {
       "from_key": "T046",
@@ -2033,8 +2023,8 @@
     },
     {
       "from_id": "bhn-l9w",
-      "to_key": "T046",
-      "type": "blocks"
+      "type": "blocks",
+      "to_id": "bhn-5wqf.5"
     },
     {
       "from_key": "T014",
