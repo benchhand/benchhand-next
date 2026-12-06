@@ -1615,10 +1615,11 @@ def journal_settings_refusal(loaded: LoadedConfig[Any], resolved: ResolvedLimits
 
 
 def journal_bound_refusal(layers: Iterable[ConfigLayer], resolved: ResolvedLimits) -> Finding | None:
-    """The one rule for a journal bound a file that was read sets but that can't be applied, for the store and the
-    CLI edge alike: a value or key the loader refused at a journal bound, at a table or document that holds one,
-    or anywhere in the `[record]` table, quoted, wrong-typed or malformed (PR #184 review r3); or a journal bound
-    the registry refused as out of its range. Each is matched by its key path or limit name, never by a finding's
+    """The rule for a journal bound a file that was read sets but that can't be applied, for a save by the store.
+    The CLI edge refuses by ``config.limit_refusals``, which holds the same rule for ``[record]``. It is: a value
+    or key the loader refused at a journal bound, at a table or document that holds one, or anywhere in the
+    `[record]` table, quoted, wrong-typed or malformed (PR #184 review r3); or a journal bound the registry
+    refused as out of its range. Each is matched by its key path or limit name, never by a finding's
     text, and given as the loader's or the resolver's own finding. A refusal elsewhere in the file leaves the
     journal bounds as they resolve."""
     entries = [entry for entry in REGISTRY.entries() if entry.name in _JOURNAL_BOUNDS]
