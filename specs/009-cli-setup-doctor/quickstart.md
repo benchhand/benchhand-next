@@ -56,11 +56,14 @@ Expected: all pass, and `just check` reports no lint, type or drift errors.
    the fixed 8 MiB. It isn't an unknown-key error.
 3. Run `uv run benchhand config list --project "$SCRATCH/project" --json`. Expected: one envelope whose
    `LimitList` shows each limit's value, default, minimum, ceiling and source.
-4. Run `uv run benchhand config set jobs.journal_retention_days 60`. Expected: the user file gains the key, and
-   its comment line and other keys are byte for byte unchanged.
-5. Run `uv run benchhand doctor --project "$SCRATCH/project" --limit jobs.max_running_jobs=4`. Expected: the
-   `config` check lists `jobs.journal_retention_days` from the user file and `jobs.max_running_jobs` from
-   `--limit`, and fails on the out-of-range value of step 2.
+4. Run `uv run benchhand config set jobs.journal_retention_days 60`. Expected: the user file's existing key
+   changes from 14 to 60, and its comment line and other keys are byte for byte unchanged. `config list` still
+   shows 90 from the project file, which outranks the user file.
+5. Set the project file's `[jobs] journal_retention_days` back to `999999`, then run
+   `uv run benchhand doctor --project "$SCRATCH/project" --limit jobs.max_running_jobs=4`. Expected: `doctor`
+   reports the bad value rather than refusing (FR-073): the `config` check lists `jobs.max_running_jobs` from
+   `--limit`, and fails with `settings.limit_out_of_range` naming the project file and
+   `jobs.journal_retention_days`.
 6. Run `uv run benchhand doctor --limit jobs.max_running_jobs=100000`. Expected: a usage error, exit 2, with
    `settings.limit_out_of_range`.
 
