@@ -20,30 +20,25 @@ files through one. The decisions this module takes where the spec leaves them op
 
 - **Where it lives.** Here, in the store: the transaction reuses the store's no-follow walk, its replace path and
   its bounded reads, which a second module would have to import back from this one.
-- **Lock order.** A transaction whose targets include a flow effect target (`_is_flow_effect_target`: product.yaml,
-  policy.yaml, trials.yaml or a file in decisions/), or that allocates a decision id, first takes spec 001's
-  `.benchhand/flow/.lock` (`flow_lock`), waiting for it, as every save did before. Then it takes
-  `.benchhand/record-txn/lock` without waiting; a held lock refuses with `record.busy`. Always in that order, never
-  the reverse (bhn-6rao, for spec 012's FR-005): a writer only waits while it holds no record transaction lock.
-  A transaction that needs no flow lock takes the record transaction lock alone, so live contention, a lock
-  another writer holds, is `record.busy` before it waits for anything. A journal it then finds, with that lock
-  its own, no live writer holds: since restoring it may replace a flow effect target, it releases the lock and
-  takes both again, the flow lock first, and never nests the flow lock inside the other. Spec 001's write
-  boundary, holding the flow lock, settles a journal first (`settle_journal`): it takes the record transaction
-  lock without waiting too, so a live writer that holds it gives the boundary `record.busy` at once and nothing
-  is published; with the lock free it restores, and refuses its publication when the journal can't be restored.
-- **The next store open.** The store has no open object, so a write is the open: each transaction, under its
-  locks and before its own work, settles what an earlier one left. It restores a journal's earlier bytes and
+- **The lock.** Every transaction runs under the project lock (`storage.lock.ProjectLock`, spec 003 FR-069): it
+  waits for it up to the lock's bound, and a wait that runs out is `record.busy`, the store's name for 003's
+  `storage.busy`. A caller that already holds the lock, such as spec 001's write boundary, passes it down
+  (`lock=`), and the transaction takes none of its own, since `flock` blocks across two handles in one process.
+  The boundary settles a journal first (`settle_journal`), under the lock it holds, and refuses its publication
+  when the journal can't be restored.
+- **The next store open.** The store has no open object, so a write is the open: each transaction, under the
+  lock and before its own work, settles what an earlier one left. It restores a journal's earlier bytes and
   reports `record.transaction_recovered` (info) in its `recovered` findings, which every save returns; `recover`
   does only that. A journal that can't be read, parsed, checked against its sizes and digests, or restored is
   never treated as absent: it refuses the write, and every later one, with `record.transaction_unrecoverable`.
 - **Readers.** A reader takes no lock, needs no write access, creates nothing and never restores (FR-081). It
-  can't tell a live writer's journal from one a killed writer left without taking the lock, so `read_record`
+  can't tell a live writer's journal from one a killed writer left, so `read_record`
   reports any journal it finds when it starts as `record.transaction_open`: an open or interrupted transaction,
   either way not a committed state. A read that sees the generation or the journal change from its first file to
   its last reads once more, and on a second change reports `record.read_inconsistent`. Each is a
   `RecordTransactionError` alone in `RecordRead.errors`, with no document: `load_record` raises it, and
-  `validate()` reports its findings alone, so the record is never reported valid.
+  `validate()` reports its findings alone, so the record is never reported valid. Another reader of record files
+  makes the same check with `settled_transaction_state` and `transaction_state`.
 - **The journal format** is this module's private recovery state, not a wire shape, so it has no contract:
   `journal/manifest.json` lists each target's record path with the size and sha256 of its earlier bytes (both null
   for an absent target), and `journal/<n>` holds the earlier bytes of the n-th entry. It is written in a
@@ -63,9 +58,10 @@ files through one. The decisions this module takes where the spec leaves them op
   bytes are read, and the bytes left of the byte bound before each target is read, by the size of its no-follow
   handle. Recovery reads a journal within the same bounds.
 - **Decision ids.** `next_decision_id` is the project's one allocator, which spec 001's write boundary and
-  `allocate_decision_id` both call under the flow lock: the next free `DR-###` past every id a decision file
+  `allocate_decision_id` both call under the project lock: the next free `DR-###` past every id a decision file
   starts with and every commit of the write boundary, so neither writer reuses an id the other published.
-- **Stated limit.** The guarantees above hold between cooperating benchhand writers, which take these locks.
+- **Stated limit.** The guarantees above hold between benchhand writers of this release, which take the project
+  lock; a process of the previous release doesn't (ADR-0026 decision 5).
   A direct edit of a record file, or another process of the same user that replaces a folder of a target's or
   the journal's path while a transaction holds it, is outside them: such a process is outside the single-user
   threat model of spec 003's FR-063, and the no-follow walk and its re-checks narrow that gap without closing it.
@@ -152,14 +148,8 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.fences import (
-    FenceNotRegularError,
-    fd_fence,
-    file_fence,
-    pass_fence,
-    shared_file_fence,
-)
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
 DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
@@ -804,14 +794,19 @@ def read_record(root: Path) -> RecordRead:
     nothing."""
     try:
         for _ in range(READ_PASSES):
-            before = _settled_state(root)
+            before = settled_transaction_state(root)
             read = _read_once(root)
-            if _transaction_state(root) == before:
+            if transaction_state(root) == before:
                 return read
     except RecordTransactionError as refusal:
         return RecordRead(errors=[refusal])
+    return RecordRead(errors=[read_inconsistent()])
+
+
+def read_inconsistent() -> RecordTransactionError:
+    """`record.read_inconsistent`: the transaction state changed during each of a reader's passes (FR-081)."""
     message = "the record changed twice while it was read, so no one state of it was read"
-    return RecordRead(errors=[RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)])
+    return RecordTransactionError(TXN_GENERATION, message, code=READ_INCONSISTENT)
 
 
 def _read_once(root: Path) -> RecordRead:
@@ -1020,27 +1015,17 @@ def _check_record(record: Record) -> None:
         _checked_decision(key, decision)
 
 
-def _record_paths(record: Record) -> list[str]:
-    """The path of every file `save_record` may write for `record`, the transaction's targets."""
-    paths = [spec.path for spec, _ in _record_documents(record)]
-    paths.extend(documents.part(pn).path for pn in record.parts)
-    paths.extend(
-        documents.decision_path(f"{key}-{decision.slug}.md") for key, decision in record.decisions.items()
-    )
-    return paths
-
-
 def save_document(
     root: Path, spec: DocumentSpec, document: Document, *, limits: JournalLimits | None = None
 ) -> list[Finding]:
     """Write one YAML document or the rows of one CSV file, after the checks `save_record` makes of it, as one
     `RecordTransaction`, and give what its start recovered. The checks that read no file come first, so a document
-    that breaks its contract creates nothing. The document is then rendered under the transaction's locks, because
-    rendering reads the live file: the save creates the project folder, and the locks their lock files, when
+    that breaks its contract creates nothing. The document is then rendered under the project lock, because
+    rendering reads the live file: the save creates the project folder, and the lock its lock file, when
     missing."""
     _checked(spec, document)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
+    with RecordTransaction(root, limits=limits) as transaction:
         text = _render(root, spec, document)
         if text is not None:
             transaction.write(spec.path, text)
@@ -1059,65 +1044,35 @@ def save_document_text(
     to disk, then renamed over it (FR-080). A link at any part, a target that is not a regular file or absent,
     or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
     read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`. The file it
-    replaces is checked against the work bounds first, under the transaction's locks."""
+    replaces is checked against the work bounds first, under the project lock."""
     _plain_parts(spec.path)
     _check_publishable(spec.path, text)
     document_from_text(spec, text)
-    with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
+    with RecordTransaction(root, limits=limits) as transaction:
         _preflight_existing(root, spec)
         transaction.write(spec.path, text)
     return transaction.recovered
 
 
-# --- the flow write boundary's lock (spec 001, FR-061) ------------------------------------------------------
-# A save of a file the flow write boundary also writes holds the boundary's flock from before it renders the
-# file, or checks a decision id, through the replace, so between benchhand writers the boundary's hash check
-# and its swap, and a save's checks and its replace, are each one critical section. The save's
-# RecordTransaction takes it (`_writer_locks`).
+# --- the flow effect documents (spec 001, FR-061) ---------------------------------------------------------------
 
-FLOW_FOLDER_MODE = 0o700  # .benchhand/flow/ is machine data of this user only
-FLOW_LOCK_PATH = ProjectLayout(Path("/")).flow_lock.relative_to("/").as_posix()
 # the record documents a flow write may change as its effect, besides its decision file (spec 001, FR-061)
 FLOW_EFFECT_DOCUMENTS = frozenset({documents.PRODUCT.path, documents.POLICY.path, documents.TRIALS.path})
 
 
-def _is_flow_effect_target(path: str) -> bool:
-    return path in FLOW_EFFECT_DOCUMENTS or path.startswith(f"{documents.DECISIONS_DIR}/")
-
-
 @contextlib.contextmanager
-def flow_lock(root: Path | int) -> Iterator[None]:
-    """Hold the exclusive flock on `.benchhand/flow/.lock`, waiting for it. `root` is the project folder's
-    path or a handle to it already open. The file is reached without following a link and created when
-    missing; it names no owner and is never removed (spec 003, FR-070).
-
-    Before it waits for the lock, the writer holds its intent: an exclusive flock on its handle of the flow
-    folder, kept until it releases the lock. A reader passes that fence before it takes the lock shared
-    (`flow_read_lock`), so once a writer waits, no new reader joins the ones it waits for."""
-    with walk_to(root, FLOW_LOCK_PATH) as walk:
-        os.fchmod(walk.folder, FLOW_FOLDER_MODE)
-        with fd_fence(walk.folder), file_fence(walk.folder, walk.name):
-            yield
-
-
-@contextlib.contextmanager
-def flow_read_lock(root: Path | int) -> Iterator[bool]:
-    """Hold the flock on `.benchhand/flow/.lock` shared, waiting for it, and give True; give False, holding
-    nothing, when the fence or a folder of its path is absent. A reader's lock: it creates nothing, changes no
-    mode and opens the fence read-only, so a read-only project reads. Every writer holds `flow_lock`.
-
-    The reader first waits out a writer that holds its intent on the flow folder, and holds nothing of that
-    fence while it reads, so it yields to a writer that waits and never keeps one from declaring its intent.
-    A caller never takes it again, or takes `flow_lock`, while it holds it: a writer that declared its intent
-    in between would wait for this read while this read waits for it."""
+def record_lock(root: Path, *, busy_code: str | None = None) -> Iterator[ProjectLock]:
+    """Hold the project lock of `root` (spec 003, FR-069) for a record writer. A wait that runs out gives
+    `record.busy` (FR-081), or `busy_code` when the caller passes one, as a flow write passes `storage.busy`, and
+    any other failure to take it a fixed message with its errno's name."""
     with contextlib.ExitStack() as stack:
         try:
-            walk = stack.enter_context(walk_to(root, FLOW_LOCK_PATH, create=False))
-        except FileNotFoundError:  # a folder of the fence's path is absent: no writer has run
-            yield False
-            return
-        pass_fence(walk.folder)
-        yield stack.enter_context(shared_file_fence(walk.folder, walk.name))
+            held = stack.enter_context(ProjectLock.hold(root))
+        except StorageBusyError as busy:
+            raise RecordError(LOCK_PATH, busy.finding().message, code=busy_code or BUSY) from None
+        except OSError as failure:
+            raise RecordError(LOCK_PATH, _write_failure(failure)) from None
+        yield held
 
 
 # --- no-follow containment (FR-080) -----------------------------------------------------------------------
@@ -1368,13 +1323,13 @@ def _renamed(folder: int, source: str, destination: str) -> None:
 
 def save_decision(root: Path, decision: Decision, *, limits: JournalLimits | None = None) -> list[Finding]:
     """Write one decision record file as one `RecordTransaction`, and give what its start recovered. Its file
-    name, front matter and id are checked first, which creates nothing; then, under the transaction's locks, the
-    flow lock first, that no other file holds its id, and the write. `limits` are the journal's effective bounds
+    name, front matter and id are checked first, which creates nothing; then, under the project lock, that no
+    other file holds its id, and the write. `limits` are the journal's effective bounds
     (`JournalLimits`), the registry defaults when not given."""
     key = str(as_json(decision.front).get("id", ""))
     target, _ = _checked_decision(key, decision)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=[target], limits=limits) as transaction:
+    with RecordTransaction(root, limits=limits) as transaction:
         path, text = _render_decision(root, key, decision)
         if text is not None:
             transaction.write(path, text)
@@ -1386,12 +1341,12 @@ def save_record(root: Path, record: Record, *, limits: JournalLimits | None = No
     recovered. Every document is checked first, so a violation leaves every file as it was. Files the record does
     not hold are left alone; nothing is deleted. The checks that read no file come first and create nothing; the
     ones that read live files (whether a file already states its document, that no other file holds a
-    decision's id, and that the next read of each new text would accept it) run under the transaction's locks,
-    the flow lock first, before its first write. A failure in any write restores every earlier byte and removes
+    decision's id, and that the next read of each new text would accept it) run under the project lock,
+    before its first write. A failure in any write restores every earlier byte and removes
     every file the save created (FR-006). Every folder it creates is linked durably (`_enter_folder`)."""
     _check_record(record)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=_record_paths(record), limits=limits) as transaction:
+    with RecordTransaction(root, limits=limits) as transaction:
         files = _record_files(root, record)
         _make_folder(root, documents.PARTS_DIR)
         for path, text in files:
@@ -1521,10 +1476,9 @@ def recover(root: Path, *, limits: JournalLimits | None = None) -> list[Finding]
 
 
 # --- the record transaction (spec 005, FR-006, FR-080, FR-081) ----------------------------------------------
-# The module docstring states the design: the lock order, what the next store open is, and what a reader reports.
+# The module docstring states the design: the lock, what the next store open is, and what a reader reports.
 
 TXN_FOLDER = f"{ProjectLayout(Path('/')).machine.relative_to('/').as_posix()}/record-txn"
-TXN_LOCK = f"{TXN_FOLDER}/lock"
 TXN_GENERATION = f"{TXN_FOLDER}/generation"
 TXN_JOURNAL = f"{TXN_FOLDER}/journal"
 TXN_FOLDER_MODE = 0o700  # recovery state of this user only
@@ -1542,7 +1496,6 @@ MAX_JOURNAL_BYTES = _work_limit("record.max_journal_bytes", "bytes")
 _GENERATION_LIMIT = WorkLimit("record.txn_generation_bytes", 32, "bytes")  # the counter's own format
 READ_PASSES = 2  # a read, and the one more FR-081 allows when a transaction starts or commits during it
 
-_LOCK_NAME = "lock"
 _GENERATION_NAME = "generation"
 _JOURNAL_NAME = "journal"
 _MANIFEST_NAME = "manifest.json"
@@ -1646,60 +1599,48 @@ def _within_journal_settings(parts: tuple[str | int, ...], key_path: tuple[str, 
 class RecordTransaction:
     """Several record file writes as one (spec 005, FR-006, FR-081; data-model.md, Record transaction).
 
-    Entering takes the writer locks (`_writer_locks`): the flow lock first when `targets` holds a flow effect
-    target or the transaction `allocates` a decision id, then `.benchhand/record-txn/lock` without waiting, or
-    `record.busy`. A transaction that needs no flow lock takes the record transaction lock alone, so it meets a
-    live writer's lock as `record.busy` before it waits for anything; when it then finds a journal, which no live
-    writer holds, it releases that lock and takes both again, the flow lock first, since the restore may replace a
-    flow effect target. It then settles what an earlier transaction left, into `recovered`. The body reads what it
-    needs and stages each
+    Entering takes the project lock (`record_lock`), waiting up to its bound, or `record.busy`; a caller that holds
+    it already passes it as `lock`, and the transaction takes none of its own. It then settles what an earlier
+    transaction left, into `recovered`. The body reads what it needs and stages each
     file with `write`. A body that raises writes nothing. On a clean exit every staged target is resolved under
     the root without following a link and found a regular file or absent (`record.path_refused` otherwise), its
     earlier bytes or absence are journalled and flushed, within `limits` (`JournalLimits`; when not given, the
     project's own bounds, `journal_limits`, read when the transaction is made), the generation is bumped, each
     target is replaced whole
-    through a temporary file and a rename, and then the generation is bumped, the journal deleted and the locks
-    released. A failure in a write restores every earlier byte, removes every created file and deletes the
-    journal before it is raised."""
+    through a temporary file and a rename, and then the generation is bumped, the journal deleted and the lock
+    released, when it took it. A failure in a write restores every earlier byte, removes every created file and
+    deletes the journal before it is raised."""
 
     def __init__(
         self,
         root: Path,
         *,
-        targets: Iterable[str] = (),
-        allocates: bool = False,
+        lock: ProjectLock | None = None,
         limits: JournalLimits | None = None,
     ) -> None:
         self.root = root
-        self.allocates = allocates
-        self.flow = allocates or any(_is_flow_effect_target(path) for path in targets)
         self.limits = limits if limits is not None else journal_limits(root)
         self.recovered: list[Finding] = []
+        self._lock = lock
         self._writes: dict[str, str] = {}
         self._allocated: set[str] = set()
         self._stack = contextlib.ExitStack()
         self._walk: FolderWalk | None = None
 
     def __enter__(self) -> RecordTransaction:
-        flow = self.flow
-        stack, walk = self._locked(flow)
+        stack = contextlib.ExitStack()
         try:
-            if not flow and _exists(walk.folder, _JOURNAL_NAME):
-                # no live writer holds this journal: release, and never wait for the flow lock holding this one
-                stack.close()
-                flow = True
-                stack, walk = self._locked(flow)
-            self.recovered = _recover(self.root, walk, flow, self.limits)
+            if self._lock is None:
+                stack.enter_context(record_lock(self.root))
+            else:
+                self._lock.check(self.root)
+            walk = _hold(stack, _transaction_folder(self.root), TXN_FOLDER)
+            self.recovered = _recover(self.root, walk, self.limits)
         except BaseException:
             stack.close()
             raise
         self._walk, self._stack = walk, stack
         return self
-
-    def _locked(self, flow: bool) -> tuple[contextlib.ExitStack, FolderWalk]:
-        stack = contextlib.ExitStack()
-        walk = stack.enter_context(_writer_locks(self.root, flow))
-        return stack, walk
 
     def __exit__(
         self, kind: type[BaseException] | None, value: BaseException | None, traceback: TracebackType | None
@@ -1718,21 +1659,20 @@ class RecordTransaction:
         self._held()
         if not _is_record_path(path):
             raise ValueError("a record transaction writes record files only")
-        if _is_flow_effect_target(path) and not self.flow:
-            raise ValueError("a flow effect target is written by a transaction that names it in its targets")
         self._writes[path] = text
 
     def allocate_decision_id(self) -> str:
-        """The next free `DR-###`, chosen under the locks by the project's one allocator (`next_decision_id`),
+        """The next free `DR-###`, chosen under the lock by the project's one allocator (`next_decision_id`),
         also past every id this transaction allocated or claimed."""
-        self._taken()
+        self._held()
         found = next_decision_id(self.root, self._allocated)
         self._allocated.add(found)
         return found
 
     def claim_decision_id(self, decision_id: str) -> None:
-        """Take the new decision id `decision_id` under the locks; a malformed or existing id is refused."""
-        taken = self._taken()
+        """Take the new decision id `decision_id` under the lock; a malformed or existing id is refused."""
+        self._held()
+        taken = _taken_decision_ids(self.root) | self._allocated
         if _DECISION_ONLY.fullmatch(decision_id) is None:
             message = "a decision id is DR- and three digits"
             raise RecordError(documents.DECISIONS_DIR, message, code="decision.file_name")
@@ -1740,12 +1680,6 @@ class RecordTransaction:
             message = f"{decision_id} is already taken"
             raise RecordError(documents.DECISIONS_DIR, message, code="decision.duplicate")
         self._allocated.add(decision_id)
-
-    def _taken(self) -> set[str]:
-        self._held()
-        if not self.allocates:
-            raise ValueError("a transaction that allocates a decision id says so when it is made")
-        return _taken_decision_ids(self.root) | self._allocated
 
 
 def _is_record_path(path: str) -> bool:
@@ -1758,7 +1692,7 @@ def _is_record_path(path: str) -> bool:
 
 def next_decision_id(root: Path | int, also_taken: Iterable[str] = ()) -> str:
     """The project's one decision-id allocator (spec 001, FR-061; spec 005, FR-081; spec 012, FR-005), for a
-    caller that holds the flow lock: spec 001's write boundary and every `RecordTransaction` that allocates. It
+    caller that holds the project lock: spec 001's write boundary and every `RecordTransaction` that allocates. It
     gives one past every id a decision file starts with, every commit of the write boundary and `also_taken`, so
     neither writer reuses an id the other published. `root` is the project folder's path or a handle to it."""
     taken = _taken_decision_ids(root) | set(also_taken)
@@ -1798,12 +1732,14 @@ def _listing(root: Path | int, path: str) -> list[str]:
 # --- the reader's view of the transaction state
 
 
-def _transaction_state(root: Path) -> tuple[bytes | None, bool]:
-    """The generation's bytes (None when absent) and whether a journal is present, read without a lock, without
-    write access and without creating anything. A link on the way, or a state that can't be read, gives a
-    RecordTransactionError: a reader never takes an unknown state for a settled one."""
+def transaction_state(root: Path | int) -> tuple[bytes | None, bool]:
+    """Whether a journal is present and then the generation's bytes (None when absent), in that order (FR-081),
+    given as (generation, present). Read without a lock, without write access and without creating anything: a
+    reader samples it after its last file, and compares it with `settled_transaction_state` sampled before its
+    first. `root` is the project folder's path or a handle to it. A link on the way, or a state that can't be
+    read, gives a RecordTransactionError: a reader never takes an unknown state for a settled one."""
     try:
-        with walk_to(root, TXN_LOCK, create=False) as walk:
+        with walk_to(root, TXN_JOURNAL, create=False) as walk:
             present = _exists(walk.folder, _JOURNAL_NAME)
             generation = _read_regular(walk.folder, _GENERATION_NAME, TXN_GENERATION, _GENERATION_LIMIT)
     except FileNotFoundError:
@@ -1817,10 +1753,10 @@ def _transaction_state(root: Path) -> tuple[bytes | None, bool]:
     return generation, present
 
 
-def _settled_state(root: Path) -> tuple[bytes | None, bool]:
+def settled_transaction_state(root: Path | int) -> tuple[bytes | None, bool]:
     """The transaction state at the start of a read pass, refused with `record.transaction_open` when a journal
     is present: a writer holds it, or one was interrupted and the next write restores it."""
-    state = _transaction_state(root)
+    state = transaction_state(root)
     if state[1]:
         message = (
             "a record transaction is open or was interrupted, so the record is not read until it settles"
@@ -1837,67 +1773,45 @@ def _exists(folder: int, name: str) -> bool:
     return True
 
 
-# --- the writer locks
-
-
-@contextlib.contextmanager
-def _writer_locks(root: Path, flow: bool) -> Iterator[FolderWalk]:
-    """Hold spec 001's flow lock when `flow`, waiting for it, then the record transaction lock without waiting,
-    always in that order (bhn-6rao); give the walk to `.benchhand/record-txn/`. A held record transaction lock
-    gives `record.busy`. It creates both lock files when missing; the project folder is the caller's. STUB(bhn-cisl):
-    the locks reopen the project by its path; storage/paths.py's SafeRoot gives them one handle (spec 003, FR-063)."""
-    with contextlib.ExitStack() as stack:
-        if flow:
-            _hold(stack, flow_lock(root), FLOW_LOCK_PATH)
-        walk = _hold(stack, _transaction_folder(root), TXN_LOCK)
-        _hold(stack, file_fence(walk.folder, _LOCK_NAME, wait=False), TXN_LOCK)
-        yield walk
-
-
 @contextlib.contextmanager
 def _transaction_folder(root: Path) -> Iterator[FolderWalk]:
-    with walk_to(root, TXN_LOCK) as walk:
+    with walk_to(root, TXN_JOURNAL) as walk:
         os.fchmod(walk.folder, TXN_FOLDER_MODE)
         yield walk
 
 
-def settle_journal(root: int, project: Path, limits: JournalLimits | None = None) -> list[Finding]:
-    """For spec 001's write boundary, which holds the flow lock: settle what an interrupted record transaction
-    left before the boundary reads its snapshot, as a transaction's start does, and give
+def settle_journal(
+    root: int, project: Path, lock: ProjectLock, limits: JournalLimits | None = None
+) -> list[Finding]:
+    """For spec 001's write boundary, which holds the project lock `lock`: settle what an interrupted record
+    transaction left before the boundary reads its snapshot, as a transaction's start does, and give
     `record.transaction_recovered` when it restored one. `root` is the boundary's handle to the project folder,
     `project` its path, whose benchhand.toml gives the journal's bounds (`journal_limits`) when `limits` is None;
     it is read only when a journal is there to restore.
 
-    It takes `.benchhand/record-txn/lock` without waiting, the flow lock already held: a held lock is a live
-    writer that holds no flow lock, and gives `record.busy` at once, so the boundary never waits on a record
-    lock while it holds the flow lock (bhn-6rao). It releases the lock again before it returns. A project
+    It takes no lock of its own: the boundary's lock keeps every record writer out. A project
     without `.benchhand/record-txn/` has no journal, and nothing is created. A journal that can't be restored, or
     one past the bounds in force, refuses with `record.transaction_unrecoverable`, which the boundary then
     refuses its publication with; it never proceeds as if there were no journal."""
+    lock.check(project)
     with contextlib.ExitStack() as stack:
         try:
-            walk = stack.enter_context(walk_to(root, TXN_LOCK, create=False))
+            walk = stack.enter_context(walk_to(root, TXN_JOURNAL, create=False))
         except FileNotFoundError:  # no record transaction ever ran here
             return []
         except OSError as failure:
-            raise RecordError(TXN_LOCK, _write_failure(failure)) from None
-        _hold(stack, file_fence(walk.folder, _LOCK_NAME, wait=False), TXN_LOCK)
+            raise RecordError(TXN_FOLDER, _write_failure(failure)) from None
         if limits is None:  # no journal: no bound is read, and `_recover` only clears leftovers
             limits = (
                 journal_limits(project) if _exists(walk.folder, _JOURNAL_NAME) else JournalLimits.default()
             )
-        return _recover(root, walk, True, limits)
+        return _recover(root, walk, limits)
 
 
 def _hold[T](stack: contextlib.ExitStack, manager: contextlib.AbstractContextManager[T], path: str) -> T:
-    """Enter `manager` on `stack`; a lock another open holds gives `record.busy`, and a refusal of the system a
-    fixed message with its errno's name."""
+    """Enter `manager` on `stack`; a refusal of the system gives a fixed message with its errno's name."""
     try:
         return stack.enter_context(manager)
-    except BlockingIOError:
-        raise RecordError(path, "another writer holds the record transaction lock", code=BUSY) from None
-    except FenceNotRegularError:
-        raise _path_refused(path, _NOT_REGULAR) from None
     except OSError as failure:
         raise RecordError(path, _write_failure(failure)) from None
 
@@ -1906,7 +1820,7 @@ def _hold[T](stack: contextlib.ExitStack, manager: contextlib.AbstractContextMan
 
 
 def _apply(root: Path, walk: FolderWalk, writes: dict[str, str], limits: JournalLimits) -> None:
-    """Write every staged file as one transaction, under the held locks. Every target's earlier bytes are read
+    """Write every staged file as one transaction, under the project lock. Every target's earlier bytes are read
     and journalled before the first write, within `limits`: the entry bound is checked before any earlier bytes
     are read, and the bytes left of the byte bound before each read; a failure from then on rolls every target
     back before it is raised. A failure to settle after the last write keeps the journal, so the next store open
@@ -2161,8 +2075,8 @@ def _remove_flat_folder(folder: int, name: str) -> None:
 # --- recovery: the next store open
 
 
-def _recover(root: Path | int, walk: FolderWalk, flow: bool, limits: JournalLimits) -> list[Finding]:
-    """Under a writer's locks, before its own work: clear what an interrupted journal write or delete left, then
+def _recover(root: Path | int, walk: FolderWalk, limits: JournalLimits) -> list[Finding]:
+    """Under the project lock, before a writer's own work: clear what an interrupted journal write or delete left, then
     restore a journal's earlier bytes and report it. A journal that can't be read or restored, or one past
     `limits`, is never treated as absent: it refuses with `record.transaction_unrecoverable`."""
     try:
@@ -2172,9 +2086,6 @@ def _recover(root: Path | int, walk: FolderWalk, flow: bool, limits: JournalLimi
         entries = _read_journal(walk.folder, limits)
     except OSError as failure:
         raise _unrecoverable(f"the journal {_read_failure(failure)}") from None
-    if not flow and any(_is_flow_effect_target(path) for path, _ in entries):
-        # a writer that found no journal took no flow lock, and another one left it since: start again
-        raise RecordError(TXN_LOCK, "another writer left a record transaction as this one started", code=BUSY)
     _restore_all(root, entries)
     try:
         _settle(walk)

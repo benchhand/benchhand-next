@@ -65,6 +65,7 @@ from benchhand_core.record import documents
 from benchhand_core.record.model import Decision, Record
 from benchhand_core.record.rules import commitments as commitment_rules
 from benchhand_core.record.store import read_decision, save_decision
+from benchhand_core.storage import lock as lock_module
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW, PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
@@ -462,15 +463,15 @@ def test_a_folder_swapped_in_after_the_anchor_never_supplies_the_judgment(
     stale = Path(shutil.copytree(legacy, tmp_path / "stale"))
     save_decision(legacy, _gate("DR-018", "layout_freeze", Stage.layout, Status.approved, version="v2"))
     held = tmp_path / "held"
-    lock = boundary_module.flow_lock
+    lock = boundary_module._hold_lock
 
-    def swap_then_lock(fd: int) -> Any:
+    def swap_then_lock(stack: contextlib.ExitStack, at: Any) -> Any:
         if not held.exists():
             legacy.rename(held)
             stale.rename(legacy)
-        return lock(fd)
+        return lock(stack, at)
 
-    monkeypatch.setattr(boundary_module, "flow_lock", swap_then_lock)
+    monkeypatch.setattr(boundary_module, "_hold_lock", swap_then_lock)
     original, swapped_in = record_files(legacy), record_files(stale)
     outcome = migrate(boundary(legacy), hybrid, facts, shown, today=TODAY)
     assert outcome.write is None and [f.code for f in outcome.findings] == [PREVIEW_CHANGED]
@@ -879,21 +880,22 @@ def replaced_then_wait(fds, folders, name, at, data):
         sys.stdin.read()
 
 store._replace_through = replaced_then_wait
-with store.RecordTransaction(root, targets=[path]) as transaction:
+with store.RecordTransaction(root) as transaction:
     transaction.write(path, text)
 print("committed", flush=True)
 """
 """A live record writer: it replaces `path` by `text`, says `stopped`, and holds its transaction, with the
-record transaction lock, until its input closes."""
+project lock, until its input closes."""
 
 
-def test_a_migration_that_meets_a_live_record_writer_gives_record_busy_before_it_reads_or_judges(
+def test_a_migration_that_meets_a_live_record_writer_gives_storage_busy_before_it_reads_or_judges(
     legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #184 review r3, medium, as the policy change (spec 001 FR-061): a child holds a record transaction of
-    assembly.yaml, no flow effect target, mid-way with its lock. `migrate` gives exactly one record.busy with a
-    refused preview and no write: its write session's settle refuses before it reads a file or judges the
-    preview again. Every file is byte-identical."""
+    assembly.yaml mid-way, with the project lock. `migrate` waits out the lock's bound, here shortened, and gives
+    exactly one storage.busy with a refused preview and no write: its write session's lock refuses before it reads
+    a file or judges the preview again. Every file is byte-identical."""
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
     facts = facts_of(legacy)
     shown = preview(legacy, hybrid, facts)
     judged: list[str] = []
@@ -928,7 +930,7 @@ def test_a_migration_that_meets_a_live_record_writer_gives_record_busy_before_it
 
     assert outcome.write is None and not outcome.written
     assert [(finding.code, finding.path) for finding in outcome.findings] == [
-        ("record.busy", ".benchhand/record-txn/lock")
+        ("storage.busy", ".benchhand/lock")
     ]
     assert outcome.preview.status is PreviewStatus.refused
     assert judged == []
@@ -941,8 +943,8 @@ def test_a_migration_that_meets_a_live_record_writer_gives_record_busy_before_it
 
 @contextlib.contextmanager
 def stopped_record_writer(root: Path) -> Iterator[None]:
-    """A live record writer of assembly.yaml, no flow effect target, stopped mid-way with its lock and its journal
-    until the block ends; then it commits."""
+    """A live record writer of assembly.yaml, stopped mid-way with the project lock and its journal until the block
+    ends; then it commits."""
     assembly = documents.ASSEMBLY.path
     text = (root / assembly).read_text(encoding="utf-8") + "\n"
     command = [sys.executable, "-c", _STOPPED_RECORD_WRITER, str(root), assembly, text]
@@ -993,15 +995,16 @@ def unlisted_decisions(root: Path, elsewhere: Path) -> None:
 
 
 @pytest.mark.parametrize("listing", ["plain", "would-refuse"])
-def test_a_migration_that_meets_a_live_record_writer_lists_no_decision_before_its_one_record_busy(
+def test_a_migration_that_meets_a_live_record_writer_lists_no_decision_before_its_one_storage_busy(
     legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, listing: str
 ) -> None:
     """PR #184 review r4, P1 (spec 001 FR-061, spec 005 FR-081): the migration listed the decision files before
     its write session settled the record journal, so that listing could refuse first. A child holds a record
-    transaction of assembly.yaml mid-way with its lock. `migrate` gives exactly one record.busy, with a refused
-    preview and no write, and it lists no decision file and judges nothing: `would-refuse` makes the decision
-    folder a link the listing refuses, and the listing's refusal never stands in for record.busy. Every file of
-    the project is byte-identical."""
+    transaction of assembly.yaml mid-way with the project lock. `migrate` waits out the lock's bound, here
+    shortened, and gives exactly one storage.busy, with a refused preview and no write, and it lists no decision
+    file and judges nothing: `would-refuse` makes the decision folder a link the listing refuses, and the
+    listing's refusal never stands in for storage.busy. Every file of the project is byte-identical."""
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
     facts = facts_of(legacy)
     shown = preview(legacy, hybrid, facts)
     if listing == "would-refuse":
@@ -1022,7 +1025,7 @@ def test_a_migration_that_meets_a_live_record_writer_lists_no_decision_before_it
 
     assert outcome.write is None and not outcome.written
     assert [(finding.code, finding.path) for finding in outcome.findings] == [
-        ("record.busy", ".benchhand/record-txn/lock")
+        ("storage.busy", ".benchhand/lock")
     ]
     assert outcome.preview.status is PreviewStatus.refused
     assert (listed, judged) == ([], [])

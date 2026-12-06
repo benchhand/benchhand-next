@@ -140,6 +140,7 @@ def test_the_layout_matches_spec_003(tmp_path: Path) -> None:
         "managed_gitignore": ([layout.managed_gitignore], [".benchhand/.gitignore"]),
         "managed_gitattributes": ([layout.managed_gitattributes], [".benchhand/.gitattributes"]),
         "managed_files": (list(layout.managed_files), [".benchhand/.gitignore", ".benchhand/.gitattributes"]),
+        "lock": ([layout.lock], [".benchhand/lock"]),
         "state_database": ([layout.state_database], [".benchhand/state.sqlite"]),
         "state_subfolder": ([layout.state_subfolder(_STATE_DIR)], [f"$STATE/{hex32}"]),
         "state_project_file": ([layout.state_project_file(_STATE_DIR)], [f"$STATE/{hex32}/project"]),

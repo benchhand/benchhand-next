@@ -168,13 +168,13 @@ def test_the_digest_binds_the_record_and_the_project_folder(
 
 
 @pytest.mark.parametrize("listing", ["plain", "would-refuse"])
-def test_an_apply_that_meets_a_live_record_writer_gives_one_record_busy_before_any_preview_or_listing(
+def test_an_apply_that_meets_a_live_record_writer_gives_one_storage_busy_before_any_preview_or_listing(
     legacy: Path, hybrid: Flow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, listing: str
 ) -> None:
     """PR #184 review r4, P1 (spec 001 FR-075, spec 005 FR-081): an apply previewed before its write session
-    settled the record journal, so it refused with something other than record.busy. A child holds a record
-    transaction of assembly.yaml mid-way with its lock. An apply of the digest shown before it gives exactly one
-    record.busy, and neither previews, judges nor lists a decision file first; `would-refuse` makes the decision
+    settled the record journal, so it refused with something other than storage.busy. A child holds a record
+    transaction of assembly.yaml mid-way with the project lock. An apply of the digest shown before it waits out
+    the lock's bound, here shortened, and gives exactly one storage.busy, and neither previews, judges nor lists a decision file first; `would-refuse` makes the decision
     folder a link the listing refuses. Every file of the project is byte-identical."""
     target = _target(legacy, hybrid)
     digest = run_migration(legacy, PREVIEW, target, today=TODAY).result.preview.preview_sha256
@@ -197,7 +197,7 @@ def test_an_apply_that_meets_a_live_record_writer_gives_one_record_busy_before_a
 
     assert call.refused and not call.result.applied
     assert [(finding.code, finding.path) for finding in call.findings] == [
-        ("record.busy", ".benchhand/record-txn/lock")
+        ("storage.busy", ".benchhand/lock")
     ]
     assert call.result.preview.status.value == "refused"
     assert (listed, previewed) == ([], [])

@@ -6,8 +6,8 @@
 
 Every namespace change of the journal lifecycle is flushed into its folder before the step that depends on it: the
 journal's staging, naming and retirement, the generation's bump, each target's replacement, creation and removal,
-each folder made on the way, and the removal of what a killed writer left. Each test notes every `os.fsync`, rename,
-unlink, rmdir and mkdir, by the device and inode of the folder it acts in, and checks three orders (`unflushed`):
+each folder made on the way, and the removal of what a killed writer left. Each test notes every `os.fsync` or
+`F_FULLFSYNC`, rename, unlink, rmdir and mkdir, by the device and inode of the folder it acts in, and checks three orders (`unflushed`):
 
 - a change in `.benchhand/record-txn/` is flushed there before any change in another folder, so the journal is on
   disk before the first target changes, and its retirement before anything inside the discard is removed;
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fcntl
 import json
 import os
 import subprocess
@@ -35,6 +36,7 @@ from typing import Any
 import pytest
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
+from benchhand_core.storage.lock import ProjectLock
 
 from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
 
@@ -65,7 +67,7 @@ def crashing(*args, **kwargs):
     return found
 
 setattr(os, kind, crashing)
-with store.RecordTransaction(root, targets=list(plan["writes"])) as transaction:
+with store.RecordTransaction(root) as transaction:
     for path, text in plan["writes"].items():
         transaction.write(path, text)
 """
@@ -103,14 +105,22 @@ class NamespaceLog:
 
 
 def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = ()) -> NamespaceLog:
-    """Note every `os.fsync`, `os.rename`, `os.unlink`, `os.rmdir` and `os.mkdir` of this process from now on.
-    `transient` are the leftovers of a killed writer, staging folders or discards, known before the log starts."""
+    """Note every `os.fsync`, `F_FULLFSYNC`, `os.rename`, `os.unlink`, `os.rmdir` and `os.mkdir` of this process
+    from now on. `transient` are the leftovers of a killed writer, staging folders or discards, known before the log
+    starts."""
     log = NamespaceLog(transient=set(transient))
     real = {kind: getattr(os, kind) for kind in ("fsync", "rename", "unlink", "rmdir", "mkdir")}
+    real_fcntl = fcntl.fcntl
 
     def fsync(fd: int) -> None:
         log.events.append(("fsync", _folder_of(fd, None)))
         real["fsync"](fd)
+
+    def full_fsync(fd: int, command: int, *args: Any) -> Any:
+        result = real_fcntl(fd, command, *args)
+        if command == getattr(fcntl, "F_FULLFSYNC", None):  # macOS: the storage primitives' flush
+            log.events.append(("fsync", _folder_of(fd, None)))
+        return result
 
     def rename(
         source: Any, target: Any, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
@@ -145,6 +155,7 @@ def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = 
         log.events.append(("mkdir", folder, name, staging, made, made))
 
     monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(fcntl, "fcntl", full_fsync)
     monkeypatch.setattr(os, "rename", rename)
     monkeypatch.setattr(os, "unlink", removal("unlink"))
     monkeypatch.setattr(os, "rmdir", removal("rmdir"))
@@ -195,7 +206,7 @@ def _txn(root: Path) -> Path:
 
 
 def _write(root: Path, writes: dict[str, str]) -> None:
-    with store.RecordTransaction(root, targets=list(writes)) as transaction:
+    with store.RecordTransaction(root) as transaction:
         for path, text in writes.items():
             transaction.write(path, text)
 
@@ -426,7 +437,7 @@ def test_a_discard_a_killed_writer_left_unflushed_is_flushed_before_its_first_fi
     first_removal = next(index for index, event in enumerate(log.events) if event[0] == "unlink")
     assert log.events[first_removal][1] == inside
     assert ("fsync", _ident(_txn(lamp_arm))) in log.events[:first_removal]
-    assert sorted(tree(lamp_arm, store.TXN_FOLDER)) == [store.TXN_GENERATION, store.TXN_LOCK]
+    assert sorted(tree(lamp_arm, store.TXN_FOLDER)) == [store.TXN_GENERATION]
 
 
 def test_a_restore_flushes_the_journals_folder_chain_before_its_first_rename_when_the_journal_was_never_flushed(
@@ -784,8 +795,11 @@ def test_a_dangling_link_where_a_journal_or_bound_read_meets_absence_is_refused_
         assert read.errors and read.product is None
         fd = os.open(lamp_arm, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            with pytest.raises(RecordError):  # the write boundary's settle, under its flow lock
-                store.settle_journal(fd, lamp_arm)
+            with (
+                ProjectLock.hold(lamp_arm) as lock,
+                pytest.raises(RecordError),
+            ):  # the write boundary's settle
+                store.settle_journal(fd, lamp_arm, lock)
         finally:
             os.close(fd)
     assert link.is_symlink() and not (link.parent / f"gone-{link.name}").exists()
