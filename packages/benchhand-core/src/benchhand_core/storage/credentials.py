@@ -158,6 +158,10 @@ comparison's `==`, a backslash that goes on into the next line."""
 SCHEME = _class(_ALNUM_CHARS + "+.-")
 _URL_SCHEMES = frozenset("http https ws wss ftp ftps sftp file ssh git svn s3".split())
 """The URL schemes whose `://` sets no value apart after a phrase that holds a secret word."""
+_LONGEST_SCHEME = max(map(len, _URL_SCHEMES))
+_NAME_TAIL = CharClass(frozenset(), re.compile("[A-Za-z0-9_.\\-\\[\\] \t\"'`)\\\\\u0080-\U0010ffff]+"))
+"""A key's name tail: `KEY_NAME` together with the closers, so a subscript and its quotes (`api_keys["prod"]`,
+`env["K"]`) are part of the name before its operator."""
 _QUOTES = frozenset("\"'`")
 _STRING_PREFIXES = frozenset("rbfu")
 """The letters a string literal may start with before its quote (Python's `r`, `b`, `f` and `u`), as `fold`
@@ -685,7 +689,7 @@ def _assigned(scan: Scan, start: int, end: int) -> int | None:
     folded text), then whitespace and closers, a separator, and whitespace and openers: so a value on the next
     line, after a separator that ends its own, starts there. None otherwise, or when the name has a blank in it
     and its last word is a URL scheme before `://`: a phrase, then a URL, not a value."""
-    name_end = scan.run_end(KEY_NAME, end, folded=True)
+    name_end = scan.run_end(_NAME_TAIL, end, folded=True)
     at = scan.gap(name_end, _CLOSERS)
     found = _separator(scan, at)
     if found is None:
@@ -699,6 +703,8 @@ def _assigned(scan: Scan, start: int, end: int) -> int | None:
 def _phrase_url(scan: Scan, end: int, colon: int) -> bool:
     """Whether the name from `end` to the `:` at `colon` has a blank in it and ends with a URL scheme."""
     scheme = scan.run_start(SCHEME, colon, folded=True)
+    if colon - scheme > _LONGEST_SCHEME:
+        return False  # no URL scheme is that long; no slice is copied, so a long run costs one lookup
     return scan.run_end(IDENTIFIER, end, folded=True) < colon and scan.folded[scheme:colon] in _URL_SCHEMES
 
 
@@ -720,8 +726,14 @@ def _labelled(scan: Scan, start: int, end: int) -> Span | None:
 
 
 def _ordinary(scan: Scan, start: int, end: int) -> bool:
-    """Whether the needle at `start:end` lies inside one of the `_ORDINARY` words, the whole run of letters."""
-    first, last = scan.run_start(LETTERS, start, folded=True), scan.run_end(LETTERS, end, folded=True)
+    """Whether the needle at `start:end` lies inside one of the `_ORDINARY` words, compared on the whole name
+    segment `_boundary` cuts around it (whole-label matching): so `hockeyPuck` is `hockey` then `Puck`."""
+    text, first, last = scan.text, start, end
+    while first > 0 and start - first <= _LONGEST_ORDINARY and not _boundary(text, first):
+        first -= 1
+    while last < len(text) and last - end <= _LONGEST_ORDINARY and not _boundary(text, last):
+        last += 1
+    scan.work += 4 * (last - first) + 2
     if last - first > _LONGEST_ORDINARY:
         return False
     word = scan.folded[first:last]
@@ -864,6 +876,22 @@ class PrivateKey:
                 yield body, stop
 
 
+def _properties(scan: Scan, at: int) -> int:
+    """`at`, moved past any YAML 1.2 node properties (section 6.9) and the blanks after each: a tag (verbatim
+    `!<...>`, `!!x`, `!h!x`, `!x` or `!`) or an anchor (`&x`). Each step reads characters once."""
+    text = scan.text
+    while at < len(text) and text[at] in "!&":
+        start = at
+        if text.startswith("!<", at):
+            close = text.find(">", at)
+            at = len(text) if close < 0 else close + 1
+        else:
+            at = scan.run_end(NONSPACE, at)
+        scan.work += at - start
+        at = scan.run_end(SPACE, at, folded=True)
+    return at
+
+
 @dataclass(frozen=True, slots=True)
 class KubernetesSecret:
     """In a text that holds a Kubernetes `kind: Secret`, everything after its first `data` or `stringData` key's
@@ -888,7 +916,8 @@ class KubernetesSecret:
         found = _separator(scan, scan.gap(at, _CLOSERS))
         if found is None:
             return False
-        at = scan.skip(scan.run_end(SPACE, found[1], folded=True), _QUOTES, 1)
+        at = _properties(scan, scan.run_end(SPACE, found[1], folded=True))
+        at = scan.skip(at, _QUOTES, 1)
         end = at + len(secret)
         return scan.folded.startswith(secret, at) and (
             end >= len(scan.text) or scan.folded[end] not in _WORD_CHARS
@@ -907,7 +936,7 @@ class CurlUser:
         text = scan.text
         for needle in self.needles:
             for at in scan.occurrences(needle, False):
-                if at > 0 and text[at - 1] not in _WHITESPACE:
+                if at > 0 and text[at - 1] not in _CURL_BEFORE:
                     continue
                 value = at + len(needle)
                 value = value + 1 if text.startswith("=", value) else scan.run_end(BLANK, value)
@@ -946,11 +975,76 @@ class Option:
                 ):
                     continue
                 name_end = scan.run_end(WORD, name, folded=True)
-                value = scan.run_end(BLANK, name_end, folded=True)
-                if value == name_end or value >= len(text) or text[value] in _BREAKS:
-                    continue
-                if scan.names_secret(name, name_end) and (dropped := _dropped(scan, at, value)) is not None:
-                    yield dropped
+                if scan.names_secret(name, name_end):
+                    yield at, max(name_end, len(text))
+
+
+_TOKEN_CHARS = frozenset(_ALNUM_CHARS + "_-.")
+_CURL_BEFORE = _WHITESPACE + "\"'`"
+"""What may stand before curl's `-u`: whitespace, or a quote (`\"-u\" 'user:secret'`)."""
+
+
+def _token_edge(text: str, at: int) -> bool:
+    """Whether a command-line token may start or end at `at`: at either end, or beside a character no token
+    word holds (a blank, a quote, a bracket, `/`, `=`, `;`, `|`)."""
+    return at <= 0 or at >= len(text) or text[at - 1] not in _TOKEN_CHARS or text[at] not in _TOKEN_CHARS
+
+
+@dataclass(frozen=True, slots=True)
+class ToolFlag:
+    """A tool that takes a secret by a flag of its own: one of `tools` as a whole token or a path's basename (in
+    any case), and one of `flags` (in its own case: `-p` isn't `-P`) at a token's start anywhere in the same text,
+    glued to its value or not. `also`: a word the text must hold too (`login`, so `docker run -p` is no hit).
+    `slash`: any token of the form `user/secret` counts as the flag (Oracle's `sqlplus user/secret@db`)."""
+
+    ids: tuple[str, ...]
+    tools: tuple[str, ...]
+    flags: tuple[str, ...] = ()
+    also: str | None = None
+    slash: bool = False
+
+    @property
+    def needles(self) -> tuple[str, ...]:
+        return self.tools
+
+    def spans(self, scan: Scan) -> Iterator[Span]:
+        tool = next(self._tools(scan), None)
+        if tool is None or (self.also is not None and scan.next(self.also, 0, True) < 0):
+            return
+        if any(self._flagged(scan)):
+            yield tool, len(scan.text)
+
+    def _tools(self, scan: Scan) -> Iterator[int]:
+        text = scan.text
+        for needle in self.tools:
+            for at in scan.occurrences(needle, True):
+                if (at == 0 or text[at - 1] not in _TOKEN_CHARS) and _token_edge(text, at + len(needle)):
+                    yield at
+
+    def _flagged(self, scan: Scan) -> Iterator[bool]:
+        text = scan.text
+        for flag in self.flags:
+            for at in scan.occurrences(flag, False):
+                if at == 0 or text[at - 1] not in _TOKEN_CHARS:
+                    yield True
+        if self.slash:
+            for at in scan.occurrences("/", False):
+                if 0 < at < len(text) - 1 and text[at - 1] in _WORD_CHARS and text[at + 1] not in _WHITESPACE:
+                    yield True
+
+
+@dataclass(frozen=True, slots=True)
+class PassArgument:
+    """OpenSSL's `pass:<secret>` argument form (openssl-passphrase-options(1)), at a word's start."""
+
+    ids: tuple[str, ...]
+    needles: tuple[str, ...] = ("pass:",)
+
+    def spans(self, scan: Scan) -> Iterator[Span]:
+        for needle in self.needles:
+            for at in scan.occurrences(needle, True):
+                if (at == 0 or scan.text[at - 1] not in _TOKEN_CHARS) and at + len(needle) < len(scan.text):
+                    yield at, len(scan.text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1373,6 +1467,56 @@ _VENDORS: tuple[Rule, ...] = (
 )
 """Vendor keys set under the vendor's name."""
 
+_TOOL_IDS = ("generic-api-key",)
+_MYSQL = (
+    "mysql",
+    "mysqladmin",
+    "mysqldump",
+    "mysqlimport",
+    "mysqlshow",
+    "mysqlcheck",
+    "mysqlslap",
+    "mariadb",
+)
+_LDAP = ("ldapsearch", "ldapadd", "ldapmodify", "ldapdelete", "ldapmodrdn", "ldapcompare", "ldapwhoami")
+_MONGO = ("mongo", "mongosh", "mongodump", "mongorestore", "mongoexport", "mongoimport", "mongostat")
+_TOOL_FLAGS: tuple[Rule, ...] = (
+    # sshpass(1) `-p <secret>`.
+    ToolFlag(_TOOL_IDS, ("sshpass",), ("-p",)),
+    # MySQL 8.4 and MariaDB clients: `-p<secret>`, glued (`-P` is the port).
+    ToolFlag(_TOOL_IDS, (*_MYSQL, "mariadb-admin", "mariadb-dump"), ("-p",)),
+    # redis-cli `-a <secret>`, `--pass <secret>`.
+    ToolFlag(_TOOL_IDS, ("redis-cli",), ("-a", "--pass")),
+    # OpenLDAP clients `-w <secret>`; ldappasswd also `-s` and `-a`.
+    ToolFlag(_TOOL_IDS, _LDAP, ("-w",)),
+    ToolFlag(_TOOL_IDS, ("ldappasswd",), ("-w", "-s", "-a")),
+    # sqlcmd and bcp `-P`, ipmitool `-P`, zip and unzip `-P`.
+    ToolFlag(_TOOL_IDS, ("sqlcmd", "bcp", "ipmitool", "zip", "unzip"), ("-P",)),
+    # 7-Zip and RAR `-p<secret>`.
+    ToolFlag(_TOOL_IDS, ("7z", "7za", "7zz", "rar", "unrar"), ("-p",)),
+    # Registry logins: `docker login -p`, and the same for podman, buildah, skopeo, helm and nerdctl; `az login -p`.
+    ToolFlag(_TOOL_IDS, ("docker", "podman", "buildah", "skopeo", "helm", "nerdctl", "az"), ("-p",), "login"),
+    # The MongoDB tools and cqlsh `-p <secret>`.
+    ToolFlag(_TOOL_IDS, (*_MONGO, "mongotop", "mongofiles", "cqlsh"), ("-p",)),
+    # smbclient and rpcclient `-U user%secret`; lftp `-u user,secret`; htpasswd `-b` (batch, secret given).
+    ToolFlag(_TOOL_IDS, ("smbclient", "rpcclient"), ("-U",)),
+    ToolFlag(_TOOL_IDS, ("lftp",), ("-u",)),
+    ToolFlag(_TOOL_IDS, ("htpasswd",), ("-b", "-nb", "-bc", "-cb")),
+    # curl `-E`/`--cert <cert:secret>` and `-U`/`--proxy-user <user:secret>`.
+    ToolFlag(_TOOL_IDS, ("curl",), ("-E", "--cert", "-U", "--proxy-user")),
+    # keytool's store and key secrets (`storepass` holds no secret word the label rows read).
+    ToolFlag(
+        _TOOL_IDS,
+        ("keytool",),
+        ("-storepass", "-srcstorepass", "-deststorepass", "-keypass", "-srckeypass", "-destkeypass"),
+    ),
+    # FreeRDP `/p:<secret>`.
+    ToolFlag(_TOOL_IDS, ("xfreerdp", "wlfreerdp", "sdl-freerdp", "freerdp"), ("/p:",)),
+    # Oracle's sqlplus, sqlldr, expdp, impdp and rman take `user/secret@db`.
+    ToolFlag(_TOOL_IDS, ("sqlplus", "sqlldr", "expdp", "impdp", "rman"), slash=True),
+)
+"""The tool-flag table (bhn-gqey.3, Q6). The `pg_dump`-style tools take no secret flag: their `-p` is the port."""
+
 _STRUCTURED: tuple[Rule, ...] = (
     # RFC 9110 `Authorization: <scheme> <credentials>`, and `Proxy-Authorization`.
     Authorization(("curl-auth-header",)),
@@ -1380,8 +1524,12 @@ _STRUCTURED: tuple[Rule, ...] = (
     Authorization(("curl-auth-header",), ("bearer",), standalone=True),
     # curl's `-u`/`--user <user:secret>`.
     CurlUser(("curl-auth-user",)),
-    # A command-line option that names a secret, then blanks and its value: `--api-key <value>`.
+    # A command-line option that names a secret, quoted or not, with or without its value: `--api-key <value>`.
     Option(("generic-api-key",)),
+    # OpenSSL's `pass:<secret>` argument (openssl-passphrase-options(1)), at a word's start, for any tool.
+    PassArgument(("generic-api-key",)),
+    # Tools that take a secret by a flag of their own, each from its own manual.
+    *_TOOL_FLAGS,
     # RFC 7468 and RFC 4880 private keys.
     PrivateKey(("private-key",)),
     # A Kubernetes Secret manifest's `data:` or `stringData:`.
