@@ -1178,6 +1178,19 @@ def test_the_state_root_allows_the_database_files_by_name_only(
     assert sorted(os.listdir(project / ".benchhand")) == names
 
 
+def test_a_public_route_never_reaches_the_reset_intent(
+    anchor: ProjectAnchor, project: Path, tmp_path: Path
+) -> None:
+    """T-C8d: the reset intent is the state module's own name; a public create or replace of it refuses with
+    `_NO_ACCESS` and leaves nothing."""
+    with _root(anchor, RootName.state) as state:
+        for refusal in (state.create_file("state.sqlite.reset"), state.replace("state.sqlite.reset", b"x")):
+            _refused(refusal, tmp_path, ".benchhand/state.sqlite.reset")
+            assert isinstance(refusal, PathRefusal)
+            assert storage_paths._NO_ACCESS in refusal.finding.message
+    assert "state.sqlite.reset" not in os.listdir(project / ".benchhand")
+
+
 @pytest.mark.parametrize("legacy_record", [False, True])
 def test_the_legacy_record_is_a_read_only_root_only_with_the_flag(
     project: Path, tmp_path: Path, legacy_record: bool

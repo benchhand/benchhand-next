@@ -971,6 +971,43 @@ def test_in_project_the_folder_fix_names_the_folder_and_every_file_is_still_chec
     assert connects == []
 
 
+class _AncestryPasses:
+    """`storage.ancestry` as `state.py` sees it, with the chain check passing: the seam that puts the case past the
+    ancestry walk, so `.benchhand/`'s own check is what refuses (ruling 4)."""
+
+    def __init__(self, real: object) -> None:
+        self._real = real
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._real, name)
+
+    @staticmethod
+    def check(chain: object) -> None:
+        del chain
+
+
+def test_in_project_the_folder_only_refusal_gives_the_folder_fix_by_value(
+    project: Path, opened: list[StateOpening], connects: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ruling 4: past the ancestry walk, a 0775 `.benchhand/` with only safe files refuses with the in-project
+    folder fix, by value, before SQLite; a retry once the folder is fixed opens."""
+    _database(_open(opened, project)).close()
+    folder = project / ".benchhand"
+    folder.chmod(0o775)
+    monkeypatch.setattr(state, "ancestry", _AncestryPasses(state.ancestry))
+    connects.clear()
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert opening.findings[-1].message.endswith(
+        "Remove group and other write access, and any access-control entry that grants write, from .benchhand/."
+    )
+    assert "Remove these files" not in opening.findings[-1].message
+    assert connects == []
+    monkeypatch.undo()
+    folder.chmod(0o755)
+    _database(_open(opened, project)).close()
+
+
 def test_state_another_user_owns_is_state_unsafe(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str]
 ) -> None:
