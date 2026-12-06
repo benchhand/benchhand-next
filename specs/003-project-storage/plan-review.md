@@ -6,6 +6,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Plan-level review: Project storage (checklist, critique and security)
 
+_Dated record of an earlier review. [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any lease, fence, pin, no-follow, private-mode (0600, 0700, umask), redaction or URL-userinfo-warning mechanism named below, and the spec, research and data model govern. The text stays as history._
+
 ### Requirements checklists
 
 | Checklist | Pass | Fail |
@@ -16,7 +18,7 @@ SPDX-License-Identifier: MPL-2.0
 | **Total** | **13** | **17** |
 
 - **API and contract passes:** descriptor completeness (FR-050). Shared middleware ownership (FR-051-053). Refusal shape and findings order (FR-052). Staged build identity and canonical digest (FR-015, FR-054). Legacy manifest compatibility (FR-005, FR-007, FR-013). Failures: C3, C6, C7.
-- **Security passes:** byte hashing rather than file metadata (FR-009); no credit for scratch and no pass for absent bytes (FR-011, FR-012, FR-037); audit entries never feed decisions (FR-044, FR-053). Failures: S1 to S9.
+- **Security passes:** byte hashing rather than file metadata (FR-009); no credit for scratch and no pass for absent bytes (FR-011, FR-012, FR-037); decisions never use audit (FR-044, FR-053). Failures: S1-S9.
 - **Storage lifecycle passes:** zone and legacy boundaries (FR-001-005). Consistent junk rules (FR-017-018). No-freeze baseline (FR-021). Disposable database and recovery (FR-039-043). Changed-record refusal and rebuild action (FR-019). Failures: C1, C2, C4, C5, C8.
 
 ### Findings
@@ -27,7 +29,7 @@ Paths below are relative to `specs/003-project-storage/`. Security findings conc
 |---|---|---|---|---|
 | C1 | High | `research.md:121`, `spec.md:397` | The version, label claim, and carried checks publish separately, contradicting the promised failure behavior. An interruption can expose a version without its claim or checks. | Define the commit point, when readers may use the version, and recovery or retry after interruption at each publish boundary. |
 | C2 | High | `spec.md:353`, `spec.md:424`, `research.md:215` | A seal snapshots the whole authored record, but default clone rules can omit model source and supplied files. Checkout text conversion can also invalidate byte hashes. | Separate required authored snapshot members from optional generated binaries. Align managed rules and clone criteria, including byte-preserving checkout. |
-| S1 | High | `spec.md:331`, `data-model.md:47`, `research.md:127` | The no-symlink rule covers only the way to a bundle. Member paths, snapshot reads and concurrent path replacement during writes and cleanup have no rule. CWE-22, CWE-59, CWE-367. | Define allowed roots, relative paths, and regular-file rules. Require root-relative operations that cannot follow substituted paths, including for legacy reads. |
+| S1 | High | `spec.md:331`, `data-model.md:47`, `research.md:127` | The no-symlink rule covers only the way to a bundle. It leaves member paths, snapshot reads and concurrent path replacement during writes and cleanup open. CWE-22, CWE-59, CWE-367. | Define allowed roots, relative paths, and regular-file rules. Require root-relative operations that cannot follow substituted paths, including for legacy reads. |
 | S2 | High | `spec.md:383`, `spec.md:392`, `research.md:130` | The plan does not expressly rehash staged outputs as sealed or establish which writers may produce evidence. Matching hashes alone do not establish the producer. CWE-345, CWE-367. | Hash the bytes being published, bind staged checks to trusted writers and verified inputs through restart, and deny credit when trust cannot be established. Do not use audit as the trust source. |
 | S3 | High | `spec.md:447`, `research.md:74` | Collection can race a writer before its first durable reference, or miss a copy-based reference created after scanning. CWE-362, CWE-367. | Protect objects from `put` through durable publication, including copy fallback and operation without SQLite. Add a collector-versus-publisher race case. |
 | C3 | Medium | `data-model.md:67`, `data-model.md:120` | `version.parts` promises outputs per part, but the manifests do not associate outputs with parts. | Specify the persisted association or a deterministic rule, including legacy versions and assembly-wide outputs. |

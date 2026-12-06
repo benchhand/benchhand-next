@@ -5,6 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Analyze: Record model extensions
 
+_Dated record of an earlier review. [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any no-follow resolution, separate writer lock or URL-userinfo warning named below (FreeCAD pins are unaffected), and the spec, research and data model govern. The text stays as history._
+
 **Date**: 2026-11-28 | **Spec**: [spec.md](spec.md) | **Plan**: [plan.md](plan.md) | **Molecule**: `bhn-mol-st6`,
 implement step `bhn-mol-t0l`, analyze step `bhn-mol-z3c`
 

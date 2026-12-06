@@ -5,6 +5,8 @@ SPDX-License-Identifier: MPL-2.0
 
 # Analyze check: 003-project-storage
 
+_Dated record of an earlier review. [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 spec cut supersede any lease, fence, pin, no-follow, private-mode (0600, 0700, umask), redaction or URL-userinfo-warning mechanism named below, and the spec, research and data model govern. The text stays as history._
+
 Reviewer: GPT-6.2-sol, read-only (run `8810f26b`). The analyze fix pass applies the high and medium findings; lows go to the spec's review-low bead.
 
 **Blocked.** The live graph matches the committed graph, but publication, collection, and recovery still have unresolved correctness gaps. Review only; no files or beads changed.

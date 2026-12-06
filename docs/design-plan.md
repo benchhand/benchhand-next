@@ -608,7 +608,7 @@ Every phase ends at a review gate, and each gate is a release candidate ([docs/r
 ## Verification
 
 - **Behavioural parity.** The test cases from every `cad-agent` per-skill suite are ported as acceptance fixtures against the new APIs, and they pass.
-- **Contracts.** The codegen drift check is clean. A schema diff against the last release flags a breaking change without its version bump (a minor bump on a 0.x contract, ADR-0026 cut 13). The runtime validators reject a malformed message at every boundary (provider, MCP, record, preview host), and the generated conformance examples round-trip through every built-in provider.
+- **Contracts.** The codegen drift check is clean. A schema diff against the last release flags a breaking change without its version bump (a minor bump on a 0.x contract while benchhand is pre-release, ADR-0026 cut 13). The runtime validators reject a malformed message at every boundary (provider, MCP, record, preview host), and the generated conformance examples round-trip through every built-in provider.
 - **Golden end-to-end.** `examples/lamp-arm` goes from GROUND to RELEASE through MCP tools only, driven by a scripted MCP client.
   - It is run once per capability profile: chat only (the release gate, ADR-0018), Apps, tasks.
   - The STEP, drawings, EBOM and verification must match the `cad-agent` baseline.

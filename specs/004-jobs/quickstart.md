@@ -64,7 +64,8 @@ Expected, after a staging build is killed and the service starts again (SC-006):
 
 - the killed build's folder is gone;
 - the folder of a running job stays;
-- a folder with `.complete` stays, although its job ended;
+- a folder with `build.json` stays, although its job ended;
+- the removal runs under spec 003's project lock, and a lock wait that times out keeps the folder and names it in the start report with `storage.busy` (FR-052);
 - a folder the service can't judge stays, and the start report names it;
 - every file under `.benchhand/sealed/` has the same sha256 as before.
 
