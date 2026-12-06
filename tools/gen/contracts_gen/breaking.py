@@ -475,7 +475,9 @@ def _dependent_schemas(old: dict[str, Any], new: dict[str, Any], pointer: str) -
     needs = old.get("dependentRequired", {})
     for name in sorted(before.keys() - after.keys()):
         yield BreakingChange(
-            f"{pointer}/dependentSchemas/{_escape(name)}", "unproven-change", f"dependentSchemas entry {name!r} was removed"
+            f"{pointer}/dependentSchemas/{_escape(name)}",
+            "unproven-change",
+            f"dependentSchemas entry {name!r} was removed",
         )
     for name, schema in after.items():
         location = f"{pointer}/dependentSchemas/{_escape(name)}"
