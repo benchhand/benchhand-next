@@ -50,7 +50,7 @@ from benchhand_core.jobs.supervisor import ENVIRONMENT_VARIABLE
 STDERR_RING_BYTES = 64 * 1024  # STUB(bhn-mol-psm3.7): providers.stderr_ring_bytes, research R9's default
 STDERR_TAIL_BYTES = 4 * 1024  # STUB(bhn-mol-psm3.7): providers.stderr_tail_bytes, research R9's default
 TEARDOWN_SECONDS = 5.0  # from the kill to the supervisor's reap; past it the teardown raises
-READER_SECONDS = 4.0  # how long kill() waits for the stderr reader: half for end of file, then a drain
+READER_SECONDS = 8.0  # how long kill() waits for the stderr reader: half for end of file, then a drain
 _POLL_SECONDS = 0.01  # between two non-blocking reaps
 
 # Research R17: passed on when set in the host's own environment.

@@ -280,8 +280,11 @@ def test_the_provider_is_dead_when_kill_or_close_returns(
         watch = os.dup(provider.stdout.fileno())  # close() closes the caller's copy
         try:
             SUPERVISOR_STATES[state](family)
+            started = time.monotonic()
             getattr(provider, ending)()
-            assert ended_now(watch), "a process of the provider's family outlived the teardown"
+            took = time.monotonic() - started
+            alive = [name for name in ("provider", "child") if running(getattr(family, name))]
+            assert ended_now(watch), f"the family outlived the teardown ({took:.2f} s, alive: {alive})"
         finally:
             os.close(watch)
         assert not running(family.provider), "the provider outlived the teardown"
