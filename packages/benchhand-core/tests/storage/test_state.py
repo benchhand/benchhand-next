@@ -11,6 +11,7 @@ import errno
 import fcntl
 import os
 import sqlite3
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -89,6 +90,13 @@ def _refusal(opening: StateOpening, reason: StateUnavailableReason) -> StateUnav
 
 def _codes(opening: StateOpening) -> list[tuple[str, str]]:
     return [(finding.code, finding.severity.value) for finding in opening.findings]
+
+
+def _refused_codes(reason: StateUnavailableReason) -> list[tuple[str, str]]:
+    """The one finding of a refusal for `reason`: a path refused is an error, any other reason an info."""
+    if reason is StateUnavailableReason.path_refused:
+        return [("storage.path_refused", "error")]
+    return [("state.unavailable", "info")]
 
 
 def _tables(database: StateDatabase) -> set[str]:
@@ -200,6 +208,14 @@ def test_a_table_is_registered_once() -> None:
 
 def _torn(path: Path) -> None:
     path.write_bytes(b"not a database, torn mid-write " * 64)
+
+
+def _record_file(project: Path) -> Path:
+    """A record file of the project, which no state database open may read, reset or delete (FR-040)."""
+    record = project / "design" / "product.yaml"
+    record.parent.mkdir()
+    record.write_text("name: the product\n")
+    return record
 
 
 def _unknown_version(path: Path) -> None:
@@ -414,6 +430,63 @@ def test_an_empty_project_file_is_a_create_that_stopped(project: Path, opened: l
     assert layout.state_project_file(state_dir).read_text() == f"{project.resolve()}\n"
 
 
+def test_a_database_linked_into_another_projects_subfolder_is_refused(
+    tmp_path: Path, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """FR-042: this project's marker vouches only for its own subfolder, so a database entry that resolves
+    into another project's subfolder is refused and that project's rows are kept."""
+    state_dir = tmp_path / "state"
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    theirs = _database(_open(opened, two, state_dir))
+    theirs.connection.execute("INSERT INTO object_uses VALUES ('a', 'b')")
+    theirs.close()
+    _database(_open(opened, one, state_dir)).close()
+    mine = ProjectLayout(one.resolve()).moved_state_database(state_dir)
+    for name in (mine.name, *_SIDECARS):
+        mine.with_name(name).unlink(missing_ok=True)
+    other = ProjectLayout(two.resolve()).moved_state_database(state_dir)
+    mine.symlink_to(Path("..") / other.parent.name / other.name)
+    connects.clear()
+    opening = _open(opened, one, state_dir)
+    _refusal(opening, StateUnavailableReason.path_refused)
+    assert _codes(opening) == [("storage.path_refused", "error")]
+    assert connects == []
+    connection = sqlite3.connect(other)
+    try:
+        assert connection.execute("SELECT * FROM object_uses").fetchall() == [("a", "b")]
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("through", ["subfolder", "database"])
+def test_a_state_directory_above_the_project_never_reaches_back_into_it(
+    project: Path, tmp_path: Path, opened: list[StateOpening], connects: list[str], through: str
+) -> None:
+    """FR-042: with the state directory an ancestor of the project, neither this project's subfolder nor its
+    database entry may resolve back inside the project."""
+    record = _record_file(project)
+    before = record.read_bytes()
+    subfolder = ProjectLayout(project.resolve()).state_subfolder(tmp_path)
+    if through == "subfolder":
+        (project / "hidden").mkdir()
+        subfolder.symlink_to(project / "hidden")
+        reason = StateUnavailableReason.inside_project
+    else:
+        subfolder.mkdir()
+        (subfolder / "project").write_bytes(os.fsencode(project.resolve()) + b"\n")
+        (subfolder / "state.sqlite").symlink_to(record)
+        reason = StateUnavailableReason.path_refused
+    entries = sorted(project.rglob("*"))
+    opening = _open(opened, project, tmp_path)
+    _refusal(opening, reason)
+    assert _codes(opening) == [("storage.path_refused", "error")]
+    assert connects == [] and record.read_bytes() == before
+    assert sorted(project.rglob("*")) == entries
+    assert str(tmp_path) not in opening.findings[0].model_dump_json()
+
+
 # FR-063's boundary.
 
 
@@ -437,7 +510,7 @@ def test_a_linked_machine_folder_is_refused_before_any_open(
     opening = _open(opened, project)
     _refusal(opening, StateUnavailableReason.path_refused)
     assert _codes(opening) == [("storage.path_refused", "error")]
-    assert opening.findings[0].path == ".benchhand/state.sqlite"
+    assert opening.findings[0].path == ".benchhand"
     assert connects == [] and list(outside.iterdir()) == []
 
 
@@ -460,6 +533,66 @@ def test_a_database_that_is_not_a_regular_file_is_unavailable(
     (project / ".benchhand" / "state.sqlite").mkdir(parents=True)
     _refusal(_open(opened, project), StateUnavailableReason.io_error)
     assert connects == []
+
+
+@pytest.mark.parametrize(
+    ("target", "reason"),
+    [
+        ("../design/product.yaml", StateUnavailableReason.path_refused),
+        ("product.yaml", StateUnavailableReason.io_error),
+    ],
+    ids=["leads-out", "in-folder"],
+)
+def test_a_database_alias_of_a_record_file_is_never_opened_or_reset(
+    project: Path,
+    opened: list[StateOpening],
+    connects: list[str],
+    target: str,
+    reason: StateUnavailableReason,
+) -> None:
+    """FR-040, FR-063: `state.sqlite` as a link, whether it leads out of `.benchhand/` or not, is refused
+    before SQLite opens it, so the file it names is never read as a damaged database and deleted."""
+    record = _record_file(project)
+    machine = project / ".benchhand"
+    machine.mkdir()
+    if target == "product.yaml":
+        record = record.replace(machine / "product.yaml")
+    before = record.read_bytes()
+    (machine / "state.sqlite").symlink_to(target)
+    opening = _open(opened, project)
+    _refusal(opening, reason)
+    assert _codes(opening) == _refused_codes(reason)
+    assert opening.findings[0].path == ".benchhand/state.sqlite"
+    assert connects == [] and record.read_bytes() == before
+    assert (machine / "state.sqlite").is_symlink()
+
+
+def test_a_fifo_sidecar_is_unavailable(
+    project: Path, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """FR-063: a sidecar that isn't a regular file is never handed to SQLite, which would block on it."""
+    (project / ".benchhand").mkdir()
+    os.mkfifo(project / ".benchhand" / "state.sqlite-wal")
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.io_error)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    assert opening.findings[0].path == ".benchhand/state.sqlite-wal"
+    assert connects == []
+
+
+@pytest.mark.parametrize("sidecar", _SIDECARS)
+def test_a_sidecar_that_leads_out_is_refused_and_its_target_kept(
+    project: Path, tmp_path: Path, opened: list[StateOpening], connects: list[str], sidecar: str
+) -> None:
+    """FR-063: each sidecar is checked like the database, so SQLite never writes through one to elsewhere."""
+    target, before = _target(tmp_path)
+    (project / ".benchhand").mkdir()
+    (project / ".benchhand" / sidecar).symlink_to(target)
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.path_refused)
+    assert _codes(opening) == [("storage.path_refused", "error")]
+    assert opening.findings[0].path == f".benchhand/{sidecar}"
+    assert connects == [] and target.read_bytes() == before
 
 
 @pytest.mark.parametrize("which", ["subfolder", "project"])
@@ -651,22 +784,42 @@ def _project_lock_free(project: Path) -> bool:
     return True
 
 
-def test_a_reset_holds_the_project_lock(
+def _folder_handle(project: Path) -> int:
+    """A handle of its own on `.benchhand/`, whose flock conflicts with the open gate's."""
+    return os.open(ProjectLayout(project).machine, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def _gate_shared_refused(project: Path) -> bool:
+    """Whether another opener would wait at the open gate now."""
+    probe = _folder_handle(project)
+    try:
+        fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(probe)
+    return False
+
+
+def test_a_reset_holds_the_project_lock_and_the_open_gate_exclusively(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
 ) -> None:
-    """While a reset unlinks names it holds the project lock, and the sidecars go before the file."""
+    """While a reset unlinks names it holds the project lock, no opener can take even the shared gate, and
+    the sidecars go before the file."""
     path = ProjectLayout(project).state_database
     path.parent.mkdir()
     _torn(path)
     for name in _SIDECARS:
         path.with_name(name).write_bytes(b"stale sidecar")
     lock_free: list[bool] = []
+    shared_refused: list[bool] = []
     unlinked: list[str] = []
     real_unlink = os.unlink
 
     def unlinking(name: Path, *args: object, **kwargs: object) -> None:
         unlinked.append(Path(name).name)
         lock_free.append(_project_lock_free(project))
+        shared_refused.append(_gate_shared_refused(project))
         real_unlink(name, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(state.os, "unlink", unlinking)
@@ -674,9 +827,10 @@ def test_a_reset_holds_the_project_lock(
     monkeypatch.undo()
     assert _codes(opening) == [("state.database_reset", "info")]
     assert lock_free == [False] * 4
+    assert shared_refused == [True] * 4
     # The sidecars go first, so no moment has a sidecar without the file it belongs to.
     assert unlinked == [*_SIDECARS, "state.sqlite"]
-    assert _project_lock_free(project)
+    assert _project_lock_free(project) and not _gate_shared_refused(project)
 
 
 def test_a_reset_that_cant_take_the_project_lock_is_unavailable_and_keeps_the_file(
@@ -691,7 +845,91 @@ def test_a_reset_that_cant_take_the_project_lock_is_unavailable_and_keeps_the_fi
         opening = _open(opened, project)
     _refusal(opening, StateUnavailableReason.locked)
     assert _codes(opening) == [("state.unavailable", "info")]
+    assert opening.findings[0].path == ".benchhand/lock"
     assert path.read_bytes() == b"not a database, torn mid-write " * 64
+
+
+def test_a_reset_runs_under_the_project_lock_its_caller_holds(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """FR-069: a caller that holds the project lock passes it down, and the reset takes no second lock, which
+    would wait for its own holder."""
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.1)
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    with lock_module.ProjectLock.hold(project) as held:
+        opening = storage_registry().open(ProjectLayout(project), project_lock=held)
+        opened.append(opening)
+        assert not _project_lock_free(project)
+    assert _codes(opening) == [("state.database_reset", "info")]
+    _database(opening)
+
+
+def test_a_project_lock_passed_down_from_another_project_is_a_programming_error(
+    project: Path, tmp_path: Path, opened: list[StateOpening]
+) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    with lock_module.ProjectLock.hold(other) as held, pytest.raises(ValueError, match="its own project"):
+        opened.append(storage_registry().open(ProjectLayout(project), project_lock=held))
+    assert path.read_bytes() == b"not a database, torn mid-write " * 64
+
+
+def test_a_record_file_aliased_in_while_the_reset_waits_for_the_lock_is_kept(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """FR-040: the folder and the files are checked again once the lock is held, so a link put under the
+    name during the wait is refused, and the record file it names is never deleted."""
+    record = _record_file(project)
+    before = record.read_bytes()
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    real_take = lock_module._take
+
+    def swapping_then_taking(fd: int) -> None:
+        if not path.is_symlink():
+            path.unlink()
+            path.symlink_to(Path("..") / "design" / "product.yaml")
+        real_take(fd)
+
+    monkeypatch.setattr(lock_module, "_take", swapping_then_taking)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.path_refused)
+    assert _codes(opening) == [("storage.path_refused", "error")]
+    assert opening.findings[0].path == ".benchhand/state.sqlite"
+    assert record.read_bytes() == before and path.is_symlink()
+
+
+@pytest.mark.parametrize(
+    ("lock", "reason"),
+    [("leads-out", StateUnavailableReason.path_refused), ("loop", StateUnavailableReason.io_error)],
+)
+def test_a_lock_path_failure_names_the_project_lock(
+    project: Path, tmp_path: Path, opened: list[StateOpening], lock: str, reason: StateUnavailableReason
+) -> None:
+    """A reset's lock failure names `.benchhand/lock` in the project, also for a database in a state
+    directory, and a link loop on the lock's path is a refusal, not an exception."""
+    state_dir = tmp_path / "state"
+    _database(_open(opened, project, state_dir)).close()
+    database = ProjectLayout(project.resolve()).moved_state_database(state_dir)
+    _torn(database)
+    lock_path = project / ".benchhand" / "lock"
+    lock_path.parent.mkdir()
+    lock_path.symlink_to(tmp_path / "elsewhere" if lock == "leads-out" else lock_path)
+    opening = _open(opened, project, state_dir)
+    _refusal(opening, reason)
+    (finding,) = opening.findings
+    assert _codes(opening) == _refused_codes(reason)
+    assert finding.path == ".benchhand/lock"
+    assert finding.message.startswith(".benchhand/lock ")
+    assert str(tmp_path) not in finding.model_dump_json()
+    assert database.read_bytes() == b"not a database, torn mid-write " * 64
 
 
 def test_a_file_another_opener_reset_first_is_used_and_not_reset_again(
@@ -747,6 +985,45 @@ def test_a_check_that_fails_once_and_passes_on_a_fresh_connection_is_unavailable
     monkeypatch.undo()
     _refusal(opening, StateUnavailableReason.io_error)
     assert len(checks) == 2 and path.stat().st_ino == before
+
+
+def test_an_opener_waits_while_a_reset_holds_the_open_gate(project: Path, opened: list[StateOpening]) -> None:
+    """A second opener blocks on the exclusive gate, then opens once the reset lets go."""
+    _database(_open(opened, project)).close()
+    held = _folder_handle(project)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    outcome: list[object] = []
+
+    def opening_in_a_thread() -> None:
+        opening = storage_registry().open(ProjectLayout(project), None, state.StateLimits(busy_timeout_s=5.0))
+        outcome.append(type(opening.state))
+        if isinstance(opening.state, StateDatabase):
+            opening.state.close()
+
+    thread = threading.Thread(target=opening_in_a_thread)
+    try:
+        thread.start()
+        thread.join(0.3)
+        assert thread.is_alive() and outcome == []
+    finally:
+        fcntl.flock(held, fcntl.LOCK_UN)
+        os.close(held)
+    thread.join(5.0)
+    assert outcome == [StateDatabase]
+
+
+def test_an_open_gate_held_past_the_busy_timeout_is_unavailable(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    _database(_open(opened, project)).close()
+    held = _folder_handle(project)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        opening = _open(opened, project)
+    finally:
+        os.close(held)
+    _refusal(opening, StateUnavailableReason.locked)
+    assert _codes(opening) == [("state.unavailable", "info")]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")

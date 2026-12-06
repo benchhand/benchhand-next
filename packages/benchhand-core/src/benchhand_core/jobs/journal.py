@@ -27,6 +27,7 @@ under its lock.
 from __future__ import annotations
 
 import errno
+import fcntl
 import json
 import os
 import sqlite3
@@ -54,7 +55,7 @@ from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_th
 from benchhand_core.storage.atomic import make_dirs
 from benchhand_core.storage.inside import PathOutsideRootError, inside
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.state import TableSchema, connect
+from benchhand_core.storage.state import OpenGateBusyError, TableSchema, connect, open_gate
 
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
 _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
@@ -220,8 +221,8 @@ class JobsDatabase(Protocol):
 class LocalStateDatabase:
     """`.benchhand/state.sqlite` in WAL with only the `jobs` table: no schema version, no reset, and no
     state-directory move, which are spec 003's (FR-010). It opens through spec 003's plain `connect`, by the
-    path resolved inside the project (spec 003 FR-063), and creates `.benchhand/` and the file with the
-    default modes. It never resets or deletes the file."""
+    path resolved inside the project (spec 003 FR-063), under spec 003's open gate, shared, and creates
+    `.benchhand/` and the file with the default modes. It never resets or deletes the file."""
 
     def __init__(self, project_root: Path) -> None:
         self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
@@ -237,7 +238,11 @@ class LocalStateDatabase:
         except OSError:
             raise JournalUnavailable(JournalOffReason.folder_unavailable) from None
         try:
-            connection = connect(path, wait_ms / 1000)
+            # Spec 003's open gate, shared, so no reset deletes the file while this opens it.
+            with open_gate(path.parent, fcntl.LOCK_SH, wait_ms / 1000):
+                connection = connect(path, wait_ms / 1000)
+        except OpenGateBusyError:
+            raise JournalBusy() from None
         except OSError as error:
             reason = (
                 JournalOffReason.read_only

@@ -11,6 +11,7 @@ server, or someone who changed the file by hand.
 
 from __future__ import annotations
 
+import fcntl
 import inspect
 import json
 import os
@@ -778,3 +779,18 @@ def test_a_linked_database_file_turns_the_journal_off_as_unsafe(project: Path, t
     elsewhere.write_bytes(b"")
     (project / ".benchhand" / "state.sqlite").symlink_to(elsewhere)
     assert_off(open_journal(project), JournalOffReason.unsafe_file)
+
+
+def test_the_stand_ins_open_waits_at_spec_003s_open_gate_and_is_busy_past_its_wait(project: Path) -> None:
+    """While a reset holds the open gate exclusively, the open is contention, not an off journal; once the
+    reset lets go, it opens."""
+    folder = project / ".benchhand"
+    folder.mkdir()
+    held = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(JournalBusy):
+            LocalStateDatabase(project).connect(100)
+    finally:
+        os.close(held)
+    LocalStateDatabase(project).connect(100).close()
