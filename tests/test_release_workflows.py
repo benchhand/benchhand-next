@@ -730,6 +730,17 @@ def test_a_notes_block_with_no_end_marker_fails_and_leaves_the_changelog_unwritt
     assert not any("PATCH" in call for call in calls)
 
 
+@needs_jq
+def test_reversed_notes_markers_fail_and_leave_the_changelog_unwritten(tmp_path: Path) -> None:
+    reversed_block = f"{END}\n{START}\n{CHANGELOG}\n"
+    done, calls, _ = draft_with(
+        tmp_path, [listed(release(draft=True) | {"id": int(RUN_ID)})], body=reversed_block
+    )
+    assert done.returncode != 0
+    assert "reverse order" in done.stdout
+    assert not any("PATCH" in call for call in calls)
+
+
 def test_the_notes_step_wraps_the_install_notes_in_the_markers_the_draft_step_replaces(
     tmp_path: Path,
 ) -> None:
