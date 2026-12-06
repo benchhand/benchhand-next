@@ -25,6 +25,8 @@ import yaml
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordSchemaError
 
+from .test_record_transaction import proof_of
+
 OUTSIDE_TEXT = b"record_version: 3\nid: outside-the-root\n"
 OUTSIDE_MTIME_NS = 1_000_000_000_000_000_000  # set on the outside folder, so any entry made in it shows
 FLOW_LOCK = ".benchhand/flow/.lock"  # a save of product.yaml holds the flow write boundary's flock
@@ -377,7 +379,10 @@ def test_a_project_folder_that_cannot_be_opened_names_no_host_path(tmp_path: Pat
         store.save_document_text(tmp_path / "absent", documents.PRODUCT, flow_style_text())
 
     [finding] = caught.value.findings()
-    assert finding.path == FLOW_LOCK  # the first thing the save reaches in the project is its lock
+    assert (finding.path, finding.message) == (  # a text save refuses a missing project folder up front
+        documents.DESIGN,
+        "cannot be written: the project folder is missing, and a text save doesn't make it",
+    )
     assert str(tmp_path) not in finding.message and str(tmp_path) not in str(caught.value)
     assert not (tmp_path / "absent").exists()
 
@@ -435,7 +440,7 @@ def test_a_temporary_name_already_taken_is_refused_and_left_alone(
         FLOW_LOCK: b"",
         TXN_LOCK: b"",
         GENERATION: b"2\n",  # the journal was written, then rolled back
-    }
+    } | proof_of(root)  # the proof of the folder's chain, written before the transaction
 
 
 def fail_fsync(monkeypatch: pytest.MonkeyPatch, root: Path, of_folder: bool) -> None:
@@ -473,7 +478,7 @@ def test_a_file_that_cannot_be_flushed_is_not_renamed_into_place(
         FLOW_LOCK: b"",
         TXN_LOCK: b"",
         GENERATION: b"2\n",
-    }  # the temporary is removed
+    } | proof_of(root)  # the temporary is removed; the proof of the folder's chain stays
 
 
 def test_a_folder_that_cannot_be_flushed_after_the_rename_is_reported_and_rolled_back(

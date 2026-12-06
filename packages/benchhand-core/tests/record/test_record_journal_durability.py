@@ -25,6 +25,7 @@ import contextlib
 import errno
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
@@ -36,7 +37,16 @@ import pytest
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 
-from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
+from .test_record_transaction import (
+    PRODUCT,
+    PROOF,
+    REQUIREMENTS,
+    WAIT,
+    changed_pair,
+    proof_of,
+    record_files,
+    tree,
+)
 
 Ident = tuple[int, int]  # a folder by its device and inode
 CRASHED = 17  # the exit status of a writer killed at its crash point
@@ -492,6 +502,7 @@ def test_a_save_that_makes_its_project_folder_flushes_each_new_folder_into_its_p
     assert made == ["new", "project"]
     assert unflushed(log, _ident(_txn(root))) == []
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
+    assert os.listdir(tmp_path / "new") == ["project"] and holds_its_proof(root)
 
 
 @pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
@@ -518,6 +529,13 @@ def test_a_save_whose_new_project_folder_cant_be_flushed_into_its_parent_is_refu
 
     assert "(EIO)" in str(caught.value) and str(tmp_path) not in str(caught.value)
     assert os.listdir(root) == []
+
+
+def holds_its_proof(root: Path) -> bool:
+    """Whether the project folder `root` holds the proof that its chain was flushed from the top of its file system:
+    `.benchhand/anchored`, naming `root`'s device and inode and its own inode."""
+    proof = root / store._MACHINE / store._ANCHORED
+    return proof.is_file() and {PROOF: proof.read_bytes()} == proof_of(root)
 
 
 def _parent_flushed_before_first_use(log: NamespaceLog, parent: Ident, root: Ident) -> bool:
@@ -581,12 +599,6 @@ _SEARCH_ONLY = 0o311
 _not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
 
 
-@pytest.fixture
-def fresh_made(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No folder recorded as made by an earlier test's refused save."""
-    monkeypatch.setattr(store, "_MADE_UNFLUSHED", set(), raising=False)
-
-
 @contextlib.contextmanager
 def search_only(folder: Path) -> Iterator[None]:
     """`folder` searchable but not readable while the block runs, its mode restored after so cleanup works."""
@@ -608,19 +620,32 @@ def _refused_unwritable(caught: pytest.ExceptionInfo[RecordError], errno_name: s
     )
 
 
+def _refused_unreadable(caught: pytest.ExceptionInfo[RecordError], errno_name: str) -> bool:
+    """Whether the refusal is the fixed finding of a folder above the project folder this user can't read, with no
+    proof that the chain was flushed, with `errno_name` and the fix, naming no host path."""
+    (finding,) = caught.value.findings()
+    return (finding.code, finding.path, finding.message) == (
+        "record.error",
+        documents.DESIGN,
+        f"cannot be written: a folder above the project folder can't be read to save it to disk ({errno_name}); "
+        "make that folder readable once and retry, or, for a new folder that was never used, remove it and retry",
+    )
+
+
 @_not_as_root
-@pytest.mark.usefixtures("fresh_made")
 @pytest.mark.parametrize("save", ["save_record", "save_document"])
 def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(
     lamp_arm: Path, tmp_path: Path, save: str
 ) -> None:
-    """PR #184 review r7, ruling D rule 2 (spec 009 FR-011): a project saved once, whose parent then becomes
-    searchable but not readable, still saves. Only the flush of that parent is skipped."""
+    """PR #184 review r7, ruling D rule 2 (spec 009 FR-011), with ruling B: a project saved once, so holding the
+    proof that its chain was flushed, whose parent then becomes searchable but not readable, still saves. Only the
+    flush of that parent is skipped."""
     saves = _new_root_saves(lamp_arm)
     parent = tmp_path / "parent"
     parent.mkdir()
     root = parent / "project"
     saves["save_decision"](root)
+    assert holds_its_proof(root)
 
     with search_only(parent):
         saves[save](root)
@@ -634,7 +659,33 @@ def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(
 
 
 @_not_as_root
-@pytest.mark.usefixtures("fresh_made")
+@pytest.mark.parametrize("save", ["save_record", "save_document"])
+def test_a_save_into_an_existing_project_with_no_proof_whose_parent_is_search_only_is_refused_with_the_fix(
+    lamp_arm: Path, tmp_path: Path, save: str
+) -> None:
+    """Ruling B, the other half: a project no save has proven, here one copied into place as a legacy project or a
+    killed writer leaves it, under a parent the user can search but not read, is refused with the fix and EACCES, and
+    nothing in it changes. Once the parent can be read, a save flushes it and writes the proof, and from then on
+    the project saves under the search-only parent."""
+    saves = _new_root_saves(lamp_arm)
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    root = parent / "project"
+    shutil.copytree(lamp_arm, root)
+    before = record_files(root)
+
+    with search_only(parent), pytest.raises(RecordError) as caught:
+        saves[save](root)
+
+    assert _refused_unreadable(caught, "EACCES")
+    assert record_files(root) == before and not (root / store._MACHINE).exists()
+    saves[save](root)
+    assert holds_its_proof(root)
+    with search_only(parent):
+        saves[save](root)
+
+
+@_not_as_root
 @pytest.mark.parametrize("where", ["in-it", "below-it"])
 def test_a_save_that_makes_its_project_folder_under_a_search_only_folder_is_refused_and_makes_nothing(
     lamp_arm: Path, tmp_path: Path, where: str
@@ -652,11 +703,10 @@ def test_a_save_that_makes_its_project_folder_under_a_search_only_folder_is_refu
     with search_only(locked), pytest.raises(RecordError) as caught:
         saves["save_record"](root)
 
-    assert _refused_unwritable(caught, "EACCES")
+    assert _refused_unreadable(caught, "EACCES")
     assert os.listdir(holder) == []
 
 
-@pytest.mark.usefixtures("fresh_made")
 @pytest.mark.parametrize("failing", ["open", "fsync"])
 def test_a_save_into_an_existing_project_whose_parent_fails_otherwise_is_refused(
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
@@ -690,13 +740,12 @@ def test_a_save_into_an_existing_project_whose_parent_fails_otherwise_is_refused
 
 
 @_not_as_root
-@pytest.mark.usefixtures("fresh_made")
 def test_a_retry_of_a_save_whose_new_project_folder_wasnt_flushed_is_refused_once_its_parent_is_search_only(
     lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ruling D rule 3: the first save makes the project folder and the flush of its parent fails. The parent then
-    becomes search-only. The retry finds the folder, but this process made it and never linked it durably, so it
-    is not a project that already existed: it is refused with EACCES and makes nothing inside."""
+    """Ruling D, made folders, with ruling B: the first save makes the project folder and the flush of its parent
+    fails. The parent then becomes search-only. The retry finds the folder, but it holds no proof that its chain was
+    flushed, so it is refused with the fix and EACCES and makes nothing inside."""
     saves = _new_root_saves(lamp_arm)
     parent = tmp_path / "parent"
     parent.mkdir()
@@ -717,7 +766,7 @@ def test_a_retry_of_a_save_whose_new_project_folder_wasnt_flushed_is_refused_onc
     with search_only(parent), pytest.raises(RecordError) as caught:
         saves["save_record"](root)
 
-    assert _refused_unwritable(caught, "EACCES")
+    assert _refused_unreadable(caught, "EACCES")
     assert os.listdir(root) == []
 
 

@@ -25,6 +25,8 @@ from benchhand_core.record.errors import (
 )
 from benchhand_core.record.model import BomRow, Policy, VerificationRow, as_json
 
+from .test_record_transaction import proof_of
+
 
 def tree(root: Path) -> dict[str, bytes]:
     return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
@@ -59,7 +61,10 @@ def test_the_lamp_arm_record_round_trips_through_save_and_load(lamp_arm: Path, t
 def test_saving_what_was_loaded_leaves_every_file_as_it_was(lamp_arm: Path) -> None:
     before = tree(lamp_arm)
     store.save_record(lamp_arm, store.load_record(lamp_arm))
-    assert tree(lamp_arm) == before | LOCKS  # the locks its checks of the live files held
+    assert tree(lamp_arm) == before | LOCKS | proof_of(
+        lamp_arm
+    )  # the locks its checks of the live files held, and
+    # the proof of the folder's chain its first save writes
 
 
 def test_a_saved_change_keeps_the_file_key_order_and_adds_new_keys_after_it(lamp_arm: Path) -> None:
@@ -371,7 +376,9 @@ def test_a_decision_saved_under_a_new_slug_beside_its_old_file_touches_no_file(l
     record.decisions["DR-001"] = renamed
     with pytest.raises(RecordError, match="DR-001 is also the id of DR-001-"):
         store.save_record(lamp_arm, record)
-    assert tree(lamp_arm) == before | LOCKS  # the id check reads the live folder under the locks
+    assert tree(lamp_arm) == before | LOCKS | proof_of(
+        lamp_arm
+    )  # the id check reads the live folder under the locks
 
 
 def test_save_document_and_save_decision_check_the_file_identity_first(lamp_arm: Path) -> None:
@@ -514,7 +521,9 @@ def test_saving_an_unchanged_matrix_in_another_column_order_with_a_byte_order_ma
         lamp_arm, documents.VERIFICATION, store.read_document(lamp_arm, documents.VERIFICATION)
     )
 
-    assert tree(lamp_arm) == before | LOCKS  # save_record's checks of the live files held them
+    assert tree(lamp_arm) == before | LOCKS | proof_of(
+        lamp_arm
+    )  # save_record's checks of the live files held them
 
 
 def test_a_bom_row_without_the_procurement_columns_another_row_states_is_not_saved(tmp_path: Path) -> None:

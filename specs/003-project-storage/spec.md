@@ -350,7 +350,9 @@ seal the same label, merge them, and validate.
   `objects/sha256/` with its pins (FR-035), the state database, the staging area `staging/` outside `sealed/`,
   `work/<unit>/`, `logs/` with `logs/jobs/` for job result files (spec 004) and `logs/audit/` (spec 011),
   `rules/` for the host's compiled project rule bundles (spec 002), `flow/` for spec 001's flow commits and its
-  lock (FR-070), `jobs/` for spec 004's per-job fence files (FR-063), and the two managed files. (Source: ADR-0023
+  lock (FR-070), `jobs/` for spec 004's per-job fence files (FR-063), `anchored` for spec 005's proof that a save
+  flushed every folder from the top of the project's file system down to the project folder, which every reader
+  ignores, and the two managed files. (Source: ADR-0023
   Decision 1; owner decision, 2026-11-28, the separate seal; lead decision 002-Q1; ledger 004-M5.)
 - **FR-004**: A release MUST go to `releases/<REV>/` at the project root, sealed by its `manifest.json`, which
   names its source version `vN`. Release packaging itself is built in Phase 4, by spec 36 (`bhn-b4an`).

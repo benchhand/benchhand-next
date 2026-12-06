@@ -16,6 +16,7 @@ import contextlib
 import dataclasses
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import select
@@ -130,6 +131,25 @@ def tree(root: Path, below: str = "") -> dict[str, bytes]:
 
 def record_files(root: Path) -> dict[str, bytes]:
     return tree(root, documents.DESIGN)
+
+
+PROOF = ".benchhand/anchored"
+
+
+def proof_of(root: Path) -> dict[str, bytes]:
+    """The proof every save writes into the project folder `root` once it has flushed the folder's chain (spec 005,
+    bhn-9qao; r2 review, F2), as `tree` shows it: version 2, its salt and its own inode, then the ancestry, the
+    device and inode of each folder from the top down to `root`, each with its salted name's digest. The oracle
+    takes the salt and the ancestry's length from the file and works out every line from `root`'s own ancestors."""
+    proof = root / PROOF
+    head, *lines = proof.read_bytes().decode("ascii").splitlines()
+    salt = bytes.fromhex(head.split(" ")[3])
+    folders = [*reversed(root.parents), root][-len(lines) :] if lines else []
+    text = f"benchhand anchored 2 {salt.hex()} {proof.stat().st_ino}\n"
+    for folder in folders:
+        found, digest = folder.stat(), hashlib.sha256(salt + os.fsencode(folder.name)).hexdigest()[:16]
+        text += f"{found.st_dev} {found.st_ino} {digest}\n"
+    return {PROOF: text.encode()}
 
 
 def changed_pair(root: Path, tag: str = "changed") -> dict[str, str]:

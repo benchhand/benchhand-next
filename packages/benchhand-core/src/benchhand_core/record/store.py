@@ -55,6 +55,15 @@ files through one. The decisions this module takes where the spec leaves them op
   finds it, so every transaction also flushes the journal's whole folder chain, the project folder, `.benchhand/`
   and `record-txn/`, before the first target is replaced, and each target's chain above its own folder, which its
   replace flushes, before the journal is deleted (`_flush_chain`).
+- **The project folder.** Before its transaction, every save flushes each folder from the top of the project's file
+  system down to the project folder, and makes any that is missing in place (`_anchor_project`). The proof
+  `.benchhand/anchored` records the proven ancestry, each folder's device and inode from that top down, and is
+  written under the record transaction lock, which also clears a dead writer's temporaries, once the transaction
+  has checked the project folder is still the one the walk proved. The top is one it can prove: a mount that shows
+  its file system from its root, or a btrfs subvolume from its own (`subvol=`), on Linux (`/proc/self/mountinfo`);
+  on macOS, the Data volume's root for a folder a firmlink leads to (`/usr/share/firmlinks`), else the highest
+  folder on the same device. A folder the user can search but not read is skipped only when the project folder
+  holds a proof whose ancestry is the chain found now (PR #184 review r7, ruling D; ruling B; bhn-9qao r2 review).
 - **Journal bounds.** `JournalLimits` carries `record.max_journal_entries` and `record.max_journal_bytes` in
   force. A caller that resolved them, from the user's and the project's files, passes `JournalLimits.resolved`;
   without one, every transaction, recovery included, and the boundary's settle of a journal take them from the
@@ -82,6 +91,7 @@ import os
 import re
 import secrets
 import stat
+import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1039,8 +1049,8 @@ def save_document(
     rendering reads the live file: the save creates the project folder, and the locks their lock files, when
     missing."""
     _checked(spec, document)
-    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
+    anchor = _anchor_project(root)  # STUB(bhn-cisl): follows a link
+    with RecordTransaction(root, targets=[spec.path], limits=limits, anchor=anchor) as transaction:
         text = _render(root, spec, document)
         if text is not None:
             transaction.write(spec.path, text)
@@ -1063,7 +1073,8 @@ def save_document_text(
     _plain_parts(spec.path)
     _check_publishable(spec.path, text)
     document_from_text(spec, text)
-    with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
+    anchor = _anchor_project(root, create=False)  # STUB(bhn-cisl): follows a link
+    with RecordTransaction(root, targets=[spec.path], limits=limits, anchor=anchor) as transaction:
         _preflight_existing(root, spec)
         transaction.write(spec.path, text)
     return transaction.recovered
@@ -1373,8 +1384,8 @@ def save_decision(root: Path, decision: Decision, *, limits: JournalLimits | Non
     (`JournalLimits`), the registry defaults when not given."""
     key = str(as_json(decision.front).get("id", ""))
     target, _ = _checked_decision(key, decision)
-    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=[target], limits=limits) as transaction:
+    anchor = _anchor_project(root)  # STUB(bhn-cisl): follows a link
+    with RecordTransaction(root, targets=[target], limits=limits, anchor=anchor) as transaction:
         path, text = _render_decision(root, key, decision)
         if text is not None:
             transaction.write(path, text)
@@ -1390,8 +1401,8 @@ def save_record(root: Path, record: Record, *, limits: JournalLimits | None = No
     the flow lock first, before its first write. A failure in any write restores every earlier byte and removes
     every file the save created (FR-006). Every folder it creates is linked durably (`_enter_folder`)."""
     _check_record(record)
-    _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=_record_paths(record), limits=limits) as transaction:
+    anchor = _anchor_project(root)  # STUB(bhn-cisl): follows a link
+    with RecordTransaction(root, targets=_record_paths(record), limits=limits, anchor=anchor) as transaction:
         files = _record_files(root, record)
         _make_folder(root, documents.PARTS_DIR)
         for path, text in files:
@@ -1410,96 +1421,453 @@ def _make_folder(root: Path, path: str) -> None:
         raise RecordError(path, _write_failure(failure)) from None
 
 
-_UNREADABLE_PARENT = frozenset(
-    {errno.EACCES, errno.EPERM}
-)  # an existing project's parent the user can't read
-_MADE_UNFLUSHED: set[tuple[int, int]] = set()
-"""The device and inode of each folder a save in this process made, or found where it was making one, and refused
-before a flush linked it durably: its retry is not a project that already existed (`_make_project_folder`, rule
-3). One is removed once a save flushes the folder that holds it."""
+_UNREADABLE = frozenset({errno.EACCES, errno.EPERM})  # a folder the user can search but not read
+_MACHINE = ProjectLayout(Path("/")).machine.name
+_ANCHORED = "anchored"
+"""The proof, in the project folder's own `.benchhand/`, that a save flushed every folder from the top of the
+project's file system down to the project folder (`_anchor_project`): the proven ancestry, each folder's device
+and inode from the top down to the project folder, and its own inode (`_proof_text`), so a copy of it, or a
+project moved since, is no proof."""
+_PROOF_LIMIT = 1 << 16  # bytes a proof can hold; a longer one is no proof, and every save then proves again
+_PROOF_HEAD = re.compile(r"benchhand anchored 2 ([0-9a-f]{16}) ([0-9]+)")
+_PROOF_LINK = re.compile(r"([0-9]+) ([0-9]+) ([0-9a-f]{16})")
+_PLATFORM = sys.platform
+_MOUNTINFO = "/proc/self/mountinfo"  # Linux: each mount, its root in its file system, and where it is mounted
+_FDINFO = "/proc/self/fdinfo"  # Linux: each open handle's mount id
+_FIRMLINKS = (
+    "/usr/share/firmlinks"  # macOS: each firmlink, a tab, and its target below the Data volume's root
+)
+_DATA_ROOT = "/System/Volumes/Data"  # macOS: where the Data volume, which firmlinks lead to, is mounted
+_ESCAPES = {b"040": b" ", b"011": b"\t", b"012": b"\n", b"134": b"\\"}  # the kernel's escapes in mountinfo
+_NO_PROJECT = "cannot be written: the project folder is missing, and a text save doesn't make it"
+_REPLACED = (
+    "cannot be written: the project folder was moved or replaced while the save started; retry the save"
+)
+_UNREADABLE_FOLDER = (
+    "cannot be written: a folder above the project folder can't be read to save it to disk ({name}); make that "
+    "folder readable once and retry, or, for a new folder that was never used, remove it and retry"
+)
+_UNPROVEN_TOP = (
+    "benchhand can't confirm this folder's ancestors are saved; the project is inside a bind mount or an "
+    "unreadable mount root"
+)
+
+type _Link = tuple[int, int, str]  # a folder of the chain: its device, its inode and its name
 
 
-def _make_project_folder(root: Path) -> None:
-    """Make the project folder `root`, and every missing folder above it, as the save that needs it starts, then
-    flush the chain from the folder that holds the nearest folder that existed down to `root` (`_flush_chain`),
-    before anything is made inside. Each folder whose entry `lstat` proves missing is made through `_enter_folder`,
-    which flushes the folder it is made in before it goes on (PR #184 review r5, sweep (a) a16; r6; r7, ruling D):
+@dataclass(frozen=True)
+class _Top:
+    """The first folder of a save's walk, whether it is provably the top of its file system, and `walked`, the
+    nearest folder that exists as the walk reaches it from the top (a macOS firmlink leads to the Data volume)."""
 
-    1. When this save makes a folder (`lstat` proved one missing), the whole chain is flushed, and a folder of it
-       that can't be opened or flushed refuses the save before anything is made inside.
-    2. When `root` already existed, its parent is still opened and flushed, so a folder another writer made and
-       hasn't flushed yet is linked durably. If that parent can't be opened with EACCES or EPERM, a parent the user
-       can search but not read, only that one flush is skipped: the entry predates this save and isn't its to make
-       durable. Every other errno from that open, and every flush error, EIO included, refuses. The flush of `root`
-       itself is never skipped.
-    3. A folder an earlier save in this process made, or found where it was making one, and was refused before
-       its flush succeeded, is recorded by device and inode (`_MADE_UNFLUSHED`). Its retry is not a project that
-       already existed: it takes rule 1, so EACCES or EPERM on its parent refuses. Stated limits, where the retry
-       takes rule 2 instead: a retry in another process, which never saw the record; and a folder the refused
-       save can't `stat` from the folder it holds open, as when another writer removes its search permission
-       between the failure and the record.
+    folder: Path
+    walked: Path
+    proven: bool
+    failure: OSError | None = None  # why it isn't, when the system said
 
-    A refusal is the fixed message with the errno's name. STUB(bhn-cisl): the nearest folder that exists, and the
-    one that holds it, are opened by their paths, following a link, as `Path.mkdir` did."""
-    missing: list[str] = []
-    top = root
-    fds: list[int] = []
+
+@dataclass(frozen=True)
+class _Mount:
+    """One line of `/proc/self/mountinfo`: the device, the folder of the file system the mount shows at its mount
+    point (`/` unless it is a bind mount of a subtree or a btrfs subvolume), the mount point, the file system's
+    type and its super options."""
+
+    device: tuple[int, int]
+    root: bytes
+    point: Path
+    kind: bytes
+    options: tuple[bytes, ...]
+
+    @property
+    def shows_top(self) -> bool:
+        """Whether the mount shows its file system from a top: its root, or a btrfs subvolume's own root, whose
+        root field is the `subvol=` it was mounted with. A bind mount of a subfolder of either is no top."""
+        if self.root == b"/":
+            return True
+        subvolumes = [option[len(b"subvol=") :] for option in self.options if option.startswith(b"subvol=")]
+        return self.kind == b"btrfs" and subvolumes == [self.root]
+
+
+@dataclass(frozen=True)
+class _Anchor:
+    """What a save's walk proved before its transaction: the project folder's device and inode, and the ancestry
+    to write as its proof under the transaction's locks, None when the proof there already matches."""
+
+    project: tuple[int, int]
+    ancestry: tuple[_Link, ...] | None
+
+
+def _anchor_project(root: Path, *, create: bool = True) -> _Anchor:
+    """Prove every folder from the top of the project's file system down to the project folder `root` is on disk
+    before the save makes or writes anything inside it: the one rule every save follows (PR #184 review r5 to r7,
+    ruling D; bhn-9qao, ruling B; r2 review, F2 and F3).
+
+    The nearest folder that exists is opened first, then every folder from the top of its file system down to it
+    is flushed, top-down, before any folder is made (`_top_of`, `_flush_down`). With `create`, each missing folder
+    is then made in place, its holder flushed whether this save or another writer made it (`_make_in`), and the
+    project folder flushed last. Without it, a missing `root` refuses up front. The transaction then checks the
+    project folder is still the one proven, and writes the proof under its locks (`_settle_anchor`).
+
+    A folder of the walk that can't be opened for read is skipped only on EACCES or EPERM, and only when the
+    project folder holds a proof whose ancestry is the chain the walk finds now (`_proof_matches`): a project, or a
+    folder above it, moved since its proof was written is proven again by a walk with no skip. So a writable
+    project under a folder the user can search but not read saves (spec 009, FR-011), and a folder a save made and
+    couldn't flush never does, in any process, since a crash before the proof leaves none. Every other errno,
+    every flush error and the flush of `root` itself refuse. A proof is written only from a provably top folder
+    (`_UNPROVEN_TOP`). A refusal is a fixed message with the errno's name. STUB(bhn-cisl): the folders down to the
+    nearest one that exists are opened by their paths, following a link, as `Path.mkdir` did."""
     try:
+        missing: list[str] = []
+        top = root
         while top.parent != top and _entry_missing(top):
             missing.append(top.name)
             top = top.parent
-        try:
-            _open_project_chain(fds, top, missing)
-            _flush_chain(fds)
-        except OSError:
-            _note_unflushed(fds, missing)
-            raise
-        _MADE_UNFLUSHED.difference_update(_folder_identity(fd) for fd in fds[1:])
+        if missing and not create:
+            raise RecordError(documents.DESIGN, _NO_PROJECT)
+        return _anchor(Path(os.path.realpath(top, strict=True)), missing[::-1])
     except OSError as failure:
         raise RecordError(documents.DESIGN, _write_failure(failure)) from None
+
+
+def _anchor(folder: Path, missing: list[str]) -> _Anchor:
+    """`_anchor_project` from `folder`, the nearest folder that exists, which is to hold the folders `missing`,
+    each inside the one before, the last the project folder."""
+    fds = [_open_nearest(folder, making=bool(missing))]
+    try:
+        top = _top_of(fds[0], folder)
+        chain = _chain(top.folder, top.walked)
+        links = [_link(os.stat(path), path.name) for path in chain[:-1]]
+        links.append(_link(os.fstat(fds[0]), chain[-1].name))
+        proven = not missing and _proof_matches(fds[0], links)
+        if not (proven or top.proven):
+            raise RecordError(documents.DESIGN, _unproven(top.failure))
+        _flush_down(chain, skip=proven)
+        for name in missing:
+            fds.append(_make_in(fds[-1], name))
+            links.append(_link(os.fstat(fds[-1]), name))
+        os.fsync(fds[-1])
+        project = os.fstat(fds[-1])
+        return _Anchor((project.st_dev, project.st_ino), None if proven else tuple(links))
     finally:
         for fd in fds:
             os.close(fd)
 
 
-def _open_project_chain(fds: list[int], top: Path, missing: list[str]) -> None:
-    """Open into `fds` the chain `_make_project_folder` flushes: the folder that holds `top`, `top`, then each
-    folder of `missing` below it, made through `_enter_folder`. Only rule 2 leaves the first out: `top` is the
-    project folder, it already existed and isn't recorded as made by this process, and its parent can't be opened
-    with EACCES or EPERM."""
+def _link(found: os.stat_result, name: str) -> _Link:
+    return (found.st_dev, found.st_ino, name)
+
+
+def _open_nearest(folder: Path, *, making: bool) -> int:
+    """`folder` opened for read. One that is to hold a new folder and can't be read refuses with the fix."""
     try:
-        fds.append(os.open(top.parent, _ROOT))
+        return os.open(folder, _ROOT)
     except OSError as failure:
-        if failure.errno not in _UNREADABLE_PARENT or missing:
-            raise
-        fds.append(os.open(top, _ROOT))
-        if _folder_identity(fds[0]) in _MADE_UNFLUSHED:
-            raise
-        return
-    fds.append(os.open(top, _ROOT))
-    for name in reversed(missing):
-        fds.append(_enter_folder(fds[-1], name, documents.DESIGN, "the project folder"))
+        if making and failure.errno in _UNREADABLE:
+            raise RecordError(documents.DESIGN, _unreadable(failure)) from None
+        raise
 
 
-def _note_unflushed(fds: list[int], missing: list[str]) -> None:
-    """Record, for rule 3 of `_make_project_folder`, each folder of `missing` a refused save holds open in `fds`,
-    after the folder that holds `top` and `top`, and the one it was making when it was refused, if that one is
-    there. A folder another writer made is recorded too, which only makes its retry refuse where it could have
-    gone on."""
-    made = fds[2:]
-    _MADE_UNFLUSHED.update(_folder_identity(fd) for fd in made)
-    if len(fds) < 2 or len(made) >= len(missing):
-        return
+def _flush_down(chain: list[Path], *, skip: bool) -> None:
+    """Flush each folder of `chain` but the last, top-down. One that can't be opened for read is skipped only on
+    EACCES or EPERM, and only when the save may `skip`; otherwise it refuses with the fix, the top one with
+    `_UNPROVEN_TOP`."""
+    for index, folder in enumerate(chain[:-1]):
+        try:
+            fd = os.open(folder, _ROOT)
+        except OSError as failure:
+            if failure.errno not in _UNREADABLE:
+                raise
+            if skip:
+                continue
+            message = _unproven(failure) if index == 0 else _unreadable(failure)
+            raise RecordError(documents.DESIGN, message) from None
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _chain(top: Path, folder: Path) -> list[Path]:
+    """`top`, then each folder below it down to `folder`, which is inside it."""
+    chain = [top]
+    for part in folder.relative_to(top).parts:
+        chain.append(chain[-1] / part)
+    return chain
+
+
+def _make_in(holder: int, name: str) -> int:
+    """The folder `name` in `holder`, made when missing, opened without following a link. `holder` is flushed
+    whether this save made it or another writer did first, whose folder is kept as it is."""
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(name, dir_fd=holder)
+    os.fsync(holder)
+    fd = _open_folder(holder, name, documents.DESIGN, "the project folder")
+    if fd is None:
+        raise _path_refused(documents.DESIGN, "the project folder was removed while it was made")
+    return fd
+
+
+# --- the proof: `.benchhand/anchored`
+
+
+def _digest(salt: bytes, name: str) -> str:
+    """A folder's name in a proof: salted and hashed, so the proof names no host path."""
+    return hashlib.sha256(salt + os.fsencode(name)).hexdigest()[:16]
+
+
+def _proof_text(salt: bytes, proof: int, ancestry: Iterable[_Link]) -> bytes:
+    """Version 2 of the proof, the file `proof`: a head line with the salt and the file's own inode, then one line
+    per folder of the proven ancestry, top-down, the project folder last: its device, its inode and its name's
+    digest (`_digest`)."""
+    lines = [f"benchhand anchored 2 {salt.hex()} {proof}"]
+    lines += [f"{device} {inode} {_digest(salt, name)}" for device, inode, name in ancestry]
+    return "".join(f"{line}\n" for line in lines).encode()
+
+
+def _recorded(project: int) -> tuple[bytes, list[tuple[int, int, str]]] | None:
+    """The salt and the ancestry of the project folder `project`'s proof: its `.benchhand/anchored`, reached
+    without following a link, a regular file that names its own inode. None for anything else."""
     try:
-        status = os.stat(missing[-1 - len(made)], dir_fd=fds[-1], follow_symlinks=False)
-    except OSError:  # a stated limit of rule 3: nothing there, or nothing this save can reach
-        return
-    _MADE_UNFLUSHED.add((status.st_dev, status.st_ino))
+        machine = os.open(_MACHINE, _FOLDER, dir_fd=project)
+    except OSError:
+        return None
+    try:
+        fd = os.open(_ANCHORED, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=machine)
+    except OSError:
+        return None
+    finally:
+        os.close(machine)
+    try:
+        found = os.fstat(fd)
+        text = os.read(fd, _PROOF_LIMIT + 1) if stat.S_ISREG(found.st_mode) else b""
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return _parsed_proof(text, found.st_ino)
 
 
-def _folder_identity(fd: int) -> tuple[int, int]:
-    status = os.fstat(fd)
-    return (status.st_dev, status.st_ino)
+def _parsed_proof(text: bytes, inode: int) -> tuple[bytes, list[tuple[int, int, str]]] | None:
+    lines = text.decode("ascii", errors="replace").split("\n")
+    head = _PROOF_HEAD.fullmatch(lines[0])
+    if len(text) > _PROOF_LIMIT or lines[-1] != "" or head is None or head[2] != str(inode):
+        return None
+    ancestry = []
+    for line in lines[1:-1]:
+        found = _PROOF_LINK.fullmatch(line)
+        if found is None:
+            return None
+        ancestry.append((int(found[1]), int(found[2]), found[3]))
+    return bytes.fromhex(head[1]), ancestry
+
+
+def _proof_matches(project: int, links: list[_Link]) -> bool:
+    """Whether the project folder `project` holds a proof whose ancestry ends with the chain `links` the walk
+    finds now, by device and inode, and by name below the walk's first folder, which a bind mount names its own
+    way. A project folder, or a folder above it, moved or renamed since the proof was written doesn't match."""
+    recorded = _recorded(project)
+    if recorded is None:
+        return False
+    salt, ancestry = recorded
+    found = os.fstat(project)
+    if not ancestry or ancestry[-1][:2] != (found.st_dev, found.st_ino) or len(links) > len(ancestry):
+        return False
+    tail = ancestry[len(ancestry) - len(links) :]
+    return all(
+        (device, inode) == (was[0], was[1]) and (index == 0 or _digest(salt, name) == was[2])
+        for index, ((device, inode, name), was) in enumerate(zip(links, tail, strict=True))
+    )
+
+
+def _settle_anchor(walk: FolderWalk, anchor: _Anchor) -> None:
+    """Under the transaction's locks, before its first write: refuse when the project folder the locks opened is
+    not the one the save proved (r2 review, F1), clear what a writer that died writing the proof left, and write
+    the proof when the walk proved the chain (`_write_proof`). `walk` holds the project folder, then `.benchhand/`.
+    Only a writer that holds the record transaction lock writes a proof, so every temporary another finds is a
+    dead writer's."""
+    found = os.fstat(walk.fds[0])
+    if (found.st_dev, found.st_ino) != anchor.project:
+        raise RecordError(documents.DESIGN, _REPLACED)
+    machine = walk.fds[1]
+    for name in os.listdir(machine):
+        if name.startswith(f".{_ANCHORED}.") and name.endswith(".tmp"):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(name, dir_fd=machine)
+    if anchor.ancestry is not None:
+        _write_proof(machine, anchor.ancestry)
+
+
+def _same_project(root: Path, anchor: _Anchor) -> None:
+    """Refuse, before the transaction takes its locks, when the project folder at `root` is no longer the one the
+    save proved (r2 review, F1), so a replacement gets no lock file either."""
+    try:
+        found = os.stat(root)
+    except OSError as failure:
+        raise RecordError(documents.DESIGN, _write_failure(failure)) from None
+    if (found.st_dev, found.st_ino) != anchor.project:
+        raise RecordError(documents.DESIGN, _REPLACED)
+
+
+def _write_proof(machine: int, ancestry: Iterable[_Link]) -> None:
+    """Write the proof into the project folder's `.benchhand/`, `machine`: a flushed temporary file, renamed to
+    `anchored`, then `machine` flushed. A crash before that leaves no valid proof, which only makes the next save
+    flush everything again, and its temporary, which the next writer clears."""
+    temporary, fd = _create_temporary(machine, _ANCHORED)
+    try:
+        try:
+            _write_private(fd, _proof_text(secrets.token_bytes(8), os.fstat(fd).st_ino, ancestry))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(temporary, _ANCHORED, src_dir_fd=machine, dst_dir_fd=machine)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary, dir_fd=machine)
+        raise
+    os.fsync(machine)
+
+
+# --- the top of the project's file system
+
+
+def _top_of(fd: int, folder: Path) -> _Top:
+    """The top of the file system that holds `folder`, open as `fd`: on Linux, its mount point from
+    `/proc/self/mountinfo` (`_mount_top`); on macOS, the Data volume's root for a folder a firmlink leads to, or
+    else the highest folder above it on the same device (`_mac_top`). Elsewhere, nothing is proven."""
+    if _PLATFORM.startswith("linux"):
+        return _mount_top(fd, folder)
+    if _PLATFORM == "darwin":
+        return _mac_top(folder)
+    return _Top(_device_top(folder), folder, proven=False)
+
+
+def _device_top(folder: Path) -> Path:
+    device = os.stat(folder).st_dev
+    while folder.parent != folder and os.stat(folder.parent).st_dev == device:
+        folder = folder.parent
+    return folder
+
+
+def _mac_top(folder: Path) -> _Top:
+    """macOS: `/`, a firmlink such as `/Users` and the Data volume's root share one device, so a walk up while the
+    device holds would end at the sealed system volume. A folder a firmlink (`_FIRMLINKS`) leads to is walked on
+    its Data volume path, from the Data volume's root, which is the top. A firmlinks file that can't be read or
+    parsed refuses the save with `_UNPROVEN_TOP`."""
+    try:
+        with open(_FIRMLINKS, "rb") as table:
+            links = _parsed_firmlinks(table.read(_PROOF_LIMIT + 1))
+    except OSError as failure:
+        raise RecordError(documents.DESIGN, _unproven(failure)) from None
+    if links is None:
+        raise RecordError(documents.DESIGN, _UNPROVEN_TOP)
+    data = Path(_DATA_ROOT)
+    for link, target in links:
+        if folder.is_relative_to(link):
+            return _Top(data, data / target / folder.relative_to(link), proven=True)
+    if folder.is_relative_to(data):
+        return _Top(data, folder, proven=True)
+    return _Top(_device_top(folder), folder, proven=True)
+
+
+def _parsed_firmlinks(text: bytes) -> list[tuple[Path, str]] | None:
+    """The lines of `/usr/share/firmlinks`, each an absolute firmlink, a tab and its target relative to the Data
+    volume's root. None when the file is empty, too long, or a line isn't that."""
+    lines = text.split(b"\n")
+    if len(text) > _PROOF_LIMIT or lines[-1] != b"" or len(lines) < 2:
+        return None
+    links = []
+    for line in lines[:-1]:
+        link, tab, target = os.fsdecode(line).partition("\t")
+        parts = Path(target).parts
+        if not (tab and link.startswith("/") and parts and not target.startswith("/") and ".." not in parts):
+            return None
+        links.append((Path(link), target))
+    return links
+
+
+def _mount_top(fd: int, folder: Path) -> _Top:
+    """The mount point of the mount `fd` was opened through, proven the top of its file system only when the mount
+    shows that file system from a top (`_Mount.shows_top`): a bind mount of a subtree doesn't. A mount that can't
+    be read, found, parsed or matched to `folder`'s device proves nothing, and the walk then goes up while the
+    device holds."""
+    try:
+        mount = _mount_of(fd)
+    except OSError as failure:
+        return _Top(_device_top(folder), folder, proven=False, failure=failure)
+    device = os.fstat(fd).st_dev
+    if (
+        mount is None
+        or mount.device != (os.major(device), os.minor(device))
+        or not _on(folder, mount.point, device)
+    ):
+        return _Top(_device_top(folder), folder, proven=False)
+    return _Top(mount.point, folder, proven=mount.shows_top)
+
+
+def _on(folder: Path, point: Path, device: int) -> bool:
+    """Whether `folder` is `point` or inside it, and `point` is on `device`."""
+    try:
+        return folder.is_relative_to(point) and os.stat(point).st_dev == device
+    except OSError:
+        return False
+
+
+def _mount_of(fd: int) -> _Mount | None:
+    """The `/proc/self/mountinfo` line of the mount `fd` was opened through, by the mount id its
+    `/proc/self/fdinfo` entry gives. None when either can't be parsed or no line has that id."""
+    with open(f"{_FDINFO}/{fd}", "rb") as info:
+        ids = [line.split()[1] for line in info if line.startswith(b"mnt_id:") and len(line.split()) == 2]
+    if len(ids) != 1:
+        return None
+    with open(_MOUNTINFO, "rb") as mounts:
+        for line in mounts:
+            fields = line.split(b" ")
+            if fields[:1] == ids:
+                return _parsed_mount(line)
+    return None
+
+
+def _parsed_mount(line: bytes) -> _Mount | None:
+    """A whole mountinfo line as a `_Mount`, None when it doesn't parse: ten fields or more, ending with a
+    newline, the optional fields closed by `-`, then exactly the file system's type, its source and its super
+    options. Its paths and options escape a space, a tab, a newline and a backslash as three octal digits; any
+    other backslash fails the parse."""
+    fields = line.removesuffix(b"\n").split(b" ")
+    dash = fields.index(b"-", 6) if b"-" in fields[6:] else -1
+    if not line.endswith(b"\n") or dash < 0 or len(fields) != dash + 4 or not fields[dash + 1]:
+        return None
+    major, colon, minor = fields[2].partition(b":")
+    if not (fields[0].isdigit() and fields[1].isdigit() and colon and major.isdigit() and minor.isdigit()):
+        return None
+    root, point, kind = (_unescaped(field) for field in (fields[3], fields[4], fields[dash + 1]))
+    options = [_unescaped(option) for option in fields[dash + 3].split(b",")]
+    if root is None or point is None or kind is None or None in options:
+        return None
+    if not (root.startswith(b"/") and point.startswith(b"/")):
+        return None
+    return _Mount(
+        (int(major), int(minor)), root, Path(os.fsdecode(point)), kind, tuple(filter(None, options))
+    )
+
+
+def _unescaped(field: bytes) -> bytes | None:
+    """`field` with the kernel's four escapes decoded; None when any other backslash is in it."""
+    first, *rest = field.split(b"\\")
+    decoded = [first]
+    for part in rest:
+        if part[:3] not in _ESCAPES:
+            return None
+        decoded += [_ESCAPES[part[:3]], part[3:]]
+    return b"".join(decoded)
+
+
+def _unreadable(failure: OSError) -> str:
+    return _UNREADABLE_FOLDER.format(name=errno.errorcode.get(failure.errno or 0, "unknown"))
+
+
+def _unproven(failure: OSError | None) -> str:
+    name = errno.errorcode.get(failure.errno or 0) if failure is not None else None
+    return f"{_UNPROVEN_TOP} ({name})" if name else _UNPROVEN_TOP
 
 
 def _entry_missing(path: Path) -> bool:
@@ -1659,7 +2027,9 @@ class RecordTransaction:
     target is replaced whole
     through a temporary file and a rename, and then the generation is bumped, the journal deleted and the locks
     released. A failure in a write restores every earlier byte, removes every created file and deletes the
-    journal before it is raised."""
+    journal before it is raised. A save passes the `anchor` its walk proved (`_anchor_project`): entering then
+    refuses a project folder that is no longer that one, before and under the locks, and writes the proof under
+    them (`_settle_anchor`)."""
 
     def __init__(
         self,
@@ -1668,9 +2038,11 @@ class RecordTransaction:
         targets: Iterable[str] = (),
         allocates: bool = False,
         limits: JournalLimits | None = None,
+        anchor: _Anchor | None = None,
     ) -> None:
         self.root = root
         self.allocates = allocates
+        self.anchor = anchor
         self.flow = allocates or any(_is_flow_effect_target(path) for path in targets)
         self.limits = limits if limits is not None else journal_limits(root)
         self.recovered: list[Finding] = []
@@ -1681,6 +2053,8 @@ class RecordTransaction:
 
     def __enter__(self) -> RecordTransaction:
         flow = self.flow
+        if self.anchor is not None:
+            _same_project(self.root, self.anchor)
         stack, walk = self._locked(flow)
         try:
             if not flow and _exists(walk.folder, _JOURNAL_NAME):
@@ -1688,6 +2062,7 @@ class RecordTransaction:
                 stack.close()
                 flow = True
                 stack, walk = self._locked(flow)
+            self._settle(walk)
             self.recovered = _recover(self.root, walk, flow, self.limits)
         except BaseException:
             stack.close()
@@ -1699,6 +2074,15 @@ class RecordTransaction:
         stack = contextlib.ExitStack()
         walk = stack.enter_context(_writer_locks(self.root, flow))
         return stack, walk
+
+    def _settle(self, walk: FolderWalk) -> None:
+        """A save's anchor, settled under the locks before the first write (`_settle_anchor`)."""
+        if self.anchor is None:
+            return
+        try:
+            _settle_anchor(walk, self.anchor)
+        except OSError as failure:
+            raise RecordError(documents.DESIGN, _write_failure(failure)) from None
 
     def __exit__(
         self, kind: type[BaseException] | None, value: BaseException | None, traceback: TracebackType | None
