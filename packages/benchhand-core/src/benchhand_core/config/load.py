@@ -620,12 +620,12 @@ def _finding(
         "subject": source.file.name,
     }
     if source.in_project:
-        fields |= {"path": source.display, "line": place.line, "pointer": place.pointer}
-        fields["column"] = place.column if place.line is not None else None
+        fields |= {"path": source.display, "pointer": place.pointer}
     else:
-        # STUB(bhn-bpvi): common/finding takes line and column only with path, so the user's file has its line
-        # in the message alone until the contract allows them beside host_path.
+        # A pointer needs a project path; a line and its column may come with host_path (common/finding 1.3.0).
         fields["host_path"] = source.display
+    fields["line"] = place.line
+    fields["column"] = place.column if place.line is not None else None
     return Finding.model_validate({name: value for name, value in fields.items() if value is not None})
 
 

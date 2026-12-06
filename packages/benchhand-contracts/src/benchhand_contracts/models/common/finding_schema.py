@@ -16,6 +16,11 @@ class Severity(Enum):
     info = "info"
 
 
+class Kind(Enum):
+    package = "package"
+    provider = "provider"
+
+
 class FindingArgument(ContractModel):
     """
     The tool argument a finding is about
@@ -35,9 +40,25 @@ class FindingArgument(ContractModel):
     """
 
 
+class FindingRoot(ContractModel):
+    """
+    A named root a finding's path is relative to. A provider's root is the folder of that policy provider's package, named by the provider; a package's root is the folder of the benchhand package that ships the file, named by its distribution name, such as benchhand-core
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: Kind
+    name: Annotated[str, Field(min_length=1, pattern="^[^/\\\\~][^/\\\\]*$")]
+    """
+    The name of a named root: one plain segment, with no slash or backslash, no leading ~, not .. and no drive letter
+    """
+
+
 class BenchhandFinding(ContractModel):
     """
-    One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
+    One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject. A file under a named root (root) is named by root and a path relative to it, never as a project file; root needs path, so it never comes with host_path or argument
     """
 
     model_config = ConfigDict(
@@ -51,7 +72,11 @@ class BenchhandFinding(ContractModel):
     severity: Severity
     path: Annotated[str | None, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")] = None
     """
-    The project file the finding is about
+    The file the finding is about: relative to the project root, or to root when root is present
+    """
+    root: FindingRoot | None = None
+    """
+    The named root that path is relative to, for a file outside the project such as one in a policy provider's package; never with host_path
     """
     argument: FindingArgument | None = None
     """
@@ -63,7 +88,7 @@ class BenchhandFinding(ContractModel):
     """
     line: Annotated[int | None, Field(ge=1)] = None
     """
-    The 1-based line in the file at path
+    The 1-based line in the file at path or at host_path
     """
     column: Annotated[int | None, Field(ge=1)] = None
     """

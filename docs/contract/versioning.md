@@ -62,7 +62,7 @@ The check walks the old and new schema in parallel through `properties`, `$defs`
 | `schema-removed` | A schema file is deleted. |
 | `definition-removed` | A `$defs` entry is removed. |
 | `property-removed` | A property is removed from `properties`. |
-| `required-added` | A name is added to `required` or to a `dependentRequired` list. |
+| `required-added` | A name is added to `required` or to a `dependentRequired` list, unless the list's property is one the old object couldn't hold. |
 | `type-narrowed` | `type` drops a type that it allowed before. `integer` to `number` is a widening. |
 | `enum-added`, `enum-value-removed` | An `enum` is added, or loses a value. |
 | `ref-changed`, `const-changed`, `pattern-changed`, `multipleOf-changed`, `contentMediaType-changed`, `contentEncoding-changed` | The keyword is added or its value changes. A `$ref` to a different target counts, even if the targets look alike. |
@@ -70,14 +70,19 @@ The check walks the old and new schema in parallel through `properties`, `$defs`
 | `schema-constrained` | A subschema that accepted everything, or was absent, gets constraints, for example a new `allOf` branch, `then`, `else` or `additionalProperties` schema. |
 | `schema-closed` | A schema becomes `false`, for example `additionalProperties: false` is added. |
 | `branches-reduced` | `anyOf` loses a branch, or is added where there was none. |
-| `constraint-added` | `oneOf`, `not`, `if`, `contains` or `dependentSchemas` is added. |
+| `constraint-added` | `oneOf`, `not`, `if` or `contains` is added, or a `dependentSchemas` entry is, with the exceptions below. |
 | `unproven-change` | Anything else changes, as described below. |
 
-`oneOf`, `not`, `if`, `contains` and `dependentSchemas` are strict keywords. Removing one widens the schema. Any other change to it is `unproven-change`, even a wider subschema:
+`oneOf`, `not`, `if` and `contains` are strict keywords. Removing one widens the schema. Any other change to it is `unproven-change`, even a wider subschema:
 
 - a wider `oneOf` branch can overlap another, so an instance that matched one branch now matches two;
 - `not` and `if` invert their subschema;
 - `contains` is bounded by `maxContains`.
+
+`dependentSchemas` is compared entry by entry. A removed or changed entry is `unproven-change`: once an entry is gone, the properties its subschema evaluated are unevaluated, and `unevaluatedProperties` can refuse them. A new entry is a widening in two cases, and `constraint-added` otherwise:
+
+- the old object couldn't hold its property, because `additionalProperties` was `false`, the property wasn't listed and there were no `patternProperties`. The same holds for a new `dependentRequired` list;
+- it asks only for some of what the old `dependentRequired` list of its property asked for, alone or as one branch of an `anyOf`.
 
 A `$defs` entry referenced from under a strict keyword, and every entry it references in turn, must stay the same apart from annotations. The exception is a `oneOf` whose branches are provably disjoint: their types don't overlap, or one branch is an object that requires a property the other can't have, because the other forbids it with `additionalProperties: false` or gives it a different `const` or `enum`. Such a `oneOf` is compared like `anyOf`. The protocol envelopes are disjoint this way, so a new `Method` value is a minor change. A keyword without a rule, such as `prefixItems` or `patternProperties`, is `unproven-change` on any change.
 
@@ -131,6 +136,14 @@ The breaking-change check against `main` reports `ref-changed` on `path`, `const
 `common/finding.schema.json` 1.2.0 adds two optional properties, `measured` and `limit`, for a finding about a measured quantity (spec 008, FR-012). Each refers to spec 005's `Common.Quantity.quantity`: a value or a closed interval in a unit of the fixed list. A finding that carries them still names the value and the limit in its `message`. The breaking-change check against `main` reports no breaking change, and the minor version goes up. Migration note: none for producers; consumers accept the two optional fields.
 
 The 1.1.2 schema closes the finding object, so no finding valid under 1.1.2 holds either property. Every finding valid under 1.1.2 stays valid. The published 1.1.0 examples also still validate. That doesn't hold for every finding 1.1.0 accepted: 1.1.1 refuses a `path` such as `C:/hw/x.yaml`, and 1.2.0 still does.
+
+`common/finding.schema.json` 1.3.0 lets a finding name a file under a named root, and lets a file outside the project carry its line (spec 001 FR-064, spec 008 FR-047, spec 009 FR-063). The changes are:
+
+- The optional `root` is a `FindingRoot`: its `kind` is `package` or `provider`, and its `name`, which both kinds need, is a `RootName`. That is one plain segment, with no slash or backslash, no leading `~`, not `..` and no drive letter. A provider's root is named by the provider, and a package's root by the distribution name of the benchhand package that ships the file, such as `benchhand-core`. With `root`, `path` is relative to that root, never to the project.
+- `dependentRequired` ties `root` to `path`, so a finding with `root` and no `path` is refused. A `root` with `host_path` or `argument` is refused too, because the `not` already refuses `path` beside either.
+- `line` leaves `dependentRequired`. A `dependentSchemas` entry asks a finding with `line` for `path` or `host_path` instead, so the user's `benchhand.toml` can point at a line. `column` still needs `line`, and `pointer` still needs `path`.
+
+The generated Python model and the TypeScript types leave `dependentRequired` and `dependentSchemas` out. `benchhand_contracts.Finding` and the Ajv validator check the published schema, so both refuse what it refuses. The breaking-change check against `main` reports no breaking change, and the minor version goes up. It now reads a `dependentRequired` or `dependentSchemas` entry on a property that the old closed object couldn't hold as no constraint on an old instance. It reads a `dependentSchemas` entry as a widening when one of its `anyOf` branches asks only for what the old `dependentRequired` entry asked for. Every 1.2.1 finding with `line` has `path`, which meets the first branch. Migration note: a producer that wrote a provider's file as `provider/<name>/<rel>` in `path` sets `root` and the relative `path` instead. A consumer must not open a rooted `path` under the project root, and should show it with its root. A finding about a host file may now carry `line` and `column`.
 
 `jobs/job.schema.json` 1.1.0 is the first of three steps that replace the per-job run record with the `jobs` table of the state database (ADR-0023 §7, spec 004). It adds the following, and removes nothing:
 

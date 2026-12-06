@@ -25,6 +25,7 @@ from typing import Any, NamedTuple, get_args
 
 import yaml
 from benchhand_contracts import ContractViolation, violations
+from benchhand_contracts.models.common.finding_schema import FindingRoot, Kind
 from benchhand_contracts.models.flow import flow_schema
 from benchhand_contracts.models.policy.contribution_schema import PolicyGateRequirements
 from benchhand_contracts.models.record.common_schema import Stage
@@ -73,7 +74,6 @@ from benchhand_core.flow.findings import (
     PHASE_MISSING_STAGE,
     PHASE_REPEATED_STAGE,
     REAPPROVAL_SCOPE,
-    RESERVED_ROOT,
     ROUTE_ACTIVITY_UNDECLARED,
     UNDECLARED_GATE,
     UNKNOWN_SLOT,
@@ -93,8 +93,6 @@ _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
 )
 CONTRIBUTION_SCHEMA = "https://benchhand.github.io/benchhand/contracts/policy/contribution.schema.json"
-# STUB(bhn-rfso.2): the named root of a provider's files, written as the first segment of a finding's `path`.
-PROVIDER_ROOT = "provider"
 
 # Each commitment, by its kind, and the gate whose human step makes it (spec 001, FR-068). No profile drops or moves
 # one, and none of these gates may set asks_user false (FR-027, FR-074).
@@ -192,6 +190,8 @@ class _Document:
     ambiguous: tuple[str, ...] = ()
     readings: tuple[Any, ...] = ()
     """For a file with repeated keys, each way of reading it with every repeated key set (`YamlLocator.readings`)."""
+    root: FindingRoot | None = None
+    """The named root `file` is relative to, for a policy provider's file (`ProviderFile`)."""
 
     def clear(self, at: str) -> bool:
         """Whether the value at `at` is outside every ambiguous value."""
@@ -200,7 +200,9 @@ class _Document:
     def issue(self, code: str, at: str, message: str) -> LoadIssue:
         """An issue about the value at `at`, whose text the issue doesn't carry."""
         location = self.locator.at(at)
-        return LoadIssue(code, self.file, at, location.line, location.column, None, _caret(location), message)
+        return LoadIssue(
+            code, self.file, at, location.line, location.column, None, _caret(location), message, self.root
+        )
 
     def expression_issue(self, code: str, found: FoundExpression, offset: int, message: str) -> LoadIssue:
         """An issue at `offset` in a standalone expression, with the expression's source line as its excerpt, each
@@ -212,13 +214,22 @@ class _Document:
             self.locator.excerpt(found.pointer, location.line, scanned.masked) if scanned.certain else None
         )
         return LoadIssue(
-            code, self.file, found.pointer, location.line, location.column, excerpt, _caret(location), message
+            code,
+            self.file,
+            found.pointer,
+            location.line,
+            location.column,
+            excerpt,
+            _caret(location),
+            message,
+            self.root,
         )
 
 
 def _issue(code: str, file: str, location: Location | None, message: str) -> LoadIssue:
+    # A provider's file is placed under its named root by the caller (`ProviderFile.placed`).
     line, column = (None, None) if location is None else (location.line, location.column)
-    return LoadIssue(code, file, "", line, column, None, _caret(location), message)
+    return LoadIssue(code, file, "", line, column, None, _caret(location), message, None)
 
 
 def _structural_location(error: FormatError) -> Location:
@@ -242,6 +253,7 @@ def _duplicate_issue(file: str, schema_id: str, found: DuplicateKey) -> LoadIssu
         None,
         _caret(found.location),
         "this file gives this key twice in one mapping",
+        None,
     )
 
 
@@ -324,6 +336,7 @@ def _contract_issues(document: _Document, schema_id: str) -> list[LoadIssue]:
                 None,
                 _caret(location),
                 f"this value breaks {rule}{lacks}",
+                document.root,
             )
         )
     return issues
@@ -678,6 +691,7 @@ def _check_ids(document: _Document) -> list[LoadIssue]:
                 None,
                 _caret(location),
                 "this check_evidence key is no check id of the pinned checks_by_iteration list",
+                document.root,
             )
         )
     return issues
@@ -748,16 +762,6 @@ def _rule_file(document: _Document, kind: RuleListKind) -> str | None:
     return file
 
 
-def _reserved_root(document: _Document, kind: RuleListKind) -> LoadIssue:
-    """The issue for a rule list of the flow in a top-level `provider` folder: a finding about it would read as a
-    policy provider's file (`provider_file`), so the list is refused and not admitted."""
-    message = (
-        f"the {kind.value} rule list's file is in a top-level folder named {PROVIDER_ROOT}, the name findings keep "
-        "for a policy provider's files, so it can't be told apart from one: move the file"
-    )
-    return document.issue(RESERVED_ROOT, json_pointer("rules", kind.value, "file"), message)
-
-
 def _bound(verified: VerifiedRuleList | None, kind: RuleListKind, file: str) -> bool:
     if verified is None or verified.kind is not kind:
         return False
@@ -780,9 +784,6 @@ def _rule_lists(
     for kind in RuleListKind:
         file = _rule_file(document, kind)
         if file is None:
-            continue
-        if file.split("/", 1)[0] == PROVIDER_ROOT:
-            issues.append(_reserved_root(document, kind))
             continue
         rule_list = verified.get(kind)
         if rule_list is not None and _bound(rule_list, kind, file):
@@ -826,22 +827,46 @@ def _fidelity(bound: Mapping[RuleListKind, tuple[str, VerifiedRuleList]]) -> lis
     return [*issues, *_contract_issues(document, RULES_SCHEMA), *_none_outputs(document)]
 
 
-def provider_file(provider: str, relative: str) -> str:
-    """A provider's file as findings name it: the named root `provider`, the provider's name and the file's path
-    relative to the provider's root (FR-064).
-
-    Limit: `Finding` has no field for a named root, so a provider's file is `provider/<name>/<rel>` in `path`
-    until it has one. A project file can't take that name: the loader refuses a flow's rule list in a top-level
-    `provider` folder (`flow.load.reserved_root`), and every record file is under `design/`.
+def provider_file(provider: str, relative: str) -> ProviderFile:
+    """A provider's file as findings name it (FR-064): the named root of the provider, by its name, and the file's
+    path relative to that root.
 
     It never holds a host path. A name the host gives that isn't a plain relative path, such as an absolute path,
-    one with a `..` segment or one that starts with `~`, has no provenance the loader can verify: the finding
-    leaves the file out and names the provider's root, or the named root alone."""
-    # STUB(bhn-rfso.2): spec 008 adds a named root to Finding; until then the root is the first segment of `path`.
+    one with a `..` segment or one that starts with `~`, has no provenance the loader can verify, so the file has
+    no path. A provider name that isn't one plain segment gives no root either."""
     if "/" in provider or not _relative_name(provider):
-        return PROVIDER_ROOT
-    root = f"{PROVIDER_ROOT}/{provider}"
-    return f"{root}/{relative}" if _relative_name(relative) else root
+        return ProviderFile(None, "")
+    root = FindingRoot(kind=Kind.provider, name=provider)
+    return ProviderFile(root, relative if _relative_name(relative) else "")
+
+
+class ProviderFile(NamedTuple):
+    """A policy provider's file as `provider_file` names it: `path` relative to the provider's named `root`. `path`
+    is empty when the file has no name the loader can give, and `root` is None when the provider has none."""
+
+    root: FindingRoot | None
+    path: str
+
+    def location(self) -> dict[str, Any]:
+        """The finding fields that name the file: its root and path, or none when it has no path, since the finding
+        contract refuses a root without one. A rooted path is never a project file."""
+        if self.root is None or not self.path:
+            return {}
+        return {"root": self.root, "path": self.path}
+
+    def placed(self, issues: Iterable[LoadIssue]) -> list[LoadIssue]:
+        """`issues`, each about this file, under its named root."""
+        return [replace(issue, root=self.root) for issue in issues]
+
+    def parse(self, schema_id: str, raw: bytes) -> tuple[_Document | None, list[LoadIssue]]:
+        """The file's bytes parsed as `_parse` does, with the document and every issue under the named root."""
+        document, issues = _parse(self.path, schema_id, raw)
+        return (None if document is None else replace(document, root=self.root)), self.placed(issues)
+
+    def bound(self, raw: bytes, limits: FlowLimits) -> LoadIssue | None:
+        """The issue `file_bound` gives for the file's bytes, under the named root."""
+        over = file_bound(self.path, raw, limits)
+        return None if over is None else replace(over, root=self.root)
 
 
 def _relative_name(path: str) -> bool:
@@ -893,11 +918,11 @@ def _contributed_list(
             f"the {kind.value} rule list of this provider has no bundle that spec 002's host "
             "verified for this file and its bytes, so it can't run (FR-005)"
         )
-        return [_issue(BUNDLE_UNVERIFIED, name, None, message)]
-    over = file_bound(name, verified.source, limits)
+        return name.placed([_issue(BUNDLE_UNVERIFIED, name.path, None, message)])
+    over = name.bound(verified.source, limits)
     if over is not None:
         return [over]
-    document, issues = _parse(name, RULES_SCHEMA, verified.source)
+    document, issues = name.parse(RULES_SCHEMA, verified.source)
     if document is None:
         return issues
     contract = _contract_issues(document, RULES_SCHEMA)
@@ -924,11 +949,8 @@ def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLim
     for kind in contribution.rule_lists:
         if kind not in named:
             message = f"this provider gives a {kind.value} bundle that its contribution doesn't name"
-            issues.append(
-                _issue(
-                    BUNDLE_UNVERIFIED, provider_file(contribution.provider, contribution.path), None, message
-                )
-            )
+            name = provider_file(contribution.provider, contribution.path)
+            issues.extend(name.placed([_issue(BUNDLE_UNVERIFIED, name.path, None, message)]))
     return issues
 
 
@@ -944,6 +966,7 @@ def _requirement_issue(code: str, document: _Document, parts: tuple[str, ...], m
         None,
         _caret(location),
         message,
+        document.root,
     )
 
 
@@ -1048,10 +1071,10 @@ def _read_contribution(
     it is never treated as absent."""
     name = provider_file(item.provider, item.path)
     raw = bytes(item.source)
-    over = file_bound(name, raw, limits)
+    over = name.bound(raw, limits)
     if over is not None:
         return None, None, [over]
-    document, issues = _parse(name, CONTRIBUTION_SCHEMA, raw)
+    document, issues = name.parse(CONTRIBUTION_SCHEMA, raw)
     if document is None:
         return None, None, issues
     issues = [*issues, *_contract_issues(document, CONTRIBUTION_SCHEMA)]
@@ -1110,7 +1133,13 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
 def _in_file_order(issues: Iterable[LoadIssue], limits: FlowLimits) -> tuple[LoadIssue, ...]:
     ordered = sorted(
         (bounded_excerpt(issue, limits) for issue in issues),
-        key=lambda issue: (issue.file != FLOW_FILE, issue.file, issue.line or 0, issue.column or 0),
+        key=lambda issue: (
+            issue.root is not None or issue.file != FLOW_FILE,
+            "" if issue.root is None else issue.root.name,
+            issue.file,
+            issue.line or 0,
+            issue.column or 0,
+        ),
     )
     return capped(tuple(ordered), FLOW_FILE, limits)
 

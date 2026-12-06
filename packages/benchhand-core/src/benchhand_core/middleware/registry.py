@@ -46,7 +46,7 @@ from benchhand_core.middleware.self_contained import (
     non_local_refs,
 )
 from benchhand_core.middleware.step import JsonObject, Surface
-from benchhand_core.record.finding import Finding, error, pointer
+from benchhand_core.record.finding import Finding, error, pointer, shown_path
 
 REGISTRY_FILE = "registry.json"
 REGISTRY_FOLDER: Traversable = files("benchhand_contracts") / "tools"
@@ -92,7 +92,7 @@ class RegistryRefused(Exception):
 
     def __init__(self, findings: Iterable[Finding]) -> None:
         self.findings = [finding.model_copy(deep=True) for finding in findings]
-        lines = [f"  {finding.code} {finding.path}: {finding.message}" for finding in self.findings]
+        lines = [f"  {finding.code} {shown_path(finding)}: {finding.message}" for finding in self.findings]
         super().__init__("the tool registry refused to load:\n" + "\n".join(lines))
 
 

@@ -64,7 +64,8 @@ STRICT_KEYWORDS = ("oneOf", "not", "if", "contains", "dependentSchemas")
 """Removing one of these drops a constraint, but any other change can make the parent reject more,
 even when the subschema got wider: a wider ``oneOf`` branch can overlap another, ``not`` and ``if``
 invert their subschema, and ``contains`` is bounded by ``maxContains``. A ``oneOf`` whose branches are
-provably disjoint is the exception: it behaves like ``anyOf``."""
+provably disjoint is the exception: it behaves like ``anyOf``. ``dependentSchemas`` is compared entry by entry
+(``_dependent_schemas``), and removing an entry is reported too."""
 ROOT = ""
 """The name under which a whole contract, rather than one ``$defs`` entry, is a strict target."""
 MAX_REF_DEPTH = 16
@@ -388,7 +389,7 @@ def _required_added(
         yield BreakingChange(f"{pointer}/required", "required-added", f"newly required: {', '.join(added)}")
     for name, needs in new.get("dependentRequired", {}).items():
         extra = sorted(set(needs) - set(old.get("dependentRequired", {}).get(name, [])))
-        if extra:
+        if extra and not _cannot_hold(old, name):
             yield BreakingChange(
                 f"{pointer}/dependentRequired/{_escape(name)}", "required-added", f"newly required: {extra}"
             )
@@ -452,14 +453,62 @@ def _strict_changed(
     old: dict[str, Any], new: dict[str, Any], pointer: str, scope: Scope
 ) -> Iterator[BreakingChange]:
     for keyword in STRICT_KEYWORDS:
-        if keyword not in new:
+        if keyword == "dependentSchemas":
+            yield from _dependent_schemas(old, new, pointer)
+        elif keyword not in new:
             continue
-        if keyword not in old:
+        elif keyword not in old:
             yield BreakingChange(f"{pointer}/{keyword}", "constraint-added", f"{keyword} was added")
         elif keyword == "oneOf" and disjoint_branches(new["oneOf"], scope):
             yield from _branch_pairs(old["oneOf"], new["oneOf"], f"{pointer}/oneOf", scope)
         else:
             yield from _must_match(old[keyword], new[keyword], f"{pointer}/{keyword}")
+
+
+def _dependent_schemas(old: dict[str, Any], new: dict[str, Any], pointer: str) -> Iterator[BreakingChange]:
+    """Each ``dependentSchemas`` entry of ``old`` and ``new``, on its own. An entry that ``old`` had must stay the
+    same: a removed entry is reported too, because the properties its subschema evaluated become unevaluated, which
+    an ``unevaluatedProperties`` keyword can refuse. A new entry is a widening when ``old`` can't hold its property,
+    or when ``old``'s ``dependentRequired`` entry for it implies it; any other new entry is a constraint."""
+    before = old.get("dependentSchemas", {})
+    after = new.get("dependentSchemas", {})
+    needs = old.get("dependentRequired", {})
+    for name in sorted(before.keys() - after.keys()):
+        yield BreakingChange(
+            f"{pointer}/dependentSchemas/{_escape(name)}",
+            "unproven-change",
+            f"dependentSchemas entry {name!r} was removed",
+        )
+    for name, schema in after.items():
+        location = f"{pointer}/dependentSchemas/{_escape(name)}"
+        if name in before:
+            yield from _must_match(before[name], schema, location)
+        elif not (_cannot_hold(old, name) or _implied(needs.get(name), schema)):
+            yield BreakingChange(location, "constraint-added", f"dependentSchemas entry {name!r} was added")
+
+
+def _cannot_hold(old: dict[str, Any], name: str) -> bool:
+    """Whether no instance of the closed object ``old`` holds the property ``name``, so that a rule keyed on it
+    never applies to an instance ``old`` accepted."""
+    return (
+        name not in old.get("properties", {})
+        and not old.get("patternProperties")
+        and _semantic(old.get("additionalProperties", True)) is False
+    )
+
+
+def _implied(needs: Any, schema: Any) -> bool:
+    """Whether every instance that meets the old ``dependentRequired`` entry ``needs`` meets ``schema``: it asks
+    only for some of ``needs``, alone or as one branch of an ``anyOf``."""
+    if not isinstance(needs, list):
+        return False
+    schema = _semantic(schema)
+    alone = not (isinstance(schema, dict) and schema.keys() == {"anyOf"})
+    branches = [schema] if alone else schema["anyOf"]
+    return any(
+        isinstance(branch, dict) and branch.keys() == {"required"} and set(branch["required"]) <= set(needs)
+        for branch in branches
+    )
 
 
 def _other_keywords(

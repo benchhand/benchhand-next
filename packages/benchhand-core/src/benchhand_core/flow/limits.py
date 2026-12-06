@@ -98,13 +98,14 @@ DEFAULT_LIMITS = FlowLimits()
 
 
 def _whole_file(code: str, file: str, message: str) -> LoadIssue:
-    return LoadIssue(code, file, "", None, None, None, "", message)
+    # A provider's file is placed under its named root by the caller (`ProviderFile.bound`).
+    return LoadIssue(code, file, "", None, None, None, "", message, None)
 
 
 def _alias_issue(file: str, alias: yaml.AliasEvent) -> LoadIssue:
     line, column = alias.start_mark.line + 1, alias.start_mark.column + 1
     message = "this file uses an alias to a collection here; an alias may name only a scalar, so the file isn't parsed"
-    return LoadIssue(ALIAS_NOT_ALLOWED, file, "", line, column, None, " " * (column - 1) + "^", message)
+    return LoadIssue(ALIAS_NOT_ALLOWED, file, "", line, column, None, " " * (column - 1) + "^", message, None)
 
 
 def _depth_issue(file: str, max_depth: int) -> LoadIssue:

@@ -6,7 +6,10 @@
 its subject, never both a file and an argument (FR-043, FR-044, FR-047), with an optional 1-based line and
 column (FR-007), and the marks synthetic and after_cut, which are only ever true (FR-036, FR-039). A project
 path has no drive letter (1.1.1). A finding about a measured quantity can carry the measured value and its limit
-as spec 005's Common.Quantity.quantity (1.2.0, B8, FR-012)."""
+as spec 005's Common.Quantity.quantity (1.2.0, B8, FR-012). A file can sit under a named root, which needs a
+path and never comes with host_path, and a line can sit beside host_path as well as beside path (1.3.0, spec 001
+FR-064, spec 009 FR-063). The published schema, the checked Pydantic ``Finding`` and the generated Ajv validator
+agree on every case."""
 
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import ContractRefusal, Finding, violations
 from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
+from pydantic import ValidationError
 
 FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
 SCHEMA_PATH = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
@@ -42,12 +46,15 @@ SUBJECT_FINDING = {
     "subject": "user.toml",
     "message": "no",
 }
+HOST_FINDING = SUBJECT_FINDING | {"host_path": "~/.config/benchhand/user.toml"}
 QUANTITY_FINDING = FILE_FINDING | {
     "subject": "LMP-0001",
     "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
     "measured": {"value": 0.8, "units": "mm"},
     "limit": {"value": 1.2, "units": "mm"},
 }
+PROVIDER = {"kind": "provider", "name": "example-policy"}
+ROOTED_FINDING = FILE_FINDING | {"root": PROVIDER, "path": "rules/dispatch.yaml"}
 
 VALID: dict[str, dict[str, Any]] = {
     "a file finding": FILE_FINDING,
@@ -55,7 +62,7 @@ VALID: dict[str, dict[str, Any]] = {
     "an argument at the root of the arguments": ARGUMENT_FINDING | {"argument": {**ARGUMENT, "pointer": ""}},
     "an argument finding that also names a subject": ARGUMENT_FINDING | {"subject": "LMP-0001"},
     "neither path nor argument, with a subject": SUBJECT_FINDING,
-    "a host_path finding with a subject": SUBJECT_FINDING | {"host_path": "~/.config/benchhand/user.toml"},
+    "a host_path finding with a subject": HOST_FINDING,
     "line and column on a file": FILE_FINDING | {"pointer": "/name", "line": 1, "column": 1},
     "synthetic true": FILE_FINDING | {"synthetic": True},
     "after_cut true": SUBJECT_FINDING | {"after_cut": True},
@@ -66,6 +73,12 @@ VALID: dict[str, dict[str, Any]] = {
         "measured": {"value": 75, "units": "deg_C"},
         "limit": {"lower": 20, "upper": 60, "units": "deg_C"},
     },
+    "a line beside host_path": HOST_FINDING | {"line": 2},
+    "a line and column beside host_path": HOST_FINDING | {"line": 2, "column": 4},
+    "a provider root with its path, pointer, line and column": ROOTED_FINDING
+    | {"pointer": "/rules/0", "line": 3, "column": 5},
+    "a package root with its path": FILE_FINDING
+    | {"root": {"kind": "package", "name": "benchhand-core"}, "path": "flows/default.yaml"},
 }
 
 INVALID: dict[str, dict[str, Any]] = {
@@ -77,8 +90,10 @@ INVALID: dict[str, dict[str, Any]] = {
     "line 0": FILE_FINDING | {"line": 0},
     "line without path": SUBJECT_FINDING | {"line": 3},
     "column without line": FILE_FINDING | {"column": 2},
+    "column with neither line nor a file": SUBJECT_FINDING | {"column": 2},
     "column 0": FILE_FINDING | {"line": 1, "column": 0},
     "pointer without path": ARGUMENT_FINDING | {"pointer": "/PN"},
+    "pointer beside host_path": HOST_FINDING | {"pointer": "/jobs"},
     "synthetic false": FILE_FINDING | {"synthetic": False},
     "after_cut false": FILE_FINDING | {"after_cut": False},
     "an argument without schema_path": ARGUMENT_FINDING | {"argument": {"pointer": "/PN"}},
@@ -98,6 +113,16 @@ INVALID: dict[str, dict[str, Any]] = {
     "a measured quantity with no units": QUANTITY_FINDING | {"measured": {"value": 0.8}},
     "a limit quantity with both a value and an interval": QUANTITY_FINDING
     | {"limit": {"value": 1.2, "lower": 1, "upper": 2, "units": "mm"}},
+    "a root without a path": SUBJECT_FINDING | {"root": PROVIDER},
+    "a root beside host_path": HOST_FINDING | {"root": PROVIDER},
+    "a root with both path and host_path": ROOTED_FINDING | {"host_path": "~/x.toml"},
+    "a root without a name": ROOTED_FINDING | {"root": {"kind": "provider"}},
+    "a root of a kind outside package and provider": ROOTED_FINDING
+    | {"root": {"kind": "user-config", "name": "x"}},
+    "a root named ..": ROOTED_FINDING | {"root": {"kind": "provider", "name": ".."}},
+    "a root name with a slash": ROOTED_FINDING | {"root": {"kind": "provider", "name": "a/b"}},
+    "a root name with a leading ~": ROOTED_FINDING | {"root": {"kind": "provider", "name": "~sjors"}},
+    "a root name that is a drive": ROOTED_FINDING | {"root": {"kind": "provider", "name": "C:"}},
 }
 
 
@@ -114,7 +139,7 @@ def test_a_finding_that_breaks_a_location_rule_fails(case: str) -> None:
 def _pydantic_accepts(instance: dict[str, Any]) -> bool:
     try:
         Finding.model_validate(instance)
-    except ContractRefusal:
+    except (ContractRefusal, ValidationError):
         return False
     return True
 
@@ -160,7 +185,7 @@ def _schema() -> dict[str, Any]:
 
 def test_path_references_the_project_path_scalar() -> None:
     schema = _schema()
-    assert schema["x-version"] == "1.2.1"
+    assert schema["x-version"] == "1.3.0"
     assert schema["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
     assert "path" not in schema["required"]
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/parts/LMP-0001/part.yaml") == []

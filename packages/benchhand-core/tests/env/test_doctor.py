@@ -47,6 +47,7 @@ from benchhand_core.env import (
     ProviderNameError,
     UvCheck,
     check_from_finding,
+    check_from_findings,
     phase3_sources,
     provider_id_segment,
     provider_id_segments,
@@ -55,6 +56,7 @@ from benchhand_core.env import (
 )
 from benchhand_core.env import probe as probe_module
 from benchhand_core.env.probe import probe_environment
+from benchhand_core.record.finding import shown_path
 from job_support import running, wait_until
 from record_support import convert
 
@@ -320,6 +322,38 @@ def test_finding_message_and_action_reach_the_check() -> None:
         "message": "A configuration path leads outside its folder.",
     }
     assert report.status is DoctorStatus.fail
+
+
+def test_a_finding_under_a_named_root_gives_its_root_before_its_path() -> None:
+    # A provider's file is never a project file: the facts name its root, so no reader opens rules/dispatch.yaml
+    # under the project folder (spec 001 FR-064).
+    rooted = Finding.model_validate(
+        {
+            "code": "flow.load.contract",
+            "severity": "error",
+            "root": {"kind": "provider", "name": "acme"},
+            "path": "rules/dispatch.yaml",
+            "pointer": "/rules/0",
+            "message": "this value breaks its contract",
+        }
+    )
+    project = rooted.model_copy(update={"root": None})
+    check = check_from_findings([rooted, project], id="flow", title="Flow", owner="flow", required=True)
+    assert [(f.name, f.value) for f in check.facts or []] == [
+        ("code", "flow.load.contract"),
+        ("message", "this value breaks its contract"),
+        ("root", "<provider:acme>"),
+        ("path", "rules/dispatch.yaml"),
+        ("pointer", "/rules/0"),
+        ("code", "flow.load.contract"),
+        ("message", "this value breaks its contract"),
+        ("path", "rules/dispatch.yaml"),
+        ("pointer", "/rules/0"),
+    ]
+    assert (shown_path(rooted), shown_path(project)) == (
+        "<provider:acme>/rules/dispatch.yaml",
+        "rules/dispatch.yaml",
+    )
 
 
 # --- Phase 3 sources (B4) -----------------------------------------------------------------------------------
