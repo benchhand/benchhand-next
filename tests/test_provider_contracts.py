@@ -5,8 +5,9 @@
 """The provider/settings contract, the providers table of benchhand.toml (spec 010, plan Contracts, New 1; FR-019,
 FR-042, FR-044), the provider/protocol 1.2.0 changes: codeDigest and the cli/run params (plan Contracts, Changed;
 FR-029, FR-052), and the provider/manifest 1.2.0 changes: ProviderName, cli access, the pinned files and the uv lock
-(FR-051, FR-053, FR-062, FR-071; lead decision 010-Q2). Each case runs through the published schema in Python, the
-generated model or its checked wrapper, and the generated Ajv validator."""
+(FR-051, FR-053, FR-062, FR-071; lead decision 010-Q2), and provider/cli 0.1.0: the mount's inputs and its two
+descriptors (plan Contracts, New 2; FR-051, FR-053; lead decision 010-Q1). Each case runs through the published
+schema in Python, the generated model or its checked wrapper, and the generated Ajv validator."""
 
 from __future__ import annotations
 
@@ -20,9 +21,17 @@ from typing import Any, NamedTuple
 import benchhand_contracts
 import pytest
 from benchhand_contracts import ContractRefusal, ProviderManifest, violations
+from benchhand_contracts.models.provider.cli_schema import (
+    BenchhandProviderCliArgumentsProvisional,
+    ProviderCliAdminInput,
+    ProviderCliReadInput,
+)
 from benchhand_contracts.models.provider.protocol_schema import CliRunParams, InitializeResult
 from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_core.middleware import Surface, ToolRegistry
+from benchhand_core.middleware.descriptors import defined_flags
 from pydantic import ValidationError
+from registry_bodies import shipped_bodies
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 SETTINGS = f"{CONTRACTS}provider/settings.schema.json"
@@ -31,6 +40,7 @@ PACKAGE = Path(benchhand_contracts.__file__).parent
 VALIDATORS = Path(__file__).resolve().parents[1] / "ui/shared/contracts"
 DIGEST = "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
 MANIFEST = "providers/kernel-local/benchhand-provider.toml"
+FLAGS_FILE = Path(__file__).resolve().parents[1] / "packages/benchhand/src/benchhand/flags.yaml"
 
 
 def _published() -> dict[str, Any]:
@@ -624,3 +634,118 @@ def test_the_ajv_validators_refuse_a_name_with_a_final_newline(tmp_path: Path) -
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [False] * len(calls)
+
+
+# --- provider/cli 0.1.0 --------------------------------------------------------------------------------------
+
+CLI = f"{CONTRACTS}provider/cli.schema.json"
+CLI_INPUTS = {
+    "arguments": CLI,
+    "read": f"{CLI}#/$defs/ProviderCliReadInput",
+    "admin": f"{CLI}#/$defs/ProviderCliAdminInput",
+}
+CLI_MODELS = {
+    "arguments": BenchhandProviderCliArgumentsProvisional,
+    "read": ProviderCliReadInput,
+    "admin": ProviderCliAdminInput,
+}
+
+
+def _cli_schema() -> dict[str, Any]:
+    return json.loads((PACKAGE / "schemas/provider/cli.schema.json").read_text())
+
+
+def _cli_examples() -> list[tuple[str, dict[str, Any]]]:
+    schema = _cli_schema()
+    nodes = {"arguments": schema} | {
+        access: schema["$defs"][CLI_INPUTS[access].rsplit("/", 1)[1]] for access in ("read", "admin")
+    }
+    return [(input_, example) for input_, node in nodes.items() for example in node["examples"]]
+
+
+def test_the_cli_contract_is_provisional_at_0_1_0() -> None:
+    schema = _cli_schema()
+
+    assert (schema["x-version"], schema["x-status"]) == ("0.1.0", "provisional")
+
+
+def test_the_cli_examples_validate_in_their_input() -> None:
+    examples = _cli_examples()
+
+    assert {input_ for input_, _ in examples} == set(CLI_INPUTS)
+    assert [violations(CLI_INPUTS[input_], example) for input_, example in examples] == [[]] * len(examples)
+
+
+@pytest.mark.parametrize("input_", CLI_INPUTS)
+def test_a_cli_input_of_provider_command_and_args_validates(input_: str) -> None:
+    instance = {"provider": "solver-calculix", "command": "probe", "args": ["--verbose", "part.step"]}
+
+    assert violations(CLI_INPUTS[input_], instance) == []
+    assert CLI_MODELS[input_].model_validate(instance).args == ["--verbose", "part.step"]
+
+
+@pytest.mark.parametrize("input_", CLI_INPUTS)
+@pytest.mark.parametrize("host_owned", ["outDir", "projectRoot"])
+def test_a_cli_input_that_names_a_host_owned_path_is_refused(input_: str, host_owned: str) -> None:
+    # FR-053, lead decision 010-Q1: the host chooses the cli/run request's projectRoot and outDir.
+    instance = {"provider": "solver-calculix", "command": "probe", host_owned: "/work/lamp"}
+    rule = CLI_INPUTS[input_] if "#" in CLI_INPUTS[input_] else f"{CLI}#"
+
+    assert [(found.pointer, found.schema_path) for found in violations(CLI_INPUTS[input_], instance)] == [
+        ("", f"{rule}/additionalProperties")
+    ]
+    with pytest.raises(ValidationError):
+        CLI_MODELS[input_].model_validate(instance)
+
+
+@pytest.mark.parametrize("input_", CLI_INPUTS)
+def test_a_cli_input_whose_provider_has_an_uppercase_letter_is_refused(input_: str) -> None:
+    instance = {"provider": "Solver-calculix", "command": "probe"}
+
+    assert [(found.pointer, found.schema_path) for found in violations(CLI_INPUTS[input_], instance)] == [
+        ("/provider", f"{PROVIDER_MANIFEST}#/$defs/ProviderName/pattern")
+    ]
+    with pytest.raises(ValidationError):
+        CLI_MODELS[input_].model_validate(instance)
+
+
+@pytest.mark.parametrize("input_", CLI_INPUTS)
+def test_a_cli_input_without_args_runs_the_entry_with_no_words(input_: str) -> None:
+    instance = {"provider": "solver-calculix", "command": "probe"}
+    schema = _cli_schema()
+    node = schema if input_ == "arguments" else schema["$defs"][CLI_INPUTS[input_].rsplit("/", 1)[1]]
+
+    assert violations(CLI_INPUTS[input_], instance) == []
+    assert node["properties"]["args"]["default"] == []
+    assert CLI_MODELS[input_].model_validate(instance).args == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_ajv_cli_validators_agree_with_the_schema(tmp_path: Path) -> None:
+    accepted = {"provider": "solver-calculix", "command": "probe"}
+    refused = [
+        {**accepted, "outDir": "/work/lamp/out"},
+        {**accepted, "projectRoot": "/work/lamp"},
+        {**accepted, "provider": "Solver-calculix"},
+    ]
+    names = ["validate", "validateProviderCliReadInput", "validateProviderCliAdminInput"]
+    calls = [[name, instance] for name in names for instance in [accepted, *refused]]
+    runner = tmp_path / "run.mjs"
+    runner.write_text(
+        f"const cli = await import({json.dumps((VALIDATORS / 'provider/cli.validate.js').as_uri())});\n"
+        f"console.log(JSON.stringify({json.dumps(calls)}.map(([name, instance]) => cli[name](instance))));\n"
+    )
+    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(output) == [True, False, False, False] * len(names)
+
+
+def test_provider_cli_is_offered_everywhere_and_cli_admin_on_the_cli_only() -> None:
+    # Spec 011 FR-007 and spec 010 FR-053: an admin entry has no MCP tool. No flag gates either descriptor.
+    flags = defined_flags(FLAGS_FILE)
+    registry = ToolRegistry.load(shipped_bodies(), defined_flags=flags, enabled_flags=())
+
+    assert {"provider.cli", "provider.cli_admin"} <= set(registry.view(Surface.cli))
+    assert "provider.cli" in registry.view(Surface.mcp)
+    assert "provider.cli" in registry.view(Surface.debug)
+    assert "provider.cli_admin" not in registry.view(Surface.mcp)
+    assert "provider.cli_admin" not in registry.view(Surface.debug)

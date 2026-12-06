@@ -251,7 +251,7 @@ Every boundary has one machine-readable contract, and no hand-written copy of it
 - `rules compile [--project DIR]` compiles a project's or a policy provider's rule lists into their rules bundle with the pinned cel-go tool (ADR-0020).
 - `debug call <tool> [json]` calls a tool through the same code path, for development.
 
-Extensibility: a provider manifest may declare `[cli]` subcommands, which are mounted as `benchhand <provider> <cmd>` and run through the provider protocol. An example is `benchhand freecad probe`. Python entry point `benchhand.cli` is the in-process alternative for core packages. Read-only subcommands, such as `docset` and `inspect`, read a project over the same core as the MCP tools. Each is generated from its tool's contract, and none writes; writes stay on MCP or `debug call` (ADR-0001 amendment, CAD D-28). The CLI spec picks the list.
+Extensibility: a provider manifest may declare `[cli]` subcommands, which are mounted as `benchhand <provider> <cmd>` and run through the provider protocol. An example is `benchhand freecad probe`. Python entry point `benchhand.cli` is the in-process alternative for core packages. Read-only subcommands, such as `docset` and `inspect`, read a project over the same core as the MCP tools. Each is generated from its tool's contract, and none writes; writes stay on MCP or `debug call` (ADR-0001 amendment, CAD D-28). The CLI spec picks the list. An entry with access `admin` is mounted as `benchhand <provider> <admin-cmd>`: it administers the provider's own environment and has no MCP tool (spec 010 FR-053).
 
 ### 8. Prerequisites, FreeCAD and the container
 

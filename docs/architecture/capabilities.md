@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **98** | 7 | 6 | 72 | 12 | 1 | 77 | 21 |
 
-MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 16. Doc corrections: 2.
+MCP tools: 112 (43 planned, 63 proposed, 6 dropped). CLI commands: 36 (2 built, 21 planned, 13 proposed). Prototype commands: 73. Open questions: 16. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -103,7 +103,7 @@ MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [provider-runtime](#provider-runtime) | Provider runtime and conformance kit | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
 | [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 1 |
 | [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
-| [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 0 | 1 |
+| [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 1 | 2 |
 | [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 0 | 1 |
 | [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
 | [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
@@ -576,6 +576,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `project.open` | [project-session](#project-session) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:301` | – |
 | `project.questions` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py questions` |
 | `project.record_profile` | [project-profile](#project-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py record` |
+| `provider.cli` | [provider-cli](#provider-cli) | read | `provider/cli.schema.json#/$defs/ProviderCliReadInput` | `provider/protocol.schema.json#/$defs/CliRunResult` | sync | none | P4 | planned | contract: `contracts/provider/cli.tsp:22` | – |
 | `recheck.diff` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | dropped | catalogue: `stamp.py` | – |
 | `recheck.stamp` | [design-recheck](#design-recheck) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `stamp.py` | `stamp.py` |
 | `recheck.verify` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `stamp.py` | `stamp.py --verify`, `stamp.py --verify --committed` |
@@ -657,7 +658,8 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:251` |
 | `benchhand debug call` | [mcp-server](#mcp-server) | planned | P3 | – | write | dev | plan: `docs/design-plan.md:252` |
-| `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | admin | plan: `docs/design-plan.md:254` |
+| `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
+| `benchhand <provider> <admin-cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | admin | admin | plan: `docs/design-plan.md:254` |
 | `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
 | `benchhand inspect` | [model-inspect](#model-inspect) | proposed | P3 | `model.inspect` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand measure` | [model-inspect](#model-inspect) | proposed | P3 | `model.measure` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
@@ -901,9 +903,9 @@ None.
 - `emit.py --sarif` ([result-envelope](#result-envelope))
 - `layout.py` ([version-snapshots](#version-snapshots))
 
-### Intentional CLI or internal replacements (44)
+### Intentional CLI or internal replacements (43)
 
-#### Capabilities with no MCP tool by design (34)
+#### Capabilities with no MCP tool by design (33)
 
 - [contracts-pipeline](#contracts-pipeline): Build-time tooling; nothing runs it through MCP.
 - [contract-validation](#contract-validation): A library that every boundary calls.
@@ -925,7 +927,6 @@ None.
 - [provider-runtime](#provider-runtime): Providers are reached through the host, not through tools.
 - [provider-host](#provider-host): Internal to the server.
 - [provider-environments](#provider-environments): env.doctor reports on it; nothing else drives it.
-- [provider-cli](#provider-cli): A CLI extension point.
 - [freecad-runtime](#freecad-runtime): env.doctor reports it and setup installs it; the output tools use it.
 - [store-provider](#store-provider): The host uses it to place artifacts.
 - [policy-provider](#policy-provider): The flow engine calls it.
@@ -1913,9 +1914,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: cli, `containers.md:cli`
 - Phase and status: P4, planned, baseline
 - Owner: `packages/benchhand`, `packages/benchhand-provider`
-- Contracts: `provider/manifest.schema.json`, `provider/protocol.schema.json#/$defs/CliRunParams`
-- MCP tools: –
-- CLI: `benchhand <provider> <cmd>`
+- Contracts: `provider/manifest.schema.json`, `provider/protocol.schema.json#/$defs/CliRunParams`, `provider/cli.schema.json`
+- MCP tools: `provider.cli`
+- CLI: `benchhand <provider> <cmd>`, `benchhand <provider> <admin-cmd>`
 - Depends on: [provider-runtime](#provider-runtime), [provider-host](#provider-host)
 - ADRs: ADR-0001, ADR-0013
 - Source: plan: `docs/design-plan.md:592`

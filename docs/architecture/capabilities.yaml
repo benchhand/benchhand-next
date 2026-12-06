@@ -1634,13 +1634,13 @@ capabilities:
     contracts:
       - provider/manifest.schema.json
       - provider/protocol.schema.json#/$defs/CliRunParams
+      - provider/cli.schema.json
     depends_on:
       - provider-runtime
       - provider-host
     adrs:
       - 1
       - 13
-    no_tool_reason: A CLI extension point.
   - id: freecad-runtime
     title: FreeCAD provider and supported versions
     purpose: Find FreeCAD (FREECADCMD, which never falls back, then
@@ -3839,6 +3839,21 @@ tools:
       ref: docs/design-plan.md:258
     replaces:
       - preflight.py
+  - name: provider.cli
+    capability: provider-cli
+    access: read
+    input: provider/cli.schema.json#/$defs/ProviderCliReadInput
+    output: provider/protocol.schema.json#/$defs/CliRunResult
+    envelope: sync
+    gate: none
+    phase: 4
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/provider/cli.tsp:22
+    note: Runs a provider's `cli` entry of access read, which `benchhand
+      <provider> <cmd>` mounts (spec 010, FR-051 to FR-053). The contract
+      is provisional at 0.1.0. The body is a stub until spec 010 builds it.
   - name: jobs.start
     capability: job-service
     access: write
@@ -5072,10 +5087,27 @@ cli:
     status: planned
     phase: 4
     access: read
+    role: provider
+    source:
+      kind: plan
+      ref: docs/design-plan.md:254
+    note: A provider's `read` entry, served by the `provider.cli`
+      descriptor. Stage-gate class `none`. It never writes the record
+      (spec 010 FR-053, FR-068).
+  - name: <provider> <admin-cmd>
+    descriptor: provider.cli_admin
+    capability: provider-cli
+    status: planned
+    phase: 4
+    access: admin
     role: admin
     source:
       kind: plan
       ref: docs/design-plan.md:254
+    note: A provider's `admin` entry, served by the
+      `provider.cli_admin` descriptor. It administers the provider's own
+      environment, so its role is admin. Stage-gate class `none`. It has
+      no MCP tool (spec 010 FR-053; spec 011 FR-007).
   - name: freecad probe
     capability: freecad-runtime
     status: planned
