@@ -30,7 +30,7 @@ from benchhand_core.storage import git as git_module
 from benchhand_core.storage import ignores as ignores_module
 from benchhand_core.storage import oracle as oracle_module
 from benchhand_core.storage import repository as repository_module
-from benchhand_core.storage.git import GitFailure
+from benchhand_core.storage.git import GitFailure, git_supported, parse_git_version
 from benchhand_core.storage.ignores import (
     BINARY_EXTENSIONS,
     GITATTRIBUTES,
@@ -316,6 +316,40 @@ def test_a_sealed_file_survives_a_checkout_byte_for_byte(project: Path, choice: 
 
 
 # --- what git would do with the record files (FR-071, bhn-mol-9jv.8) ----------------------------------------
+
+_REAL_GIT = parse_git_version(subprocess.run(["git", "version"], capture_output=True, check=True).stdout)
+
+
+@pytest.fixture(autouse=True)
+def _the_line_stands_in_for_its_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under a git on the 2.34 or 2.35 line below its floor (pace builds 2.34.1, not 2.34.2), that binary stands in
+    for the floor release of its line, which adds only the safe.directory ownership check (RelNotes 2.34.2,
+    2.35.2), so the suite still proves every other behaviour on the oldest line. The floor's own tests put the real
+    `git_supported` back; `test_the_real_git_is_refused_exactly_below_the_floor` proves the real binary refused."""
+    if _REAL_GIT is None or git_supported(_REAL_GIT) or _REAL_GIT[:2] not in ((2, 34), (2, 35)):
+        return
+    monkeypatch.setattr(
+        ignores_module, "git_supported", lambda version: version == _REAL_GIT or git_supported(version)
+    )
+
+
+def _real_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ignores_module, "git_supported", git_supported)
+
+
+@pytest.mark.usefixtures("own_home")
+def test_the_real_git_is_refused_exactly_below_the_floor(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Final round, F2, on the real binary: under git 2.34.1 the check refuses before any discovery; at or above
+    # the floor it passes.
+    _real_floor(monkeypatch)
+    _set_up(project, SealedBinaries.git)
+    assert _REAL_GIT is not None
+    if git_supported(_REAL_GIT):
+        assert _track(project) == []
+    else:
+        assert _only(project, None, "older than 2.34.2 (2.35.2 on the 2.35 line)") == (IGNORES_SHADOWED,)
 
 
 @pytest.fixture
@@ -3052,6 +3086,9 @@ def test_a_fifo_with_no_writer_is_refused_promptly(project: Path, name: str) -> 
     (project / ".git" / name).unlink(missing_ok=True)
     os.mkfifo(project / ".git" / name)
     found = _bounded_track(project)
+    if _REAL_GIT is not None and not git_supported(_REAL_GIT):  # the child has no stand-in: refused first, promptly
+        assert found and all("older than 2.34.2" in message for _, message in found), found
+        return
     assert found and all(_UNREAD in message and "(not a regular file)" in message for _, message in found), (
         found
     )
@@ -3559,6 +3596,7 @@ def test_a_git_below_the_floor_is_refused_by_name(
 ) -> None:
     # Ruling 6, raised in the final round (F2): 2.34.1 and 2.35.1 lack the safe.directory ownership check that
     # 2.34.2 and 2.35.2 brought, so they are refused before any discovery.
+    _real_floor(monkeypatch)
     _set_up(project, SealedBinaries.git)
     _fake_version(tmp_path, monkeypatch, version)
     if refused:
@@ -3578,13 +3616,14 @@ def test_the_version_is_asked_before_any_repository_discovery(
 ) -> None:
     # Final round, F2: `git version` reads no repository, so it is the first git call; a git below the floor, or
     # one whose answer can't be parsed, is refused before any `config` or `rev-parse` of the repository runs.
+    _real_floor(monkeypatch)
     _set_up(project, SealedBinaries.git)
     calls: list[list[str]] = []
     real = git_module._run
 
     def recorded(root: Path, args: Sequence[str], *rest: object) -> None:
         calls.append([arg for arg in args if not arg.startswith("core.fsmonitor") and arg != "-c"])
-        if args[-1] == "version" and version != "2.50.1":
+        if args[-1] == "version":
             sink = rest[0]
             sink.add(f"git version {version}\n".encode() if version != "garbage" else b"not a git\n")  # type: ignore[attr-defined]
             return
