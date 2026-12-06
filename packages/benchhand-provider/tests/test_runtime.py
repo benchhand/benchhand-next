@@ -10,11 +10,15 @@ drive a provider over pipes in this process, synchronised with events, not sleep
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import errno
 import os
 import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import tomllib
 from collections.abc import Callable, Iterator
@@ -538,6 +542,205 @@ def test_an_acl_that_grants_another_user_write_is_refused_through_its_mask(tmp_p
     refused = _root_refusal(out_dir)
     assert _tree(out_dir) == []
     _assert_root_refused(refused, tmp_path)
+
+
+# Darwin's extended ACLs: the real calls on macOS, and the same check over a stand-in libSystem anywhere -------
+
+_DARWIN_ACL = pytest.mark.skipif(sys.platform != "darwin", reason="Darwin ACL")
+_OTHER_USER = (os.getuid() + 1, 0)  # (id, ID_TYPE_UID)
+_EVERYONE = (12, 1)  # the everyone group, as mbr_uuid_to_id reports it: (id, ID_TYPE_GID)
+
+
+class _FakeLibSystem:
+    """libSystem's ACL calls over a list of entries, so the Darwin check runs on any platform. An entry is
+    ``(tag, perms, who)``; ``who`` is ``(id, id type)``, or None for a qualifier with no member."""
+
+    def __init__(
+        self,
+        entries: list[tuple[int, set[int], tuple[int, int] | None]],
+        lookup: int = 0,
+        only: Path | None = None,
+    ) -> None:
+        self.entries, self.lookup, self.only = entries, lookup, only
+        self.made: list[int] = []
+        self.freed: list[int] = []
+        self._at = -1
+
+    def acl_get_fd_np(self, fd: int, kind: int) -> int | None:
+        if self.only is not None and os.fstat(fd).st_ino != self.only.stat().st_ino:
+            ctypes.set_errno(errno.ENOENT)  # this folder has no ACL
+            return None
+        if self.lookup:
+            ctypes.set_errno(self.lookup)
+            return None
+        self.made.append(1000)
+        return 1000
+
+    def acl_get_entry(self, acl: int, which: int, out: Any) -> int:
+        self._at = 0 if which == 0 else self._at + 1
+        if self._at >= len(self.entries):
+            ctypes.set_errno(errno.EINVAL)
+            return -1
+        out[0] = 2000 + self._at
+        return 0
+
+    def _entry(self, handle: int) -> tuple[int, set[int], tuple[int, int] | None]:
+        return self.entries[handle % 1000]
+
+    def acl_get_tag_type(self, entry: int, out: Any) -> int:
+        out[0] = self._entry(entry)[0]
+        return 0
+
+    def acl_get_permset(self, entry: int, out: Any) -> int:
+        out[0] = entry
+        return 0
+
+    def acl_get_perm_np(self, permset: int, perm: int) -> int:
+        return int(perm in self._entry(permset)[1])
+
+    def acl_get_qualifier(self, entry: int) -> int:
+        self.made.append(entry + 1000)
+        return entry + 1000
+
+    def mbr_uuid_to_id(self, qualifier: int, ident: Any, kind: Any) -> int:
+        who = self._entry(qualifier)[2]
+        if who is None:
+            return errno.ENOENT
+        ident[0], kind[0] = who
+        return 0
+
+    def acl_free(self, handle: int) -> int:
+        self.freed.append(handle)
+        return 0
+
+
+_ALLOW, _DENY, _WRITE, _READ, _CHOWN = 1, 2, 1 << 2, 1 << 1, 1 << 13
+_ACL_CASES = {
+    "everyone may write": ([(_ALLOW, {_WRITE}, _EVERYONE)], True),
+    "another user may change the owner": ([(_ALLOW, {_READ, _CHOWN}, _OTHER_USER)], True),
+    "a member that can't be resolved may write": ([(_ALLOW, {_WRITE}, None)], True),
+    "a later entry grants write": ([(_ALLOW, {_READ}, _EVERYONE), (_ALLOW, {_WRITE}, _EVERYONE)], True),
+    "no entries": ([], False),
+    "only the owner may write": ([(_ALLOW, {_WRITE}, (os.getuid(), 0))], False),
+    "another user is denied write": ([(_DENY, {_WRITE}, _OTHER_USER)], False),
+    "everyone may only read": ([(_ALLOW, {_READ}, _EVERYONE)], False),
+}
+
+
+def _darwin_check_with(
+    library: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, BaseException | None]:
+    from benchhand_provider import _safe_open
+
+    out_dir = _folder(tmp_path / "out")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    # raising=False: a runtime without the loader fails the assertions below, not the patch
+    monkeypatch.setattr(_safe_open, "_acl_library", library, raising=False)
+    refused = _root_refusal(out_dir)
+    monkeypatch.undo()
+    return out_dir, refused
+
+
+@pytest.mark.parametrize("case", sorted(_ACL_CASES))
+def test_an_acl_that_lets_anyone_but_the_owner_write_is_refused_on_darwin(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entries, refuses = _ACL_CASES[case]
+    library = _FakeLibSystem(entries)
+    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
+    if refuses:
+        assert _tree(out_dir) == []
+        _assert_root_refused(refused, tmp_path)
+    else:
+        assert refused is None and _tree(out_dir) == ["a.txt"]
+    assert len(library.made) >= 1 and sorted(library.freed) == sorted(library.made)  # every ACL and qualifier
+
+
+@pytest.mark.parametrize("folder", ["outDir", "its non-sticky parent"])
+def test_an_acl_on_the_out_dir_or_on_its_non_sticky_parent_alone_is_refused(
+    folder: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    holder = tmp_path / "out" if folder == "outDir" else tmp_path
+    library = _FakeLibSystem([(_ALLOW, {_WRITE}, _EVERYONE)], only=holder)
+    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
+    assert _tree(out_dir) == []
+    _assert_root_refused(refused, tmp_path)
+
+
+@pytest.mark.parametrize("lookup", [errno.ENOENT, errno.EACCES, errno.ENOMEM])
+def test_an_acl_lookup_that_fails_refuses_except_where_there_is_no_acl(
+    lookup: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out_dir, refused = _darwin_check_with(lambda: _FakeLibSystem([], lookup), tmp_path, monkeypatch)
+    if lookup == errno.ENOENT:  # no extended ACL
+        assert refused is None
+    else:
+        _assert_root_refused(refused, tmp_path)
+
+
+@pytest.mark.parametrize("failure", [OSError("no libSystem"), AttributeError("no acl_get_fd_np")])
+def test_an_acl_library_that_cant_load_refuses_and_leaves_a_retry_working(
+    failure: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unloadable() -> Any:
+        raise failure
+
+    out_dir, refused = _darwin_check_with(unloadable, tmp_path, monkeypatch)
+    assert _tree(out_dir) == []
+    _assert_root_refused(refused, tmp_path)
+    assert _root_refusal(out_dir) is None  # with the library back, the same outDir works
+
+
+@contextlib.contextmanager
+def _granting(folder: Path, who: str) -> Iterator[None]:
+    """``folder`` with an extended ACL entry that lets ``who`` write, removed again on exit."""
+    grant = ["chmod", "+a", f"{who} allow write", str(folder)]
+    subprocess.run(grant, check=True, capture_output=True, timeout=WAIT)
+    try:
+        yield
+    finally:
+        subprocess.run(["chmod", "-N", str(folder)], check=False, capture_output=True, timeout=WAIT)
+
+
+@_DARWIN_ACL
+def test_darwin_an_out_dir_whose_acl_lets_everyone_write_is_refused(tmp_path: Path) -> None:
+    out_dir = _folder(tmp_path / "out")
+    with _granting(out_dir, "everyone"):
+        refused = _root_refusal(out_dir)
+        assert _tree(out_dir) == []
+    _assert_root_refused(refused, tmp_path)
+
+
+@_DARWIN_ACL
+def test_darwin_an_out_dir_in_a_non_sticky_parent_whose_acl_lets_everyone_write_is_refused(
+    tmp_path: Path,
+) -> None:
+    parent = _folder(tmp_path / "parent")
+    out_dir = _folder(parent / "out")
+    with _granting(parent, "everyone"):
+        refused = _root_refusal(out_dir)
+        assert _tree(out_dir) == []
+    _assert_root_refused(refused, tmp_path)
+
+
+@_DARWIN_ACL
+def test_darwin_an_acl_that_lets_only_the_owner_write_passes(tmp_path: Path) -> None:
+    import pwd
+
+    out_dir = _folder(tmp_path / "out")
+    with _granting(out_dir, f"user:{pwd.getpwuid(os.getuid()).pw_name}"):
+        assert _root_refusal(out_dir) is None
+    assert _tree(out_dir) == ["a.txt"]
+
+
+@_DARWIN_ACL
+def test_darwin_a_stock_mkdtemp_out_dir_passes() -> None:
+    out_dir = Path(tempfile.mkdtemp())
+    try:
+        _write_by_open_out(_context(out_dir), "a.txt", b"new")
+        assert (out_dir / "a.txt").read_bytes() == b"new"
+    finally:
+        shutil.rmtree(out_dir)
 
 
 def test_an_out_dir_whose_parent_others_can_write_and_is_not_sticky_is_refused(tmp_path: Path) -> None:

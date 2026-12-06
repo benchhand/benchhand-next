@@ -12,7 +12,10 @@ macOS's ``/tmp`` or ``/var``, still works). The root itself is opened relative t
 ``O_NOFOLLOW``, so a link at the root is refused. The root must be owned by this user and not writable by its
 group or others, and the parent must not be writable by its group or others unless it is sticky, as ``/tmp``
 is. On Linux an ACL that grants write to another user or group sets the group write bit (the ACL mask), so
-the mode check refuses it too. macOS's extended ACLs are not read: the standard library has no call for them.
+the mode check refuses it too. On macOS an extended ACL can grant write while the mode bits look private, so
+the root's ACL, and a non-sticky parent's, is read through libSystem (``acl_get_fd_np``, by ``ctypes``): an
+entry that lets anyone but the folder's owner write, delete or change it is refused, and so is an ACL that
+can't be read.
 
 Below the root, every part of the relative name is opened relative to the descriptor before it, with
 ``O_NOFOLLOW``, and so is the leaf. A link swapped in after any check fails the open, so nothing here checks a
@@ -23,12 +26,14 @@ returns to its caller.
 from __future__ import annotations
 
 import errno
+import functools
 import os
 import stat
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import Any
 
 from .errors import WINDOWS_REFUSAL, RuleViolation
 
@@ -78,9 +83,12 @@ def _root_refused(rule: str) -> RuleViolation:
 
 def _check_parent(parent: int) -> None:
     """A parent that others can write may swap the root, unless it is sticky (``/tmp``)."""
-    _, mode = owner_and_mode(os.fstat(parent))
-    if mode & _FOREIGN_WRITE and not mode & stat.S_ISVTX:
+    owner, mode = owner_and_mode(os.fstat(parent))
+    if mode & stat.S_ISVTX:
+        return
+    if mode & _FOREIGN_WRITE:
         raise _root_refused("its parent folder is writable by its group or others and is not sticky")
+    _check_acl(parent, owner, "its parent folder")
 
 
 def _check_root(root: int) -> None:
@@ -89,6 +97,124 @@ def _check_root(root: int) -> None:
         raise _root_refused("it is not owned by this user")
     if mode & _FOREIGN_WRITE:
         raise _root_refused("it is writable by its group or others")
+    _check_acl(root, owner, "it")
+
+
+# Darwin's extended ACLs, from <sys/acl.h> and <membership.h> --------------------------------------------
+
+_LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
+_ACL_TYPE_EXTENDED = 0x00000100
+_ACL_FIRST_ENTRY, _ACL_NEXT_ENTRY = 0, -1
+_ACL_EXTENDED_DENY = 2
+_ID_TYPE_UID = 0
+_ACL_WRITE_PERMS = (1 << 2, 1 << 4, 1 << 5, 1 << 6, 1 << 8, 1 << 10, 1 << 12, 1 << 13)
+"""``ACL_WRITE_DATA`` (``ACL_ADD_FILE``), ``ACL_DELETE``, ``ACL_APPEND_DATA`` (``ACL_ADD_SUBDIRECTORY``),
+``ACL_DELETE_CHILD``, ``ACL_WRITE_ATTRIBUTES``, ``ACL_WRITE_EXTATTRIBUTES``, ``ACL_WRITE_SECURITY`` and
+``ACL_CHANGE_OWNER``."""
+
+
+@functools.cache
+def _acl_library() -> Any:
+    """libSystem's ACL calls, resolved on first use. A failure raises and isn't cached, so each check refuses
+    and a later one tries again."""
+    import ctypes
+
+    lib = ctypes.CDLL(_LIBSYSTEM, use_errno=True)
+    ptr, cint, out = ctypes.c_void_p, ctypes.c_int, ctypes.POINTER
+    signatures = {
+        "acl_get_fd_np": ([cint, cint], ptr),
+        "acl_get_entry": ([ptr, cint, out(ptr)], cint),
+        "acl_get_tag_type": ([ptr, out(cint)], cint),
+        "acl_get_permset": ([ptr, out(ptr)], cint),
+        "acl_get_perm_np": ([ptr, cint], cint),
+        "acl_get_qualifier": ([ptr], ptr),
+        "mbr_uuid_to_id": ([ptr, out(ctypes.c_uint32), out(cint)], cint),
+        "acl_free": ([ptr], cint),
+    }
+    for name, (argtypes, restype) in signatures.items():
+        function = getattr(lib, name)
+        function.argtypes, function.restype = argtypes, restype
+    return lib
+
+
+def _check_acl(fd: int, owner: int, what: str) -> None:
+    """Darwin: refuse an extended ACL entry that lets anyone but the folder's owner write, delete or change it,
+    and refuse an ACL that can't be read: a missing library or symbol, or a failed call."""
+    if sys.platform != "darwin":
+        return
+    try:
+        granted = _acl_grants_another(fd, owner)
+    except Exception:  # the grant can't be ruled out
+        raise _root_refused(f"the ACL on {what} can't be read, so a write grant can't be ruled out") from None
+    if granted:
+        raise _root_refused(f"{what} has an ACL that lets someone other than its owner write to it")
+
+
+def _failed(call: str) -> OSError:
+    import ctypes
+
+    return OSError(ctypes.get_errno(), f"{call} failed")
+
+
+def _acl_grants_another(fd: int, owner: int) -> bool:
+    import ctypes
+
+    lib = _acl_library()
+    ctypes.set_errno(0)
+    acl = lib.acl_get_fd_np(fd, _ACL_TYPE_EXTENDED)
+    if not acl:
+        if ctypes.get_errno() == errno.ENOENT:
+            return False  # the folder has no extended ACL
+        raise _failed("acl_get_fd_np")
+    try:
+        return any(_grants_another(lib, entry, owner) for entry in _entries(lib, acl))
+    finally:
+        lib.acl_free(acl)
+
+
+def _entries(lib: Any, acl: int) -> Iterator[int | None]:
+    import ctypes
+
+    entry, which = ctypes.c_void_p(), _ACL_FIRST_ENTRY
+    ctypes.set_errno(0)
+    while lib.acl_get_entry(acl, which, ctypes.pointer(entry)) == 0:
+        yield entry.value
+        which = _ACL_NEXT_ENTRY
+        ctypes.set_errno(0)
+    if ctypes.get_errno() != errno.EINVAL:  # EINVAL ends the list; anything else is a walk that failed
+        raise _failed("acl_get_entry")
+
+
+def _grants_another(lib: Any, entry: int | None, owner: int) -> bool:
+    """Whether ``entry`` allows a write permission to someone who can't be shown to be ``owner``."""
+    import ctypes
+
+    tag, permset = ctypes.c_int(), ctypes.c_void_p()
+    if lib.acl_get_tag_type(entry, ctypes.pointer(tag)) != 0:
+        raise _failed("acl_get_tag_type")
+    if tag.value == _ACL_EXTENDED_DENY:
+        return False
+    if lib.acl_get_permset(entry, ctypes.pointer(permset)) != 0:
+        raise _failed("acl_get_permset")
+    found = [lib.acl_get_perm_np(permset.value, perm) for perm in _ACL_WRITE_PERMS]
+    if any(result < 0 for result in found):
+        raise _failed("acl_get_perm_np")
+    return any(found) and not _is_owner(lib, entry, owner)
+
+
+def _is_owner(lib: Any, entry: int | None, owner: int) -> bool:
+    import ctypes
+
+    qualifier = lib.acl_get_qualifier(entry)
+    if not qualifier:
+        raise _failed("acl_get_qualifier")
+    try:
+        ident, kind = ctypes.c_uint32(), ctypes.c_int()
+        if lib.mbr_uuid_to_id(qualifier, ctypes.pointer(ident), ctypes.pointer(kind)) != 0:
+            return False  # not shown to be the owner
+        return kind.value == _ID_TYPE_UID and ident.value == owner
+    finally:
+        lib.acl_free(qualifier)
 
 
 def _open_root(parent: int, name: str) -> int:
