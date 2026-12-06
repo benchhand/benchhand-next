@@ -223,9 +223,9 @@ relies on, in the form decision, rationale, alternatives.
   4. assembles the decision and the marker `flow.frozen {version, manifest_sha256, decision, evidence_sha256}`
      as the targets of one record transaction (FR-061; superseded by ADR-0026: it once assembled a flow
      commit);
-  5. verifies the manifest sha256 and the cited bytes again, and refuses with `flow.freeze.changed`, writing
-     nothing, when either changed since step 1 (FR-065), and refuses with `flow.write.conflict` when a file it
-     read was edited meanwhile;
+  5. refuses with `flow.write.conflict` when a record file it read was edited meanwhile (FR-061). There is no
+     second verification of the manifest or the cited bytes: the assessed bytes are the digest input (FR-065;
+     superseded by ADR-0026: the earlier `flow.freeze.changed` re-check);
   6. otherwise writes the transaction (FR-061; superseded by ADR-0026: it once published a flow commit and
      completed it). The marker keeps the digest of the assessed bytes, so a later check of the freeze sees a
      change after the write as a mismatch.

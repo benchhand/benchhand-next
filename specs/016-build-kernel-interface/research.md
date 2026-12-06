@@ -94,7 +94,7 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
   | `kernel.diff_time_budget_s` | 30 | 1 | 480 | no |
   | `kernel.diff_reply_headroom_s` | 5 | 1 | 80 | no |
 
-  The pool uses the smallest of the limit, the CPU count and the number of parts. A registry default can't depend on the machine, so the CPU cap is applied at use. All three defaults are estimates, and a project's file may lower either one (lead ruling, 2026-12-03).
+  The pool uses the smallest of the limit, the CPU count and the number of parts. A registry default can't depend on the machine, so the CPU cap is applied at use. All three defaults are estimates, and a project's file may lower either one (lead ruling, 2026-12-03). *Superseded by ADR-0026 (016 FR-051; 009 FR-074): precedence is plain within each ceiling, so a project's file may raise or lower any of the three, and the "Project may raise" column above is history.*
 - **Why.** ADR-0024 decisions 2, 5 and 7. Each ceiling is 16 times its default: 64 workers, 480 s and 80 s. The diff budget in force is computed from the host's deadline (R13), so it isn't a registry entry (ADR-0024 decision 6); its two inputs are.
 
 ## R12. The flag

@@ -204,8 +204,9 @@ docs/contract/versioning.md          # the provisional entries for the four new 
 
 ## Contracts (TypeSpec under `contracts/`)
 
-Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contract/versioning.md:108`). It moves to
-`1.0.0` when spec 24 registers the first tools in Phase 3. The fields are in
+Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contract/versioning.md:108`). It stays
+at 0.x while benchhand is pre-release (ADR-0026, cut 13: a break bumps the minor version). *Superseded: the earlier
+plan moved it to `1.0.0` when spec 24 registered the first tools in Phase 3.* The fields are in
 [data-model.md](data-model.md); this section lists the models and their files.
 
 **New** (this spec):
@@ -224,7 +225,10 @@ Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contra
    `ToolRegistryEntry`. Each entry has `descriptor`, `input` and `payload`, each an `$id` with its `x-version`, and
    `input_schema` and `output_schema`. Only the generator writes its instances.
 3. `contracts/tool/provenance.tsp`, namespace `Tool.Provenance`, root `ProvenanceStamp`:
-   - `tool`, `benchhand_version` and `contracts`, which holds the input and payload `$id` and version;
+   - `tool` and `contracts`, which holds the input and payload `$id` and version, for a known tool;
+   - `unknown_tool: true` in their place for an unknown tool name (FR-043, FR-049, FR-066), with no name and no hash;
+   - `benchhand_version`;
+   - the shape change (cut-plan S15): `tool_sha256` is removed, and the `oneOf` requires exactly one of `tool` and `unknown_tool`. Contract `tool/provenance` goes from `0.1.1` to `0.2.0`, a minor bump because it breaks a 0.x contract (ADR-0026, cut 13). *Superseded: the earlier shape named an unknown tool by `tool_sha256`.*
    - `arguments_sha256`, using `Provider.Protocol.Sha256`;
    - `inputs`, a list of `{root?, path, sha256}`, where `root` names `user-config`, `package` or `provider` for a
      file outside the project (FR-065);
@@ -232,7 +236,7 @@ Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contra
    - `cached`.
 4. `contracts/tool/audit.tsp`, namespace `Tool.Audit`. Root `AuditEntry`:
    - `time`, using `Jobs.Job.Timestamp`;
-   - `call_id`, `tool`, `access` and `stage_gate_class`, each optional for a dispatch refusal (FR-064);
+   - `call_id`, `tool`, `access` and `stage_gate_class`, each optional for a dispatch refusal (FR-064). An unknown tool name gives `unknown_tool: true` and no `tool`, in the same exactly-one-of rule as the stamp, with no `tool_sha256`;
    - `arguments_sha256`, absent when validation refused;
    - `status`, using `Envelope.Envelope.EnvelopeStatus`;
    - `reason_code`, `finding_codes` and `duration_ms`. There is no free-text field (FR-066);
@@ -240,6 +244,8 @@ Each new contract starts provisional at `0.1.0`, like the envelope (`docs/contra
    - `provenance`.
 
    A second model, `AuditSettings`, holds `retention_days` and `rotate_bytes` (FR-047, FR-071). `budget_bytes` and `lock_wait_ms` are retired (ADR-0026).
+
+   S15 hands both shape changes over together, because `AuditEntry` embeds `ProvenanceStamp` (`contracts/tool/audit.tsp`) and a change to the audit model alone can't produce a valid stamp for an unknown tool. `tool/audit` goes from `0.1.1` to `0.2.0`. The generator regenerates every composed schema that embeds the stamp, `tool/audit` and `envelope/envelope`, with the minor bump the breaking-change check asks of each. The arguments digest `arguments_sha256` stays separate and is unchanged.
 
 **Changed, in contracts other specs own** (requested here, made in the owning spec's contract task):
 
@@ -324,7 +330,7 @@ What each block holds:
   `Chain.call`, and adds the `debug call` and command-line entry checks of FR-060.
 - **Phase 3, spec 008** adds bounded results and `result.retrieve` (FR-058). The chain's cut call site then calls
   `bound()` (FR-063).
-- **Phase 3**: each owning spec declares its tools' descriptors. The four `tool/*` contracts go to `1.0.0`.
+- **Phase 3**: each owning spec declares its tools' descriptors. The four `tool/*` contracts stay at 0.x (ADR-0026, cut 13; the earlier promotion to `1.0.0` is superseded).
 - **Phase 4, spec 010** reports providers with their code digests to the provenance step, and declares the
   provider-CLI mount's two descriptors.
 - **Phase 4**: the fact cache fills the cache slot.

@@ -31,8 +31,9 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   `docs/contract/versioning.md` (FR-001).
   - `common/finding` is at `1.0.0`. B1 takes it to `1.1.0`, and B8 to `1.2.0`. Both changes widen the schema.
   - `envelope/envelope` is provisional at `0.1.0`. A breaking change before `1.0.0` raises the minor version,
-    as Semantic Versioning item 4 allows. B2 takes it to `0.2.0`, B3 to `0.3.0` and B6 to `0.4.0`. It goes to
-    `1.0.0` when spec 24 registers the first tools in Phase 3, as `docs/contract/versioning.md` says.
+    as Semantic Versioning item 4 allows. B2 takes it to `0.2.0`, B3 to `0.3.0` and B6 to `0.4.0`. It stays
+    at 0.x while benchhand is pre-release (ADR-0026, cut 13). *Superseded: the earlier plan moved it to `1.0.0` when
+    spec 24 registered the first tools in Phase 3, as `docs/contract/versioning.md` says.*
   - The two new contracts, `flow/guide` and `envelope/retrieve`, start provisional at `0.1.0`.
 - **Rationale**: the versioning doc lets a narrowing keep its version before the first release, but this spec
   asks for a bump on every change. A bump per block lets a reader of the version tell which parts exist.

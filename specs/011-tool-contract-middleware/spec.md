@@ -875,7 +875,7 @@ their calls, and compare the envelopes.
   A call with an idempotency key MUST give the body that key. A value
   outside the domain MUST give `chain.validation.argument_not_json`, with the pointer of the value and the input
   contract's `$id` as its schema path. (Source: analyze S4; ledger 008-M7; RFC 8785.)
-- **FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history. Each entry MUST be one line of JSON, one per call, written by the generated model, with control characters escaped. An append that fails or writes part of a line MUST add `chain.audit.not_written`. Two processes that append at once MUST each leave whole lines. Before each append, the step MUST check the file's last byte, from the file and not from its own memory. When the file doesn't end in a newline, a torn tail from any process or an earlier run, the append MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The check and the append MUST happen under one exclusive lock on the file, held for that one write. (Source: owner, 2026-11-28, analyze S5; ADR-0003; ADR-0026.)
+- **FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history. Each entry MUST be one line of JSON, one per call, written by the generated model, with control characters escaped. An append that fails or writes part of a line MUST add `chain.audit.not_written`. Two processes that append at once MUST each leave whole lines. Before each append, the step MUST check the file's last byte, from the file and not from its own memory. When the file doesn't end in a newline, a torn tail from any process or an earlier run, the append MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The check and the append MUST happen under one exclusive lock on the file, held for that one write. The step MUST take that lock without waiting: when another process holds it, the step MUST write no entry and add `chain.audit.not_written`, so the best-effort audit never stalls the tool. There is no lock wait setting (`audit.lock_wait_ms` is retired, ADR-0026). (Source: owner, 2026-11-28, analyze S5; ADR-0003; ADR-0026.)
 - **FR-069**: The chain MUST refuse arguments over its byte bound, default 1 MiB (registry entry `chain.max_arguments_bytes`; ceiling 16 MiB), or nested
   deeper than its depth bound, default 64 levels (registry entry `chain.max_arguments_depth`; ceiling 256), before validation,
   with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008
@@ -966,8 +966,8 @@ their calls, and compare the envelopes.
   envelope's artifacts and by the sealed manifest that holds it.
 - **The arguments digest.** RFC 8785 is the canonical JSON that the design plan already makes normative for the
   CEL profile manifest, so the stamp uses the same.
-- **The budgets.** The 1 MiB and 64-level argument budget and the 64 MiB audit budget are estimates. The phase
-  review checks them against the record-copy run.
+- **The budgets.** The 1 MiB and 64-level argument budget is an estimate. The phase
+  review checks it against the record-copy run. *Superseded by ADR-0026: the earlier 64 MiB audit budget is gone; the audit rotates by day and by `audit.rotate_bytes` only.*
 - **No human-only guarantee.** The admin refusal of FR-064 guides the agent. An agent that can run commands as
   the user can run the command line too, and only an OS or harness control could stop that (ADR-0003).
 

@@ -128,7 +128,7 @@ decision that rests on a probe made for this plan says so, with the command's re
 
 ## R8. The bundle file
 
-*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) where it describes a bundle MAC, a per-user key, `untrusted` or `cel.bundle.key_unavailable`. A bundle is used when its source and descriptor-set digests match (FR-045), and is otherwise stale. The text below stays as history.*
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) where it describes a bundle MAC, a per-user key, `untrusted` or `cel.bundle.key_unavailable`. A bundle is used when its source and profile digests match (FR-045; the profile digest binds the descriptor set), and is otherwise stale, malformed or bound to another list. The text below stays as history.*
 
 - **Decision**:
   - A list `<stem>.celpolicy` has its bundle `<stem>.celbundle.json` in the same folder (FR-013). The bundle
@@ -209,17 +209,17 @@ decision that rests on a probe made for this plan says so, with the command's re
   `version` isn't a checker of record gives `infra.celcheck.version`. Either stops the load of a project list
   that needs compiling (FR-040), and spec 009's command exits 2 on them. Tests pass the binary's path to
   `compile_rule_list` instead of searching.
-- **Bounds** (FR-048, FR-052): the host reads the bounds from `CelSettings`, with FR-048's defaults. The tool's
+- **Bounds** (FR-048, FR-052): the host reads the compile time from `CelSettings` and holds the other bounds as fixed constants (FR-048; superseded by ADR-0026: it once read them all from `CelSettings`). The tool's
   output is read up to its bound; past it the host kills the tool, refuses with `cel.limit.exceeded` and
-  evaluates nothing from that compile. The error stream is cut at its bound and dropped. The defaults are
-  unvalidated estimates, and the Phase 2 review gate (`bhn-b52q`) measures them.
+  evaluates nothing from that compile. The error stream is cut at its bound and dropped. The compile time default is
+  an unvalidated estimate, and the Phase 2 review gate (`bhn-b52q`) measures it.
 - **Stub**: in Phase 2 no wheel exists, so CI and development select the repository build through
   `BENCHHAND_CELCHECK`. **Swap** (Phase 3, `bhn-mol-s83.4`): distribution (list item 42) ships the wheel, and the
   lookup then finds it first.
 
 ## R12. Judging a bundle, by origin
 
-*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) where it describes a bundle MAC, a per-user key, `untrusted` or `cel.bundle.key_unavailable`. A bundle is used when its source and descriptor-set digests match (FR-045), and is otherwise stale. The text below stays as history.*
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) where it describes a bundle MAC, a per-user key, `untrusted` or `cel.bundle.key_unavailable`. A bundle is used when its source and profile digests match (FR-045; the profile digest binds the descriptor set), and is otherwise stale, malformed or bound to another list. The text below stays as history.*
 
 - **Decision**: `benchhand_core.cel.rule_lists` judges a bundle in FR-045's order, then FR-024's. The result is
   `valid`, `missing`, `untrusted`, `malformed`, `wrong_list`, `stale` (with its cause: profile, checker or
@@ -326,7 +326,7 @@ decision that rests on a probe made for this plan says so, with the command's re
   named entry in spec 009's limit registry (009 FR-071), a field of the `cel` table in `benchhand.toml`. Its
   default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
   depth, unless the table gives another value and its reason. A project's file may lower each one and may raise
-  none (009 FR-074), which keeps FR-052.
+  none (009 FR-074), which keeps FR-052. *Superseded by ADR-0026, cut 8 (FR-048, FR-052): only the compile time stays a setting, with plain precedence within its ceiling. Every other bound is a fixed constant, and only the user's file sets `celcheck_path`.*
 
   | Name | Default | Ceiling | Project may raise | Source |
   | --- | --- | --- | --- | --- |

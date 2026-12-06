@@ -61,7 +61,8 @@ Source: `contracts/cel/bundle.tsp`, namespace `Cel.Bundle`, root `RulesBundle`. 
 `<stem>.celbundle.json` beside `<stem>.celpolicy` for benchhand's and a provider's lists, and at
 `.benchhand/rules/<path under design/rules>/<stem>.celbundle.json` for a project's list (FR-012, FR-013, lead
 decision 002-Q1, research R8). A bundle carries no MAC and no per-user key: the host uses it when its recorded
-source and descriptor-set digests match, and otherwise treats it as stale (FR-045; ADR-0026). Earlier text kept a
+source and profile digests match (the profile digest already binds the descriptor set), and otherwise treats it as stale
+(FR-045; ADR-0026). Earlier text kept a
 `<stem>.celbundle.mac` file and a per-user key beside each project bundle. Those are gone.
 
 | Model | Fields | Rules | FR |
@@ -90,7 +91,9 @@ otherwise                              -> valid
 
 For benchhand's own lists and a provider's, every result but `valid` refuses the load. For a project's list, it
 triggers one compile and gives one `RuleListCompile` (FR-040); an oversized project bundle is compiled again with
-the reason `malformed`.
+the reason `malformed`. This is FR-045's one recovery table: `missing`, `malformed`, `wrong_list`, each stale reason
+and `payload_mismatch` recompile a project's list and refuse benchhand's or a provider's. A descriptor set that differs
+from the manifest is not a bundle result: it refuses the load for every origin, with the reinstall action.
 
 ## Host values (Python, not contracts)
 
@@ -103,16 +106,16 @@ These are in-process types of `benchhand_core.cel`. They hold contract models an
 | `RuleListSource` | the list's path, its kind, and its origin: `benchhand`, `provider` or `project` | FR-024, FR-039, FR-040 |
 | `LoadedRuleList` | the source, the verified bundle model, and the output and explanation programs | FR-025 |
 | `RuleListResult` | the value; the explanation text when the list has one; an `unknown` finding when evaluation failed or a dispatch gave `"unknown"` | FR-028 to FR-030 |
-| `RuleLoadReport` | the loaded lists, the `RuleListCompile` entries, the findings, every file the load read (each read once, through spec 011's step-interface handle in a tool call) or wrote by its spec 011 root and relative path, MACs included and the user's key never, and the providers applied; returned on a refused load too, with the inputs read before the refusal | FR-040, FR-050; spec 011, FR-065 and checklist item 8 |
+| `RuleLoadReport` | the loaded lists, the `RuleListCompile` entries, the findings, every file the load read (each read once, through spec 011's step-interface handle in a tool call) or wrote by its spec 011 root and relative path, and the providers applied; returned on a refused load too, with the inputs read before the refusal | FR-040, FR-050; spec 011, FR-065 and checklist item 8 |
 
 ## CEL settings
 
 Source: `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`: the `cel` table of the user's
-`benchhand.toml`, which spec 009 composes (its FR-062). A project's file may lower a bound and can't raise one or set the rest (FR-052).
+`benchhand.toml`, which spec 009 composes (its FR-062). The compile time follows plain precedence within its ceiling, and only the user's file may set `celcheck_path` (FR-052). FR-048 fixes every other bound as a constant in code. *Superseded by ADR-0026: the earlier rule let a project only lower a bound.*
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
-| `CelSettings` | `max_source_bytes` (default 262144), `max_artifact_bytes` (default 4194304, for a bundle, manifest or descriptor set), `max_json_depth` (default 64), `max_expression_depth` (default 64), `compile_timeout_seconds` (default 10), `max_output_bytes` (default 1048576), `max_error_bytes` (default 65536), `max_authored_text_bytes` (default 1024, added by ADR-0024; research R20), and an optional `celcheck_path` | sealed; each bound a positive integer; `celcheck_path` an absolute path; `BENCHHAND_CELCHECK` overrides `celcheck_path` | FR-047, FR-048, FR-052 |
+| `CelSettings` | `compile_timeout_seconds` (default 10, ceiling 160) and an optional `celcheck_path`. *Superseded by ADR-0026: `max_source_bytes`, `max_artifact_bytes`, `max_json_depth`, `max_expression_depth`, `max_output_bytes`, `max_error_bytes` and `max_authored_text_bytes` are fixed constants (FR-048), not fields* | sealed; the compile time a positive integer within its ceiling; `celcheck_path` an absolute path, set only in the user's file; `BENCHHAND_CELCHECK` overrides `celcheck_path` | FR-047, FR-048, FR-052 |
 
 
 ## Finding codes

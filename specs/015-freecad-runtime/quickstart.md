@@ -62,7 +62,7 @@ Expected, with two addon commit archives on a local fixture server and a lock:
 
 - the environment holds both addons at their commits and the locked packages;
 - an archive served with other bytes fails the build with `freecad.addon_digest_mismatch`, and the provider's hooks give UNKNOWN;
-- an archive with a link or a `..` member is refused with `freecad.addon_extract_refused`, and nothing is written outside staging;
+- an archive with a member that escapes staging, or one the extraction filter refuses (009 FR-068), is refused with `freecad.addon_extract_refused`, and nothing is written outside staging;
 - a lock whose wheels are for another ABI is refused with `freecad.lock_abi_mismatch`;
 - a lock with one byte changed is refused before any install;
 - a fixture FreeCAD install and user folder are byte for byte unchanged after every build (SC-005).

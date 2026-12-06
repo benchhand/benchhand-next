@@ -218,7 +218,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R9. The audit
 
-*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-043, FR-066, FR-068 and FR-071. The 1 s lock wait and its skipped write, the 0700 and 0600 modes, the 64 MiB byte budget and the SHA-256 of an unknown tool name are gone: an unknown name is recorded as `unknown_tool: true`, with no name and no hash. The rest of this section stays as history.*
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-043, FR-066, FR-068 and FR-071. The 1 s lock wait and its skipped write, the 0700 and 0600 modes, the 64 MiB byte budget and the SHA-256 of an unknown tool name are gone: an unknown name is recorded as `unknown_tool: true`, with no name and no hash. Current rule (FR-068): the step takes the lock with `LOCK_EX | LOCK_NB`, so it never waits. On contention it writes no entry and adds `chain.audit.not_written`. The rest of this section stays as history.*
 
 - **Decision**:
   - The audit is JSON Lines, one file per UTC day, under `.benchhand/logs/audit/`, with one `AuditEntry` per call.

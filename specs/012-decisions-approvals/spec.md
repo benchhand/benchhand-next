@@ -332,8 +332,8 @@ equal, and run the migrate reference test.
   3 shape, with front matter `id` matching the file name, `title`, `date` and `kind`. It MUST reuse the record store's
   decision checks and rendering (the file name, front matter and id checks behind `render_new_decision`), and MUST NOT
   call `save_decision` or take any lock itself. The renderer is lock-free. `decisions/` has one lock, the project lock
-  on `.benchhand/lock` (spec 003 FR-069; spec 001 FR-061), and each caller publishes through its own single transaction under
-  it, with no nested lock: spec 001's write boundary, for the flow engine's gate decisions, its own VOIDs and
+  on `.benchhand/lock` (spec 003 FR-069; spec 001 FR-061). Each caller publishes through its own single transaction under
+  it, with no nested lock. The callers are spec 001's write boundary, for the flow engine's gate decisions, its own VOIDs and
   provisional decisions and spec 001's policy service (plan D1, research R1); and spec 005's `RecordTransaction`,
   for the profile recorder's decision with its profile, which takes that same lock whenever it writes `decisions/`
   (spec 005 task `bhn-6rao`). A contention test MUST run the profile-recorder path and a spec 001 boundary

@@ -154,7 +154,7 @@ Not ported:
 
 *Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
 
-- **Decision**: F1 registers the four entries of FR-040 in spec 009's registry, with `project may raise` false and ceilings of 16 times the default (ADR-0024 decision 7). F3 reads spec 009's `setup.download_*` entries, which spec 009 registers (`bhn-9ljy`). F5 registers no limit of its own, because the hook deadlines are spec 010's.
+- **Decision**: F1 registers the four entries of FR-040 in spec 009's registry, with `project may raise` false and ceilings of 16 times the default (ADR-0024 decision 7). F3 reads spec 009's `setup.download_timeout_s` and `setup.download_max_bytes` entries, which spec 009 registers (`bhn-9ljy`), and holds the extraction caps as fixed constants (009 FR-068; ADR-0026). F5 registers no limit of its own, because the hook deadlines are spec 010's.
 - **Rationale**: ADR-0024 decisions 2, 5 and 7.
 - **Alternatives**: hook-level deadlines for each job. They would double spec 010's timers.
 

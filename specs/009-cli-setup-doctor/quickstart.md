@@ -42,11 +42,12 @@ Expected: all pass, and `just check` reports no lint, type or drift errors.
 
 ### 2a. Tunable limits (B13)
 
-1. In the user file, set `[jobs] journal_retention_days = 14` under a comment line. In the project file, set
-   `[jobs] journal_retention_days = 60` and `[audit] retention_days = 7`. Load them. Expected:
-   `jobs.journal_retention_days` is 60 from the project file, because precedence is plain and a project may
-   raise or lower a limit within its ceiling; `audit.retention_days` is 7 from the project file. No
-   `settings.limit_project_raise` warning exists.
+1. In the user file, set `[audit] rotate_bytes = 16777216` under a comment line and
+   `[jobs] journal_retention_days = 14`. In the project file, set `[audit] rotate_bytes = 33554432` (32 MiB, within
+   the 128 MiB ceiling) and `[audit] retention_days = 7`. Load them. Expected: `audit.rotate_bytes` is 33,554,432
+   from the project file, a raise of a key that the earlier rule never let a project raise, because precedence is
+   plain within the ceiling; `audit.retention_days` is 7 from the project file. No `settings.limit_project_raise`
+   warning exists.
 2. Set `[jobs] journal_retention_days = 999999` in the project file. Expected: `settings.limit_out_of_range`
    names the project file, its line, the key and the range, and the value stays the user file's 14. Set it to
    `90` instead, within the ceiling. Expected: no finding, and the value is 90 from the project file.

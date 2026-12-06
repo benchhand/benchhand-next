@@ -277,8 +277,9 @@ Spec 008 owns `flow.guide` and `contracts/flow/guide.tsp` (lead 001-Q2), so this
 the expected checks, commitments, findings with dispositions, trials and the profile identity (spec FR-066 to
 FR-075). The new task beads they need are listed in the spec's amendment section.
 
-Each provisional contract goes to `1.0.0` when spec 24 registers the tools in Phase 3, as spec 011 does for its
-own.
+Each provisional contract stays at 0.x while benchhand is pre-release, as spec 011's do. A break bumps the minor
+version, and registration gates on the compatible version (ADR-0026, cut 13). *Superseded: the earlier plan promoted
+each to `1.0.0` when spec 24 registered the tools in Phase 3.*
 
 **Changed, in contracts other specs own** (requested here, made in the owning spec's contract task):
 
