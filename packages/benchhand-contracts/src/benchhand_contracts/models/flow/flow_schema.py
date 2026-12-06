@@ -402,7 +402,7 @@ class GateDecisionRequest(ContractModel):
     """
     provisional: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 

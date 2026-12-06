@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **98** | 7 | 6 | 72 | 12 | 1 | 77 | 21 |
 
-MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 16. Doc corrections: 2.
+MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 36 (2 built, 21 planned, 13 proposed). Prototype commands: 73. Open questions: 16. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -103,7 +103,7 @@ MCP tools: 111 (42 planned, 63 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [provider-runtime](#provider-runtime) | Provider runtime and conformance kit | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
 | [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 1 |
 | [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
-| [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 0 | 1 |
+| [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 0 | 2 |
 | [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 0 | 1 |
 | [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
 | [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
@@ -657,7 +657,8 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:251` |
 | `benchhand debug call` | [mcp-server](#mcp-server) | planned | P3 | – | write | dev | plan: `docs/design-plan.md:252` |
-| `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | admin | plan: `docs/design-plan.md:254` |
+| `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
+| `benchhand <provider> <admin-cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | admin | provider | plan: `docs/design-plan.md:254` |
 | `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
 | `benchhand inspect` | [model-inspect](#model-inspect) | proposed | P3 | `model.inspect` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand measure` | [model-inspect](#model-inspect) | proposed | P3 | `model.measure` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
@@ -1089,7 +1090,7 @@ None.
 
 The plan names jobs.start, jobs.status and jobs.result, and no cancel tool, although the job service cancels. (existing)
 
-- Pointers: `docs/architecture/data-flow.md:351`
+- Pointers: `docs/architecture/data-flow.md:271`
 - Blocking: yes. Owner: project-owner. Decision needed: Whether jobs.cancel joins jobs.start, jobs.status and jobs.result.
 - Cited by: [job-service](#job-service), `jobs.cancel`
 
@@ -1105,7 +1106,7 @@ The plan names policy-default and the recheck and work modules, and no phase of 
 
 Which component moves a provider's verified artifacts into hw/; the record store writes YAML, CSV and decisions only. Resolved by spec 016 (owner, 2026-12-03, clarify Q4) - model.build, in the server, writes the host's verified copies into spec 003's staging folder with build.json last, and spec 003's version.seal moves them into .benchhand/sealed/ and the object store. No provider writes into the record (specs/016-build-kernel-interface/spec.md). (existing)
 
-- Pointers: `docs/architecture/data-flow.md:345`
+- Pointers: `docs/architecture/data-flow.md:265`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [object-store](#object-store), [provider-host](#provider-host), [store-provider](#store-provider)
 
@@ -1113,7 +1114,7 @@ Which component moves a provider's verified artifacts into hw/; the record store
 
 The full list of release refusal checks; the plan names the acceptance digest and the context and tooling refusal only. (existing)
 
-- Pointers: `docs/architecture/data-flow.md:352`
+- Pointers: `docs/architecture/data-flow.md:272`
 - Blocking: yes. Owner: project-owner. Decision needed: The full list of release refusal checks.
 - Cited by: [release-packaging](#release-packaging), `release.package`
 
@@ -1219,8 +1220,8 @@ The owner set sketch mode in Phase 4 on 2026-11-28 and left these details to the
 
 Settled questions whose old wording is still in a page. The fix belongs in that page.
 
-- `docs/contract/envelope.md:37` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md:353`, `docs/adr/0018-baseline-and-no-forms.md:27`, `docs/adr/0018-baseline-and-no-forms.md:36`, `docs/architecture/data-flow.md:349`.
-- `docs/architecture/data-flow.md:353` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md:324`, `specs/009-cli-setup-doctor/spec.md:333`.
+- `docs/contract/envelope.md:37` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md:353`, `docs/adr/0018-baseline-and-no-forms.md:27`, `docs/adr/0018-baseline-and-no-forms.md:36`, `docs/architecture/data-flow.md:269`.
+- `docs/architecture/data-flow.md:273` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md:324`, `specs/009-cli-setup-doctor/spec.md:333`.
 
 ## Capability details
 
@@ -1286,7 +1287,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### record-store
 
-**Record store, typed reads and writes.** Read and write the hw/ design record as typed documents: YAML, CSV and decision records, each validated against its contract before it touches disk, with file identity and round-trip checks on save. Every other record capability reads and writes through it.
+**Record store, typed reads and writes.** Read and write the design/ record as typed documents: YAML, CSV and decision records, each validated against its contract before it touches disk, with file identity and round-trip checks on save. Every other record capability reads and writes through it.
 
 - Layer and container: core, `containers.md:store`
 - Phase and status: P1, built, baseline
@@ -1301,7 +1302,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### record-validate
 
-**Record validation.** Check a whole record against its contracts and the cross-document rules (BOM, interfaces, assembly, drawing, decisions, verification) and report findings. It is how direct edits to hw/ are caught, as findings and not prevented (D3).
+**Record validation.** Check a whole record against its contracts and the cross-document rules (BOM, interfaces, assembly, drawing, decisions, verification) and report findings. It is how direct edits to design/ are caught, as findings and not prevented (D3).
 
 - Layer and container: core, `containers.md:validate`
 - Phase and status: P1, partial, baseline
@@ -1318,7 +1319,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### record-migrate
 
-**Record migration.** Migrate a prototype record (record_version 2) to record version 3 as a table of rules, one row per prototype change: a dry run by default, an apply that backs up every file it changes, resume after a stop, and undo from the backup. Each later prototype change is ported as its own row with a fixture (ADR-0015).
+**Record migration.** Show what a prototype record (record_version 2) needs to reach record version 3, as a table of rules, one row per prototype change, in a dry run. Apply, resume and undo are deprecated and refuse with migrate.deprecated (spec 003, FR-002). Each later prototype change is ported as its own row with a fixture (ADR-0015).
 
 - Layer and container: core, `containers.md:migrate`
 - Phase and status: P1, built, deferred
@@ -1328,7 +1329,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:674`, `packages/benchhand/src/benchhand/cli/app.py:42`, `packages/benchhand/src/benchhand/flags.py:35`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:42`, `packages/benchhand/src/benchhand/flags.py:35`
 - Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
 
 ### evidence-assessment
@@ -1343,7 +1344,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017, ADR-0019
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/evidence/assess.py:383`, `packages/benchhand-core/src/benchhand_core/record/evidence/reader.py:394`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/evidence/assess.py:393`, `packages/benchhand-core/src/benchhand_core/record/evidence/reader.py:395`
 - Note: Left out: the stage and selection gates (Phase 2), release policy, stamped packets and version acceptance (Phase 4), and producer orchestration, which goes to check-orchestration (reference-map entry skills/cad-record/scripts/evidence.py). The owner decided on 2026-11-28 that a freeze requires evidence_sha256 and is refused when the assessment refuses (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md:74).
 - Prototype: `skills/cad-record/scripts/evidence.py`, `skills/cad-record/scripts/evidence_paths.py`, `skills/cad-record/scripts/check_packet.py`, `skills/cad-record/scripts/guidelines.py`, `skills/cad-record/scripts/manufacturing_intent.py`, `skills/cad-record/assets/manufacturing/`, `skills/cad-model/scripts/cadmodel/record.py`
 - Open questions: [guideline-asset](#guideline-asset)
@@ -1415,7 +1416,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### gate-policy
 
-**Gate policy.** Each project sets a mode per gate in hw/policy.yaml (ask, chat or auto) and names its rigor; every relaxation is recorded in a DR. Policy providers contribute rule lists and gate requirements in CEL, which hold as well as the flow's own.
+**Gate policy.** Each project sets a mode per gate in design/policy.yaml (ask, chat or auto) and names its rigor; every relaxation is recorded in a DR. Policy providers contribute rule lists and gate requirements in CEL, which hold as well as the flow's own.
 
 - Layer and container: core, `containers.md:flowEngine`
 - Phase and status: P2, planned, baseline
@@ -1430,7 +1431,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### decision-records
 
-**Gate decisions and decision records.** Record who approved what, through which channel (app, chat or auto), with the user's words quoted; an empty or declined answer leaves the gate open. The engine writes hw/decisions/ itself, including the VOIDs it records after a failing full check.
+**Gate decisions and decision records.** Record who approved what, through which channel (app, chat or auto), with the user's words quoted; an empty or declined answer leaves the gate open. The engine writes design/decisions/ itself, including the VOIDs it records after a failing full check.
 
 - Layer and container: core, `containers.md:flowEngine`
 - Phase and status: P2, planned, baseline
@@ -1503,7 +1504,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand parts list`, `benchhand parts show`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023
-- Note: ADR-0023 places the sealed bundles under .benchhand/sealed/, seals versions on the main line only and refuses a version-label collision at a merge (docs/adr/0023-storage-layout.md:76). The prototype's sealed history stays readable where it lies under hw/. The code writes hw/ until bead bhn-aef renames the record folder to design/.
+- Note: ADR-0023 places the sealed bundles under .benchhand/sealed/, seals versions on the main line only and refuses a version-label collision at a merge (docs/adr/0023-storage-layout.md:76). The prototype's sealed history stays readable where it lies under hw/. The record service writes design/ and never hw/ (spec 003, FR-002).
 - Source: plan: `docs/design-plan.md:561`
 - Prototype: `skills/cad-record/scripts/layout.py`, `skills/cad-record/scripts/prune.py`
 
@@ -1692,7 +1693,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### design-recheck
 
-**Design recheck record.** Write or verify the recheck record for the staged index before a commit of hw/ changes, and show what changed since it was stamped.
+**Design recheck record.** Write or verify the recheck record for the staged index before a commit of design/ changes, and show what changed since it was stamped.
 
 - Layer and container: core, `containers.md:domain`
 - Phase and status: P2, planned, deferred
@@ -1915,7 +1916,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand`, `packages/benchhand-provider`
 - Contracts: `provider/manifest.schema.json`, `provider/protocol.schema.json#/$defs/CliRunParams`
 - MCP tools: –
-- CLI: `benchhand <provider> <cmd>`
+- CLI: `benchhand <provider> <cmd>`, `benchhand <provider> <admin-cmd>`
 - Depends on: [provider-runtime](#provider-runtime), [provider-host](#provider-host)
 - ADRs: ADR-0001, ADR-0013
 - Source: plan: `docs/design-plan.md:592`
@@ -2562,7 +2563,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### standards-parts-data
 
-**Standards and parts data.** A pinned data package whose rows carry their provenance, searched through tools; a cited row is frozen into hw/manufacturing/sources/, which the acceptance inventory already hashes.
+**Standards and parts data.** A pinned data package whose rows carry their provenance, searched through tools; a cited row is frozen into design/manufacturing/sources/, which the acceptance inventory already hashes.
 
 - Layer and container: core, `containers.md:domain`
 - Phase and status: P4, proposed, deferred

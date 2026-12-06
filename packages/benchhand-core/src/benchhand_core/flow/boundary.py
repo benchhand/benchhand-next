@@ -8,14 +8,23 @@ Every engine write that pairs a decision with its effect goes through `WriteBoun
 flock on `.benchhand/flow/.lock` once and holds it from the recovery and the read of the parent through `.done`,
 so between benchhand writers the hash check and the replace are one critical section:
 
-1. **Recover.** Before the call validates its own step, `write` settles the newest commit when it isn't done.
+1. **Recover.** Before the call reads or validates anything, `write` settles what an interrupted record transaction
+   left (`record.store.settle_journal`, spec 005 FR-081), under the flock it already holds, so a record
+   journal's restore never lands over this call's commit. A settle that refuses, `record.busy` for a live record
+   writer or `record.transaction_unrecoverable` for a journal that can't be restored, is the call's primary
+   result: `write` raises it as `JournalRefusedError` before any snapshot read, any decision-id allocation and
+   the flow's own recovery, so no caller judges or publishes anything (PR #184 review r3). It then settles the
+   newest commit when it isn't done.
    It reports what it did apart from the call's own outcome, and a recovery that finds a conflict refuses the
    call's own commit with that conflict.
 2. **Read.** `write` then reads each record file the call names and keeps its bytes, the parent (the last
-   settled commit) and the highest decision id a decision file holds, and gives a `WriteSession`. The caller
+   settled commit) and the call's decision id, and gives a `WriteSession`. The caller
    validates its step from `session.state.files`, the bytes the final re-check compares with.
-3. **Assemble.** `WriteSession.commit` derives the decision id from the parent, the parent's number plus one,
-   or before the first commit one more than the highest decision id read. It renders the decision through the
+3. **Assemble.** `WriteSession.commit` uses the decision id `write` took, under the flock, from the project's
+   one allocator, `record.store.next_decision_id`, which every record transaction that allocates also calls
+   under the flock: one past every id a decision file or a commit holds (spec 001, FR-061; spec 012, FR-005).
+   It renders the
+   decision through the
    `DecisionWriter`, checks every file against the work bounds it will be read back under, and writes the
    decision, each effect's new text, the bytes each effect target held, and the parent into an assembly
    folder beside the commits.
@@ -68,14 +77,11 @@ from benchhand_core.flow.commits import (
     check_sizes,
     commit_states,
     decision_at,
-    decision_id,
     discard_assembly,
     flow_path,
-    highest_decision,
     last_settled,
     mark,
     marker_conflicts,
-    number,
     prune,
     publish,
     read_commit,
@@ -94,10 +100,17 @@ from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
 from benchhand_core.flow.records import safe_path
 from benchhand_core.flow.swap import CONFLICTING, has_sidecar, keep_aside, plan, resolve, settle
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordTooLargeError
+from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.model import Decision
-from benchhand_core.record.store import DECISION_FILE, FLOW_EFFECT_DOCUMENTS, flow_lock
+from benchhand_core.record.store import (
+    DECISION_FILE,
+    FLOW_EFFECT_DOCUMENTS,
+    JournalLimits,
+    flow_lock,
+    next_decision_id,
+    settle_journal,
+)
 
 _CHANGED = "this file changed after the call read it"
 _STALE_PARENT = "another flow write settled after the call read the record"
@@ -136,13 +149,16 @@ class Recovery:
 
 @dataclass(frozen=True)
 class ReadState:
-    """What a call read: the bytes of each record file (None when absent), the parent and the highest decision
-    id, with the recovery the call did first. The caller validates its step from these bytes."""
+    """What a call read: the bytes of each record file (None when absent), the parent and the decision id the
+    project's allocator gave under the flock, with the recovery the call did first. `records` are the findings of
+    the record journal's settle before it, an info when it restored one; a settle that refuses gives no state, and
+    raises `JournalRefusedError` instead. The caller validates its step from these bytes."""
 
     files: Mapping[str, bytes | None]
     parent: str | None
-    highest_decision: int
+    decision_id: str
     recovery: Recovery | None = None
+    records: tuple[Finding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -165,17 +181,44 @@ None when it is absent."""
 
 class SnapshotReadError(Exception):
     """The read of a write session's files, by its caller's `FileReader`, raised `failure` after the session's
-    recovery ran: `recovery` is what that recovery did, for the caller to report apart from its refusal
-    (FR-061). Nothing is written once the read fails."""
+    recovery ran: `recovery` is what that recovery did, and `records` what the settle of a record journal did
+    before it, for the caller to report apart from its refusal (FR-061). Nothing is written once the read fails."""
 
-    def __init__(self, failure: Exception, recovery: Recovery | None) -> None:
+    def __init__(
+        self, failure: Exception, recovery: Recovery | None, records: tuple[Finding, ...] = ()
+    ) -> None:
         super().__init__("the write session's read of its files failed")
         self.failure = failure
         self.recovery = recovery
+        self.records = records
 
 
 def _conflicts(paths: Iterable[str], message: str) -> tuple[Finding, ...]:
     return tuple(error(CONFLICT, safe_path(path), message) for path in paths)
+
+
+class JournalRefusedError(RecordError):
+    """The settle of a record journal, a write session's first step under the flock, refused the session:
+    `record.busy` for a live record writer, or the recovery's own refusal, such as
+    `record.transaction_unrecoverable`. `WriteBoundary.write` raises it before it reads a file, the parent or a
+    decision id, so the refusal is the call's one result and nothing is judged or published (PR #184 review r3).
+    Its findings are the settle's own."""
+
+    def __init__(self, refusal: RecordError) -> None:
+        super().__init__(refusal.path, refusal.message, code=refusal.code)
+        self.refusal = refusal
+
+    def findings(self) -> list[Finding]:
+        return self.refusal.findings()
+
+
+def _settle_records(at: ProjectAnchor, limits: JournalLimits | None) -> tuple[Finding, ...]:
+    """Settle a record journal under the held flock and give what it restored; a refusal raises
+    `JournalRefusedError`."""
+    try:
+        return tuple(settle_journal(at.fd, at.path, limits))
+    except RecordError as refusal:
+        raise JournalRefusedError(refusal) from None
 
 
 def _sha256(root: Root, path: str) -> str | None:
@@ -320,44 +363,63 @@ class WriteSession:
 @dataclass(frozen=True)
 class WriteBoundary:
     """The one write boundary of the project at `root`, rendering decisions through `writer`. Inside a
-    transaction `root` is the project's anchor."""
+    transaction `root` is the project's anchor. `journal_limits` are the record journal's bounds in force, which
+    the command or service that builds the boundary resolved; when None, the settle of a record journal takes
+    them from the project's benchhand.toml (`record.store.journal_limits`), and refuses when it can't."""
 
     root: Root
     writer: DecisionWriter
+    journal_limits: JournalLimits | None = None
 
     @contextlib.contextmanager
-    def write(self, paths: Iterable[str], *, read: FileReader | None = None) -> Iterator[WriteSession]:
+    def write(
+        self,
+        paths: Iterable[str] | Callable[[ProjectAnchor], Iterable[str]],
+        *,
+        read: FileReader | None = None,
+    ) -> Iterator[WriteSession]:
         """Take the flock, recover, and read the bytes of each project file of `paths`, the parent and the
         highest decision id; hold the flock until the session's commit is done and the block ends. A path
         outside the project, a link, a file that isn't regular or one past its work bound gives
-        `FlowFileError` or `RecordTooLargeError`.
+        `FlowFileError` or `RecordTooLargeError`. A caller whose paths come from a listing of the project passes
+        the listing instead, called with the session's anchor once the record journal is settled, so the listing
+        never runs, or refuses, before that settle (PR #184 review r4, P1).
 
         A caller that passes `read` reads each file with it instead of `read_confined`, and gets any exception
-        of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061)."""
+        of that read as `SnapshotReadError`, which carries the recovery this session ran before it (FR-061).
+
+        A record journal settle that refuses raises `JournalRefusedError` first, before any file, the parent or a
+        decision id is read and before the flow's own recovery."""
         with project_anchor(self.root) as at, flow_lock(at.fd):
             bound = dataclasses.replace(self, root=at)
+            records = _settle_records(at, self.journal_limits)
+            listed = tuple(paths(at) if callable(paths) else paths)
             recovery = bound._recover()
             if read is None:
-                files = {path: read_confined(at, path) for path in paths}
+                files = {path: read_confined(at, path) for path in listed}
             else:
                 try:
-                    files = {path: read(at, path) for path in paths}
+                    files = {path: read(at, path) for path in listed}
                 except Exception as failure:
-                    raise SnapshotReadError(failure, recovery) from failure
+                    raise SnapshotReadError(failure, recovery, records) from failure
             parent = last_settled(commit_states(at))
-            session = WriteSession(bound, ReadState(files, parent, highest_decision(at), recovery))
+            state = ReadState(files, parent, next_decision_id(at.fd), recovery, records)
+            session = WriteSession(bound, state)
             try:
                 yield session
             finally:
                 session.close()
 
     def recover(self) -> Recovery | None:
-        """Settle the newest commit under the flock, as a write's recovery does, and report it."""
+        """Settle a record journal and then the newest commit under the flock, as a write's recovery does, and
+        report the commit's. A record journal that can't be restored raises its `RecordTransactionError`, and
+        the commit is left as it is."""
         with project_anchor(self.root) as at, flow_lock(at.fd):
+            settle_journal(at.fd, at.path, self.journal_limits)
             return dataclasses.replace(self, root=at)._recover()
 
     def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
-        key = decision_id((number(state.parent) if state.parent else state.highest_decision) + 1)
+        key = state.decision_id
         refusal = self._refusal(state, key)
         if refusal:
             return WriteOutcome(None, refusal, state.recovery)

@@ -20,8 +20,11 @@ setup's handle, and at spec 001's effect targets `product.yaml`, `policy.yaml`, 
 is only opened or made exclusively; `.benchhand/jobs/` only `<job-id>.fence` files; `.benchhand/logs/` the storage
 logs, made exactly 0700 (FR-065); the managed handle only the two managed files; the machine handle only creates
 the folders above; `hw/` is read, and only with `legacy_record`. Two roots have their own anchor. The git read
-opens the `.git` entry from the project anchor (`ProjectAnchor.git_entry`), and a `gitdir:` target from its own
-path (`open_git_target`). The state folder of FR-042 is `StateAnchor`, and each project's subfolder is walked
+finds the nearest `.git` entry at the project folder or a folder above it (`ProjectAnchor.find_git`, research
+R8), climbing from the project anchor by `..`, or the nearest folder on that climb that is itself a bare git
+folder, and walks a `gitdir:`, `gitdir` or `commondir` pointer one part at
+a time from a held folder (`GitChain.walk`): the file system's root for an absolute pointer, else the folder the
+pointer was read in. The state folder of FR-042 is `StateAnchor`, and each project's subfolder is walked
 from it. The state database itself is opened by path by `storage.state`, after this walk: the one by-path
 exception, allowed only by name.
 
@@ -35,8 +38,8 @@ raised as the `OSError` of the call.
 
 What this module does not guard against (single-user threat model, FR-063):
 
-- The anchors' own paths, the project folder, a state directory and a `gitdir:` target, are opened by path and
-  may pass through links: they are the user's choice and aren't checked.
+- The anchors' own paths, the project folder and a state directory, are opened by path and may pass through
+  links: they are the user's choice and aren't checked.
 - Another process of this user that moves a held folder out of its root after the last check and before the
   operation lands takes the operation with it. The check after the operation reports it as a refusal, but a
   write, create, rename or removal that landed stays where it landed.
@@ -67,18 +70,21 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.privacy import escaped as _escaped
+from benchhand_core.storage.privacy import escaped
 
 __all__ = [
     "PATH_REFUSED",
+    "BareGitFolder",
     "Folder",
+    "GitChain",
+    "GitEntry",
     "GitFile",
     "PathRefusal",
     "ProjectAnchor",
     "RootName",
     "SafeRoot",
     "StateAnchor",
-    "open_git_target",
+    "escaped",
     "relative_parts",
 ]
 
@@ -96,6 +102,9 @@ _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | _
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 _CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
 _ANCHOR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC  # an anchor's own path is the user's choice
+# A folder the git read only walks through or stats in: `O_PATH` where the system has it, so a folder this user
+# may search but not list, as a home folder's parent often is, can still be passed.
+_SEARCH_FLAGS = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | _CLOEXEC
 # What a no-follow open of a link gives: ELOOP (Linux), EMLINK (FreeBSD), ENOTDIR for a folder part that is a
 # link or a file; ENXIO for a FIFO or socket opened for writing.
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR, errno.ENXIO})
@@ -169,7 +178,7 @@ def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
         "subject": _SUBJECT,
         "message": f"A storage path {breach.why}, so it wasn't used{suffix}.",
     }
-    shown = _escaped("/".join(breach.parts))
+    shown = escaped("/".join(breach.parts))
     if in_project and shown and not violations(_PROJECT_PATH, shown):
         fields["path"] = shown
     return PathRefusal(Finding.model_validate(fields), breach.parts)
@@ -875,27 +884,206 @@ class ProjectAnchor(_Anchor):
         logs = self.layout.logs.relative_to(self.layout.root).parts
         return _Create(_FOLDER_MODE, exact=False, private=frozenset({logs}), owner=name is RootName.logs)
 
-    def git_entry(self) -> SafeRoot | GitFile | PathRefusal:
-        """The `.git` entry, read only (FR-023): a folder as the `git` root, or a regular file, a worktree's
-        `gitdir:` pointer, opened for reading. A link or anything else is refused; an absent `.git` raises
-        `FileNotFoundError`."""
-        found = os.stat(".git", dir_fd=self.fd, follow_symlinks=False)
-        if stat.S_ISDIR(found.st_mode):
-            return self.root(RootName.git)
+    def find_git(self) -> GitEntry | BareGitFolder | None:
+        """The nearest `.git` entry at the project folder or at a folder above it, read only (FR-023, research
+        R8), or the nearest such folder that is itself a bare git folder (`_bare_signature`), as git's discovery
+        (setup.c, `setup_git_directory_gently_1`) takes `.git` first, then the folder itself. Each folder is
+        reached as the physical parent (`..`) of the one held before it, never by a path, and its entries are
+        found by a no-follow `stat` in it. None only when no folder up to the file system's root holds an entry
+        named `.git` or is a bare git folder; any other failure, a folder that can't be searched included, raises
+        its `OSError`, so it never reads as outside git."""
+        fd = os.dup(self.fd)
+        ups = 0
         try:
-            if not stat.S_ISREG(found.st_mode):
-                raise _Breach((".git",), _NOT_REGULAR)
-            with _Guard((".git",), _NOT_REGULAR):
-                fd = os.open(".git", _READ_FLAGS, dir_fd=self.fd)
-            try:
-                _regular(fd, (".git",))
-                os.set_blocking(fd, True)
-            except BaseException:
+            while True:
+                found = _existing(fd, ".git")
+                if found is not None:
+                    entry = GitEntry(GitChain([fd], [], absolute=False, ups=ups), found)
+                    fd = -1
+                    return entry
+                if _bare_signature(fd):
+                    return BareGitFolder(ups)
+                parent = os.open("..", _SEARCH_FLAGS, dir_fd=fd)
+                at_root = _identity(os.fstat(parent)) == _identity(os.fstat(fd))
                 _close(fd)
-                raise
-            return GitFile(fd)
+                fd = parent
+                if at_root:
+                    return None
+                ups += 1
+        finally:
+            if fd >= 0:
+                _close(fd)
+
+
+class GitChain:
+    """Folders held for the git read (FR-023; research R8, R16): `fds[i + 1]` is `names[i]` in `fds[i]`, each
+    opened from the one before without following a link. `fds[0]` is the file system's root when `absolute`,
+    else the folder `ups` levels above the project folder. The chain owns its handles."""
+
+    def __init__(self, fds: list[int], names: list[str], *, absolute: bool, ups: int) -> None:
+        self.fds = fds
+        self.names = names
+        self.absolute = absolute
+        self.ups = ups
+
+    @property
+    def fd(self) -> int:
+        return self.fds[-1]
+
+    def identity(self, index: int = -1) -> tuple[int, int]:
+        """The device and inode of the held folder `fds[index]`, the last one by default."""
+        return _identity(os.fstat(self.fds[index]))
+
+    def close(self) -> None:
+        for fd in reversed(self.fds):
+            _close(fd)
+        self.fds = []
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        self.close()
+
+    def root(self, *, in_project: bool = False) -> SafeRoot:
+        """The last folder as a read-only `git` root that borrows this chain's handles; close it before the
+        chain."""
+        chain = _Chain(tuple(self.fds), tuple(self.names), (), len(self.fds))
+        return SafeRoot(RootName.git, chain, in_project, _Create(_FOLDER_MODE, exact=False))
+
+    def entry(self, name: str) -> os.stat_result:
+        """The entry `name` in the last folder, by a no-follow `stat`; an absent one raises `FileNotFoundError`."""
+        return os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+
+    def walk(self, pointer: str) -> GitChain | PathRefusal:
+        """A new chain to the folder `pointer` names: an absolute pointer from the file system's root, a relative
+        one from this chain's last folder. Each part is opened from the folder held before it with `O_NOFOLLOW`
+        and `O_DIRECTORY`, so a link or a file at any part is refused; an empty or `.` part is skipped; `..` is
+        the physical parent of the held folder, and must be the folder held before it (CWE-22, CWE-59,
+        CWE-367). Nothing is normalised before the walk. A part that can't be opened raises its `OSError`."""
+        if "\0" in pointer:
+            return _refusal(_Breach((), _BAD_PATH), in_project=False)
+        if pointer.startswith("/"):
+            chain = GitChain([os.open("/", _SEARCH_FLAGS)], [], absolute=True, ups=0)
+        else:
+            fds = [os.dup(fd) for fd in self.fds]
+            chain = GitChain(fds, list(self.names), absolute=self.absolute, ups=self.ups)
+        try:
+            for part in pointer.split("/"):
+                chain._step(part)
         except _Breach as breach:
-            return _refusal(breach, in_project=True)
+            chain.close()
+            return _refusal(breach, in_project=False)
+        except BaseException:
+            chain.close()
+            raise
+        return chain
+
+    def _step(self, part: str) -> None:
+        if part in ("", "."):
+            return
+        if part == "..":
+            self._up()
+            return
+        with _Guard((*self.names, part)):
+            fd = os.open(part, _SEARCH_FLAGS, dir_fd=self.fd)
+        self.fds.append(fd)
+        self.names.append(part)
+
+    def _up(self) -> None:
+        parent = os.open("..", _SEARCH_FLAGS, dir_fd=self.fd)
+        if len(self.fds) > 1:
+            same = _identity(os.fstat(parent)) == self.identity(-2)
+            _close(parent)
+            if not same:
+                raise _Breach(tuple(self.names), _MOVED)
+            _close(self.fds.pop())
+            self.names.pop()
+            return
+        at_root = _identity(os.fstat(parent)) == self.identity(0)
+        _close(self.fds[0])
+        self.fds[0] = parent
+        if not at_root:
+            self.ups += 1
+
+    def ancestors(self) -> frozenset[tuple[int, int]]:
+        """The devices and inodes of the folders above the last one, each its physical parent, up to the file
+        system's root."""
+        above: set[tuple[int, int]] = set()
+        fd = os.dup(self.fd)
+        try:
+            while True:
+                parent = os.open("..", _SEARCH_FLAGS, dir_fd=fd)
+                here, there = _identity(os.fstat(fd)), _identity(os.fstat(parent))
+                _close(fd)
+                fd = parent
+                if here == there:
+                    return frozenset(above)
+                above.add(there)
+        finally:
+            _close(fd)
+
+
+class GitEntry:
+    """A `.git` entry `ProjectAnchor.find_git` found: the folder that holds it, held, and its no-follow `stat`.
+    It isn't opened until `open`."""
+
+    def __init__(self, holder: GitChain, found: os.stat_result) -> None:
+        self.holder = holder
+        self.found = found
+
+    @property
+    def in_project(self) -> bool:
+        """Whether the entry is the project folder's own `.git`."""
+        return self.holder.ups == 0
+
+    def close(self) -> None:
+        self.holder.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        self.close()
+
+    def open(self) -> GitChain | GitFile | PathRefusal:
+        """The entry, opened without following a link: a folder as a chain from its holder, or a regular file,
+        a `gitdir:` pointer, opened for reading. A link, anything else, or an entry that isn't the one found is
+        refused. An entry gone since it was found raises `FileNotFoundError`: it was seen, so it is no longer
+        absent."""
+        shown = (".git",)
+        try:
+            if stat.S_ISDIR(self.found.st_mode):
+                fd = _open_folder(self.holder.fd, ".git", shown)
+                opened: GitChain | GitFile = GitChain(
+                    [os.dup(self.holder.fd), fd], [".git"], absolute=False, ups=self.holder.ups
+                )
+            elif stat.S_ISREG(self.found.st_mode):
+                opened = GitFile(self._open_file(shown))
+                fd = opened.fd
+            else:
+                raise _Breach(shown, _NOT_REGULAR)
+            if _identity(os.fstat(fd)) != _identity(self.found):
+                opened.close()
+                raise _Breach(shown, _MOVED)
+            return opened
+        except _Breach as breach:
+            return _refusal(breach, self.in_project)
+
+    def _open_file(self, shown: tuple[str, ...]) -> int:
+        with _Guard(shown, _NOT_REGULAR):
+            fd = os.open(".git", _READ_FLAGS, dir_fd=self.holder.fd)
+        try:
+            _regular(fd, shown)
+            os.set_blocking(fd, True)
+        except BaseException:
+            _close(fd)
+            raise
+        return fd
 
 
 @dataclass(frozen=True)
@@ -908,16 +1096,31 @@ class GitFile:
         os.close(self.fd)
 
 
-def open_git_target(path: Path) -> SafeRoot | PathRefusal:
-    """The folder a `.git` file's `gitdir:` line names, as a read-only `git` root anchored at its own path.
+@dataclass(frozen=True)
+class BareGitFolder:
+    """A folder on `ProjectAnchor.find_git`'s climb, `ups` levels above the project folder, that is itself a bare
+    git folder git would use as the repository. Nothing in it is opened."""
 
-    STUB(bhn-knih): the parse of the `gitdir:` line and the check that its target is one of the two supported
-    layouts are the git read's; this opens the folder it is given. A folder that can't be opened raises its
-    `OSError`."""
-    with _Anchor(os.open(path, _ANCHOR_FLAGS)) as anchor:
-        return anchor._root(
-            RootName.git, (), _Create(_FOLDER_MODE, exact=False), create=False, in_project=False
-        )
+    ups: int
+
+    @property
+    def in_project(self) -> bool:
+        """Whether the bare git folder is the project folder itself."""
+        return self.ups == 0
+
+
+def _bare_signature(folder: int) -> bool:
+    """Whether the held `folder` may carry git's repository signature (setup.c, `is_git_directory`), by a
+    no-follow `stat` of each entry in it, nothing opened: a `HEAD` that is not a folder, and either a
+    `commondir`, which moves `objects` and `refs` to the folder it names, or both `objects` and `refs`. Any
+    entry of those names counts, a link or a file included, as git follows a link there (`access`), so every
+    folder git takes as a repository is one; the answer errs towards refusing."""
+    head = _existing(folder, "HEAD")
+    if head is None or stat.S_ISDIR(head.st_mode):
+        return False
+    if _existing(folder, "commondir") is not None:
+        return True
+    return all(_existing(folder, name) is not None for name in ("objects", "refs"))
 
 
 class StateAnchor(_Anchor):

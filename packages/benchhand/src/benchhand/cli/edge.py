@@ -45,7 +45,13 @@ from benchhand_core.config.limits import (
     ResolvedLimits,
     resolve_limits,
 )
-from benchhand_core.config.load import ConfigPaths, ConfigRead, LoadedConfig, load_config
+from benchhand_core.config.load import (
+    CONFIG_FILE,
+    ConfigPaths,
+    ConfigRead,
+    LoadedConfig,
+    load_config,
+)
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -62,6 +68,8 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.record.store import journal_bound_refusal
+from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
@@ -76,9 +84,8 @@ if TYPE_CHECKING:
     from typer._click.core import Command, Context
 
 APP_NAME = "benchhand"
-CONFIG_FILE = "benchhand.toml"
-RECORD_FOLDER = "hw"
-"""The record folder that marks a project; it stays ``hw/`` until bhn-aef."""
+RECORD_FOLDER = ProjectLayout(Path()).design.as_posix()
+"""The record folder that marks a project, ``design/`` (spec 003, FR-001)."""
 PROJECT_OPTION = "--project"
 PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
@@ -91,14 +98,15 @@ REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
 CONFIG_REPORTERS = frozenset({"doctor"})
 """The commands that report a configuration finding themselves, as a failed check (FR-063); every other command
-prints it on stderr and goes on with the defaults of what was refused."""
+prints it on stderr and goes on with the defaults of a value that was refused, and is refused when a file that
+exists gave no layer (``require_readable_settings``)."""
 
 ProjectOption = Annotated[
     Path | None,
     typer.Option(
         PROJECT_OPTION,
         metavar="DIR",
-        help="The project folder, which holds hw/; default: the working directory.",
+        help="The project folder, which holds design/; default: the working directory.",
     ),
 ]
 """The ``--project DIR`` option of a command that works on a project. ``main()`` reads the same option before
@@ -484,6 +492,43 @@ def _whose(finding: Finding) -> str:
 
 LIMIT_NOT_APPLIED_MESSAGE = "a limit is set to a value benchhand can't apply yet"
 """Fixed text of the refusal of a run whose limits aren't all at their defaults."""
+
+UNREADABLE_SETTINGS_MESSAGE = (
+    "a benchhand.toml that exists can't be read, parsed or checked, so the settings in it can't be known"
+)
+"""Fixed text of the refusal of a run whose user or project file exists and gave the loader no layer."""
+
+
+def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
+    """Raise ``EdgeFailed`` with the loader's own finding when the user's or the project's ``benchhand.toml`` exists
+    and gave no layer (``LoadedConfig.unusable``): it can't be read (``settings.unreadable``), it is a link out of
+    its folder, which the loader refuses before it reads (``settings.outside_roots``), it isn't UTF-8 text or valid
+    TOML (``settings.parse_error``), or it can't be checked as a whole (``settings.invalid_value``). Each leaves
+    every setting the file may set unknown, a limit the user lowered there included, so only a missing file gives
+    the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). It is the same
+    rule the store's ``journal_settings_refusal`` refuses a save on. The finding names the file alone, never its
+    text. The config reporter, ``doctor``, is exempt: it reports each finding itself."""
+    if command_word(argv) in CONFIG_REPORTERS:
+        return
+    unusable = edge.loaded.unusable
+    if unusable:
+        raise EdgeFailed(unusable[:1], UNREADABLE_SETTINGS_MESSAGE)
+
+
+JOURNAL_SETTINGS_MESSAGE = "the record journal's bounds in force can't be known"
+"""Fixed text of the refusal of a run whose settings leave a record journal bound unknown."""
+
+
+def require_known_journal_bounds(edge: Edge) -> None:
+    """Raise ``EdgeFailed`` when the user's or the project's file sets a record journal bound that can't be
+    applied, by the store's own rule (``journal_bound_refusal``; spec 005, FR-081): a refused value at a journal
+    bound or in the ``[record]`` table, quoted, wrong-typed or malformed, or a journal bound out of its range. The
+    one finding is the loader's or the resolver's own, naming only the file, so no run takes the default for a
+    bound a file set (PR #184 review r3). A file that exists and gave the loader no layer is refused earlier, by
+    ``require_readable_settings``; the two together are the store's ``journal_settings_refusal``."""
+    refusal = journal_bound_refusal(edge.loaded.layers, edge.limits)
+    if refusal is not None:
+        raise EdgeFailed([refusal], JOURNAL_SETTINGS_MESSAGE)
 
 
 def require_default_limits(edge: Edge) -> None:

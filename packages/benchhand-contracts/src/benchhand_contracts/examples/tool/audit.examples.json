@@ -30,7 +30,7 @@
             "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
             "inputs": [
               {
-                "path": "hw/product.yaml",
+                "path": "design/product.yaml",
                 "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6"
               }
             ],
@@ -140,7 +140,7 @@
               "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
               "inputs": [
                 {
-                  "path": "hw/product.yaml",
+                  "path": "design/product.yaml",
                   "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6"
                 }
               ],
@@ -179,7 +179,7 @@
               "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
               "inputs": [
                 {
-                  "path": "hw/product.yaml",
+                  "path": "design/product.yaml",
                   "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6"
                 }
               ],
@@ -219,7 +219,7 @@
               "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
               "inputs": [
                 {
-                  "path": "hw/product.yaml",
+                  "path": "design/product.yaml",
                   "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6"
                 }
               ],

@@ -126,11 +126,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json",
-        "version": "0.1.1"
+        "version": "0.1.2"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json#/$defs/SetupResult",
-        "version": "0.1.1"
+        "version": "0.1.2"
       },
       "input_schema": "env.setup.input.schema.json",
       "output_schema": "env.setup.output.schema.json"
@@ -154,11 +154,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "input_schema": "flow.migrate.input.schema.json",
       "output_schema": "flow.migrate.output.schema.json"

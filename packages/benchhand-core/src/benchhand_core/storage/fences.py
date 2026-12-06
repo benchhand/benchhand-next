@@ -6,10 +6,11 @@
 
 STUB(bhn-4npe): this module holds only the fences spec 001's flow lock takes: `file_fence` and
 `shared_file_fence` on the regular file `.benchhand/flow/.lock` (003, FR-070), and `fd_fence` and `pass_fence`,
-the writer-intent fence on the open handle of the flow folder. The fences on spec 003's own folders, the bounded
-wait FR-069 sets for every fence here and its refusal `storage.fence_busy` land with that bead. Until then each
-fence here waits without bound, so a live writer that stalls while it holds one blocks every step that waits for
-it.
+the writer-intent fence on the open handle of the flow folder. `file_fence` also holds spec 005's record
+transaction lock `.benchhand/record-txn/lock` (005, FR-081), taken without waiting. The fences on spec 003's
+own folders, the bounded wait FR-069 sets for every fence here and its refusal `storage.fence_busy` land with that
+bead. Until then each fence here that waits does so without bound, so a live writer that stalls while it holds one
+blocks every step that waits for it.
 
 A fence is no lock file of the kind 003 FR-049 bans: it names no owner, guards no run, and goes away when its
 process exits, so a crash leaves nothing to clear.
@@ -32,8 +33,9 @@ class FenceNotRegularError(OSError):
 
 
 @contextlib.contextmanager
-def file_fence(folder_fd: int, name: str) -> Iterator[None]:
-    """Hold an exclusive `flock` on the regular file `name` in the folder `folder_fd`, waiting for it.
+def file_fence(folder_fd: int, name: str, *, wait: bool = True) -> Iterator[None]:
+    """Hold an exclusive `flock` on the regular file `name` in the folder `folder_fd`, waiting for it; with `wait`
+    off, `BlockingIOError` when another open holds it.
 
     The file is created, mode `FENCE_MODE`, when it is missing, and opened without following a link. A link
     or a file that isn't regular gives `FenceNotRegularError`. The file is never removed."""
@@ -42,7 +44,7 @@ def file_fence(folder_fd: int, name: str) -> Iterator[None]:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FenceNotRegularError("the fence is not a regular file")
         os.fchmod(fd, FENCE_MODE)
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             yield
         finally:

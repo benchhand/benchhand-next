@@ -42,7 +42,7 @@ export type FactKnown = {
    */
   derivation?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   note?: string;
@@ -78,7 +78,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -96,7 +96,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -131,7 +131,7 @@ export type Source = {
    */
   accessed?: string;
   /**
-   * A frozen supporting file, relative to hw/, under manufacturing/sources/ or a part's sources/
+   * A frozen supporting file, relative to design/, under manufacturing/sources/ or a part's sources/
    */
   artifact?: string;
   sha256?: string;
@@ -149,7 +149,7 @@ export type Source = {
   document?: string;
   reason?: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   /**
@@ -301,9 +301,9 @@ export type Limit = number | ("calibrated" | "off");
 export type Clearance = number | "calibrated";
 
 /**
- * The product record, hw/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
+ * The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
  */
-export interface BenchhandProductRecordHwProductYaml {
+export interface BenchhandProductRecordDesignProductYaml {
   /**
    * The record format version these contracts describe. Any other value is refused, never guessed
    */
@@ -495,7 +495,7 @@ export interface Frozen {
   version: string;
   manifest_sha256: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   evidence_sha256?: string;
@@ -505,7 +505,7 @@ export interface Frozen {
  */
 export interface Change {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -524,7 +524,7 @@ export interface Change {
  */
 export interface Profile {
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   fea: Fea;
@@ -595,7 +595,7 @@ export interface Commitment {
    */
   version: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision: string;
   /**
@@ -603,7 +603,7 @@ export interface Commitment {
    */
   basis: [BasisItem, ...BasisItem[]];
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   migrated_from?: string;
   /**
@@ -756,7 +756,7 @@ export interface Sheet {
 export interface UseCase {
   status: "unknown" | "draft" | "confirmed";
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
   service_class:
@@ -1128,7 +1128,7 @@ export interface UseCase {
             })[]
         ];
         /**
-         * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+         * A decision record id; design/decisions/DR-###-<slug>.md holds it
          */
         decision: string;
       };
@@ -1143,7 +1143,7 @@ export interface FactNotApplicable {
   status: "not_applicable";
   reason: string;
   /**
-   * A decision record id; hw/decisions/DR-###-<slug>.md holds it
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
   decision?: string;
 }

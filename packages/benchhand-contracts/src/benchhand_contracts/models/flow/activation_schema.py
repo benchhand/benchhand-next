@@ -308,7 +308,7 @@ class ChecksVersionFacts(ContractModel):
     )
     git_commit: bool
     """
-    The version is stamped at a git commit of hw/
+    The version is stamped at a git commit of design/
     """
     has_independent_joint: bool
     """
@@ -472,7 +472,7 @@ class ProvisionalFacts(ContractModel):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -487,7 +487,7 @@ class DecisionFacts(ContractModel):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None
     """
@@ -924,7 +924,7 @@ class CommitmentFacts(ContractModel):
     """
     decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     current: bool
     """
@@ -951,7 +951,7 @@ class CommitmentFacts(ContractModel):
                 ),
             ]
             | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
-            | Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]
+            | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
         ]
         | None
     ) = None

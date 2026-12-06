@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from benchhand_core.jobs.process import SupervisedProcess
 from conftest import Pids
-from job_support import FAMILY, LEAVER, LINGERER, python, running, wait_until
+from job_support import FAMILY, LEAVER, LINGERER, STARTUP_SECONDS, python, running, wait_until
 
 
 def spawn(argv: list[str], tmp_path: Path, grace_seconds: float = 0.5) -> SupervisedProcess:
@@ -57,8 +57,26 @@ def test_a_process_left_by_a_command_that_ended_dies_without_the_owner_doing_any
     tmp_path: Path, pids: Pids
 ) -> None:
     marker = tmp_path / "grandchild"
-    spawn(python(LEAVER, str(marker)), tmp_path)  # nobody polls, reaps or terminates it
-    assert wait_until(marker.exists, 30)
+    # nobody polls, reaps or terminates it
+    spawn(python(LEAVER, str(marker)), tmp_path)
+    assert wait_until(marker.exists, STARTUP_SECONDS), f"the command never left its pid in {marker}"
+    grandchild = int(marker.read_text())
+    pids.known.append(grandchild)
+    pids.assert_gone(grandchild)
+
+
+def test_the_pid_is_never_visible_empty_or_partial_while_the_command_writes_it(
+    tmp_path: Path, pids: Pids
+) -> None:
+    marker = tmp_path / "grandchild"
+    handshake = tmp_path / "handshake"
+    spawn(python(LEAVER, str(marker), str(handshake)), tmp_path)
+    opened = Path(f"{handshake}.opened")
+    assert wait_until(opened.exists, STARTUP_SECONDS), "the command never opened its pid output"
+    # the command holds its output open and has written nothing: a reader must not find a pid file yet
+    assert not marker.exists(), f"{marker} is visible before the pid is written: {marker.read_text()!r}"
+    Path(f"{handshake}.go").touch()
+    assert wait_until(marker.exists, STARTUP_SECONDS), f"the command never left its pid in {marker}"
     grandchild = int(marker.read_text())
     pids.known.append(grandchild)
     pids.assert_gone(grandchild)

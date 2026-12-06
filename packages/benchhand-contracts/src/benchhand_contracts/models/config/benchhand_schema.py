@@ -137,6 +137,10 @@ class StorageSettings(ContractModel):
     """
     The longest path, in bytes, that storage reads from a state subfolder's project file (spec 003, research R17)
     """
+    max_git_file_bytes: Annotated[int, Field(ge=1)] = 65536
+    """
+    The largest git metadata file, in bytes, that storage reads to find the current branch: the .git file, and its gitdir target's HEAD, commondir and gitdir (spec 003, FR-023, research R8)
+    """
 
 
 class AssemblySettings(ContractModel):
@@ -206,6 +210,14 @@ class RecordSettings(ContractModel):
     max_part_folders: Annotated[int, Field(ge=1)] = 5000
     """
     The most part folders a record may hold (spec 007, FR-041)
+    """
+    max_journal_entries: Annotated[int, Field(ge=1)] = 10000
+    """
+    The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
+    """
+    max_journal_bytes: Annotated[int, Field(ge=1)] = 67108864
+    """
+    The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
     """
     quote_max_chars: Annotated[int, Field(ge=1)] = 120
     """

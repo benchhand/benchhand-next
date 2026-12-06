@@ -55,13 +55,13 @@ def interface(ident: str, from_: str, to: str) -> dict[str, Any]:
 
 
 def add_part(root: Path, pn: str) -> None:
-    folder = root / "hw/parts" / pn
+    folder = root / "design/parts" / pn
     folder.mkdir()
     (folder / "part.yaml").write_text(yaml.safe_dump(part_document(pn, "existing")), encoding="utf-8")
 
 
 def edit(root: Path, name: str, change: Any) -> None:
-    file = root / "hw" / name
+    file = root / "design" / name
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(document)
     file.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
@@ -104,7 +104,7 @@ def test_interface_missing_existing_equipment_with_no_interface_is_one_finding_n
     subtest (2ef059f8); the finding's path, subject and fixed message are this repo's (FR-009)."""
     findings = [item for item in validate(with_mount(lamp_arm)) if item.code == CODE]
     assert [(item.severity, item.path, item.subject) for item in findings] == [
-        (Severity.error, f"hw/parts/{MOUNT}/part.yaml", MOUNT)
+        (Severity.error, f"design/parts/{MOUNT}/part.yaml", MOUNT)
     ]
     assert findings[0].message == rule.EXISTING_MESSAGE
     assert MOUNT not in findings[0].message
@@ -212,7 +212,12 @@ EXISTING = Part.model_validate(part_document(MOUNT, "existing"))
 
 def too_large() -> Inventory:
     refusal = Finding.model_validate(
-        {"code": "assembly.too_large", "severity": "error", "path": "hw/assembly.yaml", "message": "too big"}
+        {
+            "code": "assembly.too_large",
+            "severity": "error",
+            "path": "design/assembly.yaml",
+            "message": "too big",
+        }
     )
     return Inventory(occurrences={}, part_numbers=frozenset(), refused=True, size_refusal=refusal)
 

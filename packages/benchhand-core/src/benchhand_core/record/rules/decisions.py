@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Decision references: every cited DR-### has a readable record, a freeze, change or flow profile cites an
-approving decision, and an approved gate records its approval unless hw/policy.yaml sets its gate to auto.
+approving decision, and an approved gate records its approval unless design/policy.yaml sets its gate to auto.
 
 `unknown_decision` is the one rule for a verification.csv row's decision id, which validate and the evidence
 assessment both call (FR-008)."""
@@ -29,7 +29,7 @@ APPROVALS = {
     "profile": "only an approving decision sets the flow profile",
 }
 
-# The gates whose approval is never automatic, whatever hw/policy.yaml says (FR-027, FR-034). Gate names are
+# The gates whose approval is never automatic, whatever design/policy.yaml says (FR-027, FR-034). Gate names are
 # the flow's stage names for these two.
 KEY_GATES = frozenset({Stage.design_freeze.value, Stage.release.value})
 
@@ -122,7 +122,7 @@ def _approvals(product: Product, decisions: dict[str, Decision]) -> Iterator[Fin
 
 
 def gate_mode(policy: Policy | None, gate: str) -> Mode:
-    """The mode hw/policy.yaml sets for `gate`: its own entry, else the default, else ask."""
+    """The mode design/policy.yaml sets for `gate`: its own entry, else the default, else ask."""
     if policy is None:
         return Mode.ask
     entry = (policy.gates or {}).get(gate)
@@ -180,7 +180,7 @@ GATE_APPROVAL_CHECK = "gate-approval check"
 
 
 def check(read: RecordRead) -> list[Finding]:
-    """The decision references and approvals. With hw/policy.yaml past a work bound no gate's mode is known, and
+    """The decision references and approvals. With design/policy.yaml past a work bound no gate's mode is known, and
     no default stands in for it: the gate-approval check is named as skipped on the policy."""
     findings = [
         finding

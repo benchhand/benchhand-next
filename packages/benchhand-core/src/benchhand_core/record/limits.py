@@ -40,6 +40,8 @@ LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("record.max_document_depth", RECORD_OWNER, RecordSettings, LimitUnit.levels),
     LimitEntry("evidence.yaml_aliases", RECORD_OWNER, EvidenceSettings, LimitUnit.entries),
     LimitEntry("record.max_part_folders", RECORD_OWNER, RecordSettings, LimitUnit.entries),
+    LimitEntry("record.max_journal_entries", RECORD_OWNER, RecordSettings, LimitUnit.entries),
+    LimitEntry("record.max_journal_bytes", RECORD_OWNER, RecordSettings, LimitUnit.bytes),
     LimitEntry(
         "record.quote_max_chars", RECORD_OWNER, RecordSettings, LimitUnit.chars, project_may_raise=True
     ),

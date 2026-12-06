@@ -185,7 +185,7 @@ def artifacts_named(value: Any) -> dict[str, Any]:
 
 
 def record_artifacts(record: RecordView) -> dict[str, Any]:
-    """Every source artifact (relative to hw/) the record names, with the first sha256 named: the record
+    """Every source artifact (relative to design/) the record names, with the first sha256 named: the record
     documents, the project's guideline sets (their limits' citations), the selection and the ledger entries'
     source and criterion source (manufacturing_intent.py:1340 `source`, 2230, 2253-2264)."""
     ledger = [
