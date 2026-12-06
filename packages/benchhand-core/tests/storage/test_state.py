@@ -10,8 +10,10 @@ from __future__ import annotations
 import errno
 import fcntl
 import os
+import shutil
 import sqlite3
 import stat
+import subprocess
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -1006,6 +1008,31 @@ def test_in_project_the_folder_only_refusal_gives_the_folder_fix_by_value(
     monkeypatch.undo()
     folder.chmod(0o755)
     _database(_open(opened, project)).close()
+
+
+def test_in_project_an_acl_write_grant_on_the_folder_refuses_past_the_ancestry_walk(
+    project: Path, opened: list[StateOpening], connects: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ML74: past the ancestry walk, an ACL write grant on `.benchhand/` (the mask hides it, so the mode stays
+    0755) refuses with the in-project folder fix before SQLite."""
+    _database(_open(opened, project)).close()
+    folder = project / ".benchhand"
+    if shutil.which("setfacl") is None:
+        pytest.skip("setfacl is not installed")
+    done = subprocess.run(
+        ["setfacl", "-m", "u:nobody:rwx,m::r-x", str(folder)], capture_output=True, check=False
+    )
+    if done.returncode != 0:
+        pytest.skip("ACLs are off on this file system")
+    assert stat.S_IMODE(folder.stat().st_mode) & 0o022 == 0
+    monkeypatch.setattr(state, "ancestry", _AncestryPasses(state.ancestry))
+    connects.clear()
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert opening.findings[-1].message.endswith(
+        "Remove group and other write access, and any access-control entry that grants write, from .benchhand/."
+    )
+    assert connects == []
 
 
 def test_state_another_user_owns_is_state_unsafe(
