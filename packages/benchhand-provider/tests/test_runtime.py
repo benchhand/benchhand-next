@@ -20,10 +20,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, ClassVar, cast
 
 import pytest
 from benchhand_provider import (
@@ -53,6 +54,14 @@ def _umask_022() -> Iterator[None]:
     previous = os.umask(0o022)
     yield
     os.umask(previous)
+
+
+@pytest.fixture(autouse=True)
+def _close_wires() -> Iterator[None]:
+    """Closes every :class:`Wire` the test opened, its pipes and its threads, when the test ends."""
+    yield
+    while Wire.opened:
+        Wire.opened.pop().close()
 
 
 def _initialize(request_id: int = 1, **extra: Any) -> dict[str, Any]:
@@ -95,17 +104,55 @@ def _pass() -> HookResultBase:
     return HookResultBase(coverage=Coverage.model_validate({"status": "pass"}), artifacts=[])
 
 
+class _Pipe:
+    """The provider's standard output in a test. A write and the teardown's close hold one lock, so a write
+    never reaches a descriptor number the close freed for reuse."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd, self._lock = fd, threading.Lock()
+
+    def write(self, data: bytes | memoryview) -> int:
+        with self._lock:
+            if self._fd < 0:
+                raise ValueError("the test closed the provider's standard output")
+            return os.write(self._fd, data)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        with self._lock:
+            if self._fd >= 0:
+                os.close(self._fd)
+                self._fd = -1
+
+
+def _left(deadline: float) -> float:
+    return max(0.0, deadline - time.monotonic())
+
+
 class Wire:
-    """A provider served on pipes in this process, with every frame it writes collected in order."""
+    """A provider served on pipes in this process, with every frame it writes collected in order.
+
+    Each wait has one absolute deadline that a new frame doesn't move. The ``_close_wires`` fixture closes
+    every wire a test opened: end of input stops the provider's loop, then end of output stops the reader,
+    and both threads are joined by one deadline."""
+
+    opened: ClassVar[list[Wire]] = []
 
     def __init__(self, provider: Provider) -> None:
         in_read, in_write = os.pipe()
         out_read, out_write = os.pipe()
         self._to = os.fdopen(in_write, "wb", buffering=0)
+        self._stdin, self._stdout = os.fdopen(in_read, "rb"), _Pipe(out_write)
+        self._from = os.fdopen(out_read, "rb")
         self.frames: queue.Queue[dict[str, Any]] = queue.Queue()
-        stdin, stdout = os.fdopen(in_read, "rb"), os.fdopen(out_write, "wb", buffering=0)
-        threading.Thread(target=provider._serve, args=(stdin, stdout), daemon=True).start()
-        threading.Thread(target=self._read, args=(os.fdopen(out_read, "rb"),), daemon=True).start()
+        stdout = cast(IO[bytes], self._stdout)
+        self._serving = threading.Thread(target=provider._serve, args=(self._stdin, stdout), daemon=True)
+        self._reading = threading.Thread(target=self._read, args=(self._from,), daemon=True)
+        Wire.opened.append(self)
+        self._serving.start()
+        self._reading.start()
 
     def _read(self, stream: IO[bytes]) -> None:
         while (body := framing.read_frame(stream, lambda: framing.DEFAULT_MAX_MESSAGE_BYTES)) is not None:
@@ -115,13 +162,29 @@ class Wire:
         self._to.write(_frame(message))
 
     def until_reply(self, request_id: int | None) -> list[dict[str, Any]]:
-        """Every frame up to and including the first response with ``request_id``."""
-        seen = []
+        """Every frame up to and including the first response with ``request_id``, within one deadline."""
+        seen, deadline = [], time.monotonic() + WAIT
         while True:
-            frame = self.frames.get(timeout=WAIT)
+            try:
+                frame = self.frames.get(timeout=_left(deadline))
+            except queue.Empty:
+                pytest.fail(f"no reply with id {request_id} within {WAIT} s")
             seen.append(frame)
             if "method" not in frame and frame.get("id") == request_id:
                 return seen
+
+    def close(self) -> None:
+        deadline = time.monotonic() + WAIT
+        self._to.close()  # end of input: the provider's loop returns, pending hooks or not (FR-022)
+        self._serving.join(_left(deadline))
+        if self._serving.is_alive():
+            pytest.fail(f"the provider didn't stop within {WAIT} s of the end of its input")
+        self._stdin.close()
+        self._stdout.close()  # end of output: the reader returns
+        self._reading.join(_left(deadline))
+        if self._reading.is_alive():
+            pytest.fail(f"the frame reader didn't stop within {WAIT} s of the end of output")
+        self._from.close()
 
     def barrier(self, request_id: int) -> list[dict[str, Any]]:
         """Every frame the provider queued before it read this point: an unknown method's reply comes after."""
