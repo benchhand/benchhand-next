@@ -688,6 +688,7 @@ def test_a_folder_opened_up_before_the_journal_prepares_turns_it_off_and_makes_n
 def test_a_torn_file_turns_the_journal_off_with_its_reason(project: Path) -> None:
     (project / ".benchhand").mkdir()
     (project / ".benchhand" / "state.sqlite").write_bytes(b"not a database, " * 512)
+    (project / ".benchhand" / "state.sqlite").chmod(0o600)  # a file benchhand made (b1 refuses a wider one)
     assert_off(open_journal(project), JournalOffReason.torn)
 
 
@@ -695,6 +696,7 @@ def test_another_jobs_table_turns_the_journal_off_as_a_schema_mismatch(project: 
     (project / ".benchhand").mkdir()
     with closing(raw(project)) as connection:
         connection.execute("CREATE TABLE jobs (job_id TEXT PRIMARY KEY, record TEXT)")
+    (project / ".benchhand" / "state.sqlite").chmod(0o600)  # a file benchhand made (b1 refuses a wider one)
     assert_off(open_journal(project), JournalOffReason.schema_mismatch)
 
 
@@ -791,16 +793,22 @@ def test_an_entry_nested_deeper_than_the_bound_is_refused_on_write(
     assert not has_row(project, "job000000001")
 
 
-def test_an_existing_database_and_sidecar_wider_than_0600_are_narrowed_on_open(project: Path) -> None:
+def test_an_existing_database_and_sidecar_wider_than_0600_turn_the_journal_off_and_are_never_narrowed(
+    project: Path,
+) -> None:
+    """FR-065 under b1 (C3): a state file open to group or others is refused, its mode kept; the user's fix
+    (here, the mode back to 0600) lets the next open through."""
     first = open_journal(project)
     started(first, queued())  # the open connection keeps the WAL sidecars
     folder = project / ".benchhand"
     for name in ("state.sqlite", "state.sqlite-wal"):
         (folder / name).chmod(0o644)
+    assert_off(open_journal(project), JournalOffReason.unsafe_file)
+    for name in ("state.sqlite", "state.sqlite-wal"):
+        assert stat.S_IMODE((folder / name).stat().st_mode) == 0o644, name
+        (folder / name).chmod(0o600)
     with closing(open_journal(project)) as second:
         assert second.available
-        for name in ("state.sqlite", "state.sqlite-wal"):
-            assert stat.S_IMODE((folder / name).stat().st_mode) == 0o600, name
     first.close()
 
 

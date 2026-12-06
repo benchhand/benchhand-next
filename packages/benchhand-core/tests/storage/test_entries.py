@@ -386,6 +386,21 @@ def test_an_acl_read_grant_refuses_a_state_file_but_not_a_read(place: Place, roo
 # --- reads ----------------------------------------------------------------------------------------------
 
 
+def test_a_state_entry_reopens_the_same_inode_for_writing(place: Place, root: Path) -> None:
+    """`STATE`: `reopen(O_RDWR)` gives a write handle on the acquired inode, never on a name looked up again."""
+    path = _file(root, "state.sqlite", 0o600)
+    with _acquired(place, "state.sqlite", Need.STATE) as entry:
+        fd = entry.reopen(os.O_RDWR)
+        try:
+            os.write(fd, b"y")
+            assert os.fstat(fd).st_ino == path.stat().st_ino
+        finally:
+            os.close(fd)
+        with pytest.raises(TypeError):
+            entry.reopen(os.O_WRONLY)
+    assert path.read_bytes() == b"y"
+
+
 def test_a_read_past_its_bound_is_a_refusal(place: Place, root: Path) -> None:
     _file(root, "a", data=b"12345")
     with _acquired(place, "a", Need.READ) as entry:

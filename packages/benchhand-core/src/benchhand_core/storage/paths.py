@@ -1176,13 +1176,6 @@ def _existing(folder: int, name: str) -> os.stat_result | None:
         return None
 
 
-def _plain_or_absent(folder: int, name: str, shown: tuple[str, ...]) -> None:
-    """A breach unless `name` is absent, a regular file or a folder."""
-    found = _existing(folder, name)
-    if found is not None and not (stat.S_ISREG(found.st_mode) or stat.S_ISDIR(found.st_mode)):
-        raise _Breach(shown, _NOT_REGULAR)
-
-
 def _replace_in(chain: _Chain, name: str, shown: tuple[str, ...], data: bytes) -> None:
     """Record store's `_replace_through`, on bytes: the target must be a regular file or absent, and keeps its
     mode; the temporary file is private until the rename."""

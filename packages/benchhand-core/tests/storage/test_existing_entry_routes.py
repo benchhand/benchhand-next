@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from benchhand_core.storage import ProjectLayout, ancestry, state
+from benchhand_core.storage import ProjectLayout, ancestry, bounds, state
 from benchhand_core.storage.bounds import Budgets, remove_folder
 from benchhand_core.storage.paths import Folder, PathRefusal, ProjectAnchor, RootName
 from benchhand_core.storage.state import StateDatabase, StateUnavailable, storage_registry
@@ -97,6 +97,22 @@ def test_the_cleanup_removes_a_clean_leftover(tmp_path: Path) -> None:
 
 
 # --- finding 6, the `paths.py` half: remove and rename check the leaf --------------------------------------
+
+
+def test_a_batch_removal_plans_every_tree_before_it_removes_any(sealed: Folder, project: Path) -> None:
+    """`remove_folders` (Q13): the plan pass covers every tree first, so a hostile leaf in the second tree keeps
+    the first one whole; once fixed, both go."""
+    folder = project / ".benchhand" / "sealed"
+    for name in ("one", "two"):
+        (folder / name).mkdir()
+        (folder / name / "a").write_bytes(b"ours")
+    (folder / "two" / "a").chmod(0o666)
+    with pytest.raises(ancestry.Breach):
+        bounds.remove_folders(sealed, ("one", "two"), Budgets.from_registry())
+    assert sorted(os.listdir(folder)) == ["one", "two"]
+    (folder / "two" / "a").chmod(0o644)
+    bounds.remove_folders(sealed, ("one", "two"), Budgets.from_registry())
+    assert os.listdir(folder) == []
 
 
 @pytest.mark.parametrize("hostile", _HOSTILE)
