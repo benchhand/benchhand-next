@@ -995,6 +995,43 @@ def test_a_state_file_another_user_owns_is_state_unsafe(
     assert connects == []
 
 
+@pytest.mark.parametrize(
+    "name", ["state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "state.sqlite-journal", "project"]
+)
+def test_a_state_file_another_user_owns_is_refused_never_narrowed_and_settles_once_fixed(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], connects: list[str], name: str
+) -> None:
+    """FR-065: an existing state file another user owns, open to group and other writes, is refused before any
+    read, narrowing or unlink: its bytes and its mode stay as they were. Once it is this user's, the same open
+    narrows it to 0600 through its descriptor and settles."""
+    state_dir = project.parent / "state"
+    _database(_open(opened, project, state_dir)).close()
+    subfolder = ProjectLayout(project.resolve()).state_subfolder(state_dir)
+    target = subfolder / name
+    target.touch()
+    target.chmod(0o666)
+    before = {entry.name: (entry.read_bytes(), _mode(entry)) for entry in subfolder.iterdir()}
+    connects.clear()
+    real_stat = os.stat
+
+    def foreign(path: str, *args: object, **kwargs: object) -> os.stat_result:
+        found = real_stat(path, *args, **kwargs)  # type: ignore[arg-type]
+        if path != name:
+            return found
+        fields = list(found)
+        fields[4] = found.st_uid + 1  # st_uid
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(state.os, "stat", foreign)
+    opening = _open(opened, project, state_dir)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.state_unsafe)
+    assert connects == []
+    assert {entry.name: (entry.read_bytes(), _mode(entry)) for entry in subfolder.iterdir()} == before
+    _database(_open(opened, project, state_dir))
+    assert _mode(target) == 0o600
+
+
 def test_a_machine_folder_swapped_for_a_link_to_itself_is_refused(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
 ) -> None:

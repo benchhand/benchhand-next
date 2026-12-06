@@ -783,6 +783,8 @@ seal the same label, merge them, and validate.
   NEVER read or change the process umask. On an identity mismatch it MUST close the descriptor and refuse. If the
   mode can't be set, it MUST refuse, and it MUST remove only an assembly folder it just made and verified; it MUST
   NEVER remove a folder it didn't make, and a finding MUST say when a folder was left.
+  An existing state file that another user owns MUST be refused, never read or narrowed.
+  An existing state file the user owns MUST have its mode narrowed to 0600 through its descriptor when group or other may read or write it.
   A storage finding MUST
   name a host path relative to the project, or with `~` for the home folder through spec 008's `host_path`. It
   MUST escape control characters in a path or label, and MUST carry no credential-bearing value, such as a
