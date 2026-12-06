@@ -66,6 +66,7 @@ from benchhand_core.flow.findings import (
     DUPLICATE_KEY,
     EXPRESSION,
     FULL_SWEEP_REMAPPED,
+    LIMIT_EXCEEDED,
     LOAD_FIDELITY_NONE,
     NOT_BOOLEAN,
     NOT_YAML,
@@ -83,7 +84,7 @@ from benchhand_core.flow.literals import scan
 from benchhand_core.flow.locate import DuplicateKey, Location, YamlLocator, compose, unique_keys_data
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import pointer as json_pointer
-from benchhand_core.record.formats import FormatError, parse_yaml
+from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
 
 FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
@@ -283,6 +284,9 @@ def _parse(file: str, schema_id: str, raw: bytes) -> tuple[_Document | None, lis
         ]
     try:
         data = parse_yaml(text)
+    except TooLarge:
+        message = "this file is past a fixed YAML bound (bytes, depth or aliases), so it isn't parsed"
+        return None, [_issue(LIMIT_EXCEEDED, file, None, message)]
     except FormatError as error:
         return _with_duplicates(file, schema_id, text, error)
     return _Document(file, data, YamlLocator(text, compose(text))), []

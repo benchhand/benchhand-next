@@ -11,8 +11,8 @@ root or passes through a symbolic link gives `flow.file.outside_root`, and one t
 regular file gives `flow.file.not_regular`, before any byte of it is read. A finding names the path and says
 no more: no value of the file and no operating-system text.
 
-Each read takes spec 007's work bound for its path through the record store's `byte_limit`, so a record file
-past `record.max_document_bytes` (`record.max_matrix_bytes` for the matrix) gives `record.too_large`. It uses
+Each read takes the record store's fixed byte bound, `MAX_DOCUMENT_BYTES`, so a record file past it gives
+`record.too_large`. It uses
 the store's `bounded_read` on the file opened here without following a link, rather than `read_text`,
 which follows one; there is no second byte cap.
 
@@ -40,9 +40,10 @@ from benchhand_contracts import Finding
 
 from benchhand_core.flow.findings import NOT_REGULAR, OUTSIDE_ROOT
 from benchhand_core.flow.records import safe_path
+from benchhand_core.record import store
 from benchhand_core.record.errors import RecordError, RecordTooLargeError, WorkLimit
 from benchhand_core.record.finding import error
-from benchhand_core.record.store import FolderWalk, bounded_read, byte_limit, walk_to
+from benchhand_core.record.store import FolderWalk, bounded_read, walk_to
 
 PATH_REFUSED = "record.path_refused"  # the record store walk's refusal of a link or a moved folder
 
@@ -123,7 +124,7 @@ def read_in(folder_fd: int, name: str, path: str, max_bytes: int | None = None) 
     with io.FileIO(fd, "rb", closefd=True) as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FlowFileError(NOT_REGULAR, path)
-        record = byte_limit(path)
+        record = store.MAX_DOCUMENT_BYTES
         if max_bytes is None:
             return bounded_read(stream, path, record)
         larger = WorkLimit(record.name, max(max_bytes, record.value), record.counted)

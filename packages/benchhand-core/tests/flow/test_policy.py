@@ -690,7 +690,7 @@ def test_a_policy_over_the_record_bound_reports_the_flow_byte_bound(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The flow's byte bound applies at the confined read, before the record store's own bound."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 128, "bytes"))
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 128, "bytes"))
     _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 40)
     service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
 
@@ -825,7 +825,7 @@ def test_on_equal_bounds_the_flow_byte_bound_wins(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """FR-063: with the flow's and the record store's byte bounds equal, an oversized policy reports the flow's."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
     _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
     service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
 
@@ -919,7 +919,7 @@ def test_a_file_past_both_bounds_reports_the_flow_bound_when_it_is_the_larger(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """FR-063: with the flow bound raised above the record store's, a file past both reports the flow bound."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
     _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
     service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=128))
 
@@ -933,7 +933,7 @@ def test_a_file_past_both_bounds_reports_the_flow_bound_when_it_is_the_larger(
 def test_a_file_past_the_record_bound_alone_keeps_the_record_refusal(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.max_document_bytes", 64, "bytes"))
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
     _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 8)
     assert 64 < (lamp_arm / POLICY).stat().st_size <= 128
     service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=128))

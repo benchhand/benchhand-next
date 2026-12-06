@@ -602,7 +602,7 @@ def test_a_guideline_with_a_factor_too_large_for_a_float_is_refused(
 @pytest.mark.parametrize(
     ("text", "rule"),
     [
-        ("&loop [{zz_private_key: *loop}]", "/0/*: this value breaks i-json"),
+        ("&loop [{zz_private_key: *loop}]", "cannot read the file: is past its max_depth bound"),
         (
             "zz_private_key: 1",
             "/: this value breaks record/manufacturing-guideline.schema.json#/additionalProperties",
@@ -613,8 +613,9 @@ def test_a_guideline_with_a_factor_too_large_for_a_float_is_refused(
 def test_a_guideline_refused_by_its_contract_names_no_key_of_the_file(
     lamp_arm: Path, tmp_path: Path, text: str, rule: str
 ) -> None:
-    """A guideline file that breaks its contract is refused with the redacted pointer and the rule, never the
-    validator's message or the raw pointer, which hold the file's own keys: the finding must not quote one.
+    """A guideline file that breaks its contract, or whose alias loops back to its own root, is refused with the
+    redacted pointer and the rule, or the loader's fixed bound, never the validator's message or the raw pointer,
+    which hold the file's own keys: the finding must not quote one.
     The project's own guideline files meet the record loader first, so this one is in the shipped catalog."""
     shipped = shipped_copy(tmp_path)
     build(lamp_arm, shipped=shipped)

@@ -77,6 +77,16 @@ spec 009 data-model.md)."""
 RETIRED_KEYS: dict[KeyPath, str] = {
     ("jobs", "max_arguments_bytes"): "the chain's argument bound applies (spec 011, FR-069)",
     ("jobs", "result_max_bytes"): "a job's result is capped at a fixed 8 MiB",
+    ("record", "max_matrix_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_matrix_rows"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_bom_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_bom_rows"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_document_bytes"): "a record text file is read up to a fixed 4 MiB",
+    ("record", "max_document_depth"): "a record YAML file may nest to a fixed 64 levels",
+    ("record", "max_part_folders"): "the number of part folders is not bounded",
+    ("record", "max_journal_entries"): "a record transaction's journal has a fixed bound",
+    ("record", "max_journal_bytes"): "a record transaction's journal has a fixed bound",
+    ("evidence", "yaml_aliases"): "a record YAML file may use a fixed 1000 aliases",
 }
 """The keys of ``benchhand.toml`` that were settings once and are no longer, each with what replaced it. The
 loader removes each from its file before the contract check and warns with ``settings.retired_key``, so an older
@@ -469,7 +479,8 @@ def _without_retired(
     source: _Source, data: dict[str, Any], positions: dict[KeyPath, Position]
 ) -> list[Finding]:
     """Remove each key of ``RETIRED_KEYS`` that ``data`` holds in its table, and give a warning for each, at its
-    line. The value is never read, and a key whose table isn't a table is left to the contract check."""
+    line. The value is never read, and a key whose table isn't a table is left to the contract check. A table
+    that holds no key after that, one that a file already had empty included, is removed too."""
     found = []
     for parts, replaced in RETIRED_KEYS.items():
         table = _value_at(data, parts[:-1])
@@ -485,6 +496,9 @@ def _without_retired(
         found.append(
             Finding.model_validate({**retired.model_dump(exclude_none=True), "action": "remove the key"})
         )
+    for name in {str(parts[0]) for parts in RETIRED_KEYS if len(parts) == 2}:
+        if data.get(name) == {}:
+            del data[name]  # an empty table says what a missing one does, and the contract may lack it
     return found
 
 

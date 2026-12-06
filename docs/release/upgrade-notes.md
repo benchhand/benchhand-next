@@ -9,3 +9,5 @@ Every benchhand step that writes now holds one project lock, `.benchhand/lock` (
 Processes of an earlier release don't use this lock. They use `.benchhand/flow/.lock` and `.benchhand/record-txn/lock`. So one of them could write while a process of the new build writes too.
 
 **Before the first run of a build that contains the project lock, stop every benchhand process of the earlier release.** That means each MCP server and CLI command that runs on any project. You can leave the old lock files in place. The new build doesn't read them.
+
+**Finish or roll back any interrupted record transaction before upgrading to a build containing S9.** A journal over the fixed caps is refused as `record.transaction_unrecoverable`.

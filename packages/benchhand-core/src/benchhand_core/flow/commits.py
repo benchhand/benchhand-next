@@ -53,9 +53,9 @@ from benchhand_core.flow.files import (
     sync_chain,
 )
 from benchhand_core.flow.limits import ENTRIES
-from benchhand_core.record import documents
+from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordTooLargeError
-from benchhand_core.record.store import DECISION_FILE, FolderWalk, byte_limit
+from benchhand_core.record.store import DECISION_FILE, FolderWalk
 from benchhand_core.storage.bundles import rename_noreplace
 from benchhand_core.storage.layout import ProjectLayout
 
@@ -297,12 +297,10 @@ def _manifest_bytes(commit: Commit) -> bytes:
     return f"{manifest}\n".encode()
 
 
-def _within(path: str, data: bytes, *read_as: str) -> None:
-    """Refuse `data`, shown as `path`, when it is past the work bound of any path it will be read back as."""
-    for read_path in read_as:
-        limit = byte_limit(read_path)
-        if limit is not None and len(data) > limit.value:
-            raise RecordTooLargeError(path, limit)
+def _within(path: str, data: bytes) -> None:
+    """Refuse `data`, shown as `path`, when it is past the record store's byte bound."""
+    if len(data) > store.MAX_DOCUMENT_BYTES.value:
+        raise RecordTooLargeError(path, store.MAX_DOCUMENT_BYTES)
 
 
 def check_sizes(root: Root, commit: Commit) -> None:
@@ -310,12 +308,12 @@ def check_sizes(root: Root, commit: Commit) -> None:
     record store's work bounds: a new text at its target or in the commit, a prior copy, or the manifest."""
     stored = flow_path(root, "commits", commit.decision_id)
     for path, text in commit.texts.items():
-        _within(path, text.encode("utf-8"), path, f"{stored}/{path}")
+        _within(path, text.encode("utf-8"))
     for path, data in commit.prior.items():
         if data is not None:
-            _within(path, data, f"{stored}/{PRIOR}/{path}")
+            _within(path, data)
     manifest = f"{stored}/{MANIFEST}"
-    _within(manifest, _manifest_bytes(commit), manifest)
+    _within(manifest, _manifest_bytes(commit))
 
 
 def assemble(root: Root, commit: Commit) -> str:
