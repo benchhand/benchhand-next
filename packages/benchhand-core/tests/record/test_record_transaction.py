@@ -37,6 +37,7 @@ from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordTooLargeError, RecordTransactionError, WorkLimit
 from benchhand_core.record.model import as_json
 from benchhand_core.record.validate import validate
+from benchhand_core.storage import ancestry
 from benchhand_core.storage import fences as fences_module
 
 WAIT = 60  # seconds: the most any step waits for another process or thread
@@ -1239,9 +1240,9 @@ def test_the_boundary_recovers_a_journal_within_the_projects_lowered_bounds_only
     entry_bytes = store._entry_bytes
     read_entries: list[int] = []
 
-    def noted(fd: int, index: int, size: int | None, digest: str | None) -> bytes | None:
+    def noted(journal: ancestry.Held, index: int, size: int | None, digest: str | None) -> bytes | None:
         read_entries.append(index)
-        return entry_bytes(fd, index, size, digest)
+        return entry_bytes(journal, index, size, digest)
 
     monkeypatch.setattr(store, "_entry_bytes", noted)
     flow_text = before[PRODUCT].decode() + "# moved by the flow\n"

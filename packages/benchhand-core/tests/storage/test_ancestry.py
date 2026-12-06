@@ -291,7 +291,7 @@ def test_a_link_from_a_file_others_can_write_is_refused_and_links_nothing(
     project: Path, tmp_path: Path, mode: int
 ) -> None:
     """PR #207 round 5: a hard link shares the inode with what it installs, so the existing source file passes
-    the guarded walk of an existing child; one open to others is refused with nothing linked (on 7ba72c56 it was
+    the guarded walk of an existing child; one open to others is refused with nothing linked (on the round-5 base it was
     linked into `sealed/`). Once it is private, the retry links it."""
     with _anchor(project) as anchor, _root(anchor, RootName.staging) as staging:
         with _root(anchor, RootName.sealed) as sealed, _held(staging) as source, _held(sealed) as target:

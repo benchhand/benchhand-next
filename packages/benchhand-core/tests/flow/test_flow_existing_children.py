@@ -129,7 +129,7 @@ def test_recovery_refuses_a_commit_another_user_could_change_and_installs_nothin
     """The recipe: a stop leaves a published commit unsettled; another user who can write the commit folder, a
     folder nested in it or one of its files puts text of their own in it, with the manifest's hash to match.
     Recovery refuses with `storage.ancestry_unprotected` before it reads the commit, so no target changes and the
-    decision file isn't made: on 7ba72c56 it installed the forged text into product.yaml before the marker guard
+    decision file isn't made: on the round-5 base it installed the forged text into product.yaml before the marker guard
     refused."""
     commit = _unsettled(lamp_arm, monkeypatch)
     _forge(commit)
@@ -192,7 +192,7 @@ def test_a_marker_others_can_write_never_settles_its_commit(
 ) -> None:
     """A `.done` that another user wrote into an unsettled commit would make its decision effective for every
     reader: the marker is an existing child, so the read refuses, and the commit is reported as nothing else. On
-    7ba72c56 the commit read as done."""
+    the round-5 base the commit read as done."""
     commit = _unsettled(lamp_arm, monkeypatch)
     marker = commit / ".done"
     marker.write_bytes(f"{NEW_ID} done\n".encode())
@@ -212,7 +212,7 @@ def test_a_settled_folder_another_user_could_change_refuses_the_next_write_until
 ) -> None:
     """A stop after `.done` leaves the set-aside file beside its target; its folder in `settled/` is open to
     others. The next write's recovery meets the refused move and refuses that write's commit with
-    `storage.ancestry_unprotected`, writing nothing: on 7ba72c56 the refusal was suppressed and the write went on.
+    `storage.ancestry_unprotected`, writing nothing: on the round-5 base the refusal was suppressed and the write went on.
     Once the folder is private again, the next write moves the file and is written."""
     fail_at_call(monkeypatch, "keep_aside", 1)
     with pytest.raises(OSError):
@@ -243,7 +243,7 @@ def test_a_set_aside_file_another_user_could_change_is_never_installed_until_it_
 ) -> None:
     """A stop right after the swap set product.yaml aside leaves `product.yaml.flow-prev-DR-011` and no target;
     the replay hashes the set-aside file and then installs and renames from it. A set-aside file another user
-    could change refuses the recovery with nothing installed: on 7ba72c56 the commit's text was installed beside
+    could change refuses the recovery with nothing installed: on the round-5 base the commit's text was installed beside
     it. Once it is private again, the recovery settles."""
     commit = _unsettled(lamp_arm, monkeypatch)
     text = (commit / PRODUCT).read_text(encoding="utf-8")
@@ -312,7 +312,7 @@ def test_a_settled_folder_past_the_walk_entry_budget_refuses_the_prune_before_an
 ) -> None:
     """`storage.max_walk_entries` lowered to 4: the listing of the settled folder stops at its fifth entry, by the
     work counter of that folder's listings, and the prune refuses with `storage.budget_exceeded` naming the budget,
-    every file kept. On 7ba72c56 the folder was listed whole and removed. With the budget back, it is pruned."""
+    every file kept. On the round-5 base the folder was listed whole and removed. With the budget back, it is pruned."""
     settled, later = _old_settled(lamp_arm, 10)
     before = files_under(settled)
     taken = count_listings(monkeypatch, settled)

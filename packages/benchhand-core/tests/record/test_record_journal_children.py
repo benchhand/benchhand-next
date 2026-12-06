@@ -92,7 +92,7 @@ def test_a_journal_another_user_could_write_refuses_recovery_and_changes_no_reco
     """The recipe: a writer is killed after its first write, so a journal is left; another user who can write the
     journal folder, its manifest or an entry file puts rollback bytes and hashes of their own in it. The next store
     open refuses with `storage.ancestry_unprotected` before it reads the journal, so no record byte changes: on
-    7ba72c56 it restored the forged bytes into product.yaml."""
+    the round-5 base it restored the forged bytes into product.yaml."""
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
     journal = lamp_arm / store.TXN_JOURNAL
     _forge(journal)
@@ -167,7 +167,7 @@ def test_a_leftover_another_user_could_change_is_refused_and_nothing_in_it_is_un
 ) -> None:
     """The recipe: a leftover `.journal-*` or `.discard-*` folder another user owns, or one open to group or
     others, in the private `record-txn/`. The next store open refuses with `storage.ancestry_unprotected` before it
-    lists the leftover, every file in it is kept, and no record byte changes: on 7ba72c56 its files were unlinked
+    lists the leftover, every file in it is kept, and no record byte changes: on the round-5 base its files were unlinked
     inside the unchecked child."""
     folder = _leftover(lamp_arm, prefix)
     left = record_files(lamp_arm)
