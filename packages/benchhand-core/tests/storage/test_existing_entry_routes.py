@@ -170,6 +170,7 @@ def test_a_private_state_file_with_an_acl_grant_never_reaches_sqlite(
     first.state.close()
     path.chmod(0o600)
     _setfacl(path, f"u:nobody:{grant}")
+    path.chmod(0o600)  # the mode alone passes; only the named ACL entry is left to refuse it
     before = (path.read_bytes(), path.stat().st_mode)
     calls: list[str] = []
     real = sqlite3.connect
