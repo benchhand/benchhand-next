@@ -206,35 +206,29 @@ def test_a_repeated_user_location_is_handed_over_once(tmp_path: Path) -> None:
     assert [location.location for location in loaded.providers.authorized] == [f"p/{MANIFEST}"]
 
 
+def test_locations_through_a_link_are_one_provider_at_its_real_path(tmp_path: Path) -> None:
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    target = _manifest(tmp_path / "outside")
+    user_dir.mkdir(parents=True)
+    (user_dir / "dir").symlink_to(tmp_path / "outside", target_is_directory=True)
+    user = f'[providers]\nmanifests = ["dir/{MANIFEST}", {{ path = "{target}", sha256 = "{PIN}" }}]\n'
+
+    loaded = load_config(_paths(tmp_path, user=user))
+
+    assert loaded.findings == ()
+    (authorized,) = loaded.providers.authorized
+    assert authorized.path == target.resolve()
+
+
 def _escape_by_dotdot(tmp_path: Path, user_dir: Path) -> str:
     _manifest(tmp_path / "outside")
     return f"../../../outside/{MANIFEST}"
-
-
-def _escape_by_link(tmp_path: Path, user_dir: Path) -> str:
-    target = _manifest(tmp_path / "outside")
-    (user_dir / "linked").mkdir(parents=True)
-    (user_dir / "linked" / MANIFEST).symlink_to(target)
-    return f"linked/{MANIFEST}"
-
-
-def _escape_by_linked_directory(tmp_path: Path, user_dir: Path) -> str:
-    _manifest(tmp_path / "outside")
-    (user_dir / "dir").symlink_to(tmp_path / "outside", target_is_directory=True)
-    return f"dir/{MANIFEST}"
 
 
 def _absolute_with_dotdot(tmp_path: Path, user_dir: Path) -> str:
     _manifest(tmp_path / "outside")
     (tmp_path / "a").mkdir()
     return str(tmp_path / "a" / ".." / "outside" / MANIFEST)
-
-
-def _absolute_through_link(tmp_path: Path, user_dir: Path) -> str:
-    target = _manifest(tmp_path / "outside")
-    (tmp_path / "pinned").mkdir()
-    (tmp_path / "pinned" / MANIFEST).symlink_to(target)
-    return str(tmp_path / "pinned" / MANIFEST)
 
 
 def _the_root_itself(tmp_path: Path, user_dir: Path) -> str:
@@ -245,10 +239,7 @@ def _the_root_itself(tmp_path: Path, user_dir: Path) -> str:
     "escape",
     [
         _escape_by_dotdot,
-        _escape_by_link,
-        _escape_by_linked_directory,
         _absolute_with_dotdot,
-        _absolute_through_link,
         _the_root_itself,
     ],
 )
@@ -524,22 +515,14 @@ def test_conflicting_pins_for_one_file_authorize_neither(tmp_path: Path) -> None
     _assert_no_location_quoted(loaded, str(manifest), PIN, OTHER_PIN)
 
 
-def _hard_link(manifest: Path) -> str:
-    """A second name for ``manifest`` in its own directory: another path string, the same file."""
+def _symlink(manifest: Path) -> str:
+    """A second name for ``manifest`` in its own directory: another path string, the same real file."""
     alias = manifest.with_name("alias.toml")
-    os.link(manifest, alias)
+    alias.symlink_to(manifest)
     return f"p/{alias.name}"
 
 
-def _case_variant(manifest: Path) -> str:
-    """``manifest`` spelled in upper case, which a case-insensitive file system resolves to the same file."""
-    variant = manifest.with_name(manifest.name.upper())
-    if not variant.exists() or not variant.samefile(manifest):
-        pytest.skip("the file system is case-sensitive")
-    return f"p/{variant.name}"
-
-
-ALIASES = pytest.mark.parametrize("alias", [_hard_link, _case_variant], ids=["hard-link", "case-variant"])
+ALIASES = pytest.mark.parametrize("alias", [_symlink], ids=["symlink"])
 
 
 @ALIASES

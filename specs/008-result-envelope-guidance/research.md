@@ -338,8 +338,8 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 
     The record service says whether the unit exists, and a unit that names two items is refused with
     `guide.unit_ambiguous`.
-  - Fragments and `tools.md` are opened only inside the shipped guide folder, after resolving symbolic links,
-    with the file and the heading resolved separately (FR-050; security review S3).
+  - Fragments and `tools.md` are read by name from the shipped guide resources, after the relative-name check, with
+    the file and the heading resolved separately (FR-050; ADR-0026).
   - The service reports each package file it reads, the shipped flow, the fragment and `tools.md`, to spec 011's
     input reporting under the root `package` (FR-052; critique C7).
 - **Rationale**: FR-014 to FR-018. One source for each part.

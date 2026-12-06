@@ -7,12 +7,12 @@
 
 A project's ``benchhand.toml`` may select among the providers the user's file authorized and lower their
 deadlines, but it can't register an executable manifest location by itself. Only a location that the user's file
-names is authorized, and only once it resolves under its configured root: the directory of the user's file for a
+names is authorized, and only once its path stays under its configured root: the directory of the user's file for a
 relative path, the path's own directory for an absolute one. A location that only the project's file names, a
 pin there included, stays unstarted: it goes on the unauthorized list with its reason and gives a finding, and is
-never among the locations handed to discovery. So is a user location that leaves its root through ``..`` or a
-link, or that can't be resolved. Entries count as one manifest file by its device and inode, not by how they
-spell its path. A finding names the key, never the location or a host path (FR-065).
+never among the locations handed to discovery. So is a user location that leaves its root through ``..`` or that
+can't be resolved. A link is followed, and entries count as one manifest file by its real path, not by how they
+spell it. A finding names the key, never the location or a host path (FR-065).
 
 The handoff also carries the project's selection, ``providers.select``: the provider names a file narrows the
 authorized providers to. It is an ordinary setting, so the project's value overrides the user's, and no key in
@@ -60,7 +60,7 @@ SETTINGS_SELECT: KeyPath = (_SELECT_KEY,)
 SETTINGS_PROVIDER_UNAUTHORIZED = "settings.provider_unauthorized"
 """A manifest location that only the project's file names, so it stays unstarted until the user's file names it."""
 SETTINGS_PROVIDER_OUTSIDE_ROOT = "settings.provider_outside_root"
-"""A location in the user's file that resolves outside its configured root, through ``..`` or a link."""
+"""A location in the user's file that leaves its configured root through ``..``."""
 SETTINGS_PROVIDER_UNRESOLVED = "settings.provider_unresolved"
 """A location in the user's file that can't be resolved, such as a missing file, a link loop or a NUL, or one in a
 project's file that the OS refuses for any reason but "not found", such as a NUL, a too-long name or a link loop."""
@@ -69,9 +69,6 @@ SETTINGS_PROVIDER_PIN_CONFLICT = "settings.provider_pin_conflict"
 
 _FIX = "run `benchhand provider trust <location>` to authorize it in the user's benchhand.toml"
 
-_FileId = tuple[int, int]
-"""A file's identity on the host: ``(st_dev, st_ino)``."""
-
 
 class UnauthorizedReason(StrEnum):
     """Why the loader didn't authorize a manifest location."""
@@ -79,7 +76,7 @@ class UnauthorizedReason(StrEnum):
     PROJECT_ONLY = "project-only"
     """Only a project's file names it; a pin there authorizes nothing."""
     OUTSIDE_ROOT = "outside-root"
-    """The user's file names it, but it resolves outside its configured root."""
+    """The user's file names it, but its path leaves its configured root through ``..``."""
     UNRESOLVED = "unresolved"
     """The user's file names it but it can't be resolved, or a project's file names a path the OS refuses for any
     reason but "not found" (a NUL, a too-long name, a link loop)."""
@@ -99,7 +96,7 @@ class AuthorizedLocation:
     root: Path
     """The configured root, resolved: the user file's directory, or an absolute location's own directory."""
     path: Path
-    """The manifest file, resolved under ``root``."""
+    """The manifest file, as its real path."""
     sha256: str | None = None
     """The pin of a ``PinnedManifest`` entry, which discovery compares with the manifest's bytes."""
 
@@ -221,10 +218,10 @@ def _selection(layers: Sequence[ConfigLayer], *, unusable: bool, at: KeyPath) ->
 
 @dataclass
 class _Handoff:
-    """The handoff being built: the user's resolved entries by manifest file identity, in file order, and what was
-    refused."""
+    """The handoff being built: the user's resolved entries by the manifest's real path, in file order, and what
+    was refused."""
 
-    by_file: dict[_FileId, list[_Named]] = field(default_factory=dict)
+    by_file: dict[Path, list[_Named]] = field(default_factory=dict)
     unauthorized: list[UnauthorizedLocation] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
 
@@ -253,11 +250,11 @@ def provider_locations(
     for layer in (layer for layer in layers if not layer.in_project):
         for entry in _entries(layer):
             try:
-                identity, found = _authorize(layer, entry)
+                real_path, found = _authorize(layer, entry)
             except _Refused as refused:
                 handoff.refuse(layer, entry, refused.reason, _refused_finding(layer, entry, refused))
                 continue
-            handoff.by_file.setdefault(identity, []).append(_Named(layer, entry, found))
+            handoff.by_file.setdefault(real_path, []).append(_Named(layer, entry, found))
     authorized = [_one_pin(handoff, named) for named in handoff.by_file.values()]
     for layer in (layer for layer in layers if layer.in_project):
         for entry in _entries(layer):
@@ -273,13 +270,13 @@ def _select(handoff: _Handoff, layer: ConfigLayer, entry: _Entry) -> None:
     which includes an entry that escapes its root: that refusal has no errno, and the entry never reaches
     discovery."""
     try:
-        identity: _FileId | None = _file_id(_resolve(layer.file.parent, entry.location)[1])
+        real_path: Path | None = _resolve(layer.file.parent, entry.location)[1]
     except _Refused as refused:
         if refused.code and refused.code != "ENOENT":
             handoff.refuse(layer, entry, refused.reason, _refused_finding(layer, entry, refused))
             return
-        identity = None
-    if identity not in handoff.by_file:
+        real_path = None
+    if real_path not in handoff.by_file:
         handoff.refuse(layer, entry, UnauthorizedReason.PROJECT_ONLY, _project_only_finding(layer, entry))
 
 
@@ -309,35 +306,26 @@ def _entries(layer: ConfigLayer) -> Iterable[_Entry]:
             yield _Entry(index, written, item["path"], sha256 if isinstance(sha256, str) else None)
 
 
-def _authorize(layer: ConfigLayer, entry: _Entry) -> tuple[_FileId, AuthorizedLocation]:
+def _authorize(layer: ConfigLayer, entry: _Entry) -> tuple[Path, AuthorizedLocation]:
     root, path = _resolve(layer.file.parent, entry.location)
-    return _file_id(path), AuthorizedLocation(entry.location, layer.file, root, path, entry.sha256)
-
-
-def _file_id(path: Path) -> _FileId:
-    """The manifest file's identity, its device and inode, so that two spellings of one file, such as a hard link
-    or a case variant on a case-insensitive file system, count as one file. Taken after the containment checks."""
-    try:
-        status = os.stat(path)
-    except OSError as error:
-        raise _Refused(UnauthorizedReason.UNRESOLVED, errno_name(error)) from None
-    return status.st_dev, status.st_ino
+    return path, AuthorizedLocation(entry.location, layer.file, root, path, entry.sha256)
 
 
 def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
-    """The configured root of ``location`` and the manifest file, both resolved, the file strictly under the root.
-    A relative location's root is ``holder``, the directory of the file that lists it, as the contract states
-    (``Provider.Settings.ProviderSettings.manifests``: a path relative to the file that holds it; spec 010 research
-    R13). An absolute one's root is its own manifest directory, and any ``..`` in it is refused (lead ruling,
-    2026-12-02). Each part must exist: a missing file, a link loop or a NUL, which no OS path holds, is refused as
-    unresolved."""
+    """The configured root of ``location`` and the manifest file's real path, both resolved, the file strictly
+    under the root as written. A relative location's root is ``holder``, the directory of the file that lists it,
+    as the contract states (``Provider.Settings.ProviderSettings.manifests``: a path relative to the file that holds
+    it; spec 010 research R13). An absolute one's root is its own manifest directory, and any ``..`` in it is
+    refused (lead ruling, 2026-12-02). A link is followed. Each part must exist: a missing file, a link loop or a
+    NUL, which no OS path holds, is refused as unresolved."""
     if "\x00" in location:
         raise _Refused(UnauthorizedReason.UNRESOLVED, "EINVAL")
     written = Path(location)
     if written.is_absolute() and ".." in written.parts:
         raise _Refused(UnauthorizedReason.OUTSIDE_ROOT)
+    named_root = written.parent if written.is_absolute() else holder
     try:
-        root = (written.parent if written.is_absolute() else holder).resolve(strict=True)
+        root = named_root.resolve(strict=True)
         path = (holder / written).resolve(strict=True)
     except OSError as error:
         raise _Refused(UnauthorizedReason.UNRESOLVED, errno_name(error)) from None
@@ -347,7 +335,8 @@ def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
     except ValueError:
         # A path the OS can't hold; the message can quote it, so it is never kept.
         raise _Refused(UnauthorizedReason.UNRESOLVED, "EINVAL") from None
-    if path == root or not path.is_relative_to(root):
+    named_path = Path(os.path.normpath(holder / written))
+    if named_path == named_root or not named_path.is_relative_to(named_root):
         raise _Refused(UnauthorizedReason.OUTSIDE_ROOT)
     return root, path
 
@@ -375,9 +364,7 @@ def _pin_conflict_finding(layer: ConfigLayer, entry: _Entry) -> Finding:
 def _refused_finding(layer: ConfigLayer, entry: _Entry, refused: _Refused) -> Finding:
     parts = (*MANIFESTS, entry.index)
     if refused.reason is UnauthorizedReason.OUTSIDE_ROOT:
-        what = (
-            f"{_key(entry)} resolves outside its root, through .. or a link, so the provider stays unstarted"
-        )
+        what = f"{_key(entry)} leaves its root through .., so the provider stays unstarted"
         return layer.finding(SETTINGS_PROVIDER_OUTSIDE_ROOT, Severity.error, parts, what)
     what = f"{_key(entry)} can't be resolved ({refused.code}), so the provider stays unstarted"
     return layer.finding(SETTINGS_PROVIDER_UNRESOLVED, Severity.error, parts, what)
