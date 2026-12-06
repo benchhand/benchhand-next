@@ -35,3 +35,14 @@ The tools that use storage write evidence that a seal and a release trust. A sha
 - **The record store's no-follow walk** (`walk_to`, `STUB(bhn-cisl)`) goes through the choke point already; its replacement by `SafeRoot` stays with bead `bhn-cisl`.
 - **Writers outside these modules** (the job store, the middleware's logs and audit files, the record migration and the evidence cells walk) still write by their own means. The choke test lists them by name, so the list can only grow by an edit the review sees; each belongs to the bead that replaces it with storage's roots.
 - **No accepted ADR needs an amendment.** ADR-0003 says gates are not a security control; this rule is storage's, not a gate's. The constitution isn't changed here; the PR that lands this decision names the sentence an owner amendment would change.
+
+## Amendment: existing entries (bhn-gqey.5, 2026-12-06)
+
+The rule above covers what storage creates and writes. This amendment extends it to every existing entry that storage reads as its own state, removes, renames, replaces, links or sets aside (FR-063, FR-065).
+
+- **Descriptor-held reads.** Storage acquires an existing entry from its held folder without following a link and without opening anything other than a regular file or a folder, and reads through that checked handle.
+- **Name-based mutation below checked parents, with an identity confirmation.** The act runs by name on the same held folder, under `mutating`, after a no-follow `fstatat` confirms that the name still gives the checked inode. A same-user process counts as the user, as above.
+- **Mount-instance identity.** An entry must be on the mount instance of its folder (`statx` with `STATX_MNT_ID` on Linux 5.8 or later; the volume identity on macOS). A system that can't report it refuses.
+- **The unprotected-read refusal, which narrows section 3's "reads still work".** On macOS there is no open that refuses a FIFO or device, so storage refuses to open a file below a folder another user could change. On Linux without `/proc`, a checked handle can't be reopened safely, so the same open refuses with its own text, which names the missing `/proc` and says to mount it or run inside benchhand's container.
+- **The SQLite containing-folder rule.** Before SQLite opens the database, its folder passes the entry check as a folder and each state file passes the primitive's `STATE` leaf check. SQLite's own later opens, truncations and unlinks of its sidecars then happen inside a folder only this user can change.
+- **The no-repair state rule.** A state file or folder that fails FR-065 is refused and never narrowed; the finding gives the fix for its location. A reset persists its intent (`state.sqlite.reset`, only the state module names it) before its first deletion, plans again under the exclusive lock, and an interrupted reset is completed, never reopened. The tombstone of the first draft is dropped (Q12).

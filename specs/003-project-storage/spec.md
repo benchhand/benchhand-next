@@ -722,7 +722,20 @@ seal the same label, merge them, and validate.
   (lead ruling 2026-12-05, bhn-mol-9jv.11). A folder whose access-control list can't be checked, on a platform
   or file system where the query is unavailable or fails, MUST be refused as if it granted access. The refusal
   is `storage.ancestry_unprotected`, covers every create, write, replace, removal, rename, link and mode change
-  (both folders of a rename or a link), and changes nothing (ADR-0025). A folder storage makes in the project
+  (both folders of a rename or a link), and changes nothing (ADR-0025). The same rule covers every existing entry
+  that storage reads as its own state, removes, renames, replaces, links or sets aside. Storage acquires the entry
+  from its held folder without following a link and without opening anything other than a regular file or a
+  folder. It checks the entry's type, owner, mode, access-control list, file system and mount instance against
+  its folder on that handle before the act. The act then runs by name on the same held folder, after storage
+  confirms that the name still gives the checked inode, or reads through the checked handle. An entry counts as
+  absent only when its folder chain passed and the lookup gave `ENOENT`, and only such an absence decides a write
+  or a recovery. A refusal is never taken as damage. Every operation that changes more than one entry checks all
+  of them first. On macOS, storage refuses to open a file below a folder another user could change; on Linux
+  without `/proc`, it refuses the same open with its own text, naming the missing `/proc`. Before SQLite opens the
+  database, the state folder passes the entry check as a folder (owned; no group or other write; no access-control
+  grant of write, nor of any access for the state subfolder; same mount) and the database passes the leaf check.
+  SQLite's own later opens, truncations and unlinks of its sidecars then happen inside a folder only this user can
+  change. A folder storage makes in the project
   is 0755 before the umask, so a umask of 002 doesn't make storage refuse its own folders; a project folder
   checked out 0775 under a umask of 002 is refused, with "remove group and other write from the project folder
   and its parents" in the message, because group membership can't be established. These checks protect the
@@ -783,8 +796,17 @@ seal the same label, merge them, and validate.
   NEVER read or change the process umask. On an identity mismatch it MUST close the descriptor and refuse. If the
   mode can't be set, it MUST refuse, and it MUST remove only an assembly folder it just made and verified; it MUST
   NEVER remove a folder it didn't make, and a finding MUST say when a folder was left.
-  An existing state file that another user owns MUST be refused, never read or narrowed.
-  An existing state file the user owns MUST have its mode narrowed to 0600 through its descriptor when group or other may read or write it.
+  An existing state file or state folder that another user owns MUST be refused. A state file (the database, its
+  sidecars, the reset intent, and a state subfolder's `project` file) that group or others may read or write, or
+  that carries an access-control list entry granting another user or a group any access, MUST be refused. The
+  state subfolder outside the project MUST be mode 0700 and carry no such entry. The in-project state folder
+  `.benchhand/` MUST be refused when group or others may write it, or when an access-control list entry grants
+  another user or a group write access; group and other read and search are allowed there, and the 0700 mode
+  applies to the state subfolder only. A refused entry is never read, opened by SQLite or changed: storage MUST
+  NOT narrow its mode or strip its access-control list. The finding MUST give the fix for its location: in the
+  project, the state files to remove from `.benchhand/` (never `.benchhand/` itself), or the change to make to
+  `.benchhand/`; outside it, removing the state subfolder, which benchhand rebuilds. A reset MUST persist its
+  intent before its first deletion, and an interrupted reset MUST be completed, never reopened.
   A storage finding MUST
   name a host path relative to the project, or with `~` for the home folder through spec 008's `host_path`. It
   MUST escape control characters in a path or label, and MUST carry no credential-bearing value, such as a
