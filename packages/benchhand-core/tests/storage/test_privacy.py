@@ -22,7 +22,7 @@ from benchhand_contracts import Finding
 from benchhand_core.storage import ProjectLayout, StateOpening, privacy, storage_registry
 from benchhand_core.storage.logs import StorageLog, create_log
 from benchhand_core.storage.paths import PATH_REFUSED, PathRefusal, ProjectAnchor, RootName, SafeRoot
-from benchhand_core.storage.privacy import REDACTED, escaped, home_relative, redacted
+from benchhand_core.storage.privacy import REDACTED, REMOVED, Text, escaped, home_relative, redacted
 from benchhand_core.storage.state import StateDatabase, StateUnavailable, StateUnavailableReason
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -30,6 +30,22 @@ from hypothesis import strategies as st
 # An obviously fake credential, planted where a remote URL's token would be.
 _TOKEN = "planted-not-a-real-credential"
 _REMOTE = f"https://someone:{_TOKEN}@git.example.invalid/owner/repo.git"
+
+_MSG = "storage"
+"""The fixed message each ported `StorageLog.write` call writes; its one free-text field is `line`."""
+_PREFIX = f"{_MSG}\tline="
+
+
+def _read(path: Path) -> str:
+    """A log file's text with each line's fixed message and `line=` field name taken off, so a ported case keeps
+    its expected value; a line whose field was removed keeps its `removed=<count>`."""
+    lines = path.read_text().splitlines(keepends=True)
+    assert all(line.startswith(_PREFIX) for line in lines), lines
+    return "".join(line[len(_PREFIX) :] for line in lines)
+
+
+_GONE = f"{REMOVED}\tremoved=1"
+"""What `_read` gives for a line whose one free-text field was removed."""
 
 
 @pytest.fixture
@@ -150,12 +166,12 @@ def test_a_first_nested_log_on_a_fresh_project_is_made_whatever_the_umask(
 ) -> None:
     """A umask that masks owner write would leave a fresh `.benchhand/` or `logs/jobs/` unwritable."""
     with _log(anchor, "jobs/job-1.log", home) as log:
-        log.write("first")
+        log.write(_MSG, line=Text("first"))
     machine = project / ".benchhand"
     for folder in (machine, machine / "logs", machine / "logs" / "jobs"):
         assert _mode(folder) == 0o700, folder
     assert _mode(machine / "logs" / "jobs" / "job-1.log") == 0o600
-    assert (machine / "logs" / "jobs" / "job-1.log").read_text() == "first\n"
+    assert _read(machine / "logs" / "jobs" / "job-1.log") == "first\n"
 
 
 def test_a_log_keeps_the_mode_of_a_folder_that_exists(
@@ -193,9 +209,9 @@ def test_a_log_line_has_its_control_characters_escaped(
 ) -> None:
     """A newline, an escape sequence or a bidirectional override can't forge a line or hide text (CWE-117)."""
     with _log(anchor, "storage.log", home) as log:
-        log.write("took a\nforged line\x1b[31m\u202e")
-        log.write("second")
-    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
+        log.write(_MSG, line=Text("took a\nforged line\x1b[31m\u202e"))
+        log.write(_MSG, line=Text("second"))
+    written = _read(project / ".benchhand" / "logs" / "storage.log")
     assert written == "took a%0Aforged line%1B[31m%E2%80%AE\nsecond\n"
 
 
@@ -203,8 +219,8 @@ def test_a_log_line_with_a_token_url_is_written_without_the_token(
     anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
     with _log(anchor, "jobs/job-1.log", home) as log:
-        log.write(f"fetched {_REMOTE} in 2 s")
-    written = (project / ".benchhand" / "logs" / "jobs" / "job-1.log").read_text()
+        log.write(_MSG, line=Text(f"fetched {_REMOTE} in 2 s"))
+    written = _read(project / ".benchhand" / "logs" / "jobs" / "job-1.log")
     assert _TOKEN not in written and "someone" not in written
     assert written == "fetched https://git.example.invalid/owner/repo.git in 2 s\n"
 
@@ -223,7 +239,7 @@ _ENCODED = _TOKEN.replace("-", "%2D")
         (f"https://some%40one:{_ENCODED}@git.example.invalid/x", "https://git.example.invalid/x"),
         (f"https://{_TOKEN}@git.example.invalid/x", "https://git.example.invalid/x"),
         (f"HTTPS://someone:{_TOKEN}@GIT.EXAMPLE.INVALID/x", "HTTPS://git.example.invalid/x"),
-        (f"https://git.example.invalid/x?access_token={_TOKEN}", "https://git.example.invalid/x"),
+        (f"https://git.example.invalid/x?access_token={_TOKEN}", _GONE),
         (f"HTTPS://git.example.invalid/x#{_TOKEN} done", "HTTPS://git.example.invalid/x done"),
         (f"https://u:{_TOKEN}@git.example.invalid/x?t={_TOKEN}", "https://git.example.invalid/x"),
         ("asked why? at 10:00 #3", "asked why? at 10:00 #3"),
@@ -244,17 +260,17 @@ def test_a_logged_url_keeps_no_credential_query_or_fragment(
     line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
     with _log(anchor, "storage.log", home) as log:
-        log.write(line)
-    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
-    assert written == f"{escaped(expected)}\n"
+        log.write(_MSG, line=Text(line))
+    written = _read(project / ".benchhand" / "logs" / "storage.log")
+    assert written == (f"{_GONE}\n" if expected == _GONE else f"{escaped(expected)}\n")
     assert _TOKEN not in written and _ENCODED not in written and "someone" not in written
 
 
 def _logged(anchor: ProjectAnchor, project: Path, home: Path, line: str) -> str:
     """The bytes `StorageLog.write` writes for `line`, read back as text."""
     with _log(anchor, "storage.log", home) as log:
-        log.write(line)
-    return (project / ".benchhand" / "logs" / "storage.log").read_text()
+        log.write(_MSG, line=Text(line))
+    return _read(project / ".benchhand" / "logs" / "storage.log")
 
 
 @pytest.mark.parametrize(
@@ -336,11 +352,11 @@ def test_generated_secrets_do_not_reach_the_log(anchor: ProjectAnchor, project: 
     @given(before=punctuation, after=punctuation, spaces=st.integers(0, 3))
     def write_variations(before: str, after: str, spaces: int) -> None:
         value = f"{before}SECRETMARK{after}"
-        log.write(f"https://u:{' ' * spaces}{value}@example.invalid/p")
-        log.write(f"https://example.invalid/p{' ' * spaces}{value} x@example.invalid/p")
-        log.write(f"https://example.invalid/p?q={value}")
-        log.write(f"https://example.invalid/p#{value}")
-        log.write(f"{value}@example.invalid")
+        log.write(_MSG, line=Text(f"https://u:{' ' * spaces}{value}@example.invalid/p"))
+        log.write(_MSG, line=Text(f"https://example.invalid/p{' ' * spaces}{value} x@example.invalid/p"))
+        log.write(_MSG, line=Text(f"https://example.invalid/p?q={value}"))
+        log.write(_MSG, line=Text(f"https://example.invalid/p#{value}"))
+        log.write(_MSG, line=Text(f"{value}@example.invalid"))
         assert b"SECRETMARK" not in persisted.read()
 
     path = project / ".benchhand" / "logs" / "storage.log"
@@ -385,10 +401,10 @@ def test_generated_scheme_prefixes_do_not_leak(anchor: ProjectAnchor, project: P
     @settings(max_examples=160, derandomize=True, database=None)
     @given(prefix=prefixes)
     def write_variations(prefix: str) -> None:
-        log.write(f"{prefix}://u:SECRETMARK@example.invalid/p")
-        log.write(f"{prefix}://example.invalid/p?q=SECRETMARK")
-        log.write(f"{prefix}://example.invalid/p#SECRETMARK")
-        log.write(f"{prefix}://example.invalid/p SECRETMARK u@example.invalid/p")
+        log.write(_MSG, line=Text(f"{prefix}://u:SECRETMARK@example.invalid/p"))
+        log.write(_MSG, line=Text(f"{prefix}://example.invalid/p?q=SECRETMARK"))
+        log.write(_MSG, line=Text(f"{prefix}://example.invalid/p#SECRETMARK"))
+        log.write(_MSG, line=Text(f"{prefix}://example.invalid/p SECRETMARK u@example.invalid/p"))
         assert b"SECRETMARK" not in persisted.read()
 
     path = project / ".benchhand" / "logs" / "storage.log"
@@ -494,7 +510,7 @@ def test_a_query_or_fragment_after_a_url_start_drops_through_the_next_space(
 ) -> None:
     written = _logged(anchor, project, home, line)
     assert "SECRETMARK" not in written
-    assert written == f"{escaped(expected)}\n"
+    assert written == (f"{_GONE}\n" if expected == _GONE else f"{escaped(expected)}\n")
     assert privacy.scrubbed(line, home) == escaped(expected)
 
 
@@ -570,7 +586,7 @@ def test_no_mark_after_a_query_or_fragment_in_its_space_free_run_survives(
     @given(line=_marked_lines())
     def write_variations(line: str) -> None:
         assert "SECRETMARK" not in privacy.scrubbed(line, home)
-        log.write(line)
+        log.write(_MSG, line=Text(line))
         assert b"SECRETMARK" not in persisted.read()
 
     path = project / ".benchhand" / "logs" / "storage.log"
@@ -598,7 +614,7 @@ def test_a_targeted_fuzz_of_split_userinfo_and_controls_leaks_nothing(
     assert [line for line in lines if "SECRETMARK" in privacy.scrubbed(line, home)] == []
     with _log(anchor, "storage.log", home) as log:
         for line in lines:
-            log.write(line)
+            log.write(_MSG, line=Text(line))
     assert b"SECRETMARK" not in (project / ".benchhand" / "logs" / "storage.log").read_bytes()
 
 
@@ -658,7 +674,7 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
         (f"https:someone:{_TOKEN}@git.example.invalid/x", REDACTED),
         (f"remote\t//{_TOKEN}@git.example.invalid/x", f"remote\t{_HIDDEN}/x"),
         (f"url:\thttps://{_TOKEN}@git.example.invalid/x", "url:\thttps://git.example.invalid/x"),
-        (f"https://git.example.invalid/x;a=b?access_token={_TOKEN}", "https://git.example.invalid/x;a=b"),
+        (f"https://git.example.invalid/x;a=b?access_token={_TOKEN}", _GONE),
         (f'url="https://git.example.invalid/x?t={_TOKEN}" done', 'url="https://git.example.invalid/x done'),
         (f"https://git.example.invalid/x?next=https://someone:{_TOKEN}@h/y", REDACTED),
         ("mailed ann@example.invalid at 10:00", f"mailed {REDACTED}@example.invalid at 10:00"),
@@ -669,7 +685,7 @@ def test_a_logged_url_loses_its_userinfo_whatever_delimiter_sets_it_apart(
         (f"someone:{_TOKEN}?x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (f"someone:{_TOKEN}/x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
         (f"someone:{_TOKEN}'x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
-        (f"someone:{_TOKEN}>x@git.example.invalid:o/r", f"{_HIDDEN}:o/r"),
+        (f"someone:{_TOKEN}>x@git.example.invalid:o/r", _GONE),
         (
             f"someone:{_TOKEN}@a.example.invalid:https://someone:{_TOKEN}@b.example.invalid/y",
             f"{REDACTED}@a.example.invalid:https://b.example.invalid/y",
@@ -705,7 +721,7 @@ def test_a_logged_line_keeps_no_userinfo_or_query_in_any_url_it_holds(
     line: str, expected: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
     written = _logged(anchor, project, home, line)
-    assert written == f"{escaped(expected)}\n"
+    assert written == (f"{_GONE}\n" if expected == _GONE else f"{escaped(expected)}\n")
     assert _TOKEN not in written and "someone" not in written
 
 
@@ -738,7 +754,7 @@ _REBUILT = "https://git.example.invalid"
         (f"https://someone:1234/{_TOKEN}@git.example.invalid/y", "https://git.example.invalid/y"),
         (f"https://someone@[::1]@[{_TOKEN}]/x", REDACTED),
         (f"https://{_TOKEN}%40git.example.invalid/x", REDACTED),
-        (f"file://someone:{_TOKEN}@localhost/srv/x?t={_TOKEN}", "file://localhost/srv/x"),
+        (f"file://someone:{_TOKEN}@localhost/srv/x?t={_TOKEN}", _GONE),
         (f"file:{_TOKEN}?x", REDACTED),
     ],
     ids=[
@@ -768,7 +784,7 @@ def test_a_logged_url_is_written_in_its_known_shape_or_as_the_placeholder(
     """The positive-shape rule: a URL is rebuilt as `scheme://host` and its path only when it re-parses
     the same, with only RFC 3986 characters; anything else is the placeholder, whole (CWE-532)."""
     written = _logged(anchor, project, home, line)
-    assert written == f"{escaped(expected)}\n"
+    assert written == (f"{_GONE}\n" if expected == _GONE else f"{escaped(expected)}\n")
     assert _TOKEN not in written and "someone" not in written
 
 
@@ -779,23 +795,24 @@ def test_a_logged_url_is_written_in_its_known_shape_or_as_the_placeholder(
         ("ssh://git.example.invalid:22/o/r.git", "ssh://git.example.invalid/o/r.git"),
         ("http://[2001:db8::1]:8080/a/b;c=d", "http://[2001:db8::1]/a/b;c=d"),
         ("https://git.example.invalid", "https://git.example.invalid"),
-        ("file:///srv/x", "file:///srv/x"),
+        ("file:///srv/x", _GONE),
     ],
 )
 def test_a_well_formed_url_keeps_its_scheme_host_and_path_but_no_port(
     url: str, shown: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
-    assert _logged(anchor, project, home, f"fetched {url} done") == f"fetched {shown} done\n"
+    expected = f"{_GONE}\n" if shown == _GONE else f"fetched {shown} done\n"
+    assert _logged(anchor, project, home, f"fetched {url} done") == expected
 
 
 def test_a_log_line_shows_the_home_folder_as_a_tilde(
     anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
     with _log(anchor, "storage.log", home) as log:
-        log.write(f"read {home}/notes.txt and {home}")
-        log.write(f"kept {home}-other")
-    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
-    assert written == f"read ~/notes.txt and ~\nkept {home}-other\n"
+        log.write(_MSG, line=Text(f"read {home}/notes.txt and {home}"))
+        log.write(_MSG, line=Text(f"kept {home}-other"))
+    written = _read(project / ".benchhand" / "logs" / "storage.log")
+    assert written == f"read ~/notes.txt and ~\n{_GONE}\n"
 
 
 @pytest.fixture
@@ -810,8 +827,8 @@ def test_a_log_line_shows_a_linked_home_as_a_tilde_by_either_spelling(
     anchor: ProjectAnchor, project: Path, home: Path, linked_home: Path
 ) -> None:
     with _log(anchor, "storage.log", linked_home) as log:
-        log.write(f"read {linked_home}/a and {home}/b")
-    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
+        log.write(_MSG, line=Text(f"read {linked_home}/a and {home}/b"))
+    written = _read(project / ".benchhand" / "logs" / "storage.log")
     assert written == "read ~/a and ~/b\n"
 
 
@@ -821,9 +838,9 @@ def test_a_log_line_keeps_a_path_that_only_shares_a_prefix_with_home(
     short = tmp_path / "al"
     short.mkdir()
     with _log(anchor, "storage.log", short) as log:
-        log.write(f"read {tmp_path}/alice/x and {short}/y")
-    written = (project / ".benchhand" / "logs" / "storage.log").read_text()
-    assert written == f"read {tmp_path}/alice/x and ~/y\n"
+        log.write(_MSG, line=Text(f"read {tmp_path}/alice/x and {short}/y"))
+    written = _read(project / ".benchhand" / "logs" / "storage.log")
+    assert written == f"{_GONE}\n"
 
 
 def test_a_log_line_shows_home_in_a_file_uri_as_a_tilde(
@@ -848,7 +865,7 @@ def test_a_file_uri_keeps_a_path_that_only_shares_a_prefix_with_home(
     short = tmp_path / "al"
     short.mkdir()
     written = _logged(anchor, project, short, f"file://{tmp_path}/alice/x file://{short}/y")
-    assert written == f"file://{tmp_path}/alice/x file://~/y\n"
+    assert written == f"{_GONE}\n"
 
 
 def test_a_file_uri_shows_a_percent_encoded_home_as_a_tilde(
@@ -977,7 +994,7 @@ def test_a_host_path_with_a_control_character_is_escaped(
     state_dir = home / "st\nate\x1b"
     finding = _foreign_finding(opened, project, state_dir, home)
     subfolder = ProjectLayout(project.resolve()).state_subfolder(state_dir).name
-    assert finding.host_path == f"~/st%0Aate%1B/{subfolder}"
+    assert finding.host_path == f"~/[removed]/{subfolder}"
 
 
 def test_home_relative_is_the_tilde_or_nothing(home: Path, tmp_path: Path) -> None:
@@ -1044,7 +1061,7 @@ def test_a_token_url_in_git_config_reaches_no_finding_row_or_log_line(
     (project / ".benchhand" / "sealed" / "link").symlink_to(project / ".git" / "config")
     findings.append(_refusal_finding(anchor))
     with _log(anchor, "jobs/job-1.log", home) as log:
-        log.write(f"remote {_REMOTE}")
+        log.write(_MSG, line=Text(f"remote {_REMOTE}"))
     rows = [
         row
         for database in (in_project, moved)

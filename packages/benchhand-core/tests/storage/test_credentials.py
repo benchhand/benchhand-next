@@ -22,11 +22,11 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
-from benchhand_core.storage import ProjectLayout, StateOpening, StateUnavailable, storage_registry
+from benchhand_core.storage import ProjectLayout, StateOpening, StateUnavailable, privacy, storage_registry
 from benchhand_core.storage import credentials as rules
 from benchhand_core.storage.logs import StorageLog, create_log
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
-from benchhand_core.storage.privacy import REDACTED, escaped, redacted, scrubbed
+from benchhand_core.storage.privacy import REDACTED, REMOVED, Text, escaped
 from benchhand_core.storage.state import StateDatabase
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -503,7 +503,7 @@ FORMS: dict[str, Case] = {
     "kubernetes-string-data": Case(
         f"kind: Secret\nstringData:\n  db: {fill(ALNUM, 16)}",
         (fill(ALNUM, 16),),
-        f"kind: Secrets\nstringData:\n  db: {fill(ALNUM, 16)}",
+        f"kind: ConfigMap\nstringData:\n  db: {fill(ALNUM, 16)}",
     ),
 }
 
@@ -530,14 +530,28 @@ def anchor(project: Path) -> Iterator[ProjectAnchor]:
         yield opened
 
 
+_MSG = "storage"
+"""The fixed message each log case writes; its one free-text field is `line`."""
+_PREFIX = f"{_MSG}\tline="
+_GONE = f"{REMOVED}\tremoved=1"
+"""A line whose one free-text field was removed, as `_read` gives it."""
+
+
+def _read(path: Path) -> str:
+    """A log file's text with each line's fixed message and `line=` field name taken off."""
+    lines = path.read_text().splitlines(keepends=True)
+    assert all(line.startswith(_PREFIX) for line in lines), lines
+    return "".join(line[len(_PREFIX) :] for line in lines)
+
+
 def _written(anchor: ProjectAnchor, project: Path, home: Path, *lines: str) -> str:
     """The text `StorageLog.write` writes for `lines`, read back."""
     log = create_log(anchor, "storage.log", home=home)
     assert isinstance(log, StorageLog), log
     with log:
         for line in lines:
-            log.write(line)
-    return (project / ".benchhand" / "logs" / "storage.log").read_text()
+            log.write(_MSG, line=Text(line))
+    return _read(project / ".benchhand" / "logs" / "storage.log")
 
 
 def _leaks(case: Case, text: str) -> list[str]:
@@ -580,7 +594,7 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
     written = _written(anchor, project, home, f"before {case.line}", case.clean)
     first, second, end = written.split("\n")
     assert _leaks(case, first) == []
-    assert first.startswith("before ") and REDACTED in first
+    assert first == _GONE
     assert second == escaped(case.clean) and end == ""
 
 
@@ -616,14 +630,16 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
             f"https://example.invalid/p token: {REDACTED}",
             id="with-url-userinfo",
         ),
-        pytest.param("a \ue000 b", f"a {REDACTED} b", id="the-mask-itself"),
     ],
 )
-def test_credential_rules_add_to_the_url_rules_on_the_original_line(line: str, expected: str) -> None:
-    """The union, computed on the line as given: a URL that holds a credential where it would be shown is the
-    placeholder, whatever its display would lower-case; a credential the URL rules drop goes either way."""
-    assert redacted(line) == expected
-    assert "SECRETMARK" not in scrubbed(line)
+def test_a_credential_anywhere_in_a_line_removes_the_whole_field(line: str, expected: str) -> None:
+    """Whole-field removal (bhn-gqey.3): a credential where a URL would show it, in a host the URL would lower-case,
+    or one the URL rules drop anyway, is a hit, so the field is `[removed]` whole; `expected` is what the URL rules
+    alone would have shown, which is no longer reached."""
+    assert rules.verdict(line).hit or rules.verdict(privacy.redacted(line)).hit, expected
+    shown = privacy.shown_line("m", {"line": Text(line)}, None)
+    assert shown == f"m\tline={REMOVED}\tremoved=1"
+    assert "SECRETMARK" not in shown
 
 
 # The finding boundary (acceptance 4, 5).
@@ -642,8 +658,8 @@ NAMED = sorted(case_id for case_id, case in ALL.items() if _name_holds(case.line
 
 
 def _assert_shows_none(case: Case, finding: Finding, shown: str | None) -> None:
-    """The finding holds no planted value; what it shows of the name, if anything, is redacted."""
-    assert shown is None or REDACTED in shown, finding
+    """The finding holds no planted value; what it shows of the name, if anything, is removed."""
+    assert shown is None or REMOVED in shown, finding
     assert _leaks(case, repr(finding)) == []
     assert _leaks(case, finding.model_dump_json()) == []
 
@@ -801,7 +817,7 @@ def test_a_log_line_shows_no_piece_of_a_whole_value(
     case = WHOLE[case_id]
     first, end = _written(anchor, project, home, f"before {case.line}").split("\n")
     assert _shown_pieces(case, first) == [], first
-    assert first.startswith("before ") and REDACTED in first and end == ""
+    assert first == _GONE and end == ""
 
 
 @pytest.mark.parametrize("case_id", WHOLE_NAMED)
@@ -810,7 +826,7 @@ def test_a_file_name_finding_shows_no_piece_of_a_whole_value(
 ) -> None:
     case = WHOLE[case_id]
     finding = _path_finding(anchor, project, case.line)
-    assert finding.path is not None and REDACTED in finding.path, finding
+    assert finding.path is not None and REMOVED in finding.path, finding
     assert _shown_pieces(case, finding.path, repr(finding), finding.model_dump_json()) == []
 
 
@@ -820,7 +836,7 @@ def test_a_state_directory_finding_shows_no_piece_of_a_whole_value(
 ) -> None:
     case = WHOLE[case_id]
     finding = _state_finding(project, home, case.line)
-    assert finding.host_path is None or REDACTED in finding.host_path, finding
+    assert finding.host_path is None or REMOVED in finding.host_path, finding
     assert _shown_pieces(case, str(finding.host_path), repr(finding), finding.model_dump_json()) == []
 
 
@@ -868,12 +884,14 @@ def test_a_secret_word_inside_an_ordinary_word_keeps_its_value(
     case_id: str, anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
     line = INTACT[case_id]
-    assert rules.find(line).matches == ()
+    assert not rules.verdict(line).hit
     assert _written(anchor, project, home, line) == f"{line}\n"
+    # A finding shows a name by its shape: as itself when it is in it, else `[removed]`; never because of a row.
+    shown = line if privacy.shown_component(line) == line else REMOVED
     path = _path_finding(anchor, project, line).path
-    assert path is not None and path.endswith(line) and REDACTED not in path
+    assert path is not None and path.endswith(f"/{shown}") and REDACTED not in path
     host_path = _state_finding(project, home, line).host_path
-    assert host_path is not None and host_path.startswith(f"~/{line}/") and REDACTED not in host_path
+    assert host_path is not None and host_path.startswith(f"~/{shown}/") and REDACTED not in host_path
 
 
 # Round 4: the one invariant. Review r2 (gpt-6.2-sol at 9fe1eb7f) found six recipes that showed a labelled value
@@ -961,7 +979,7 @@ def test_a_review_r2_recipe_shows_no_piece_in_the_log(
     case = RECIPES[case_id]
     first, end = _written(anchor, project, home, f"before {case.line}").split("\n")
     assert _shown_pieces(case, first) == [], first
-    assert first.startswith("before ") and REDACTED in first and end == ""
+    assert first == _GONE and end == ""
 
 
 @pytest.mark.parametrize("case_id", RECIPES_NAMED)
@@ -970,7 +988,7 @@ def test_a_review_r2_recipe_shows_no_piece_in_a_file_name_finding(
 ) -> None:
     case = RECIPES[case_id]
     finding = _path_finding(anchor, project, case.line)
-    assert finding.path is not None and REDACTED in finding.path, finding
+    assert finding.path is not None and REMOVED in finding.path, finding
     assert _shown_pieces(case, finding.path, repr(finding), finding.model_dump_json()) == []
 
 
@@ -980,7 +998,7 @@ def test_a_review_r2_recipe_shows_no_piece_in_a_state_directory_finding(
 ) -> None:
     case = RECIPES[case_id]
     finding = _state_finding(project, home, case.line)
-    assert finding.host_path is None or REDACTED in finding.host_path, finding
+    assert finding.host_path is None or REMOVED in finding.host_path, finding
     assert _shown_pieces(case, str(finding.host_path), repr(finding), finding.model_dump_json()) == []
 
 
@@ -1087,7 +1105,7 @@ def test_no_labelled_value_reaches_the_log_whatever_its_shape(
     @settings(max_examples=400, derandomize=True, database=None, deadline=None)
     @given(line=_labelled_lines())
     def write(line: str) -> None:
-        log.write(line)
+        log.write(_MSG, line=Text(line))
         assert _shows_a_piece(persisted.read().decode()) == [], line
 
     path = project / ".benchhand" / "logs" / "storage.log"
@@ -1131,9 +1149,9 @@ def test_a_line_with_no_label_is_written_byte_for_byte(
     @settings(max_examples=300, derandomize=True, database=None, deadline=None)
     @given(line=_plain_lines())
     def write(line: str) -> None:
-        assert rules.find(line).matches == (), line
-        log.write(line)
-        assert persisted.read().decode() == f"{escaped(line)}\n"
+        assert not rules.verdict(line).hit, line
+        log.write(_MSG, line=Text(line))
+        assert persisted.read().decode() == f"{_PREFIX}{escaped(line)}\n"
 
     path = project / ".benchhand" / "logs" / "storage.log"
     with log, path.open("rb") as persisted:
@@ -1149,10 +1167,11 @@ def test_a_name_with_no_label_is_shown_byte_for_byte(
     @given(line=_plain_lines())
     def plant(line: str) -> None:
         folder = f"c{next(count)}"
+        shown = line if privacy.shown_component(line) == line else REMOVED  # the shape rule, not a row
         path = _path_finding(anchor, project, f"{folder}/{line}").path
-        assert path is not None and path.endswith(f"{folder}/{escaped(line)}") and REDACTED not in path
+        assert path is not None and path.endswith(f"{folder}/{shown}") and REDACTED not in path
         host_path = _state_finding(project, home, f"{folder}/{line}").host_path
-        assert host_path is not None and host_path.startswith(f"~/{folder}/{escaped(line)}/"), host_path
+        assert host_path is not None and host_path.startswith(f"~/{folder}/{shown}/"), host_path
         assert REDACTED not in host_path
 
     plant()

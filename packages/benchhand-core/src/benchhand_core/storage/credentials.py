@@ -74,7 +74,18 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
-__all__ = ["NOT_COVERED", "RULES", "Found", "Match", "Rule", "find"]
+__all__ = [
+    "LINE_WORK_PER_CHAR",
+    "NOT_COVERED",
+    "RULES",
+    "Found",
+    "Match",
+    "Rule",
+    "Verdict",
+    "find",
+    "verdict",
+    "views",
+]
 
 Span = tuple[int, int]
 
@@ -1465,3 +1476,69 @@ def _visible(text: str) -> tuple[str, list[int]] | None:
     if len(kept) == len(text):
         return None
     return "".join(text[index] for index in kept), kept
+
+
+# The verdict (bhn-gqey.3): recognition only. A row answers "is something here?" in each of three views of a
+# text; no offset of a view is ever mapped back, so no view needs to keep the text's offsets.
+
+LINE_WORK_PER_CHAR = 64 * len(RULES)
+"""The most work the whole table may take per character of one view; `Verdict.bound` is three views of it."""
+_VIEW_BLANKS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_JOINT = re.compile(r"[\"'`][ \t()]*(?:\|\||\.\.|[+.&~])[ \t()]*[\"'`]")
+"""A string-concatenation joint: a quote, blanks or parentheses, one of `+ . & ~ .. ||`, blanks or parentheses,
+a quote. Each piece of the pattern is one character class or a fixed string, so it can't backtrack further than
+the blanks between two quotes."""
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    """Whether a row recognised anything in a text, the work that took (the views' cost included), and the bound
+    the work must stay within. `over`: the bound was passed, so the text can't be shown."""
+
+    hit: bool
+    work: int
+    view_work: int
+    bound: int
+
+    @property
+    def over(self) -> bool:
+        return self.work > self.bound
+
+
+def _expanded_view(text: str) -> str:
+    """V2: `text` without its `_INVISIBLE` characters, each non-ASCII character whose `_expanded` form is more than
+    one character written as that form (`\ufb02` as `fl`, `\u00df` as `ss`). ASCII case is kept."""
+    if text.isascii():
+        return text
+    pieces: list[str] = []
+    for char in text:
+        if char.isascii():
+            pieces.append(char)
+        elif unicodedata.category(char) not in _INVISIBLE:
+            expanded = _expanded(char)
+            pieces.append(expanded if len(expanded) > 1 else char)
+    return "".join(pieces)
+
+
+def views(text: str) -> tuple[tuple[str, ...], int]:
+    """The distinct views a verdict scans, and the work of building them: V1, controls read as blanks; V2, V1
+    without invisible characters and with expanding forms expanded; V3, V2 without string-concatenation joints."""
+    first = _VIEW_BLANKS.sub(" ", text)
+    second = _expanded_view(first)
+    third = _JOINT.sub("", second)
+    return tuple(dict.fromkeys((first, second, third))), len(first) + len(second) + len(third)
+
+
+def verdict(text: str, rules: Iterable[Rule] = RULES) -> Verdict:
+    """Whether any row of `rules` recognises anything in any view of `text`, and the work it took."""
+    rules = tuple(rules)
+    scanned, view_work = views(text)
+    work = view_work
+    bound = 3 * LINE_WORK_PER_CHAR * max(len(text), 1) + view_work
+    for view in scanned:
+        scan = Scan(view)
+        hit = any(end > start for rule in rules for start, end in rule.spans(scan))
+        work += scan.work
+        if hit:
+            return Verdict(True, work, view_work, bound)
+    return Verdict(False, work, view_work, bound)

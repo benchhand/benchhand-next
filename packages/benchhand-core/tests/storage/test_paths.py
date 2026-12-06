@@ -183,7 +183,7 @@ def test_a_refused_path_has_its_control_characters_escaped(
     (project / ".benchhand" / "sealed").mkdir(parents=True)
     (project / ".benchhand" / "sealed" / name).symlink_to(outside / "f")
     with _root(anchor, RootName.sealed) as sealed:
-        _refused(sealed.open_file(name), tmp_path, ".benchhand/sealed/a%1B[31m%0Ab%E2%80%AE%25c")
+        _refused(sealed.open_file(name), tmp_path, ".benchhand/sealed/[removed]")
     _unchanged(outside)
 
 

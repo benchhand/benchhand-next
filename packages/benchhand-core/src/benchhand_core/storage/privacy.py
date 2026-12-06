@@ -43,11 +43,13 @@ finding; a log line's caller passes no such value either.
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 from string import ascii_letters, digits
@@ -57,22 +59,28 @@ from benchhand_core.storage import credentials
 
 __all__ = [
     "REDACTED",
+    "REMOVED",
+    "Digest",
+    "ErrnoName",
+    "Field",
+    "HostPath",
+    "Name",
+    "Text",
     "canonical_home",
     "escaped",
     "home_relative",
     "home_spellings",
     "redacted",
     "scrubbed",
+    "shown_component",
+    "shown_host_path",
+    "shown_line",
+    "shown_name",
 ]
 
 REDACTED = "[credential removed]"
 """The fixed placeholder: what replaces an SCP-like form's userinfo, a whole URL not in a known shape, or a
 credential."""
-
-_MASK = "\ue000"
-"""What a credential's characters are while the URL rules run: no URL holds it, and no rule decides by it. Each run
-of it is written as `REDACTED`, one in the line as given too."""
-_MASKED_RUN = re.compile(f"{_MASK}+")
 
 _WHITESPACE = " "
 """The one whitespace character: it alone ends a word, and so a dropped query or fragment. A control character,
@@ -203,11 +211,7 @@ def _token(text: str, start: int, end: int, kept_end: int) -> _Token:
 
 
 def redacted(text: str) -> str:
-    """Project URL and userinfo displays from the original line, with overlapping drops taking precedence; then
-    every credential span `credentials.find` finds in the original line, on top of them."""
-    # The URL rules decide on `text`; what they show they take from `shown`, where each credential character
-    # but `@` is the mask, so a URL holding one fails its re-parse and becomes the placeholder.
-    shown = _masked(text)
+    """Project URL and userinfo displays from the original line, with overlapping drops taking precedence."""
     # A legacy slash/backslash or browser-special prefix can also precede split userinfo.
     # Consume the same envelope, but never promote its post-@ text to a valid URL.
     first = next(_schemes(text, 0, len(text)), None)
@@ -216,37 +220,14 @@ def redacted(text: str) -> str:
     pieces: list[str] = []
     done = 0
     for token in tokens:
-        pieces.append(shown[done : token.start])
+        pieces.append(text[done : token.start])
         if first is not None and last_at >= first.end and token.start <= first.start < token.end:
             tail = token if last_at < token.end else next(item for item in tokens if last_at < item.end)
-            pieces.append(_joined_url(_Line(text, shown), token, first, tail, last_at))
+            pieces.append(_joined_url(text, token, first, tail, last_at))
             done = tail.end
         else:
-            pieces.append(_ordinary_token(shown, token))
+            pieces.append(_ordinary_token(text, token))
             done = token.end
-    pieces.append(shown[done:])
-    # Once more on what is shown, so no display the URL rules build, a lower-cased host among them, holds one.
-    return _MASKED_RUN.sub(REDACTED, _masked("".join(pieces)))
-
-
-@dataclass(frozen=True, slots=True)
-class _Line:
-    text: str  # the original line, which every decision reads
-    shown: str  # the line with its credentials masked, which every display takes from
-
-
-def _masked(text: str) -> str:
-    """`text` with each character of a credential span, but `@`, written as the mask. `@` stays, so the userinfo
-    rules, which look for the last `@`, drop the same text."""
-    spans = credentials.find(text).spans()
-    if not spans:
-        return text
-    pieces: list[str] = []
-    done = 0
-    for start, end in spans:
-        pieces.append(text[done:start])
-        pieces.append("".join(char if char == "@" else _MASK for char in text[start:end]))
-        done = end
     pieces.append(text[done:])
     return "".join(pieces)
 
@@ -264,24 +245,23 @@ def _placeholder_after(text: str, start: int, url_start: int) -> str:
     return _masked_prefix(text, start, url_start) + REDACTED
 
 
-def _ordinary_token(shown: str, token: _Token) -> str:
+def _ordinary_token(text: str, token: _Token) -> str:
     scheme = token.scheme
     if scheme is None:
-        return _masked_prefix(shown, token.start, token.kept_end)
+        return _masked_prefix(text, token.start, token.kept_end)
     if token.nested:
-        return _placeholder_after(shown, token.start, scheme.start)
-    url = _shown(shown[scheme.start : token.kept_end])
-    if url is None:
-        return _placeholder_after(shown, token.start, scheme.start)
-    return _masked_prefix(shown, token.start, scheme.start) + url
+        return _placeholder_after(text, token.start, scheme.start)
+    shown = _shown(text[scheme.start : token.kept_end])
+    if shown is None:
+        return _placeholder_after(text, token.start, scheme.start)
+    return _masked_prefix(text, token.start, scheme.start) + shown
 
 
-def _joined_url(line: _Line, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
+def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
     # All indices still refer to original text: keep the original scheme prefix and the post-@ suffix that
     # survived the query and fragment drop, which already ends `tail.kept_end`. Never retry a dropped suffix.
     # Each fallback keeps the token's text before the first URL start, D5-masked.
-    text, shown = line.text, line.shown
-    fallback = _placeholder_after(shown, token.start, first.start)
+    fallback = _placeholder_after(text, token.start, first.start)
     if not first.valid_absolute or token.scheme != first or last_at >= tail.kept_end - 1:
         return fallback
     start, end = last_at + 1, tail.kept_end
@@ -289,8 +269,8 @@ def _joined_url(line: _Line, token: _Token, first: _Scheme, tail: _Token, last_a
         return fallback
     if next(_schemes(text, start, end), None) is not None:
         return fallback
-    url = _shown(shown[first.start : first.end] + shown[start:end])
-    return fallback if url is None else _masked_prefix(shown, token.start, first.start) + url
+    shown = _shown(text[first.start : first.end] + text[start:end])
+    return fallback if shown is None else _masked_prefix(text, token.start, first.start) + shown
 
 
 def _shown(url: str) -> str | None:
@@ -360,3 +340,269 @@ def scrubbed(text: str, home: Path | None = None) -> str:
     """One log line by the rules of a finding (FR-065): each URL in its known shape or the placeholder, no
     SCP-like userinfo, the home folder as `~` in either spelling, escaped."""
     return escaped(_home_shown(redacted(text), home))
+
+
+# Whole-field rendering (bhn-gqey.3). Recognition only answers "is something here?"; no offset into a field is
+# ever computed, so no grammar can move a boundary. A hit removes whole fields.
+
+REMOVED = "[removed]"
+"""What a field or a name component is shown as when it can't be shown. It says nothing about why, and it is no
+valid name component, so it can't be read as one."""
+
+_COMPONENT = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*(?: [A-Za-z0-9._-]+)*")
+"""A name component in its one shown shape: ASCII letters, digits, `.`, `_`, `-` and single interior spaces,
+not starting with `-`."""
+_COMPONENT_MAX = 128
+_HEX_RUN = re.compile(r"[0-9A-Fa-f]{32}")
+_WORD_RUN = re.compile(r"[A-Za-z0-9_-]{40,}")
+_DIGEST = re.compile(r"[0-9a-f]{32}|[0-9a-f]{64}")
+_ERRNO = re.compile(r"E[A-Z0-9]{1,15}")
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_REMOVED_FIELD = "removed"
+_HOST_PATH = re.compile(r"(?:[Ff][Ii][Ll][Ee]:(?://[^/~]*)?|(?<![\w.\-/~]))/[\w.\-~]")
+"""A host path's start outside the home folder, once that is `~`: a `file:` URI's path or a place a path may
+start, then `/` and a path character."""
+_URL_AUTHORITY = re.compile(r"(?<![A-Za-z0-9+.\-])(?![Ff][Ii][Ll][Ee]:)[A-Za-z][A-Za-z0-9+.\-]*://[^/ ]*")
+"""A URL's scheme and authority, other than a `file:` URI's: the path after it is the URL's, not a host's."""
+_SCAN_BLANKS = re.compile(f"[{_CONTROLS}]")
+
+
+@dataclass(frozen=True, slots=True)
+class Digest:
+    """A content digest at a layout position: exactly 32 or 64 lowercase hex digits, checked when it is made, and
+    shown as itself."""
+
+    value: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.value, str):
+            raise TypeError("a digest is a str")
+        if not _DIGEST.fullmatch(self.value):
+            raise ValueError("a digest is 32 or 64 lowercase hex digits")
+
+
+@dataclass(frozen=True, slots=True)
+class ErrnoName:
+    """An `errno` name, such as `ENOENT`, checked when it is made, and shown as itself."""
+
+    value: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.value, str) or not _ERRNO.fullmatch(self.value):
+            raise ValueError("an errno name is E and up to 15 capitals or digits")
+        if self.value not in errno.errorcode.values():
+            raise ValueError("an errno name is one errno.errorcode holds")
+
+
+@dataclass(frozen=True, slots=True)
+class Text:
+    """A whole string the host built: the one free-text field. It is never a fragment of streamed output."""
+
+    value: str
+
+    def __post_init__(self) -> None:
+        if type(self.value) is not str:
+            raise TypeError("a text field takes a whole str")
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Name:
+    """A project-relative path or an id, as components split at `/`; a `Digest` stands for a layout position."""
+
+    parts: tuple[str | Digest, ...]
+
+    def __init__(self, *parts: str | Digest) -> None:
+        split: list[str | Digest] = []
+        for part in parts:
+            if isinstance(part, Digest):
+                split.append(part)
+            elif type(part) is str:
+                split.extend(part.split("/"))
+            else:
+                raise TypeError("a name takes str components or digests")
+        object.__setattr__(self, "parts", tuple(split))
+
+
+@dataclass(frozen=True, slots=True)
+class HostPath:
+    """A host path, shown as `~/<components>` under the home folder, each component as a name's is."""
+
+    path: Path
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.path, Path):
+            raise TypeError("a host path is a Path")
+
+
+Field = int | bool | StrEnum | ErrnoName | Digest | Name | HostPath | Text
+"""What a log line's field may be. Anything else, a bare `str` among them, is refused."""
+
+
+def _scan_view(text: str) -> str:
+    """What the rows read: every C0 and C1 control, U+2028 and U+2029 as a blank (Q1). Never the escaped text."""
+    return _SCAN_BLANKS.sub(" ", text)
+
+
+def _verdict(text: str) -> credentials.Verdict:
+    return credentials.verdict(_scan_view(text))
+
+
+def _component_shown(part: str) -> bool:
+    """Whether a name component is in its shown shape and no row hits it."""
+    if not 0 < len(part) <= _COMPONENT_MAX or not _COMPONENT.fullmatch(part):
+        return False
+    if _HEX_RUN.search(part) or any(_mixed(run.group()) for run in _WORD_RUN.finditer(part)):
+        return False
+    found = credentials.verdict(part)
+    return not found.hit and not found.over
+
+
+def _mixed(run: str) -> bool:
+    return any(char.isdigit() for char in run) and any(char.isalpha() for char in run)
+
+
+def shown_component(part: str | Digest) -> str:
+    """One name component: a digest as itself; a component in its shape that no row hits as itself; else
+    `REMOVED`."""
+    if isinstance(part, Digest):
+        return part.value
+    return part if _component_shown(part) else REMOVED
+
+
+def shown_name(*parts: str | Digest) -> str:
+    """A name, one component at a time, joined by `/` (FR-065). A row's hit in the components read together, a
+    URL or a webhook path spread over them, removes every component but a digest."""
+    named = Name(*parts).parts
+    words = [part for part in named if isinstance(part, str)]
+    together = len(words) > 1 and _blocked(credentials.verdict("/".join(words)))
+    return "/".join(
+        part.value if isinstance(part, Digest) else REMOVED if together else shown_component(part)
+        for part in named
+    )
+
+
+def _blocked(found: credentials.Verdict) -> bool:
+    return found.hit or found.over
+
+
+def shown_host_path(path: Path, home: Path | None, *below: str | Digest) -> str | None:
+    """`path`, then `below`, as `~/<components>` when `path` lies in a spelling of `home`; None elsewhere."""
+    for spelling in home_spellings(home):
+        if path.is_relative_to(spelling):
+            inner = [part for part in path.relative_to(spelling).parts if part]
+            parts = (*inner, *below)
+            return "/".join(("~", shown_name(*parts))) if parts else "~"
+    return None
+
+
+@dataclass(slots=True)
+class _Record:
+    """What one log line's free text reads as, for the verdict: each text and name component, in call order."""
+
+    pieces: list[str]
+    removed: int = 0
+
+
+def _free_pieces(value: Field, home: Path | None) -> list[str]:
+    """What a free field reads as for the verdict, as given: a text; a name's or host path's components, alone
+    and joined by `/`."""
+    if isinstance(value, Text):
+        return [value.value]
+    words: list[str] = []
+    if isinstance(value, Name):
+        words = [part for part in value.parts if isinstance(part, str)]
+    elif isinstance(value, HostPath):
+        words = list(value.path.parts)
+    return [*words, "/".join(words)] if len(words) > 1 else words
+
+
+def _displays(values: list[tuple[str, Field]], home: Path | None) -> dict[str, str]:
+    """Each text as the URL and home rules would show it, by field name, worked out once. Each is scanned on its
+    own too: a host those rules lower-case can form a token the text as given doesn't hold."""
+    return {key: _home_shown(redacted(value.value), home) for key, value in values if isinstance(value, Text)}
+
+
+def _record_hit(pieces: list[str], displays: list[str]) -> bool | None:
+    """True when a row hits any piece or display, or the pieces read together in call order (G1); None when a
+    scan passes its work bound, so the line can't be shown at all; False otherwise."""
+    verdicts = [_verdict(piece) for piece in (*pieces, *displays)]
+    if len(pieces) > 1:
+        verdicts.append(_verdict(" ".join(pieces)))
+    if any(found.over for found in verdicts):
+        return None
+    return any(found.hit for found in verdicts)
+
+
+def _typed(value: Field) -> str | None:
+    """A typed field as it is shown, never scanned; None for a free field."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, StrEnum):
+        return value.value
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, (ErrnoName, Digest)):
+        return value.value
+    return None
+
+
+def _free_shown(value: Name | HostPath | Text, home: Path | None, record: _Record, display: str) -> str:
+    if isinstance(value, Text):
+        if _HOST_PATH.search(_URL_AUTHORITY.sub("u", display)):
+            record.removed += 1
+            return REMOVED
+        return escaped(display)
+    if isinstance(value, HostPath):
+        host = shown_host_path(value.path, home)
+        if host is None:
+            record.removed += 1
+            return REMOVED
+        record.removed += host.split("/").count(REMOVED)
+        return host
+    shown = shown_name(*value.parts)
+    record.removed += shown.split("/").count(REMOVED)
+    return shown
+
+
+def _checked(message: str, fields: Mapping[str, object]) -> list[tuple[str, Field]]:
+    if any(unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") for char in message):
+        raise ValueError("a log message holds no control character")
+    checked: list[tuple[str, Field]] = []
+    for key, value in fields.items():
+        if not _FIELD_NAME.fullmatch(key) or key == _REMOVED_FIELD:
+            raise ValueError("a field name is a short lower-case identifier, and not `removed`")
+        if not isinstance(value, (int, StrEnum, ErrnoName, Digest, Name, HostPath, Text)):
+            raise TypeError(
+                "a log field is a count, flag, enum member, errno name, digest, name, host path or text"
+            )
+        checked.append((key, value))
+    return checked
+
+
+def shown_line(message: str, fields: Mapping[str, object], home: Path | None) -> str:
+    """One log line (FR-065): `message`, then a TAB and `name=value` for each field in order, then
+    `removed=<count>` when anything was shown as `REMOVED`. A row's hit in any text or name, alone or all of them
+    read together, removes every text and name of the line; a scan past its work bound removes the whole line."""
+    checked = _checked(message, fields)
+    record = _Record([piece for _, value in checked for piece in _free_pieces(value, home)])
+    displays = _displays(checked, home)
+    hit = _record_hit(record.pieces, list(displays.values()))
+    if hit is None:
+        return f"{REMOVED}\t{_REMOVED_FIELD}={len(checked) or 1}"
+    shown: list[str] = [message]
+    for key, value in checked:
+        shown.append(f"{key}={_field_shown(value, hit, home, record, displays.get(key, ''))}")
+    if record.removed:
+        shown.append(f"{_REMOVED_FIELD}={record.removed}")
+    return "\t".join(shown)
+
+
+def _field_shown(value: Field, hit: bool, home: Path | None, record: _Record, display: str) -> str:
+    if not isinstance(value, (Name, HostPath, Text)):
+        typed = _typed(value)
+        if typed is not None:
+            return typed
+    if hit or not isinstance(value, (Name, HostPath, Text)):
+        record.removed += 1
+        return REMOVED
+    return _free_shown(value, home, record, display)

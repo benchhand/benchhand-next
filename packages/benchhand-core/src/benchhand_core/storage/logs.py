@@ -11,11 +11,15 @@ under `logs/jobs/`. It reaches the folder by `storage.paths`' no-follow walk fro
 it points (FR-063). `logs/` is made exactly 0700 when absent (FR-065). The file is created with `O_EXCL`,
 never through a link, and made exactly 0600 by its handle, whatever the umask (FR-065).
 
-`StorageLog.write` writes one line by the rules of a finding (`storage.privacy.scrubbed`): each URL written as
+`StorageLog.write` writes one line from a fixed message and typed fields (`storage.privacy.shown_line`): counts,
+flags, enum members, errno names and layout digests as they are; names one component at a time in their shown
+shape; and each free text by the rules of a finding, unless a credential row recognises anything in any text or
+name of the line, alone or read together, which removes every text and name of it. Each URL is written as
 its scheme, host and path only, when it re-parses in a known shape, and as the placeholder otherwise; an
 SCP-like form's userinfo removed, whatever whitespace, quote, `<`, `>` or `=` sets it apart; the home folder
-shown as `~` by its given and its resolved spelling wherever a path starts, a `file:` URI's path included; and
-control characters, the newline included, escaped, so one call is one line.
+shown as `~` by its given and its resolved spelling wherever a path starts, a `file:` URI's path included; a host
+path outside it removes its field; and control characters, the newline and TAB included, escaped, so one call is
+one line and no field can forge another.
 
 The caller gives the home folder; there is no default that turns the `~` off. No caller writes a log yet; the one
 place the code takes the home folder from is `benchhand.cli.edge.Host.home` (`Path.home()`, resolved), and a
@@ -38,10 +42,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import LiteralString, Self
 
 from benchhand_core.storage.paths import Folder, PathRefusal, ProjectAnchor, RootName, relative_parts
-from benchhand_core.storage.privacy import scrubbed
+from benchhand_core.storage.privacy import Field, shown_line
 
 __all__ = ["LOG_FILE_MODE", "StorageLog", "create_log"]
 
@@ -56,9 +60,10 @@ class StorageLog:
         self._fd = fd
         self._home = home
 
-    def write(self, line: str) -> None:
-        """`line`, scrubbed and escaped, then a newline: one call is one line."""
-        view = memoryview((scrubbed(line, self._home) + "\n").encode("utf-8"))
+    def write(self, message: LiteralString, /, **fields: Field) -> None:
+        """One line: the fixed `message`, then each typed field, as `storage.privacy.shown_line` shows them, then a
+        newline. A field is a whole value, never a fragment of streamed output; a bare `str` is refused."""
+        view = memoryview((shown_line(message, fields, self._home) + "\n").encode("utf-8"))
         while view:
             view = view[os.write(self._fd, view) :]
 

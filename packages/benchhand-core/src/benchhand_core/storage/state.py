@@ -41,7 +41,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
-from benchhand_core.storage.privacy import canonical_home, home_relative, redacted, scrubbed
+from benchhand_core.storage.privacy import Digest, canonical_home, shown_host_path, shown_name
 
 __all__ = [
     "STORAGE_TABLES",
@@ -306,6 +306,9 @@ def user_folders(state_dir: Path | None = None, cache_dir: Path | None = None) -
 
 # Where the database lies.
 
+_SUBFOLDER = re.compile("[0-9a-f]{32}")
+"""The state subfolder's name, `storage.layout.ProjectLayout.state_subfolder`'s 32 hex digits."""
+
 
 @dataclass(frozen=True)
 class _Location:
@@ -324,10 +327,20 @@ class _Location:
     def shown(self, *names: str) -> str:
         return "/".join((*self.folder, *names))
 
+    def named(self, shown: str) -> tuple[str | Digest, ...]:
+        """`shown`'s components, the state subfolder's name (a layout digest position) as a `Digest`."""
+        parts = shown.split("/")
+        if self.in_project:
+            return tuple(parts)
+        return tuple(
+            Digest(part) if index < len(self.folder) and _SUBFOLDER.fullmatch(part) else part
+            for index, part in enumerate(parts)
+        )
+
     def host_path(self, shown: str) -> str | None:
-        """`shown`, a path below the state directory, redacted, with `~` for the home folder; None outside it."""
-        path = os.fspath(self.anchor.joinpath(*shown.split("/")))
-        return home_relative(Path(redacted(path)), self.home)
+        """`shown`, a path below the state directory, with `~` for the home folder, each component in its shown
+        shape or `[removed]`; None outside the home folder."""
+        return shown_host_path(self.anchor, self.home, *self.named(shown))
 
 
 def _location(layout: ProjectLayout, state_dir: Path | None, home: Path | None = None) -> _Location:
@@ -416,7 +429,7 @@ _CHANGED = "changed between its check and its use"
 def _finding(location: _Location, severity: Severity, code: str, shown: str, message: str) -> Finding:
     fields = {"code": code, "severity": severity, "subject": _SUBJECT, "message": message}
     if location.in_project:
-        fields["path"] = scrubbed(shown)
+        fields["path"] = shown_name(*location.named(shown))
     elif (host := location.host_path(shown)) is not None:
         fields["host_path"] = host
     return Finding.model_validate(fields)
@@ -473,10 +486,11 @@ def _database_reset(location: _Location, reason: _ResetReason) -> Finding:
 def _where(location: _Location, shown: str) -> str:
     """How a message names `shown`: the project path, or a name in the state subfolder named by its hex."""
     if location.in_project:
-        return scrubbed(shown)
+        return shown_name(*location.named(shown))
     subfolder = "/".join(location.folder)
-    name = scrubbed(shown[len(subfolder) + 1 :])
-    subfolder = scrubbed(subfolder)
+    named = location.named(shown)
+    name = shown_name(*named[len(location.folder) :]) if shown[len(subfolder) + 1 :] else ""
+    subfolder = shown_name(*named[: len(location.folder)])
     return f"{name} in state subfolder {subfolder}" if name else f"State subfolder {subfolder}"
 
 
