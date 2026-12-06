@@ -295,6 +295,29 @@ def test_a_bad_file_is_replaced_and_reported_as_info(
     assert kept <= {name, *(name + suffix for suffix in ("-wal", "-shm", "-journal"))}
 
 
+def test_a_taken_kept_name_moves_nothing(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An earlier reset in the same second left `state.sqlite.corrupt-<stamp>` behind. The move-aside checks every
+    destination before the first rename, so it moves nothing: the live WAL isn't filed under the earlier copy's
+    name, the earlier copy keeps its bytes and the live file stays with its sidecar."""
+    folder = ProjectLayout(project).state_database.parent
+    folder.mkdir()
+    (folder / "state.sqlite").write_bytes(b"live database")
+    (folder / "state.sqlite-wal").write_bytes(b"live wal")
+    (folder / "state.sqlite.corrupt-20261206T000000Z").write_bytes(b"earlier copy")
+    before = {entry.name: entry.read_bytes() for entry in folder.iterdir()}
+
+    class _Fixed(state.datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> state.datetime:
+            return state.datetime(2026, 12, 6, tzinfo=state.UTC)
+
+    monkeypatch.setattr(state, "datetime", _Fixed)
+    location = state._Location(project, project, (".benchhand",), "state.sqlite", None, b"")
+    with pytest.raises(state._Refusal):
+        state._move_aside(location, folder)
+    assert {entry.name: entry.read_bytes() for entry in folder.iterdir()} == before
+
+
 def test_a_deleted_database_costs_nothing_but_a_fresh_file(project: Path, opened: list[StateOpening]) -> None:
     """FR-040, SC-006 (database half): delete the file and its sidecars mid-session; the next open succeeds."""
     layout = ProjectLayout(project)

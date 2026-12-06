@@ -984,12 +984,14 @@ def _move_aside(location: _Location, folder: Path) -> str:
     stale one. Nothing is deleted, and a name already taken leaves the database unavailable. The caller holds
     the project lock and the open gate, exclusive."""
     kept = f"{location.name}.corrupt-{datetime.now(UTC).strftime(_KEPT_STAMP)}"
-    for suffix in (*_SIDECAR_SUFFIXES, ""):
+    suffixes = (*_SIDECAR_SUFFIXES, "")
+    shown_main = location.shown(location.name)
+    with _guard(location, shown_main):
+        # Every destination is checked before the first rename, so a taken name moves nothing.
+        if any(os.path.lexists(folder / (kept + suffix)) for suffix in suffixes):
+            raise _unavailable(location, StateUnavailableReason.io_error, shown_main)
+    for suffix in suffixes:
         shown = location.shown(location.name + suffix)
-        target = folder / (kept + suffix)
-        with _guard(location, shown):
-            if os.path.lexists(target):
-                raise _unavailable(location, StateUnavailableReason.io_error, shown)
-            with suppress(FileNotFoundError):
-                os.rename(folder / (location.name + suffix), target)
+        with _guard(location, shown), suppress(FileNotFoundError):
+            os.rename(folder / (location.name + suffix), folder / (kept + suffix))
     return kept
