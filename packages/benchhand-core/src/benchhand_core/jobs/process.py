@@ -71,7 +71,7 @@ class SupervisedProcess:
         finally:
             os.close(write_fd)
         try:
-            await_start(self._popen, read_fd, self.command[0])
+            self._await_start(read_fd)
             identity = process_identity(self.pid)  # the unreaped supervisor still has it
             if identity is None:
                 raise Unsupported(f"the supervisor {self.pid} ended before it could be identified")
@@ -79,6 +79,20 @@ class SupervisedProcess:
         except BaseException:
             self.terminate()
             raise
+
+    def _await_start(self, read_fd: int) -> None:
+        # A job's start report, parsed exactly as before provider mode existed: provider mode has a
+        # parser of its own, `read_start`, and changes nothing here.
+        with os.fdopen(read_fd, encoding="utf-8", errors="replace") as status:
+            line = status.readline().strip()
+        if line == "started":
+            return
+        code = self._popen.wait()
+        kind, _, rest = line.partition(" ")
+        number, _, message = rest.partition(" ")
+        if kind == "error" and number.isdecimal() and int(number) > 0:
+            raise OSError(int(number), message, self.command[0])
+        raise OSError(f"the supervisor ended with status {code} before it started {self.command[0]}")
 
     @property
     def pid(self) -> int:
@@ -92,7 +106,13 @@ class SupervisedProcess:
         """Ask the supervisor to stop the command: TERM to its group, KILL after the grace period.
         Returns the command's exit status (a negative status is the signal that ended it).
         Idempotent."""
-        return stop_supervisor(self._popen, self.grace_seconds)
+        if self._popen.returncode is None:
+            try:
+                self._popen.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
+                return self._popen.wait(timeout=self.grace_seconds + STOP_MARGIN_SECONDS)
+            except subprocess.TimeoutExpired:
+                self._popen.kill()  # the supervisor's anchor then kills the group
+        return self._popen.wait()
 
 
 def supervisor_argv(
@@ -112,14 +132,6 @@ def supervisor_argv(
         str(status_fd),
         *command,
     ]
-
-
-def await_start(supervisor: subprocess.Popen[bytes], status_fd: int, program: str) -> int:
-    """`read_start`, and close `status_fd`."""
-    try:
-        return read_start(supervisor, status_fd, program)
-    finally:
-        os.close(status_fd)
 
 
 def read_start(supervisor: subprocess.Popen[bytes], status_fd: int, program: str) -> int:
@@ -148,16 +160,3 @@ def _read_line(fd: int) -> bytes:
     while not data.endswith(b"\n") and len(data) < RECORD_BYTES and (byte := os.read(fd, 1)):
         data += byte
     return bytes(data)
-
-
-def stop_supervisor(supervisor: subprocess.Popen[bytes], grace_seconds: float) -> int:
-    """TERM to the supervisor, which sends TERM to its group and KILL after `grace_seconds`; KILL
-    to the supervisor should it not end in time, after which its anchor kills the group. Signals
-    only while the supervisor is unreaped. Returns the command's status. Idempotent."""
-    if supervisor.returncode is None:
-        try:
-            supervisor.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
-            return supervisor.wait(timeout=grace_seconds + STOP_MARGIN_SECONDS)
-        except subprocess.TimeoutExpired:
-            supervisor.kill()  # the supervisor's anchor then kills the group
-    return supervisor.wait()
