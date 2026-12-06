@@ -223,6 +223,28 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
             "unproven-change",
             "/dependentSchemas/a",
         ),
+        (
+            {
+                "properties": {"a": {}},
+                "unevaluatedProperties": False,
+                "dependentSchemas": {"a": {"properties": {"b": {}}}, "z": {}},
+            },
+            {"properties": {"a": {}}, "unevaluatedProperties": False, "dependentSchemas": {"z": {}}},
+            {"a": 1, "b": 2},
+            "unproven-change",
+            "/dependentSchemas/a",
+        ),
+        (
+            {
+                "properties": {"a": {}},
+                "unevaluatedProperties": False,
+                "dependentSchemas": {"a": {"properties": {"b": {}}}},
+            },
+            {"properties": {"a": {}}, "unevaluatedProperties": False},
+            {"a": 1, "b": 2},
+            "unproven-change",
+            "/dependentSchemas/a",
+        ),
     ],
     ids=[
         "else-added",
@@ -238,6 +260,8 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
         "dependentSchemas-not-implied",
         "dependentSchemas-branch-asks-more",
         "dependentSchemas-entry-changed",
+        "dependentSchemas-entry-removed-under-unevaluatedProperties",
+        "dependentSchemas-removed-under-unevaluatedProperties",
     ],
 )
 def test_a_change_that_rejects_an_old_valid_instance_is_reported(
@@ -292,10 +316,6 @@ def test_a_change_that_rejects_an_old_valid_instance_is_reported(
                 },
             },
         ),
-        (
-            {"type": "object", "dependentSchemas": {"a": {"required": ["b"]}}},
-            {"type": "object"},
-        ),
     ],
     ids=[
         "oneOf-removed",
@@ -305,7 +325,6 @@ def test_a_change_that_rejects_an_old_valid_instance_is_reported(
         "discriminated-oneOf-widened",
         "dependent-rules-on-a-property-the-closed-object-could-not-hold",
         "dependentRequired-moved-into-a-wider-dependentSchemas",
-        "dependentSchemas-entry-removed",
     ],
 )
 def test_a_widening_change_is_accepted(old: dict[str, Any], new: dict[str, Any]) -> None:

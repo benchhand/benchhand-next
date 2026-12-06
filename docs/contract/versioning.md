@@ -79,7 +79,7 @@ The check walks the old and new schema in parallel through `properties`, `$defs`
 - `not` and `if` invert their subschema;
 - `contains` is bounded by `maxContains`.
 
-`dependentSchemas` is compared entry by entry. A removed entry widens the schema, and a changed one is `unproven-change`. A new entry is a widening in two cases, and `constraint-added` otherwise:
+`dependentSchemas` is compared entry by entry. A removed or changed entry is `unproven-change`: once an entry is gone, the properties its subschema evaluated are unevaluated, and `unevaluatedProperties` can refuse them. A new entry is a widening in two cases, and `constraint-added` otherwise:
 
 - the old object couldn't hold its property, because `additionalProperties` was `false`, the property wasn't listed and there were no `patternProperties`. The same holds for a new `dependentRequired` list;
 - it asks only for some of what the old `dependentRequired` list of its property asked for, alone or as one branch of an `anyOf`.

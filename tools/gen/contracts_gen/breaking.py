@@ -64,7 +64,8 @@ STRICT_KEYWORDS = ("oneOf", "not", "if", "contains", "dependentSchemas")
 """Removing one of these drops a constraint, but any other change can make the parent reject more,
 even when the subschema got wider: a wider ``oneOf`` branch can overlap another, ``not`` and ``if``
 invert their subschema, and ``contains`` is bounded by ``maxContains``. A ``oneOf`` whose branches are
-provably disjoint is the exception: it behaves like ``anyOf``."""
+provably disjoint is the exception: it behaves like ``anyOf``. ``dependentSchemas`` is compared entry by entry
+(``_dependent_schemas``), and removing an entry is reported too."""
 ROOT = ""
 """The name under which a whole contract, rather than one ``$defs`` entry, is a strict target."""
 MAX_REF_DEPTH = 16
@@ -452,10 +453,10 @@ def _strict_changed(
     old: dict[str, Any], new: dict[str, Any], pointer: str, scope: Scope
 ) -> Iterator[BreakingChange]:
     for keyword in STRICT_KEYWORDS:
-        if keyword not in new:
-            continue
         if keyword == "dependentSchemas":
             yield from _dependent_schemas(old, new, pointer)
+        elif keyword not in new:
+            continue
         elif keyword not in old:
             yield BreakingChange(f"{pointer}/{keyword}", "constraint-added", f"{keyword} was added")
         elif keyword == "oneOf" and disjoint_branches(new["oneOf"], scope):
@@ -465,12 +466,18 @@ def _strict_changed(
 
 
 def _dependent_schemas(old: dict[str, Any], new: dict[str, Any], pointer: str) -> Iterator[BreakingChange]:
-    """Each ``dependentSchemas`` entry of ``new``, on its own. An entry that ``old`` had must not change. A new
-    entry is a widening when ``old`` can't hold its property, or when ``old``'s ``dependentRequired`` entry for it
-    implies it; any other new entry is a constraint. A removed entry drops a constraint."""
+    """Each ``dependentSchemas`` entry of ``old`` and ``new``, on its own. An entry that ``old`` had must stay the
+    same: a removed entry is reported too, because the properties its subschema evaluated become unevaluated, which
+    an ``unevaluatedProperties`` keyword can refuse. A new entry is a widening when ``old`` can't hold its property,
+    or when ``old``'s ``dependentRequired`` entry for it implies it; any other new entry is a constraint."""
     before = old.get("dependentSchemas", {})
+    after = new.get("dependentSchemas", {})
     needs = old.get("dependentRequired", {})
-    for name, schema in new["dependentSchemas"].items():
+    for name in sorted(before.keys() - after.keys()):
+        yield BreakingChange(
+            f"{pointer}/dependentSchemas/{_escape(name)}", "unproven-change", f"dependentSchemas entry {name!r} was removed"
+        )
+    for name, schema in after.items():
         location = f"{pointer}/dependentSchemas/{_escape(name)}"
         if name in before:
             yield from _must_match(before[name], schema, location)
