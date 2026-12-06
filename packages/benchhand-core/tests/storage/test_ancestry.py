@@ -515,7 +515,12 @@ def _child_breach(project: Path, name: str, *, folder: bool = True) -> ancestry.
 
 @pytest.mark.parametrize(
     ("mode", "why"),
-    [(0o777, ancestry.SHARED), (0o757, ancestry.SHARED), (0o775, ancestry.SHARED), (0o1777, ancestry.WRITTEN_SHARED)],
+    [
+        (0o777, ancestry.SHARED),
+        (0o757, ancestry.SHARED),
+        (0o775, ancestry.SHARED),
+        (0o1777, ancestry.WRITTEN_SHARED),
+    ],
     ids=["0777", "0757-no-sticky", "0775", "sticky-but-the-child-itself"],
 )
 def test_an_existing_child_folder_open_to_group_or_others_fails_the_guarded_walk(
@@ -730,7 +735,8 @@ def test_a_failed_acl_query_refuses_and_is_never_taken_as_no_acl(
         ),
         _acl((_USER_OBJ, 7, _UNDEFINED), (_GROUP_OBJ, 5, _UNDEFINED), (_OTHER, 0o15, _UNDEFINED)),
         _acl((_USER_OBJ, 0xFFFD, _UNDEFINED), (_GROUP_OBJ, 5, _UNDEFINED), (_OTHER, 5, _UNDEFINED)),
-        _acl((_USER_OBJ, 7, _UNDEFINED), (_GROUP_OBJ, 5, _UNDEFINED), (_OTHER, 5, _UNDEFINED)) + b"\x00\x00\x00",
+        _acl((_USER_OBJ, 7, _UNDEFINED), (_GROUP_OBJ, 5, _UNDEFINED), (_OTHER, 5, _UNDEFINED))
+        + b"\x00\x00\x00",
     ],
     ids=[
         "version-3",
@@ -751,6 +757,7 @@ def test_an_acl_that_does_not_parse_refuses(
     """A hand-built `system.posix_acl_access` blob, since the kernel stores none of these: every entry's whole
     shape is checked, so a permission field with bits above `0o7`, an unknown tag or a size that isn't a header
     and whole entries refuses as unreadable (PR #207 round 5, finding 5), with no write bit needed."""
+
     def answer(name: str) -> bytes:
         if name == "system.posix_acl_access":
             return value

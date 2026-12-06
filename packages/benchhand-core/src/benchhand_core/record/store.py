@@ -1837,7 +1837,9 @@ def _taken_decision_ids(root: Path | ancestry.Held) -> set[str]:
     taken = {
         found[0] for name in _listing(root, documents.DECISIONS_DIR) if (found := DECISION_ID.match(name))
     }
-    return taken | {name for name in _listing(root, FLOW_COMMITS, guard=True) if _DECISION_ONLY.fullmatch(name)}
+    return taken | {
+        name for name in _listing(root, FLOW_COMMITS, guard=True) if _DECISION_ONLY.fullmatch(name)
+    }
 
 
 def _listing(root: Path | ancestry.Held, path: str, *, guard: bool = False) -> list[str]:

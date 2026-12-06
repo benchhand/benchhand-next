@@ -82,7 +82,13 @@ _HOSTILE: dict[str, Callable[[pytest.MonkeyPatch, Path], None]] = {
     "another-owner": foreign,
 }
 # the commit folder itself, a folder nested in it (the target's own path, and prior/), and a file it holds
-_CHILDREN = {"commit": ".", "nested-folder": "design", "prior": "prior", "file": PRODUCT, "manifest": "manifest.json"}
+_CHILDREN = {
+    "commit": ".",
+    "nested-folder": "design",
+    "prior": "prior",
+    "file": PRODUCT,
+    "manifest": "manifest.json",
+}
 
 
 def _private(child: Path) -> None:
@@ -174,7 +180,9 @@ def test_once_the_commit_is_fixed_recovery_settles_it(
     assert commit_states(lamp_arm) == {NEW_ID: CommitState.done}
 
 
-def test_a_marker_others_can_write_never_settles_its_commit(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_marker_others_can_write_never_settles_its_commit(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A `.done` that another user wrote into an unsettled commit would make its decision effective for every
     reader: the marker is an existing child, so the read refuses, and the commit is reported as nothing else. On
     7ba72c56 the commit read as done."""
