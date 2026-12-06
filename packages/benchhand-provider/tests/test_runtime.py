@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
 import tomllib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import IO, Any
 
@@ -39,6 +41,14 @@ WAIT = 10.0
 PACKAGE = Path(__file__).resolve().parents[1]
 REPO = PACKAGE.parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "runtime_provider.py"
+
+
+@pytest.fixture(autouse=True)
+def _umask_022() -> Iterator[None]:
+    """The folders a test makes aren't writable by their group or others, as the root rule asks of outDir."""
+    previous = os.umask(0o022)
+    yield
+    os.umask(previous)
 
 
 def _initialize(request_id: int = 1, **extra: Any) -> dict[str, Any]:
@@ -419,6 +429,105 @@ def test_write_artifact_renames_in_its_folder_and_a_failed_write_leaves_no_tempo
     assert isinstance(failed, OSError)
     assert _tree(out_dir) == ["sub", "sub/a.txt"]  # no temporary file is left
     assert (out_dir / "sub" / "a.txt").read_bytes() == b"first"
+
+
+_ROOT_ROUTES: dict[str, Callable[[Context], object]] = {
+    "open_out": lambda ctx: _write_by_open_out(ctx, "a.txt"),
+    "write_artifact": lambda ctx: ctx.write_artifact("a.txt", b"x", "text/plain", "report"),
+    "artifact": lambda ctx: ctx.artifact("a.txt", "text/plain", "report"),
+}
+
+
+def _folder(path: Path, mode: int = 0o700) -> Path:
+    path.mkdir(parents=True)
+    path.chmod(mode)
+    return path
+
+
+def _root_refusal(out_dir: Path, route: str = "open_out") -> BaseException | None:
+    return _refusal(lambda: _ROOT_ROUTES[route](_context(out_dir)))
+
+
+def _assert_root_refused(refused: BaseException | None, tmp_path: Path) -> None:
+    assert isinstance(refused, RuleViolation)
+    assert "pass a fresh private outDir" in str(refused)  # the safe next step
+    assert str(tmp_path) not in str(refused)  # never the host path
+
+
+@pytest.mark.parametrize("route", sorted(_ROOT_ROUTES))
+def test_an_out_dir_that_is_a_link_is_refused_and_its_target_is_untouched(route: str, tmp_path: Path) -> None:
+    target = _folder(tmp_path / "parent" / "private")
+    (target / "a.txt").write_bytes(b"kept")
+    out_dir = tmp_path / "parent" / "out"
+    out_dir.symlink_to(target, target_is_directory=True)
+    refused = _root_refusal(out_dir, route)
+    assert _tree(target) == ["a.txt"] and (target / "a.txt").read_bytes() == b"kept"
+    _assert_root_refused(refused, tmp_path)
+
+
+def test_an_out_dir_owned_by_another_user_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from benchhand_provider import _safe_open
+
+    out_dir = _folder(tmp_path / "out")
+
+    def foreign(status: os.stat_result) -> tuple[int, int]:
+        return os.getuid() + 1, status.st_mode
+
+    # raising=False: a runtime without the seam fails the assertions below, not the patch
+    monkeypatch.setattr(_safe_open, "owner_and_mode", foreign, raising=False)
+    refused = _root_refusal(out_dir)
+    monkeypatch.undo()
+    assert _tree(out_dir) == []
+    _assert_root_refused(refused, tmp_path)
+
+
+@pytest.mark.parametrize("mode", [0o770, 0o703])
+def test_an_out_dir_its_group_or_others_can_write_is_refused(mode: int, tmp_path: Path) -> None:
+    out_dir = _folder(tmp_path / "out", mode)
+    refused = _root_refusal(out_dir)
+    assert _tree(out_dir) == []
+    _assert_root_refused(refused, tmp_path)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="POSIX ACLs and their mask are Linux's")
+def test_an_acl_that_grants_another_user_write_is_refused_through_its_mask(tmp_path: Path) -> None:
+    setfacl = shutil.which("setfacl")
+    if setfacl is None:
+        pytest.skip("setfacl is not installed")
+    out_dir = _folder(tmp_path / "out")
+    grant = [setfacl, "-m", f"u:{os.getuid() + 1}:rwx", str(out_dir)]
+    if subprocess.run(grant, capture_output=True, timeout=WAIT, check=False).returncode != 0:
+        pytest.skip("this file system has no POSIX ACLs")
+    refused = _root_refusal(out_dir)
+    assert _tree(out_dir) == []
+    _assert_root_refused(refused, tmp_path)
+
+
+def test_an_out_dir_whose_parent_others_can_write_and_is_not_sticky_is_refused(tmp_path: Path) -> None:
+    shared = _folder(tmp_path / "shared", 0o770)
+    refused = _root_refusal(_folder(shared / "out"))
+    assert _tree(shared) == ["out"]
+    _assert_root_refused(refused, tmp_path)
+
+
+def test_a_private_out_dir_in_a_sticky_world_writable_parent_works_as_under_tmp(tmp_path: Path) -> None:
+    out_dir = _folder(_folder(tmp_path / "tmp", 0o1777) / "out")
+    _write_by_open_out(_context(out_dir), "a.txt", b"new")
+    assert (out_dir / "a.txt").read_bytes() == b"new"
+
+
+def test_an_out_dir_reached_through_a_system_link_above_it_still_works(tmp_path: Path) -> None:
+    private = _folder(tmp_path / "private")  # macOS: /tmp -> /private/tmp, /var -> /private/var
+    _folder(private / "tmp", 0o1777)
+    _folder(private / "var" / "folders")
+    for name in ("tmp", "var"):
+        (tmp_path / name).symlink_to(private / name, target_is_directory=True)
+    for out_dir in (tmp_path / "tmp" / "out", tmp_path / "var" / "folders" / "out"):
+        ctx = _context(_folder(out_dir))
+        _write_by_open_out(ctx, "a.txt", b"new")
+        ctx.write_artifact("b.txt", b"art", "text/plain", "report")
+        assert ctx.artifact("a.txt", "text/plain", "report").bytes == 3
+        assert _tree(out_dir) == ["a.txt", "b.txt"] and (out_dir / "b.txt").read_bytes() == b"art"
 
 
 @pytest.mark.parametrize("name", ["../escape.txt", "a//b.txt", "a/", "", "./a.txt", "/abs.txt"])
