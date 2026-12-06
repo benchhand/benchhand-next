@@ -36,10 +36,6 @@ from benchhand_core.providers import (
 from benchhand_core.providers import process as provider_process
 from job_support import STARTUP_SECONDS, Pids, python, running, wait_until
 
-pytestmark = pytest.mark.skipif(
-    sys.platform == "darwin", reason="bhn-arv0.1: a native provider is refused on macOS until then"
-)
-
 HANG_WITH_CHILD = Path(__file__).resolve().parent.parent / "fixtures" / "hang_with_child.py"
 GROUP_GONE_SECONDS = 10.0  # SC-003
 KILL_SECONDS = 2.0
@@ -49,6 +45,14 @@ ALLOWED_NAMES = frozenset({
     "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
     "BENCHHAND_ENV_KEY", "BENCHHAND_PROVIDER_FILES", "FREECADCMD", "QT_QPA_PLATFORM",
 })  # fmt: skip
+
+
+@pytest.fixture(autouse=True)
+def not_on_macos() -> None:
+    """A real provider launch is refused on macOS until bead bhn-arv0.1 lands."""
+    if sys.platform == "darwin":
+        pytest.skip("bhn-arv0.1: a native provider is refused on macOS until then")
+
 
 # The server: it starts the hung provider and prints the supervisor's pid and the provider's line,
 # with `gil` also the provider's `gil` line, and with `call` writes a request the provider never
