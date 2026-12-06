@@ -203,7 +203,9 @@ def _guideline_refusals(state: _State) -> None:
 
 
 def _ledger_sources(state: _State) -> None:
-    """The accepted ledger (evidence.py:792-816)."""
+    """The accepted ledger (evidence.py:792-816). A refused evidence.yaml credits nothing (bhn-xbm5)."""
+    if EVIDENCE in state.built.refused_ledgers:
+        return
     context = EntryContext(state.record, state.placed, state.by_id, state.built, state.today)
     judgements = {
         str(entry.get("id")): judge_entry(entry, index, context)
@@ -230,7 +232,10 @@ def _ledger_sources(state: _State) -> None:
 
 
 def _disposition(state: _State, item: JsonMap, packet: Packet) -> JsonMap | None:
-    """The latest disposition of a producer finding (findings.yaml is append-only) (evidence.py:1009)."""
+    """The latest disposition of a producer finding (findings.yaml is append-only) (evidence.py:1009). None when
+    findings.yaml was read and refused: no disposition stands on it (bhn-xbm5)."""
+    if FINDINGS in state.built.refused_ledgers:
+        return None
     found = None
     for index, disposition in enumerate(state.record.dispositions):
         producer = mapping(disposition.get("producer"))

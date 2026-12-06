@@ -81,6 +81,8 @@ class BuiltVersion:
     files: Mapping[str, FileState] = field(default_factory=dict)
     bundle_seals: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     path_verdicts: Mapping[PathQuery, Verdict] = field(default_factory=dict)
+    # every ledger file the reader read and refused (not a listed absence): credit derived from it is withheld
+    refused_ledgers: frozenset[str] = frozenset()
     # the current guideline catalog (the project's sets over the shipped ones) the `source` fingerprints
     # resolve through; `guideline_catalog_missing` when the build copied shipped sets but none are read now,
     # and then `catalog_missing_subjects` are the subject keys whose `source` resolves a guideline set in

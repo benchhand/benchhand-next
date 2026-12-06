@@ -1701,7 +1701,8 @@ def test_a_linked_ledger_file_or_empty_sources_root_refuses_the_digest(
     built: tuple[Path, str], tmp_path: Path, linked: str
 ) -> None:
     """evidence.py:1306-1307, 1261: a linked sources root, even an empty one, and a linked ledger file refuse
-    the inventory; neither may silently drop out of it."""
+    the inventory; neither may silently drop out of it. A linked ledger file is a named finding at its path and
+    refuses the digest as unsealed (bhn-xbm5 amendment 2)."""
     root, _ = built
     target = tmp_path / "elsewhere"
     if linked.endswith(".yaml"):
@@ -1710,6 +1711,12 @@ def test_a_linked_ledger_file_or_empty_sources_root_refuses_the_digest(
         target.mkdir()
     (root / linked).parent.mkdir(parents=True, exist_ok=True)
     (root / linked).symlink_to(target)
-    acceptance = run(root)["acceptance"]
+    result = run(root)
+    acceptance = result["acceptance"]
     assert acceptance["status"] == "refused"
-    assert f"{linked} lies behind or is a symbolic link" in acceptance["reason"]
+    if linked.endswith(".yaml"):
+        assert "(unsealed)" in acceptance["reason"]
+        [finding] = [found for found in result["findings"] if found["path"] == linked]
+        assert finding["message"] == f"{linked}: it is a symbolic link or not a regular file"
+    else:
+        assert f"{linked} lies behind or is a symbolic link" in acceptance["reason"]
