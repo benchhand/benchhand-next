@@ -32,7 +32,7 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
    - reads of regular files only, up to fixed caps, so a FIFO or a huge file can't hang a read or exhaust memory;
    - subprocesses run as argv, with no shell and with a timeout;
    - child-process cleanup: a provider's process group gets TERM, a grace period, then KILL, and is reaped;
-   - credentials kept out of diagnostics: each listed variable's value is replaced by `<NAME>`, and credential-named fields and URL userinfo are never quoted;
+   - credentials kept out of diagnostics: code never writes a credential into a log, finding or message, and a provider gets only the variables it is given (cut 9). benchhand doesn't scan for secrets or mask them; gitleaks covers the repository;
    - schema validation of every contract-shaped input (ADR-0017);
    - gitleaks, osv-scanner and CodeQL in CI, beside actionlint, zizmor, pinact, the release gate, provenance and REUSE.
 3. **What goes, by class.**
@@ -42,9 +42,10 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
    - **Supply-chain trust:** `benchhand provider trust`, manifest content pins, the `config/trust` contract, the provider content-hash check and the environment allowlist refusals.
    - **Lock fences:** folder fences, the separate flow lock, the two-lock order, leases and object pins. The one project lock and a 24-hour GC grace replace them.
    - **Process-death proofs:** confirmed-exit proofs, the wait for pipe EOF at shutdown and the two-group lock.
-   - **Redaction scans:** the generic credential filter, finding redaction and private storage logs. The `<NAME>` replacement and the quoting rule of decision 2 replace them.
+   - **Secret scanning and masking:** the generic credential filter, finding redaction, private storage logs, value replacement in tails and logs, the credential-name quoting exception and the URL userinfo warning. benchhand does no secret detection, hiding or replacement; gitleaks in CI covers the repository.
    - **Settings-driven budgets:** user-tunable work caps, the audit byte budget and lock wait, and the rule for which limits a project may raise. Fixed constants replace the caps (decision 6, cut 8).
    - **Tamper test cases:** the CEL substituted-payload case, and mutant inventories for any defence above.
+   - **Review routine:** hand-written mutation inventories, pasted red/green proofs and fail-open review rounds for hardening PRs. Normal behaviour tests (`docs/testing.md`) and cross-family review stay.
    - **CI:** the `trivy` workflow. The repo has no Dockerfile or IaC for it to scan.
 4. **The steering rule.** `AGENTS.md` carries it word for word, and new hardening work is judged against it:
 
@@ -60,11 +61,11 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
    6. GC skips an unreferenced object younger than 24 hours. That replaces pins and leases.
    7. A corrupt state database is moved aside, never deleted. A schema change never drops `jobs`.
    8. Fixed caps take today's defaults, with one exception: a single 4 MiB text-read cap serves record, flow and CEL source reads, in place of 1 MiB for flow files and 256 KiB for CEL sources. YAML is capped at depth 64 and 1,000 alias expansions, and a worker result at 8 MiB. `jobs.writer_wait_ms` and `jobs.writer_hold_ms` stay settings, because they bound waits.
-   9. A provider's environment is a fixed set of non-secret names, the names in `providers.env_passthrough` and the `BENCHHAND_*` variables. Each listed value is replaced by `<NAME>` in stderr tails, findings and job logs. There is no generic scanner.
-   10. A finding quotes scalar values only, cut to the quote bound. A field in the fixed credential-name set is never quoted, URL userinfo shows as `***@`, and a whole object or array is never quoted.
+   9. A provider's environment is a fixed set of non-secret names, the names in `providers.env_passthrough` and the `BENCHHAND_*` variables. The values aren't replaced or masked in stderr tails, findings or job logs, and there is no generic scanner.
+   10. A finding quotes scalar values only, cut to the quote bound, and never a whole object or array. There is no credential-name exception.
    11. The audit records an unknown tool as `unknown_tool: true`, with no name and no hash.
    12. `config/trust` is deleted before the `v0.3.0` tag. If the tag comes first, the schema ships deprecated, with no consumers.
-   13. A contract that breaks gets one major `x-version` bump per release cycle, made by the first slice that breaks it (ADR-0017).
+   13. A contract that breaks gets one version bump per release cycle, made by the first slice that breaks it (ADR-0017). While benchhand is pre-release no contract moves to 1.0: a break on a 0.x contract bumps the minor version, and the breaking-change check accepts that (semver §4).
    14. PR #196 (folder fences) closes after the storage specs and the project lock land. The seal implementation bead carries the admission race test.
    15. A record journal in format `/1` has no after-state. Its one-time recovery after the upgrade restores as today, without the conflict check.
 
