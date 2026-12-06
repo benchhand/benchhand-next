@@ -29,6 +29,7 @@ from benchhand_core.record.evidence.guidelines import (
     Refusal,
     guideline_problems,
 )
+from benchhand_core.record.evidence.problems import read_problem
 from benchhand_core.record.formats import FormatError, parse_yaml
 
 
@@ -62,7 +63,8 @@ def _read(path: Path) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]
     try:
         data = parse_yaml(raw.decode("utf-8"))
     except (UnicodeDecodeError, FormatError) as error:
-        return None, None, (f"cannot read the file: {error}",)
+        form = "UTF-8 text" if isinstance(error, UnicodeDecodeError) else "valid YAML"
+        return None, None, (read_problem("the file", error, form=form),)
     ident = data.get("id") if isinstance(data, dict) and isinstance(data.get("id"), str) else None
     found = contracts.violations("manufacturing-guideline", data)
     if found:
