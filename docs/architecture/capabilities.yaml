@@ -5083,12 +5083,11 @@ cli:
       ref: docs/design-plan.md:252
     note: Calls any tool through the same code path as MCP.
   - name: <provider> <cmd>
-    descriptor: provider.cli_admin
     capability: provider-cli
     status: planned
     phase: 4
     access: read
-    role: admin
+    role: provider
     source:
       kind: plan
       ref: docs/design-plan.md:254
@@ -5096,17 +5095,19 @@ cli:
       descriptor. Stage-gate class `none`. It never writes the record
       (spec 010 FR-053, FR-068).
   - name: <provider> <admin-cmd>
+    descriptor: provider.cli_admin
     capability: provider-cli
     status: planned
     phase: 4
     access: admin
-    role: provider
+    role: admin
     source:
       kind: plan
       ref: docs/design-plan.md:254
     note: A provider's `admin` entry, served by the
-      `provider.cli_admin` descriptor. Stage-gate class `none`. It has no
-      MCP tool (spec 010 FR-053; spec 011 FR-007).
+      `provider.cli_admin` descriptor. It administers the provider's own
+      environment, so its role is admin. Stage-gate class `none`. It has
+      no MCP tool (spec 010 FR-053; spec 011 FR-007).
   - name: freecad probe
     capability: freecad-runtime
     status: planned
