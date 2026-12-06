@@ -8,7 +8,7 @@ This protocol is modelled on the slopvac 3.0 plugin protocol (`slopvac/docs/cont
 
 ## 1. Transport
 
-A provider is a separate program. The host starts it as a subprocess and speaks JSON-RPC 2.0 to it over the provider's stdin and stdout. The protocol follows JSON-RPC 2.0, except that a request whose id is replayed or not acceptable gets an error with a null id (§8).
+A provider is a separate program. The host starts it as a subprocess and speaks JSON-RPC 2.0 to it over the provider's stdin and stdout. The protocol follows JSON-RPC 2.0, except that a request whose id is not above the connection's highest id so far gets an error with a null id (§8).
 
 - **Framing.** As in the Language Server Protocol, each message is `Content-Length: <n>\r\n\r\n<body>`. The body is one JSON object in UTF-8 without a BOM.
   - `Content-Length` is required and must not be repeated. A reader ignores every other header.
@@ -133,7 +133,7 @@ name = "probe"
 summary = "Check the build123d environment."
 ```
 
-- `environment.kind = "uv"`: the host builds a uv environment from the manifest's lock when it names one, and otherwise from `requires-python` and `dependencies`. The environment key covers every build input: the interpreter's exact version, the platform tag, the resolved dependency set and each pinned file. Providers with equal keys share one environment.
+- `environment.kind = "uv"`: the host builds a uv environment from the manifest's lock when it names one, and otherwise from `requires-python` and `dependencies`. The environment key covers every build input: the interpreter's exact version, the platform tag, the resolved dependency set (each distribution's name, version, wheel sha256 and source) and each pinned file's name and sha256. Providers with equal keys share one environment.
 - `environment.kind = "freecad"`: the provider runs under FreeCAD's own Python (`freecadcmd`) from a supported version ([ADR-0005](../adr/0005-freecad-supported-versions.md)). Pinned addons (`addons: [{url, commit}]`) join this environment, and so does a hashed lock of pure-Python dependencies (`environment.lock`, below): manifest schema 1.1.0 has them ([CAD-libraries decision D-45](../design/cad-libraries-2026-11-27.md)).
 - `environment.lock` (`uv` and `freecad`, optional) is `{path, sha256}`: a lock file of the resolved dependency set, with `path` relative to the provider package root. The environment builder checks the file's bytes against `sha256` before it installs, so a rebuild installs the same versions.
 - `environment.files` (`uv` and `freecad`, optional) lists the upstream files the provider needs, each as `{name, url, sha256}`. `name` is one path segment, unique in the list. `url` is an https URL. The environment builder downloads each file into the environment's files folder and keeps it only when the sha256 of its bytes matches. A failed download or a mismatch fails the build with `provider-environment-failed`, and the file isn't used. benchhand never rehosts these files.
