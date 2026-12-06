@@ -49,17 +49,7 @@ class SupervisedProcess:
         read_fd, write_fd = os.pipe()
         try:
             self._popen = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-I",
-                    "-S",
-                    "-B",
-                    str(SUPERVISOR_SCRIPT),
-                    str(os.getpid()),
-                    str(grace_seconds),
-                    str(write_fd),
-                    *command,
-                ],
+                supervisor_argv(grace_seconds, write_fd, self.command),
                 cwd=cwd,
                 env=dict(env),
                 stdin=subprocess.DEVNULL,
@@ -74,7 +64,7 @@ class SupervisedProcess:
         finally:
             os.close(write_fd)
         try:
-            self._await_start(read_fd)
+            await_start(self._popen, read_fd, self.command[0])
             identity = process_identity(self.pid)  # the unreaped supervisor still has it
             if identity is None:
                 raise Unsupported(f"the supervisor {self.pid} ended before it could be identified")
@@ -82,18 +72,6 @@ class SupervisedProcess:
         except BaseException:
             self.terminate()
             raise
-
-    def _await_start(self, read_fd: int) -> None:
-        with os.fdopen(read_fd, encoding="utf-8", errors="replace") as status:
-            line = status.readline().strip()
-        if line == "started":
-            return
-        code = self._popen.wait()
-        kind, _, rest = line.partition(" ")
-        number, _, message = rest.partition(" ")
-        if kind == "error" and number.isdecimal() and int(number) > 0:
-            raise OSError(int(number), message, self.command[0])
-        raise OSError(f"the supervisor ended with status {code} before it started {self.command[0]}")
 
     @property
     def pid(self) -> int:
@@ -107,10 +85,47 @@ class SupervisedProcess:
         """Ask the supervisor to stop the command: TERM to its group, KILL after the grace period.
         Returns the command's exit status (a negative status is the signal that ended it).
         Idempotent."""
-        if self._popen.returncode is None:
-            try:
-                self._popen.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
-                return self._popen.wait(timeout=self.grace_seconds + _STOP_MARGIN_SECONDS)
-            except subprocess.TimeoutExpired:
-                self._popen.kill()  # the supervisor's anchor then kills the group
-        return self._popen.wait()
+        return stop_supervisor(self._popen, self.grace_seconds)
+
+
+def supervisor_argv(grace_seconds: float, status_fd: int, command: Sequence[str]) -> list[str]:
+    """The command line that starts `command` under the supervisor, owned by this process."""
+    return [
+        sys.executable,
+        "-I",
+        "-S",
+        "-B",
+        str(SUPERVISOR_SCRIPT),
+        str(os.getpid()),
+        str(grace_seconds),
+        str(status_fd),
+        *command,
+    ]
+
+
+def await_start(supervisor: subprocess.Popen[bytes], status_fd: int, program: str) -> None:
+    """Read the supervisor's start report from `status_fd`, and close it. Raises OSError, with the
+    errno the supervisor reported when it has one, when the command did not start."""
+    with os.fdopen(status_fd, encoding="utf-8", errors="replace") as status:
+        line = status.readline().strip()
+    if line == "started":
+        return
+    code = supervisor.wait()
+    kind, _, rest = line.partition(" ")
+    number, _, message = rest.partition(" ")
+    if kind == "error" and number.isdecimal() and int(number) > 0:
+        raise OSError(int(number), message, program)
+    raise OSError(f"the supervisor ended with status {code} before it started {program}")
+
+
+def stop_supervisor(supervisor: subprocess.Popen[bytes], grace_seconds: float) -> int:
+    """TERM to the supervisor, which sends TERM to its group and KILL after `grace_seconds`; KILL
+    to the supervisor should it not end in time, after which its anchor kills the group. Signals
+    only while the supervisor is unreaped. Returns the command's status. Idempotent."""
+    if supervisor.returncode is None:
+        try:
+            supervisor.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
+            return supervisor.wait(timeout=grace_seconds + _STOP_MARGIN_SECONDS)
+        except subprocess.TimeoutExpired:
+            supervisor.kill()  # the supervisor's anchor then kills the group
+    return supervisor.wait()
