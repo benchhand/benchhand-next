@@ -13,6 +13,7 @@ owns version directories; it can replace this reader without touching the rules.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -66,6 +67,15 @@ from benchhand_core.record.model import MANUFACTURING_MODELS, Record, as_json
 from benchhand_core.record.rules import urls
 from benchhand_core.record.rules.assembly import TOO_LARGE, inventory, refuse_too_large, too_large
 from benchhand_core.record.store import check_version, document_from_text, read_text
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.paths import (
+    Folder,
+    PathRefusal,
+    ProjectAnchor,
+    RootName,
+    SafeRoot,
+    relative_parts,
+)
 
 SNAPSHOT_MANUFACTURING = ("capabilities", "materials", "selection")
 PACKET_CONTRACT = "manufacturing-check-result"
@@ -181,17 +191,144 @@ def linked_on_the_way(root: Path, path: Path) -> str | None:
 
 
 def bundle_problems(root: Path, bundle: str) -> tuple[str, ...]:
-    """Why the sealed bundle at project path `bundle` does not verify: a link on the way to it, or a payload
-    file that is missing, changed or unlisted against its manifest. Empty when it verifies."""
+    """Why the sealed bundle at project path `bundle` does not verify, in fixed text that names no file below it:
+    the problems of bundle_faults. Empty when it verifies."""
+    return tuple(fault.problem for fault in bundle_faults(root, bundle))
+
+
+HASH_MISMATCH = "evidence.hash_mismatch"  # a payload's bytes differ from its manifest entry (FR-039)
+NOT_REGULAR = "evidence.not_regular"  # a link, or a file that is not regular (FR-039)
+BUNDLE_SEAL = (
+    "evidence.bundle_seal"  # any other way the bundle does not verify: missing, unreadable, unlisted
+)
+_LINKED_BUNDLE = "it lies behind a symbolic link, or a part of its path is no folder"
+
+
+@dataclass(frozen=True)
+class SealFault:
+    """One way a relied-on bundle does not verify: its finding code and a fixed text that quotes no name from
+    disk, no host path and no OS error text."""
+
+    code: str
+    problem: str
+    # UNSEALED, or MALFORMED for a manifest that does not parse, is nested too deep or breaks its contract
+    refusal: DigestRefusal = DigestRefusal.UNSEALED
+
+
+def _unread(what: str, error: OSError) -> SealFault:
+    """The fault of a read that raised: missing, or unreadable with the errno's symbolic name only."""
+    if isinstance(error, FileNotFoundError):
+        return SealFault(BUNDLE_SEAL, f"{what} is missing")
+    return SealFault(
+        BUNDLE_SEAL, f"{what} does not read ({errno.errorcode.get(error.errno or 0, 'no errno')})"
+    )
+
+
+def _held_manifest(folder: Folder) -> tuple[dict[str, Any] | None, SealFault | None]:
+    """The bundle's manifest.json, opened no-follow in its held folder and checked against record/bundle-manifest,
+    or its fault: a link or a file that is not regular is refused before a byte is read."""
+    try:
+        fd = folder.open(MANIFEST)
+        if isinstance(fd, PathRefusal):
+            return None, SealFault(NOT_REGULAR, f"its {MANIFEST} is a symbolic link or not a regular file")
+        with os.fdopen(fd, "rb") as stream:
+            data = json.loads(stream.read())
+    except OSError as error:
+        return None, _unread(f"its {MANIFEST}", error)
+    except (ValueError, RecursionError):
+        return None, SealFault(BUNDLE_SEAL, f"its {MANIFEST} does not parse", DigestRefusal.MALFORMED)
+    if contracts.violations("bundle-manifest", data):
+        return None, SealFault(BUNDLE_SEAL, f"its {MANIFEST} breaks its contract", DigestRefusal.MALFORMED)
+    return data, None
+
+
+def _payload_fault(sealed: SafeRoot, folder: str, name: str, expected: str) -> SealFault | None:
+    """The fault of one payload the manifest lists, opened no-follow part by part from the sealed root: a key
+    that is no path inside the bundle, a link or a file that is not regular, a read that fails, or other bytes."""
+    if name == MANIFEST or posixpath.normpath(name) != name or isinstance(relative_parts(name), PathRefusal):
+        return SealFault(BUNDLE_SEAL, "its manifest lists a path that is not inside the bundle")
+    try:
+        fd = sealed.open_file(f"{folder}/{name}")
+        if isinstance(fd, PathRefusal):
+            return SealFault(
+                NOT_REGULAR, "a payload is a symbolic link or not a regular file, or lies behind a link"
+            )
+        with os.fdopen(fd, "rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError as error:
+        return _unread("a payload", error)
+    return (
+        None
+        if actual == expected
+        else SealFault(HASH_MISMATCH, "a payload's sha256 differs from its manifest")
+    )
+
+
+def _listing_faults(directory: Path, listed: set[str]) -> list[SealFault]:
+    """The faults of the bundle's listing, which names no file: a folder that does not list, a link, special file or
+    unsafe name, an empty directory, or a file the manifest does not list."""
+    files, odd, empty, unreadable = _tree(directory)
+    faults = [SealFault(BUNDLE_SEAL, "a folder in it does not list")] if unreadable else []
+    faults += (
+        [SealFault(NOT_REGULAR, "it holds a symbolic link, a special file or an unsafe name")] if odd else []
+    )
+    faults += [SealFault(BUNDLE_SEAL, "it holds an empty directory")] if empty else []
+    unlisted = files - listed - {MANIFEST}
+    faults += [SealFault(BUNDLE_SEAL, "it holds a file its manifest does not list")] if unlisted else []
+    return faults
+
+
+def _sealed_faults(root: Path, sealed: SafeRoot, bundle: str) -> tuple[SealFault, ...]:
+    folder = bundle.removeprefix(f"{SEALED_ROOT}/")
+    held = sealed.folder(folder)
+    if isinstance(held, PathRefusal):
+        return (SealFault(NOT_REGULAR, _LINKED_BUNDLE),)
+    with held:
+        manifest, fault = _held_manifest(held)
+    if manifest is None or fault is not None:
+        return (fault or SealFault(BUNDLE_SEAL, f"its {MANIFEST} does not read"),)
+    faults = [_payload_fault(sealed, folder, name, sha) for name, sha in sorted(manifest["files"].items())]
+    found = [fault for fault in faults if fault is not None]
+    found += _listing_faults(root / bundle, set(manifest["files"]))
+    return tuple(dict.fromkeys(found))
+
+
+def bundle_faults(root: Path, bundle: str) -> tuple[SealFault, ...]:
+    """Why the sealed bundle at project path `bundle` does not verify (FR-039, spec 003 FR-063). Its manifest and
+    each payload it lists are opened through storage.paths from the `hw/` root, each part without following a
+    link, so a link, a file that is not regular or a path outside the bundle is refused before it is read; any
+    OSError is a fault, never raised. Empty when it verifies."""
     if not bundle.startswith(f"{SEALED_ROOT}/") or posixpath.normpath(bundle) != bundle or "\\" in bundle:
-        return (f"{bundle} is not a normalized path inside {SEALED_ROOT}/",)
-    directory = root / bundle
-    link = linked_on_the_way(root, directory)
-    if link is not None:
-        return (f"{link} is a symbolic link",)
-    if not (directory / MANIFEST).is_file():
-        return (f"{bundle} has no {MANIFEST}",)
-    return tuple(seal_problems(directory))
+        return (SealFault(BUNDLE_SEAL, f"it is not a normalized path inside {SEALED_ROOT}/"),)
+    try:
+        with ProjectAnchor.open(ProjectLayout(root, legacy_record=True)) as anchor:
+            sealed = anchor.root(RootName.legacy)
+            if isinstance(sealed, PathRefusal):
+                return (SealFault(NOT_REGULAR, _LINKED_BUNDLE),)
+            with sealed:
+                return _sealed_faults(root, sealed, bundle)
+    except FileNotFoundError:
+        return (SealFault(BUNDLE_SEAL, f"it has no {MANIFEST}"),)
+    except OSError as error:
+        return (_unread("it", error),)
+
+
+def _seal_findings(bundle: str, faults: Sequence[SealFault]) -> list[Finding]:
+    """One finding per code of a relied-on bundle's faults, at its manifest, naming the bundle by its project path
+    only (a path that is no normalized bundle path is not named)."""
+    unsafe = (
+        not bundle.startswith(f"{SEALED_ROOT}/") or posixpath.normpath(bundle) != bundle or "\\" in bundle
+    )
+    path, shown = (SEALED_ROOT, "a relied-on bundle") if unsafe else (f"{bundle}/{MANIFEST}", bundle)
+    by_code: dict[str, list[str]] = {}
+    for fault in faults:
+        by_code.setdefault(fault.code, []).append(fault.problem)
+    return [
+        Finding.model_validate(
+            {"code": code, "severity": "error", "path": path, "message": f"{shown}: {'; '.join(problems)}"}
+        )
+        for code, problems in by_code.items()
+    ]
 
 
 def _stale(problems: Sequence[str]) -> str:
@@ -445,7 +582,8 @@ MISSING = "is missing"
 
 def file_state(root: Path, path: str) -> FileState:
     """The sha256 of the regular file at the project path `path`, or why it cannot be read: an unnormalized
-    or escaping path, a link anywhere on the way, or a missing file (evidence.py:1261)."""
+    or escaping path, a link anywhere on the way, a missing file or one that does not read, with its errno's
+    symbolic name only (evidence.py:1261)."""
     inside = path.startswith((f"{documents.DESIGN}/", f"{SEALED_ROOT}/"))
     if not inside or "\\" in path or posixpath.normpath(path) != path:
         return FileState(problem=f"is not a normalized path inside {documents.DESIGN}/ or {SEALED_ROOT}/")
@@ -456,7 +594,10 @@ def file_state(root: Path, path: str) -> FileState:
             return FileState(problem="lies behind or is a symbolic link")
     if not current.is_file():
         return FileState(problem=MISSING)
-    return FileState(sha256=_sha256(current))
+    try:
+        return FileState(sha256=_sha256(current))
+    except OSError as error:  # a file that does not read is refused, never raised past the assessment
+        return FileState(problem=_unread("it", error).problem.removeprefix("it "))
 
 
 def _raise_unless_missing(error: OSError) -> None:
@@ -538,17 +679,28 @@ def _checks_refused(root: Path, version: str) -> bool:
 
 def _verified_inputs(
     root: Path, record: RecordView, version: str, version_sha: str
-) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[DigestRefusal, ...]]:
-    """The version's packets, their findings and bound bundles, and one DigestRefusal per inventory input that
-    does not verify: each check bundle collection refuses, and UNSEALED when a relied-on bundle (a ledger
-    entry's or a finding disposition's) fails its seal. read_built_version and version_digest both read the
-    inputs here, and inventory_refusal judges them for both."""
-    packets, findings, bound, refused = _collect(root, version, version_sha)
+) -> tuple[
+    tuple[Packet, ...],
+    tuple[Finding, ...],
+    tuple[str, ...],
+    tuple[DigestRefusal, ...],
+    dict[str, tuple[SealFault, ...]],
+]:
+    """The version's packets, their findings and bound bundles, one DigestRefusal per inventory input that does
+    not verify, and each relied-on bundle's seal faults: each check bundle collection refuses, and each fault's
+    refusal (UNSEALED, or MALFORMED for a manifest that does not parse) with its findings (evidence.hash_mismatch, evidence.not_regular or evidence.bundle_seal) for each relied-on bundle
+    (a ledger entry's or a finding disposition's) that fails its seal. read_built_version and version_digest both
+    read the inputs here, each relied-on bundle once, and inventory_refusal judges them for both."""
+    packets, found, bound, refused = _collect(root, version, version_sha)
+    findings = list(found)
     refusals = [refusal.refusal for refusal in refused]
     relied_on = cited_bundles(record) | disposition_bundles(record)
-    if any(bundle_problems(root, path) for path in sorted(relied_on)):
-        refusals.append(DigestRefusal.UNSEALED)
-    return packets, findings, bound, tuple(refusals)
+    seals = {path: bundle_faults(root, path) for path in sorted(relied_on)}
+    for path, faults in seals.items():
+        if faults:
+            findings += _seal_findings(path, faults)
+            refusals += [fault.refusal for fault in faults]
+    return packets, tuple(findings), bound, tuple(refusals), seals
 
 
 def _version_digest(root: Path, record: RecordView, version: str) -> VersionDigest:
@@ -556,7 +708,7 @@ def _version_digest(root: Path, record: RecordView, version: str) -> VersionDige
     or a finding disposition's) that fails its seal, a check bundle collection refuses, a checks folder that is a
     link or no directory, an unreadable sources folder (OSError) and an inventory path that does not read."""
     manifest_sha = _sealed_manifest(root, version)
-    packets, _, bound, refusals = _verified_inputs(root, record, version, manifest_sha)
+    packets, _, bound, refusals, _ = _verified_inputs(root, record, version, manifest_sha)
     refused = inventory_refusal(refusals)
     if refused is not None:
         return VersionDigest(refusal=refused)
@@ -603,11 +755,11 @@ def read_built_version(
     manifest, _ = _manifest(folder)
     assert manifest is not None
     geometry = current_geometry(root / documents.DESIGN)
-    packets, packet_findings, bound, digest_refusals = _verified_inputs(
+    packets, packet_findings, bound, digest_refusals, seals = _verified_inputs(
         root, view(record), version, manifest_sha
     )
     files = _acceptance_files(root, view(record), bound)
-    bundles = cited_bundle_seals(root, view(record))
+    bundles = {path: tuple(fault.problem for fault in seals[path]) for path in cited_bundles(view(record))}
     verdicts = judge_all(root, ledger_queries(view(record)))
     layers = [Layer(root / documents.GUIDELINES_DIR, documents.GUIDELINES_DIR)]
     shipped = [Layer(shipped_guidelines, "shipped", shipped=True)] if shipped_guidelines is not None else []
