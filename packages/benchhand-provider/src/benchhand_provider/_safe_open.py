@@ -215,10 +215,15 @@ def open_under(dir_fd: int, relative_name: str, flags: int) -> int:
         return _checked_leaf(folder, leaf, relative_name, flags)
 
 
-def _write_all(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    while view:
-        view = view[os.write(fd, view) :]
+def _write_and_close(fd: int, data: bytes) -> None:
+    """Writes ``data`` through a buffered file that owns ``fd`` from here on, and closes it on every path."""
+    try:
+        handle = os.fdopen(fd, "wb")
+    except BaseException:
+        os.close(fd)  # no file took ownership of fd
+        raise
+    with handle:  # closing the file closes fd, after a failed write too
+        handle.write(data)
 
 
 def _refuse_a_link_at(folder: int, leaf: str, relative_name: str) -> None:
@@ -239,10 +244,7 @@ def replace_under(dir_fd: int, relative_name: str, data: bytes, temporary: str) 
     with parent_of(dir_fd, relative_name, create=True) as (folder, leaf):
         fd = _checked_leaf(folder, temporary, relative_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
         try:
-            try:
-                _write_all(fd, data)
-            finally:
-                os.close(fd)
+            _write_and_close(fd, data)
             _refuse_a_link_at(folder, leaf, relative_name)
             os.rename(temporary, leaf, src_dir_fd=folder, dst_dir_fd=folder)
         except BaseException:
