@@ -28,7 +28,6 @@ DUPLICATE_GATE = "flow.load.duplicate_gate"
 UNDECLARED_GATE = "flow.load.undeclared_gate"
 REAPPROVAL_SCOPE = "flow.load.reapproval_scope_unsupported"
 UNKNOWN_SLOT = "flow.load.unknown_slot"
-RESERVED_ROOT = "flow.load.reserved_root"
 EXPRESSION = "flow.load.expression_invalid"
 NOT_BOOLEAN = "flow.load.expression_not_bool"
 CEL_UNAVAILABLE = "flow.load.cel_unavailable"
@@ -117,7 +116,6 @@ SUMMARIES: Mapping[str, str] = {
     UNDECLARED_GATE: "an edge names a gate the flow doesn't declare",
     REAPPROVAL_SCOPE: "reapproval_scope isn't supported yet",
     UNKNOWN_SLOT: "no slot of the flow takes an expression here",
-    RESERVED_ROOT: "a rule list of the flow is in the folder reserved for policy providers",
     EXPRESSION: "an expression doesn't check",
     NOT_BOOLEAN: "an expression doesn't give bool",
     CEL_UNAVAILABLE: "no CEL checker is available, so the flow's expressions can't be checked",

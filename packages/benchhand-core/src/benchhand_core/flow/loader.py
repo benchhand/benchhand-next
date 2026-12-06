@@ -74,7 +74,6 @@ from benchhand_core.flow.findings import (
     PHASE_MISSING_STAGE,
     PHASE_REPEATED_STAGE,
     REAPPROVAL_SCOPE,
-    RESERVED_ROOT,
     ROUTE_ACTIVITY_UNDECLARED,
     UNDECLARED_GATE,
     UNKNOWN_SLOT,
@@ -94,9 +93,6 @@ _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
 )
 CONTRIBUTION_SCHEMA = "https://benchhand.github.io/benchhand/contracts/policy/contribution.schema.json"
-# The top-level folder name the loader refuses for a flow's rule list (`flow.load.reserved_root`). Findings once wrote
-# a provider's file as `provider/<name>/<rel>` in `path`; they name it by `Finding.root` now (common/finding 1.3.0).
-PROVIDER_ROOT = "provider"
 
 # Each commitment, by its kind, and the gate whose human step makes it (spec 001, FR-068). No profile drops or moves
 # one, and none of these gates may set asks_user false (FR-027, FR-074).
@@ -766,16 +762,6 @@ def _rule_file(document: _Document, kind: RuleListKind) -> str | None:
     return file
 
 
-def _reserved_root(document: _Document, kind: RuleListKind) -> LoadIssue:
-    """The issue for a rule list of the flow in a top-level `provider` folder: a finding about it would read as a
-    policy provider's file (`provider_file`), so the list is refused and not admitted."""
-    message = (
-        f"the {kind.value} rule list's file is in a top-level folder named {PROVIDER_ROOT}, the name findings keep "
-        "for a policy provider's files, so it can't be told apart from one: move the file"
-    )
-    return document.issue(RESERVED_ROOT, json_pointer("rules", kind.value, "file"), message)
-
-
 def _bound(verified: VerifiedRuleList | None, kind: RuleListKind, file: str) -> bool:
     if verified is None or verified.kind is not kind:
         return False
@@ -798,9 +784,6 @@ def _rule_lists(
     for kind in RuleListKind:
         file = _rule_file(document, kind)
         if file is None:
-            continue
-        if file.split("/", 1)[0] == PROVIDER_ROOT:
-            issues.append(_reserved_root(document, kind))
             continue
         rule_list = verified.get(kind)
         if rule_list is not None and _bound(rule_list, kind, file):

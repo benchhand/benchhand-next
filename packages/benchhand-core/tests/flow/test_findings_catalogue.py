@@ -139,10 +139,6 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
     },
     "flow/loader.py:_off_edge_issues": {"kind": _KIND},
     "flow/loader.py:_phases": {"line": "a line number"},
-    "flow/loader.py:_reserved_root": {
-        "kind.value": _RULE_LIST_KIND,
-        "PROVIDER_ROOT": "the fixed name of the provider root",
-    },
     "flow/loader.py:_rule_lists": {"kind.value": _RULE_LIST_KIND},
     "flow/merge.py:_dispatch": {"_list_name(kind, origin)": _LIST},
     "flow/merge.py:_failed": {"_list_name(kind, origin)": _LIST},

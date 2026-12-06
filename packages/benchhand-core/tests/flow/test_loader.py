@@ -668,20 +668,23 @@ def test_a_verified_bundle_counts_only_for_its_own_file_and_bytes(flow_folder: P
     ]
 
 
-def test_a_flow_rule_list_in_a_top_level_provider_folder_is_refused(flow_folder: Path) -> None:
-    # A finding about provider/acme/dispatch.celpolicy would read as provider acme's dispatch.celpolicy.
-    _seed(flow_folder, "flow.yaml", "{file: dispatch.celpolicy,", "{file: provider/acme/dispatch.celpolicy,")
+def test_a_flow_rule_list_in_a_top_level_provider_folder_is_a_project_file(flow_folder: Path) -> None:
+    # Findings name a provider's file by its root (common/finding 1.3.0), never by a provider/<name>/ prefix of
+    # path, so a project folder named provider is a project folder like any other: its rule list is bound and loads.
+    rule_lists = verified_bundles(flow_folder)
+    file = "provider/acme/dispatch.celpolicy"
+    _seed(flow_folder, "flow.yaml", "{file: dispatch.celpolicy,", f"{{file: {file},")
+    dispatch = rule_lists[RuleListKind.dispatch]
+    rule_list = dispatch.bundle.rule_list.model_copy(update={"file": file})
+    bundle = dispatch.bundle.model_copy(update={"rule_list": rule_list})
+    rule_lists[RuleListKind.dispatch] = VerifiedRuleList(dispatch.kind, dispatch.source, bundle)
+    load = _load(flow_folder, rule_lists)
+    assert [(issue.code, issue.pointer) for issue in load.issues] == []
+    assert load.flow is not None
+    # Unbound, it is refused as any project file is, and the issue names no root.
     load = _load(flow_folder)
-    assert load.flow is None
-    assert [(issue.code, issue.pointer) for issue in load.issues] == [
-        (loader.RESERVED_ROOT, "/rules/dispatch/file")
-    ]
-    assert "provider/acme" not in load.issues[0].message
-    # A provider folder further down is a project folder like any other.
-    _seed(flow_folder, "flow.yaml", "provider/acme/dispatch", "design/provider/dispatch")
-    load = _load(flow_folder)
-    assert [(issue.code, issue.pointer) for issue in load.issues] == [
-        (loader.BUNDLE_UNVERIFIED, "/rules/dispatch")
+    assert [(issue.code, issue.pointer, issue.root) for issue in load.issues] == [
+        (loader.BUNDLE_UNVERIFIED, "/rules/dispatch", None)
     ]
 
 
