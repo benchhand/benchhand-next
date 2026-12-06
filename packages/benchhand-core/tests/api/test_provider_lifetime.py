@@ -93,13 +93,30 @@ FILLER = textwrap.dedent("""
         os.write(1, b"x" * 65536)
 """)
 # Starts a process that leaves the group with setsid and keeps standard error open, prints its pid
-# and hangs.
+# and hangs. The detached process ends when the shutdown channel it was given ends: a FIFO the test's
+# `shutdown` fixture holds open, so the fixture ends it even before its pid is known.
 DETACHER = textwrap.dedent("""
     import subprocess, sys, time
-    detached = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)
+    WATCH = (
+        "import os, sys; fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK); os.set_blocking(fd, True)\\n"
+        "while os.read(fd, 1): pass"
+    )
+    detached = subprocess.Popen([sys.executable, "-c", WATCH, sys.argv[1]], start_new_session=True)
     print(detached.pid, flush=True)
     time.sleep(600)
 """)
+
+
+@pytest.fixture
+def shutdown(tmp_path: Path) -> Iterator[Path]:
+    """A FIFO held open from before the spawn: closing it ends every process that watches it."""
+    channel = tmp_path / "shutdown"
+    os.mkfifo(channel)
+    held = os.open(channel, os.O_RDWR | os.O_NONBLOCK)  # a writer, so a watcher blocks until the close
+    try:
+        yield channel
+    finally:
+        os.close(held)
 
 
 class Family:
@@ -379,10 +396,10 @@ def test_concurrent_teardowns_agree_on_one_status(
 
 @pytest.mark.parametrize("ending", ["kill", "close"])
 def test_a_detached_process_holding_stderr_makes_the_exit_unconfirmed(
-    tmp_path: Path, pids: Pids, providers: list[ProviderProcess], monkeypatch: pytest.MonkeyPatch, ending: str
+    pids: Pids, providers: list[ProviderProcess], shutdown: Path, monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
     monkeypatch.setattr(provider_process, "TEARDOWN_SECONDS", 0.5)
-    provider = spawn(providers, python(DETACHER), project_root=tmp_path)
+    provider = spawn(providers, python(DETACHER, str(shutdown)), project_root=shutdown.parent)
     pids.known.append(int(line_within(provider.stdout.fileno())))  # outside the group: bhn-arv0
     started = time.monotonic()
     with pytest.raises(ExitUnconfirmed) as unconfirmed:
@@ -432,6 +449,84 @@ def test_a_status_record_that_is_not_exactly_ended_leaves_the_exit_unconfirmed(
         provider.wait(STARTUP_SECONDS)
     with pytest.raises(ExitUnconfirmed):
         provider.kill()
+
+
+def held_status_pipe(provider: ProviderProcess) -> int:
+    """Swap the provider's status fd for a pipe whose write end the test holds, as a process that
+    outlived the supervisor and still holds the status pipe would. The write end."""
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(read_fd, False)
+    with provider._lock:
+        assert provider._status_fd is not None
+        os.close(provider._status_fd)
+        provider._status_fd = read_fd
+    return write_fd
+
+
+@pytest.mark.parametrize("after_close", [b"", b"bogus\n"], ids=["nothing", "a malformed record"])
+def test_a_retry_after_a_failed_close_never_confirms_from_the_closed_status_fd(
+    tmp_path: Path, providers: list[ProviderProcess], monkeypatch: pytest.MonkeyPatch, after_close: bytes
+) -> None:
+    monkeypatch.setattr(provider_process, "TEARDOWN_SECONDS", 0.5)
+    provider = spawn(providers, python("pass"), project_root=tmp_path)
+    writer = held_status_pipe(provider)
+    real_stop = provider.stderr.stop
+
+    def stop_once_the_record_is_in(timeout: float = 5.0) -> bool:
+        monkeypatch.setattr(provider.stderr, "stop", real_stop)  # once
+        os.write(writer, after_close)  # comes in after the close's last read of the status fd
+        return real_stop(timeout)
+
+    monkeypatch.setattr(provider.stderr, "stop", stop_once_the_record_is_in)
+    try:
+        with pytest.raises(ExitUnconfirmed):
+            provider.close()  # the status pipe never reached its end of file
+        assert provider.stderr.reached_end_of_file, "stderr ended: only the status record is missing"
+    finally:
+        os.close(writer)  # an end of file now, but on a pipe the close already shut
+    with pytest.raises(ExitUnconfirmed):
+        provider.kill()
+    with pytest.raises(ExitUnconfirmed):
+        provider.wait(STARTUP_SECONDS)
+
+
+def test_a_status_the_reap_returns_after_the_deadline_leaves_the_exit_unconfirmed(
+    tmp_path: Path, pids: Pids, providers: list[ProviderProcess], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, family = hung(tmp_path, pids, providers)
+    monkeypatch.setattr(provider_process, "TEARDOWN_SECONDS", 0.2)
+    real_poll = provider._popen.poll
+    calls: list[float] = []
+
+    def late_poll() -> int | None:
+        if not calls:  # the first poll after the kill comes back once the deadline has passed
+            os.waitid(os.P_PID, provider.pid, os.WEXITED | os.WNOWAIT)  # the supervisor is dead
+            time.sleep(0.3)
+        calls.append(time.monotonic())
+        return real_poll()
+
+    monkeypatch.setattr(provider._popen, "poll", late_poll)
+    with pytest.raises(ExitUnconfirmed):
+        provider.kill()  # a reap the poll reports after the deadline is late
+    assert provider._popen.returncode is not None, "the late poll did reap the supervisor"
+    assert wait_until(lambda: not running(family.provider), KILL_SECONDS)
+
+
+def test_a_wait_whose_reap_comes_after_its_timeout_times_out(
+    tmp_path: Path, providers: list[ProviderProcess], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = spawn(providers, python("pass"), project_root=tmp_path)
+    real_poll = provider._popen.poll
+
+    def late_poll() -> int | None:
+        os.waitid(os.P_PID, provider.pid, os.WEXITED | os.WNOWAIT)  # the supervisor is dead
+        time.sleep(0.2)
+        return real_poll()
+
+    monkeypatch.setattr(provider._popen, "poll", late_poll)
+    with pytest.raises(subprocess.TimeoutExpired):
+        provider.wait(0.1)
+    assert provider.wait(0) == 0  # reaped before this call: within its deadline
 
 
 def test_the_teardown_deadline_is_pinned() -> None:
@@ -522,9 +617,9 @@ def test_a_provider_sees_only_the_allowlisted_environment(
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
     monkeypatch.setenv("TZ", "UTC")
     host = {"BENCHHAND_ENV_KEY": "k"}
-    printer = python("import os; print('\\n'.join(os.environ))")
+    printer = python("import os, sys; sys.stdout.write('\\0'.join(os.environ))")
     with ProviderProcess(printer, project_root=tmp_path, host_variables=host) as provider:
-        names = set(read_to_end(provider.stdout.fileno()).decode().split())
+        names = set(read_to_end(provider.stdout.fileno()).decode().split("\0"))
         assert provider.wait(STARTUP_SECONDS) == 0
     assert "BENCHHAND_TEST_SECRET" not in names and "HTTPS_PROXY" not in names
     assert {"BENCHHAND_ENV_KEY", "PATH", "HOME", "TZ"} <= names
@@ -539,11 +634,12 @@ def test_a_native_provider_gets_exactly_the_approved_environment(
     for name in ("LANG", "LC_ALL", "LC_CTYPE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BENCHHAND_TEST_SECRET", "s")
+    monkeypatch.setenv("TZ", "UTC\nFAKE_NAME=x")  # a value with a line that reads like a name
     host = {"BENCHHAND_ENV_KEY": "k"}
-    with ProviderProcess(["/usr/bin/env"], project_root=tmp_path, host_variables=host) as provider:
-        lines = read_to_end(provider.stdout.fileno()).decode().splitlines()
+    with ProviderProcess(["/usr/bin/env", "-0"], project_root=tmp_path, host_variables=host) as provider:
+        entries = read_to_end(provider.stdout.fileno()).decode().split("\0")
         assert provider.wait(STARTUP_SECONDS) == 0
-    seen = {name: value for name, _, value in (line.partition("=") for line in lines)}
+    seen = {name: value for name, _, value in (entry.partition("=") for entry in entries if entry)}
     expected = provider_environment(host)
     # Names only in what an assertion can show: the values may be the host's own.
     assert sorted(seen) == sorted(expected), f"names outside R17: {sorted(set(seen) - ALLOWED_NAMES)}"
@@ -561,6 +657,30 @@ def test_a_variable_the_host_does_not_set_is_refused_before_anything_starts(tmp_
     assert not marker.exists()
     with pytest.raises(ValueError, match="BENCHHAND_TEST_SECRET"):
         provider_environment({"BENCHHAND_TEST_SECRET": "s"})
+
+
+class NoSpawn:
+    """A `subprocess.Popen` stand-in: a refused start must fork nothing."""
+
+    def __init__(self, *_args: object, **_options: object) -> None:
+        raise AssertionError("a refused provider start forked a process")
+
+
+@pytest.mark.parametrize("text", ["a\0b", "a\ud800b"], ids=["a NUL", "unencodable"])
+@pytest.mark.parametrize("where", ["host variable", "inherited variable", "command"])
+def test_a_value_an_exec_cannot_take_is_refused_before_anything_forks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, where: str
+) -> None:
+    host = {"BENCHHAND_ENV_KEY": text} if where == "host variable" else {}
+    command = python("pass", text) if where == "command" else python("pass")
+    monkeypatch.setattr(provider_process.subprocess, "Popen", NoSpawn)
+    with pytest.raises(ValueError) as refused:
+        if where == "inherited variable":
+            provider_environment({}, {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TZ": text})
+        else:
+            ProviderProcess(command, project_root=tmp_path, host_variables=host)
+    assert text not in str(refused.value)  # a fixed message: names at most, never the value
+    assert "NUL or an unencodable character" in str(refused.value)
 
 
 def flood(tmp_path: Path, providers: list[ProviderProcess]) -> ProviderProcess:
