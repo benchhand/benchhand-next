@@ -111,17 +111,24 @@ class _Writer:
     def __init__(self, stdout: IO[bytes], settle: Callable[[_Call], None]) -> None:
         self._out = stdout
         self._settle = settle
-        self._queue: queue.SimpleQueue[_Frame] = queue.SimpleQueue()
+        self._queue: queue.SimpleQueue[_Frame | None] = queue.SimpleQueue()
         self._broken = False
-        threading.Thread(target=self._run, name="writer", daemon=True).start()
+        self._thread = threading.Thread(target=self._run, name="writer", daemon=True)
+        self._thread.start()
 
     def put(self, frame: _Frame) -> None:
         """Queue a frame. Callers that decide whether a frame may go hold the runtime's lock."""
         self._queue.put(frame)
 
+    def stop(self, timeout: float) -> bool:
+        """Write the frames queued so far, then end the thread; whether it ended within ``timeout``. A process
+        exits without this (:meth:`Provider.run`); a host that serves in-process, as the tests do, calls it."""
+        self._queue.put(None)
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
+
     def _run(self) -> None:
-        while True:
-            frame = self._queue.get()
+        while (frame := self._queue.get()) is not None:
             if not self._broken:
                 self._write(framing.encode_frame(frame.body))
             if frame.call is not None:

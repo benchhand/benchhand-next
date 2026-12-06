@@ -58,10 +58,23 @@ def _umask_022() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _close_wires() -> Iterator[None]:
-    """Closes every :class:`Wire` the test opened, its pipes and its threads, when the test ends."""
+    """Closes every :class:`Wire` the test opened, its pipes and its threads, when the test ends. One wire
+    that fails to close doesn't stop the others: each failure is reported once all were attempted."""
     yield
-    while Wire.opened:
-        Wire.opened.pop().close()
+    failures = _close_each(Wire.opened)
+    if failures:
+        pytest.fail("; ".join(failures))
+
+
+def _close_each(wires: list[Any]) -> list[str]:
+    """Close and drop every wire in ``wires``, whatever one of them raises; what each close raised."""
+    failures = []
+    while wires:
+        try:
+            wires.pop().close()
+        except (Exception, pytest.fail.Exception) as exc:
+            failures.append(str(exc))
+    return failures
 
 
 def _initialize(request_id: int = 1, **extra: Any) -> dict[str, Any]:
@@ -131,18 +144,26 @@ def _left(deadline: float) -> float:
     return max(0.0, deadline - time.monotonic())
 
 
+def _join(thread: threading.Thread, deadline: float, failure: str) -> None:
+    thread.join(_left(deadline))
+    if thread.is_alive():
+        raise RuntimeError(failure)
+
+
 class Wire:
     """A provider served on pipes in this process, with every frame it writes collected in order.
 
     Each wait has one absolute deadline that a new frame doesn't move. The ``_close_wires`` fixture closes
-    every wire a test opened: end of input stops the provider's loop, then end of output stops the reader,
-    and both threads are joined by one deadline."""
+    every wire a test opened: end of input stops the provider's loop, the provider's writer is stopped and
+    joined, then end of output stops the reader. All of it runs by one deadline, and every step is tried
+    even when one before it failed."""
 
     opened: ClassVar[list[Wire]] = []
 
     def __init__(self, provider: Provider) -> None:
         in_read, in_write = os.pipe()
         out_read, out_write = os.pipe()
+        self._provider = provider
         self._to = os.fdopen(in_write, "wb", buffering=0)
         self._stdin, self._stdout = os.fdopen(in_read, "rb"), _Pipe(out_write)
         self._from = os.fdopen(out_read, "rb")
@@ -179,17 +200,31 @@ class Wire:
                 return seen
 
     def close(self) -> None:
+        """Every teardown step in order, each tried even when one before it failed; then one failure naming
+        each step that failed."""
         deadline = time.monotonic() + WAIT
-        self._to.close()  # end of input: the provider's loop returns, pending hooks or not (FR-022)
-        self._serving.join(_left(deadline))
-        if self._serving.is_alive():
-            pytest.fail(f"the provider didn't stop within {WAIT} s of the end of its input")
-        self._stdin.close()
-        self._stdout.close()  # end of output: the reader returns
-        self._reading.join(_left(deadline))
-        if self._reading.is_alive():
-            pytest.fail(f"the frame reader didn't stop within {WAIT} s of the end of output")
-        self._from.close()
+        steps: list[Callable[[], None]] = [
+            self._to.close,  # end of input: the provider's loop returns, pending hooks or not (FR-022)
+            lambda: _join(self._serving, deadline, "the provider didn't stop after the end of its input"),
+            lambda: self._stop_writer(deadline),
+            self._stdin.close,
+            self._stdout.close,  # end of output: the reader returns
+            lambda: _join(self._reading, deadline, "the frame reader didn't stop after the end of output"),
+            self._from.close,
+        ]
+        failures = []
+        for step in steps:
+            try:
+                step()
+            except Exception as exc:
+                failures.append(str(exc))
+        if failures:
+            pytest.fail(f"the wire didn't close within {WAIT} s: {'; '.join(failures)}")
+
+    def _stop_writer(self, deadline: float) -> None:
+        writer = self._provider._writer
+        if writer is not None and not writer.stop(_left(deadline)):
+            raise RuntimeError("the provider's writer didn't stop")
 
     def barrier(self, request_id: int) -> list[dict[str, Any]]:
         """Every frame the provider queued before it read this point: an unknown method's reply comes after."""
@@ -236,6 +271,69 @@ def test_a_reply_wait_stops_at_its_deadline_even_with_frames_still_queued(
         wire.until_reply(7)
     monkeypatch.undo()
     assert wire.frames.qsize() == 3  # nothing was taken after the deadline
+
+
+def _served() -> tuple[Provider, Wire]:
+    provider = Provider("teardown", "0")
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.ready()
+    return provider, wire
+
+
+def _started_since(before: set[threading.Thread]) -> list[threading.Thread]:
+    """The threads started since ``before`` that are still alive."""
+    return [thread for thread in threading.enumerate() if thread not in before]
+
+
+def test_closing_a_wire_leaves_none_of_its_threads_running_the_providers_writer_included() -> None:
+    before = set(threading.enumerate())
+    _, wire = _served()
+    assert {thread.name for thread in _started_since(before)} >= {"writer"}
+    wire.close()
+    assert _started_since(before) == []
+
+
+class _Stuck:
+    """A serving thread that never stops, as after a serve timeout."""
+
+    def join(self, timeout: float | None = None) -> None:
+        pass
+
+    def is_alive(self) -> bool:
+        return True
+
+
+def test_a_wire_whose_provider_doesnt_stop_still_closes_its_pipes_and_threads() -> None:
+    before = set(threading.enumerate())
+    _, wire = _served()
+    serving, wire._serving = wire._serving, cast(threading.Thread, _Stuck())
+    with pytest.raises(pytest.fail.Exception, match="the provider didn't stop"):
+        wire.close()
+    wire._serving = serving  # the real loop did stop: the fixture's second close finds nothing left
+    assert wire._from.closed and wire._stdin.closed and wire._to.closed
+    assert _started_since(before) == []  # the reader and the writer stopped too
+
+
+class _Closing:
+    def __init__(self, fails: bool) -> None:
+        self.fails, self.closed = fails, False
+
+    def close(self) -> None:
+        self.closed = True
+        if self.fails:
+            pytest.fail("this wire didn't close")
+
+
+def test_one_wire_that_fails_to_close_doesnt_stop_the_others_closing() -> None:
+    wires = [_Closing(fails=False), _Closing(fails=True), _Closing(fails=False)]
+    opened = list(wires)
+    assert _close_each(opened) == ["this wire didn't close"]
+    assert opened == [] and all(wire.closed for wire in wires)
 
 
 # FR-056: the provider's side of the protocol, each rule refused by the runtime ----------------------------
