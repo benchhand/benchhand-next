@@ -38,6 +38,8 @@ extend-ignore-re = [
   # gitleaks' own rule id, as storage.credentials names it, and Fly.io's token prefix.
   "airtable-personnal-access-token",
   "\\bfo1_",
+  # The fail-open class ids FO1-FO5 of the bhn-gqey.11 design note, as the storage log code cites them.
+  "\\bFO[1-5][a-e]?\\b",
 ]
 
 [default.extend-words]

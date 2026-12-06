@@ -205,13 +205,6 @@ def test_each_log_file_is_0600_whatever_the_umask(
     assert _mode(project / ".benchhand" / "logs" / path) == 0o600
 
 
-def _logged(anchor: ProjectAnchor, project: Path, home: Path, line: str) -> str:
-    """The bytes `StorageLog.write` writes for `line`, read back as text."""
-    with _log(anchor, "storage.log", home) as log:
-        log.write(_MSG, path=name_of(line))
-    return _read(project / ".benchhand" / "logs" / "storage.log")
-
-
 @pytest.fixture
 def linked_home(home: Path, tmp_path: Path) -> Path:
     """A link to the home folder, as a home reached by a link is given."""

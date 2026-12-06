@@ -46,18 +46,13 @@ type Logged = Callable[..., bytes]
 
 
 @pytest.fixture
-def logged_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The tmp folder `HOME` names for `logged`."""
-    folder = tmp_path / "logged-home"
-    folder.mkdir()
-    monkeypatch.setenv("HOME", str(folder))
-    return folder
-
-
-@pytest.fixture
-def logged(tmp_path: Path, logged_home: Path) -> Iterator[Logged]:
-    """`logged(message, **fields)`: the bytes one `write` puts in a new log file. A `LogMessage` goes through
-    `StorageLog.write`; a test-built `_Spec` through the same render, since no member takes its keys."""
+def logged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Logged]:
+    """`logged(message, **fields)`: the bytes one `write` puts in a new log file, with `HOME` set to a tmp
+    folder. A `LogMessage` goes through `StorageLog.write`; a test-built `_Spec` through the same render, since
+    no member takes its keys."""
+    home = tmp_path / "logged-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
     project = tmp_path / "logged-project"
     (project / ".git").mkdir(parents=True)
     count = iter(range(1_000_000))

@@ -264,7 +264,7 @@ def test_a_whole_name_spelling_is_removed(case: str, logged: Logged) -> None:
 
 
 def test_nfc_and_nfd_spellings_render_alike(logged: Logged) -> None:
-    nfc, nfd = "caf\u00e9", "cafe\u0301"
+    nfc, nfd = "\u00e9t\u00e9", "e\u0301te\u0301"
     assert _fields(logged(_MSG, path=_name("ok", nfc))) == _fields(logged(_MSG, path=_name("ok", nfd)))
 
 
