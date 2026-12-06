@@ -14,6 +14,7 @@ that differs only in case, as on APFS or HFS+.
 from __future__ import annotations
 
 import errno
+import importlib
 import io
 import json
 import os
@@ -24,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.record.evidence import sealed_read
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal
 from benchhand_core.record.evidence.reader import read_built_version, version_digest
@@ -40,6 +40,12 @@ from .test_inventory_completeness import _assert_refused, _both
 BUNDLE, PAYLOAD = base.BUNDLE, base.PAYLOAD
 relied_on, opened = base.relied_on, base.opened  # the shared fixtures
 FINDINGS = Path("design/manufacturing/findings.yaml")
+
+
+def _sealed_read() -> Any:
+    """The sealed-read module, imported when a test needs its texts or seams, so the amendment tests also run,
+    and fail by behaviour, against a reader without it."""
+    return importlib.import_module("benchhand_core.record.evidence.sealed_read")
 
 
 def _both_after(root: Path, arm: Callable[[], None]) -> tuple[Any, dict[str, Any], Any]:
@@ -357,7 +363,7 @@ def test_a_payload_whose_unicode_form_changed_on_disk_is_refused_with_its_cause(
         _dispose(root, BUNDLE, manifest_sha)
     built_version, result, digest = _both(root)
     [message] = _messages(built_version, f"{BUNDLE}/manifest.json")
-    assert message == f"{BUNDLE}: {sealed_read.UNICODE_FORM}"
+    assert message == f"{BUNDLE}: {_sealed_read().UNICODE_FORM}"
     assert composed not in message and decomposed not in message and "caf" not in message
     _assert_refused(result, digest, DigestRefusal.UNSEALED)
 
@@ -385,13 +391,13 @@ def test_a_payload_renamed_away_and_back_between_listing_and_open_is_read_change
         return patch.undo
 
     built_version, result, digest = _each(relied_on[0], tmp_path, arm)
-    assert _messages(built_version, f"{BUNDLE}/manifest.json") == [f"{BUNDLE}: {sealed_read.MOVED}"]
+    assert _messages(built_version, f"{BUNDLE}/manifest.json") == [f"{BUNDLE}: {_sealed_read().MOVED}"]
     _assert_refused(result, digest, DigestRefusal.UNSEALED)
 
 
 def _chunk_arm(change: Callable[[Path, list[bytes]], list[bytes]]) -> Callable[[Path], Callable[[], None]]:
     def arm(project: Path) -> Callable[[], None]:
-        real = sealed_read._chunks
+        real = _sealed_read()._chunks
         state = {"armed": True}
 
         def chunks(stream: Any) -> Iterator[bytes]:
@@ -405,7 +411,7 @@ def _chunk_arm(change: Callable[[Path, list[bytes]], list[bytes]]) -> Callable[[
             yield from found
 
         patch = pytest.MonkeyPatch()
-        patch.setattr(sealed_read, "_chunks", chunks)
+        patch.setattr(_sealed_read(), "_chunks", chunks)
         return patch.undo
 
     return arm

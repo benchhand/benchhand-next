@@ -63,8 +63,9 @@ REFUSALS = {
         CANNOT_CHECK
         + "a bundle the frozen version relies on, one the evidence ledger or a finding disposition cites or a check "
         "bundle, fails its seal, "
-        "lies behind a link or is bound to another build, so its payload is not the one relied on",
-        "Restore the bundle's sealed files, or record new evidence through an engineering change.",
+        "lies behind a link or is bound to another build, or a ledger file the inventory holds changed or went away "
+        "while it was read, so what it holds is not what was relied on",
+        "Restore the bundle's sealed files or the ledger file, or record new evidence through an engineering change.",
     ),
     DigestRefusal.MALFORMED: (
         CANNOT_CHECK
