@@ -281,13 +281,18 @@ class JobService:
         refused with ``JobResultTooLarge`` too (FR-055). The open doesn't block, so a path that isn't a regular
         file, such as a FIFO, is refused with ``JobNotSucceeded`` rather than waited on (FR-051)."""
         fd = os.open(self._delivered_result(job_id), os.O_RDONLY | os.O_NONBLOCK)
-        with open(fd, "rb", closefd=True) as stream:
+        try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 raise JobNotSucceeded(f"job {job_id}'s result isn't a regular file")
             if info.st_size > RESULT_MAX_BYTES:
                 raise _too_large(job_id)
             os.set_blocking(fd, True)
+            stream = open(fd, "rb", closefd=True)
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
             content = stream.read(RESULT_MAX_BYTES + 1)
         if len(content) > RESULT_MAX_BYTES:
             raise _too_large(job_id)

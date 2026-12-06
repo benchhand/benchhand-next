@@ -396,6 +396,39 @@ def test_a_result_replaced_by_a_fifo_is_refused_without_blocking(
         service.read_result(handle.job_id)
 
 
+def test_a_result_replaced_by_a_directory_is_refused_and_its_descriptor_closed(
+    service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #228 r2 delta check: a directory swapped in after the handle check is refused as not a regular file, and
+    the descriptor the read opened is closed."""
+    code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}')"
+    handle = service.start(JobSpec("kernel/build", python(code)))
+    assert finished(service, handle.job_id).status is JobStatus.succeeded
+    delivered = service._delivered_result
+
+    def swapped(job_id: str) -> Path:
+        path = delivered(job_id)
+        path.unlink()
+        path.mkdir()
+        return path
+
+    monkeypatch.setattr(service, "_delivered_result", swapped)
+    opened: list[int] = []
+    real_os_open = os.open
+
+    def recording_open(path: Any, flags: int, *args: Any) -> int:
+        fd = real_os_open(path, flags, *args)
+        opened.append(fd)
+        return fd
+
+    monkeypatch.setattr(service_module.os, "open", recording_open)
+    with pytest.raises(JobNotSucceeded, match="isn't a regular file"):
+        service.read_result(handle.job_id)
+    [fd] = opened
+    with pytest.raises(OSError):
+        os.fstat(fd)
+
+
 def test_a_job_id_that_is_a_path_names_no_job(service: JobService, project: Path) -> None:
     (project / ".benchhand" / "secret.json").write_text("{}")
     with pytest.raises(UnknownJob):
