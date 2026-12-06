@@ -18,9 +18,57 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import final
 
 from benchhand_contracts import ContractViolation, validate
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+
+_DIGEST_MINT = object()
+"""The key a `Digest` is made with. Only this module holds it, and only `state_subfolder_digest` uses it
+(bhn-gqey.11, finding 2): a digest exists only as a hex this module computed."""
+_DIGEST_SHAPE = re.compile(r"[0-9a-f]{32}")
+
+
+@final
+class Digest:
+    """A layout digest position, the state subfolder's name: 32 lowercase hex digits that this module computed,
+    and shown in a log line or a finding as itself. Only `state_subfolder_digest` makes one; any other call, a
+    copy by `dataclasses.replace` among them, is refused with a fixed text (bhn-gqey.11, finding 2, Q1, Q2)."""
+
+    __slots__ = ("_value",)
+    _value: str
+
+    def __init__(self, key: object, value: str) -> None:
+        if key is not _DIGEST_MINT:
+            raise TypeError("a digest is made only by storage.layout")
+        if type(value) is not str or not _DIGEST_SHAPE.fullmatch(value):
+            raise ValueError("a digest is 32 lowercase hex digits")
+        object.__setattr__(self, "_value", value)
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("a digest has no subclass")
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a digest is immutable")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a digest is immutable")
+
+    @property
+    def value(self) -> str:
+        return self._value
+
+    def __eq__(self, other: object) -> bool:
+        return type(other) is Digest and other._value == self._value
+
+    def __hash__(self) -> int:
+        return hash((Digest, self._value))
+
+    def __repr__(self) -> str:
+        return f"Digest(len={len(self._value)})"
+
+    __str__ = __repr__
+
 
 _DESIGN = "design"
 _RELEASES = "releases"
@@ -127,7 +175,7 @@ class ProjectLayout:
         """
         if not self.root.is_absolute():
             raise ValueError(f"a state subfolder needs the resolved absolute project path, got {self.root!r}")
-        return state_dir / hashlib.sha256(os.fsencode(self.root)).hexdigest()[:32]
+        return state_dir / state_subfolder_digest(self).value
 
     def state_project_file(self, state_dir: Path) -> Path:
         """`<state_dir>/<32 hex>/project`, which records the project path the subfolder belongs to (FR-042)."""
@@ -240,3 +288,11 @@ class ProjectLayout:
 
     def job_fence(self, job_id: str) -> Path:
         return self.jobs / f"{_job(job_id)}.fence"
+
+
+def state_subfolder_digest(layout: ProjectLayout) -> Digest:
+    """`layout`'s state subfolder name as a `Digest`: the first 32 hex digits of the sha256 of its resolved
+    absolute root (FR-042, research R11), a layout digest position a finding shows as itself (FR-065)."""
+    if not layout.root.is_absolute():
+        raise ValueError("a state subfolder needs the resolved absolute project path")
+    return Digest(_DIGEST_MINT, hashlib.sha256(os.fsencode(layout.root)).hexdigest()[:32])

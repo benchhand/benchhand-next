@@ -183,7 +183,7 @@ def test_a_refused_path_has_its_control_characters_escaped(
     (project / ".benchhand" / "sealed").mkdir(parents=True)
     (project / ".benchhand" / "sealed" / name).symlink_to(outside / "f")
     with _root(anchor, RootName.sealed) as sealed:
-        _refused(sealed.open_file(name), tmp_path, ".benchhand/sealed/a%1B[31m%0Ab%E2%80%AE%25c")
+        _refused(sealed.open_file(name), tmp_path, "[removed]")
     _unchanged(outside)
 
 
@@ -395,11 +395,11 @@ def test_the_setup_design_handle_writes_only_the_product_file(
 ) -> None:
     with _root(anchor, RootName.design) as design:
         assert design.replace("product.yaml", b"name: x\n") is None
-        _refused(design.replace("policy.yaml", b"x"), tmp_path, "design/policy.yaml")
-        _refused(design.create_file("requirements.yaml"), tmp_path, "design/requirements.yaml")
-        _refused(design.make_folders("decisions"), tmp_path, "design/decisions")
-        _refused(design.rename("product.yaml", "renamed.yaml"), tmp_path, "design/product.yaml")
-        _refused(design.remove("product.yaml"), tmp_path, "design/product.yaml")
+        _refused(design.replace("policy.yaml", b"x"), tmp_path, "design/[removed]")
+        _refused(design.create_file("requirements.yaml"), tmp_path, "design/[removed]")
+        _refused(design.make_folders("decisions"), tmp_path, "design/[removed]")
+        _refused(design.rename("product.yaml", "renamed.yaml"), tmp_path, "design/[removed]")
+        _refused(design.remove("product.yaml"), tmp_path, "design/[removed]")
         fd = design.open_file("product.yaml")
         assert isinstance(fd, int) and _read(fd) == b"name: x\n"
     assert os.listdir(project / "design") == ["product.yaml"]
@@ -415,13 +415,13 @@ def test_the_flow_design_handle_writes_only_the_effect_targets(
         assert design.make_folders("decisions") is None
         assert design.replace("decisions/DR-001-first.md", b"d") is None
         assert design.rename("product.yaml", "product.yaml.flow-prev-DR-001") is None
-        _refused(design.replace("requirements.yaml", b"x"), tmp_path, "design/requirements.yaml")
+        _refused(design.replace("requirements.yaml", b"x"), tmp_path, "design/[removed]")
         _refused(
             design.rename("policy.yaml", "policy.yaml.flow-prev-later"),
             tmp_path,
-            "design/policy.yaml.flow-prev-later",
+            "design/[removed]",
         )
-        _refused(design.make_folders("parts"), tmp_path, "design/parts")
+        _refused(design.make_folders("parts"), tmp_path, "design/[removed]")
     found = sorted(os.listdir(project / "design"))
     assert found == ["decisions", "policy.yaml", "product.yaml.flow-prev-DR-001"]
 
@@ -434,10 +434,10 @@ def test_the_machine_handle_only_creates_the_listed_folders(
         for name in listed:
             assert held.make_folder(name) is None
         assert held.make_folder("sealed") is None  # an existing folder is kept
-        _refused(held.make_folder("rules"), tmp_path, ".benchhand/rules")
-        _refused(held.create("state.sqlite"), tmp_path, ".benchhand/state.sqlite")
-        _refused(held.replace(".gitignore", b"*"), tmp_path, ".benchhand/.gitignore")
-        _refused(held.open("sealed"), tmp_path, ".benchhand/sealed")
+        _refused(held.make_folder("rules"), tmp_path, ".benchhand/[removed]")
+        _refused(held.create("state.sqlite"), tmp_path, ".benchhand/[removed]")
+        _refused(held.replace(".gitignore", b"*"), tmp_path, ".benchhand/[removed]")
+        _refused(held.open("sealed"), tmp_path, ".benchhand/[removed]")
     assert sorted(os.listdir(project / ".benchhand")) == listed
 
 
@@ -563,8 +563,8 @@ def test_the_managed_handle_writes_only_the_two_managed_files(
     with _root(anchor, RootName.managed) as managed:
         assert managed.replace(".gitignore", b"*\n") is None
         assert managed.replace(".gitattributes", b"* -text\n") is None
-        _refused(managed.replace(".gitmodules", b"x"), tmp_path, ".benchhand/.gitmodules")
-        _refused(managed.make_folders("sealed"), tmp_path, ".benchhand/sealed")
+        _refused(managed.replace(".gitmodules", b"x"), tmp_path, ".benchhand/[removed]")
+        _refused(managed.make_folders("sealed"), tmp_path, ".benchhand/[removed]")
     assert sorted(os.listdir(project / ".benchhand")) == [".gitattributes", ".gitignore"]
 
 
@@ -577,9 +577,9 @@ def test_the_flow_root_holds_only_its_commits_and_its_lock(
         os.close(fd)
         assert flow.make_folders("commits/DR-007") is None
         assert flow.replace("commits/DR-007/commit.json", b"{}") is None
-        _refused(flow.make_folders("commits/later"), tmp_path, ".benchhand/flow/commits/later")
-        _refused(flow.replace("notes.txt", b"x"), tmp_path, ".benchhand/flow/notes.txt")
-        _refused(flow.make_folders(".lock"), tmp_path, ".benchhand/flow/.lock")
+        _refused(flow.make_folders("commits/later"), tmp_path, ".benchhand/flow/[removed]")
+        _refused(flow.replace("notes.txt", b"x"), tmp_path, ".benchhand/flow/[removed]")
+        _refused(flow.make_folders(".lock"), tmp_path, ".benchhand/flow/[removed]")
     assert sorted(os.listdir(project / ".benchhand" / "flow")) == [".lock", "commits"]
 
 
@@ -596,12 +596,12 @@ def test_the_flow_lock_is_never_removed_replaced_or_renamed_onto(
         held = os.stat(lock)
         assert flow.make_folders("commits/DR-007") is None
         assert flow.replace("commits/DR-007/commit.json", b"{}") is None
-        _refused(flow.remove(".lock"), tmp_path, ".benchhand/flow/.lock")
-        _refused(flow.replace(".lock", b"x"), tmp_path, ".benchhand/flow/.lock")
-        _refused(flow.rename("commits/DR-007/commit.json", ".lock"), tmp_path, ".benchhand/flow/.lock")
-        _refused(flow.rename(".lock", "commits/DR-007/lock"), tmp_path, ".benchhand/flow/.lock")
+        _refused(flow.remove(".lock"), tmp_path, ".benchhand/flow/[removed]")
+        _refused(flow.replace(".lock", b"x"), tmp_path, ".benchhand/flow/[removed]")
+        _refused(flow.rename("commits/DR-007/commit.json", ".lock"), tmp_path, ".benchhand/flow/[removed]")
+        _refused(flow.rename(".lock", "commits/DR-007/lock"), tmp_path, ".benchhand/flow/[removed]")
         with _folder(flow, "commits/DR-007") as commit, _folder(flow) as root:
-            _refused(commit.link("commit.json", root, ".lock"), tmp_path, ".benchhand/flow/.lock")
+            _refused(commit.link("commit.json", root, ".lock"), tmp_path, ".benchhand/flow/[removed]")
         fd = flow.open_file(".lock")
         assert isinstance(fd, int)
         os.close(fd)
@@ -619,9 +619,9 @@ def test_the_jobs_root_holds_only_job_fences(
         fd = jobs.open_file("job-1.fence")
         assert isinstance(fd, int)
         os.close(fd)
-        _refused(jobs.create_file("job-1.lock"), tmp_path, ".benchhand/jobs/job-1.lock")
-        _refused(jobs.create_file(".hidden.fence"), tmp_path, ".benchhand/jobs/.hidden.fence")
-        _refused(jobs.make_folders("job-2"), tmp_path, ".benchhand/jobs/job-2")
+        _refused(jobs.create_file("job-1.lock"), tmp_path, ".benchhand/jobs/[removed]")
+        _refused(jobs.create_file(".hidden.fence"), tmp_path, ".benchhand/jobs/[removed]")
+        _refused(jobs.make_folders("job-2"), tmp_path, ".benchhand/jobs/[removed]")
         (project / ".benchhand" / "jobs" / "job-3.fence").symlink_to(outside / "f")
         _refused(jobs.open_file("job-3.fence"), tmp_path, ".benchhand/jobs/job-3.fence")
     _unchanged(outside)
@@ -637,8 +637,8 @@ def test_the_state_root_allows_the_database_files_by_name_only(
             assert isinstance(fd, int)
             os.close(fd)
             assert isinstance(state.stat(name), os.stat_result)
-        _refused(state.create_file("state.sqlite-other"), tmp_path, ".benchhand/state.sqlite-other")
-        _refused(state.create_file("project"), tmp_path, ".benchhand/project")
+        _refused(state.create_file("state.sqlite-other"), tmp_path, ".benchhand/[removed]")
+        _refused(state.create_file("project"), tmp_path, ".benchhand/[removed]")
     assert sorted(os.listdir(project / ".benchhand")) == names
 
 
@@ -657,8 +657,8 @@ def test_the_legacy_record_is_a_read_only_root_only_with_the_flag(
         with root:
             fd = root.open_file("product.yaml")
             assert isinstance(fd, int) and _read(fd) == b"old"
-            _refused(root.replace("product.yaml", b"new"), tmp_path, "hw/product.yaml")
-            _refused(root.make_folders("decisions"), tmp_path, "hw/decisions")
+            _refused(root.replace("product.yaml", b"new"), tmp_path, "hw/[removed]")
+            _refused(root.make_folders("decisions"), tmp_path, "hw/[removed]")
     assert (project / "hw" / "product.yaml").read_bytes() == b"old"
 
 
@@ -673,8 +673,8 @@ def test_a_git_folder_is_a_read_only_root(anchor: ProjectAnchor, project: Path, 
     with entry:
         fd = entry.open_file("HEAD")
         assert isinstance(fd, int) and _read(fd) == b"ref: refs/heads/main\n"
-        _refused(entry.replace("HEAD", b"x"), tmp_path, ".git/HEAD")
-        _refused(entry.make_folders("refs/x"), tmp_path, ".git/refs")
+        _refused(entry.replace("HEAD", b"x"), tmp_path, ".git/[removed]")
+        _refused(entry.make_folders("refs/x"), tmp_path, ".git/[removed]")
 
 
 def test_a_git_file_is_opened_for_reading(anchor: ProjectAnchor, project: Path) -> None:

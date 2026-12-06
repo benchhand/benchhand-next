@@ -5,320 +5,562 @@
 """What a storage finding or a storage log line may show (spec 003, FR-065; plan-review S5; constitution X;
 CWE-117, CWE-532).
 
-- `escaped`: control, format and line-separator characters, lone surrogates and `%` written as `%XX`, so a
-  path or a label can't forge a line or hide text. A finding's `path` and `host_path` and every log line take
-  it.
-- `home_relative`: a host path outside the project shown with `~` for the home folder, for spec 008's
-  `host_path`; a path outside the home folder has no display, and its finding names none.
-- `redacted`: once a line has a URL start, every `?` or `#` at or after the first one begins a dropped span that
-  runs through the next space, wherever any `@` falls; a control character, the tab, the newline, U+0085 and
-  U+2028 among them, never ends it. Spaces delimit words; spaces and controls delimit tokens; quotes and
-  brackets do not. All drops refer to the original log line and form a union, the most-redacting one winning.
-  Every `://` starts a URL. Its scheme is the longest suffix of the preceding run of RFC 3986 scheme
-  characters starting with an ASCII letter. Any earlier prefix is plain text. Without a valid suffix, the URL
-  still triggers the drops but is shown as the fixed placeholder. Drop everything after the first `://`
-  through the last later `@`, even across spaces. Before the first URL, or in a line with no `://`, e-mail
-  and SCP-like userinfo is replaced through the last `@` of its token, leaving the `@` as a display marker.
-  Write only the scheme, lower-case host (without a trailing dot) and path of what survives of a URL. A valid
-  DNS-style name or IP literal is required, except for a hostless `file:` URI. Discard the port. Retain
-  surrounding quotes and brackets only on successful validation and only if not already dropped. Malformed
-  or ambiguous URL tokens become `[credential removed]`, from the URL start on: the token's text before it is
-  kept, with the `@` rule above applied to it. A `file:` path then takes the same home masking as
-  other paths.
-- `home_spellings`, `canonical_home`: the home folder as it is given and as it resolves, so a home reached by a
-  link is shown as `~` by either spelling.
-- `scrubbed`: a log line by the same rules as a finding: redacted, the home folder shown as `~` in either
-  spelling, percent-encoded too, wherever a path starts, a `file:` URI's path included, then escaped.
+A storage log line is a fixed message and typed fields; it carries no free text (bhn-gqey.3, phase 4). Every
+field is a value a caller can't build from its own text (bhn-gqey.11):
 
-What this module doesn't do:
+- The message is a `LogMessage` member. Its value is a `_Spec`, the one place the line's keys and each key's
+  field type are declared. A call must give exactly the declared keys, as exact `str`s, each with a value of
+  exactly the declared type, or it raises `TypeError` with a fixed text before anything is rendered. The line
+  writes the registry's own key, never the caller's. A spec with more than two name fields is refused at import.
+- A `Digest` is made only by `storage.layout`, a `Name` only by the storage walk or layout, a `Count` only by a
+  counter of this package's own, through a module-private key. An `ErrnoName` is the system's own name for an
+  exact `int` errno number. A `HostPath` is an exact `PosixPath`, resolved strictly once, when it is made.
+- A `bool` is shown as `true` or `false`; a member of an enum in `APPROVED_ENUMS` by its value, checked at import.
 
-STUB(bhn-mol-9jv.10): non-URL credentials (bare keys, bearer headers, key=value secrets) in log lines and findings
+A name is shown one component at a time: a component in its one shown shape that no credential row hits is
+shown as itself, any other as `REMOVED`. A name whose parts are, as a whole, no project-relative words (empty,
+`.` or `..`, a `/`, `\\` or leading `~`, a control or format character, in any compatibility spelling) is one
+`REMOVED`. A name's words, a refused name's too, and both the given and the resolved words of a host path, are
+read together, alone, joined by `/` and by a blank, and across every ordered pair of the line's name runs; a hit
+anywhere removes every name of the line. A host path is shown as `~/<components>` only when its strictly resolved
+path lies under the home folder's strictly resolved snapshot, taken once per line from an absolute `HOME` (or the
+account's home when `HOME` is unset); otherwise, and on any failure, it is `REMOVED`.
 
-It doesn't find a host path other than one under the home folder it is given. Storage's findings name only
-project-relative paths and the state subfolder, and storage reads no `.git/config`, so neither reaches a
-finding; a log line's caller passes no such value either.
+Recognition only answers "is something here?"; no offset into a field or a name is ever computed, so no grammar
+can move a boundary. A hit removes whole fields.
 """
 
 from __future__ import annotations
 
+import errno
 import os
+import pwd
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Mapping
 from dataclasses import dataclass
-from ipaddress import IPv4Address, IPv6Address
-from pathlib import Path
-from string import ascii_letters, digits
-from urllib.parse import quote, urlsplit
+from enum import Enum, Flag
+from pathlib import PosixPath
+from typing import Final, final
+
+from benchhand_contracts.models.common.finding_schema import Severity
+
+from benchhand_core.storage import credentials
+from benchhand_core.storage.layout import Digest
 
 __all__ = [
-    "REDACTED",
-    "canonical_home",
-    "escaped",
-    "home_relative",
-    "home_spellings",
-    "redacted",
-    "scrubbed",
+    "APPROVED_ENUMS",
+    "REMOVED",
+    "Count",
+    "Digest",
+    "ErrnoName",
+    "Field",
+    "HostPath",
+    "LogMessage",
+    "Name",
+    "shown_component",
+    "shown_host_path",
+    "shown_line",
+    "shown_name",
 ]
 
-REDACTED = "[credential removed]"
-"""The fixed placeholder: what replaces an SCP-like form's userinfo, or a whole URL not in a known shape."""
+REMOVED = "[removed]"
+"""What a field or a name component is shown as when it can't be shown. It says nothing about why, and it is no
+valid name component, so it can't be read as one."""
 
-_WHITESPACE = " "
-"""The one whitespace character: it alone ends a word, and so a dropped query or fragment. A control character,
-the tab, the newline, U+0085 and U+2028 among them, never does, nor does any other space character."""
-_CONTROLS = "\x00-\x1f\x7f-\x9f\u2028\u2029"
-_WORD = re.compile(f"[^{_WHITESPACE}]+")
-_TOKEN = re.compile(f"[^{_WHITESPACE}{_CONTROLS}]+")
-_QUERY_OR_FRAGMENT = re.compile(r"[?#]")
-_MALFORMED_ESCAPE = re.compile(r"\\|%(?![0-9A-Fa-f]{2})")
-_OPENERS = "\"'`<([{"
-_CLOSERS = "'\")]>}"
-_SCHEME_CHARS = frozenset(ascii_letters + digits + "+.-")
-_SPECIAL_SCHEMES = frozenset(("http", "https", "ws", "wss", "ftp", "file"))
-_RFC_3986 = re.compile(r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})*")
-_AUTHORITY = re.compile(r"(?:[A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?")
-_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-# Where a home folder's path may start: a `file:` URI's path start, as `file:`, `file://` or `file://<host>`,
-# any case, or after a character no path part holds, the line's start, whitespace, a quote and `=` among them.
-_FILE_URI_PATH = r"(?P<uri>[Ff][Ii][Ll][Ee]:(?://[^/]*)?)"
-_PATH_START = rf"(?:{_FILE_URI_PATH}|(?<![\w.\-/]))"
-_PATH_END = r"(?![\w.\-])"
+_NAME_MINT = object()
+"""The key a `Name` is made with: only the storage walk (`paths`) and layout (`state`) hold it (FO3, C3)."""
+_COUNT_MINT = object()
+"""The key a `Count` is made with: only a counter this package owns holds it (C5)."""
 
-
-def escaped(text: str) -> str:
-    """`text` with each control, format or line-separator character, such as an escape, a newline or a
-    bidirectional override, each lone surrogate, and each `%`, written as the `%XX` escapes of its UTF-8 bytes
-    (FR-065). A backslash escape would not do: a `ProjectPath` holds no backslash."""
-    return "".join(_escape(char) for char in text)
+_COMPONENT = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*(?: [A-Za-z0-9._-]+)*")
+"""A name component in its one shown shape: ASCII letters, digits, `.`, `_`, `-` and single interior spaces,
+not starting with `-`."""
+_COMPONENT_MAX = 128
+_PART_MAX = 64
+_COUNT_MAX = 2**31 - 1
+_HEX_RUN = re.compile(r"[0-9A-Fa-f]{32}")
+_WORD_RUN = re.compile(r"[A-Za-z0-9_-]{40,}")
+_ERRNO = re.compile(r"E[A-Z0-9]{1,15}")
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_MESSAGE_ID = re.compile(r"storage\.[a-z][a-z0-9_]*")
+_ENUM_VALUE = re.compile(r"[a-z][a-z0-9_.-]*")
+_REMOVED_FIELD = "removed"
+_DOTS = frozenset((".", ".."))
+_UNSHOWN_CATEGORIES = frozenset(("Cc", "Cf", "Zl", "Zp"))
+_JOINS = ("/", " ")
+"""How a name's components are read together: as the path they spell, and as words."""
+_LABEL_SAMPLE = "".join(("Xq7", "Zr4", "Wm2", "Vk9") * 3)
+"""A fixed mixed sample a declared key is read with at import: a key no row reads as a label for it."""
 
 
-def _escape(char: str) -> str:
-    if char != "%" and unicodedata.category(char) not in ("Cc", "Cf", "Cs", "Zl", "Zp"):
-        return char
-    return "".join(f"%{byte:02X}" for byte in char.encode("utf-8", "surrogatepass"))
+def _is_refused_word(part: str) -> bool:
+    """Whether one part, as a whole, is no project-relative word: empty, `.` or `..`, holding `/` or `\\`,
+    starting with `~`, holding a control, format or line separator, by itself or in its NFKC form."""
+    if any(unicodedata.category(char) in _UNSHOWN_CATEGORIES for char in part):
+        return True
+    return any(
+        form in _DOTS or not form or "/" in form or "\\" in form or form.startswith("~")
+        for form in (part, unicodedata.normalize("NFKC", part))
+    )
 
 
-def canonical_home(home: Path) -> Path | None:
-    """`home` resolved, every link in it followed; None when it can't be resolved, so no path is shown under it."""
+@final
+class Name:
+    """Project-relative words: the parts of a path below the project, as the walk or the layout has them; a
+    `Digest` stands for a layout position. Made only by `storage.paths` and `storage.state`, from a checked walk
+    or the layout (FO3, C3). `unwalked` holds a refusal's words past the walked prefix: read by the credential
+    rows, never shown (one `REMOVED`). A name that is, as a whole, no project-relative words is one `REMOVED`."""
+
+    __slots__ = ("_parts", "_refused", "_unwalked")
+    _parts: tuple[str | Digest, ...]
+    _unwalked: tuple[str, ...]
+    _refused: bool
+
+    def __init__(self, key: object, parts: tuple[str | Digest, ...], unwalked: tuple[str, ...] = ()) -> None:
+        if key is not _NAME_MINT:
+            raise TypeError("a name is made only by the storage walk or layout")
+        if type(parts) is not tuple or type(unwalked) is not tuple:
+            raise TypeError("a name's parts are a tuple")
+        if not all(type(part) is str or type(part) is Digest for part in parts):
+            raise TypeError("a name takes str components or digests")
+        if not all(type(word) is str for word in unwalked):
+            raise TypeError("a name's unwalked words are str")
+        words = [part for part in parts if type(part) is str]
+        refused = not parts or len(parts) + len(unwalked) > _PART_MAX or any(map(_is_refused_word, words))
+        object.__setattr__(self, "_parts", parts)
+        object.__setattr__(self, "_unwalked", unwalked)
+        object.__setattr__(self, "_refused", refused)
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("a log field has no subclass")
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a log field is immutable")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a log field is immutable")
+
+    def _words(self) -> tuple[str, ...]:
+        return (*(part for part in self._parts if type(part) is str), *self._unwalked)
+
+    def __repr__(self) -> str:
+        return f"Name(len={len(self._parts) + len(self._unwalked)})"
+
+    __str__ = __repr__
+
+
+@final
+class ErrnoName:
+    """The system's own name for an exact `int` errno number, such as `ENOENT`; never the caller's object."""
+
+    __slots__ = ("_value",)
+    _value: str
+
+    def __init__(self, number: int) -> None:
+        if type(number) is not int:
+            raise TypeError("an errno name is made from an exact int errno number")
+        name = errno.errorcode.get(number)
+        if name is None:
+            raise ValueError("an errno name is one errno.errorcode holds")
+        object.__setattr__(self, "_value", name)
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("a log field has no subclass")
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a log field is immutable")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a log field is immutable")
+
+    def __eq__(self, other: object) -> bool:
+        return type(other) is ErrnoName and other._value == self._value
+
+    def __hash__(self) -> int:
+        return hash((ErrnoName, self._value))
+
+    def __repr__(self) -> str:
+        return f"ErrnoName(len={len(self._value)})"
+
+    __str__ = __repr__
+
+
+@final
+class Count:
+    """A count a storage counter made, through the module-private key (C5); shown as its digits when it lies in
+    0 to 2**31 - 1, else `REMOVED`. No `int` a caller holds, and no caller's sized object, is a count."""
+
+    __slots__ = ("_value",)
+    _value: int
+
+    def __init__(self, key: object, value: int) -> None:
+        if key is not _COUNT_MINT:
+            raise TypeError("a count is made only by a storage counter")
+        if type(value) is not int:
+            raise TypeError("a count is an exact int")
+        object.__setattr__(self, "_value", value)
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("a log field has no subclass")
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a log field is immutable")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a log field is immutable")
+
+    def __repr__(self) -> str:
+        return "Count()"
+
+    __str__ = __repr__
+
+
+def _strictly_resolved(path: PosixPath) -> tuple[str, ...] | None:
+    """`path`'s parts, every link followed, when every part of it exists; None on any failure (C2)."""
     try:
-        return home.resolve()
+        return path.resolve(strict=True).parts
     except (OSError, RuntimeError):
         return None
 
 
-def home_spellings(home: Path | None) -> tuple[Path, ...]:
-    """The spellings of `home` a text may hold: as given, made absolute, and resolved, the longer first; none for
-    no home or a home of `/`, which would show every path."""
+@final
+class HostPath:
+    """An absolute host path, an exact `PosixPath`, resolved strictly once, when it is made (C2): a path that
+    doesn't resolve, or holds `..`, is kept refused and shown as `REMOVED`, and the caller's path is never
+    resolved again. Its given and its resolved words are both read by the credential rows (C4); only the
+    resolved tail under the home folder is shown."""
+
+    __slots__ = ("_given", "_resolved")
+    _given: tuple[str, ...]
+    _resolved: tuple[str, ...] | None
+
+    def __init__(self, path: PosixPath) -> None:
+        if type(path) is not PosixPath:
+            raise TypeError("a host path is an exact PosixPath")
+        given = path.parts
+        usable = path.is_absolute() and not _DOTS.intersection(given)
+        object.__setattr__(self, "_given", given)
+        object.__setattr__(self, "_resolved", _strictly_resolved(path) if usable else None)
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("a log field has no subclass")
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a log field is immutable")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a log field is immutable")
+
+    def _runs(self) -> tuple[tuple[str, ...], ...]:
+        """The given and the resolved words, each without the root."""
+        return (self._given[1:], *(() if self._resolved is None else (self._resolved[1:],)))
+
+    def __repr__(self) -> str:
+        return f"HostPath(len={len(self._given)})"
+
+    __str__ = __repr__
+
+
+def _approved(enums: frozenset[type[Enum]]) -> frozenset[type[Enum]]:
+    """`enums`, each checked at import: no `int`, `str` or `Flag` base, and every value a short exact literal."""
+    for enum in enums:
+        if issubclass(enum, int | str | Flag):
+            raise TypeError("an approved enum has no int, str or flag base")
+        if not all(type(member.value) is str and _ENUM_VALUE.fullmatch(member.value) for member in enum):
+            raise ValueError("an approved enum's values are short lower-case literals")
+    return enums
+
+
+APPROVED_ENUMS: Final[frozenset[type[Enum]]] = _approved(frozenset({Severity}))
+"""The enums whose members a log field may be, shown by value: each value is fixed in the code or a contract."""
+
+_NAME_FIELDS: Final = frozenset({Name, HostPath})
+_FIELD_TYPES: Final = frozenset({bool, Count, ErrnoName, Digest, Name, HostPath})
+_NAME_FIELD_CAP = 2
+"""At most two name fields per message, so the two orders of their runs read every split between them (12.2)."""
+
+
+def _blocked(found: credentials.Verdict) -> bool:
+    return found.hit or found.over
+
+
+def _key_refused(key: object) -> bool:
+    if type(key) is not str or not _FIELD_NAME.fullmatch(key) or key == _REMOVED_FIELD:
+        return True
+    if _HEX_RUN.search(key):
+        return True
+    return any(_blocked(credentials.verdict(join.join((key, _LABEL_SAMPLE)))) for join in ("=", " "))
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Spec:
+    """One message: its id and its declared keys, each with the one field type it takes, in output order."""
+
+    id: str
+    fields: tuple[tuple[str, type], ...]
+
+    def __post_init__(self) -> None:
+        if type(self.id) is not str or not _MESSAGE_ID.fullmatch(self.id):
+            raise ValueError("a log message id is storage. and a short lower-case identifier")
+        keys = [key for key, _ in self.fields]
+        if len(set(keys)) != len(keys) or any(map(_key_refused, keys)):
+            raise ValueError("a log message declares each key once, as a short lower-case identifier")
+        if not all(kind in _FIELD_TYPES or kind in APPROVED_ENUMS for _, kind in self.fields):
+            raise TypeError("a log message declares only log field types")
+        if sum(kind in _NAME_FIELDS for _, kind in self.fields) > _NAME_FIELD_CAP:
+            raise ValueError("a log message has at most two name fields")
+
+    @property
+    def keys(self) -> frozenset[str]:
+        return frozenset(key for key, _ in self.fields)
+
+
+class LogMessage(Enum):
+    """The closed registry of a storage log line's fixed messages and their declared keys. A message is a
+    member, never a `str`; the registry grows with its callers, and no production caller writes a log yet."""
+
+    log_opened = _Spec("storage.log_opened", (("path", Name),))
+    path_refused = _Spec("storage.path_refused", (("path", Name), ("errno", ErrnoName)))
+    path_refused_bare = _Spec("storage.path_refused", (("path", Name),))
+    """A path refusal with no errno, such as an access refusal (Q3 b)."""
+
+
+Field = bool | Count | Severity | ErrnoName | Digest | Name | HostPath
+"""What a log line's field may be, by exact type; each key's declared type in its message decides."""
+
+
+def _component_shown(part: str) -> bool:
+    """Whether a name component is in its shown shape and no row hits it."""
+    if not 0 < len(part) <= _COMPONENT_MAX or not _COMPONENT.fullmatch(part):
+        return False
+    if _HEX_RUN.search(part) or any(_mixed(run.group()) for run in _WORD_RUN.finditer(part)):
+        return False
+    return not _blocked(credentials.verdict(part))
+
+
+def _mixed(run: str) -> bool:
+    return any(char.isdigit() for char in run) and any(char.isalpha() for char in run)
+
+
+def shown_component(part: str | Digest) -> str:
+    """One name component: a digest as itself; an exact `str` in its shape that no row hits as itself; else
+    `REMOVED`."""
+    if type(part) is Digest:
+        return part.value
+    return str.__str__(part) if type(part) is str and _component_shown(part) else REMOVED
+
+
+# --- the slices: validation, scan, render ------------------------------------------------------------------
+
+
+def _validated(spec: _Spec, fields: Mapping[str, object]) -> tuple[object, ...]:
+    """The values of `fields` in `spec`'s declared order, or a `TypeError` with a fixed text, raised outside any
+    handler: a key not an exact `str`, a key set not exactly the declared one, or a value not of its key's
+    declared exact type."""
+    given = dict(fields.items())
+    if not all(type(key) is str for key in given):
+        raise TypeError("a log field's key is an exact str")
+    if frozenset(given) != spec.keys:
+        raise TypeError("a log line takes exactly its message's declared keys")
+    values = tuple(given[key] for key, _ in spec.fields)
+    if not all(type(value) is kind for value, (_, kind) in zip(values, spec.fields, strict=True)):
+        raise TypeError("a log field is not of its key's declared type")
+    return values
+
+
+@dataclass(frozen=True, slots=True)
+class _Scan:
+    hit: bool
+    over: bool
+    work: int
+
+
+def _runs(value: object) -> tuple[tuple[str, ...], ...]:
+    if type(value) is Name:
+        return (value._words(),)
+    if type(value) is HostPath:
+        return value._runs()
+    return ()
+
+
+def _views(runs: list[tuple[str, ...]]) -> list[str]:
+    """Every word; each run read together; and every ordered pair of runs read together (FO4, 12.2)."""
+    views = [word for run in runs for word in run]
+    views.extend(join.join(run) for run in runs if len(run) > 1 for join in _JOINS)
+    for first, run in enumerate(runs):
+        for second, other in enumerate(runs):
+            if first != second and run and other:
+                views.extend(join.join((*run, *other)) for join in _JOINS)
+    return views
+
+
+def _scanned(values: tuple[object, ...]) -> _Scan:
+    """Recognition only: whether a row hits any view of the line's name runs, refused names' words and a host
+    path's given words included (FO5, C4), whether a scan passes its bound, and the work it took."""
+    runs = [run for value in values for run in _runs(value)]
+    verdicts = [credentials.verdict(view) for view in _views(runs)]
+    return _Scan(
+        any(found.hit for found in verdicts),
+        any(found.over for found in verdicts),
+        sum(found.work for found in verdicts),
+    )
+
+
+def _home_snapshot() -> tuple[str, ...] | None:
+    """The home folder's strictly resolved parts, taken once per line (FO1, C1, C2): an absolute `HOME`, or the
+    account's home when `HOME` is unset. None for a relative `HOME`, any lookup or resolution failure, or `/`."""
+    home = os.environ.get("HOME")
     if home is None:
-        return ()
-    given = Path(os.path.abspath(home))
-    found = dict.fromkeys(spelling for spelling in (given, canonical_home(given)) if spelling is not None)
-    return tuple(sorted((spelling for spelling in found if spelling.parts[1:]), key=lambda p: -len(str(p))))
-
-
-def home_relative(path: Path, home: Path | None) -> str | None:
-    """`path` as `~` or `~/<below>` when it lies in `home`, escaped; None when there is no home or it lies
-    elsewhere, so the caller names no host path at all (FR-065). Both are compared as given: a caller passes
-    them resolved alike."""
-    if home is None or not home.parts[1:] or not path.is_relative_to(home):
-        return None
-    below = path.relative_to(home).as_posix()
-    return escaped("~" if below == "." else f"~/{below}")
-
-
-@dataclass(frozen=True, slots=True)
-class _Scheme:
-    start: int
-    end: int
-    valid_absolute: bool
-
-
-@dataclass(frozen=True, slots=True)
-class _Token:
-    start: int
-    end: int
-    kept_end: int
-    scheme: _Scheme | None
-    nested: bool = False
-
-
-def _scheme_char(char: str) -> bool:
-    return char in _SCHEME_CHARS
-
-
-def _legacy_scheme(text: str, start: int, colon: int) -> bool:
-    return text[colon + 1 : colon + 2] in ("/", "\\") or text[start:colon].lower() in _SPECIAL_SCHEMES
-
-
-def _schemes(text: str, start: int, end: int) -> Iterator[_Scheme]:
-    """Find the earliest letter in each run, without rescanning suffixes."""
-    run = start
-    suffix = None
-    for index in range(start, end):
-        char = text[index]
-        if _scheme_char(char):
-            if suffix is None and char in ascii_letters:
-                suffix = index
-            continue
-        if char == ":":
-            if text.startswith("://", index, end):
-                # Even a missing scheme owns the separator and triggers the drops.
-                yield _Scheme(index if suffix is None else suffix, index + 3, suffix is not None)
-            elif suffix == run and _legacy_scheme(text, run, index):
-                yield _Scheme(run, index + 1, False)
-        run = index + 1
-        suffix = None
-
-
-def _tokens(text: str, origin: int) -> Iterator[_Token]:
-    """Each token of `text`. From a word's first `?` or `#` at or after `origin`, the line's first URL start, the
-    token holding it runs to the word's end and keeps nothing from that mark on; no later token of the word is
-    yielded."""
-    for word in _WORD.finditer(text):
-        start, end = max(word.start(), origin), word.end()
-        cut = _QUERY_OR_FRAGMENT.search(text, start, end) if start < end else None
-        for token in _TOKEN.finditer(text, *word.span()):
-            if cut is not None and cut.start() < token.end():
-                yield _token(text, token.start(), end, cut.start())
-                break
-            yield _token(text, token.start(), token.end(), token.end())
-
-
-def _token(text: str, start: int, end: int, kept_end: int) -> _Token:
-    schemes = _schemes(text, start, kept_end)
-    scheme = next(schemes, None)
-    nested = scheme is not None and next(schemes, None) is not None
-    return _Token(start, end, kept_end, scheme, nested)
-
-
-def redacted(text: str) -> str:
-    """Project URL and userinfo displays from the original line, with overlapping drops taking precedence."""
-    # A legacy slash/backslash or browser-special prefix can also precede split userinfo.
-    # Consume the same envelope, but never promote its post-@ text to a valid URL.
-    first = next(_schemes(text, 0, len(text)), None)
-    last_at = -1 if first is None else text.rfind("@", first.end)
-    tokens = _tokens(text, len(text) if first is None else first.start)
-    pieces: list[str] = []
-    done = 0
-    for token in tokens:
-        pieces.append(text[done : token.start])
-        if first is not None and last_at >= first.end and token.start <= first.start < token.end:
-            tail = token if last_at < token.end else next(item for item in tokens if last_at < item.end)
-            pieces.append(_joined_url(text, token, first, tail, last_at))
-            done = tail.end
-        else:
-            pieces.append(_ordinary_token(text, token))
-            done = token.end
-    pieces.append(text[done:])
-    return "".join(pieces)
-
-
-def _masked_prefix(text: str, start: int, end: int) -> str:
-    at = text.rfind("@", start, end)
-    if at < 0:
-        return text[start:end]
-    prefix = text[start:at]
-    return prefix[: len(prefix) - len(prefix.lstrip(_OPENERS))] + REDACTED + text[at:end]
-
-
-def _placeholder_after(text: str, start: int, url_start: int) -> str:
-    """The text of a token before its URL start, D5-masked, then the placeholder for the URL onward."""
-    return _masked_prefix(text, start, url_start) + REDACTED
-
-
-def _ordinary_token(text: str, token: _Token) -> str:
-    scheme = token.scheme
-    if scheme is None:
-        return _masked_prefix(text, token.start, token.kept_end)
-    if token.nested:
-        return _placeholder_after(text, token.start, scheme.start)
-    shown = _shown(text[scheme.start : token.kept_end])
-    if shown is None:
-        return _placeholder_after(text, token.start, scheme.start)
-    return _masked_prefix(text, token.start, scheme.start) + shown
-
-
-def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
-    # All indices still refer to original text: keep the original scheme prefix and the post-@ suffix that
-    # survived the query and fragment drop, which already ends `tail.kept_end`. Never retry a dropped suffix.
-    # Each fallback keeps the token's text before the first URL start, D5-masked.
-    fallback = _placeholder_after(text, token.start, first.start)
-    if not first.valid_absolute or token.scheme != first or last_at >= tail.kept_end - 1:
-        return fallback
-    start, end = last_at + 1, tail.kept_end
-    if text[start] == "/" or _MALFORMED_ESCAPE.search(text, first.end, last_at):
-        return fallback
-    if next(_schemes(text, start, end), None) is not None:
-        return fallback
-    shown = _shown(text[first.start : first.end] + text[start:end])
-    return fallback if shown is None else _masked_prefix(text, token.start, first.start) + shown
-
-
-def _shown(url: str) -> str | None:
-    body = url.rstrip(_CLOSERS)
-    # The first closing bracket of an IPv6 authority is URL syntax, not an external wrapper.
-    if url[len(body) :].startswith("]") and body.partition("://")[2].startswith("["):
-        body += "]"
-    rebuilt = _rebuilt(body) if _RFC_3986.fullmatch(body) else None
-    return None if rebuilt is None else rebuilt + url[len(body) :]
-
-
-def _rebuilt(url: str) -> str | None:
-    try:
-        parts = urlsplit(url)
-        if not parts.scheme or not _AUTHORITY.fullmatch(parts.netloc) or "@" in parts.path:
+        try:
+            home = pwd.getpwuid(os.getuid()).pw_dir
+        except (KeyError, OSError):
             return None
-        _ = parts.port  # Reject an invalid port even though no port is displayed.
-        host = _shown_host(parts.hostname or "", parts.netloc, parts.scheme)
-        if host is None:
-            return None
-        rebuilt = f"{url[: len(parts.scheme)]}://{host}{parts.path}"
-        again = urlsplit(rebuilt)
-        original_host = (parts.hostname or "").removesuffix(".")
-        if (again.scheme, again.hostname or "") == (parts.scheme, original_host):
-            return rebuilt
-    except ValueError:
-        pass  # urllib or ipaddress refused the URL; the error is never shown
-    return None
-
-
-def _shown_host(host: str, authority: str, scheme: str) -> str | None:
-    if not host:
-        return "" if scheme == "file" and not authority else None
-    if authority.startswith("["):
-        IPv6Address(host)
-        return f"[{host}]"
-    host = host.removesuffix(".")
-    labels = host.split(".")
-    if not all(_LABEL.fullmatch(label) for label in labels):
+    if not os.path.isabs(home):
         return None
-    if len(labels) == 4 and all(label.isdigit() for label in labels):
-        IPv4Address(host)
-    return host
+    parts = _strictly_resolved(PosixPath(home))
+    return parts if parts is not None and len(parts) > 1 else None
 
 
-def _home_texts(home: Path | None) -> list[str]:
-    """Each spelling of `home`, as given or resolved, as a path and percent-encoded as a `file:` URI writes it; the
-    longer first."""
-    paths = (os.fspath(spelling) for spelling in home_spellings(home))
-    texts = dict.fromkeys(text for path in paths for text in (path, quote(path)))
-    return sorted(texts, key=len, reverse=True)
+def _tail(host: HostPath, snapshot: tuple[str, ...] | None) -> tuple[str, ...] | None:
+    """The resolved parts below the home snapshot; None when refused, with no snapshot, or outside it."""
+    resolved = host._resolved
+    if resolved is None or snapshot is None or resolved[: len(snapshot)] != snapshot:
+        return None
+    return resolved[len(snapshot) :]
 
 
-def _home_shown(text: str, home: Path | None) -> str:
-    """`text` with the home folder's path, in each spelling `_home_texts` gives, written `~` wherever a path
-    starts and it stands whole: at the line's start, after whitespace, a quote, `=` or any other character no path
-    part holds, or at a `file:` URI's path start (`file:`, `file://`, `file://<host>`), and not followed by more
-    of a path part. So `/home/ann` is `~` in `/home/ann/x` and in `file:///home/ann/x`, and kept in `/home/anna`
-    and in `/x/home/ann`."""
-    for spelling in _home_texts(home):
-        pattern = re.compile(_PATH_START + re.escape(spelling) + _PATH_END)
-        text = pattern.sub(lambda found: f"{found['uri'] or ''}~", text)
-    return text
+def _name_text(name: Name, hit: bool) -> str:
+    if name._refused:
+        return REMOVED
+    shown = [
+        part.value if type(part) is Digest else REMOVED if hit else shown_component(part)
+        for part in name._parts
+    ]
+    if name._unwalked:
+        shown.append(REMOVED)
+    return "/".join(shown)
 
 
-def scrubbed(text: str, home: Path | None = None) -> str:
-    """One log line by the rules of a finding (FR-065): each URL in its known shape or the placeholder, no
-    SCP-like userinfo, the home folder as `~` in either spelling, escaped."""
-    return escaped(_home_shown(redacted(text), home))
+def _flag(value: object, snapshot: tuple[str, ...] | None) -> str:
+    return "true" if value is True else "false"
+
+
+def _count(value: object, snapshot: tuple[str, ...] | None) -> str:
+    assert type(value) is Count
+    number = value._value
+    return int.__repr__(number) if type(number) is int and 0 <= number <= _COUNT_MAX else REMOVED
+
+
+def _errno(value: object, snapshot: tuple[str, ...] | None) -> str:
+    assert type(value) is ErrnoName
+    name = value._value
+    return str.__str__(name) if type(name) is str and _ERRNO.fullmatch(name) else REMOVED
+
+
+def _digest(value: object, snapshot: tuple[str, ...] | None) -> str:
+    assert type(value) is Digest
+    return shown_component(value)
+
+
+def _name(value: object, snapshot: tuple[str, ...] | None) -> str:
+    assert type(value) is Name
+    return _name_text(value, hit=False)
+
+
+def _host(value: object, snapshot: tuple[str, ...] | None) -> str:
+    assert type(value) is HostPath
+    tail = _tail(value, snapshot)
+    if tail is None:
+        return REMOVED
+    return "/".join(("~", *map(shown_component, tail)))
+
+
+_RENDER: Final = {
+    bool: _flag,
+    Count: _count,
+    ErrnoName: _errno,
+    Digest: _digest,
+    Name: _name,
+    HostPath: _host,
+}
+
+
+def _enum(value: object) -> str:
+    assert isinstance(value, Enum)
+    text = value.value
+    return str.__str__(text) if type(text) is str and _ENUM_VALUE.fullmatch(text) else REMOVED
+
+
+def _field_text(value: object, hit: bool, snapshot: tuple[str, ...] | None) -> str:
+    kind = type(value)
+    if kind in APPROVED_ENUMS:
+        return _enum(value)
+    if hit and kind in _NAME_FIELDS:
+        return REMOVED
+    return _RENDER[kind](value, snapshot)
+
+
+def _rendered(spec: _Spec, values: tuple[object, ...], scan: _Scan, snapshot: tuple[str, ...] | None) -> str:
+    """The line from exact `str` pieces only: the registry's id and keys, and each field's rendered text."""
+    pieces = [spec.id]
+    removed = 0
+    for (key, _), value in zip(spec.fields, values, strict=True):
+        text = _field_text(value, scan.hit, snapshot)
+        removed += text.split("/").count(REMOVED)
+        pieces.append("=".join((key, text)))
+    if removed:
+        pieces.append("=".join((_REMOVED_FIELD, int.__repr__(removed))))
+    assert all(type(piece) is str for piece in pieces)
+    return "\t".join(pieces)
+
+
+def _shown(spec: _Spec, fields: Mapping[str, object]) -> str:
+    if type(spec) is not _Spec:
+        raise TypeError("a log message is a LogMessage member")
+    values = _validated(spec, fields)
+    scan = _scanned(values)
+    if scan.over:
+        return "\t".join((REMOVED, "=".join((_REMOVED_FIELD, int.__repr__(len(spec.fields) or 1)))))
+    return _rendered(spec, values, scan, _home_snapshot())
+
+
+def shown_line(message: LogMessage, fields: Mapping[str, object]) -> str:
+    """One log line (FR-065): `message`'s id, then a TAB and `key=value` for each declared key in order, then
+    `removed=<count>` when anything was shown as `REMOVED`. A row's hit in any name, alone or read together
+    with the line's other name, removes every name of the line; a scan past its work bound removes the whole
+    line. A call that doesn't match the message's declared keys and types raises `TypeError`."""
+    if type(message) is not LogMessage:
+        raise TypeError("a log message is a LogMessage member")
+    return _shown(message.value, fields)
+
+
+# --- the finding route ------------------------------------------------------------------------------------
+
+
+def shown_name(name: Name) -> str:
+    """A name, one component at a time, joined by `/` (FR-065). A row's hit in its words, alone or read
+    together, removes every component but a digest; a name that is, as a whole, no project-relative words is one
+    `REMOVED`, and a refusal's unwalked words are one `REMOVED`."""
+    if type(name) is not Name:
+        raise TypeError("a name is a Name")
+    scan = _scanned((name,))
+    return _name_text(name, scan.hit or scan.over)
+
+
+def shown_host_path(host: HostPath, below: Name | None = None) -> str | None:
+    """`host`, then `below`, as `~/<components>` when `host`'s strictly resolved path lies under the home
+    folder's strictly resolved snapshot (FO1, FO2, C1, C2); None elsewhere, on any failure, for an inexact
+    type, and for a refused `below`, so the finding names no host path."""
+    if type(host) is not HostPath or (below is not None and (type(below) is not Name or below._refused)):
+        return None
+    tail = _tail(host, _home_snapshot())
+    if tail is None:
+        return None
+    scan = _scanned((host,) if below is None else (host, below))
+    blocked = scan.hit or scan.over
+    shown = [REMOVED if blocked else shown_component(part) for part in tail]
+    if below is not None:
+        shown.append(_name_text(below, blocked))
+    return "/".join(("~", *shown))
