@@ -10,7 +10,9 @@ it adds itself to `ALLOWED` here, with the bead that reviewed it.
 
 An import site is any `import` of the module, any `from` import of it or of its names through
 `benchhand_core.storage`, a relative import that resolves to either, or a string that names the module, as
-`importlib.import_module` takes it or as a path to its file. A dynamic import, `__import__`,
+`importlib.import_module` takes it or as a path to its file. A name that a storage module binds to the log writer,
+its names or its module, through any chain of storage modules, aliases and assignments (`storage_bindings`, a
+fixed point), counts as the log's name: taking it from that module is an import site too. A dynamic import, `__import__`,
 `importlib.import_module`, `importlib.util.find_spec` or `importlib.util.resolve_name`, is one too when its literal
 arguments resolve to the module or to its names through the package, or when any argument that decides the module
 is no literal, unless `COMPUTED` lists that call as reviewed; so is any other use of one of those functions, bound
@@ -25,7 +27,7 @@ from __future__ import annotations
 
 import ast
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -83,26 +85,111 @@ def _absolute(node: ast.ImportFrom, package: list[str]) -> str:
     return ".".join([*base, *([node.module] if node.module else [])])
 
 
-def _imports_log(node: ast.AST, package: list[str]) -> bool:
+def _imports_log(node: ast.AST, package: list[str], bindings: Bindings) -> bool:
     if isinstance(node, ast.Import):
-        return any(alias.name == MODULE or alias.name.startswith(f"{MODULE}.") for alias in node.names)
+        return any(_is_log(alias.name) for alias in node.names)
     if isinstance(node, ast.ImportFrom):
         module = _absolute(node, package)
-        if module == MODULE or module.startswith(f"{MODULE}."):
-            return True
         if module == "importlib" and any(alias.name in DYNAMIC and alias.asname for alias in node.names):
             return True  # a dynamic importer bound to another name hides its calls
-        return module == PACKAGE and any(alias.name in NAMES for alias in node.names)
+        return _logs_module(module, {alias.name for alias in node.names}, bindings)
     if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
         return False
     return MODULE in node.value or MODULE_PATH in node.value or node.value in DYNAMIC
 
 
-def _logs_module(module: str, names: set[str] | None) -> bool:
-    """Whether importing `module`, taking `names` from it (None: names no literal gives), imports the log."""
-    if module == MODULE or module.startswith(f"{MODULE}."):
+def _logs_module(module: str, names: set[str] | None, bindings: Bindings) -> bool:
+    """Whether importing `module`, taking `names` from it (None: names no literal gives), imports the log: the
+    module itself, a name `module` binds to the log writer (`bindings`), or the log module as a submodule."""
+    if _is_log(module):
         return True
-    return module == PACKAGE and (names is None or bool(names & NAMES))
+    held = bindings.get(module, frozenset()) | (NAMES if module == PACKAGE else frozenset())
+    if names is None:
+        return bool(held)
+    return bool(names & held) or ("*" in names and bool(held)) or any(_is_log(f"{module}.{n}") for n in names)
+
+
+def _is_log(module: str) -> bool:
+    return module == MODULE or module.startswith(f"{MODULE}.")
+
+
+Bindings = Mapping[str, frozenset[str]]
+"""For each storage module, the names it binds to the log writer, its names or its module."""
+_Edge = tuple[str, str, str, str]
+"""A binding in a storage module: (module, local name, source module, source name). The source name is `""` for
+the source module itself and `*` for a star import."""
+
+
+def _in_storage(path: Path) -> bool:
+    parts = path.parts
+    return any(parts[index : index + 2] == ("benchhand_core", "storage") for index in range(len(parts) - 1))
+
+
+def storage_files(root: Path) -> Iterator[Path]:
+    """Each Python file below a `benchhand_core/storage/` folder of `root`, outside the skipped folders."""
+    for folder, folders, files in os.walk(root):
+        folders[:] = sorted(name for name in folders if name not in SKIPPED)
+        if _in_storage(Path(folder)):
+            yield from (Path(folder) / name for name in sorted(files) if name.endswith(".py"))
+
+
+def _base_name(node: ast.expr) -> str | None:
+    """The name an expression reads, through attributes: `logs` for `logs.StorageLog`; None for anything else."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _node_edges(node: ast.AST, module: str, package: list[str]) -> Iterator[_Edge]:
+    if isinstance(node, ast.Import):
+        yield from ((module, alias.asname, alias.name, "") for alias in node.names if alias.asname)
+    elif isinstance(node, ast.ImportFrom):
+        source = _absolute(node, package)
+        for alias in node.names:
+            yield module, alias.asname or alias.name, source, alias.name
+    elif isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+        name = _base_name(node.value)
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if name is not None:
+            yield from (
+                (module, target.id, module, name) for target in targets if isinstance(target, ast.Name)
+            )
+
+
+def _edges(root: Path, path: Path) -> Iterator[_Edge]:
+    package = _package(root, path)
+    module = ".".join(package if path.stem == "__init__" else [*package, path.stem])
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+        yield from _node_edges(node, module, package)
+
+
+def _bound(edge: _Edge, bound: dict[str, set[str]]) -> set[str]:
+    """The names `edge` binds to the log writer, given what each module binds so far."""
+    _, local, source, name = edge
+    held = bound.get(source, set())
+    if name == "*":
+        return {item for item in held if not item.startswith("_")} | (
+            set(NAMES) if _is_log(source) else set()
+        )
+    if _is_log(source) or (name and _is_log(f"{source}.{name}")) or name in held:
+        return {local}
+    return set()
+
+
+def storage_bindings(root: Path) -> Bindings:
+    """What each storage module below `root` binds to the log writer, followed through every chain of
+    re-exports, aliases and assignments to a fixed point. A name a module takes from the log module is bound."""
+    edges = [edge for path in storage_files(root) for edge in _edges(root, path)]
+    bound: dict[str, set[str]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for edge in edges:
+            names = _bound(edge, bound) - bound.setdefault(edge[0], set())
+            if names:
+                bound[edge[0]] |= names
+                changed = True
+    return {module: frozenset(names) for module, names in bound.items() if names}
 
 
 def _literal(node: ast.expr | None) -> str | None:
@@ -183,7 +270,7 @@ def _literal_locals(node: ast.expr | None) -> bool:
     return _literal_dict(node) is not None
 
 
-def _dunder_import(call: ast.Call, package: list[str]) -> bool:
+def _dunder_import(call: ast.Call, package: list[str], bindings: Bindings) -> bool:
     """`__import__(name, globals, locals, fromlist, level)`: an import site unless its literals resolve elsewhere.
     A relative one resolves against the package its `globals` names, as Python's own resolution does."""
     name, level = _literal(_argument(call, 0, "name")), _argument(call, 4, "level")
@@ -199,10 +286,10 @@ def _dunder_import(call: ast.Call, package: list[str]) -> bool:
         if anchor is None or not _literal_locals(_argument(call, 2, "locals")):
             return True
         module = _relative(name, depth, anchor)
-    return _logs_module(module, _literal_names(_argument(call, 3, "fromlist")))
+    return _logs_module(module, _literal_names(_argument(call, 3, "fromlist")), bindings)
 
 
-def _import_module(call: ast.Call) -> bool:
+def _import_module(call: ast.Call, bindings: Bindings) -> bool:
     """`importlib.import_module(name, package)`: an import site unless its literals resolve elsewhere."""
     name, anchor = _literal(_argument(call, 0, "name")), _argument(call, 1, "package")
     if name is None or (anchor is not None and _literal(anchor) is None):
@@ -211,7 +298,7 @@ def _import_module(call: ast.Call) -> bool:
     if dots:
         base = (_literal(anchor) or "").split(".")
         name = ".".join([*base[: len(base) - dots + 1], name[dots:]])
-    return _logs_module(name, set())
+    return _logs_module(name, set(), bindings)
 
 
 def _dynamic(node: ast.AST) -> str | None:
@@ -223,7 +310,7 @@ def _dynamic(node: ast.AST) -> str | None:
     return None
 
 
-def _dynamic_sites(tree: ast.AST, rel: str, package: list[str]) -> Iterator[ast.AST]:
+def _dynamic_sites(tree: ast.AST, rel: str, package: list[str], bindings: Bindings) -> Iterator[ast.AST]:
     """Each dynamic import in `tree` that is an import site, and each use of a dynamic importer but a call."""
     called: set[int] = set()
     for node in ast.walk(tree):
@@ -233,20 +320,26 @@ def _dynamic_sites(tree: ast.AST, rel: str, package: list[str]) -> Iterator[ast.
         argument = _argument(node, 0, "name")
         if argument is not None and (rel, ast.unparse(argument)) in COMPUTED:
             continue
-        if _dunder_import(node, package) if kind == "__import__" else _import_module(node):
+        if (
+            _dunder_import(node, package, bindings)
+            if kind == "__import__"
+            else _import_module(node, bindings)
+        ):
             yield node
     yield from (node for node in ast.walk(tree) if _dynamic(node) is not None and id(node) not in called)
 
 
 def import_sites(root: Path) -> list[str]:
-    """Each `path:line` below `root` that imports the log writer, outside `benchhand_core/storage/`."""
+    """Each `path:line` below `root` that imports the log writer, outside `benchhand_core/storage/`, directly or
+    through a name a storage module re-exports (`storage_bindings`)."""
     sites: list[str] = []
+    bindings = storage_bindings(root)
     for path in python_files(root):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         package = _package(root, path)
         rel = path.relative_to(root).as_posix()
-        lines = [node for node in ast.walk(tree) if _imports_log(node, package)]
-        lines.extend(_dynamic_sites(tree, rel, package))
+        lines = [node for node in ast.walk(tree) if _imports_log(node, package, bindings)]
+        lines.extend(_dynamic_sites(tree, rel, package, bindings))
         sites.extend(f"{rel}:{getattr(node, 'lineno', 0)}" for node in lines if rel not in ALLOWED)
     return sorted(set(sites))
 
@@ -334,6 +427,81 @@ def test_a_literal_dynamic_import_of_another_module_is_no_site(tmp_path: Path) -
     )
     root = _tree(tmp_path, {"packages/core/src/benchhand_core/flow/edge.py": source})
     assert import_sites(root) == []
+
+
+_STORE = "packages/core/src/benchhand_core/storage"
+_EDGE = "packages/core/src/benchhand_core/flow/edge.py"
+
+
+@pytest.mark.parametrize(
+    ("chain", "source"),
+    [
+        (
+            {"state.py": "from benchhand_core.storage.logs import StorageLog\n"},
+            "from ..storage.state import StorageLog\n",
+        ),
+        (
+            {
+                "state.py": "from .logs import create_log as made\n",
+                "paths.py": "from .state import made as opened\n",
+            },
+            "from benchhand_core.storage.paths import opened\n",
+        ),
+        (
+            {
+                "state.py": "from . import logs\n",
+                "paths.py": "from benchhand_core.storage.state import logs as text\n",
+            },
+            "from benchhand_core.storage.paths import text\n",
+        ),
+        (
+            {"state.py": "import benchhand_core.storage.logs as text\nWriter = text.StorageLog\n"},
+            "from benchhand_core.storage.state import Writer\n",
+        ),
+        (
+            {"state.py": "from .logs import StorageLog\n", "paths.py": "from .state import *\n"},
+            "from benchhand_core.storage.paths import StorageLog\n",
+        ),
+        ({"state.py": "from .logs import *\n"}, "from benchhand_core.storage.state import create_log\n"),
+        (
+            {
+                "state.py": "from .logs import StorageLog\n",
+                "__init__.py": "from .state import StorageLog as Log\n",
+            },
+            "from benchhand_core.storage import Log\n",
+        ),
+        (
+            {"state.py": "from .logs import StorageLog\n", "paths.py": "from .state import StorageLog\n"},
+            "from benchhand_core.storage.paths import *\n",
+        ),
+        (
+            {"state.py": "from .logs import StorageLog\n"},
+            "log = __import__('benchhand_core.storage.state', fromlist=['StorageLog'])\n",
+        ),
+        (
+            {"state.py": "from .logs import StorageLog\n"},
+            "names = ['x']\nlog = __import__('benchhand_core.storage.state', fromlist=names)\n",
+        ),
+    ],
+)
+def test_a_reexport_through_a_storage_module_is_a_site(
+    tmp_path: Path, chain: dict[str, str], source: str
+) -> None:
+    """A name a storage module binds to the log writer, through any chain of storage modules, aliases and
+    assignments, is followed to its definition: taking it from outside storage is an import site."""
+    files = {f"{_STORE}/{name}": text for name, text in chain.items()}
+    root = _tree(tmp_path, {**files, _EDGE: source})
+    assert import_sites(root) == [f"{_EDGE}:{source.count(chr(10))}"]
+
+
+def test_a_storage_module_that_reexports_another_name_is_no_site(tmp_path: Path) -> None:
+    files = {
+        f"{_STORE}/logs.py": "from .privacy import Text\n",
+        f"{_STORE}/state.py": "from .logs import StorageLog\nfrom .paths import Folder\nError = OSError\n",
+        f"{_STORE}/paths.py": "class Folder: ...\n",
+        _EDGE: "from benchhand_core.storage.state import Folder, Error\nfrom benchhand_core.storage.paths import Folder\n",
+    }
+    assert import_sites(_tree(tmp_path, files)) == []
 
 
 def test_only_the_reviewed_computed_import_of_a_file_is_allowed(tmp_path: Path) -> None:
