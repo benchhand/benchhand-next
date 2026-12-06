@@ -66,8 +66,6 @@ class LogMessage(Enum):
 
     log_opened = "storage.log_opened"
     path_refused = "storage.path_refused"
-    state_reset = "storage.state_reset"
-    job_output = "job.output"
 
 
 APPROVED_ENUMS: Final[frozenset[type[Enum]]] = frozenset({Severity})

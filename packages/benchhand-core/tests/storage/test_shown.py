@@ -4,9 +4,10 @@
 
 """Whole-field, positive-shape rendering (spec 003, FR-065; bhn-gqey.3; CWE-532).
 
-Each round-4 recipe and medium, through the three surfaces: `StorageLog.write`, a `storage.paths` refusal and a
-`storage.state` finding. Then the cross-field verdict (G1), layout digests (G2), `removed=<count>` (Q2), host
-paths outside the home folder (Q4), and properties over neighbour classes. Every credential-shaped value is built
+Each round-4 recipe, through the three surfaces: `StorageLog.write` (as a name field, the writer having no free
+text since phase 4), a `storage.paths` refusal and a `storage.state` finding. Then the cross-field verdict (G1),
+layout digests (G2), `removed=<count>` (Q2), host path fields, and properties over neighbour classes. Every
+credential-shaped value is built
 at run time from neutral fragments; the marker is joined at run time too.
 """
 
@@ -67,10 +68,6 @@ RECIPES: dict[str, str] = {
     "c7-attributes-uneven": f'  value="{MARK}"\n x="ordinary"\n  key="ClearText"+("{_LOGIN[:4]}"+"{_LOGIN[4:]}")',
     "c8-ligature-vendor": f"\ufb02ickr={MARK}",
     "c9-yaml-tag-before-secret": f"kind: !!str Secret\ndata:\n  db: {MARK}",
-}
-MEDIUMS: dict[str, str] = {
-    "m2-hockey-puck": "hockey" + "Puck=" + "assembly",
-    "m3-private-use": "a \ue000 b",
 }
 
 
