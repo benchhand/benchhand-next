@@ -17,6 +17,7 @@ from pathlib import Path
 
 import platformdirs
 import pytest
+from benchhand_core.jobs.journal import JOBS_TABLE
 from benchhand_core.storage import ProjectLayout, state
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.state import (
@@ -104,14 +105,6 @@ def _tables(database: StateDatabase) -> set[str]:
     return {name for (name,) in rows}
 
 
-def _user_version(path: Path) -> int:
-    connection = sqlite3.connect(path)
-    try:
-        return connection.execute("PRAGMA user_version").fetchone()[0]
-    finally:
-        connection.close()
-
-
 # The open and the registry.
 
 
@@ -128,7 +121,6 @@ def test_a_fresh_database_is_wal_with_the_registered_tables(
     assert _tables(database) == {"objects_index", "object_uses", "leases", "staged_results"}
     assert database.tables == tuple(schema.name for schema in STORAGE_TABLES)
     assert not any("audit" in name for name in _tables(database))
-    assert _user_version(database.path) == storage_registry().schema_version
 
 
 def test_a_good_open_lists_the_anchored_path(project: Path, opened: list[StateOpening]) -> None:
@@ -174,12 +166,10 @@ def test_an_owner_learns_from_the_registry_whether_the_database_is_available(
         registry.register(TableSchema("late", ("CREATE TABLE late (x TEXT) STRICT",)))
 
 
-def test_changing_a_table_changes_the_schema_version() -> None:
-    """R11: the user_version covers every registered table, so a changed table means a fresh file."""
-    changed = TableSchema("leases", ("CREATE TABLE leases (subject TEXT PRIMARY KEY) STRICT",))
-    others = [schema for schema in STORAGE_TABLES if schema.name != "leases"]
-    assert TableRegistry([*others, changed]).schema_version != storage_registry().schema_version
-    assert TableRegistry(reversed(STORAGE_TABLES)).schema_version == storage_registry().schema_version
+def test_a_table_schema_is_disposable_unless_registered_as_kept() -> None:
+    """FR-040: spec 003's tables are disposable; spec 004's `jobs` is kept."""
+    assert not any(schema.kept for schema in STORAGE_TABLES)
+    assert JOBS_TABLE.kept
 
 
 @pytest.mark.parametrize(
@@ -223,19 +213,10 @@ def _record_file(project: Path) -> Path:
     return record
 
 
-def _unknown_version(path: Path) -> None:
-    connection = sqlite3.connect(path)
-    connection.execute("CREATE TABLE leftover (x)")
-    connection.execute("PRAGMA user_version = 7")
-    connection.commit()
-    connection.close()
-
-
 def _corrupt_pages(path: Path) -> None:
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE filler (x)")
     connection.executemany("INSERT INTO filler VALUES (?)", [("x" * 500,) for _ in range(400)])
-    connection.execute(f"PRAGMA user_version = {storage_registry().schema_version}")
     connection.commit()
     connection.close()
     data = bytearray(path.read_bytes())
@@ -243,12 +224,13 @@ def _corrupt_pages(path: Path) -> None:
     path.write_bytes(bytes(data))
 
 
-def _bad_freelist(path: Path) -> None:
+def _bad_freelist(path: Path, *, wal: bool = False) -> None:
     """A header freelist count that the pages don't match: quick_check reports rows rather than raising."""
     connection = sqlite3.connect(path)
+    if wal:
+        connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("CREATE TABLE filler (x)")
     connection.executemany("INSERT INTO filler VALUES (?)", [("x" * 500,) for _ in range(400)])
-    connection.execute(f"PRAGMA user_version = {storage_registry().schema_version}")
     connection.commit()
     connection.close()
     data = bytearray(path.read_bytes())
@@ -258,8 +240,8 @@ def _bad_freelist(path: Path) -> None:
 
 @pytest.mark.parametrize(
     "damage",
-    [_torn, _unknown_version, _corrupt_pages, _bad_freelist],
-    ids=["torn", "version", "pages", "freelist"],
+    [_torn, _corrupt_pages, _bad_freelist],
+    ids=["torn", "pages", "freelist"],
 )
 def test_a_bad_file_is_replaced_and_reported_as_info(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], damage: Callable[[Path], None]
@@ -283,7 +265,7 @@ def test_a_bad_file_is_replaced_and_reported_as_info(
     database = _database(opening)
     assert _codes(opening) == [("state.reset", "info")]
     assert opening.findings[0].path == ".benchhand/state.sqlite"
-    assert "leftover" not in _tables(database) and "filler" not in _tables(database)
+    assert "filler" not in _tables(database)
     assert database.connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     # The fresh open found the new file alone: the stale sidecars went with the old one.
     assert seen[-1] == ["state.sqlite"]
@@ -328,6 +310,185 @@ def test_a_deleted_database_costs_nothing_but_a_fresh_file(project: Path, opened
     second = _open(opened, project)
     assert second.findings == ()
     assert _database(second).connection.execute("SELECT count(*) FROM object_uses").fetchone() == (0,)
+
+
+# Kept and disposable tables, and a reset on confirmed corruption only (FR-040, FR-041).
+
+_KEY = "sweep:LMP-0003:7f1c"
+_BUMPED_LEASES = TableSchema(
+    "leases", ("CREATE TABLE leases (subject TEXT PRIMARY KEY, token TEXT NOT NULL) STRICT",)
+)
+
+
+def _journal_registry(*changed: TableSchema) -> TableRegistry:
+    """Spec 003's tables and spec 004's kept `jobs`, each `changed` table in place of the one of its name."""
+    by_name = {schema.name: schema for schema in changed}
+    return TableRegistry(by_name.get(schema.name, schema) for schema in (*STORAGE_TABLES, JOBS_TABLE))
+
+
+def _with_keyed_job(opened: list[StateOpening], project: Path) -> Path:
+    """The project's database with a job that holds the claim of `_KEY`, and a lease row."""
+    database = _database(_open(opened, project, registry=_journal_registry()))
+    database.connection.execute("INSERT INTO jobs VALUES ('job000000001', ?, 'queued', NULL, '{}')", (_KEY,))
+    database.connection.execute("INSERT INTO leases VALUES ('subject', 'token', 1, 'start', 'host', 0, 0)")
+    database.close()
+    return database.path
+
+
+def _job_claims(path: Path) -> list[str]:
+    """The claims in `path`'s `jobs` table, read from the table itself and past schema entries a truncated copy
+    can't resolve."""
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA writable_schema = ON")
+        return [key for (key,) in connection.execute("SELECT claim_key FROM jobs NOT INDEXED")]
+    finally:
+        connection.close()
+
+
+def _table_sql(path: Path, table: str) -> str:
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute("SELECT sql FROM sqlite_schema WHERE name = ?", (table,)).fetchone()[0]
+    finally:
+        connection.close()
+
+
+def test_a_keyed_job_survives_a_version_bump_on_a_disposable_table(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """FR-041: the changed disposable table alone is dropped and created again; no reset, and `jobs` and the other
+    tables keep their rows."""
+    path = _with_keyed_job(opened, project)
+    inode = path.stat().st_ino
+    opening = _open(opened, project, registry=_journal_registry(_BUMPED_LEASES))
+    database = _database(opening)
+    assert opening.findings == ()
+    assert database.connection.execute("SELECT * FROM leases").fetchall() == []
+    assert _table_sql(path, "leases") == _BUMPED_LEASES.statements[0]
+    assert _job_claims(path) == [_KEY]
+    assert path.stat().st_ino == inode and not _kept_copies(path.parent)
+
+
+def test_a_kept_table_at_another_version_is_refused_and_kept(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """FR-040, FR-041: a kept table whose statements differ is never dropped. The open refuses with a named
+    warning, its write rolls back, the disposable change in it included, and the file stays as it was."""
+    path = _with_keyed_job(opened, project)
+    inode = path.stat().st_ino
+    changed = TableSchema("jobs", ("CREATE TABLE jobs (job_id TEXT PRIMARY KEY NOT NULL) STRICT",), kept=True)
+    opening = _open(opened, project, registry=_journal_registry(_BUMPED_LEASES, changed))
+    _refusal(opening, StateUnavailableReason.kept_table_changed)
+    assert _codes(opening) == [("state.kept_table_changed", "warning")]
+    assert "jobs table" in opening.findings[0].message
+    assert _job_claims(path) == [_KEY]
+    assert _table_sql(path, "leases") != _BUMPED_LEASES.statements[0]
+    assert path.stat().st_ino == inode and not _kept_copies(path.parent)
+
+
+def test_a_timed_out_check_keeps_the_file_and_its_jobs(project: Path, opened: list[StateOpening]) -> None:
+    """A quick_check past its deadline is no evidence: the file is neither reset nor changed, its changed
+    disposable table included."""
+    path = _with_keyed_job(opened, project)
+    inode = path.stat().st_ino
+    limits = state.StateLimits(busy_timeout_s=0.2, quick_check_s=0.0)
+    opening = _open(opened, project, registry=_journal_registry(_BUMPED_LEASES), limits=limits)
+    _refusal(opening, StateUnavailableReason.check_timeout)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    assert _job_claims(path) == [_KEY]
+    assert _table_sql(path, "leases") != _BUMPED_LEASES.statements[0]
+    assert path.stat().st_ino == inode and not _kept_copies(path.parent)
+
+
+def test_a_corrupt_database_is_moved_aside_with_its_wal_and_shm(
+    project: Path, tmp_path: Path, opened: list[StateOpening]
+) -> None:
+    """FR-041: a file that isn't a database is moved aside with its real `-wal` and `-shm`; the WAL, which holds
+    no first page that could stand in for the torn one, keeps its bytes."""
+    live = tmp_path / "live.sqlite"
+    writer = sqlite3.connect(live, isolation_level=None)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("CREATE TABLE filler (x)")
+    writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    writer.execute("INSERT INTO filler VALUES ('x')")
+    wal = Path(f"{live}-wal").read_bytes()
+    shm = Path(f"{live}-shm").read_bytes()
+    writer.close()
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    torn = path.read_bytes()
+    path.with_name("state.sqlite-wal").write_bytes(wal)
+    path.with_name("state.sqlite-shm").write_bytes(shm)
+    opening = _open(opened, project)
+    _database(opening)
+    assert _codes(opening) == [("state.reset", "info")]
+    (kept,) = {name for name in _kept_copies(path.parent) if name.endswith("Z")}
+    assert kept in opening.findings[0].message
+    assert (path.parent / kept).read_bytes() == torn
+    assert (path.parent / f"{kept}-wal").read_bytes() == wal
+    assert (path.parent / f"{kept}-shm").is_file()
+
+
+def _corrupt_filler(path: Path) -> None:
+    """Pages past the job's: a filler table's last pages overwritten."""
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE filler (x)")
+    connection.executemany("INSERT INTO filler VALUES (?)", [("x" * 500,) for _ in range(400)])
+    connection.commit()
+    connection.close()
+    data = bytearray(path.read_bytes())
+    data[-4096 * 4 :] = b"\xff" * (4096 * 4)
+    path.write_bytes(bytes(data))
+
+
+def _truncated_after_jobs(path: Path) -> None:
+    """The file cut short after the `jobs` table's root page, so its indexes point past the end."""
+    connection = sqlite3.connect(path)
+    (root,) = connection.execute("SELECT rootpage FROM sqlite_schema WHERE name = 'jobs'").fetchone()
+    connection.close()
+    os.truncate(path, root * 4096)
+
+
+@pytest.mark.parametrize("damage", [_corrupt_filler, _truncated_after_jobs], ids=["pages", "truncated"])
+def test_a_reset_of_a_file_with_jobs_reports_them_lost_once(
+    project: Path, opened: list[StateOpening], damage: Callable[[Path], None]
+) -> None:
+    """FR-041: the jobs held only in the moved-aside file are reported once, as `jobs.journal_reset`, with the
+    kept copy's name; the copy still holds them."""
+    path = _with_keyed_job(opened, project)
+    damage(path)
+    opening = _open(opened, project, registry=_journal_registry())
+    assert _codes(opening) == [("state.reset", "info"), ("jobs.journal_reset", "info")]
+    (kept,) = {name for name in _kept_copies(path.parent) if name.endswith("Z")}
+    assert "held 1 job;" in opening.findings[1].message and kept in opening.findings[1].message
+    assert _database(opening).connection.execute("SELECT count(*) FROM jobs").fetchone() == (0,)
+    _database(opening).close()
+    assert _job_claims(path.parent / kept) == [_KEY]
+    assert _open(opened, project, registry=_journal_registry()).findings == ()
+
+
+def test_a_reset_is_skipped_while_another_connection_holds_the_file(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """FR-041: a file that fails its check twice is moved aside only when `BEGIN EXCLUSIVE` on it succeeds; while
+    another connection holds it, the file is kept and the database unavailable. Once let go, the reset runs."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _bad_freelist(path, wal=True)
+    inode = path.stat().st_ino
+    holder = sqlite3.connect(path, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        opening = _open(opened, project)
+    finally:
+        holder.close()
+    _refusal(opening, StateUnavailableReason.locked)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    assert path.stat().st_ino == inode and not _kept_copies(path.parent)
+    assert _codes(_open(opened, project)) == [("state.reset", "info")]
 
 
 # The unavailable state.
@@ -422,7 +583,10 @@ def _foreign(project: Path) -> tuple[Path, Path, bytes]:
     elsewhere = f"{project.parent.resolve()}/someone-else\n"
     layout.state_project_file(state_dir).write_text(elsewhere)
     database = layout.moved_state_database(state_dir)
-    _unknown_version(database)
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE leftover (x)")
+    connection.commit()
+    connection.close()
     return state_dir, database, database.read_bytes()
 
 
@@ -808,20 +972,6 @@ def test_a_state_directory_that_cant_be_resolved_names_no_host_path(
     assert str(tmp_path.resolve()) not in text and str(tmp_path) not in text
 
 
-def test_an_unknown_version_is_reset_without_a_full_scan(project: Path, opened: list[StateOpening]) -> None:
-    """The version is read before quick_check, so a deadline that a scan would miss still resets the file."""
-    path = ProjectLayout(project).state_database
-    path.parent.mkdir()
-    connection = sqlite3.connect(path)
-    connection.execute("CREATE TABLE leftover (x)")
-    connection.executemany("INSERT INTO leftover VALUES (?)", [("x" * 200,) for _ in range(2000)])
-    connection.execute("PRAGMA user_version = 7")
-    connection.commit()
-    connection.close()
-    opening = _open(opened, project, limits=state.StateLimits(busy_timeout_s=0.2, quick_check_s=0.0))
-    assert _codes(opening)[0] == ("state.reset", "info")
-
-
 # The second review of PR #42: the reset's lock, write access before a reset, affirmative damage only,
 # one resolved override path and the page budget.
 
@@ -1087,16 +1237,15 @@ def test_an_open_gate_held_past_the_busy_timeout_is_unavailable(
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
-def test_a_read_only_wal_database_with_another_version_is_kept(
+def test_a_read_only_wal_database_with_a_changed_table_is_kept(
     project: Path, opened: list[StateOpening]
 ) -> None:
-    """SQLite falls back to read-only and still reads WAL; the write probe stops the reset first."""
+    """SQLite falls back to read-only and still reads WAL; the read-only file is refused before any table changes."""
     path = ProjectLayout(project).state_database
     path.parent.mkdir()
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("CREATE TABLE leftover (x)")
-    connection.execute("PRAGMA user_version = 7")
+    connection.execute("CREATE TABLE leases (x)")
     connection.commit()
     connection.close()
     before = path.read_bytes()
@@ -1107,7 +1256,7 @@ def test_a_read_only_wal_database_with_another_version_is_kept(
         path.chmod(0o600)
     _refusal(opening, StateUnavailableReason.read_only)
     assert _codes(opening) == [("state.unavailable", "info")]
-    assert path.read_bytes() == before and _user_version(path) == 7
+    assert path.read_bytes() == before
 
 
 def test_a_read_failure_behind_a_failed_check_is_unavailable_not_reset(

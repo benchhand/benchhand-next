@@ -559,11 +559,15 @@ seal the same label, merge them, and validate.
   job start needs the journal and is refused while it is unavailable (spec 004, FR-025). Deleting the file
   costs the jobs it held. Only storage resets the file (FR-041); no other service deletes or recreates it.
   (Source: ADR-0023 Decision 5, as ADR-0026 amends it; constitution VI.)
-- **FR-041**: A disposable table whose version differs MUST be dropped and recreated on its own. A file with
-  confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) MUST
-  be moved aside with its `-wal` and `-shm`, under the project lock and only when no other connection holds
-  it. A fresh file is then started, with `state.reset` naming the kept copy. Jobs held only in the old file
-  are reported once as `jobs.journal_reset`. Busy, locked, read-only, an open failure or a `quick_check`
+- **FR-041**: A table's version is the statements its owner registers. A disposable table whose statements in
+  the file differ MUST be dropped and recreated on its own, with no reset of the file. A kept table whose
+  statements differ MUST NOT be dropped: the open refuses with `state.kept_table_changed`, keeps the file
+  unchanged and the work runs without it. A file with confirmed corruption (`SQLITE_CORRUPT` or
+  `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) MUST be moved aside with its `-wal` and `-shm`,
+  under the project lock and only when no other connection holds it (`BEGIN EXCLUSIVE` succeeds, or the file
+  isn't a database). A version difference never resets the file. A fresh file is then started, with
+  `state.reset` naming the kept copy. Jobs held only in the old file
+  are reported once as `jobs.journal_reset`, with the kept copy's name. Busy, locked, read-only, an open failure or a `quick_check`
   timeout MUST leave the file in place, and the work runs without it. There is no crash and no exit 2.
   (Source: ADR-0023 Consequences, as ADR-0026 amends it; RULE-08.)
 - **FR-042**: `BENCHHAND_STATE_DIR` MUST move the database out of the project. Unset, the user state folder is

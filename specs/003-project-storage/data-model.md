@@ -261,7 +261,8 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `objects.absent` | error | the presence check before a freeze or release; names each artifact | FR-037 |
 | `objects.manifest_unreadable` | error | garbage collection, which then removes nothing | FR-035 |
 | `state.reset` | info | a database with confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) moved aside with its `-wal` and `-shm`, and a fresh file started; names the kept copy | FR-041 |
-| `jobs.journal_reset` | info | jobs held only in the moved-aside file, reported once | FR-041 |
+| `jobs.journal_reset` | info | jobs held only in the moved-aside file, reported once with the kept copy's name | FR-041 |
+| `state.kept_table_changed` | warning | a kept table, such as `jobs`, whose statements in the file differ from its owner's; never dropped, the file stays in place and the work runs without it | FR-041 |
 | `state.unavailable` | info | a busy, locked or read-only database, an open failure or a `quick_check` timeout; the file stays in place and the work runs without it | FR-041 |
 | `storage.state_unsafe` | superseded | not raised: storage makes no link, owner, mode or identity check on the database or its sidecars (FR-063, ADR-0026) | FR-063 |
 | `state.foreign_project` | info | a state subfolder that records another path, left unread | FR-042 |
@@ -282,10 +283,12 @@ other program reads them. Each is derivable, disposable or kept (FR-040).
 | `object_uses` | this spec | an object's sha256 and the project-relative path of each bundle or staged build that names it | derivable |
 | `staged_results` | this spec | a staged result's build digest, kind, subject and manifest sha256, the job id of the build, and when the writer published it | disposable: losing a row costs that check a rerun, never a false credit (FR-062) |
 
-Each disposable table carries its own schema version. A version that differs drops and recreates that table
-alone, and `jobs` is never dropped (FR-041). There is no `leases` table (FR-043). A file with confirmed
-corruption is moved aside with its `-wal` and `-shm`, and a fresh file starts; the kept copy holds the `jobs`
-rows (FR-041).
+Each table's schema version is the statements its owner registers, compared with the ones the file holds. A
+disposable table whose statements differ is dropped and created again on its own, with no reset of the file. A
+kept table whose statements differ is never dropped: the open refuses with `state.kept_table_changed`, rolls
+back, keeps the file and runs without it (FR-041). A table no registered owner names is left as it is. There is
+no `leases` table (FR-043). A file with confirmed corruption is moved aside with its `-wal` and `-shm`, and a
+fresh file starts; the kept copy holds the `jobs` rows, which `jobs.journal_reset` reports (FR-041).
 
 ## In-process entities, which are not wire shapes
 
@@ -298,7 +301,7 @@ above.
 | `SafeRoot` | one allowed root, with its listed access; a path is accepted only when it resolves inside the root, and a read opens regular files only | FR-063; research R16 is history |
 | `Budgets` | the byte, entry and depth limits, and a cancellation token | FR-064; research R17 |
 | `StateDatabase` or `StateUnavailable` | an open connection, or the reason none could be opened | research R11 |
-| `TableSchema` | a table's name and statements, registered by its owner, who learns from the registry whether the database is available | spec 004 registers `jobs` |
+| `TableSchema` | a table's name and statements, and whether it is kept, registered by its owner, who learns from the registry whether the database is available | spec 004 registers `jobs` as kept |
 | `UserFolders` | the user state folder and the user cache folder | FR-042; the edge passes `BENCHHAND_STATE_DIR` |
 | `ObjectStore` | `put`, `link_into`, `has`, `verify`, `collect` | a Protocol with one filesystem implementation; FR-034, FR-035; research R14. `put` returns no pin (research R4 is history) |
 | `StagedBuild` | job id, folder, manifest, build digest | research R5 |

@@ -2,14 +2,17 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The state database: one SQLite file of disposable rows (spec 003, FR-039 to FR-043, research R11).
+"""The state database: one SQLite file of disposable and kept tables (spec 003, FR-039 to FR-043, research R11).
 
-No table holds the only copy of anything (FR-040). So a file with positive evidence of damage, a corrupt or
-not-a-database error, a failed `quick_check` or another schema version, is moved aside to
-`state.sqlite.corrupt-<UTC stamp>` with its sidecars, and a fresh file started, under the project lock (FR-041).
-A reset deletes nothing, so a file it moves by mistake is still there under its new name. A file that is
-locked, read-only, can't be opened or checks too slowly leaves the work running without it, and is kept. Either
-way the open returns a state and findings, never an exception.
+Each table is disposable unless its owner registers it as kept; spec 004's `jobs` is kept (FR-040). A table's
+version is the statements that create it. A disposable table whose statements in the file differ is dropped and
+created again on its own; a kept one that differs is never dropped: the file is kept and the work runs without
+it (FR-041). Only confirmed corruption, a corrupt or not-a-database error or a `quick_check` that fails twice,
+moves the whole file aside to `state.sqlite.corrupt-<UTC stamp>` with its sidecars, and starts a fresh one, under
+the project lock and only when no other connection holds the file. A reset deletes nothing, so a file it moves
+by mistake is still there under its new name. A file that is locked, read-only, can't be opened or checks too
+slowly leaves the work running without it, and is kept. Either way the open returns a state and findings, never
+an exception.
 
 stdlib `sqlite3` opens `state.sqlite` by its path, through `connect`, in WAL mode (FR-039). The database's
 folder is resolved once inside its allowed root, the project or the state directory, and a state subfolder
@@ -25,8 +28,6 @@ from __future__ import annotations
 
 import errno
 import fcntl
-import hashlib
-import json
 import os
 import re
 import sqlite3
@@ -125,6 +126,7 @@ class StateUnavailableReason(StrEnum):
     read_only = "read_only"
     io_error = "io_error"
     check_timeout = "check_timeout"
+    kept_table_changed = "kept_table_changed"
     foreign_project = "foreign_project"
     inside_project = "inside_project"
     path_refused = "path_refused"
@@ -167,10 +169,15 @@ class StateOpening:
 
 @dataclass(frozen=True)
 class TableSchema:
-    """A table's name and the statements that create it, registered by the table's owner (FR-043)."""
+    """A table's name and the statements that create it, registered by the table's owner (FR-043).
+
+    The statements are the table's version. A disposable table is dropped and created again when the file holds
+    other statements for it; a `kept` one is never dropped (FR-040, FR-041).
+    """
 
     name: str
     statements: tuple[str, ...]
+    kept: bool = False
 
     def __post_init__(self) -> None:
         if not _TABLE_NAME.fullmatch(self.name):
@@ -195,8 +202,8 @@ class TableRegistry:
     """The one registry of the state database's tables (FR-043, ledger 004-M7).
 
     Each owner registers its table before the open, and learns from `available` whether the database is
-    open, or the reason it isn't. The file's `user_version` is the schema version of all registered tables,
-    so changing any table's statements changes it, and the next open starts a fresh file (FR-041).
+    open, or the reason it isn't. Each table is settled on its own (FR-041): a table the file lacks is created,
+    and one whose statements differ is created again, or refused when it is kept.
     """
 
     def __init__(self, schemas: Iterable[TableSchema] = ()) -> None:
@@ -216,13 +223,6 @@ class TableRegistry:
     def names(self) -> tuple[str, ...]:
         return tuple(self._schemas)
 
-    @property
-    def schema_version(self) -> int:
-        """A positive 31-bit digest of every registered table's name and statements."""
-        tables = sorted((schema.name, list(schema.statements)) for schema in self._schemas.values())
-        digest = hashlib.sha256(json.dumps(tables).encode()).digest()
-        return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF or 1
-
     def open(
         self,
         layout: ProjectLayout,
@@ -236,7 +236,7 @@ class TableRegistry:
         A caller that already holds the project lock passes it as `project_lock`, and a reset then runs under
         it instead of taking the lock again (FR-069).
         """
-        tables = _Tables(self.names, self.schema_version, tuple(self._statements()))
+        tables = _Tables(self.names, tuple(self._schemas.values()))
         try:
             location = _location(layout, state_dir)
         except _Refusal as refusal:
@@ -253,10 +253,6 @@ class TableRegistry:
         if self._state is None:
             raise RuntimeError("the state database has not been opened")
         return self._state
-
-    def _statements(self) -> Iterator[str]:
-        for schema in self._schemas.values():
-            yield from schema.statements
 
 
 # Spec 003's own tables (data-model.md, The state database's tables). Spec 004 registers `jobs` through
@@ -374,8 +370,7 @@ def _location(layout: ProjectLayout, state_dir: Path | None) -> _Location:
 @dataclass(frozen=True)
 class _Tables:
     names: tuple[str, ...]
-    version: int
-    statements: tuple[str, ...]
+    schemas: tuple[TableSchema, ...]
 
 
 # The outcomes that end an open attempt.
@@ -393,11 +388,10 @@ class _Refusal(Exception):
 class _ResetReason(StrEnum):
     unreadable = "it couldn't be read as a database"
     integrity = "it failed its integrity check"
-    version = "it has a schema version this benchhand doesn't know"
 
 
 class _Reset(Exception):
-    """Positive evidence of damage."""
+    """Confirmed corruption."""
 
     def __init__(self, reason: _ResetReason) -> None:
         super().__init__(reason.value)
@@ -465,6 +459,24 @@ def _state_reset(location: _Location, reason: _ResetReason, kept: str) -> Findin
         f" because {reason.value}."
     )
     return _finding(location, Severity.info, "state.reset", shown, message)
+
+
+def _journal_reset(location: _Location, kept: str, rows: int | None) -> Finding:
+    """The jobs a reset moved aside with the file: `rows` of them, or None when they couldn't be counted."""
+    shown = location.shown(location.name)
+    held = "jobs that couldn't be counted" if rows is None else f"{rows} job{'' if rows == 1 else 's'}"
+    message = f"{_where(location, shown)} held {held}; the job journal lost them, and {kept} keeps them."
+    return _finding(location, Severity.info, "jobs.journal_reset", shown, message)
+
+
+def _kept_table_changed(location: _Location, table: str) -> _Refusal:
+    shown = location.shown(location.name)
+    message = (
+        f"{_where(location, shown)} holds a {table} table that this benchhand defines differently. A kept"
+        " table is never dropped, so the file was kept and the work runs without the database."
+    )
+    finding = _finding(location, Severity.warning, "state.kept_table_changed", shown, message)
+    return _Refusal(StateUnavailableReason.kept_table_changed, finding)
 
 
 def _where(location: _Location, shown: str) -> str:
@@ -545,9 +557,16 @@ def connect(path: Path, busy_timeout_s: float) -> sqlite3.Connection:
         if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
             raise sqlite3.OperationalError("the database can't use WAL")
     except BaseException:
-        connection.close()
+        _close_as_found(connection)
         raise
     return connection
+
+
+def _close_as_found(connection: sqlite3.Connection) -> None:
+    """Close without the checkpoint SQLite makes at a last close, which copies the WAL into the file and deletes
+    it, so a file that failed its open, and its WAL, stay as they were found for a reset to keep (FR-041)."""
+    connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+    connection.close()
 
 
 def _contained(location: _Location, folder: Path, name: str) -> Path:
@@ -719,8 +738,11 @@ def _reset(
                 return _attempt(location, folder, tables, limits, gate_held=True)
             except _Reset as reset:
                 reason = reset.reason
+            jobs = _held_jobs(location, folder / location.name, limits)
             kept = _move_aside(location, folder)
             findings.append(_state_reset(location, reason, kept))
+            if jobs != 0:
+                findings.append(_journal_reset(location, kept, jobs))
             try:
                 return _attempt(location, folder, tables, limits, gate_held=True)
             except _Reset:
@@ -826,7 +848,7 @@ def _prepared(
     try:
         return _prepare(location, connection, tables, limits)
     except BaseException as exc:
-        connection.close()
+        _close_as_found(connection)
         if isinstance(exc, sqlite3.Error):
             raise _sqlite_outcome(location, exc) from None
         raise
@@ -850,7 +872,7 @@ def _confirm_damage(location: _Location, folder: Path, limits: StateLimits, *, g
             return
         raise outcome from None
     finally:
-        connection.close()
+        _close_as_found(connection)
     if rows is None or rows == [("ok",)]:
         raise _unavailable(location, StateUnavailableReason.io_error, shown)
     _read_whole(location, folder / location.name)
@@ -912,14 +934,11 @@ def _read_marker(location: _Location, marker: Path, cap: int) -> bytes | None:
 def _prepare(
     location: _Location, connection: sqlite3.Connection, tables: _Tables, limits: StateLimits
 ) -> tuple[Finding, ...]:
-    """The version, the integrity check, then the schema in one write that also proves the file writable."""
-    # The version first: a file this benchhand can't read is replaced without a full scan.
-    if connection.execute("PRAGMA user_version").fetchone()[0] not in (0, tables.version):
-        raise _Reset(_ResetReason.version)
+    """The integrity check, then each table settled in one write that also proves the file writable."""
     notes = _quick_check(location, connection, limits)
     connection.execute("BEGIN IMMEDIATE")
     try:
-        _settle_schema(connection, tables)
+        _settle_schema(location, connection, tables)
         connection.execute("COMMIT")
     finally:
         if connection.in_transaction:
@@ -958,24 +977,91 @@ def _check_rows(connection: sqlite3.Connection, limits: StateLimits) -> list[tup
     return _TIMED_OUT if time.monotonic() > deadline else rows
 
 
-def _settle_schema(connection: sqlite3.Connection, tables: _Tables) -> None:
-    """Inside the write: create the tables in a fresh file, refuse another version, and stamp this one."""
-    found = connection.execute("PRAGMA user_version").fetchone()[0]
-    if found == 0 and connection.execute("SELECT count(*) FROM sqlite_schema").fetchone()[0] == 0:
-        for statement in tables.statements:
-            # The owners' own DDL from their TableSchema constants; no value from outside reaches it.
+def _settle_schema(location: _Location, connection: sqlite3.Connection, tables: _Tables) -> None:
+    """Inside the write, each registered table on its own: created when the file lacks it, dropped and created
+    again when it is disposable and the file holds other statements for it, and refused when it is kept and
+    differs, which rolls the write back and keeps the file (FR-041). A table no registered owner names is left
+    as it is."""
+    for schema in tables.schemas:
+        found = _stored_statements(connection, schema.name)
+        if found == sorted(schema.statements):
+            continue
+        if found and schema.kept:
+            raise _kept_table_changed(location, schema.name)
+        # The owners' own names and DDL from their TableSchema constants; no value from outside reaches them.
+        connection.execute(_drop_statement(schema.name))
+        for statement in schema.statements:
             connection.execute(statement)
-    elif found != tables.version:
-        raise _Reset(_ResetReason.version)
-    # A write even when nothing changes, so a read-only file is found here and not by the first owner.
-    connection.execute(_stamp(tables.version))
+    # A write even when no table changes, so a file that can't be written is found by the open and not by the
+    # first owner. The header field it sets is no longer read.
+    connection.execute("PRAGMA user_version = 1")
 
 
-def _stamp(version: int) -> str:
-    """`PRAGMA user_version`, which takes no parameter, set to the registry's own 31-bit number."""
-    if not 0 < version < 2**31:
-        raise ValueError(f"a schema version is a positive 31-bit number, got {version!r}")
-    return f"PRAGMA user_version = {version:d}"
+def _drop_statement(table: str) -> str:
+    """`DROP TABLE`, which takes no parameter, for a registered name that matches `_TABLE_NAME`."""
+    if not _TABLE_NAME.fullmatch(table):
+        raise ValueError(f"a table name must match {_TABLE_NAME.pattern}, got {table!r}")
+    return f"DROP TABLE IF EXISTS {table}"
+
+
+def _stored_statements(connection: sqlite3.Connection, table: str) -> list[str]:
+    """The statements the file holds for `table` and its indexes, sorted; empty when it has no such table."""
+    rows = connection.execute(
+        "SELECT sql FROM sqlite_schema WHERE tbl_name = ? AND sql IS NOT NULL", (table,)
+    )
+    return sorted(sql for (sql,) in rows)
+
+
+def _held_jobs(location: _Location, database: Path, limits: StateLimits) -> int | None:
+    """Before a move-aside: `BEGIN EXCLUSIVE` on the damaged file, then the rows of its `jobs` table, which the
+    reset takes from the job journal. Busy means another connection holds the file, so the reset is skipped and
+    the file kept; a file that isn't a database can't be held, so the reset goes on. 0 when the file has no
+    `jobs` table, None when it has one whose rows can't be counted."""
+    try:
+        connection = sqlite3.connect(
+            f"file:{quote(os.fsdecode(database))}?mode=rw",
+            uri=True,
+            timeout=limits.busy_timeout_s,
+            isolation_level=None,
+        )
+    except sqlite3.Error as exc:
+        _raise_unless_damage(location, exc)
+        return 0
+    try:
+        # Schema entries that point past a truncated file's end are passed over, not refused, so a `jobs` table
+        # on intact pages is still found. Nothing here writes.
+        connection.execute("PRAGMA writable_schema = ON")
+        connection.execute("BEGIN EXCLUSIVE")
+        return _jobs_rows(connection)
+    except sqlite3.Error as exc:
+        _raise_unless_damage(location, exc)
+        return 0
+    finally:
+        _close_as_found(connection)
+
+
+def _raise_unless_damage(location: _Location, exc: sqlite3.Error) -> None:
+    """Raise the refusal of an SQLite error that isn't corruption, such as a busy file."""
+    outcome = _sqlite_outcome(location, exc)
+    if isinstance(outcome, _Refusal):
+        raise outcome from None
+
+
+def _jobs_rows(connection: sqlite3.Connection) -> int | None:
+    """The rows of the held file's `jobs` table, spec 004's journal, counted on the table itself, since its indexes
+    may be the damaged pages: 0 when its schema can't be read or has no such table."""
+    try:
+        found = connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'jobs'"
+        ).fetchone()
+    except sqlite3.Error:
+        return 0
+    if found is None:
+        return 0
+    try:
+        return connection.execute("SELECT count(*) FROM jobs NOT INDEXED").fetchone()[0]
+    except sqlite3.Error:
+        return None
 
 
 def _move_aside(location: _Location, folder: Path) -> str:
