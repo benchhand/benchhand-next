@@ -134,10 +134,11 @@ def last_release_tag(repo_root: Path) -> str | None:
     return result.strip() or None
 
 
-def check_against(repo_root: Path, base: str) -> list[ContractReport]:
-    """Compare the published contracts in the working tree with those at git revision ``base``."""
+def contracts_against(repo_root: Path, base: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(old, new)``: the published contracts at git revision ``base`` and in the working tree, keyed by
+    path below the schemas directory."""
     new = {contract.rel_path: contract.schema for contract in load_contracts(repo_root / SCHEMAS_OUT)}
-    return compare_contracts(_contracts_at(repo_root, base), new)
+    return _contracts_at(repo_root, base), new
 
 
 def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[ContractReport]:
