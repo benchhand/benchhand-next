@@ -28,8 +28,11 @@ from benchhand_contracts.models.config.limits_schema import LimitSource, LimitUn
 
 from benchhand_core.config.limit_owners import LIMIT_OWNERS
 from benchhand_core.config.lines import KeyPath
-from benchhand_core.config.load import SETTINGS_UNKNOWN_KEY, ConfigLayer
+from benchhand_core.config.load import ConfigLayer
 from benchhand_core.record.finding import Severity
+
+RECORD_TABLE = "record"
+"""The table whose every key a refusal leaves its limits unknown (``_leaves_unknown``)."""
 
 DEFAULT_CEILING_FACTOR = 16
 """An entry's ceiling is this many times its default unless it states its own (ADR-0024, decision 7)."""
@@ -339,9 +342,9 @@ def limit_refusals(
     2026-12-05). ``reads`` names the limits the reader reads. Each refusal is the loader's or the resolver's own finding, which names the file and the key and
     never quotes the value:
 
-    - a value or key the loader refused at the limit or below it, at the table or document that holds it, or a key
-      in that table its contract doesn't declare, quoted, wrong-typed, malformed or misspelt (PR #184 review r3),
-      from ``ConfigLayer.refusals`` (``_leaves_unknown``);
+    - a value or key the loader refused at the limit or below it, at the table or document that holds it, or
+      anywhere in the ``[record]`` table for a limit of that table, quoted, wrong-typed, malformed or misspelt
+      (PR #184 review r3), from ``ConfigLayer.refusals`` (``_leaves_unknown``);
     - a value the resolver refused as out of the limit's range, from ``ResolvedLimits.by_limit``.
 
     Each is matched by its key path or limit name, never by a finding's text. A project's raise that FR-074
@@ -353,7 +356,7 @@ def limit_refusals(
         finding
         for layer in layers
         for parts, finding in layer.refusals
-        if any(_leaves_unknown(parts, finding, entry.key_path) for entry in entries)
+        if any(_leaves_unknown(parts, entry.key_path) for entry in entries)
     ]
     out_of_range = [
         finding
@@ -364,21 +367,18 @@ def limit_refusals(
     return (*pruned, *out_of_range)
 
 
-def _leaves_unknown(parts: KeyPath, finding: Finding, key_path: tuple[str, str]) -> bool:
-    """Whether the loader's refusal ``finding`` of the value or key at ``parts`` leaves the limit at ``key_path``
-    unknown (spec 009, FR-063, FR-073; PR #184 review r3; PR #210 review r1). It does when ``parts`` is
+def _leaves_unknown(parts: KeyPath, key_path: tuple[str, str]) -> bool:
+    """Whether the loader's refusal of the value or key at ``parts`` leaves the limit at ``key_path`` unknown
+    (spec 009, FR-063, FR-073; PR #184 review r3; PR #210 review r1). It does when ``parts`` is
 
     - the limit itself, or anything below it;
     - an ancestor of the limit: the table that holds it, or the whole document;
-    - a key of the limit's table that the table's contract doesn't declare (``settings.unknown_key`` one level
-      into the table, which is a closed object, so the code means exactly that), since it may be the limit spelt
-      wrong.
+    - anything in the ``[record]`` table when the limit is one of its own, as the store refuses a save
+      (``journal_bound_refusal``), since a key of it that the contract doesn't declare may be a bound spelt wrong.
 
-    A field the table's contract declares is never this limit's unless it is the limit: another registered limit
-    in the table is its own, and a field that is no limit, such as ``providers.manifests`` or a
-    ``providers.timeouts`` override, leaves every limit known, however it is malformed."""
+    Another table's refusal is the limit's only when it is at the limit's own path. A key there that is no limit,
+    such as a misspelt ``providers.manifests``, or the ``providers.timeouts`` overrides, leaves every limit known,
+    however it is malformed; the loader's finding reports it and the command runs."""
     if key_path[: len(parts)] == parts or parts[: len(key_path)] == key_path:
         return True
-    return (
-        finding.code == SETTINGS_UNKNOWN_KEY and len(parts) == len(key_path) and parts[:-1] == key_path[:-1]
-    )
+    return key_path[0] == RECORD_TABLE and parts[:1] == key_path[:1]

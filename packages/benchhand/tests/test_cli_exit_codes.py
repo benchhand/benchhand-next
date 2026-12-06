@@ -480,6 +480,24 @@ def test_a_refused_setting_outside_every_limit_table_leaves_the_command_running(
     assert "settings.unknown_key" in err
 
 
+def test_a_misspelt_key_in_the_providers_table_leaves_the_command_running(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #210 review r2 (spec 009, FR-073): a key of ``[providers]`` that is no limit, such as a misspelt
+    ``manifests``, with both provider limits set to valid values, refuses nothing: the loader's finding is printed
+    and the command runs. Only an unusable limit value refuses; ``[record]`` is the one table whose unknown key
+    does."""
+    _write_config(
+        isolated_host, user="[providers]\nmanfiests = []\nhook_timeout_s = 300\nlong_hook_timeout_s = 3600\n"
+    )
+
+    status, out, err = _run_main_split(["version"], capsys)
+
+    assert status == OK, err
+    assert out.startswith("0."), out
+    assert "error settings.unknown_key: the user's " in err, err
+
+
 NON_LIMIT_FIELDS = {
     # A malformed value of a field the contract declares in a limit's table that isn't a registered limit, beside a
     # valid value of each provider limit: the layer, the file's text, and the value as written.
@@ -521,12 +539,6 @@ def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_ru
         ),
         pytest.param(
             "project",
-            "[providers]\nhook_timeout_s_ = 1\n",
-            "settings.unknown_key",
-            id="misspelt in [providers]",
-        ),
-        pytest.param(
-            "project",
             '[providers]\nhook_timeout_s = "30"\n',
             "settings.invalid_value",
             id="provider limit quoted",
@@ -539,13 +551,13 @@ def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_ru
         ),
     ],
 )
-def test_a_misspelt_key_or_a_bad_provider_limit_in_a_limit_table_refuses_the_command(
+def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
     layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """PR #184 review r3 and PR #210 review r1 (spec 009, FR-073): a key the limit table's contract doesn't declare
-    may be a limit spelt wrong, so it leaves the table's limits unknown, and a bad value at a provider limit's own
-    path is that limit's. Either refuses the command before dispatch with the loader's or the registry's finding,
-    quoting no value."""
+    """PR #184 review r3 and PR #210 review r1 (spec 009, FR-073): a key of ``[record]`` the contract doesn't
+    declare may be a journal bound spelt wrong, so it leaves the table's limits unknown, as the store refuses it,
+    and a bad value at a provider limit's own path is that limit's. Either refuses the command before dispatch
+    with the loader's or the registry's finding, quoting no value."""
     _write_config(isolated_host, **{layer: text})
 
     status, out, err = _run_main_split(["version"], capsys)
