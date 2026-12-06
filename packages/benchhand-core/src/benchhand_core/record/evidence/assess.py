@@ -28,7 +28,13 @@ from benchhand_contracts.models.record.common_schema import Obligation
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence import scope
-from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed, Packet
+from benchhand_core.record.evidence.built import (
+    BuiltVersion,
+    ChangedSinceBuild,
+    NotComputed,
+    Packet,
+    inventory_refusal,
+)
 from benchhand_core.record.evidence.digest import acceptance_digest, acceptance_inventory, expected_digest
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.joints import joint_results
@@ -407,6 +413,12 @@ def _acceptance(state: _State) -> dict[str, Any]:
     refusals = [f for f in state.findings if f.code in PATH_CODES or f.code == "evidence.refused_dependency"]
     if refusals:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}
+    # the one completeness check version_digest applies too: an input the reader refused (a check bundle, a
+    # relied-on bundle failing its seal) leaves the inventory incomplete; the reason names no bundle
+    unverified = inventory_refusal(state.built.digest_refusals)
+    if unverified is not None:
+        reason = f"the inventory is incomplete ({unverified}): an input it holds did not verify"
+        return {"status": "refused", "reason": reason}
     # every collected sealed and bound packet, including one the assessment refuses (evidence.py:1326-1334)
     found, reason = acceptance_inventory(state.record, state.built.bound_bundles, state.built.files)
     if found is None:

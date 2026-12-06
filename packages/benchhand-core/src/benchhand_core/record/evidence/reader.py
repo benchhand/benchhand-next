@@ -35,7 +35,9 @@ from benchhand_core.record.evidence.built import (
     FileState,
     NotComputed,
     Packet,
+    PacketRefusal,
     VersionDigest,
+    inventory_refusal,
 )
 from benchhand_core.record.evidence.digest import (
     LEDGER_FILES,
@@ -81,7 +83,24 @@ def _sha256(path: Path) -> str:
 
 
 def _safe_name(name: str) -> bool:
-    return bool(name) and name not in (".", "..") and not any(char in name for char in "/\\\0")
+    """Whether a file or folder name read from a listing can name a project path: not empty, `.` or `..`, no
+    separator or NUL, and strict UTF-8 (a POSIX name that is not decodes to a lone surrogate, which no
+    finding or digest can carry)."""
+    if not name or name in (".", "..") or any(char in name for char in "/\\\0"):
+        return False
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+UNSAFE_NAME = "<a name that is no project path>"  # what a problem shows for a name _safe_name refuses
+
+
+def _listed(prefix: str, name: str) -> str:
+    """A listed name below `prefix` as a problem shows it: never a name _safe_name refuses."""
+    return prefix + (name if _safe_name(name) else UNSAFE_NAME)
 
 
 def _tree(directory: Path) -> tuple[set[str], list[str], list[str], list[str]]:
@@ -103,12 +122,12 @@ def _tree(directory: Path) -> tuple[set[str], list[str], list[str], list[str]]:
         prefix = "" if rel == "." else f"{rel}/"
         for name in list(folders):
             if (Path(root) / name).is_symlink() or not _safe_name(name):
-                odd.append(prefix + name)
+                odd.append(_listed(prefix, name))
                 folders.remove(name)
         for name in names:
             path = Path(root) / name
             if path.is_symlink() or not path.is_file() or not _safe_name(name):
-                odd.append(prefix + name)
+                odd.append(_listed(prefix, name))
             else:
                 files.add(prefix + name)
         if prefix and not folders and not names:
@@ -211,7 +230,7 @@ def _collected(directory: Path) -> tuple[Any, str | None]:
     return data, None
 
 
-def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
+def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, tuple[Finding, PacketRefusal] | None]:
     """The packet as record version 3, upgraded in memory when it is the prototype's (the seal was verified on
     the bytes on disk before this; nothing is written back), and why it cannot be counted: it breaks the
     manufacturing-check-result contract (packet.invalid), or breaks it even upgraded (packet.unupgradable)."""
@@ -223,55 +242,72 @@ def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
         f"result.json breaks manufacturing-check-result at {found[0].pointer or '/'}: {described(found[0])}"
     )
     if upgraded is data:
-        return data, _packet_invalid(bundle, problem)
+        return data, _refused(bundle, problem, PacketRefusal.INVALID)
     shown = (
         f"result.json is record_version {data['record_version']}; upgraded in memory to {RECORD_VERSION}, "
     )
-    return data, _packet_invalid(bundle, shown + problem.removeprefix("result.json "), "packet.unupgradable")
+    return data, _refused(bundle, shown + problem.removeprefix("result.json "), PacketRefusal.UNUPGRADABLE)
 
 
-def _packet_invalid(bundle: str, message: str, code: str = "packet.invalid") -> Finding:
+def _packet_invalid(bundle: str, message: str, code: str) -> Finding:
     data = {"code": code, "severity": "error", "path": f"{bundle}/result.json"}
     return Finding.model_validate({**data, "message": f"{bundle}: {message}"})
 
 
+def _refused(bundle: str, message: str, refusal: PacketRefusal) -> tuple[Finding, PacketRefusal]:
+    """The finding of a check bundle the reader refuses, with how it refuses: every finding the reader gives
+    a packet comes from here, so each carries a PacketRefusal and none leaves the inventory complete."""
+    return _packet_invalid(bundle, message, refusal.code), refusal
+
+
+def _bundle_refusal(
+    root: Path, directory: Path, bundle: str, version: str, version_sha: str
+) -> tuple[Any, bool, tuple[Finding, PacketRefusal] | None]:
+    """One check bundle's packet, whether it joins the inventory (sealed, bound and a required-check packet,
+    valid or not), and its refusal when it is not counted."""
+    problem = _bound_problem(root, directory, version, version_sha)
+    if problem is not None:
+        return None, False, _refused(bundle, problem, PacketRefusal.UNSEALED)
+    data, problem = _collected(directory)
+    if problem is not None:
+        return None, False, _refused(bundle, problem, PacketRefusal.UNREAD)
+    data, refusal = _upgraded_packet(bundle, data)
+    return data, True, refusal
+
+
 def _collect(
     root: Path, version: str, version_sha: str
-) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[DigestRefusal, ...]]:
-    """collect_packets, with one typed refusal per packet finding: UNSEALED for a bundle behind a link, with no
-    result.json or manifest, failing its seal or bound to another build; MALFORMED for a result.json that does
-    not parse, is no packet, or breaks its contract."""
+) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[PacketRefusal, ...]]:
+    """collect_packets, with one PacketRefusal per packet finding. A checks folder that is a link or no
+    directory is refused, never read as holding no packets."""
     checks = f"{SEALED_ROOT}/checks/{version}"
     folder = root / checks
     link = linked_on_the_way(root, folder) if folder.exists() or folder.is_symlink() else None
-    if link is not None:
-        return (), (_packet_invalid(checks, f"{link} is a symbolic link"),), (), (DigestRefusal.UNSEALED,)
+    if link is not None or _checks_refused(root, version):
+        shown = (
+            f"{link} is a symbolic link"
+            if link is not None
+            else "the checks folder is a link or no directory"
+        )
+        finding, refusal = _refused(checks, shown, PacketRefusal.CHECKS_FOLDER)
+        return (), (finding,), (), (refusal,)
     packets, findings, bound, refusals = [], [], [], []
     for directory in sorted(folder.iterdir()) if folder.is_dir() else []:
         if not _safe_name(directory.name):
-            # No project path names it (Finding.path refuses a backslash): refused at the checks folder, unread.
-            findings.append(_packet_invalid(checks, "a bundle folder has a name that is no project path"))
-            refusals.append(DigestRefusal.UNSEALED)
-            continue
-        bundle = f"{checks}/{directory.name}"
-        data: Any = None
-        problem = _bound_problem(root, directory, version, version_sha)
-        kind = DigestRefusal.UNSEALED
-        if problem is None:
-            data, problem = _collected(directory)
-            kind = DigestRefusal.MALFORMED
-        if problem is None:
-            bound.append(bundle)
-            data, refusal = _upgraded_packet(bundle, data)
-            if refusal is not None:
-                findings.append(refusal)
-                refusals.append(DigestRefusal.MALFORMED)
-                continue
-        if problem is not None:
-            findings.append(_packet_invalid(bundle, problem))
-            refusals.append(kind)
-            continue
-        packets.append(Packet(bundle, _sha256(directory / MANIFEST), data))
+            # No project path names it (Finding.path refuses a backslash, I-JSON a lone surrogate): refused at the
+            # checks folder, unread and unnamed.
+            refused = _refused(
+                checks, "a bundle folder has a name that is no project path", PacketRefusal.UNSAFE_NAME
+            )
+        else:
+            bundle = f"{checks}/{directory.name}"
+            data, joins, refused = _bundle_refusal(root, directory, bundle, version, version_sha)
+            bound += [bundle] if joins else []
+            if refused is None:
+                packets.append(Packet(bundle, _sha256(directory / MANIFEST), data))
+        if refused is not None:
+            findings.append(refused[0])
+            refusals.append(refused[1])
     return tuple(packets), tuple(findings), tuple(bound), tuple(refusals)
 
 
@@ -500,19 +536,29 @@ def _checks_refused(root: Path, version: str) -> bool:
     return any(part.is_symlink() or (part.exists() and not part.is_dir()) for part in parts)
 
 
+def _verified_inputs(
+    root: Path, record: RecordView, version: str, version_sha: str
+) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[DigestRefusal, ...]]:
+    """The version's packets, their findings and bound bundles, and one DigestRefusal per inventory input that
+    does not verify: each check bundle collection refuses, and UNSEALED when a relied-on bundle (a ledger
+    entry's or a finding disposition's) fails its seal. read_built_version and version_digest both read the
+    inputs here, and inventory_refusal judges them for both."""
+    packets, findings, bound, refused = _collect(root, version, version_sha)
+    refusals = [refusal.refusal for refusal in refused]
+    relied_on = cited_bundles(record) | disposition_bundles(record)
+    if any(bundle_problems(root, path) for path in sorted(relied_on)):
+        refusals.append(DigestRefusal.UNSEALED)
+    return packets, findings, bound, tuple(refusals)
+
+
 def _version_digest(root: Path, record: RecordView, version: str) -> VersionDigest:
     """Fails closed wherever the assessment's reading drops or skips an input: a relied-on bundle (a ledger entry's
     or a finding disposition's) that fails its seal, a check bundle collection refuses, a checks folder that is a
     link or no directory, an unreadable sources folder (OSError) and an inventory path that does not read."""
     manifest_sha = _sealed_manifest(root, version)
-    relied_on = cited_bundles(record) | disposition_bundles(record)
-    if any(bundle_problems(root, path) for path in sorted(relied_on)):
-        return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    if _checks_refused(root, version):
-        return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    _, _, bound, refusals = _collect(root, version, manifest_sha)
-    if refusals:
-        refused = DigestRefusal.MALFORMED if DigestRefusal.MALFORMED in refusals else DigestRefusal.UNSEALED
+    packets, _, bound, refusals = _verified_inputs(root, record, version, manifest_sha)
+    refused = inventory_refusal(refusals)
+    if refused is not None:
         return VersionDigest(refusal=refused)
     found, _ = acceptance_inventory(record, bound, _acceptance_files(root, record, bound, strict=True))
     if found is None:
@@ -557,7 +603,9 @@ def read_built_version(
     manifest, _ = _manifest(folder)
     assert manifest is not None
     geometry = current_geometry(root / documents.DESIGN)
-    packets, packet_findings, bound = collect_packets(root, version, manifest_sha)
+    packets, packet_findings, bound, digest_refusals = _verified_inputs(
+        root, view(record), version, manifest_sha
+    )
     files = _acceptance_files(root, view(record), bound)
     bundles = cited_bundle_seals(root, view(record))
     verdicts = judge_all(root, ledger_queries(view(record)))
@@ -582,6 +630,7 @@ def read_built_version(
         packet_findings=packet_findings,
         packet_warnings=_url_warnings(packets),
         bound_bundles=bound,
+        digest_refusals=digest_refusals,
         current_geometry=geometry,
         files=files,
         bundle_seals=bundles,

@@ -28,7 +28,7 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import NotComputed
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
-from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version
+from benchhand_core.record.evidence.reader import BuiltVersionError, collect_packets, read_built_version
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
@@ -776,26 +776,30 @@ def test_a_bound_packet_refused_for_its_contract_stays_in_the_inventory(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
     """evidence.py:1207, 1302-1303: the inventory holds every sealed packet bound to the build, also one the
-    assessment refuses; here its result.json is at record_version 4, which neither the reader nor migrate
-    reads."""
+    reader refuses; here its result.json is at record_version 4, which neither the reader nor migrate reads.
+    Lead ruling (PR #218 round 2): a refused packet leaves that inventory incomplete, so no digest forms."""
     root, version_sha = built
     write_packet(root, "cad", packet(root, {READBACK: "pass"}, record_version=4), version_sha)
     result = run(root)
     assert "packet.invalid" in codes(result)
-    assert "hw/checks/v1/cad/manifest.json" in result["acceptance"]["inventory"]
+    assert collect_packets(root, "v1", version_sha)[2] == ("hw/checks/v1/cad",)
+    assert result["acceptance"]["status"] == "refused"
+    assert "evidence_sha256" not in result["acceptance"]
 
 
 def test_a_sealed_bundle_that_is_no_packet_stays_out_of_the_inventory(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
     """evidence.py:1185-1228: a sealed, bound result.json without expected and outcomes is never collected,
-    so it is packet.invalid and the inventory does not hold it."""
+    so it is packet.invalid, the inventory does not hold it and no digest forms without it."""
     root, version_sha = built
     write_packet(root, "cad", {}, version_sha)
     result = run(root)
     [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
     assert "no expected and outcomes" in finding["message"]
-    assert "hw/checks/v1/cad/manifest.json" not in result["acceptance"]["inventory"]
+    assert collect_packets(root, "v1", version_sha)[2] == ()
+    assert result["acceptance"]["status"] == "refused"
+    assert "evidence_sha256" not in result["acceptance"]
 
 
 def test_an_artifact_a_project_guideline_cites_is_in_the_inventory(built: tuple[Path, str]) -> None:
