@@ -16,7 +16,9 @@ import contextlib
 import errno
 import os
 import re
+import shutil
 import stat
+import subprocess
 import tracemalloc
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -753,6 +755,14 @@ def _assembly(project: Path) -> Path:
     return found
 
 
+def _setfacl(path: Path, spec: str) -> None:
+    if shutil.which("setfacl") is None:
+        pytest.skip("setfacl is not installed")
+    done = subprocess.run(["setfacl", "-m", spec, str(path)], capture_output=True, check=False)
+    if done.returncode != 0:
+        pytest.skip("ACLs are off on this file system")
+
+
 def _assert_only_the_assembly_went(project: Path, sibling: Path, outside: Path) -> None:
     assert _assemblies(project) == []
     assert set(os.listdir(project / ".benchhand" / "staging")) - {"source"} == {"jobs"}
@@ -844,14 +854,12 @@ def test_a_link_in_the_assembly_is_removed_as_a_link_and_its_target_kept(
 def test_a_link_refusal_removes_the_assembly_and_keeps_each_link_target(
     staging: SafeRoot, project: Path, outside: Path
 ) -> None:
-    """The operation's own walk refuses a link it left; the cleanup removes the link, to a file and to a folder
-    beside the assembly, and never what it points at."""
+    """The operation's own walk refuses a link it left; the cleanup removes a link in the assembly folder itself,
+    and never what it points at."""
     sibling = _project_with_a_sibling(project)
 
     def build(held: Assembly, budgets: Budgets) -> object:
-        held.make_folder("sub")
         _write(held, "first", b"written")
-        os.symlink(outside, _assembly(project) / "sub" / "to-a-file")
         os.symlink(sibling, _assembly(project) / "to-a-folder")
         return walk(staging, held.path, budgets)
 
@@ -860,6 +868,59 @@ def test_a_link_refusal_removes_the_assembly_and_keeps_each_link_target(
     assert isinstance(result, PathRefusal), result
     assert result.finding.code == PATH_REFUSED
     _assert_only_the_assembly_went(project, sibling, outside)
+
+
+def test_a_link_in_a_folder_the_assembly_did_not_make_private_refuses_and_a_retry_still_assembles(
+    staging: SafeRoot, project: Path, outside: Path, tmp_path: Path
+) -> None:
+    """Ruling 3: a link is unlinked unopened only in this call's own 0700 assembly folder. The same link in a
+    folder the build made inside it (0755, not the folder this call made and holds by identity) refuses and is
+    kept, its target untouched; the refusal leaves nothing that stops a retry."""
+    sibling = _project_with_a_sibling(project)
+
+    def build(held: Assembly, budgets: Budgets) -> object:
+        held.make_folder("sub")
+        os.symlink(outside, _assembly(project) / "sub" / "to-a-file")
+        raise OSError(errno.ENOSPC, "full")
+
+    result = assemble(staging, Budgets.from_registry(), build)
+
+    assert isinstance(result, BoundsRefusal | PathRefusal), result
+    assert result.cleanup is not None
+    assert str(tmp_path) not in result.cleanup.model_dump_json()
+    (left,) = _assemblies(project)
+    assert (left / "sub" / "to-a-file").is_symlink()
+    assert outside.read_bytes() == _OUTSIDE_BYTES
+    assert (sibling / "kept").read_bytes() == b"kept"
+    again = assemble(staging, Budgets.from_registry(), lambda held, b: "x")
+    assert again == "x", again
+
+
+@pytest.mark.parametrize("hazard", ["0750", "acl"])
+def test_a_link_in_an_assembly_folder_no_longer_private_refuses(
+    staging: SafeRoot, project: Path, outside: Path, tmp_path: Path, hazard: str
+) -> None:
+    """Ruling 3: once the assembly folder is 0750, or carries an ACL grant, it is no longer this call's own
+    private folder, so a link in it refuses and is kept, and its target is untouched."""
+
+    def build(held: Assembly, budgets: Budgets) -> object:
+        folder = _assembly(project)
+        os.symlink(outside, folder / "to-a-file")
+        if hazard == "0750":
+            folder.chmod(0o750)
+        else:
+            _setfacl(folder, "u:nobody:r,m::---")  # the mask keeps the mode 0700; the entry still grants
+            assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+        raise OSError(errno.ENOSPC, "full")
+
+    result = assemble(staging, Budgets.from_registry(), build)
+
+    assert isinstance(result, BoundsRefusal | PathRefusal), result
+    assert result.cleanup is not None
+    assert str(tmp_path) not in result.cleanup.model_dump_json()
+    (left,) = _assemblies(project)
+    assert (left / "to-a-file").is_symlink()
+    assert outside.read_bytes() == _OUTSIDE_BYTES
 
 
 def _deep_in(held: Assembly, levels: int) -> object:

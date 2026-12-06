@@ -812,11 +812,19 @@ class _Owned:
     with the device and inode `fstat` gave on that `Folder`'s handle. Closed with the operation, its parent
     with it; the folder itself is kept unless `remove` removes it."""
 
-    def __init__(self, parent: Folder, name: str, folder: Folder, identity: tuple[int, int]) -> None:
+    def __init__(
+        self,
+        parent: Folder,
+        name: str,
+        folder: Folder,
+        identity: tuple[int, int],
+        mount: object | None = None,
+    ) -> None:
         self.parent = parent
         self.name = name
         self.folder = folder
         self.identity = identity
+        self.mount = mount  # the mount `fstat` gave at creation; None when it can't be identified
 
     @classmethod
     def make(cls, root: SafeRoot, parent: Folder, budgets: Budgets) -> _Owned | PathRefusal | BoundsRefusal:
@@ -847,7 +855,7 @@ class _Owned:
         if not fresh:
             made.close()
             return PathRefusal(_not_made(), ())
-        return cls(parent, name, made, _identity(found))
+        return cls(parent, name, made, _identity(found), _mount_or_none(made.fd))
 
     def remove(self, budgets: Budgets) -> Finding | None:
         """Remove the folder and everything in it, from its held handle, within the walk's budgets. Its name is
@@ -859,7 +867,7 @@ class _Owned:
         changed = self.placed(self.name)
         if changed is not None:
             return changed
-        stopped = _Removal(budgets, acting=True, owned=True).empty(self.folder.held, 0)
+        stopped = _Removal(budgets, acting=True, owned=(self.identity, self.mount)).empty(self.folder.held, 0)
         if stopped is not None:
             return stopped
         changed = self.placed(self.name)
@@ -912,6 +920,28 @@ def _shared(fd: int) -> bool:
     return stat.S_IMODE(found.st_mode) != _PRIVATE
 
 
+def _mount_or_none(fd: int) -> object | None:
+    """The mount of the folder held as `fd`, or None when this system can't identify it."""
+    try:
+        return ancestry.mount_of(fd)
+    except ancestry.MountUnknown:
+        return None
+
+
+def _own_assembly(fd: int, identity: tuple[int, int], mount: object | None) -> bool:
+    """Whether the folder held as `fd` is still this call's own assembly folder, by `fstat` on that handle: a
+    folder this user owns, exactly 0700, with no ACL grant, on the mount and with the identity it had when this
+    call made it. A mount that can't be identified is never the same."""
+    found = os.fstat(fd)
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.geteuid():
+        return False
+    if stat.S_IMODE(found.st_mode) != _PRIVATE or _identity(found) != identity or mount is None:
+        return False
+    if ancestry._leaf_acl(fd, found, True) is not None:
+        return False
+    return _mount_or_none(fd) == mount
+
+
 def _fresh(fd: int, found: os.stat_result) -> bool:
     """Whether the folder held as `fd`, with `found` its `fstat`, is one a `mkdir` of this call could have just
     made: owned by this process's effective user, exactly 0700, and empty."""
@@ -935,7 +965,13 @@ def _leaf(held: ancestry.Held, name: str, kind: Kind = _TREE) -> Entry | None:
 class _Removal:
     """A bounded removal of a held folder's entries: the walk's depth and entry budgets, counted afresh."""
 
-    def __init__(self, budgets: Budgets, *, acting: bool = False, owned: bool = False) -> None:
+    def __init__(
+        self,
+        budgets: Budgets,
+        *,
+        acting: bool = False,
+        owned: tuple[tuple[int, int], object | None] | None = None,
+    ) -> None:
         self.budgets = budgets
         self.acting = acting
         self.owned = owned
@@ -1009,10 +1045,12 @@ class _Removal:
         `ancestry.mutating` of this folder. A link, FIFO, device or socket, and a leaf another user owns or could
         write, refuses and is kept (finding 1).
 
-        `owned`: this call's own assembly (`_Owned.remove`), in the folder it made exactly 0700 and holds by
-        identity, where only this user could have put an entry (FR-063): a leaf that isn't a folder is removed as
-        its own name, a link as the link, never opened."""
-        if self.owned:
+        `owned`: the identity and mount of this call's own assembly folder (`_Owned.remove`). Only in that folder,
+        checked by `fstat` on the held handle (this user's, exactly 0700, no ACL grant, the identity and mount it
+        had when this call made it), could only this user have put an entry (FR-063): there a leaf that isn't a
+        folder is removed as its own name, a link as the link, never opened. In any other folder, a link refuses
+        (ruling 3)."""
+        if self.owned is not None and _own_assembly(held.fd, *self.owned):
             try:
                 found = os.stat(name, dir_fd=held.fd, follow_symlinks=False)
                 if not stat.S_ISDIR(found.st_mode):
