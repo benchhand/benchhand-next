@@ -61,10 +61,12 @@ from benchhand_core.record.migrate.sealed import (
     upgrade_snapshot_document,
 )
 from benchhand_core.record.model import MANUFACTURING_MODELS, Record, as_json
+from benchhand_core.record.rules import urls
 from benchhand_core.record.rules.assembly import TOO_LARGE, inventory, refuse_too_large, too_large
 from benchhand_core.record.store import check_version, document_from_text, read_text
 
 SNAPSHOT_MANUFACTURING = ("capabilities", "materials", "selection")
+PACKET_CONTRACT = "manufacturing-check-result"
 
 
 class BuiltVersionError(RecordError):
@@ -266,6 +268,16 @@ def _collect(
             continue
         packets.append(Packet(bundle, _sha256(directory / MANIFEST), data))
     return tuple(packets), tuple(findings), tuple(bound), tuple(refusals)
+
+
+def _url_warnings(packets: Sequence[Packet]) -> tuple[Finding, ...]:
+    """The `record.url_credentials` warnings of the packets collected: the rule of validate, at one more boundary.
+    A warning names the packet's result.json and a pointer, never the URL."""
+    return tuple(
+        finding
+        for packet in packets
+        for finding in urls.check_document(PACKET_CONTRACT, f"{packet.bundle}/result.json", packet.data)
+    )
 
 
 def collect_packets(
@@ -563,6 +575,7 @@ def read_built_version(
         staleness=staleness,
         packets=packets,
         packet_findings=packet_findings,
+        packet_warnings=_url_warnings(packets),
         bound_bundles=bound,
         current_geometry=geometry,
         files=files,

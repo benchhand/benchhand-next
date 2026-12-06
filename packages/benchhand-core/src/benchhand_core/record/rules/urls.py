@@ -269,6 +269,14 @@ def _decisions(record: RecordRead) -> Iterable[Document]:
     )
 
 
+def _no_documents(_: RecordRead) -> Iterable[Document]:
+    return ()
+
+
+_PACKET = _Kind("manufacturing-check-result", _no_documents)
+"""A producer's check packet is sealed evidence, not a document of a record read: `validate()` never reads one.
+The evidence reader hands each packet it reads and counts to `check_document` (bhn-5pc7)."""
+
 _KINDS = (
     _single(documents.PRODUCT, lambda record: record.product),
     _single(documents.REQUIREMENTS, lambda record: record.requirements),
@@ -283,6 +291,7 @@ _KINDS = (
     _Kind(documents.part("PN-0000").contract, _parts),
     _Kind(documents.guideline("stem").contract, _guidelines),
     _Kind(documents.DECISION_CONTRACT, _decisions),
+    _PACKET,
 )
 """Every kind of record document the rule reads: both `contracts` and `check` read this one inventory."""
 
@@ -308,6 +317,13 @@ def _findings(kind: _Kind, document: Document) -> Iterable[Finding]:
     # as two URLs under two masked keys share one public pointer
     found = dict.fromkeys(where for where, url in urls if has_userinfo(url))
     return [warning(CODE, path, MESSAGE, pointer=_public(kind.contract, at, where)) for where in found]
+
+
+def check_document(contract: str, path: str, value: Any) -> list[Finding]:
+    """One `record.url_credentials` warning at each URL value with userinfo in `value`, one JSON document that
+    met record contract `contract` (one of `contracts()`), read from the project-relative `path`."""
+    kind = next(kind for kind in _KINDS if kind.contract == contract)
+    return list(_findings(kind, (path, (), value)))
 
 
 def check(read: RecordRead) -> list[Finding]:

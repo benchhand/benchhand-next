@@ -229,6 +229,75 @@ def test_a_sealed_packet_pass_counts(built: tuple[Path, str], write_packet: Writ
     assert found[READBACK]["sources"] == ["hw/checks/v1/cad"]
 
 
+URL_USERINFO = "https://user:placeholder@example.invalid/x"  # an invented placeholder, no real credential
+URL_CLEAN = "https://example.invalid/x"
+URL_PARTS = ("placeholder", "example.invalid", "user:")
+
+
+def with_source_urls(data: dict[str, Any], *urls: str) -> dict[str, Any]:
+    """`data` with each of its outcomes, in order, citing a source at one of `urls`."""
+    for row, url in zip(data["outcomes"], urls, strict=True):
+        row["source"] = {
+            "kind": "datasheet",
+            "reference": "TST sheet",
+            "url": url,
+            "accessed": "2026-05-01",
+        }
+    return data
+
+
+def url_warnings(result: dict[str, Any]) -> list[dict[str, Any]]:
+    return [f for f in result["findings"] if f["code"] == "record.url_credentials"]
+
+
+def test_a_packet_url_with_userinfo_warns_by_position_only(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """bhn-5pc7 (005 FR-082): the rule validate() applies to the record applies to a sealed packet the reader
+    counts. The packet stays credited and the assessment stays complete: a warning is no refusal."""
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass"}), URL_USERINFO)
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    [found] = url_warnings(result)
+    assert (found["severity"], found["path"]) == ("warning", "hw/checks/v1/cad/result.json")
+    assert found["pointer"] == "/outcomes/0/source/url"
+    for part in URL_PARTS:
+        assert part not in json.dumps(result)
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert result["complete"] is True
+
+
+def test_each_packet_url_with_userinfo_gives_one_warning(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass", ROUTE: "pass"}), URL_USERINFO, URL_USERINFO)
+    write_packet(root, "cad", data, version_sha)
+    found = url_warnings(run(root))
+    assert sorted(f["pointer"] for f in found) == ["/outcomes/0/source/url", "/outcomes/1/source/url"]
+
+
+def test_a_packet_url_without_userinfo_gives_no_warning(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    root, version_sha = built
+    write_packet(root, "cad", with_source_urls(packet(root, {READBACK: "pass"}), URL_CLEAN), version_sha)
+    assert url_warnings(run(root)) == []
+
+
+def test_a_refused_packet_is_refused_not_warned_about(
+    built: tuple[Path, str], write_packet: WritePacket
+) -> None:
+    """A packet that breaks its contract is not read: it keeps its refusal and the warning rule never sees it."""
+    root, version_sha = built
+    data = with_source_urls(packet(root, {READBACK: "pass"}, schema_version=7), URL_USERINFO)
+    write_packet(root, "cad", data, version_sha)
+    result = run(root)
+    assert "packet.invalid" in codes(result)
+    assert url_warnings(result) == []
+
+
 def test_a_producer_cannot_physically_validate(built: tuple[Path, str], write_packet: WritePacket) -> None:
     """test_evidence.py:238: software evidence never shows physical validation (evidence.py:775)."""
     root, version_sha = built

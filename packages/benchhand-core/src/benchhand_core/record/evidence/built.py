@@ -67,6 +67,9 @@ class BuiltVersion:
     staleness: ChangedSinceBuild | NotComputed
     packets: tuple[Packet, ...] = ()
     packet_findings: tuple[Finding, ...] = ()
+    # warnings about the packets it counted (record.url_credentials): never a refusal, so they leave the packet
+    # credited and the assessment complete
+    packet_warnings: tuple[Finding, ...] = ()
     # every check bundle sealed and bound to this build whose result.json is a required-check packet (it has
     # expected and outcomes), valid or not: the inventory holds them all (evidence.py:1207 collects them
     # before packet_problems refuses any)

@@ -139,6 +139,7 @@ def _stale_since_build(state: _State) -> dict[str, tuple[str, ...]]:
 def _packet_sources(state: _State) -> None:
     """The version's sealed packets (evidence.py:752-790)."""
     state.findings.extend(state.built.packet_findings)
+    state.findings.extend(state.built.packet_warnings)
     if state.built.packet_findings:
         state.complete = False
     stale = _stale_since_build(state)
