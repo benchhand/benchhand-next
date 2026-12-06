@@ -68,6 +68,7 @@ from benchhand_contracts.models.record.decision_schema import DesignDecision, St
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 
 from benchhand_core.flow.boundary import (
+    CommitStateReadError,
     FileReader,
     JournalRefusedError,
     Recovery,
@@ -503,9 +504,9 @@ def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
     the generation (spec 005, FR-081), and the flow's commit state, before and after it reads the bytes; a pass
     that saw either change is read once more. A pass that saw an unsettled commit with an effect at the policy is
     read once more too: its swap may be between the set-aside and `.done`, where equal markers don't mean the
-    bytes were settled. S13's settler replaces that rule. A commit manifest that can't be read, an `OSError`, is
-    an unstable sample too; an error reading the policy file itself is not and propagates. A journal open at a pass's start raises its
-    `RecordTransactionError`. When the last pass saw the record transaction state change it raises
+    bytes were settled. S13's settler replaces that rule. A commit's state that can't be read, a
+    `CommitStateReadError`, is an unstable sample too; an `OSError` reading the policy file itself is not and
+    propagates. A journal open at a pass's start raises its `RecordTransactionError`. When the last pass saw the record transaction state change it raises
     `record.read_inconsistent`, and when it saw only the flow change or unsettled, `_ChangedWhileRead`."""
     read = _policy_bytes(limits)
     records_changed = False
@@ -514,7 +515,7 @@ def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
         current = read(at, POLICY)
         try:
             raw, manifest_failed = effective_from(at, POLICY, current), False
-        except OSError:  # a commit's manifest, not the policy file, can't be read: an unstable sample
+        except CommitStateReadError:  # a commit's state, not the policy file: an unstable sample
             raw, manifest_failed = None, True
         records_changed = transaction_state(at.fd) != records
         flow_changed = manifest_failed or _flow_changed(at, commits)

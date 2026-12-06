@@ -130,6 +130,25 @@ _REFUSED = (FlowFileError, RecordTooLargeError)
 _UNREADABLE = (CommitDamagedError, FlowFileError, RecordTooLargeError)
 
 
+class CommitStateReadError(OSError):
+    """A lock-free read of a flow commit's state, its folder listing or a manifest, failed with an `OSError`. It
+    is an `OSError` of the commit state only: one from reading the effect target itself is not this class."""
+
+
+def _commit_states_read(root: Root) -> dict[str, CommitState]:
+    try:
+        return commit_states(root)
+    except OSError as failure:
+        raise CommitStateReadError(failure.errno, "a flow commit's state can't be read") from failure
+
+
+def _commit_read(root: Root, key: str) -> Commit:
+    try:
+        return read_commit(root, key)
+    except OSError as failure:
+        raise CommitStateReadError(failure.errno, "a flow commit's manifest can't be read") from failure
+
+
 def _refused(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...]:
     return (failure.finding(),) if isinstance(failure, FlowFileError) else tuple(failure.findings())
 
@@ -258,7 +277,7 @@ def _status(root: Root, key: str, state: CommitState) -> DecisionStatus:
     if state is not CommitState.unsettled:
         return DecisionStatus(state.value)
     try:
-        effective = _holds_text(root, read_commit(root, key))
+        effective = _holds_text(root, _commit_read(root, key))
     except _UNREADABLE:
         effective = False
     return DecisionStatus.effective if effective else DecisionStatus.pending
@@ -317,10 +336,10 @@ def _proposed_by(root: Root, commit: Commit, path: str, current: bytes | None, i
 
 def _effects_at(root: Root, path: str) -> Iterator[tuple[Commit, bool]]:
     """Each readable commit with an effect at `path`, newest first, and whether its decision is effective."""
-    states = commit_states(root)
+    states = _commit_states_read(root)
     for key in reversed(states):
         try:
-            commit = read_commit(root, key)
+            commit = _commit_read(root, key)
         except _UNREADABLE:
             continue
         if path in commit.effects:
@@ -335,7 +354,7 @@ def unsettled_effect_at(root: Root, path: str, states: Mapping[str, CommitState]
         if state is not CommitState.unsettled:
             continue
         try:
-            commit = read_commit(root, key)
+            commit = _commit_read(root, key)
         except _UNREADABLE:
             return True
         if path in commit.effects:

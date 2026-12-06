@@ -1206,6 +1206,37 @@ def test_an_io_error_reading_an_unsettled_commits_manifest_is_retried_once(
     assert [(finding.code, finding.path) for finding in refused.findings] == [(CONFLICT, POLICY)]
 
 
+def test_an_io_error_in_the_verification_read_of_the_policy_file_gives_flow_policy_unreadable(
+    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #226 review r3, P1: a commit of policy.yaml stays unsettled, so the effective-text walk reads the policy
+    file again to check it against the commit. An EIO on that read is the policy file failing, not an unstable
+    commit state: it isn't retried and gives flow.policy.unreadable."""
+    with pytest.MonkeyPatch.context() as inner:
+        _fail_done_mark(inner)
+        with pytest.raises(OSError):
+            _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
+    assert list(commit_states(lamp_arm).values())[-1] is CommitState.unsettled
+    real_read = boundary_module.read_confined
+    verifying: list[str] = []
+
+    def failing_policy_read(root: object, path: str, **options: Any) -> bytes | None:
+        if path == POLICY:
+            verifying.append(path)
+            raise OSError(errno.EIO, "injected")
+        return real_read(root, path, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(boundary_module, "read_confined", failing_policy_read)
+
+    load = _service(lamp_arm, legacy).load()
+
+    assert load.policy is None
+    [finding] = load.findings
+    assert (finding.code, finding.path) == (POLICY_UNREADABLE, POLICY)
+    assert "EIO" in finding.message
+    assert len(verifying) == 1  # not retried
+
+
 def test_a_policy_change_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused(
     lamp_arm: Path, legacy: Flow, tmp_path: Path
 ) -> None:
