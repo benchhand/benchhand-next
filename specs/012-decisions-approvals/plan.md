@@ -51,7 +51,7 @@ boundary and `DecisionWriter` seam (`flow/boundary.py`, `flow/decisions.py`). It
 dependency.
 
 **Storage**: the record only: `hw/decisions/DR-###-<slug>.md` and `hw/decisions/index.md`, written through spec
-001's write boundary under its flock. Item states, the unconfirmed-items list and the gate listing are derived on
+001's write boundary under the project lock (`.benchhand/lock`, 003 FR-069). Item states, the unconfirmed-items list and the gate listing are derived on
 read and never stored (constitution VI).
 
 **Testing**: pytest, with the kinds in `docs/testing.md`:
@@ -173,7 +173,7 @@ minor) and this spec. The rules:
 | Block | Phase | Needs | Lands | FRs | Beads |
 | --- | --- | --- | --- | --- | --- |
 | **B1. Contract feature** | 2 | none (D2 to D5 ruled); the lead is asked before its PR opens | the request, one `record/decision` minor bump, the envelope example, the contract tests | FR-001 to FR-004, FR-015, FR-018, FR-024 (field only), FR-032 (field only), FR-046, FR-047, FR-051 to FR-053 (fields), FR-054 (contract part), FR-057, FR-058 (the nine kinds), FR-059 (`removed` with its conditional fingerprint, and `removes`) | `bhn-e8i` (AP-9), with the field parts of `bhn-ej4`, `bhn-ntv`, `bhn-0mn`, `bhn-cy7`, `bhn-4ic` |
-| **B2. Writer: new decisions** | 2 | B1; spec 001's task `bhn-mol-g7o.7` (D1); spec 005's task `bhn-6rao` (one `decisions/` lock) | the lock-free renderer (FR-005). 001's boundary or 005's `RecordTransaction` publishes, both under 001's `.benchhand/flow/.lock`; a contention test runs both paths together with no duplicate or skipped id. Approval follows the engine's resolved requirement, policy overrides included, with an override test (FR-009). numbering, the index, request rules, approval, VOID with approval, interval citation, read-back; implements `DecisionWriter`, which ends stub `bhn-6en6` | FR-005 to FR-012, FR-044, FR-047 (writer part), FR-019, FR-054 (writer and validate) | `bhn-pu2` (AP-1); AP-3's remaining task from `bhn-ntv`: FR-019's read/write round trip of the chosen options and the carry-forward disposition, and the migrate reference regression (IR-084 test) |
+| **B2. Writer: new decisions** | 2 | B1; spec 001's task `bhn-mol-g7o.7` (D1); spec 005's task `bhn-6rao` (the record transaction under the project lock, passed down when the boundary already holds it; the earlier separate `decisions/` lock is superseded by ADR-0026) | the lock-free renderer (FR-005). 001's boundary or 005's `RecordTransaction` publishes, both under the project lock (`.benchhand/lock`, 003 FR-069), which the boundary holds and passes down; a contention test runs both paths together with no duplicate or skipped id. Approval follows the engine's resolved requirement, policy overrides included, with an override test (FR-009). numbering, the index, request rules, approval, VOID with approval, interval citation, read-back; implements `DecisionWriter`, which ends stub `bhn-6en6` | FR-005 to FR-012, FR-044, FR-047 (writer part), FR-019, FR-054 (writer and validate) | `bhn-pu2` (AP-1); AP-3's remaining task from `bhn-ntv`: FR-019's read/write round trip of the chosen options and the carry-forward disposition, and the migrate reference regression (IR-084 test) |
 | **B3. Writer: update** | 2 | B2; spec 001's task `bhn-mol-g7o.7` (D1); spec 005's task `bhn-6rao` | retitle with rename and link rewrite, status change, supersede, rewrite keeping its number | FR-013, FR-014 | `bhn-uoi`, then `bhn-pl62` |
 | **B4. Undeclared transitions** | 2 | B2; spec 001 FE-1 | the writer's refusal and validate's finding | FR-016, FR-017 | `bhn-ej4` (AP-2) |
 | **B5. Provisional step** | 2 | B2; spec 001 FE-4 | the fast-check gate, the idempotent decision | FR-020 to FR-023 | `bhn-xuc` (AP-4) |
@@ -256,7 +256,7 @@ The parsing cases of `test_decision_records.py:227` to `:371` stay with the reco
 | spec 002 | `reapproval_scope`'s slot, which spec 002's FR-002 already lists | the compiled expression and its scope | none |
 | spec 003 | none | version snapshots, for the diff of FR-034 (A-5) | none |
 | spec 005 | the scope that `manifest_sha256` sits beside; the writer its profile recorder swaps to | none | `record/decision` versioning, settled by the sequencing rule above |
-| spec 005 | its `RecordTransaction` takes 001's `.benchhand/flow/.lock` whenever it writes `decisions/` (task `bhn-6rao`, lead ruling, option A); blocks B2 and B3 | B2's contention test | 005's transaction internals stay 005's |
+| spec 005 | its `RecordTransaction` takes the project lock (`.benchhand/lock`) whenever it writes `decisions/`, or runs under the lock the flow boundary already holds (task `bhn-6rao`, lead ruling, option A); blocks B2 and B3 | B2's contention test | 005's transaction internals stay 005's |
 | spec 007 | a consumer of fingerprints and the digest | the new subjects (FR-048); the canonical digest | none |
 | spec 008 | none | the envelope, findings and `next_actions` | none |
 | spec 011 | the request contract that `flow.transition`'s descriptor names | the descriptor and chain | none |
@@ -275,8 +275,7 @@ Ruling: **extend spec 001's write boundary**; no second writer. Spec 001's bound
 - an update of an existing decision under its own id (FR-013, FR-014);
 - a retitle's rename and its link rewrites in record documents the call read (FR-013).
 
-All of them stay inside FR-061's lock span under `.benchhand/flow/.lock`, with the same hash check, publish and
-recovery. The `DecisionWriter` seam gains an update method, and numbering stays the boundary's.
+All of them stay inside FR-061's lock span under the project lock (`.benchhand/lock`), with the same hash re-check and one record transaction with its recovery (superseded by ADR-0026: the flow lock file and the commit publish are gone). The `DecisionWriter` seam gains an update method, and numbering stays the boundary's.
 
 - Spec 001 changes its boundary in task **`bhn-mol-g7o.7`**, under its implement step: a `docs(spec):` change to its
   FR-061 and research R17, then the boundary change. Its PR goes back once to spec 001's durability reviewer as a
@@ -354,7 +353,7 @@ decision gains **`removes`**, the `{kind, id}` of each removal it confirms (FR-0
 
 An independent review at `fb012ef3` returned six findings. The fixes:
 
-- **Writer and lock (P1).** The writer reuses the record store's decision checks and rendering, and never calls `save_decision`. That call takes the flow lock through its own open (`record/store.py:1243`), and so does the boundary (`flow/boundary.py:296`), so calling it inside the boundary would block. Only the boundary locks and publishes (FR-005, R1).
+- **Writer and lock (P1).** The writer reuses the record store's decision checks and rendering, and never calls `save_decision`. That call takes the lock through its own open (`record/store.py:1243`), and so does the boundary (`flow/boundary.py:296`), so calling it inside the boundary would block. After ADR-0026 both take the project lock (`.benchhand/lock`), and the boundary passes the held `ProjectLock` down. Only the boundary locks and publishes (FR-005, R1).
 - **Edgeless release (P1).** The release gate sits on no edge (spec 001 FR-057). Its decision has no `transition`, and only that gate may omit it (FR-054). B2 tests it through the writer and validate.
 - **Basis types and staleness (P1).** The five approval kinds don't hold the hybrid brief's requirements and verification plans, and an approval item clears on restored bytes while a commitment stays invalidated (spec 001 FR-069). Ruled as D6 below: widened kinds, one shared fingerprint function, separate staleness rules (FR-049, FR-055, FR-058).
 - **Empty scope (P1).** `ApprovalScope.items` accepts an empty list, a minor bump of `flow/flow`. An empty scope differs from a missing one (FR-057). B6 tests both.

@@ -186,10 +186,10 @@ ADR-0017 doesn't apply. Whatever of them reaches the wire or the record goes thr
 | `LoadIssue` | code, path in the file, line, column, source line, caret, message | becomes a `Common.Finding`; FR-004 |
 | `FlowCel` | `check(scope, expression)`, `eval(program, activation)` | a Protocol; spec 002's `CelHost` implements it as it is (ledger 002-M2); research R6 |
 | `FactReader` | `concept_handoff()`, `light_reviews(version)`, `critique()`, each giving the generated `Flow.Activation` part or none | a Protocol; the Phase 2 default reads none, and Phase 4 swaps in the producers (FR-060) |
-| `WriteBoundary` | a decision and its effect, the sha256 of each record file the call read, the parent commit and each target's base hash | publishes one commit per decision id by spec 003's no-replace rename, with the id derived from its parent. Then it writes the decision, the effect and the done mark. It refuses `flow.write.conflict` on a stale parent, a taken id or a changed read. Recovery settles the newest commit as done or superseded, and never overwrites. Readers learn from it which decisions are effective (FR-061, research R17) |
+| `WriteBoundary` | a decision and its effect, and the sha256 of each record file the call read | under the project lock, settles legacy flow state when `.benchhand/flow/commits/` exists (`storage.busy` while an old process holds the old flow lock, `flow.legacy_state_unresolved` when a commit can't be decided), recovers any record journal, re-checks each sha256 (a change gives `flow.write.conflict`), allocates the decision id, and writes the decision and each effect in one `RecordTransaction`. Readers learn from the record which decisions are in force (FR-061; ADR-0026). The earlier commit design is superseded (research R17) |
 | `Contribution` | provider name and version, its `PolicyContribution`, its verified bundles | input to `load_flow`; research R15 |
 | `PolicyService` | reads `hw/policy.yaml`, gives the `EffectivePolicy`, `set(change)` | the only writer of the policy; FR-030 |
-| `DecisionWriter` | `render(decision)`: the decision file's path and text | a Protocol; the default renders through `record.store`, and the boundary writes the text from its commit; research R8 |
+| `DecisionWriter` | `render(decision)`: the decision file's path and text | a Protocol; the default renders through `record.store`, and the boundary writes the text in its record transaction; research R8 |
 | `TransitionState` | the loaded flow, the record, the effective policy, the requested `to`, `version` and `GateDecisionRequest`, the derived gate states, the decisions to write, the refusal | the one argument of every step function; research R9 |
 | `FlowResult` | status (`ok`, `refused` or `error`), reason, findings, next actions, the payload data | what the engine gives spec 008's builder |
 | `FlowStageCheck` | `check(context, stage_gate_class)` | implements spec 011's `StageCheck`; research R14 |
@@ -220,7 +220,7 @@ ADR-0017 doesn't apply. Whatever of them reaches the wire or the record goes thr
 - A failing full check or a MAJOR light-review finding gives a pending VOID: readers see the gate as `void` and the
   stage as the voided stage as soon as the result exists. The engine records the VOID itself at the next
   transition call that the reopened state allows, before that call's own step. A call that the reopened state
-  refuses makes no write of its own, though its recovery may settle an earlier commit (FR-061). Offering the same result again writes nothing. A VOID the user names is a transition
+  refuses makes no write of its own, though its recovery may settle legacy flow state (FR-061). Offering the same result again writes nothing. A VOID the user names is a transition
   with decision `void` and an approval (FR-017).
 - A VOID moves the gate back to `open`, and reopens the later stages that `void_scope` selects (research R10). The
   first next action is the reopened gate's first step.
@@ -245,10 +245,10 @@ was later. The engine is the normal writer; a hand edit isn't prevented, and val
 version, its manifest sha256, the approving decision and the evidence sha256 (FR-047, FR-048). A refusing
 assessment, absent cited bytes, a colliding label, or a version or bytes changed since the assessment leave it
 unset (FR-047, FR-065). The marker's digest is that of the bytes the assessment judged. A crash after the
-commit's publish and before the marker write leaves the marker pending, so readers see the version unfrozen. A
-crash after the marker write and before `.done` leaves the marker effective, since `product.yaml` holds the
-commit's text. Either way the next write's recovery marks the commit done without a second decision. When
-`product.yaml` changed since the freeze read it, recovery marks the commit superseded and writes nothing (FR-061).
+record transaction's commit point leaves neither the decision nor the marker in place, so readers see the version
+unfrozen. After it, both are in place. Recovery (005 FR-081) restores the earlier bytes of an unfinished
+transaction, and it never overwrites a `product.yaml` that changed since the freeze read it: it refuses with
+`record.recovery_conflict` instead (FR-061; ADR-0026).
 
 ## 2026-11-30 hybrid amendment: new entities
 
