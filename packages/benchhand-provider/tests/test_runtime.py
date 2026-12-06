@@ -610,23 +610,40 @@ def test_an_acl_that_grants_another_user_write_is_refused_through_its_mask(tmp_p
 # Darwin's extended ACLs: the real calls on macOS, and the same check over a stand-in libSystem anywhere -------
 
 _DARWIN_ACL = pytest.mark.skipif(sys.platform != "darwin", reason="Darwin ACL")
-_OTHER_USER = (os.getuid() + 1, 0)  # (id, ID_TYPE_UID)
+_OWNER, _OTHER_USER = "owner", "another user"
+"""Who an entry names, resolved to (id, ID_TYPE_UID) by the ``posix_ids`` fixture, not at import: native
+Windows has no ``os.getuid`` and must still collect this module (FR-069)."""
 _EVERYONE = (12, 1)  # the everyone group, as mbr_uuid_to_id reports it: (id, ID_TYPE_GID)
+_Who = tuple[int, int] | str | None
+
+
+@pytest.fixture
+def posix_ids() -> dict[str, tuple[int, int]]:
+    """This user's id and another one, for the stand-in libSystem. POSIX only: the check opens by ``dir_fd``."""
+    if sys.platform == "win32":
+        pytest.skip("the Darwin check needs POSIX ids and dir_fd opens")
+    return {_OWNER: (os.getuid(), 0), _OTHER_USER: (os.getuid() + 1, 0)}
 
 
 class _FakeLibSystem:
     """libSystem's ACL calls over a list of entries, so the Darwin check runs on any platform. An entry is
-    ``(tag, perms, who)``; ``who`` is ``(id, id type)``, or None for a qualifier with no member."""
+    ``(tag, perms, who)``; ``who`` is ``(id, id type)``, a name ``ids`` resolves, or None for a qualifier with
+    no member. ``faults`` names the calls that fail: ``"acl_valid"`` (with ``EINVAL``), and ``"free acl"``
+    or ``"free qualifier"`` for that handle's ``acl_free``. With ``only`` set, only that folder has an ACL."""
 
     def __init__(
         self,
-        entries: list[tuple[int, set[int], tuple[int, int] | None]],
+        entries: list[tuple[int, set[int], _Who]],
+        ids: dict[str, tuple[int, int]],
+        *,
         lookup: int = 0,
-        only: Path | None = None,
+        faults: frozenset[str] = frozenset(),
     ) -> None:
-        self.entries, self.lookup, self.only = entries, lookup, only
+        self.entries, self.ids, self.lookup, self.faults = entries, ids, lookup, faults
+        self.only: Path | None = None
         self.made: list[int] = []
         self.freed: list[int] = []
+        self.validated: list[int] = []
         self._at = -1
 
     def acl_get_fd_np(self, fd: int, kind: int) -> int | None:
@@ -639,15 +656,22 @@ class _FakeLibSystem:
         self.made.append(1000)
         return 1000
 
+    def acl_valid(self, acl: int) -> int:
+        self.validated.append(acl)
+        if "acl_valid" in self.faults:
+            ctypes.set_errno(errno.EINVAL)
+            return -1
+        return 0
+
     def acl_get_entry(self, acl: int, which: int, out: Any) -> int:
         self._at = 0 if which == 0 else self._at + 1
         if self._at >= len(self.entries):
-            ctypes.set_errno(errno.EINVAL)
+            ctypes.set_errno(errno.EINVAL)  # the end of the list, and what an invalid ACL answers too
             return -1
         out[0] = 2000 + self._at
         return 0
 
-    def _entry(self, handle: int) -> tuple[int, set[int], tuple[int, int] | None]:
+    def _entry(self, handle: int) -> tuple[int, set[int], _Who]:
         return self.entries[handle % 1000]
 
     def acl_get_tag_type(self, entry: int, out: Any) -> int:
@@ -669,76 +693,193 @@ class _FakeLibSystem:
         who = self._entry(qualifier)[2]
         if who is None:
             return errno.ENOENT
-        ident[0], kind[0] = who
+        ident[0], kind[0] = self.ids[who] if isinstance(who, str) else who
         return 0
 
     def acl_free(self, handle: int) -> int:
         self.freed.append(handle)
-        return 0
+        return -1 if ("free acl" if handle == 1000 else "free qualifier") in self.faults else 0
 
 
 _ALLOW, _DENY, _WRITE, _READ, _CHOWN = 1, 2, 1 << 2, 1 << 1, 1 << 13
-_ACL_CASES = {
+_ACL_CASES: dict[str, tuple[list[tuple[int, set[int], _Who]], bool]] = {
     "everyone may write": ([(_ALLOW, {_WRITE}, _EVERYONE)], True),
     "another user may change the owner": ([(_ALLOW, {_READ, _CHOWN}, _OTHER_USER)], True),
     "a member that can't be resolved may write": ([(_ALLOW, {_WRITE}, None)], True),
     "a later entry grants write": ([(_ALLOW, {_READ}, _EVERYONE), (_ALLOW, {_WRITE}, _EVERYONE)], True),
     "no entries": ([], False),
-    "only the owner may write": ([(_ALLOW, {_WRITE}, (os.getuid(), 0))], False),
+    "only the owner may write": ([(_ALLOW, {_WRITE}, _OWNER)], False),
     "another user is denied write": ([(_DENY, {_WRITE}, _OTHER_USER)], False),
     "everyone may only read": ([(_ALLOW, {_READ}, _EVERYONE)], False),
 }
 
 
+def _assert_acl_refused(refused: BaseException | None, tmp_path: Path) -> None:
+    _assert_root_refused(refused, tmp_path)
+    assert "chmod -N" in str(refused)  # the next step that removes an extended ACL
+    assert "failed" not in str(refused) and "Errno" not in str(refused)  # never the OS error text
+
+
 def _darwin_check_with(
     library: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, BaseException | None]:
+    """One write under a fresh outDir, with the platform taken as Darwin and, unless ``library`` is None, the
+    ACL calls taken from ``library()``."""
     from benchhand_provider import _safe_open
 
     out_dir = _folder(tmp_path / "out")
     monkeypatch.setattr(sys, "platform", "darwin")
-    # raising=False: a runtime without the loader fails the assertions below, not the patch
-    monkeypatch.setattr(_safe_open, "_acl_library", library, raising=False)
+    if library is not None:
+        # raising=False: a runtime without the loader fails the assertions below, not the patch
+        monkeypatch.setattr(_safe_open, "_acl_library", library, raising=False)
     refused = _root_refusal(out_dir)
     monkeypatch.undo()
     return out_dir, refused
 
 
+def _assert_freed_once(library: _FakeLibSystem) -> None:
+    """Every ACL and qualifier the check got had exactly one ``acl_free`` attempt."""
+    assert len(library.made) >= 1 and sorted(library.freed) == sorted(library.made)
+
+
 @pytest.mark.parametrize("case", sorted(_ACL_CASES))
 def test_an_acl_that_lets_anyone_but_the_owner_write_is_refused_on_darwin(
-    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
 ) -> None:
     entries, refuses = _ACL_CASES[case]
-    library = _FakeLibSystem(entries)
+    library = _FakeLibSystem(entries, posix_ids)
     out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
     if refuses:
         assert _tree(out_dir) == []
-        _assert_root_refused(refused, tmp_path)
+        _assert_acl_refused(refused, tmp_path)
     else:
         assert refused is None and _tree(out_dir) == ["a.txt"]
-    assert len(library.made) >= 1 and sorted(library.freed) == sorted(library.made)  # every ACL and qualifier
+    _assert_freed_once(library)
+
+
+@pytest.mark.parametrize("entries", [[], [(_ALLOW, {_READ}, _EVERYONE)]], ids=["no entries", "a read entry"])
+def test_an_acl_that_acl_valid_rejects_is_refused_even_when_its_walk_would_pass(
+    entries: list[tuple[int, set[int], _Who]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    posix_ids: dict[str, tuple[int, int]],
+) -> None:
+    """An invalid ACL answers ``EINVAL`` from ``acl_get_entry``, the same as the end of the list: with no
+    entries this is an invalid handle that walks nothing."""
+    library = _FakeLibSystem(entries, posix_ids, faults=frozenset({"acl_valid"}))
+    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
+    assert _tree(out_dir) == []
+    _assert_acl_refused(refused, tmp_path)
+    assert library.validated == [
+        1000
+    ]  # the first ACL (the parent's) refused, before any walk    _assert_freed_once(library)
+
+
+def test_einval_after_a_valid_acl_ends_the_walk_and_the_write_goes_ahead(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
+) -> None:
+    library = _FakeLibSystem([(_ALLOW, {_READ}, _EVERYONE), (_DENY, {_WRITE}, _OTHER_USER)], posix_ids)
+    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
+    assert refused is None and _tree(out_dir) == ["a.txt"]
+    assert library.validated == [1000, 1000]  # the parent's ACL and outDir's, each before its walk
+    assert library._at == 2  # both entries walked, then EINVAL ended it
+    _assert_freed_once(library)
+
+
+@pytest.mark.parametrize("handle", ["acl", "qualifier"])
+def test_an_acl_free_that_fails_refuses_after_one_attempt(
+    handle: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
+) -> None:
+    """The ACL passes the walk (only its owner may write), so only the failed free refuses."""
+    library = _FakeLibSystem([(_ALLOW, {_WRITE}, _OWNER)], posix_ids, faults=frozenset({f"free {handle}"}))
+    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
+    assert _tree(out_dir) == []
+    _assert_acl_refused(refused, tmp_path)
+    _assert_freed_once(library)
+    assert len(library.freed) == len(set(library.freed))  # no retry
+
+
+def test_a_failed_free_does_not_replace_the_grant_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
+) -> None:
+    fails = frozenset({"free acl", "free qualifier"})
+    library = _FakeLibSystem([(_ALLOW, {_WRITE}, _OTHER_USER)], posix_ids, faults=fails)
+    _, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
+    _assert_acl_refused(refused, tmp_path)
+    assert "lets someone other than its owner write" in str(refused)
+    _assert_freed_once(library)
+
+
+class _Symbol:
+    """One resolved C function: a stand-in call that takes the ``argtypes`` and ``restype`` the loader sets."""
+
+    def __init__(self, call: Callable[..., Any]) -> None:
+        self.call, self.argtypes, self.restype = call, None, None
+
+    def __call__(self, *args: Any) -> Any:
+        return self.call(*args)
+
+
+class _LoadedLibSystem:
+    """What ``ctypes.CDLL`` gives for libSystem: each of the stand-in's calls, except ``missing``, which
+    doesn't resolve."""
+
+    def __init__(self, library: _FakeLibSystem, missing: str | None) -> None:
+        self._library, self._missing = library, missing
+
+    def __getattr__(self, name: str) -> _Symbol:
+        if name == self._missing or name.startswith("_"):
+            raise AttributeError(name)
+        return _Symbol(getattr(self._library, name))
+
+
+@pytest.mark.parametrize("missing", ["acl_valid", None], ids=["acl_valid unresolved", "every call resolved"])
+def test_an_acl_valid_that_cant_be_resolved_refuses_and_is_never_skipped(
+    missing: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    posix_ids: dict[str, tuple[int, int]],
+) -> None:
+    """The real loader over a libSystem whose other calls all work and whose ACL would pass the walk."""
+    from benchhand_provider import _safe_open
+
+    library = _FakeLibSystem([], posix_ids)
+    loader = cast(Any, _safe_open._acl_library)
+    loader.cache_clear()
+    monkeypatch.setattr(ctypes, "CDLL", lambda *_, **__: _LoadedLibSystem(library, missing))
+    try:
+        out_dir, refused = _darwin_check_with(None, tmp_path, monkeypatch)
+    finally:
+        loader.cache_clear()
+    if missing is None:
+        assert refused is None and _tree(out_dir) == ["a.txt"] and library.validated == [1000, 1000]
+    else:
+        assert _tree(out_dir) == []
+        _assert_acl_refused(refused, tmp_path)
 
 
 @pytest.mark.parametrize("folder", ["outDir", "its non-sticky parent"])
 def test_an_acl_on_the_out_dir_or_on_its_non_sticky_parent_alone_is_refused(
-    folder: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    folder: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
 ) -> None:
     holder = tmp_path / "out" if folder == "outDir" else tmp_path
-    library = _FakeLibSystem([(_ALLOW, {_WRITE}, _EVERYONE)], only=holder)
+    library = _FakeLibSystem([(_ALLOW, {_WRITE}, _EVERYONE)], posix_ids)
+    library.only = holder
     out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
     assert _tree(out_dir) == []
-    _assert_root_refused(refused, tmp_path)
+    _assert_acl_refused(refused, tmp_path)
 
 
 @pytest.mark.parametrize("lookup", [errno.ENOENT, errno.EACCES, errno.ENOMEM])
 def test_an_acl_lookup_that_fails_refuses_except_where_there_is_no_acl(
-    lookup: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    lookup: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posix_ids: dict[str, tuple[int, int]]
 ) -> None:
-    out_dir, refused = _darwin_check_with(lambda: _FakeLibSystem([], lookup), tmp_path, monkeypatch)
+    library = _FakeLibSystem([], posix_ids, lookup=lookup)
+    out_dir, refused = _darwin_check_with(lambda: library, tmp_path, monkeypatch)
     if lookup == errno.ENOENT:  # no extended ACL
         assert refused is None
     else:
-        _assert_root_refused(refused, tmp_path)
+        _assert_acl_refused(refused, tmp_path)
 
 
 @pytest.mark.parametrize("failure", [OSError("no libSystem"), AttributeError("no acl_get_fd_np")])

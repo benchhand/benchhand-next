@@ -15,7 +15,7 @@ is. On Linux an ACL that grants write to another user or group sets the group wr
 the mode check refuses it too. On macOS an extended ACL can grant write while the mode bits look private, so
 the root's ACL, and a non-sticky parent's, is read through libSystem (``acl_get_fd_np``, by ``ctypes``): an
 entry that lets anyone but the folder's owner write, delete or change it is refused, and so is an ACL that
-can't be read.
+can't be checked: one ``acl_valid`` rejects, a call that fails or can't be resolved, or a failed ``acl_free``.
 
 Below the root, every part of the relative name is opened relative to the descriptor before it, with
 ``O_NOFOLLOW``, and so is the leaf. A link swapped in after any check fails the open, so nothing here checks a
@@ -123,6 +123,7 @@ def _acl_library() -> Any:
     ptr, cint, out = ctypes.c_void_p, ctypes.c_int, ctypes.POINTER
     signatures = {
         "acl_get_fd_np": ([cint, cint], ptr),
+        "acl_valid": ([ptr], cint),
         "acl_get_entry": ([ptr, cint, out(ptr)], cint),
         "acl_get_tag_type": ([ptr, out(cint)], cint),
         "acl_get_permset": ([ptr, out(ptr)], cint),
@@ -137,23 +138,44 @@ def _acl_library() -> Any:
     return lib
 
 
+_ACL_NEXT_STEP = (
+    "remove the extended ACL from that folder with chmod -N, or pass a fresh private outDir in a folder that "
+    "only its owner can write to"
+)
+
+
 def _check_acl(fd: int, owner: int, what: str) -> None:
     """Darwin: refuse an extended ACL entry that lets anyone but the folder's owner write, delete or change it,
-    and refuse an ACL that can't be read: a missing library or symbol, or a failed call."""
+    and refuse an ACL that can't be checked: a missing library or symbol, an ACL ``acl_valid`` rejects, a
+    failed call, or a failed ``acl_free``. Each text is fixed: it names the rule and the next step, never a
+    path, a value or the OS error."""
     if sys.platform != "darwin":
         return
     try:
         granted = _acl_grants_another(fd, owner)
     except Exception:  # the grant can't be ruled out
-        raise _root_refused(f"the ACL on {what} can't be read, so a write grant can't be ruled out") from None
+        raise RuleViolation(
+            f"outDir is refused: the ACL on {what} can't be checked, so a write grant can't be ruled out; "
+            f"{_ACL_NEXT_STEP}"
+        ) from None
     if granted:
-        raise _root_refused(f"{what} has an ACL that lets someone other than its owner write to it")
+        raise RuleViolation(
+            f"outDir is refused: {what} has an ACL that lets someone other than its owner write to it; "
+            f"{_ACL_NEXT_STEP}"
+        )
 
 
 def _failed(call: str) -> OSError:
     import ctypes
 
     return OSError(ctypes.get_errno(), f"{call} failed")
+
+
+def _free(lib: Any, handle: int, *, refused: bool) -> None:
+    """The one ``acl_free`` attempt for ``handle``, made once the work on it is done. A failed free refuses,
+    unless a refusal from that work is already on its way: that one wins."""
+    if lib.acl_free(handle) != 0 and not refused:
+        raise _failed("acl_free")
 
 
 def _acl_grants_another(fd: int, owner: int) -> bool:
@@ -167,12 +189,28 @@ def _acl_grants_another(fd: int, owner: int) -> bool:
             return False  # the folder has no extended ACL
         raise _failed("acl_get_fd_np")
     try:
-        return any(_grants_another(lib, entry, owner) for entry in _entries(lib, acl))
-    finally:
-        lib.acl_free(acl)
+        granted = _validated_walk(lib, acl, owner)
+    except BaseException:
+        _free(lib, acl, refused=True)
+        raise
+    _free(lib, acl, refused=granted)
+    return granted
+
+
+def _validated_walk(lib: Any, acl: int, owner: int) -> bool:
+    """Whether any entry of ``acl`` grants a write to someone but ``owner``. ``acl_get_entry`` answers
+    ``EINVAL`` both at the end of the list and for an invalid ACL, so the ACL is checked with ``acl_valid``
+    before the walk, and only then does ``EINVAL`` end it."""
+    import ctypes
+
+    ctypes.set_errno(0)
+    if lib.acl_valid(acl) != 0:
+        raise _failed("acl_valid")
+    return any(_grants_another(lib, entry, owner) for entry in _entries(lib, acl))
 
 
 def _entries(lib: Any, acl: int) -> Iterator[int | None]:
+    """The entries of an ACL that passed ``acl_valid``."""
     import ctypes
 
     entry, which = ctypes.c_void_p(), _ACL_FIRST_ENTRY
@@ -181,7 +219,7 @@ def _entries(lib: Any, acl: int) -> Iterator[int | None]:
         yield entry.value
         which = _ACL_NEXT_ENTRY
         ctypes.set_errno(0)
-    if ctypes.get_errno() != errno.EINVAL:  # EINVAL ends the list; anything else is a walk that failed
+    if ctypes.get_errno() != errno.EINVAL:  # EINVAL ends a valid list; anything else is a walk that failed
         raise _failed("acl_get_entry")
 
 
@@ -203,18 +241,25 @@ def _grants_another(lib: Any, entry: int | None, owner: int) -> bool:
 
 
 def _is_owner(lib: Any, entry: int | None, owner: int) -> bool:
-    import ctypes
-
     qualifier = lib.acl_get_qualifier(entry)
     if not qualifier:
         raise _failed("acl_get_qualifier")
     try:
-        ident, kind = ctypes.c_uint32(), ctypes.c_int()
-        if lib.mbr_uuid_to_id(qualifier, ctypes.pointer(ident), ctypes.pointer(kind)) != 0:
-            return False  # not shown to be the owner
-        return kind.value == _ID_TYPE_UID and ident.value == owner
-    finally:
-        lib.acl_free(qualifier)
+        owned = _names_owner(lib, qualifier, owner)
+    except BaseException:
+        _free(lib, qualifier, refused=True)
+        raise
+    _free(lib, qualifier, refused=not owned)  # not the owner: the entry's grant refuses, and that wins
+    return owned
+
+
+def _names_owner(lib: Any, qualifier: int, owner: int) -> bool:
+    import ctypes
+
+    ident, kind = ctypes.c_uint32(), ctypes.c_int()
+    if lib.mbr_uuid_to_id(qualifier, ctypes.pointer(ident), ctypes.pointer(kind)) != 0:
+        return False  # not shown to be the owner
+    return kind.value == _ID_TYPE_UID and ident.value == owner
 
 
 def _open_root(parent: int, name: str) -> int:
