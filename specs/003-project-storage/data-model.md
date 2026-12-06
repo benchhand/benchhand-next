@@ -275,6 +275,12 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `migrate.deprecated` | refused reason | migrate's apply, `--resume` or `--undo`; writes nothing | FR-002 |
 | `evidence.scratch_path` | unchanged | a cited path under `.benchhand/` outside `sealed/`; the existing code of `record/evidence/paths.py` | FR-012 |
 
+### Names and fields a storage finding or log line shows (FR-065)
+
+A storage finding's `path` and `host_path`, each name inside its `message`, and each name field of a storage log line are shown one component at a time, the components split at `/`. A component is shown as itself only when it is 1 to 128 characters of ASCII letters, digits, `.`, `_`, `-` and single interior spaces, doesn't start with `-`, holds no run of 32 or more hex digits and no run of 40 or more base64url characters that mixes letters and digits, and no credential row finds anything in it. Any other component is shown as `[removed]`. A content digest at a layout position, exactly 32 or 64 lowercase hex digits, is shown as itself. `~` is shown only as the first component of a `host_path`, for the home folder. A shown component holds nothing to escape.
+
+A storage log line is a fixed message and typed fields. Counts, codes, enumerated values, errno names and layout digests are shown as they are and never scanned. Each free-text field and each name is scanned, and so are all of the line's free-text fields and names read together in order. When any credential row recognises a token, a secret label, an auth scheme or a tool's secret flag in any of them, every free-text field and every name of that line is shown as `[removed]`. Otherwise a free-text field is shown by the URL and home-folder rules, with control characters escaped, and a free-text field that holds a host path outside the home folder is shown as `[removed]`. When a scan reaches its work bound, the whole line is shown as `[removed]`. A line that shows anything as `[removed]` carries `removed=<count>`. Neither a finding nor a line says why a field was removed. The writer takes whole fields only, never a fragment of streamed output.
+
 ## The state database's tables
 
 These are SQLite tables of benchhand's own storage. They cross no process boundary other than benchhand's own, and no
