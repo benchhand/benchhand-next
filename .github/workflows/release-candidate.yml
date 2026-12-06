@@ -329,7 +329,13 @@ jobs:
             exit 1
           fi
           existing="$(gh api "repos/${GH_REPO}/releases/${id}" --jq '.body // ""')"
-          existing="$(sed '/<!-- benchhand:install-notes -->/,/<!-- \/benchhand:install-notes -->/d' <<< "${existing}")"
+          opens="$(grep -cxF '<!-- benchhand:install-notes -->' <<< "${existing}" || true)"
+          closes="$(grep -cxF '<!-- /benchhand:install-notes -->' <<< "${existing}" || true)"
+          if [ "${opens}" != "${closes}" ] || [ "${opens}" -gt 1 ]; then
+            echo "::error::release ${id} of ${TAG} has a broken install-notes block (${opens} open, ${closes} close markers); fix its body by hand, then rerun"
+            exit 1
+          fi
+          existing="$(sed '/^<!-- benchhand:install-notes -->$/,/^<!-- \/benchhand:install-notes -->$/d' <<< "${existing}")"
           { printf '%s\n\n' "${existing}"; cat notes.md; } > body.md
           adopted="$(gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F body=@body.md --jq '"\(.tag_name) \(.draft)"')"
           if [ "${adopted}" != "${TAG} true" ]; then

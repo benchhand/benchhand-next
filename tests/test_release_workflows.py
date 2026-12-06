@@ -721,6 +721,15 @@ def test_a_rerun_replaces_an_older_notes_block_and_keeps_the_changelog_around_it
     assert (tmp_path / "body.md").read_text(encoding="utf-8") == f"{CHANGELOG}\n\n{NOTES}"
 
 
+@needs_jq
+def test_a_notes_block_with_no_end_marker_fails_and_leaves_the_changelog_unwritten(tmp_path: Path) -> None:
+    broken = f"{START}\nbenchhand 0.3.0rc1, built from an older commit.\n{CHANGELOG}\n"
+    done, calls, _ = draft_with(tmp_path, [listed(release(draft=True) | {"id": int(RUN_ID)})], body=broken)
+    assert done.returncode != 0
+    assert "broken install-notes block" in done.stdout
+    assert not any("PATCH" in call for call in calls)
+
+
 def test_the_notes_step_wraps_the_install_notes_in_the_markers_the_draft_step_replaces(
     tmp_path: Path,
 ) -> None:
@@ -742,7 +751,7 @@ def test_the_notes_step_wraps_the_install_notes_in_the_markers_the_draft_step_re
     written = (tmp_path / "notes.md").read_text(encoding="utf-8").splitlines()
     assert written[0] == START and written[-1] == END
     assert written.count(START) == written.count(END) == 1
-    assert f"sed '/{START}/,/{END.replace('/', chr(92) + '/')}/d'" in step(RELEASE, "draft")["run"]
+    assert f"sed '/^{START}$/,/^{END.replace('/', chr(92) + '/')}$/d'" in step(RELEASE, "draft")["run"]
 
 
 def test_the_patch_sets_prerelease_true_beside_draft_false() -> None:
