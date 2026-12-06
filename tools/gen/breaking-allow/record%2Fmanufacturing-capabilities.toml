@@ -1,0 +1,4 @@
+allow = [
+  { contract = "record/manufacturing-capabilities.schema.json", pointer = "/$defs/calibration/allOf/7", rule = "schema-constrained", from_version = "1.0.1", to_version = "1.1.0", fingerprint = "a44f1ac0c7d70d0e425692fc73f607a535d7ef98952038301885e22ef7b968a6", reason = "dry run: the new conditional constrains only calibrations that no released record holds", ruling = "dry run of PR #206 against PR #204, not a real ruling" },
+  { contract = "record/manufacturing-capabilities.schema.json", pointer = "/$defs/calibration/allOf/8", rule = "schema-constrained", from_version = "1.0.1", to_version = "1.1.0", fingerprint = "a44f1ac0c7d70d0e425692fc73f607a535d7ef98952038301885e22ef7b968a6", reason = "dry run: the new conditional constrains only calibrations that no released record holds", ruling = "dry run of PR #206 against PR #204, not a real ruling" },
+]

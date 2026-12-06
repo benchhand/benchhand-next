@@ -9,7 +9,8 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .breaking import check_against, last_release_tag
+from .breaking import last_release_tag
+from .breaking_allow import ALLOW_DIR, run_check
 from .generate import drift, generate
 from .lint import unexpected
 from .sources import REPO_ROOT
@@ -33,24 +34,7 @@ def _check(_args: argparse.Namespace) -> int:
 
 def _breaking(args: argparse.Namespace) -> int:
     base = args.base or last_release_tag(REPO_ROOT)
-    if base is None:
-        print("contracts: no release tag reachable from HEAD; skipping the breaking-change check")
-        return 0
-    failed = False
-    for report in check_against(REPO_ROOT, base):
-        if report.allowed:
-            continue
-        failed = True
-        print(
-            f"{report.rel_path}: breaking change since {base} without a major x-version bump "
-            f"({report.old_version} -> {report.new_version}):",
-            file=sys.stderr,
-        )
-        for change in report.changes:
-            print(f"  {change.pointer or '/'}: {change.rule}: {change.detail}", file=sys.stderr)
-    if not failed:
-        print(f"contracts: no unannounced breaking change since {base}")
-    return 1 if failed else 0
+    return run_check(REPO_ROOT, base, REPO_ROOT / ALLOW_DIR)
 
 
 def _lint_allowed(_args: argparse.Namespace) -> int:
