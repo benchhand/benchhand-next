@@ -7,10 +7,17 @@
 This is the provider-side sibling of core's storage leaf primitive (bead bhn-gqey.5). It is the same pattern,
 kept local because ``benchhand-provider`` doesn't depend on ``benchhand-core``, and the two converge later.
 
-``outDir`` is opened once as a directory descriptor. Every part of the relative name is then opened relative
-to the descriptor before it, with ``O_NOFOLLOW``, and so is the leaf. A link swapped in after any check
-fails the open, so nothing here checks a path and then uses it. Every descriptor it opens is closed on
-every path, except the one :func:`open_under` returns to its caller.
+The root rule: ``outDir`` is reached through its parent, opened by path (so a system link above it, such as
+macOS's ``/tmp`` or ``/var``, still works). The root itself is opened relative to the parent with
+``O_NOFOLLOW``, so a link at the root is refused. The root must be owned by this user and not writable by its
+group or others, and the parent must not be writable by its group or others unless it is sticky, as ``/tmp``
+is. On Linux an ACL that grants write to another user or group sets the group write bit (the ACL mask), so
+the mode check refuses it too. macOS's extended ACLs are not read: the standard library has no call for them.
+
+Below the root, every part of the relative name is opened relative to the descriptor before it, with
+``O_NOFOLLOW``, and so is the leaf. A link swapped in after any check fails the open, so nothing here checks a
+path and then uses it. Every descriptor it opens is closed on every path, except the one :func:`open_under`
+returns to its caller.
 """
 
 from __future__ import annotations
@@ -30,6 +37,9 @@ _LINK_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
 ``ENOTDIR`` for a folder part that is a link or a file."""
 
 _FILE_MODE = 0o644
+_FOREIGN_WRITE = stat.S_IWGRP | stat.S_IWOTH
+_SAFE_NEXT_STEP = "pass a fresh private outDir (created by this user, mode 0700)"
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY
 
 
 def _refuse_windows() -> None:
@@ -51,11 +61,66 @@ def parts_of(relative_name: str) -> tuple[str, ...]:
     return parts
 
 
+def owner_and_mode(status: os.stat_result) -> tuple[int, int]:
+    """The check seam: the owner and the mode the root rule reads from a ``stat_result``."""
+    return status.st_uid, status.st_mode
+
+
+def _root_refused(rule: str) -> RuleViolation:
+    """A refusal at ``outDir`` itself. It names the rule and the next step, never the host path."""
+    return RuleViolation(f"outDir is refused: {rule}; {_SAFE_NEXT_STEP}")
+
+
+def _check_parent(parent: int) -> None:
+    """A parent that others can write may swap the root, unless it is sticky (``/tmp``)."""
+    _, mode = owner_and_mode(os.fstat(parent))
+    if mode & _FOREIGN_WRITE and not mode & stat.S_ISVTX:
+        raise _root_refused("its parent folder is writable by its group or others and is not sticky")
+
+
+def _check_root(root: int) -> None:
+    owner, mode = owner_and_mode(os.fstat(root))
+    if owner != os.getuid():
+        raise _root_refused("it is not owned by this user")
+    if mode & _FOREIGN_WRITE:
+        raise _root_refused("it is writable by its group or others")
+
+
+def _open_root(parent: int, name: str) -> int:
+    """The root, opened relative to its parent without following a link at the root."""
+    try:
+        return os.open(name, _DIR_FLAGS | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError as exc:
+        if exc.errno in _LINK_ERRNOS:
+            raise _root_refused("it is a link or not a folder, and the runtime doesn't follow it") from None
+        raise
+
+
+def _root_fd(path: Path) -> int:
+    """``path`` as a checked directory descriptor the caller closes (the root rule, module docstring)."""
+    if path.name in ("", ".."):
+        raise _root_refused("it doesn't name a folder")
+    parent = os.open(path.parent, _DIR_FLAGS)
+    try:
+        _check_parent(parent)
+        root = _open_root(parent, path.name)
+    finally:
+        os.close(parent)
+    try:
+        _check_root(root)
+    except BaseException:
+        os.close(root)
+        raise
+    return root
+
+
 @contextmanager
 def opened_dir(path: Path) -> Iterator[int]:
-    """``path`` (the request's ``outDir``) as a directory descriptor, closed on exit."""
+    """``path`` (the request's ``outDir``) as a directory descriptor, closed on exit.
+
+    Raises :class:`RuleViolation` when the root rule refuses it."""
     _refuse_windows()
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    fd = _root_fd(path)
     try:
         yield fd
     finally:
