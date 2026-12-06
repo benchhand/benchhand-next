@@ -7,13 +7,19 @@
 export type ProviderManifestEntry = string | PinnedManifest;
 
 /**
- * Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the deadline overrides by hook method, and the two class defaults of a hook's deadline. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none
+ * Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, and the two class defaults of a hook's deadline. A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none
  */
 export interface BenchhandProviderSettingsProvisional {
   /**
    * The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
    */
   manifests?: ProviderManifestEntry[];
+  /**
+   * The provider names this file selects, by registered manifest name. A selection only narrows the providers the user authorized and authorizes none. No key in any file means every authorized provider; an empty list selects none. A project's value overrides the user's
+   *
+   * Items: A provider's name, which its `cli` entries are mounted under
+   */
+  select?: string[];
   /**
    * Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve)
    */

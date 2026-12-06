@@ -63,6 +63,13 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     "record/manufacturing-materials.schema.json": {
         "/$defs/property/allOf/5/then/properties/conditions/not/required/0": ("gauge", CONDITION),
     },
+    "record/manufacturing-capabilities.schema.json": {
+        # A calibration's samples, required unless its source is a supplier, and its source's revision, required
+        # without samples (spec 005, FR-018); calibration declares result and source, which declare both.
+        "/$defs/calibration/allOf/7/else/properties/result/required/0": ("samples", CONDITION),
+        "/$defs/calibration/allOf/8/if/properties/result/not/required/0": ("samples", CONDITION),
+        "/$defs/calibration/allOf/8/then/properties/source/required/0": ("revision", CONDITION),
+    },
     "record/manufacturing-selection.schema.json": {
         "/$defs/candidate_part/allOf/0/then/properties/route/contains/required/0": ("purchase", CONDITION),
         "/allOf/2/then/properties/assessment/required/0": ("decision", CONDITION),

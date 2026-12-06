@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json",
   "title": "benchhand provider settings, provisional",
-  "description": "Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the deadline overrides by hook method, and the two class defaults of a hook's deadline. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none",
+  "description": "Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, and the two class defaults of a hook's deadline. A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. A project's benchhand.toml may lower a deadline and may raise none",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -13,6 +13,14 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/ProviderManifestEntry"
+      }
+    },
+    "select": {
+      "description": "The provider names this file selects, by registered manifest name. A selection only narrows the providers the user authorized and authorizes none. No key in any file means every authorized provider; an empty list selects none. A project's value overrides the user's",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "manifest.schema.json#/$defs/ProviderName"
       }
     },
     "timeouts": {
@@ -41,6 +49,15 @@
   },
   "examples": [
     {},
+    {
+      "select": [
+        "solver-casadi",
+        "kernel-local"
+      ]
+    },
+    {
+      "select": []
+    },
     {
       "manifests": [
         "providers/kernel-local/benchhand-provider.toml",

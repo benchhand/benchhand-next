@@ -34,7 +34,7 @@ from jsonschema import Draft202012Validator, validators
 from jsonschema.exceptions import ValidationError, best_match
 from referencing import Registry, Resource
 from referencing._core import Resolver
-from referencing.exceptions import Unresolvable
+from referencing.exceptions import NoSuchResource, Unresolvable
 from referencing.jsonschema import DRAFT202012
 
 SCHEMA_SUFFIX = ".schema.json"
@@ -82,8 +82,33 @@ def schema_at(schema_id: str) -> Any:
     """A copy of the schema at ``schema_id``, a packaged contract's ``$id`` with an optional JSON pointer
     fragment, such as a violation's ``schema_path`` without its keyword. Raise :class:`UnknownSchemaError` if
     no packaged contract has it, or its fragment points at nothing or isn't a valid pointer."""
+    return copy.deepcopy(_resolved(schema_id))
+
+
+def root_schema_id(schema_id: str) -> str | None:
+    """The ``$id`` of the packaged contract that ``schema_id`` names as a whole, or None when it names a part of
+    one, such as ``…#/$defs/Name``. It resolves ``schema_id`` as the validator does, so every spelling the
+    validator takes for a contract's root gives that contract's ``$id``: the ``$id`` itself, and, once the
+    reference holds a ``#``, every form the URL parser folds when it splits the fragment off. Those are an empty
+    fragment (a trailing ``#``), the scheme in any case, an empty query or empty parameters, leading spaces and C0
+    controls, and a tab, line feed or carriage return anywhere. A caller that keys a table by a contract's ``$id``
+    looks up this, never the reference as spelled (PR #213 review r2, P1). Raise :class:`UnknownSchemaError` as
+    :func:`schema_at` does."""
+    node = _resolved(schema_id)
+    found = node.get("$id") if isinstance(node, dict) else None
+    if not isinstance(found, str):
+        return None
     try:
-        return copy.deepcopy(_registry().resolver().lookup(schema_id).contents)
+        root = _registry()[found].contents
+    except NoSuchResource:
+        return None
+    return found if root is node else None
+
+
+def _resolved(schema_id: str) -> Any:
+    """The packaged schema at ``schema_id`` itself, not a copy, by the resolver the validator uses."""
+    try:
+        return _registry().resolver().lookup(schema_id).contents
     except (Unresolvable, ValueError) as error:  # A non-numeric index into an array is a ValueError.
         raise UnknownSchemaError(schema_id) from error
 

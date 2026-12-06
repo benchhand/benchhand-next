@@ -33,6 +33,12 @@ export interface BenchhandProviderSettingsProvisional {
    */
   manifests?: (string | PinnedManifest)[];
   /**
+   * The provider names this file selects, by registered manifest name. A selection only narrows the providers the user authorized and authorizes none. No key in any file means every authorized provider; an empty list selects none. A project's value overrides the user's
+   *
+   * Items: A provider's name, which its `cli` entries are mounted under
+   */
+  select?: string[];
+  /**
    * Deadline overrides in seconds, by hook method (solver/solve) or by provider and hook method (solver-casadi:solver/solve)
    */
   timeouts?: {
