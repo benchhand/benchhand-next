@@ -232,7 +232,7 @@ def redacted(text: str) -> str:
     return "".join(pieces)
 
 
-def _masked_prefix(text: str, start: int, end: int) -> str:
+def _userinfo_hidden(text: str, start: int, end: int) -> str:
     at = text.rfind("@", start, end)
     if at < 0:
         return text[start:end]
@@ -242,19 +242,19 @@ def _masked_prefix(text: str, start: int, end: int) -> str:
 
 def _placeholder_after(text: str, start: int, url_start: int) -> str:
     """The text of a token before its URL start, D5-masked, then the placeholder for the URL onward."""
-    return _masked_prefix(text, start, url_start) + REDACTED
+    return _userinfo_hidden(text, start, url_start) + REDACTED
 
 
 def _ordinary_token(text: str, token: _Token) -> str:
     scheme = token.scheme
     if scheme is None:
-        return _masked_prefix(text, token.start, token.kept_end)
+        return _userinfo_hidden(text, token.start, token.kept_end)
     if token.nested:
         return _placeholder_after(text, token.start, scheme.start)
     shown = _shown(text[scheme.start : token.kept_end])
     if shown is None:
         return _placeholder_after(text, token.start, scheme.start)
-    return _masked_prefix(text, token.start, scheme.start) + shown
+    return _userinfo_hidden(text, token.start, scheme.start) + shown
 
 
 def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at: int) -> str:
@@ -270,7 +270,7 @@ def _joined_url(text: str, token: _Token, first: _Scheme, tail: _Token, last_at:
     if next(_schemes(text, start, end), None) is not None:
         return fallback
     shown = _shown(text[first.start : first.end] + text[start:end])
-    return fallback if shown is None else _masked_prefix(text, token.start, first.start) + shown
+    return fallback if shown is None else _userinfo_hidden(text, token.start, first.start) + shown
 
 
 def _shown(url: str) -> str | None:

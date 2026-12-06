@@ -322,7 +322,7 @@ CASES: dict[str, Case] = {
     "nuget-config-password": Case(
         f'<add key="{_NUGET_KEY}" value="{fill(ALNUM, 8)}">',
         (fill(ALNUM, 8),),
-        f'<add name="User" value="{fill(ALNUM, 8)}">',
+        f'<add name="User" value="{"X" * 8}">',
     ),
     "nytimes-access-token": kv("nytimes"),
     "octopus-deploy-api-key": tok("API-", UPPER, 20),
@@ -458,7 +458,7 @@ FORMS: dict[str, Case] = {
         f"Authorization: Basic {fill(B64, 12)}", (fill(B64, 12),), "Authorization Basic"
     ),
     "authorization-no-scheme": Case(
-        f"Authorization: {fill(ALNUM, 12)}", (fill(ALNUM, 12),), "Authorization:"
+        f"Authorization: {fill(ALNUM, 12)}", (fill(ALNUM, 12),), "Authorization pending"
     ),
     "authorization-other-scheme": Case(
         f"Authorization: Digest {fill(ALNUM, 12)}", (fill(ALNUM, 12),), "Authorization header missing"
@@ -1234,7 +1234,9 @@ def test_each_rule_takes_linear_work_on_an_adversarial_line(index: int) -> None:
     for needle in rule.needles:
         for line in _adversarial(needle, 4096):
             found = rules.find(line, (rule,))
-            assert found.work <= WORK_PER_CHAR * len(line), (needle, line[:40], found.work)
+            # Three views at most (bhn-gqey.3), each read by the row, plus the cost of building them.
+            _, view_work = rules.views(line)
+            assert found.work <= 3 * WORK_PER_CHAR * len(line) + view_work, (needle, line[:40], found.work)
 
 
 def test_the_whole_table_takes_linear_work_and_scales_with_the_line() -> None:

@@ -5,41 +5,33 @@
 """The credential forms a storage finding or a storage log line may not carry, beyond a URL's userinfo, query and
 fragment (spec 003, FR-065; CWE-532).
 
-`find` returns the spans of `text` that hold a credential: a vendor's token in the format the vendor publishes
-(its fixed prefix, a marker inside it, and its alphabet); and, positionally, what follows a secret label or an auth
-scheme: the value of a `key=value` or `key: value` pair whose key names a secret or a vendor, an `Authorization`
-header's value and a bearer token (RFC 9110, RFC 6750), a key attribute that names a secret beside the value it
-holds (a NuGet source credential); a `curl -u` user and secret, the body of a PEM or PGP private key (RFC 7468,
-RFC 4880) and a Kubernetes Secret's data. `storage.privacy.redacted` replaces each span on top of its URL rules.
+`verdict` says whether `text` holds a credential, and nothing more: no row works out where a value ends, and no
+offset is ever mapped back to the text or used to cut it (bhn-gqey.3, recognition only). A hit is any of: a
+vendor's token in the format the vendor publishes (its fixed prefix, a marker inside it, and its alphabet); a
+secret label then a separator (a key whose name names a secret or a vendor, `key=`, `key:`, `api_keys["k"] =`);
+an `Authorization` header and a bearer scheme (RFC 9110, RFC 6750); a key attribute that names a secret (a NuGet
+source credential); a `curl -u` user and secret; a command-line option that names a secret, quoted or not; a
+tool's own secret flag (`sshpass -p`); OpenSSL's `pass:` argument; a PEM or PGP private key's header (RFC 7468,
+RFC 4880); and a Kubernetes Secret's `data`, YAML node properties before `Secret` included.
+`storage.privacy` removes the whole field, and every free field of its line, on a hit.
 
 The rows are this project's own, each written from the public format the comment above it names. Each row lists
-the ids of gitleaks' default rule set (v8.30.1, the version `mise.toml` pins) whose credential form it removes,
+the ids of gitleaks' default rule set (v8.30.1, the version `mise.toml` pins) whose credential form it covers,
 so the coverage test can check the table against that list; `NOT_COVERED` names the one id no row covers, with
 its reason. No row's text comes from gitleaks.
 
-The one invariant for a labelled value (`_labelled`):
+Recognition of a label (`_labelled`): a key name that holds one of the table's secret words (`_LABEL_WORDS`), or
+a vendor's name as a whole token (a name boundary on both sides), compared as `fold` writes it. A secret word
+glued into a longer word still names a secret (`APIKEY`, `dbpassword`), unless the whole name segment that
+`_boundary` cuts around it is one of the ordinary words in `_ORDINARY` (`monkey`, `keyboard`, `tokenizer`), so
+`hockeyPuck` is `hockey` then `Puck` and names none. Then its name tail (`_NAME_TAIL`: the rest of the name, a
+subscript and its quotes and brackets, whitespace), and a separator, read as `fold` writes it, so a fullwidth or
+other compatibility `:` or `=` is one, as are `=>`, `:=` and the rest of `_OPERATORS`. No value is needed.
 
-1. Recognition. A secret label is a key name that holds one of the table's secret words (`_LABEL_WORDS`), or a
-   vendor's name as a whole token (a name boundary on both sides: no letter or digit, nor a lower-case letter
-   before an upper-case one, joins it to more of the name), compared as `fold` writes it. A secret word glued
-   into a longer word still names a secret (`APIKEY`, `dbpassword`), unless the whole word is one of the
-   ordinary words in `_ORDINARY` (`monkey`, `keyboard`, `tokenizer`, `authority`, `secretary`). Then optional
-   whitespace, a quote or bracket that closes the key, and a separator, each read as `fold` writes it, so a
-   fullwidth or other compatibility `:` or `=` is one, as are `=>`, `:=` and the rest of `_OPERATORS`.
-2. Drop. From the start of the value (after the separator and its whitespace) through the end of the logical
-   line, and every following line indented deeper than the label's line (a YAML block scalar, a header's
-   continuation line, a wrapped parameter list); a line that ends with a backslash goes on into the next.
-   Quoting, escapes, comments and attribute order don't shorten it: the span is positional. It only grows: a
-   value that opens a quote (one character or three) and leaves it open goes on through the block of the line that
-   holds its close (`Scan.open_quote_end`), so a triple-quoted or multi-line flow string goes whole at any
-   indentation. No floor on its length. A command-line option that names a secret (`--api-key <value>`) takes
-   its value after blanks; a key's subscript (`api_keys[0]`) is part of its name.
-3. Attribute pairs. A key attribute (`_KEY_ATTRIBUTES`: `key="ClearTextPassword"`, `name: DB_PASSWORD`) whose
-   value names a secret drops its block from the first separator on: its own line, or the block of the line it
-   continues, so a value attribute before it goes too.
-4. `@`. A drop stops at an `@` only inside a URL's or an SCP-like remote's userinfo, the `@` that sets the host
-   apart, as the URL rules show it; anywhere else `@` is text.
-5. A text with no recognised label, scheme or token keeps its exact characters.
+Each text is scanned in three views (`views`), each counted in the work: V1, every control character, U+2028 and
+U+2029 read as a blank, so a line break never ends a label or a scheme; V2, V1 without invisible characters and
+with each expanding compatibility form expanded (`\ufb02` as `fl`); V3, V2 without string-concatenation joints
+(`"Clear" + ("Text"`). Taking characters out only adds hits, and V1 is always scanned.
 
 A token row's run takes every following character of its alphabet, so a longer token goes too, and its floor is
 the format's documented length or less; a row asks for no entropy and no file name.
@@ -52,15 +44,14 @@ layer keeps its own table, in the shape below.
 
 Linear time: no row is a regular expression. Each row finds its fixed needles with `str.find`, then reads a run
 of one character class by a lookup in a table built once per class and text, from one pass of a single-class
-pattern, which can't backtrack. A drop's end is a lookup in the text's line table (`_Lines`), built in one pass
-with a stack; a separator is read on at most `_SEPARATOR_CHARS` characters; the `@` and the `://` before an
-offset, and the next separator after one, are lookups in tables built in one pass, as are the count of a quote
-before an offset and its next one after. Every other step reads a
-bounded number of characters, and the two searches ahead (a PEM footer, a vendor's name) reuse their last answer
-while it still holds. So a row's work is linear in the text, whatever it holds: `Found.work` counts it, and the
-tests bound it.
+pattern, which can't backtrack. A separator is read on at most `_SEPARATOR_CHARS` characters, an ordinary word's
+segment on at most `_LONGEST_ORDINARY`, and a URL scheme is compared only when it is no longer than the longest
+one. Every other step reads a bounded number of characters, and the two searches ahead (a PEM footer, a vendor's
+name) reuse their last answer while it still holds. So a row's work is linear in the text, whatever it holds:
+`Verdict.work` counts it, the views' cost included, and a text whose work passes `Verdict.bound` is shown as
+nothing at all (`Verdict.over`).
 
-The text is the original line, before any URL rule or escape, so a span refers to the line's own offsets.
+The text is the original value, before any URL rule or escape.
 """
 
 from __future__ import annotations
@@ -137,10 +128,6 @@ BLANK = _class(" \t")
 SPACE = _class(_WHITESPACE)
 NONSPACE = _class(_WHITESPACE, negated=True)
 _CONTROLS = "".join(map(chr, range(0x20))) + "".join(map(chr, range(0x7F, 0xA0))) + "\u2028\u2029"
-URL_WORD = _class(" " + _CONTROLS, negated=True)
-"""A word as the URL rules split a line: a run with no space and no control character."""
-HOST = _class(_ALNUM_CHARS + ".-")
-"""An SCP-like remote's host."""
 _BREAKS = frozenset("\n\r")
 """What ends a physical line."""
 SEGMENT = _class("/?#" + _WHITESPACE, negated=True)
@@ -163,9 +150,6 @@ _NAME_TAIL = CharClass(frozenset(), re.compile("[A-Za-z0-9_.\\-\\[\\] \t\"'`)\\\
 """A key's name tail: `KEY_NAME` together with the closers, so a subscript and its quotes (`api_keys["prod"]`,
 `env["K"]`) are part of the name before its operator."""
 _QUOTES = frozenset("\"'`")
-_STRING_PREFIXES = frozenset("rbfu")
-"""The letters a string literal may start with before its quote (Python's `r`, `b`, `f` and `u`), as `fold`
-writes them."""
 _OPERATORS = (":::=", "::=", "===", ":=", "?=", "+=", "==", "=>", "||", "=", ":", ">", ",")
 """What sets a key apart from its value, a longer one before any it starts with: shell, INI, TOML and HCL `=`;
 YAML, JSON and an HTTP header's `:`; make's `:=`, `::=`, `:::=`, `?=` and `+=`; a comparison's `==` and `===`;
@@ -173,8 +157,6 @@ PHP's and Ruby's `=>`; a JavaScript default's `||`; an XML element's `>`; a call
 (`setenv("KEY", value)`). Each is read as `_expanded` writes its characters."""
 _SEPARATOR_CHARS = max(len(operator) for operator in _OPERATORS)
 """The most characters a separator is read on: one compatibility character may stand for all of one."""
-_PAIR_SEPARATORS = frozenset(":=>")
-"""Where an attribute pair's drop may start: after the first of these on its block's first line."""
 _ORDINARY = frozenset(
     "monkey donkey turkey turnkey hockey jockey whiskey lackey malarkey capital capitol rapid therapist escapist"
     " sapient tapir okapi apiary inaccessible accessible accessory incredible accredited obsession possession"
@@ -276,110 +258,8 @@ def _b64_lead(text: str, *, fold: bool = False) -> str:
     return lead.lower() if fold else lead
 
 
-@dataclass(frozen=True, slots=True)
-class _Lines:
-    """A text's physical lines, which `\n` or `\r` ends, and the block each one heads."""
-
-    of: list[int]
-    """The line each offset lies on, the break that ends a line on it, and the text's end on the last."""
-    starts: list[int]
-    block: list[int]
-    """Where the block a line heads ends: the end of its last line among it and the lines after it that are
-    blank or indented deeper, and of the line after it when it ends with a backslash."""
-    parent: list[int]
-    """The nearest earlier non-blank line indented less, or -1."""
-
-
-def _indent(text: str, start: int, end: int) -> int | None:
-    """The width of a line's leading whitespace, a tab to the next multiple of 8; None for a blank line."""
-    width = 0
-    for at in range(start, end):
-        char = text[at]
-        if char == "\t":
-            width += 8 - width % 8
-        elif char.isspace():
-            width += 1
-        else:
-            return width
-    return None
-
-
-def _blocks(ends: list[int], indents: list[int | None]) -> list[int]:
-    """For each line, where its block ends, read from the last line to the first with a stack of the lines no
-    deeper than the ones after them, so each line is pushed and popped once."""
-    block = ends[:]
-    previous, last = [-1] * len(ends), -1
-    for index, width in enumerate(indents):
-        previous[index] = last
-        last = index if width is not None else last
-    stack: list[int] = []
-    for index in reversed(range(len(ends))):
-        width = indents[index]
-        if width is None:
-            continue
-        while stack and (indents[stack[-1]] or 0) > width:
-            stack.pop()
-        block[index] = ends[previous[stack[-1]]] if stack else ends[last]
-        stack.append(index)
-    return block
-
-
-def _parents(indents: list[int | None]) -> list[int]:
-    parent = [-1] * len(indents)
-    stack: list[int] = []
-    for index, width in enumerate(indents):
-        if width is None:
-            continue
-        while stack and (indents[stack[-1]] or 0) >= width:
-            stack.pop()
-        parent[index] = stack[-1] if stack else -1
-        stack.append(index)
-    return parent
-
-
-def _lines(text: str) -> _Lines:
-    starts, ends = [0], []
-    for at, char in enumerate(text):
-        if char in _BREAKS:
-            ends.append(at)
-            starts.append(at + 1)
-    ends.append(len(text))
-    of = [0] * (len(text) + 1)
-    for index, (start, end) in enumerate(zip(starts, ends, strict=True)):
-        of[start : end + 1] = [index] * (end + 1 - start)
-    indents = [_indent(text, start, end) for start, end in zip(starts, ends, strict=True)]
-    block = _blocks(ends, indents)
-    for index in reversed(range(len(ends) - 1)):
-        if ends[index] > starts[index] and text[ends[index] - 1] == "\\":
-            block[index] = max(block[index], block[index + 1])  # a backslash goes on into the next line
-    return _Lines(of, starts, block, _parents(indents))
-
-
-def _quote_marks(text: str, quote: str) -> list[int]:
-    """Where `quote` stands in `text`, in one pass: three quote characters in a row, read left to right without
-    overlap; or one quote character, but one after an odd run of backslashes, which escape it."""
-    if len(quote) > 1:
-        return [found.start() for found in re.finditer(re.escape(quote), text)]
-    marks, slashes = [], 0
-    for at, char in enumerate(text):
-        if char == quote and slashes % 2 == 0:
-            marks.append(at)
-        slashes = slashes + 1 if char == "\\" else 0
-    return marks
-
-
-def _previous(size: int, marks: Iterable[int]) -> list[int]:
-    """For each offset up to `size`, the last of `marks` (in order) at or before it, or -1."""
-    table, last, at = [-1] * (size + 1), -1, 0
-    for mark in marks:
-        table[at:mark] = [last] * (mark - at)
-        last, at = mark, mark
-    table[at:] = [last] * (size + 1 - at)
-    return table
-
-
 class Scan:
-    """One text, its ASCII-folded copy, the run and line tables built for it so far, and the work done on it."""
+    """One text, its ASCII-folded copy, the run tables built for it so far, and the work done on it."""
 
     def __init__(self, text: str) -> None:
         self.text = text
@@ -388,11 +268,7 @@ class Scan:
         self._ends: dict[tuple[CharClass, bool], list[int]] = {}
         self._starts: dict[tuple[CharClass, bool], list[int]] = {}
         self._next: dict[tuple[str, bool], Span] = {}
-        self._lines: _Lines | None = None
-        self._marks: dict[str, list[int]] = {}
-        self._scp: dict[int, bool] = {}
         self._named: dict[Span, bool] = {}
-        self._counts: dict[str, tuple[list[int], list[int]]] = {}
 
     def occurrences(self, needle: str, fold: bool) -> Iterator[int]:
         """Each offset `needle` starts at, in order; in the folded text when `fold`."""
@@ -467,71 +343,6 @@ class Scan:
         counts."""
         return self.run_end(cls, at, folded=True)
 
-    @property
-    def lines(self) -> _Lines:
-        if self._lines is None:
-            self._lines = _lines(self.text)
-            self.work += 3 * len(self.text) + 4 * len(self._lines.starts)
-        return self._lines
-
-    def block_end(self, *offsets: int) -> int:
-        """The furthest end of the blocks the lines that hold `offsets` head."""
-        lines = self.lines
-        self.work += len(offsets)
-        return max(lines.block[lines.of[offset]] for offset in offsets)
-
-    def _mark(self, name: str) -> list[int]:
-        """A table built in one pass: for `@` and `://`, the last start at or before each offset; for `sep`, the
-        first of `_PAIR_SEPARATORS` at or after each offset, or the text's end."""
-        table = self._marks.get(name)
-        if table is None:
-            size = len(self.text)
-            if name == "sep":
-                table, first = [size] * (size + 1), size
-                for at in reversed(range(size)):
-                    first = at if self.folded[at] in _PAIR_SEPARATORS else first
-                    table[at] = first
-            else:
-                table = _previous(size, (found.start() for found in re.finditer(re.escape(name), self.text)))
-            self.work += size
-            self._marks[name] = table
-        return table
-
-    def userinfo_stop(self, label: int, value: int) -> int | None:
-        """Where the drop of a value at `value`, whose label is at `label`, stops at an `@`: when the label, the
-        value and a later `@` lie in one word of a URL (after its `://`) or of an SCP-like remote (`@host:path`),
-        at the last `@` of that word, which sets the host apart. None anywhere else, where `@` is text."""
-        self.work += 4
-        word_end = self.run_end(URL_WORD, label)
-        last_at = self._mark("@")[word_end - 1] if word_end > value else -1
-        if last_at < value:
-            return None
-        word_start = self.run_start(URL_WORD, label + 1)
-        if self._mark("://")[label] >= word_start or self._scp_host(last_at):
-            return last_at
-        return None
-
-    def _scp_host(self, at: int) -> bool:
-        """Whether an SCP-like remote's host follows the `@` at `at`: a name with a dot in it, then `:`."""
-        found = self._scp.get(at)
-        if found is None:
-            end = self.run_end(HOST, at + 1)
-            found = self.text.startswith(":", end) and "." in self.text[at + 1 : end]
-            self.work += end - at
-            self._scp[at] = found
-        return found
-
-    def pair_start(self, named: int) -> Span:
-        """The drop of a key attribute at `named` that names a secret: from the first of `_PAIR_SEPARATORS` on the
-        line its own line continues (the nearest earlier line indented less), or on the text's first line when it
-        continues none, through the end of that line's block, or of the text."""
-        lines = self.lines
-        parent = lines.parent[lines.of[named]]
-        start = lines.starts[parent] if parent >= 0 else 0
-        end = lines.block[parent] if parent >= 0 else len(self.text)
-        self.work += 3
-        return self.run_end(BLANK, min(self._mark("sep")[start] + 1, len(self.text)), folded=True), end
-
     def names_secret(self, start: int, end: int) -> bool:
         """Whether the name at `start:end` names a secret: it holds a secret word outside an ordinary word, or a
         vendor's name as a whole token. Worked out once per name."""
@@ -540,45 +351,6 @@ class Scan:
             found = _names_secret(self, start, end)
             self._named[(start, end)] = found
         return found
-
-    def _quote_tables(self, quote: str) -> tuple[list[int], list[int]]:
-        """For `quote` (one quote character, or three of one), as the folded text writes it (`_quote_marks`),
-        built in one pass each: how many the text holds before each offset, and the first at or after each offset
-        (the text's length when none is)."""
-        tables = self._counts.get(quote)
-        if tables is None:
-            size = len(self.text)
-            marks = _quote_marks(self.folded, quote)
-            count, after, first = [0] * (size + 1), [size] * (size + 1), size
-            for mark in marks:
-                count[mark + 1] += 1
-            for at in range(size):
-                count[at + 1] += count[at]
-            for at in reversed(range(size)):
-                first = at if count[at + 1] > count[at] else first
-                after[at] = first
-            self.work += 3 * size
-            tables = self._counts[quote] = (count, after)
-        return tables
-
-    def open_quote_end(self, value: int, end: int) -> int:
-        """Where a drop from `value` to `end` ends when the value opens a quote (after up to two string-prefix
-        letters, `r'''`, `b"`) that `value:end` leaves open, an odd count of that quote: through the block of the
-        line that holds the next one, or the text's end, so a triple-quoted or multi-line flow string goes whole,
-        however its lines are indented. `end` otherwise."""
-        self.work += 4
-        at = value
-        while at - value < 2 and at < end and self.folded[at] in _STRING_PREFIXES:
-            at += 1
-        quote = self.folded[at : at + 1]
-        if quote not in _QUOTES:
-            return end
-        quote = quote * 3 if self.folded.startswith(quote * 3, at) else quote
-        count, after = self._quote_tables(quote)
-        if (count[end] - count[at]) % 2 == 0:
-            return end
-        close = after[end]
-        return len(self.text) if close >= len(self.text) else self.block_end(close)
 
 
 class Rule(Protocol):
@@ -709,14 +481,10 @@ def _phrase_url(scan: Scan, end: int, colon: int) -> bool:
 
 
 def _dropped(scan: Scan, label: int, value: int) -> Span | None:
-    """The drop of a value at `value` whose label is at `label`: through the end of the logical line it starts
-    on and of the label's, and every line after either indented deeper (`Scan.block_end`); or, inside a URL's or
-    an SCP-like remote's userinfo, to the `@` before its host. None when nothing is left to drop."""
-    if value >= len(scan.text):
-        return None
-    stop = scan.userinfo_stop(label, value)
-    end = scan.open_quote_end(value, scan.block_end(label, value)) if stop is None else stop
-    return (value, end) if end > value else None
+    """A hit for the label at `label`: recognition only, so where its value at `value` ends is never worked out,
+    and the span says only that the text holds one."""
+    del value  # recognition only: where the value ends is never worked out
+    return label, len(scan.text)
 
 
 def _labelled(scan: Scan, start: int, end: int) -> Span | None:
@@ -733,7 +501,7 @@ def _ordinary(scan: Scan, start: int, end: int) -> bool:
         first -= 1
     while last < len(text) and last - end <= _LONGEST_ORDINARY and not _boundary(text, last):
         last += 1
-    scan.work += 4 * (last - first) + 2
+    scan.work += (start - first) + (last - end) + 2  # one `_boundary` test per step
     if last - first > _LONGEST_ORDINARY:
         return False
     word = scan.folded[first:last]
@@ -830,7 +598,7 @@ class AttributePair:
     """A key attribute (one of `needles`, ending a word) whose value names a secret, beside the attribute that
     holds it, in either order: NuGet's `<add key="ClearTextPassword" value="..." />` or `<add value="..."
     key="Password" />`, a Kubernetes or ECS `name: DB_PASSWORD` before or after its `value`. Its whole block goes,
-    from the first separator on (`Scan.pair_start`)."""
+    a hit."""
 
     ids: tuple[str, ...]
     needles: tuple[str, ...] = _KEY_ATTRIBUTES
@@ -844,9 +612,7 @@ class AttributePair:
                 name = scan.skip(value, _QUOTES, 1)
                 name_end = scan.run_end(KEY_NAME, name, folded=True)
                 if name_end > name and scan.names_secret(name, name_end):
-                    start, stop = scan.pair_start(at)
-                    if stop > start:
-                        yield start, stop
+                    yield at, len(scan.text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -943,7 +709,7 @@ class CurlUser:
                 start, end = self._value(scan, value)
                 scan.work += end - start
                 if ":" in text[start:end]:
-                    yield value, scan.block_end(at, value)
+                    yield at, len(text)
 
     @staticmethod
     def _value(scan: Scan, at: int) -> Span:
@@ -1594,17 +1360,13 @@ class Found:
 
 
 def find(text: str, rules: Iterable[Rule] = RULES) -> Found:
-    """Each credential span in `text` that a row of `rules` finds, and the work it took; in a text that holds an
-    invisible character, each span found with those taken out too, on the text's own offsets."""
+    """Which rows of `rules` recognise anything in each view of `text`, and the work it took: a diagnostic of
+    `verdict`. A match's offsets are the view's own; none is ever mapped back to `text` or used to cut it."""
     rules = tuple(rules)
-    found = _found(text, rules)
-    visible = _visible(text)
-    if visible is None:
-        return found
-    bare, kept = visible
-    inner = _found(bare, rules)
-    shifted = (Match(kept[match.start], kept[match.end - 1] + 1, match.ids) for match in inner.matches)
-    return Found((*found.matches, *shifted), found.work + inner.work + len(text))
+    scanned, view_work = views(text)
+    found = [_found(view, rules) for view in scanned]
+    matches = tuple(match for each in found for match in each.matches)
+    return Found(matches, view_work + sum(each.work for each in found))
 
 
 def _found(text: str, rules: tuple[Rule, ...]) -> Found:
@@ -1613,17 +1375,6 @@ def _found(text: str, rules: tuple[Rule, ...]) -> Found:
         Match(start, end, rule.ids) for rule in rules for start, end in rule.spans(scan) if end > start
     )
     return Found(matches, scan.work)
-
-
-def _visible(text: str) -> tuple[str, list[int]] | None:
-    """`text` with each `_INVISIBLE` character taken out, and the offset in `text` of each one kept; None when it
-    holds none."""
-    if text.isascii():
-        return None
-    kept = [index for index, char in enumerate(text) if unicodedata.category(char) not in _INVISIBLE]
-    if len(kept) == len(text):
-        return None
-    return "".join(text[index] for index in kept), kept
 
 
 # The verdict (bhn-gqey.3): recognition only. A row answers "is something here?" in each of three views of a
