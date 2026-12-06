@@ -59,7 +59,6 @@ import os
 import re
 import secrets
 import stat
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, StrEnum
@@ -71,6 +70,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.privacy import escaped
 
 __all__ = [
     "PATH_REFUSED",
@@ -184,19 +184,6 @@ def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
     return PathRefusal(Finding.model_validate(fields), breach.parts)
 
 
-def escaped(text: str) -> str:
-    """`text` with each control, format or line-separator character, such as an escape, a newline or a
-    bidirectional override, each lone surrogate, and each `%`, written as the `%XX` escapes of its UTF-8 bytes (FR-065). A backslash
-    escape would not do: a `ProjectPath` holds no backslash."""
-    return "".join(_escape(char) for char in text)
-
-
-def _escape(char: str) -> str:
-    if char != "%" and unicodedata.category(char) not in ("Cc", "Cf", "Cs", "Zl", "Zp"):
-        return char
-    return "".join(f"%{byte:02X}" for byte in char.encode("utf-8", "surrogatepass"))
-
-
 class _Guard:
     """Turns the `OSError` of a link, or of a FIFO opened for writing, at `parts` into a breach."""
 
@@ -261,6 +248,7 @@ class _Create:
     mode: int
     exact: bool  # a folder this walk created gets exactly `mode`, whatever the umask (FR-065)
     private: frozenset[tuple[str, ...]] = frozenset()  # the parts from the anchor made exactly 0700 (FR-065)
+    owner: bool = False  # a folder this walk created keeps the umask's mode with owner access added
 
     def at(self, parts: tuple[str, ...]) -> _Create:
         """How the folder at `parts`, from the anchor, is made."""
@@ -272,8 +260,8 @@ def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create | Non
     link, a file, a FIFO or anything but a folder at `name` is a breach; an absent one, `FileNotFoundError`."""
     if create is not None:
         create = create.at(parts)
-        if create.exact:
-            return _enter_exact(parent, name, parts, create.mode)
+        if create.exact or create.owner:
+            return _enter_exact(parent, name, parts, create.mode, owner=create.owner)
         try:
             os.mkdir(name, create.mode, dir_fd=parent)
         except FileExistsError:
@@ -281,12 +269,12 @@ def _enter(parent: int, name: str, parts: tuple[str, ...], create: _Create | Non
     return _open_folder(parent, name, parts)
 
 
-def _enter_exact(parent: int, name: str, parts: tuple[str, ...], mode: int) -> int:
+def _enter_exact(parent: int, name: str, parts: tuple[str, ...], mode: int, *, owner: bool = False) -> int:
     """The folder `name` in `parent`, made exactly `mode` when absent (FR-065). `mkdir` applies the umask, and a
     umask of 0700 would leave it 0000, so it gets its mode by name before it is opened; the open then follows no
     link, and a folder other than the one made, or one whose mode isn't `mode`, is a breach. One that exists
     keeps its mode, and one this process can't open, as one an earlier run left 0000, is a breach: it isn't this
-    call's to chmod."""
+    call's to chmod. With `owner`, the mode made is the umask's with owner access added."""
     try:
         os.mkdir(name, mode, dir_fd=parent)
     except FileExistsError:
@@ -294,11 +282,13 @@ def _enter_exact(parent: int, name: str, parts: tuple[str, ...], mode: int) -> i
             return _open_folder(parent, name, parts)
         except PermissionError as error:
             raise _Breach(parts, _UNOPENABLE, errno.errorcode.get(error.errno or 0)) from None
-    made = _identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
+    made = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if owner:
+        mode = stat.S_IMODE(made.st_mode) | stat.S_IRWXU
     os.chmod(name, mode, dir_fd=parent)
     fd = _open_folder(parent, name, parts)
     found = os.fstat(fd)
-    if _identity(found) != made or stat.S_IMODE(found.st_mode) != mode:
+    if _identity(found) != _identity(made) or stat.S_IMODE(found.st_mode) != mode:
         _close(fd)
         raise _Breach(parts, _MOVED)
     return fd
@@ -676,6 +666,17 @@ class Folder:
         except _Breach as breach:
             return self.root._refused(breach)
 
+    def collision(self, name: str) -> PathRefusal | None:
+        """After `create` met an existing `name`: None for a regular file, and the refusal for a link or any other
+        entry, judged by a no-follow stat through this folder's handle (FR-063)."""
+        try:
+            part, shown = self._entry(_Op.create, name)
+            if not stat.S_ISREG(os.stat(part, dir_fd=self.fd, follow_symlinks=False).st_mode):
+                raise _Breach(shown, _NOT_REGULAR)
+        except _Breach as breach:
+            return self.root._refused(breach)
+        return None
+
     def make_folder(self, name: str) -> None | PathRefusal:
         """The folder `name`, made when absent; an existing folder is kept and anything else refused."""
         try:
@@ -871,15 +872,17 @@ class ProjectAnchor(_Anchor):
                 raise _Breach(("hw",), _NOT_A_ROOT)
             parts = where.relative_to(self.layout.root).parts
             return self._root(
-                name, parts, self._made(), create=create and name in _CREATABLE, in_project=True
+                name, parts, self._made(name), create=create and name in _CREATABLE, in_project=True
             )
         except _Breach as breach:
             return _refusal(breach, in_project=True)
 
-    def _made(self) -> _Create:
-        """A project folder takes the umask, except `.benchhand/logs/`, made exactly 0700 (FR-065)."""
+    def _made(self, name: RootName) -> _Create:
+        """A project folder takes the umask, except `.benchhand/logs/`, made exactly 0700 (FR-065). A folder the
+        `logs` root makes on its way or below it keeps owner access too: a umask that masks it can't leave a
+        fresh `.benchhand/` or `logs/jobs/` that a log can't be made in."""
         logs = self.layout.logs.relative_to(self.layout.root).parts
-        return _Create(_FOLDER_MODE, exact=False, private=frozenset({logs}))
+        return _Create(_FOLDER_MODE, exact=False, private=frozenset({logs}), owner=name is RootName.logs)
 
     def find_git(self) -> GitEntry | BareGitFolder | None:
         """The nearest `.git` entry at the project folder or at a folder above it, read only (FR-023, research
