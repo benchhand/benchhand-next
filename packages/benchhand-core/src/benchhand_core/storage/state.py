@@ -5,17 +5,20 @@
 """The state database: one SQLite file of disposable rows (spec 003, FR-039 to FR-043, research R11).
 
 No table holds the only copy of anything (FR-040). So a file with positive evidence of damage, a corrupt or
-not-a-database error, a failed `quick_check` or another schema version, is deleted and started afresh under
-the project lock (FR-041). A file that is locked, read-only, can't be opened or checks too slowly leaves the
-work running without it, and is kept. Either way the open returns a state and findings, never an exception.
+not-a-database error, a failed `quick_check` or another schema version, is moved aside to
+`state.sqlite.corrupt-<UTC stamp>` with its sidecars, and a fresh file started, under the project lock (FR-041).
+A reset deletes nothing, so a file it moves by mistake is still there under its new name. A file that is
+locked, read-only, can't be opened or checks too slowly leaves the work running without it, and is kept. Either
+way the open returns a state and findings, never an exception.
 
 stdlib `sqlite3` opens `state.sqlite` by its path, through `connect`, in WAL mode (FR-039). The database's
 folder is resolved once inside its allowed root, the project or the state directory, and a state subfolder
-must also lie outside the project (FR-042). The marker, the database and each sidecar must resolve inside
-that folder, and the database and its sidecars must be regular files there, never links: SQLite opens only
-those entries, and a reset unlinks only those entries, never a link's target (FR-063). Every opener checks
-and opens under the folder's open gate, shared, and a reset deletes under it exclusively. Folders and files
-get the default modes, and no owner, mode or identity check is made (ADR-0026).
+must also lie outside the project (FR-042). The machine folder `.benchhand` must not be a link. The marker, the
+database and each sidecar must resolve inside that folder, and the database and its sidecars must be regular
+files there, never links: SQLite opens only those entries (FR-063). Every opener, the job journal's included,
+checks and opens under the folder's open gate, shared, and a reset diagnoses the file again and moves it under
+the gate exclusively. Folders and files get the default modes, and no owner, mode or identity check is made
+(ADR-0026).
 """
 
 from __future__ import annotations
@@ -30,8 +33,9 @@ import sqlite3
 import stat
 import time
 from collections.abc import Iterable, Iterator
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import quote
@@ -55,6 +59,8 @@ from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
 __all__ = [
     "STORAGE_TABLES",
     "OpenGateBusyError",
+    "StateConnectRefusedError",
+    "StateDamagedError",
     "StateDatabase",
     "StateLimits",
     "StateOpening",
@@ -64,14 +70,17 @@ __all__ = [
     "TableSchema",
     "UserFolders",
     "connect",
+    "connect_project_database",
     "open_gate",
     "storage_registry",
     "user_folders",
 ]
 
 _SUBJECT = "state database"
-# SQLite's own sidecars of a database file, deleted with it by a reset.
+# SQLite's own sidecars of a database file, moved aside with it by a reset.
 _SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+# A reset's kept copy: `state.sqlite.corrupt-<UTC stamp>`, its sidecars with the same suffixes.
+_KEPT_STAMP = "%Y%m%dT%H%M%SZ"
 _NEW_FILE_MODE = 0o666  # narrowed by the umask, as any file the user's tools create
 _TABLE_NAME = re.compile(r"[a-z_][a-z0-9_]*")
 # SQLite's primary result codes (https://sqlite.org/rescode.html). `sqlite_errorcode` is the extended code;
@@ -83,6 +92,8 @@ _INTERRUPTED = 9  # SQLITE_INTERRUPT, from the integrity check's deadline
 # The virtual machine steps between two looks at the integrity check's deadline.
 _PROGRESS_STEPS = 100
 _READ_CHUNK = 1 << 20
+# The most a damage confirmation reads of `state.sqlite`; a longer file is left unavailable and intact.
+_CONFIRM_READ_MAX_BYTES = 64 << 20
 # `_check_rows`' answer for an integrity check that returned after its deadline.
 _TIMED_OUT: list[tuple[str]] = [("timed out",)]
 _READ_ONLY_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
@@ -401,6 +412,7 @@ _UNAVAILABLE_MESSAGES = {
 }
 _OUTSIDE = "resolves outside its allowed folder"
 _NOT_REGULAR = "isn't a regular file"
+_LINKED = "is a link"
 
 
 def _finding(location: _Location, severity: Severity, code: str, shown: str, message: str) -> Finding:
@@ -446,10 +458,13 @@ def _check_skipped(location: _Location) -> Finding:
     return _finding(location, Severity.info, "state.check_skipped", shown, message)
 
 
-def _database_reset(location: _Location, reason: _ResetReason) -> Finding:
+def _state_reset(location: _Location, reason: _ResetReason, kept: str) -> Finding:
     shown = location.shown(location.name)
-    message = f"{_where(location, shown)} was replaced by a fresh database, because {reason.value}."
-    return _finding(location, Severity.info, "state.database_reset", shown, message)
+    message = (
+        f"{_where(location, shown)} was moved aside to {kept} and replaced by a fresh database,"
+        f" because {reason.value}."
+    )
+    return _finding(location, Severity.info, "state.reset", shown, message)
 
 
 def _where(location: _Location, shown: str) -> str:
@@ -549,10 +564,14 @@ def _contained(location: _Location, folder: Path, name: str) -> Path:
 def _checked_folder(location: _Location) -> Path:
     """The database's folder, resolved once inside its allowed root, the project or the state directory.
 
-    A state subfolder must also lie outside the project (FR-042). The marker, the database and its sidecars
-    are each checked against this one folder, so none can reach another project's subfolder or the project.
+    The machine folder `.benchhand` must not be a link, by `os.lstat` on its own path, so it can't alias another
+    folder of the project. A state subfolder must also lie outside the project (FR-042). The marker, the
+    database and its sidecars are each checked against this one folder, so none can reach another project's
+    subfolder or the project.
     """
     shown = location.shown()
+    if location.in_project:
+        _refuse_linked_folder(location)
     try:
         folder = inside(location.anchor, Path(*location.folder))
     except PathOutsideRootError:
@@ -565,9 +584,30 @@ def _checked_folder(location: _Location) -> Path:
     return folder
 
 
+def _refuse_linked_folder(location: _Location) -> None:
+    """Refuse `.benchhand` when its own entry is a link; an absent one is created later."""
+    shown = location.shown()
+    try:
+        found = os.lstat(location.anchor.joinpath(*location.folder))
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise _os_refusal(location, shown, exc) from None
+    if stat.S_ISLNK(found.st_mode):
+        raise _path_refused(location, shown, _LINKED)
+
+
+def _made_folder(location: _Location) -> Path:
+    """The checked folder of the database, created when it is absent."""
+    folder = _checked_folder(location)
+    with _guard(location, location.shown()):
+        make_dirs(folder)
+    return folder
+
+
 def _check_files(location: _Location, folder: Path) -> None:
     """The database and each sidecar that exists resolve inside `folder` and are regular files there by
-    `os.lstat`, so SQLite never opens, and a reset never deletes, a link, a FIFO or a file elsewhere (FR-063).
+    `os.lstat`, so SQLite never opens a link, a FIFO or a file elsewhere (FR-063).
     """
     for name in (location.name, *(location.name + suffix for suffix in _SIDECAR_SUFFIXES)):
         shown = location.shown(name)
@@ -592,9 +632,9 @@ def open_gate(folder: Path, operation: int, wait_s: float) -> Iterator[None]:
     `wait_s`, then released.
 
     Every opener holds it shared (`fcntl.LOCK_SH`) from its checks to its open, and a reset holds it
-    exclusively (`fcntl.LOCK_EX`) from its check to its last delete, so no opener checks or opens a name
-    while a reset is deleting it. Raises `OpenGateBusyError` past the wait, and `OSError` when the folder
-    can't be opened or locked.
+    exclusively (`fcntl.LOCK_EX`) from its second diagnosis to the open of the fresh file, so no opener checks
+    or opens a name while a reset is moving it. Raises `OpenGateBusyError` past the wait, and `OSError` when the
+    folder can't be opened or locked.
     """
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
@@ -648,9 +688,7 @@ def _open_in(
     project_lock: ProjectLock | None,
 ) -> StateOpening:
     """One attempt, and after positive evidence of damage a reset and one more on the fresh file (FR-041)."""
-    folder = _checked_folder(location)
-    with _guard(location, location.shown()):
-        make_dirs(folder)
+    folder = _made_folder(location)
     if location.project_file is not None:
         _claim_subfolder(location, folder, limits)
     try:
@@ -668,23 +706,27 @@ def _reset(
     findings: list[Finding],
     project_lock: ProjectLock | None,
 ) -> tuple[sqlite3.Connection, tuple[Finding, ...]]:
-    """Under the project lock: the folder and the file checked again, as either may have changed during the
-    wait and another opener may have reset the file first; then delete it with its sidecars, report the
-    reset, and open the fresh one."""
+    """Under the project lock: the folder and its marker checked again, as either may have changed during the
+    wait. Then under the open gate, exclusive: the file diagnosed again, as another opener may have reset it
+    first or a sync client replaced it during the wait; a file still damaged is moved aside with its sidecars,
+    the reset reported, and the fresh one opened, all before the gate is let go."""
     with _project_lock(location, project_lock):
         folder = _checked_folder(location)
-        try:
-            return _attempt(location, folder, tables, limits)
-        except _Reset as reset:
-            reason = reset.reason
-        _remove_database(location, folder, limits)
-        findings.append(_database_reset(location, reason))
-        try:
-            return _attempt(location, folder, tables, limits)
-        except _Reset:
-            raise _unavailable(
-                location, StateUnavailableReason.io_error, location.shown(location.name)
-            ) from None
+        if location.project_file is not None:
+            _claim_subfolder(location, folder, limits)
+        with _gate(location, folder, fcntl.LOCK_EX, limits):
+            try:
+                return _attempt(location, folder, tables, limits, gate_held=True)
+            except _Reset as reset:
+                reason = reset.reason
+            kept = _move_aside(location, folder)
+            findings.append(_state_reset(location, reason, kept))
+            try:
+                return _attempt(location, folder, tables, limits, gate_held=True)
+            except _Reset:
+                raise _unavailable(
+                    location, StateUnavailableReason.io_error, location.shown(location.name)
+                ) from None
 
 
 @contextmanager
@@ -711,23 +753,59 @@ def _project_lock(location: _Location, held: ProjectLock | None) -> Iterator[Non
 
 
 def _attempt(
-    location: _Location, folder: Path, tables: _Tables, limits: StateLimits
+    location: _Location, folder: Path, tables: _Tables, limits: StateLimits, *, gate_held: bool = False
 ) -> tuple[sqlite3.Connection, tuple[Finding, ...]]:
-    """A checked open, then its preparation; it raises `_Reset` only on affirmative damage (FR-041)."""
-    connection = _checked_connect(location, folder, limits)
+    """A checked open, then its preparation; it raises `_Reset` only on affirmative damage (FR-041). A reset
+    that holds the open gate exclusively passes `gate_held`, and no open takes the gate again."""
+    connection = _checked_connect(location, folder, limits, gate_held=gate_held)
     try:
         return connection, _prepared(location, connection, tables, limits)
     except _Reset as reset:
         if reset.reason is _ResetReason.integrity:
-            _confirm_damage(location, folder, limits)
+            _confirm_damage(location, folder, limits, gate_held=gate_held)
         raise
 
 
-def _checked_connect(location: _Location, folder: Path, limits: StateLimits) -> sqlite3.Connection:
-    """Under the open gate, shared: the file checks, then the open, so no reset deletes a file between them."""
-    with _gate(location, folder, fcntl.LOCK_SH, limits):
+def _checked_connect(
+    location: _Location, folder: Path, limits: StateLimits, *, gate_held: bool = False
+) -> sqlite3.Connection:
+    """Under the open gate, shared, unless the caller holds it: the file checks, then the open, so no reset
+    moves a file between them. The registry and the job journal both open through it."""
+    with nullcontext() if gate_held else _gate(location, folder, fcntl.LOCK_SH, limits):
         _check_files(location, folder)
         return _connected(location, folder / location.name, limits)
+
+
+class StateConnectRefusedError(Exception):
+    """`connect_project_database` opened nothing: the reason, and whether the database's folder itself was
+    refused or couldn't be created, rather than an entry in it or the open."""
+
+    def __init__(self, reason: StateUnavailableReason, *, folder: bool) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+        self.folder = folder
+
+
+class StateDamagedError(Exception):
+    """SQLite found the file corrupt or not a database on the open (SQLITE_CORRUPT, SQLITE_NOTADB)."""
+
+
+def connect_project_database(root: Path, busy_timeout_s: float) -> sqlite3.Connection:
+    """The project's `.benchhand/state.sqlite`, opened as the registry opens it: the folder checked and
+    created, then the entry checks and `connect` under the open gate, shared. It never resets or moves the
+    file. Raises `StateConnectRefusedError` or `StateDamagedError` when nothing was opened."""
+    location = _location(ProjectLayout(root), None)
+    limits = StateLimits(busy_timeout_s=busy_timeout_s)
+    try:
+        folder = _made_folder(location)
+    except _Refusal as refusal:
+        raise StateConnectRefusedError(refusal.reason, folder=True) from None
+    try:
+        return _checked_connect(location, folder, limits)
+    except _Refusal as refusal:
+        raise StateConnectRefusedError(refusal.reason, folder=False) from None
+    except _Reset:
+        raise StateDamagedError from None
 
 
 def _connected(location: _Location, database: Path, limits: StateLimits) -> sqlite3.Connection:
@@ -754,14 +832,14 @@ def _prepared(
         raise
 
 
-def _confirm_damage(location: _Location, folder: Path, limits: StateLimits) -> None:
+def _confirm_damage(location: _Location, folder: Path, limits: StateLimits, *, gate_held: bool) -> None:
     """A failed `quick_check` is damage only if it fails again on a fresh connection and the whole file
     reads back. SQLite reports some read failures as diagnostic rows, so a row alone could turn an I/O error
     into a reset; such a file is unavailable instead.
     """
     shown = location.shown(location.name)
     try:
-        connection = _checked_connect(location, folder, limits)
+        connection = _checked_connect(location, folder, limits, gate_held=gate_held)
     except _Reset:
         return
     try:
@@ -779,12 +857,19 @@ def _confirm_damage(location: _Location, folder: Path, limits: StateLimits) -> N
 
 
 def _read_whole(location: _Location, database: Path) -> None:
-    """Read `state.sqlite` end to end; an OSError leaves the database unavailable."""
-    with _guard(location, location.shown(location.name)):
-        fd = os.open(database, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    """Read `state.sqlite` end to end, opened without following a link and read only as a regular file, up to
+    `_CONFIRM_READ_MAX_BYTES`. An OSError, another kind of file or a longer file leaves it unavailable."""
+    shown = location.shown(location.name)
+    with _guard(location, shown):
+        fd = os.open(database, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
         try:
-            while os.read(fd, _READ_CHUNK):
-                pass
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise _unavailable(location, StateUnavailableReason.io_error, shown)
+            left = _CONFIRM_READ_MAX_BYTES + 1
+            while left > 0 and (chunk := os.read(fd, min(_READ_CHUNK, left))):
+                left -= len(chunk)
+            if left <= 0:
+                raise _unavailable(location, StateUnavailableReason.io_error, shown)
         finally:
             os.close(fd)
 
@@ -893,13 +978,18 @@ def _stamp(version: int) -> str:
     return f"PRAGMA user_version = {version:d}"
 
 
-def _remove_database(location: _Location, folder: Path, limits: StateLimits) -> None:
-    """Under the open gate, exclusive: the files checked again, then the sidecars' entries in the checked
-    `folder` deleted, then the database's. Only these entries are unlinked, never a link's target. The caller
-    holds the project lock."""
-    with _gate(location, folder, fcntl.LOCK_EX, limits):
-        _check_files(location, folder)
-        for suffix in (*_SIDECAR_SUFFIXES, ""):
-            name = location.name + suffix
-            with _guard(location, location.shown(name)), suppress(FileNotFoundError):
-                os.unlink(folder / name)
+def _move_aside(location: _Location, folder: Path) -> str:
+    """Rename the database and each sidecar in the checked `folder` to `state.sqlite.corrupt-<UTC stamp>`, each
+    sidecar with its own suffix, and return that name. The sidecars go first, so a fresh file never meets a
+    stale one. Nothing is deleted, and a name already taken leaves the database unavailable. The caller holds
+    the project lock and the open gate, exclusive."""
+    kept = f"{location.name}.corrupt-{datetime.now(UTC).strftime(_KEPT_STAMP)}"
+    for suffix in (*_SIDECAR_SUFFIXES, ""):
+        shown = location.shown(location.name + suffix)
+        target = folder / (kept + suffix)
+        with _guard(location, shown):
+            if os.path.lexists(target):
+                raise _unavailable(location, StateUnavailableReason.io_error, shown)
+            with suppress(FileNotFoundError):
+                os.rename(folder / (location.name + suffix), target)
+    return kept

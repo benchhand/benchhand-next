@@ -210,6 +210,11 @@ def _torn(path: Path) -> None:
     path.write_bytes(b"not a database, torn mid-write " * 64)
 
 
+def _kept_copies(folder: Path) -> set[str]:
+    """The names a reset moved the database and its sidecars aside to."""
+    return {entry.name for entry in folder.iterdir() if entry.name.startswith("state.sqlite.corrupt-")}
+
+
 def _record_file(project: Path) -> Path:
     """A record file of the project, which no state database open may read, reset or delete (FR-040)."""
     record = project / "design" / "product.yaml"
@@ -259,28 +264,35 @@ def _bad_freelist(path: Path) -> None:
 def test_a_bad_file_is_replaced_and_reported_as_info(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening], damage: Callable[[Path], None]
 ) -> None:
-    """FR-041: the file is deleted with its sidecars and started afresh; info, no exception."""
+    """FR-041: the file is moved aside with its sidecars and started afresh; info, no exception."""
     path = ProjectLayout(project).state_database
     path.parent.mkdir()
     damage(path)
     for name in _SIDECARS:
         path.with_name(name).write_bytes(b"stale sidecar " * 64)
+    live = {path.name, *_SIDECARS}
     seen: list[list[str]] = []
     real = sqlite3.connect
 
     def looking(database: str, *args: object, **kwargs: object) -> sqlite3.Connection:
-        seen.append(sorted(entry.name for entry in path.parent.iterdir() if entry.name.startswith(path.name)))
+        seen.append(sorted(entry.name for entry in path.parent.iterdir() if entry.name in live))
         return real(database, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(state.sqlite3, "connect", looking)
     opening = _open(opened, project)
     database = _database(opening)
-    assert _codes(opening) == [("state.database_reset", "info")]
+    assert _codes(opening) == [("state.reset", "info")]
     assert opening.findings[0].path == ".benchhand/state.sqlite"
     assert "leftover" not in _tables(database) and "filler" not in _tables(database)
     assert database.connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     # The fresh open found the new file alone: the stale sidecars went with the old one.
     assert seen[-1] == ["state.sqlite"]
+    # Nothing was deleted: the old file, and any sidecar SQLite left beside it, are kept under the name the
+    # finding gives.
+    kept = _kept_copies(path.parent)
+    (name,) = {entry for entry in kept if entry.endswith("Z")}
+    assert name in opening.findings[0].message
+    assert kept <= {name, *(name + suffix for suffix in ("-wal", "-shm", "-journal"))}
 
 
 def test_a_deleted_database_costs_nothing_but_a_fresh_file(project: Path, opened: list[StateOpening]) -> None:
@@ -512,6 +524,25 @@ def test_a_linked_machine_folder_is_refused_before_any_open(
     assert _codes(opening) == [("storage.path_refused", "error")]
     assert opening.findings[0].path == ".benchhand"
     assert connects == [] and list(outside.iterdir()) == []
+
+
+def test_a_machine_folder_linked_to_another_project_folder_is_never_opened_or_reset(
+    project: Path, opened: list[StateOpening], connects: list[str]
+) -> None:
+    """FR-040, FR-063: `.benchhand` as a link into the project, here to `design/`, is refused by its own entry,
+    so a file there that SQLite would reject as not a database is never opened or moved."""
+    design = project / "design"
+    design.mkdir()
+    record = design / "state.sqlite"
+    _torn(record)
+    before = record.read_bytes()
+    (project / ".benchhand").symlink_to("design")
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.path_refused)
+    assert _codes(opening) == [("storage.path_refused", "error")]
+    assert opening.findings[0].path == ".benchhand"
+    assert connects == [] and record.read_bytes() == before
+    assert sorted(entry.name for entry in design.iterdir()) == ["state.sqlite"]
 
 
 def test_a_linked_database_is_refused_and_its_target_kept(
@@ -765,7 +796,7 @@ def test_an_unknown_version_is_reset_without_a_full_scan(project: Path, opened: 
     connection.commit()
     connection.close()
     opening = _open(opened, project, limits=state.StateLimits(busy_timeout_s=0.2, quick_check_s=0.0))
-    assert _codes(opening)[0] == ("state.database_reset", "info")
+    assert _codes(opening)[0] == ("state.reset", "info")
 
 
 # The second review of PR #42: the reset's lock, write access before a reset, affirmative damage only,
@@ -804,8 +835,8 @@ def _gate_shared_refused(project: Path) -> bool:
 def test_a_reset_holds_the_project_lock_and_the_open_gate_exclusively(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
 ) -> None:
-    """While a reset unlinks names it holds the project lock, no opener can take even the shared gate, and
-    the sidecars go before the file."""
+    """While a reset moves names aside it holds the project lock, no opener can take even the shared gate, and
+    the sidecars go before the file. Each is renamed, never unlinked, so the kept copy holds the old bytes."""
     path = ProjectLayout(project).state_database
     path.parent.mkdir()
     _torn(path)
@@ -813,24 +844,30 @@ def test_a_reset_holds_the_project_lock_and_the_open_gate_exclusively(
         path.with_name(name).write_bytes(b"stale sidecar")
     lock_free: list[bool] = []
     shared_refused: list[bool] = []
-    unlinked: list[str] = []
-    real_unlink = os.unlink
+    moved: list[str] = []
+    real_rename = os.rename
 
-    def unlinking(name: Path, *args: object, **kwargs: object) -> None:
-        unlinked.append(Path(name).name)
+    def renaming(source: Path, target: Path, *args: object, **kwargs: object) -> None:
+        moved.append(Path(source).name)
         lock_free.append(_project_lock_free(project))
         shared_refused.append(_gate_shared_refused(project))
-        real_unlink(name, *args, **kwargs)  # type: ignore[arg-type]
+        real_rename(source, target, *args, **kwargs)  # type: ignore[arg-type]
 
+    def unlinking(name: Path, *args: object, **kwargs: object) -> None:
+        raise AssertionError(f"a reset deleted {name}")
+
+    monkeypatch.setattr(state.os, "rename", renaming)
     monkeypatch.setattr(state.os, "unlink", unlinking)
     opening = _open(opened, project)
     monkeypatch.undo()
-    assert _codes(opening) == [("state.database_reset", "info")]
+    assert _codes(opening) == [("state.reset", "info")]
     assert lock_free == [False] * 4
     assert shared_refused == [True] * 4
     # The sidecars go first, so no moment has a sidecar without the file it belongs to.
-    assert unlinked == [*_SIDECARS, "state.sqlite"]
+    assert moved == [*_SIDECARS, "state.sqlite"]
     assert _project_lock_free(project) and not _gate_shared_refused(project)
+    (kept,) = {name for name in _kept_copies(path.parent) if name.endswith("Z")}
+    assert (path.parent / kept).read_bytes() == b"not a database, torn mid-write " * 64
 
 
 def test_a_reset_that_cant_take_the_project_lock_is_unavailable_and_keeps_the_file(
@@ -862,7 +899,7 @@ def test_a_reset_runs_under_the_project_lock_its_caller_holds(
         opening = storage_registry().open(ProjectLayout(project), project_lock=held)
         opened.append(opening)
         assert not _project_lock_free(project)
-    assert _codes(opening) == [("state.database_reset", "info")]
+    assert _codes(opening) == [("state.reset", "info")]
     _database(opening)
 
 
@@ -1106,6 +1143,120 @@ def test_a_check_that_returns_past_its_deadline_is_unavailable(
     monkeypatch.setattr(state, "_PROGRESS_STEPS", 10**9)
     opening = _open(opened, project, limits=state.StateLimits(busy_timeout_s=0.2, quick_check_s=0.0))
     _refusal(opening, StateUnavailableReason.check_timeout)
+
+
+# The second review of PR #232: a reset moves the file aside, under the exclusive gate, after a second
+# diagnosis; the marker is checked again after the lock's wait; the confirmation's read is bounded.
+
+
+def test_a_healthy_file_put_in_place_during_the_gate_wait_is_used_not_moved(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """Under the exclusive gate the file is diagnosed again before anything moves, so a healthy database a sync
+    client put under the name while the reset waited for the gate keeps its rows and its name."""
+    other = tmp_path / "other"
+    other.mkdir()
+    fresh = _database(_open(opened, other))
+    fresh.connection.execute("INSERT INTO object_uses VALUES ('a', 'b')")
+    fresh.close()
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _torn(path)
+    real_flock = fcntl.flock
+    swapped: list[bool] = []
+
+    def swapping_then_locking(fd: int, operation: int) -> None:
+        if operation & fcntl.LOCK_EX and not swapped:
+            swapped.append(True)
+            ProjectLayout(other).state_database.replace(path)
+        real_flock(fd, operation)
+
+    monkeypatch.setattr(state.fcntl, "flock", swapping_then_locking)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    assert swapped == [True]
+    assert opening.findings == ()
+    assert _database(opening).connection.execute("SELECT * FROM object_uses").fetchall() == [("a", "b")]
+    assert _kept_copies(path.parent) == set()
+
+
+def test_a_state_subfolder_redirected_during_the_lock_wait_is_checked_against_its_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """FR-042: after the project lock's wait the subfolder is resolved again and its marker read again, so a
+    subfolder that now leads to another project's is left unread, and that project's file is never moved."""
+    state_dir = tmp_path / "state"
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    _database(_open(opened, two, state_dir)).close()
+    _database(_open(opened, one, state_dir)).close()
+    mine = ProjectLayout(one.resolve()).state_subfolder(state_dir)
+    theirs = ProjectLayout(two.resolve()).state_subfolder(state_dir)
+    _torn(mine / "state.sqlite")
+    _torn(theirs / "state.sqlite")
+    before = {entry.name: entry.read_bytes() for entry in theirs.iterdir()}
+    real_take = lock_module._take
+
+    def redirecting_then_taking(fd: int) -> None:
+        if not mine.is_symlink():
+            mine.rename(mine.with_name(mine.name + ".away"))
+            mine.symlink_to(theirs.name)
+        real_take(fd)
+
+    monkeypatch.setattr(lock_module, "_take", redirecting_then_taking)
+    opening = _open(opened, one, state_dir)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.foreign_project)
+    assert _codes(opening) == [("state.foreign_project", "info")]
+    assert {entry.name: entry.read_bytes() for entry in theirs.iterdir()} == before
+
+
+def test_a_confirmation_past_its_read_cap_is_unavailable_and_kept(
+    project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """The damage confirmation reads at most `_CONFIRM_READ_MAX_BYTES`; a longer file can't be confirmed, so it
+    is unavailable and stays where it is."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _bad_freelist(path)
+    before = path.stat().st_ino
+    monkeypatch.setattr(state, "_CONFIRM_READ_MAX_BYTES", 4096)
+    opening = _open(opened, project)
+    _refusal(opening, StateUnavailableReason.io_error)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    assert path.stat().st_ino == before and _kept_copies(path.parent) == set()
+
+
+def test_a_link_put_in_place_before_the_confirmations_read_is_never_followed(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
+) -> None:
+    """The confirmation opens `state.sqlite` without following a link, so a link swapped in after the second
+    check is refused on its own entry, and the file it names is never read."""
+    path = ProjectLayout(project).state_database
+    path.parent.mkdir()
+    _bad_freelist(path)
+    elsewhere = tmp_path / "elsewhere.sqlite"
+    real_rows = state._check_rows
+    calls: list[int] = []
+
+    def swapping_after_the_second_check(
+        connection: sqlite3.Connection, limits: state.StateLimits
+    ) -> list[tuple[str]] | None:
+        rows = real_rows(connection, limits)
+        calls.append(1)
+        if len(calls) == 2:
+            path.rename(elsewhere)
+            path.symlink_to(elsewhere)
+        return rows
+
+    monkeypatch.setattr(state, "_check_rows", swapping_after_the_second_check)
+    opening = _open(opened, project)
+    monkeypatch.undo()
+    _refusal(opening, StateUnavailableReason.io_error)
+    assert _codes(opening) == [("state.unavailable", "info")]
+    assert opening.findings[0].path == ".benchhand/state.sqlite"
+    assert len(calls) == 2 and path.is_symlink() and _kept_copies(path.parent) == set()
 
 
 # The user folders (FR-042; ledger 003-M11, 010-M5).
