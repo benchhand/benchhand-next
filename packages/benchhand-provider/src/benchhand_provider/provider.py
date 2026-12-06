@@ -277,7 +277,9 @@ class Provider:
     def _dispatch_request(self, message: dict[str, Any]) -> None:
         request_id = _request_id(message)
         if request_id is not None and not self._claim_id(request_id):
-            # The id null: that id has, or had, an answer of its own (FR-056).
+            # The id null: the id is not above the highest one this connection has seen, so it may name a
+            # request that had an answer of its own, or a skipped lower id that never had a request. Either
+            # way it is refused (section 8, FR-056).
             what = f"request id {request_id} was already used on this connection"
             self._send_error(None, ProtocolError("invalid-request", what))
             return

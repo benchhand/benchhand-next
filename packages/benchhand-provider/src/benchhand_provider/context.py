@@ -93,7 +93,10 @@ class Context:
         look at the file system. Raises :class:`RuleViolation` for a name that isn't a plain relative path.
 
         Writes go through the runtime's opener, which never follows a link (FR-056): :meth:`write_artifact`
-        where the bytes are at hand, :meth:`open_out` where the hook writes the file itself."""
+        where the bytes are at hand, :meth:`open_out` where the hook writes the file itself, and
+        :meth:`artifact` to describe a file written that way. These are the mediated routes. A hook that
+        opens the returned name by path itself is outside the runtime's mediated-write guarantee: nothing
+        checks a link at it, on the way to it, or at ``outDir``."""
         return self.out_dir.joinpath(*_safe_open.parts_of(name))
 
     def open_out(self, name: str) -> BinaryIO:
