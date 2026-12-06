@@ -15,10 +15,13 @@ last bytes (FR-004) and never parsed.
 Teardown (FR-024, FR-025). `kill()` and `close()` send SIGKILL to the provider's group and to the
 supervisor's, by the two group ids recorded at start, and reap the supervisor without blocking.
 Every signal and every reap runs under one lock, and no signal follows the supervisor's reap. A
-teardown returns only once the provider's exit is confirmed: the supervisor is reaped within
-`TEARDOWN_SECONDS` of the kill, standard error reaches its end of file within `TEARDOWN_SECONDS` of
-the reap, which comes once every process holding the pipe is gone, and every status record after
-the start was exactly `ended`. Anything else raises `ExitUnconfirmed`; a deadline that runs out
+teardown returns only once the provider's exit is confirmed, and two facts confirm it: the status
+fd read to its own end of file, with every record after the start parsed and exactly `ended` or
+none, and the supervisor's reap within `TEARDOWN_SECONDS` of the kill. Closing the status fd is not
+its end of file, and a poll that returns a status after the deadline is late: neither confirms
+anything. On top of both, standard error must reach its end of file within `TEARDOWN_SECONDS` of
+the reap, which comes once every process holding the pipe is gone; that end of file alone confirms
+nothing. Anything else raises `ExitUnconfirmed`; a deadline that runs out
 means that something outlived the teardown, never a clean end. A failure of the stderr reader
 itself raises `StderrReaderFailed`, a kind of `ExitUnconfirmed`.
 
@@ -53,7 +56,12 @@ from benchhand_core.jobs.process import (
     read_start,
     supervisor_argv,
 )
-from benchhand_core.jobs.supervisor import ENVIRONMENT_VARIABLE, HOST_VARIABLES, INHERITED_VARIABLES
+from benchhand_core.jobs.supervisor import (
+    ENVIRONMENT_VARIABLE,
+    HOST_VARIABLES,
+    INHERITED_VARIABLES,
+    executable,
+)
 
 STDERR_RING_BYTES = 64 * 1024  # STUB(bhn-mol-psm3.7): providers.stderr_ring_bytes, research R9's default
 STDERR_TAIL_BYTES = 4 * 1024  # STUB(bhn-mol-psm3.7): providers.stderr_tail_bytes, research R9's default
@@ -66,6 +74,7 @@ DARWIN_REFUSAL = (
     "benchhand does not start a provider natively on macOS yet; run benchhand in its container, "
     "the safe default."
 )
+UNUSABLE_COMMAND = "a provider command argument holds a NUL or an unencodable character"
 
 
 class ExitUnconfirmed(RuntimeError):
@@ -95,6 +104,11 @@ def provider_environment(
     source = os.environ if inherited is None else inherited
     environment = {name: source[name] for name in INHERITED_VARIABLES if name in source}
     environment.update(host)
+    unusable = sorted(name for name, value in environment.items() if not executable(value))
+    if unusable:  # names only: the values may be the host's own
+        raise ValueError(
+            f"a provider variable holds a NUL or an unencodable character: {', '.join(unusable)}"
+        )
     return environment
 
 
@@ -233,6 +247,8 @@ class ProviderProcess:
         require_posix()
         if not command:
             raise ValueError("a provider process needs a command")
+        if not all(executable(argument) for argument in command):
+            raise ValueError(UNUSABLE_COMMAND)
         ring_bytes, tail_bytes = STDERR_RING_BYTES, STDERR_TAIL_BYTES
         _check_sizes(ring_bytes, tail_bytes)
         self.command = tuple(command)
@@ -260,6 +276,7 @@ class ProviderProcess:
             os.close(write_fd)
         self._lock = threading.Lock()  # every signal and every reap
         self._status_fd: int | None = read_fd  # open until the supervisor's end of file
+        self._status_eof = False  # whether that end of file was read: a forced close is none
         self._status = b""  # what the supervisor reported after its start, at most RECORD_BYTES
         self._status_overflow = False
         self._supervisor_group = self._popen.pid  # it leads its own session
@@ -350,7 +367,8 @@ class ProviderProcess:
         finally:
             reader_ended = self.stderr.stop()
             with self._lock:
-                self._close_status()
+                self._read_status()  # every record that came in, so none is discarded unread
+                self._close_status()  # not an end of file: a later call cannot confirm from it
         if not reader_ended:
             raise StderrReaderFailed()
 
@@ -365,17 +383,23 @@ class ProviderProcess:
         return code
 
     def _reap(self, deadline: float | None) -> int | None:
-        """Reap the supervisor without blocking until `deadline`. Its status, or None at the deadline."""
-        while (code := self._poll()) is None:
-            if deadline is not None and time.monotonic() >= deadline:
+        """Reap the supervisor without blocking until `deadline`. Its status, or None at the deadline.
+        A status the supervisor had before this call counts; one a poll returns after the deadline
+        does not: it is late, and the exit it reports is unconfirmed."""
+        if (code := self._popen.returncode) is not None:
+            return code
+        while True:
+            code = self._poll()
+            if deadline is not None and time.monotonic() > deadline:
                 return None
+            if code is not None:
+                return code
             time.sleep(_POLL_SECONDS)
-        return code
 
     def _confirm(self) -> None:
         """Confirm the reaped supervisor's exit within TEARDOWN_SECONDS: the stderr reader at end of
-        file, and the status records after the start exactly `ended` or none. Otherwise end the
-        reader and raise."""
+        file, the status fd read to its own end of file (a forced close is none), and the status
+        records after the start exactly `ended` or none. Otherwise end the reader and raise."""
         ring = self.stderr
         if not ring.wait_closed(TEARDOWN_SECONDS):
             if not ring.stop():
@@ -385,7 +409,7 @@ class ProviderProcess:
             raise StderrReaderFailed()
         with self._lock:
             self._read_status()
-            confirmed = self._status_fd is None and self._status in (b"", b"ended\n")
+            confirmed = self._status_eof and self._status in (b"", b"ended\n")
         if not (ring.reached_end_of_file and confirmed and not self._status_overflow):
             raise ExitUnconfirmed()
 
@@ -419,6 +443,7 @@ class ProviderProcess:
             with suppress(BlockingIOError):
                 while chunk := os.read(self._status_fd, RECORD_BYTES):
                     self._status = (self._status + chunk)[: RECORD_BYTES + 1]
+                self._status_eof = True  # the read returned the end of file itself
                 self._close_status()
             self._status_overflow = self._status_overflow or len(self._status) > RECORD_BYTES
         return self._status_fd is not None, self._status == b"ended\n" and not self._status_overflow
