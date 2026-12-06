@@ -15,7 +15,6 @@ export interface BenchhandConfig {
   jobs?: JobSettings;
   assembly?: AssemblySettings;
   record?: RecordSettings;
-  evidence?: EvidenceSettings;
   chain?: ChainSettings;
   audit?: AuditSettings;
 }
@@ -262,58 +261,13 @@ export interface AssemblySettings {
   max_depth?: number;
 }
 /**
- * The record table, the bounds of the record files that validate reads (spec 007, FR-040 and FR-041; research R16)
+ * The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)
  */
 export interface RecordSettings {
-  /**
-   * The largest verification matrix, in bytes (spec 007, FR-041)
-   */
-  max_matrix_bytes?: number;
-  /**
-   * The most rows of the verification matrix (spec 007, FR-041)
-   */
-  max_matrix_rows?: number;
-  /**
-   * The largest bom.csv, in bytes (spec 007, FR-041)
-   */
-  max_bom_bytes?: number;
-  /**
-   * The most rows of bom.csv (spec 007, FR-041)
-   */
-  max_bom_rows?: number;
-  /**
-   * The largest other record file, in bytes (spec 007, FR-041)
-   */
-  max_document_bytes?: number;
-  /**
-   * How many levels a record file may nest (spec 007, FR-041)
-   */
-  max_document_depth?: number;
-  /**
-   * The most part folders a record may hold (spec 007, FR-041)
-   */
-  max_part_folders?: number;
-  /**
-   * The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
-   */
-  max_journal_entries?: number;
-  /**
-   * The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
-   */
-  max_journal_bytes?: number;
   /**
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
   quote_max_chars?: number;
-}
-/**
- * The evidence table, the bounds of the evidence that validate and the assessment read (spec 007, FR-041; research R16)
- */
-export interface EvidenceSettings {
-  /**
-   * The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041)
-   */
-  yaml_aliases?: number;
 }
 /**
  * The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)
@@ -480,54 +434,9 @@ export interface AssemblySettings1 {
  */
 export interface RecordSettings1 {
   /**
-   * The largest verification matrix, in bytes (spec 007, FR-041)
-   */
-  max_matrix_bytes?: number;
-  /**
-   * The most rows of the verification matrix (spec 007, FR-041)
-   */
-  max_matrix_rows?: number;
-  /**
-   * The largest bom.csv, in bytes (spec 007, FR-041)
-   */
-  max_bom_bytes?: number;
-  /**
-   * The most rows of bom.csv (spec 007, FR-041)
-   */
-  max_bom_rows?: number;
-  /**
-   * The largest other record file, in bytes (spec 007, FR-041)
-   */
-  max_document_bytes?: number;
-  /**
-   * How many levels a record file may nest (spec 007, FR-041)
-   */
-  max_document_depth?: number;
-  /**
-   * The most part folders a record may hold (spec 007, FR-041)
-   */
-  max_part_folders?: number;
-  /**
-   * The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
-   */
-  max_journal_entries?: number;
-  /**
-   * The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
-   */
-  max_journal_bytes?: number;
-  /**
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
   quote_max_chars?: number;
-}
-/**
- * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
- */
-export interface EvidenceSettings1 {
-  /**
-   * The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041)
-   */
-  yaml_aliases?: number;
 }
 /**
  * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)

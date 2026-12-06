@@ -183,60 +183,9 @@ class RecordSettings(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    max_matrix_bytes: Annotated[int, Field(ge=1)] = 4194304
-    """
-    The largest verification matrix, in bytes (spec 007, FR-041)
-    """
-    max_matrix_rows: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most rows of the verification matrix (spec 007, FR-041)
-    """
-    max_bom_bytes: Annotated[int, Field(ge=1)] = 2097152
-    """
-    The largest bom.csv, in bytes (spec 007, FR-041)
-    """
-    max_bom_rows: Annotated[int, Field(ge=1)] = 5000
-    """
-    The most rows of bom.csv (spec 007, FR-041)
-    """
-    max_document_bytes: Annotated[int, Field(ge=1)] = 4194304
-    """
-    The largest other record file, in bytes (spec 007, FR-041)
-    """
-    max_document_depth: Annotated[int, Field(ge=1)] = 64
-    """
-    How many levels a record file may nest (spec 007, FR-041)
-    """
-    max_part_folders: Annotated[int, Field(ge=1)] = 5000
-    """
-    The most part folders a record may hold (spec 007, FR-041)
-    """
-    max_journal_entries: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most files one record transaction's journal may hold, so one save may write (spec 005, FR-081)
-    """
-    max_journal_bytes: Annotated[int, Field(ge=1)] = 67108864
-    """
-    The most bytes one record transaction's journal may hold: its manifest and every earlier file (spec 005, FR-081)
-    """
     quote_max_chars: Annotated[int, Field(ge=1)] = 120
     """
     The most characters of a quote a finding shows (spec 007, FR-040)
-    """
-
-
-class EvidenceSettings(ContractModel):
-    """
-    The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    yaml_aliases: Annotated[int, Field(ge=1)] = 1000
-    """
-    The most YAML aliases one record file that validate or the assessment reads may hold (spec 007, FR-041)
     """
 
 
@@ -306,11 +255,7 @@ class BenchhandConfig(ContractModel):
     """
     record: RecordSettings | None = None
     """
-    The record table, the bounds of the record files that validate reads (spec 007, FR-040 and FR-041; research R16)
-    """
-    evidence: EvidenceSettings | None = None
-    """
-    The evidence table, the bounds of the evidence that validate and the assessment read (spec 007, FR-041; research R16)
+    The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)
     """
     chain: ChainSettings | None = None
     """

@@ -27,19 +27,15 @@ from benchhand_core.record.rules import (
     evidence_cells,
     interfaces,
     nesting,
-    retention,
     role_checks,
     stage_documents,
     trials,
     urls,
     verification,
-    visibility,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
 from benchhand_core.record.rules.completeness import (
     BOM_REFUSED_REASON,
-    BOM_ROW_CHECK,
-    UNUSED_CHECK,
     resolution,
     unread_parts,
 )
@@ -51,10 +47,7 @@ from benchhand_core.record.rules.visibility import check as visibility_check
 from benchhand_core.record.store import RecordRead, VerificationMatrix, read_record
 
 CHECK_SKIPPED = "record.check_skipped"
-PLACEMENT_CHECK = "assembly placement check"  # the inventory, nesting, joints and assembly steps
 BOM_CHECK = "BOM check"
-PART_DRAWING_CHECK = "part drawing check"
-PART_DECISION_CHECK = "part decision-reference check"  # the decisions each part.yaml cites
 
 
 def _build_facts(read: RecordRead, placed: Inventory) -> assembly_steps.BuildFacts | None:
@@ -108,35 +101,13 @@ def _part_rules(read: RecordRead) -> list[Finding]:
     return findings
 
 
-# The checks whose input holds the part records, each named as skipped when design/parts is past MAX_PART_FOLDERS.
-PART_CHECKS = (
-    PLACEMENT_CHECK,
-    interfaces.CHECK,
-    retention.CHECK,
-    visibility.CHECK,
-    UNUSED_CHECK,
-    BOM_ROW_CHECK,
-    BOM_CHECK,
-    PART_DRAWING_CHECK,
-    PART_DECISION_CHECK,
-)
-
-
-def _part_skips() -> list[Finding]:
-    """One skip per check of PART_CHECKS: past the part-folder limit no part record was read, so each would judge
-    a partial record. Its one fault is the reader's `record.too_large` (FR-026, FR-027)."""
-    why = f"{documents.PARTS_DIR} is past its part-folder limit, so no part record was read"
-    return [info(CHECK_SKIPPED, documents.PARTS_DIR, f"{check} skipped: {why}") for check in PART_CHECKS]
-
-
 def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[Finding]:
     """Every finding on the record of the project at `root`; an error blocks, a warning or info never does.
 
     `stage_outputs` maps each record document to the stage that produces it, from the loaded flow (FR-014): a
     missing document is a finding only from that stage on, and with no readable product.yaml the check is named as
     skipped. With no map, every missing document is a finding at every stage, and part records are needed from the
-    layout stage on. With design/parts past its part-folder limit, the rules on the part records don't run and are
-    named as skipped."""
+    layout stage on."""
     if not (root / documents.DESIGN).is_dir():
         return RecordMissingError(documents.DESIGN, "the project has no design/ directory").findings()
     read = read_record(root)
@@ -146,10 +117,7 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
     findings = stage_documents.check(read, stage_outputs)
     findings.extend(decisions.check(read))
     findings.extend(urls.check(read))
-    if read.parts_too_large:
-        findings.extend([*_part_skips(), *margins_check(read)])
-    else:
-        findings.extend(_part_rules(read))
+    findings.extend(_part_rules(read))
     if read.matrix is not None:
         findings.extend(_verification(root, read.matrix, read.requirements))
         findings.extend(
@@ -157,7 +125,6 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         )
     if read.product is not None:
         findings.extend(commitments.check(read.product))
-        # Past the part-folder limit no part record was read, so only product.yaml's own drawing check runs.
         findings.extend(drawing.check(read.product, read.parts))
         findings.extend(evidence_anchor.check(root, read))
     if read.trials is not None:

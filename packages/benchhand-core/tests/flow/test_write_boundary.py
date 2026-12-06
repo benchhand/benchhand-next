@@ -800,8 +800,8 @@ def test_write_through_symlinked_parent(lamp_arm: Path, outside: Path) -> None:
 
 
 def small_document_bound(monkeypatch: pytest.MonkeyPatch, value: int) -> WorkLimit:
-    """Patch the record store's `record.max_document_bytes` to `value`, as test_work_bounds does."""
-    limit = WorkLimit("record.max_document_bytes", value, "bytes")
+    """Patch the record store's fixed byte bound, `MAX_DOCUMENT_BYTES`, to `value`."""
+    limit = WorkLimit("record.text_bytes", value, "bytes")
     monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", limit)
     return limit
 
@@ -1466,31 +1466,3 @@ def test_effective_text_only_checks_that_a_set_aside_name_exists(
 
 
 _STORED = f"{FLOW}/commits/{NEW_ID}"
-
-
-@pytest.mark.parametrize(
-    ("read_back_as", "shown"),
-    [
-        (NEW_DECISION, NEW_DECISION),
-        (f"{_STORED}/prior/{PRODUCT}", PRODUCT),
-        (f"{_STORED}/manifest.json", f"{_STORED}/manifest.json"),
-    ],
-    ids=["decision", "prior-copy", "manifest"],
-)
-def test_each_commit_file_past_the_bound_it_is_read_back_under_is_refused_before_the_publish(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, read_back_as: str, shown: str
-) -> None:
-    """Only `read_back_as` has a small bound, so each of the decision, prior-copy and manifest checks has a
-    case of its own."""
-    original = (lamp_arm / PRODUCT).read_bytes()
-    small = WorkLimit("record.max_document_bytes", 16, "bytes")
-    byte_limit = commits_module.byte_limit
-    monkeypatch.setattr(
-        commits_module, "byte_limit", lambda path: small if path == read_back_as else byte_limit(path)
-    )
-
-    outcome = write(lamp_arm, moved_text(lamp_arm))
-
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [("record.too_large", shown)]
-    assert (lamp_arm / PRODUCT).read_bytes() == original
-    assert not (lamp_arm / FLOW / "commits").exists()

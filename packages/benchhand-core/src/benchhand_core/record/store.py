@@ -50,13 +50,10 @@ files through one. The decisions this module takes where the spec leaves them op
   finds it, so every transaction also flushes the journal's whole folder chain, the project folder, `.benchhand/`
   and `record-txn/`, before the first target is replaced, and each target's chain above its own folder, which its
   replace flushes, before the journal is deleted (`_flush_chain`).
-- **Journal bounds.** `JournalLimits` carries `record.max_journal_entries` and `record.max_journal_bytes` in
-  force. A caller that resolved them, from the user's and the project's files, passes `JournalLimits.resolved`;
-  without one, every transaction, recovery included, and the boundary's settle of a journal take them from the
-  project's own benchhand.toml (`journal_limits`, through `config.resolve_limits`, where a project may lower them
-  and never raise them), and refuse when that file can't be read. The entry bound is checked before any earlier
-  bytes are read, and the bytes left of the byte bound before each target is read, by the size of its no-follow
-  handle. Recovery reads a journal within the same bounds.
+- **Journal bounds.** `JournalLimits` carries the journal's two fixed bounds, `MAX_JOURNAL_ENTRIES` and
+  `MAX_JOURNAL_BYTES`. The entry bound is checked before any earlier bytes are read, and the bytes left of the
+  byte bound before each target is read, by the size of its no-follow handle. Recovery reads a journal within
+  the same bounds.
 - **Decision ids.** `next_decision_id` is the project's one allocator, which spec 001's write boundary and
   `allocate_decision_id` both call under the project lock: the next free `DR-###` past every id a decision file
   starts with and every commit of the write boundary, so neither writer reuses an id the other published.
@@ -88,14 +85,6 @@ import pydantic
 from benchhand_contracts import ContractViolation
 from benchhand_contracts.base import ContractModel
 
-from benchhand_core.config.limits import REGISTRY, ResolvedLimits, resolve_limits
-from benchhand_core.config.load import (
-    CONFIG_FILE,
-    ConfigLayer,
-    ConfigPaths,
-    LoadedConfig,
-    load_config,
-)
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.documents import DocumentSpec
 from benchhand_core.record.errors import (
@@ -112,13 +101,16 @@ from benchhand_core.record.errors import (
     ValueFreeViolation,
     WorkLimit,
 )
-from benchhand_core.record.finding import Finding, Severity, info
+from benchhand_core.record.finding import Finding, info
 from benchhand_core.record.formats import (
+    MAX_CSV_ROWS,
+    MAX_TEXT_BYTES,
+    MAX_YAML_ALIASES,
+    MAX_YAML_DEPTH,
     FormatError,
     KeyedCsv,
     KeyedRow,
     TooLarge,
-    YamlBounds,
     join_front_matter,
     ordered_like,
     parse_csv,
@@ -130,7 +122,6 @@ from benchhand_core.record.formats import (
     split_front_matter,
 )
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import (
     MANUFACTURING_DOCUMENTS,
     Assembly,
@@ -148,43 +139,34 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.inside import PathOutsideRootError
+from benchhand_core.storage.inside import (
+    FileOverCapError,
+    NotRegularFileError,
+    PathOutsideRootError,
+    read_regular,
+)
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
 
 DECISION_FILE = re.compile(r"(?P<id>DR-[0-9]{3})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md")
 DECISION_ID = re.compile(r"DR-[0-9]{3}(?=-)")  # the id a decision file name starts with, whatever its slug
 
-# FR-041's work bounds on the reads below, each the default of its registry entry (`record/limits.py`). Each
-# default is an estimate well above the lamp-arm record.
+# FR-041's work bounds on the reads below, fixed (ADR-0026): each an estimate well above the lamp-arm record.
+MAX_DOCUMENT_BYTES = WorkLimit("record.text_bytes", MAX_TEXT_BYTES, "bytes")
+"""For every record file, the matrix and the BOM included."""
+MAX_DOCUMENT_DEPTH = WorkLimit("record.yaml_depth", MAX_YAML_DEPTH, "levels of nesting")
+YAML_ALIASES = WorkLimit("record.yaml_aliases", MAX_YAML_ALIASES, "aliases")
+CSV_ROWS = WorkLimit("record.csv_rows", MAX_CSV_ROWS, "rows")
 
 
-def _work_limit(name: str, unit: str) -> WorkLimit:
-    return WorkLimit(name, ENTRIES[name].default, unit)
-
-
-MAX_MATRIX_BYTES = _work_limit("record.max_matrix_bytes", "bytes")
-MAX_MATRIX_ROWS = _work_limit("record.max_matrix_rows", "rows")
-MAX_BOM_BYTES = _work_limit("record.max_bom_bytes", "bytes")
-MAX_BOM_ROWS = _work_limit("record.max_bom_rows", "rows")
-MAX_DOCUMENT_BYTES = _work_limit("record.max_document_bytes", "bytes")
-"""For every record file without a bound of its own."""
-MAX_DOCUMENT_DEPTH = _work_limit("record.max_document_depth", "levels of nesting")
-YAML_ALIASES = _work_limit("evidence.yaml_aliases", "aliases")
-"""The alias bound validate and the assessment pass to the YAML reader."""
-MAX_PART_FOLDERS = _work_limit("record.max_part_folders", "part folders")
-
-
-def record_yaml_bounds() -> YamlBounds:
-    """The bounds every record YAML document is parsed under, read from the constants above at each call."""
-    return YamlBounds(MAX_DOCUMENT_BYTES.value, MAX_DOCUMENT_DEPTH.value, YAML_ALIASES.value)
-
-
-def _yaml_limit(bound: str) -> WorkLimit:
-    """The limit a YamlBounds field `bound` takes its value from."""
-    return {"max_bytes": MAX_DOCUMENT_BYTES, "max_depth": MAX_DOCUMENT_DEPTH, "max_aliases": YAML_ALIASES}[
-        bound
-    ]
+def _bound_limit(bound: str) -> WorkLimit:
+    """The limit a `TooLarge` bound `bound` names."""
+    return {
+        "max_bytes": MAX_DOCUMENT_BYTES,
+        "max_depth": MAX_DOCUMENT_DEPTH,
+        "max_aliases": YAML_ALIASES,
+        "max_rows": CSV_ROWS,
+    }[bound]
 
 
 Document = ContractModel | list[ContractModel]
@@ -236,8 +218,6 @@ class RecordRead:
     guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
     trials: Trials | None = None
-    # design/parts holds more part folders than MAX_PART_FOLDERS, so no part.yaml was read
-    parts_too_large: bool = False
     # the part folders whose part.yaml is past a work bound; each keeps its record.too_large, and no rule reports
     # its part number as unknown (FR-026)
     refused_parts: set[str] = field(default_factory=set)
@@ -348,10 +328,13 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 _READ_CHUNK = 1024 * 1024  # the most one os-level read of a bounded file asks for
 
 
-def _bounded_bytes(file: Path, path: str, limit: WorkLimit | None) -> bytes:
-    """The bytes of `file`, refused past `limit` with RecordTooLargeError, by `bounded_read`."""
-    with file.open("rb", buffering=0) as stream:
-        return bounded_read(stream, path, limit)
+def _read_bytes(root: Path, path: str) -> bytes:
+    """The bytes of the record file `path` under `root`, by `read_regular`: past `MAX_DOCUMENT_BYTES` is
+    RecordTooLargeError, a file that isn't regular an OSError, and an absent one FileNotFoundError."""
+    try:
+        return read_regular(root / path, MAX_DOCUMENT_BYTES.value)
+    except FileOverCapError:
+        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES) from None
 
 
 def bounded_read(stream: io.FileIO, path: str, limit: WorkLimit | None) -> bytes:
@@ -375,6 +358,8 @@ def bounded_read(stream: io.FileIO, path: str, limit: WorkLimit | None) -> bytes
 
 def _read_failure(failure: OSError) -> str:
     """A fixed message with the errno's symbolic name: the system's own text can name a host path."""
+    if isinstance(failure, NotRegularFileError):
+        return "cannot be read: it is not a regular file"
     name = errno.errorcode.get(failure.errno) if failure.errno is not None else None
     return f"cannot be read: the system refused it ({name})" if name else "cannot be read"
 
@@ -387,23 +372,9 @@ def _decoded(path: str, data: bytes) -> str:
 
 
 def read_text(root: Path, path: str) -> str:
-    """The file's text with its line endings as written; past the file's `byte_limit`, RecordTooLargeError."""
-    return _bounded_text(root, path, byte_limit(path))
-
-
-def byte_limit(path: str) -> WorkLimit:
-    """The byte bound FR-041 sets on the record file at `path`: the matrix's, the BOM's, or a record YAML
-    document's."""
-    if path == documents.VERIFICATION.path:
-        return MAX_MATRIX_BYTES
-    if path == documents.BOM.path:
-        return MAX_BOM_BYTES
-    return MAX_DOCUMENT_BYTES
-
-
-def _bounded_text(root: Path, path: str, limit: WorkLimit) -> str:
+    """The file's text with its line endings as written; past `MAX_DOCUMENT_BYTES`, RecordTooLargeError."""
     try:
-        data = _bounded_bytes(root / path, path, limit)
+        data = _read_bytes(root, path)
     except FileNotFoundError:
         raise RecordMissingError(path) from None
     except OSError as failure:
@@ -417,10 +388,9 @@ def decoded_text(path: str, data: bytes) -> str:
 
 
 def _optional_text(root: Path, path: str) -> str | None:
-    """The text of an optional file, None when it is absent. STUB(bhn-cisl): the read still follows a link and
-    opens a special file, as read_text does."""
+    """The text of an optional file, None when it is absent."""
     try:
-        data = _bounded_bytes(root / path, path, byte_limit(path))
+        data = _read_bytes(root, path)
     except FileNotFoundError:
         return None
     except OSError as failure:
@@ -431,11 +401,10 @@ def _optional_text(root: Path, path: str) -> str | None:
 def _parse(spec: DocumentSpec, text: str) -> Any:
     try:
         if spec.format == "csv":
-            return parse_csv(text, contracts.schema(spec.contract), max_rows=MAX_BOM_ROWS.value)
-        return parse_yaml(text, record_yaml_bounds())
+            return parse_csv(text, contracts.schema(spec.contract))
+        return parse_yaml(text)
     except TooLarge as refusal:
-        limit = MAX_BOM_ROWS if refusal.bound == "max_rows" else _yaml_limit(refusal.bound)
-        raise RecordTooLargeError(spec.path, limit) from None
+        raise RecordTooLargeError(spec.path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(spec.path, str(error)) from error
 
@@ -468,15 +437,16 @@ VERIFICATION_COLUMNS = tuple(field.alias or name for name, field in Verification
 def matrix_from_text(text: str) -> tuple[VerificationMatrix, list[RecordError]]:
     """verification.csv read by header name, and every fault met: one per header fault, one per row with the
     wrong number of fields, and the contract violations of each other row. Only unreadable CSV text raises, and a
-    text past MAX_MATRIX_BYTES or MAX_MATRIX_ROWS, with RecordTooLargeError before any row is checked."""
+    text past MAX_DOCUMENT_BYTES or with more than MAX_CSV_ROWS data rows, with RecordTooLargeError before any
+    row is checked."""
     spec = documents.VERIFICATION
-    if len(text.encode("utf-8", "surrogatepass")) > MAX_MATRIX_BYTES.value:
-        raise RecordTooLargeError(spec.path, MAX_MATRIX_BYTES)
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_DOCUMENT_BYTES.value:
+        raise RecordTooLargeError(spec.path, MAX_DOCUMENT_BYTES)
     schema = contracts.schema(spec.contract)
     try:
-        table = parse_csv_by_header(text, schema, VERIFICATION_COLUMNS, max_rows=MAX_MATRIX_ROWS.value)
-    except TooLarge:
-        raise RecordTooLargeError(spec.path, MAX_MATRIX_ROWS) from None
+        table = parse_csv_by_header(text, schema, VERIFICATION_COLUMNS)
+    except TooLarge as refusal:
+        raise RecordTooLargeError(spec.path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(spec.path, str(error)) from error
     errors = _column_errors(table)
@@ -629,9 +599,9 @@ def decision_from_text(file_name: str, text: str) -> Decision:
     match = _decision_match(file_name)
     path = documents.decision_path(file_name)
     try:
-        front, body = split_front_matter(text, record_yaml_bounds())
+        front, body = split_front_matter(text)
     except TooLarge as refusal:
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(path, str(error)) from error
     decision = Decision(slug=match["slug"], front=_decision_front(path, front), body=body)
@@ -657,18 +627,15 @@ def _scan(root: Path, directory: Path, pattern: str) -> list[Path]:
     return sorted(path for path in directory.glob(pattern) if not is_junk(path.relative_to(root)))
 
 
-def _part_folders(root: Path, directory: Path, limit: int) -> list[str] | None:
+def _part_folders(root: Path, directory: Path) -> list[str]:
     """The names of the folders in `directory`, without OS and tool junk, in name order: the ones the reader
-    looks for a part.yaml in. None once the scan meets a folder past `limit`, which it doesn't read past. A
-    directory that can't be listed holds none."""
+    looks for a part.yaml in. A directory that can't be listed holds none."""
     names: list[str] = []
     try:
         with os.scandir(directory) as entries:
             for entry in entries:
                 if is_junk(Path(entry.path).relative_to(root)) or not entry.is_dir():
                     continue
-                if len(names) >= limit:
-                    return None
                 names.append(entry.name)
     except OSError:
         return []
@@ -720,11 +687,7 @@ class _Reader:
         if not directory.is_dir():
             self.read.errors.append(RecordMissingError(documents.PARTS_DIR, "parts directory is missing"))
             return
-        names = _part_folders(self.root, directory, MAX_PART_FOLDERS.value)
-        if names is None:
-            self.keep(RecordTooLargeError(documents.PARTS_DIR, MAX_PART_FOLDERS))
-            self.read.parts_too_large = True
-            return
+        names = _part_folders(self.root, directory)
         found: dict[str, list[str]] = {}
         for name in names:
             part = self._part(name)
@@ -881,9 +844,8 @@ def _check_publishable(path: str, text: str, spec: DocumentSpec | None = None) -
     """Refuse a `text` that the next read of `path` would refuse: past its byte bound with RecordTooLargeError,
     and, given its `spec`, on any error the reader raises when it reads `text` back. A save never writes a file
     it can't read back, since that leaves the record stuck."""
-    limit = byte_limit(path)
-    if len(text.encode("utf-8", "surrogatepass")) > limit.value:
-        raise RecordTooLargeError(path, limit)
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_DOCUMENT_BYTES.value:
+        raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
     if spec is not None:
         document_from_text(spec, text)
 
@@ -959,9 +921,9 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     path, front = _checked_decision(key, decision)
     _check_one_file_per_decision(root, key, path)
     try:
-        current_front, current_body = split_front_matter(read_text(root, path), record_yaml_bounds())
+        current_front, current_body = split_front_matter(read_text(root, path))
     except TooLarge as refusal:  # a file past a work bound is not absent, so it is never replaced
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except RecordTooLargeError:
         raise
     except (RecordError, FormatError):
@@ -971,9 +933,9 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     text = join_front_matter(ordered_like(front, current_front), decision.body)
     _check_publishable(path, text)
     try:
-        split_front_matter(text, record_yaml_bounds())
+        split_front_matter(text)
     except TooLarge as refusal:
-        raise RecordTooLargeError(path, _yaml_limit(refusal.bound)) from None
+        raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
         raise RecordReadError(path, str(error)) from error
     return path, text
@@ -1268,7 +1230,7 @@ def _refuse_past_bounds(fds: list[int], folders: list[str], name: str, spec: Doc
     user may not read, is replaceable as it always was."""
     _check_still_placed(fds, folders, spec.path)
     try:
-        data = _read_regular(fds[-1], name, spec.path, byte_limit(spec.path))
+        data = _read_regular(fds[-1], name, spec.path, MAX_DOCUMENT_BYTES)
     except PermissionError:
         return
     if data is None:
@@ -1500,9 +1462,9 @@ TRANSACTION_RECOVERED = "record.transaction_recovered"
 TRANSACTION_UNRECOVERABLE = "record.transaction_unrecoverable"
 READ_INCONSISTENT = "record.read_inconsistent"
 
-# The journal's bounds (ADR-0024): one save of the largest record the read bounds allow stays well inside each.
-MAX_JOURNAL_ENTRIES = _work_limit("record.max_journal_entries", "entries")
-MAX_JOURNAL_BYTES = _work_limit("record.max_journal_bytes", "bytes")
+# The journal's fixed bounds: one save of the largest record the read bounds allow stays well inside each.
+MAX_JOURNAL_ENTRIES = WorkLimit("record.journal_entries", 10_000, "entries")
+MAX_JOURNAL_BYTES = WorkLimit("record.journal_bytes", 64 * 1024 * 1024, "bytes")
 _GENERATION_LIMIT = WorkLimit("record.txn_generation_bytes", 32, "bytes")  # the counter's own format
 READ_PASSES = 2  # a read, and the one more FR-081 allows when a transaction starts or commits during it
 
@@ -1524,10 +1486,8 @@ Earlier = tuple[
 
 @dataclass(frozen=True)
 class JournalLimits:
-    """The journal's two bounds in force for one command (ADR-0024; spec 009, FR-072 to FR-074): `entries`,
-    `record.max_journal_entries`, and `total_bytes`, `record.max_journal_bytes`. `resolved` takes them from the
-    loaded files and `config.resolve_limits`, where a project's file may lower each and never raise it, and refuses
-    when they can't be known; `default` gives the registry defaults, read at each call."""
+    """The journal's two bounds for one transaction: `entries` and `total_bytes`. `default` gives the fixed
+    ones; a caller may pass smaller."""
 
     entries: WorkLimit
     total_bytes: WorkLimit
@@ -1535,75 +1495,6 @@ class JournalLimits:
     @classmethod
     def default(cls) -> JournalLimits:
         return cls(MAX_JOURNAL_ENTRIES, MAX_JOURNAL_BYTES)
-
-    @classmethod
-    def resolved(cls, loaded: LoadedConfig[Any], limits: ResolvedLimits) -> JournalLimits:
-        """The effective bounds of `limits`, the values `resolve_limits` gave from the default, the layers of
-        `loaded` and the command line. It fails closed, for the store and every caller that holds the user's file
-        alike: a file of `loaded` that exists and gave no layer, or a journal bound that can't be applied
-        (`journal_settings_refusal`), refuses with the loader's or the resolver's own finding, naming only the file,
-        so no bound a file may have lowered is taken as its default (PR #184 review r5, P1)."""
-        refusal = journal_settings_refusal(loaded, limits)
-        if refusal is not None:
-            raise RecordError(CONFIG_FILE, refusal.message, code=refusal.code)
-        entries, total = (
-            limits.values[limit.name].value for limit in (MAX_JOURNAL_ENTRIES, MAX_JOURNAL_BYTES)
-        )
-        return cls(
-            WorkLimit(MAX_JOURNAL_ENTRIES.name, entries, MAX_JOURNAL_ENTRIES.counted),
-            WorkLimit(MAX_JOURNAL_BYTES.name, total, MAX_JOURNAL_BYTES.counted),
-        )
-
-
-def journal_limits(root: Path) -> JournalLimits:
-    """The journal's bounds in force for the project at `root` when a caller gives none: the registry defaults,
-    lowered by the project's own benchhand.toml (`config.resolve_limits`; a project may lower each and never raise
-    it, spec 009, FR-072 to FR-074). It fails closed through `JournalLimits.resolved`: a project file that exists
-    and can't be read, parsed or checked, or a journal bound there that can't be applied, refuses the write with the
-    loader's or the resolver's own finding, naming only the file, since a bound the project may have lowered is
-    never taken as the default. A caller that also has the user's file, such as the CLI edge, loads both and passes
-    `JournalLimits.resolved` of that load instead."""
-    loaded = load_config(ConfigPaths(None, root / CONFIG_FILE), limit_paths=REGISTRY.key_paths())
-    return JournalLimits.resolved(loaded, resolve_limits(loaded.layers))
-
-
-def journal_settings_refusal(loaded: LoadedConfig[Any], resolved: ResolvedLimits) -> Finding | None:
-    """Whether the journal bounds in force are known (spec 005, FR-081; spec 009, FR-063, FR-072 to FR-074): the
-    first finding that leaves a journal bound unknown, or None. That is the loader's finding for a file that exists
-    and gave no layer (`LoadedConfig.unusable`, the rule the CLI edge refuses a command on too), or a refused
-    journal bound by `journal_bound_refusal`."""
-    if loaded.unusable:
-        return loaded.unusable[0]
-    return journal_bound_refusal(loaded.layers, resolved)
-
-
-def journal_bound_refusal(layers: Iterable[ConfigLayer], resolved: ResolvedLimits) -> Finding | None:
-    """The rule for a journal bound a file that was read sets but that can't be applied, for a save by the store.
-    The CLI edge refuses by ``config.limit_refusals``, which holds the same rule for ``[record]``. It is: a value
-    or key the loader refused at a journal bound, at a table or document that holds one, or anywhere in the
-    `[record]` table, quoted, wrong-typed or malformed (PR #184 review r3); or a journal bound the registry
-    refused as out of its range. Each is matched by its key path or limit name, never by a finding's
-    text, and given as the loader's or the resolver's own finding. A refusal elsewhere in the file leaves the
-    journal bounds as they resolve."""
-    entries = [entry for entry in REGISTRY.entries() if entry.name in _JOURNAL_BOUNDS]
-    for layer in layers:
-        for parts, finding in layer.refusals:
-            if any(_within_journal_settings(parts, entry.key_path) for entry in entries):
-                return finding
-    for entry in entries:
-        for finding in resolved.by_limit.get(entry.name, ()):
-            if finding.severity is Severity.error:
-                return finding
-    return None
-
-
-_JOURNAL_BOUNDS = frozenset({MAX_JOURNAL_ENTRIES.name, MAX_JOURNAL_BYTES.name})
-
-
-def _within_journal_settings(parts: tuple[str | int, ...], key_path: tuple[str, str]) -> bool:
-    """Whether a refused value at `parts` is the journal bound at `key_path`, the document or table that holds
-    it, or anything in that table."""
-    return key_path[: len(parts)] == parts or parts[: len(key_path) - 1] == key_path[:-1]
 
 
 class RecordTransaction:
@@ -1615,8 +1506,7 @@ class RecordTransaction:
     file with `write`. A body that raises writes nothing. On a clean exit every staged target is resolved under
     the root without following a link and found a regular file or absent (`record.path_refused` otherwise), its
     earlier bytes or absence are journalled and flushed, within `limits` (`JournalLimits`; when not given, the
-    project's own bounds, `journal_limits`, read when the transaction is made), the generation is bumped, each
-    target is replaced whole
+    fixed bounds), the generation is bumped, each target is replaced whole
     through a temporary file and a rename, and then the generation is bumped, the journal deleted and the lock
     released, when it took it. A failure in a write restores every earlier byte, removes every created file and
     deletes the journal before it is raised."""
@@ -1629,7 +1519,7 @@ class RecordTransaction:
         limits: JournalLimits | None = None,
     ) -> None:
         self.root = root
-        self.limits = limits if limits is not None else journal_limits(root)
+        self.limits = limits if limits is not None else JournalLimits.default()
         self.recovered: list[Finding] = []
         self._lock = lock
         self._writes: dict[str, str] = {}
@@ -1796,8 +1686,7 @@ def settle_journal(
     """For spec 001's write boundary, which holds the project lock `lock`: settle what an interrupted record
     transaction left before the boundary reads its snapshot, as a transaction's start does, and give
     `record.transaction_recovered` when it restored one. `root` is the boundary's handle to the project folder,
-    `project` its path, whose benchhand.toml gives the journal's bounds (`journal_limits`) when `limits` is None;
-    it is read only when a journal is there to restore.
+    `project` its path; `limits` default to the fixed journal bounds.
 
     It takes no lock of its own: the boundary's lock keeps every record writer out. A project
     without `.benchhand/record-txn/` has no journal, and nothing is created. A journal that can't be restored, or
@@ -1811,11 +1700,7 @@ def settle_journal(
             return []
         except OSError as failure:
             raise RecordError(TXN_FOLDER, _write_failure(failure)) from None
-        if limits is None:  # no journal: no bound is read, and `_recover` only clears leftovers
-            limits = (
-                journal_limits(project) if _exists(walk.folder, _JOURNAL_NAME) else JournalLimits.default()
-            )
-        return _recover(root, walk, limits)
+        return _recover(root, walk, limits if limits is not None else JournalLimits.default())
 
 
 def _hold[T](stack: contextlib.ExitStack, manager: contextlib.AbstractContextManager[T], path: str) -> T:
@@ -1871,7 +1756,7 @@ def _earlier(root: Path, path: str, remaining: int, limit: WorkLimit) -> bytes |
             with stream:
                 if os.fstat(stream.fileno()).st_size > remaining:
                     raise RecordTooLargeError(TXN_JOURNAL, limit)
-                data = bounded_read(stream, path, byte_limit(path))
+                data = bounded_read(stream, path, MAX_DOCUMENT_BYTES)
     except FileNotFoundError:
         return None
     except OSError as failure:
@@ -2028,7 +1913,7 @@ def _restore(root: Path | int, path: str, earlier: bytes | None) -> None:
         with walk_to(root, path) as walk:
             walk.check_still_placed()
             with contextlib.suppress(RecordTooLargeError):  # past its bound: not the earlier bytes
-                if _read_regular(walk.folder, walk.name, path, byte_limit(path)) == earlier:
+                if _read_regular(walk.folder, walk.name, path, MAX_DOCUMENT_BYTES) == earlier:
                     _flush_chain(walk.fds)
                     return
             _replace_through(list(walk.fds), list(walk.folders), walk.name, path, earlier)

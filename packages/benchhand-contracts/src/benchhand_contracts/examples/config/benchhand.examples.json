@@ -33,7 +33,7 @@
             "excerpt_max_chars": 400
           },
           "record": {
-            "max_bom_rows": 2000
+            "quote_max_chars": 200
           },
           "audit": {
             "retention_days": 60
@@ -89,7 +89,7 @@
               "excerpt_max_chars": 400
             },
             "record": {
-              "max_bom_rows": 2000
+              "quote_max_chars": 200
             },
             "audit": {
               "retention_days": 60
@@ -120,7 +120,7 @@
               "excerpt_max_chars": 400
             },
             "record": {
-              "max_bom_rows": 2000
+              "quote_max_chars": 200
             },
             "audit": {
               "retention_days": 60

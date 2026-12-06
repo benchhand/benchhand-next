@@ -346,8 +346,8 @@ def _leaves_unknown(parts: KeyPath, key_path: tuple[str, str]) -> bool:
 
     - the limit itself, or anything below it;
     - an ancestor of the limit: the table that holds it, or the whole document;
-    - anything in the ``[record]`` table when the limit is one of its own, as the store refuses a save
-      (``journal_bound_refusal``), since a key of it that the contract doesn't declare may be a bound spelt wrong.
+    - anything in the ``[record]`` table when the limit is one of its own, since a key of it that the contract
+      doesn't declare may be a bound spelt wrong.
 
     Another table's refusal is the limit's only when it is at the limit's own path. A key there that is no limit,
     such as a misspelt ``providers.manifests``, or the ``providers.timeouts`` overrides, leaves every limit known,
