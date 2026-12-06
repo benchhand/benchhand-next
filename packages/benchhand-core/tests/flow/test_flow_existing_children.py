@@ -27,7 +27,13 @@ from pathlib import Path
 import pytest
 from ancestry_support import count_listings, foreign, lower_budgets
 from benchhand_core.flow.boundary import decision_statuses
-from benchhand_core.flow.commits import SETTLED_RETENTION_DAYS, CommitState, commit_states, prune
+from benchhand_core.flow.commits import (
+    ASSEMBLY_AGE_SECONDS,
+    SETTLED_RETENTION_DAYS,
+    CommitState,
+    commit_states,
+    prune,
+)
 from benchhand_core.record.errors import AncestryUnprotectedError
 from benchhand_core.record.store import flow_lock, next_decision_id
 
@@ -340,3 +346,50 @@ def test_a_commits_folder_another_user_could_change_is_never_listed_until_it_is_
     commits.chmod(0o755)  # the operator's fix
     assert commit_states(lamp_arm) == {NEW_ID: CommitState.done}
     assert next_decision_id(lamp_arm) == "DR-012"
+
+
+@pytest.mark.parametrize("hostile", sorted(_HOSTILE))
+def test_a_commits_folder_another_user_could_change_names_no_unmarked_commit_until_it_is_fixed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hostile: str
+) -> None:
+    """A commit with no marker yet is named by the listing alone, with no marker to read: the listing of
+    `commits/` itself refuses, so recovery is never handed a commit from a folder another user could change, and
+    once the folder is private again the commit is listed as unsettled."""
+    assert write(lamp_arm, moved_text(lamp_arm)).written
+    commits = lamp_arm / FLOW / "commits"
+    (commits / NEW_ID / ".done").unlink()
+    before = files_under(lamp_arm)
+    _HOSTILE[hostile](monkeypatch, commits)
+    try:
+        refusal = attempt(lambda: commit_states(lamp_arm))
+    finally:
+        monkeypatch.undo()
+    assert files_under(lamp_arm) == before
+    _findings_quote_nothing(refusal, lamp_arm)
+    commits.chmod(0o755)  # the operator's fix
+    assert commit_states(lamp_arm) == {NEW_ID: CommitState.unsettled}
+
+
+@pytest.mark.parametrize("hostile", sorted(_HOSTILE))
+def test_a_commits_folder_another_user_could_change_refuses_the_prune_of_an_assembly_until_it_is_fixed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hostile: str
+) -> None:
+    """With no published commit, prune's listing of `commits/` for a crash's assembly folder is the first to meet
+    the folder: one another user could change refuses the prune and keeps the assembly, and once it is private
+    again the prune removes it."""
+    commits = lamp_arm / FLOW / "commits"
+    assembly = commits / ".assembly-leftover"
+    assembly.mkdir(mode=0o700, parents=True)
+    (assembly / "kept").write_bytes(b"kept\n")
+    before = files_under(commits)
+    later = time.time() + 2 * ASSEMBLY_AGE_SECONDS  # past the age at which a crash left it
+    _HOSTILE[hostile](monkeypatch, commits)
+    with flow_lock(lamp_arm):
+        refusal = attempt(lambda: prune(lamp_arm, later))
+    monkeypatch.undo()
+    assert files_under(commits) == before
+    _findings_quote_nothing(refusal, lamp_arm)
+    commits.chmod(0o700)  # the operator's fix
+    with flow_lock(lamp_arm):
+        assert prune(lamp_arm, later) == ()
+    assert not assembly.exists()
