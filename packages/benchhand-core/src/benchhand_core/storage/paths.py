@@ -67,7 +67,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.privacy import shown_name
+from benchhand_core.storage.privacy import _NAME_MINT, ErrnoName, Name, shown_name
 
 __all__ = [
     "PATH_REFUSED",
@@ -150,33 +150,49 @@ class PathRefusal:
 
     finding: Finding
     parts: tuple[str, ...]
+    name: Name
+    """The walked prefix as a `Name`, a refusal's unwalked words read by the credential rows but never shown
+    (C3); the field a `storage.path_refused` log line takes."""
+    errno: ErrnoName | None = None
 
     def __repr__(self) -> str:
         return f"PathRefusal(len={len(self.parts)})"
 
 
 class _Breach(Exception):
-    """Unwinds a walk to the public call, which returns it as a `PathRefusal`."""
+    """Unwinds a walk to the public call, which returns it as a `PathRefusal`. `parts` are the parts the walk
+    reached or the system checked; `unwalked` the words past them that no operation checked."""
 
-    def __init__(self, parts: tuple[str, ...], why: str, errno_name: str | None = None) -> None:
+    def __init__(
+        self, parts: tuple[str, ...], why: str, number: int | None = None, unwalked: tuple[str, ...] = ()
+    ) -> None:
         super().__init__(why)
         self.parts = parts
         self.why = why
-        self.errno_name = errno_name
+        self.number = number
+        self.unwalked = unwalked
+
+
+def _walked_name(parts: tuple[str, ...], unwalked: tuple[str, ...] = ()) -> Name:
+    """The one place the walk mints a `Name` (FO3, C3): `parts` from a checked walk or operation result."""
+    return Name(_NAME_MINT, parts, unwalked)
 
 
 def _refusal(breach: _Breach, in_project: bool) -> PathRefusal:
-    suffix = f" ({breach.errno_name})" if breach.errno_name else ""
+    errno_name = None if breach.number is None else errno.errorcode.get(breach.number)
+    suffix = f" ({errno_name})" if errno_name else ""
     fields: dict[str, object] = {
         "code": PATH_REFUSED,
         "severity": Severity.error,
         "subject": _SUBJECT,
         "message": f"A storage path {breach.why}, so it wasn't used{suffix}.",
     }
-    shown = shown_name(*breach.parts) if breach.parts else ""
+    name = _walked_name(breach.parts, breach.unwalked)
+    shown = shown_name(name) if breach.parts else ""
     if in_project and shown and not violations(_PROJECT_PATH, shown):
         fields["path"] = shown
-    return PathRefusal(Finding.model_validate(fields), breach.parts)
+    refused_errno = None if errno_name is None or breach.number is None else ErrnoName(breach.number)
+    return PathRefusal(Finding.model_validate(fields), (*breach.parts, *breach.unwalked), name, refused_errno)
 
 
 class _Guard:
@@ -193,7 +209,7 @@ class _Guard:
         self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
         if isinstance(exc, OSError) and exc.errno in _LINK_ERRNOS:
-            raise _Breach(self.parts, self.why, errno.errorcode.get(exc.errno)) from None
+            raise _Breach(self.parts, self.why, exc.errno) from None
 
 
 def _identity(found: os.stat_result) -> tuple[int, int]:
@@ -276,7 +292,7 @@ def _enter_exact(parent: int, name: str, parts: tuple[str, ...], mode: int, *, o
         try:
             return _open_folder(parent, name, parts)
         except PermissionError as error:
-            raise _Breach(parts, _UNOPENABLE, errno.errorcode.get(error.errno or 0)) from None
+            raise _Breach(parts, _UNOPENABLE, error.errno or 0) from None
     made = os.stat(name, dir_fd=parent, follow_symlinks=False)
     if owner:
         mode = stat.S_IMODE(made.st_mode) | stat.S_IRWXU
@@ -495,7 +511,7 @@ class SafeRoot:
 
     def _allow(self, op: _Op, parts: tuple[str, ...]) -> None:
         if not _ACCESS[self.name](op, parts):
-            raise _Breach((*self._chain.prefix, *self._chain.names, *parts), _NO_ACCESS)
+            raise _Breach((*self._chain.prefix, *self._chain.names), _NO_ACCESS, unwalked=parts)
 
     def _refused(self, breach: _Breach) -> PathRefusal:
         return _refusal(breach, self._in_project)
@@ -611,6 +627,14 @@ class Folder:
         except _Breach as breach:
             return self.root._refused(breach)
         return None
+
+    def walked_name(self, child: str) -> Name | PathRefusal:
+        """`child`'s root-relative `Name`, minted only after a successful no-follow `stat` of it found a regular
+        file or a folder (C3, 12.6.5); a refusal otherwise."""
+        found = self.stat(child)
+        if isinstance(found, PathRefusal):
+            return found
+        return _walked_name((*self.parts, _name(child)))
 
     def open(self, name: str) -> int | PathRefusal:
         """The regular file `name`, opened read-only without following a link; the caller closes the handle. A

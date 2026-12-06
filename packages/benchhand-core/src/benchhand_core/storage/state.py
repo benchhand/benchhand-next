@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PosixPath
 from urllib.parse import quote
 
 import platformdirs
@@ -41,7 +41,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.storage.layout import ProjectLayout, state_subfolder_digest
 from benchhand_core.storage.limits import ENTRIES
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot, StateAnchor
-from benchhand_core.storage.privacy import Digest, canonical_home, shown_host_path, shown_name
+from benchhand_core.storage.privacy import _NAME_MINT, Digest, HostPath, Name, shown_host_path, shown_name
 
 __all__ = [
     "STORAGE_TABLES",
@@ -210,14 +210,13 @@ class TableRegistry:
         layout: ProjectLayout,
         state_dir: Path | None = None,
         limits: StateLimits | None = None,
-        *,
-        home: Path | None = None,
     ) -> StateOpening:
         """Open the database of `layout`'s project, in `.benchhand/` or in the state directory `state_dir`. A
-        finding about the state subfolder names it in `host_path` with `~` when it lies in `home` (FR-065)."""
+        finding about the state subfolder names it in `host_path` with `~` when it lies in the user's home
+        folder, which the renderer takes itself (FR-065, FO1)."""
         tables = _Tables(self.names, self.schema_version, tuple(self._statements()))
         try:
-            location = _location(layout, state_dir, home)
+            location = _location(layout, state_dir)
         except _Refusal as refusal:
             opening = StateOpening(StateUnavailable(refusal.reason), (refusal.finding,))
         else:
@@ -314,7 +313,6 @@ class _Location:
     name: str  # the database file in that folder
     project_file: str | None  # in a state subfolder, the file that records the project path
     project: bytes  # the resolved project path, as the project file holds it
-    home: Path | None = None  # the home folder a host path is shown under with `~` (FR-065)
     subfolder: Digest | None = None  # the state subfolder's name, as `storage.layout` made it
 
     @property
@@ -325,24 +323,29 @@ class _Location:
     def shown(self, *names: str) -> str:
         return "/".join((*self.folder, *names))
 
-    def named(self, shown: str) -> tuple[str | Digest, ...]:
-        """`shown`'s components, the state subfolder's name (a layout digest position) as the layout's `Digest`."""
-        parts = shown.split("/")
+    def layout_name(self, shown: str, *, below: bool = False) -> Name:
+        """The one place the layout mints a `Name` (FO3): `shown`, a path this location built from its walked
+        folder and the module's own file names, the state subfolder's position as the layout's `Digest`; with
+        `below`, a path below the database's folder, which holds no layout position."""
+        parts = tuple(shown.split("/"))
         subfolder = self.subfolder
-        if self.in_project or subfolder is None:
-            return tuple(parts)
-        return tuple(
-            subfolder if index < len(self.folder) and part == subfolder.value else part
-            for index, part in enumerate(parts)
+        if below or self.in_project or subfolder is None:
+            return Name(_NAME_MINT, parts)
+        return Name(
+            _NAME_MINT,
+            tuple(
+                subfolder if index < len(self.folder) and part == subfolder.value else part
+                for index, part in enumerate(parts)
+            ),
         )
 
     def host_path(self, shown: str) -> str | None:
         """`shown`, a path below the state directory, with `~` for the home folder, each component in its shown
-        shape or `[removed]`; None outside the home folder."""
-        return shown_host_path(self.anchor, self.home, *self.named(shown))
+        shape or `[removed]`; None outside the home folder, or when the anchor doesn't strictly resolve."""
+        return shown_host_path(HostPath(PosixPath(self.anchor)), self.layout_name(shown))
 
 
-def _location(layout: ProjectLayout, state_dir: Path | None, home: Path | None = None) -> _Location:
+def _location(layout: ProjectLayout, state_dir: Path | None) -> _Location:
     if state_dir is None:
         root = Path(os.path.abspath(layout.root))
         database = replace(layout, root=root).state_database
@@ -364,15 +367,12 @@ def _location(layout: ProjectLayout, state_dir: Path | None, home: Path | None =
     database = resolved.moved_state_database(anchor)
     folder = database.parent.relative_to(anchor).parts
     project_file = resolved.state_project_file(anchor).name
-    # The anchor is resolved, so it is held to the resolved home: a home reached by a link still shows `~`.
-    canonical = None if home is None else canonical_home(home)
     return _Location(
         anchor,
         folder,
         database.name,
         project_file,
         os.fsencode(root) + b"\n",
-        canonical,
         state_subfolder_digest(resolved),
     )
 
@@ -436,7 +436,7 @@ _CHANGED = "changed between its check and its use"
 def _finding(location: _Location, severity: Severity, code: str, shown: str, message: str) -> Finding:
     fields = {"code": code, "severity": severity, "subject": _SUBJECT, "message": message}
     if location.in_project:
-        fields["path"] = shown_name(*location.named(shown))
+        fields["path"] = shown_name(location.layout_name(shown))
     elif (host := location.host_path(shown)) is not None:
         fields["host_path"] = host
     return Finding.model_validate(fields)
@@ -493,11 +493,11 @@ def _database_reset(location: _Location, reason: _ResetReason) -> Finding:
 def _where(location: _Location, shown: str) -> str:
     """How a message names `shown`: the project path, or a name in the state subfolder named by its hex."""
     if location.in_project:
-        return shown_name(*location.named(shown))
+        return shown_name(location.layout_name(shown))
     subfolder = "/".join(location.folder)
-    named = location.named(shown)
-    name = shown_name(*named[len(location.folder) :]) if shown[len(subfolder) + 1 :] else ""
-    subfolder = shown_name(*named[: len(location.folder)])
+    below = shown[len(subfolder) + 1 :]
+    name = shown_name(location.layout_name(below, below=True)) if below else ""
+    subfolder = shown_name(location.layout_name(subfolder))
     return f"{name} in state subfolder {subfolder}" if name else f"State subfolder {subfolder}"
 
 

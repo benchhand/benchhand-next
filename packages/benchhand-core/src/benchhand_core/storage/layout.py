@@ -18,17 +18,56 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import final
 
 from benchhand_contracts import ContractViolation, validate
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
-from benchhand_core.storage.privacy import Digest
+_DIGEST_MINT = object()
+"""The key a `Digest` is made with. Only this module holds it, and only `state_subfolder_digest` uses it
+(bhn-gqey.11, finding 2): a digest exists only as a hex this module computed."""
+_DIGEST_SHAPE = re.compile(r"[0-9a-f]{32}")
 
 
-def _digest(value: str) -> Digest:
-    """The one place a `Digest` is made (bhn-gqey.3, F4): a digest this module computed, at a layout position. A
-    pin holds every other module to calling neither this nor `Digest` itself."""
-    return Digest(value)
+@final
+class Digest:
+    """A layout digest position, the state subfolder's name: 32 lowercase hex digits that this module computed,
+    and shown in a log line or a finding as itself. Only `state_subfolder_digest` makes one; any other call, a
+    copy by `dataclasses.replace` among them, is refused with a fixed text (bhn-gqey.11, finding 2, Q1, Q2)."""
+
+    __slots__ = ("_value",)
+    _value: str
+
+    def __init__(self, key: object, value: str) -> None:
+        if key is not _DIGEST_MINT:
+            raise TypeError("a digest is made only by storage.layout")
+        if type(value) is not str or not _DIGEST_SHAPE.fullmatch(value):
+            raise ValueError("a digest is 32 lowercase hex digits")
+        object.__setattr__(self, "_value", value)
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("a digest has no subclass")
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("a digest is immutable")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("a digest is immutable")
+
+    @property
+    def value(self) -> str:
+        return self._value
+
+    def __eq__(self, other: object) -> bool:
+        return type(other) is Digest and other._value == self._value
+
+    def __hash__(self) -> int:
+        return hash((Digest, self._value))
+
+    def __repr__(self) -> str:
+        return f"Digest(len={len(self._value)})"
+
+    __str__ = __repr__
 
 
 _DESIGN = "design"
@@ -256,4 +295,4 @@ def state_subfolder_digest(layout: ProjectLayout) -> Digest:
     absolute root (FR-042, research R11), a layout digest position a finding shows as itself (FR-065)."""
     if not layout.root.is_absolute():
         raise ValueError("a state subfolder needs the resolved absolute project path")
-    return _digest(hashlib.sha256(os.fsencode(layout.root)).hexdigest()[:32])
+    return Digest(_DIGEST_MINT, hashlib.sha256(os.fsencode(layout.root)).hexdigest()[:32])

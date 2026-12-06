@@ -13,11 +13,12 @@ from neutral fragments.
 from __future__ import annotations
 
 import ast
+import errno
 import subprocess
 import sys
 from collections.abc import Iterator
 from enum import IntEnum, StrEnum
-from pathlib import Path
+from pathlib import Path, PosixPath
 from typing import Any
 
 import pytest
@@ -30,8 +31,11 @@ from benchhand_core.storage import (
     privacy,
     storage_registry,
 )
+from benchhand_core.storage.layout import state_subfolder_digest
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
 from benchhand_core.storage.state import StateDatabase
+
+from .conftest import minted_count, minted_name, name_of
 
 MARK = "SECRET" + "MARK" + "V92"
 """The probe marker, joined at run time; no byte of it may be shown."""
@@ -43,9 +47,10 @@ REPO = Path(__file__).resolve().parents[4]
 
 
 @pytest.fixture
-def home(tmp_path: Path) -> Path:
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = tmp_path / "home"
     folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
     return folder.resolve()
 
 
@@ -79,7 +84,7 @@ def _state_finding(project: Path, home: Path, name: str) -> Finding:
     layout = ProjectLayout(project.resolve())
     layout.state_subfolder(state_dir).mkdir(parents=True)
     layout.state_project_file(state_dir).write_text(f"{project.parent}/someone-else\n")
-    opening: StateOpening = storage_registry().open(ProjectLayout(project), state_dir, home=home)
+    opening: StateOpening = storage_registry().open(ProjectLayout(project), state_dir)
     if isinstance(opening.state, StateDatabase):
         opening.state.close()
     assert isinstance(opening.state, StateUnavailable), opening
@@ -90,7 +95,7 @@ def _state_finding(project: Path, home: Path, name: str) -> Finding:
 def _shown_or_refused(value: object) -> str:
     """The line `value` makes as a field, or `""` when the writer refuses it with `TypeError`."""
     try:
-        return privacy.shown_line(_MSG, {"line": value}, None)
+        return privacy.shown_line(_MSG, {"path": value})
     except TypeError:
         return ""
 
@@ -124,18 +129,18 @@ def test_no_field_type_takes_a_phase_4_recipe_as_text(recipe: str) -> None:
 def test_the_writer_refuses_a_str_before_it_writes(anchor: ProjectAnchor, project: Path, home: Path) -> None:
     from benchhand_core.storage.logs import StorageLog, create_log
 
-    log = create_log(anchor, "storage.log", home=home)
+    log = create_log(anchor, "storage.log")
     assert isinstance(log, StorageLog), log
     with log, pytest.raises(TypeError):
-        log.write(_MSG, line=_RECIPES["f1-json-escaped-key"])  # pyright: ignore[reportArgumentType]
+        log.write(_MSG, path=_RECIPES["f1-json-escaped-key"])  # pyright: ignore[reportArgumentType]
     assert (project / ".benchhand" / "logs" / "storage.log").read_bytes() == b""
 
 
 def test_a_message_outside_the_registry_is_refused() -> None:
     with pytest.raises(TypeError):
-        privacy.shown_line("storage.log_opened", {}, None)  # pyright: ignore[reportArgumentType]
+        privacy.shown_line("storage.log_opened", {})  # pyright: ignore[reportArgumentType]
     with pytest.raises(TypeError):
-        privacy.shown_line(MARK, {}, None)  # pyright: ignore[reportArgumentType]
+        privacy.shown_line(MARK, {})  # pyright: ignore[reportArgumentType]
 
 
 def test_a_message_outside_the_registry_fails_type_checking(tmp_path: Path) -> None:
@@ -143,7 +148,7 @@ def test_a_message_outside_the_registry_fails_type_checking(tmp_path: Path) -> N
     bad, good = tmp_path / "bad.py", tmp_path / "good.py"
     head = "from benchhand_core.storage.logs import LogMessage, StorageLog\n\n\ndef f(log: StorageLog) -> None:\n"
     bad.write_text(head + "    log.write('storage.log_opened')\n")
-    good.write_text(head + "    log.write(LogMessage.log_opened, count=1)\n")
+    good.write_text(head + "    log.write(LogMessage.log_opened, path=log.name)\n")
     pyright = Path(sys.executable).parent / "pyright"
     run = [str(pyright), "--pythonpath", sys.executable]
     failed = subprocess.run([*run, str(bad)], capture_output=True, text=True, cwd=tmp_path, check=False)
@@ -158,8 +163,8 @@ _BEARER = "Bear" + "er"
 
 
 def test_a_scheme_then_a_marker_is_removed_from_a_name() -> None:
-    assert privacy.shown_name(_BEARER, MARK) == f"{privacy.REMOVED}/{privacy.REMOVED}"
-    assert privacy.shown_name(f"{_BEARER}/{MARK}") == f"{privacy.REMOVED}/{privacy.REMOVED}"
+    assert privacy.shown_name(minted_name(_BEARER, MARK)) == f"{privacy.REMOVED}/{privacy.REMOVED}"
+    assert privacy.shown_name(name_of(f"{_BEARER}/{MARK}")) == f"{privacy.REMOVED}/{privacy.REMOVED}"
 
 
 def test_a_scheme_then_a_marker_is_removed_from_a_path_refusal(anchor: ProjectAnchor, project: Path) -> None:
@@ -173,7 +178,7 @@ def test_a_scheme_then_a_marker_is_removed_from_a_state_finding(project: Path, h
 
 
 def test_a_scheme_then_a_marker_is_removed_from_a_log_line() -> None:
-    line = privacy.shown_line(_MSG, {"at": privacy.Name(_BEARER, MARK)}, None)
+    line = privacy.shown_line(_MSG, {"path": minted_name(_BEARER, MARK)})
     assert MARK not in line and "removed=" in line
 
 
@@ -181,22 +186,25 @@ def test_a_tool_secret_flag_in_a_name_in_its_shape_is_removed() -> None:
     """A name component in the shown shape (single interior spaces) still meets every row: the tool-flag row
     removes `sshpass -p <marker>` where the shape rule alone would show it."""
     component = "ssh" + "pass -p " + MARK
-    assert privacy.shown_name(component) == privacy.REMOVED
-    assert MARK not in privacy.shown_line(_MSG, {"at": privacy.Name("bin", component)}, None)
+    assert privacy.shown_name(minted_name(component)) == privacy.REMOVED
+    assert MARK not in privacy.shown_line(_MSG, {"path": minted_name("bin", component)})
 
 
-# F3b: containment on normalised components.
+# F3b: containment on normalised components; a `..` is now removed, not raised (bhn-gqey.11, Q4).
+
+_HOST = privacy._Spec("storage.test_host", (("p", privacy.HostPath),))
 
 
-def test_a_host_path_with_a_dot_dot_is_refused_when_it_is_made(home: Path) -> None:
-    with pytest.raises(ValueError, match=r"\.\."):
-        privacy.HostPath(home / ".." / "outside" / MARK)
+def test_a_host_path_with_a_dot_dot_is_removed(home: Path) -> None:
+    host = privacy.HostPath(PosixPath(f"{home}/../outside/{MARK}"))
+    assert privacy._shown(_HOST, {"p": host}) == f"{_HOST.id}\tp={privacy.REMOVED}\tremoved=1"
 
 
 def test_a_dot_dot_path_is_no_host_path_under_home(home: Path) -> None:
-    assert privacy.shown_host_path(home / ".." / "outside" / MARK, home) is None
-    assert privacy.shown_host_path(home, home, "..", MARK) is None
-    assert privacy.shown_host_path(home / "a", home) == "~/a"
+    assert privacy.shown_host_path(privacy.HostPath(PosixPath(f"{home}/../outside/{MARK}"))) is None
+    assert privacy.shown_host_path(privacy.HostPath(PosixPath(home)), minted_name("..", MARK)) is None
+    (home / "a").mkdir()
+    assert privacy.shown_host_path(privacy.HostPath(PosixPath(home / "a"))) == "~/a"
 
 
 # F4: exact types.
@@ -222,13 +230,14 @@ class _Number(IntEnum):
 )
 def test_an_inexact_or_unapproved_field_is_refused(value: object) -> None:
     with pytest.raises(TypeError):
-        privacy.shown_line(_MSG, {"n": value}, None)
+        privacy.shown_line(_MSG, {"path": value})
 
 
-def test_exact_ints_bools_and_approved_enums_are_shown() -> None:
+def test_exact_bools_counts_and_approved_enums_are_shown() -> None:
     from benchhand_contracts.models.common.finding_schema import Severity
 
-    line = privacy.shown_line(_MSG, {"n": 3, "ok": False, "level": Severity.warning}, None)
+    spec = privacy._Spec("storage.test_typed", (("n", privacy.Count), ("ok", bool), ("level", Severity)))
+    line = privacy._shown(spec, {"n": minted_count(3), "ok": False, "level": Severity.warning})
     assert line.endswith("\tn=3\tok=false\tlevel=warning")
 
 
@@ -247,39 +256,18 @@ def _calls(tree: ast.AST, name: str) -> Iterator[ast.Call]:
                 yield node
 
 
-def _enclosing(tree: ast.Module, call: ast.Call) -> str:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.lineno <= call.lineno <= (node.end_lineno or 0):
-            return node.name
-    return ""
-
-
-def test_only_the_layout_factory_makes_a_digest() -> None:
-    """F4: `Digest(...)` is called only inside `storage.layout._digest`, and `_digest` only inside `storage.layout`;
-    so no field can relabel a value as a digest."""
-    sites = []
-    for path in sorted(STORAGE.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for call in _calls(tree, "Digest"):
-            if (path.name, _enclosing(tree, call)) != ("layout.py", "_digest"):
-                sites.append(f"{path.name}:{call.lineno}")
-        sites.extend(
-            f"{path.name}:{call.lineno}" for call in _calls(tree, "_digest") if path.name != "layout.py"
-        )
-    assert sites == []
-
-
 # F5: debug forms show a type and a length only.
 
 
 def test_no_wrapper_repr_or_str_shows_its_contents(home: Path) -> None:
-    digest = "0123456789abcdef" * 2
+    digest = state_subfolder_digest(ProjectLayout(Path("/nonexistent-project")))
     values = [
-        (privacy.Name("a", MARK), MARK),
-        (privacy.Name(MARK.lower()), MARK.lower()),
-        (privacy.HostPath(home / MARK), MARK),
-        (privacy.ErrnoName("ENOENT"), "ENOENT"),
-        (privacy.Digest(digest), digest),
+        (minted_name("a", MARK), MARK),
+        (minted_name(MARK.lower()), MARK.lower()),
+        (privacy.HostPath(PosixPath(home / MARK)), MARK),
+        (privacy.ErrnoName(errno.ENOENT), "ENOENT"),
+        (digest, digest.value),
+        (minted_count(424242), "424242"),
     ]
     for value, content in values:
         assert content not in repr(value) and content not in str(value), type(value).__name__

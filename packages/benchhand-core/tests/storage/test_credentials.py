@@ -26,10 +26,12 @@ from benchhand_core.storage import ProjectLayout, StateOpening, StateUnavailable
 from benchhand_core.storage import credentials as rules
 from benchhand_core.storage.logs import StorageLog, create_log
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
-from benchhand_core.storage.privacy import REMOVED, LogMessage, Name
+from benchhand_core.storage.privacy import REMOVED, LogMessage
 from benchhand_core.storage.state import StateDatabase
 from hypothesis import given, settings
 from hypothesis import strategies as st
+
+from .conftest import name_of
 
 REDACTED = "[credential " + "removed]"
 """The retired URL rules' placeholder (bhn-gqey.3 phase 4): no surface writes it any more, so it pins absence."""
@@ -514,9 +516,10 @@ ALL = {**CASES, **FORMS}
 
 
 @pytest.fixture
-def home(tmp_path: Path) -> Path:
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = tmp_path / "home"
     folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
     return folder.resolve()
 
 
@@ -535,13 +538,13 @@ def anchor(project: Path) -> Iterator[ProjectAnchor]:
 
 _MSG = LogMessage.log_opened
 """The fixed message each log case writes; its one name field is `line` (no free text, bhn-gqey.3 phase 4)."""
-_PREFIX = f"{_MSG.value}\tline="
+_PREFIX = f"{_MSG.value.id}\tpath="
 _GONE = f"{REMOVED}\tremoved=1"
 """A line whose one free-text field was removed, as `_read` gives it."""
 
 
 def _read(path: Path) -> str:
-    """A log file's text with each line's fixed message and `line=` field name taken off."""
+    """A log file's text with each line's fixed message and `path=` field name taken off."""
     lines = path.read_text().splitlines(keepends=True)
     assert all(line.startswith(_PREFIX) for line in lines), lines
     return "".join(line[len(_PREFIX) :] for line in lines)
@@ -549,11 +552,11 @@ def _read(path: Path) -> str:
 
 def _written(anchor: ProjectAnchor, project: Path, home: Path, *lines: str) -> str:
     """The text `StorageLog.write` writes for `lines`, read back."""
-    log = create_log(anchor, "storage.log", home=home)
+    log = create_log(anchor, "storage.log")
     assert isinstance(log, StorageLog), log
     with log:
         for line in lines:
-            log.write(_MSG, line=Name(line))
+            log.write(_MSG, path=name_of(line))
     return _read(project / ".benchhand" / "logs" / "storage.log")
 
 
@@ -605,8 +608,12 @@ def test_a_log_line_keeps_no_credential_and_a_clean_line_is_written_whole(
 
 
 def _name_shown(line: str) -> str:
-    """`line` as a name field shows it when no row hits it: each component by the shape rule alone."""
-    shown = "/".join(privacy.shown_component(part) for part in line.split("/"))
+    """`line` as a name field shows it when no row hits it: one `[removed]` when its parts, as a whole, are no
+    project-relative words (bhn-gqey.11, Q4); else each component by the shape rule alone."""
+    parts = line.split("/")
+    if len(parts) > 64 or any(map(privacy._is_refused_word, parts)):
+        return f"{REMOVED}\tremoved=1"
+    shown = "/".join(privacy.shown_component(part) for part in parts)
     count = shown.split("/").count(REMOVED)
     return shown + (f"\tremoved={count}" if count else "")
 
@@ -645,8 +652,8 @@ def test_a_credential_anywhere_in_a_line_removes_the_whole_field(line: str, expe
     or one the URL rules drop anyway, is a hit, so the field is `[removed]` whole; `expected` is what the retired
     URL rules alone would have shown. A name field, the one place such a line can now go, is removed whole."""
     assert rules.verdict(line).hit, expected
-    shown = privacy.shown_line(_MSG, {"line": Name(line)}, None)
-    assert shown == f"{_MSG.value}\tline={REMOVED}\tremoved=1"
+    shown = privacy.shown_line(_MSG, {"path": name_of(line)})
+    assert shown == f"{_MSG.value.id}\tpath={REMOVED}\tremoved=1"
     assert "SECRETMARK" not in shown
 
 
@@ -701,7 +708,7 @@ def _state_finding(project: Path, home: Path, name: str) -> Finding:
     layout = ProjectLayout(project.resolve())
     layout.state_subfolder(state_dir).mkdir(parents=True)
     layout.state_project_file(state_dir).write_text(f"{project.parent}/someone-else\n")
-    opening: StateOpening = storage_registry().open(ProjectLayout(project), state_dir, home=home)
+    opening: StateOpening = storage_registry().open(ProjectLayout(project), state_dir)
     if isinstance(opening.state, StateDatabase):
         opening.state.close()
     assert isinstance(opening.state, StateUnavailable), opening
@@ -1104,13 +1111,13 @@ def test_no_labelled_value_reaches_the_log_whatever_its_shape(
     anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
     """The invariant, generated: no piece of a labelled value or its deeper lines reaches `StorageLog.write`."""
-    log = create_log(anchor, "storage.log", home=home)
+    log = create_log(anchor, "storage.log")
     assert isinstance(log, StorageLog), log
 
     @settings(max_examples=400, derandomize=True, database=None, deadline=None)
     @given(line=_labelled_lines())
     def write(line: str) -> None:
-        log.write(_MSG, line=Name(line))
+        log.write(_MSG, path=name_of(line))
         assert _shows_a_piece(persisted.read().decode()) == [], line
 
     path = project / ".benchhand" / "logs" / "storage.log"
@@ -1148,14 +1155,14 @@ def _plain_lines(draw: st.DrawFn) -> str:
 def test_a_line_with_no_label_is_written_byte_for_byte(
     anchor: ProjectAnchor, project: Path, home: Path
 ) -> None:
-    log = create_log(anchor, "storage.log", home=home)
+    log = create_log(anchor, "storage.log")
     assert isinstance(log, StorageLog), log
 
     @settings(max_examples=300, derandomize=True, database=None, deadline=None)
     @given(line=_plain_lines())
     def write(line: str) -> None:
         assert not rules.verdict(line).hit, line
-        log.write(_MSG, line=Name(line))
+        log.write(_MSG, path=name_of(line))
         assert persisted.read().decode() == f"{_PREFIX}{_name_shown(line)}\n"
 
     path = project / ".benchhand" / "logs" / "storage.log"
@@ -1172,10 +1179,15 @@ def test_a_name_with_no_label_is_shown_byte_for_byte(
     @given(line=_plain_lines())
     def plant(line: str) -> None:
         folder = f"c{next(count)}"
-        shown = line if privacy.shown_component(line) == line else REMOVED  # the shape rule, not a row
         path = _path_finding(anchor, project, f"{folder}/{line}").path
-        assert path is not None and path.endswith(f"{folder}/{shown}") and REDACTED not in path
         host_path = _state_finding(project, home, f"{folder}/{line}").host_path
+        if privacy._is_refused_word(line):  # a whole-name refusal is one `[removed]` (bhn-gqey.11, Q4)
+            assert (
+                path == REMOVED and host_path is not None and host_path.startswith(f"~/{folder}/{REMOVED}/")
+            )
+            return
+        shown = line if privacy.shown_component(line) == line else REMOVED  # the shape rule, not a row
+        assert path is not None and path.endswith(f"{folder}/{shown}") and REDACTED not in path
         assert host_path is not None and host_path.startswith(f"~/{folder}/{shown}/"), host_path
         assert REDACTED not in host_path
 

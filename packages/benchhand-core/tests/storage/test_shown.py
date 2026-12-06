@@ -13,11 +13,12 @@ at run time from neutral fragments; the marker is joined at run time too.
 
 from __future__ import annotations
 
+import errno
 import re
 import string
 from collections.abc import Iterator
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PosixPath
 
 import pytest
 from benchhand_contracts import Finding
@@ -27,18 +28,20 @@ from benchhand_core.storage import (
     StateOpening,
     StateUnavailable,
     credentials,
-    privacy,
     storage_registry,
 )
-from benchhand_core.storage.logs import StorageLog, create_log
+from benchhand_core.storage.layout import state_subfolder_digest
 from benchhand_core.storage.paths import PathRefusal, ProjectAnchor, RootName, SafeRoot
 from benchhand_core.storage.privacy import (
     REMOVED,
+    Count,
     Digest,
     ErrnoName,
     HostPath,
     LogMessage,
     Name,
+    _shown,
+    _Spec,
     shown_component,
     shown_line,
     shown_name,
@@ -47,11 +50,23 @@ from benchhand_core.storage.state import StateDatabase
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from .conftest import Logged, minted_count, minted_name, name_of
+
 MARK = "SECRET" + "MARK" + "V92"
 """The probe marker, joined at run time; no byte of it may be shown on any surface."""
 _LOGIN = "Pass" + "word"
 _PROPERTY = settings(max_examples=200, derandomize=True, database=None, deadline=None)
 _MSG = LogMessage.log_opened
+_PAIR = _Spec("storage.test_pair", (("a", Name), ("b", Name)))
+_SPLIT = _Spec("storage.test_split", (("a", Name), ("n", Count), ("b", Name)))
+_ONE = _Spec("storage.test_one", (("a", Name),))
+_COUNTED = _Spec("storage.test_counted", (("count", Count), ("line", Name)))
+"""Test specs: a test may render keys no production member declares, through the writer's own render."""
+
+
+def _line(spec: _Spec | LogMessage, **fields: object) -> str:
+    """The line `StorageLog.write` renders for `fields`, without the file."""
+    return shown_line(spec, fields) if isinstance(spec, LogMessage) else _shown(spec, fields)
 
 
 # The round-4 recipes (the FULL review at 1be852d1), each as written there.
@@ -72,9 +87,10 @@ RECIPES: dict[str, str] = {
 
 
 @pytest.fixture
-def home(tmp_path: Path) -> Path:
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = tmp_path / "home"
     folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
     return folder.resolve()
 
 
@@ -89,14 +105,6 @@ def project(home: Path) -> Path:
 def anchor(project: Path) -> Iterator[ProjectAnchor]:
     with ProjectAnchor.open(ProjectLayout(project)) as opened:
         yield opened
-
-
-def _logged(anchor: ProjectAnchor, project: Path, home: Path, **fields: privacy.Field) -> bytes:
-    log = create_log(anchor, "storage.log", home=home)
-    assert isinstance(log, StorageLog), log
-    with log:
-        log.write(_MSG, **fields)
-    return (project / ".benchhand" / "logs" / "storage.log").read_bytes()
 
 
 def _path_finding(anchor: ProjectAnchor, project: Path, name: str) -> Finding:
@@ -116,7 +124,7 @@ def _state_finding(project: Path, home: Path, name: str) -> Finding:
     layout = ProjectLayout(project.resolve())
     layout.state_subfolder(state_dir).mkdir(parents=True)
     layout.state_project_file(state_dir).write_text(f"{project.parent}/someone-else\n")
-    opening: StateOpening = storage_registry().open(ProjectLayout(project), state_dir, home=home)
+    opening: StateOpening = storage_registry().open(ProjectLayout(project), state_dir)
     if isinstance(opening.state, StateDatabase):
         opening.state.close()
     assert isinstance(opening.state, StateUnavailable), opening
@@ -132,12 +140,10 @@ def _finding_bytes(finding: Finding) -> str:
 
 
 @pytest.mark.parametrize("case_id", sorted(RECIPES))
-def test_a_recipe_leaves_no_byte_in_the_log(
-    case_id: str, anchor: ProjectAnchor, project: Path, home: Path
-) -> None:
-    written = _logged(anchor, project, home, count=3, line=Name(RECIPES[case_id]))
+def test_a_recipe_leaves_no_byte_in_the_log(case_id: str, logged: Logged) -> None:
+    written = logged(_COUNTED, count=minted_count(3), line=name_of(RECIPES[case_id]))
     assert MARK.encode() not in written
-    assert written == f"{_MSG.value}\tcount=3\tline={REMOVED}\tremoved=1\n".encode()
+    assert written == f"{_COUNTED.id}\tcount=3\tline={REMOVED}\tremoved=1\n".encode()
 
 
 @pytest.mark.parametrize("case_id", sorted(RECIPES))
@@ -145,7 +151,9 @@ def test_a_recipe_as_a_file_name_is_removed_from_its_refusal(
     case_id: str, anchor: ProjectAnchor, project: Path
 ) -> None:
     finding = _path_finding(anchor, project, RECIPES[case_id])
-    assert finding.path is not None and finding.path.endswith(f"/{REMOVED}"), finding
+    assert finding.path is not None and (finding.path == REMOVED or finding.path.endswith(f"/{REMOVED}")), (
+        finding
+    )
     assert MARK not in _finding_bytes(finding)
 
 
@@ -189,7 +197,7 @@ def test_v3_alone_reads_a_label_made_of_quoted_pieces() -> None:
     first = credentials.Scan(scanned[0])
     assert not any(end > start for rule in credentials.RULES for start, end in rule.spans(first))
     assert credentials.verdict(text).hit
-    assert shown_line(_MSG, {"line": Name(text)}, None) == f"{_MSG.value}\tline={REMOVED}\tremoved=1"
+    assert _line(_MSG, path=name_of(text)) == f"{_MSG.value.id}\tpath={REMOVED}\tremoved=1"
 
 
 # G1: a label and its value split across fields, at each boundary.
@@ -212,19 +220,17 @@ def _halves(label: str, separator: str, cut: str) -> tuple[str, str]:
 def test_a_label_split_across_fields_removes_every_free_field(label: str, separator: str, cut: str) -> None:
     """G1 over names, the one free field kind left: a split across two names is read joined."""
     left, right = _halves(label, separator, cut)
-    line = shown_line(_MSG, {"a": Name(left), "n": 7, "b": Name(right)}, None)
+    line = _line(_SPLIT, a=name_of(left), n=minted_count(7), b=name_of(right))
     assert MARK not in line
-    assert line == f"{_MSG.value}\ta={REMOVED}\tn=7\tb={REMOVED}\tremoved=2"
+    assert line == f"{_SPLIT.id}\ta={REMOVED}\tn=7\tb={REMOVED}\tremoved=2"
 
 
 def test_a_name_then_a_text_split_needs_the_joined_view() -> None:
     """Neither field hits alone: `db_<login>` is a name in its shape, `=<marker>` names no secret."""
-    name, other = Name("db_" + _LOGIN.lower()), Name(f"={MARK}")
-    assert shown_line(_MSG, {"a": name}, None) == f"{_MSG.value}\ta=db_{_LOGIN.lower()}"
+    name, other = name_of("db_" + _LOGIN.lower()), name_of(f"={MARK}")
+    assert _line(_ONE, a=name) == f"{_ONE.id}\ta=db_{_LOGIN.lower()}"
     assert not credentials.verdict(f"={MARK}").hit
-    assert shown_line(_MSG, {"a": name, "b": other}, None) == (
-        f"{_MSG.value}\ta={REMOVED}\tb={REMOVED}\tremoved=2"
-    )
+    assert _line(_PAIR, a=name, b=other) == f"{_PAIR.id}\ta={REMOVED}\tb={REMOVED}\tremoved=2"
 
 
 def test_a_joined_view_past_its_bound_removes_the_whole_line(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -238,46 +244,44 @@ def test_a_joined_view_past_its_bound_removes_the_whole_line(monkeypatch: pytest
         return found
 
     monkeypatch.setattr(credentials, "verdict", bounded)
-    line = shown_line(_MSG, {"a": Name("alpha"), "n": 1, "b": Name("beta")}, None)
+    line = _line(_SPLIT, a=name_of("alpha"), n=minted_count(1), b=name_of("beta"))
     assert line == f"{REMOVED}\tremoved=3"
 
 
 def test_a_field_past_its_bound_removes_the_whole_line(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(credentials, "LINE_WORK_PER_CHAR", 0)
-    assert shown_line(_MSG, {"a": Name("alpha")}, None) == f"{REMOVED}\tremoved=1"
+    assert _line(_ONE, a=name_of("alpha")) == f"{REMOVED}\tremoved=1"
 
 
-# G2: layout digests.
+# G2: layout digests, 32 hex only and made only by the layout (bhn-gqey.11, Q1, Q2).
 
 _HEX32, _HEX64 = "0123456789abcdef" * 2, "0123456789abcdef" * 4
+_DIGEST = state_subfolder_digest(ProjectLayout(Path("/nonexistent-project")))
+_HEXD = _DIGEST.value
+_DIGEST_SPEC = _Spec("storage.test_digest", (("sha", Digest), ("at", Name)))
 
 
 def test_a_digest_is_shown_and_the_same_hex_as_a_plain_name_is_not() -> None:
-    assert shown_name("objects", Digest(_HEX64)) == f"objects/{_HEX64}"
-    assert shown_name(Digest(_HEX32), "state.sqlite") == f"{_HEX32}/state.sqlite"
-    assert shown_name("objects", _HEX64) == f"objects/{REMOVED}"
-    assert shown_name(_HEX32) == REMOVED
-    assert shown_name("x" + _HEX32 + "y") == REMOVED
-    assert shown_line(_MSG, {"sha": Digest(_HEX64), "at": Name(_HEX64)}, None) == (
-        f"{_MSG.value}\tsha={_HEX64}\tat={REMOVED}\tremoved=1"
+    assert shown_name(minted_name("objects", _DIGEST)) == f"objects/{_HEXD}"
+    assert shown_name(minted_name(_DIGEST, "state.sqlite")) == f"{_HEXD}/state.sqlite"
+    assert shown_name(minted_name("objects", _HEX64)) == f"objects/{REMOVED}"
+    assert shown_name(minted_name(_HEX32)) == REMOVED
+    assert shown_name(minted_name("x" + _HEX32 + "y")) == REMOVED
+    assert _line(_DIGEST_SPEC, sha=_DIGEST, at=minted_name(_HEXD)) == (
+        f"{_DIGEST_SPEC.id}\tsha={_HEXD}\tat={REMOVED}\tremoved=1"
     )
 
 
-@pytest.mark.parametrize("value", [_HEX32[:31], _HEX64 + "0", _HEX32.upper(), "g" * 32, ""])
-def test_a_bad_digest_fails_when_it_is_made(value: str) -> None:
-    with pytest.raises(ValueError, match="digest"):
-        Digest(value)
-
-
-def test_a_digest_of_another_type_fails_when_it_is_made() -> None:
-    with pytest.raises(TypeError):
-        Digest(12)  # type: ignore[arg-type]
+@pytest.mark.parametrize("value", [_HEX32, _HEX32[:31], _HEX64, _HEX32.upper(), "g" * 32, ""])
+def test_no_caller_makes_a_digest(value: str) -> None:
+    with pytest.raises(TypeError, match="made only by storage.layout"):
+        Digest(object(), value)
 
 
 def test_a_base64url_run_that_mixes_letters_and_digits_is_removed() -> None:
     mixed = ("Ab3" * 14)[:40]
-    assert shown_name(mixed) == REMOVED
-    assert shown_name("x" * 40) == "x" * 40  # one class only: no digit in it
+    assert shown_name(minted_name(mixed)) == REMOVED
+    assert shown_name(minted_name("x" * 40)) == "x" * 40  # one class only: no digit in it
 
 
 _JOB = "01HZX3K5Q8W2E4R6T8Y0V2M4N6"
@@ -285,18 +289,17 @@ _JOB = "01HZX3K5Q8W2E4R6T8Y0V2M4N6"
 
 def _real_names(project: Path) -> list[tuple[str | Digest, ...]]:
     """Every name the real record and the layout give: lamp-arm's files, and the layout's paths with sample
-    values, each digest position as a `Digest`."""
+    values, the state subfolder's position as the layout's `Digest` (32 hex only, Q1)."""
     root = Path(__file__).resolve().parents[4] / "reference" / "examples" / "lamp-arm"
     names: list[tuple[str | Digest, ...]] = [path.relative_to(root).parts for path in sorted(root.rglob("*"))]
     layout = ProjectLayout(project)
+    digest = state_subfolder_digest(layout)
     state_dir = project.parent / "state"
     paths = [
         layout.state_database,
         layout.state_subfolder(state_dir),
         layout.state_project_file(state_dir),
         layout.moved_state_database(state_dir),
-        layout.object_file(_HEX64),
-        layout.object_pin("holder-1", _HEX64),
         layout.staged_build_manifest(_JOB),
         layout.removing_build(_JOB),
         layout.seal_assembly(4242, "seal-1"),
@@ -307,9 +310,7 @@ def _real_names(project: Path) -> list[tuple[str | Digest, ...]]:
     ]
     for path in paths:
         parts = path.relative_to(state_dir if path.is_relative_to(state_dir) else project).parts
-        names.append(
-            tuple(Digest(part) if re.fullmatch("[0-9a-f]{32}|[0-9a-f]{64}", part) else part for part in parts)
-        )
+        names.append(tuple(digest if part == digest.value else part for part in parts))
     return names
 
 
@@ -331,7 +332,7 @@ def test_every_real_name_is_shown_as_itself(project: Path) -> None:
     for parts in names:
         plain = "/".join(part.value if isinstance(part, Digest) else part for part in parts)
         expected = "/".join(REMOVED if part in _Q8_SLUGS else str(part) for part in plain.split("/"))
-        assert shown_name(*parts) == expected, plain
+        assert shown_name(minted_name(*parts)) == expected, plain
 
 
 # Q2: `removed=<count>`.
@@ -341,51 +342,57 @@ class _Kind(StrEnum):
     copy = "copy"
 
 
+_MIXED = _Spec("storage.test_mixed", (("kind", Severity), ("errno", ErrnoName), ("at", Name), ("ok", bool)))
+_PLAIN = _Spec("storage.test_plain", (("n", Count), ("at", Name), ("note", Name)))
+
+
 def test_removed_counts_each_removed_field_and_component() -> None:
-    line = shown_line(
-        _MSG,
-        {
-            "kind": Severity.warning,
-            "errno": ErrnoName("ENOENT"),
-            "at": Name("parts", "a b=c", "x.step"),
-            "ok": True,
-        },
-        None,
+    line = _line(
+        _MIXED,
+        kind=Severity.warning,
+        errno=ErrnoName(errno.ENOENT),
+        at=minted_name("parts", "a b=c", "x.step"),
+        ok=True,
     )
-    assert line == f"{_MSG.value}\tkind=warning\terrno=ENOENT\tat=parts/{REMOVED}/x.step\tok=true\tremoved=1"
+    assert line == f"{_MIXED.id}\tkind=warning\terrno=ENOENT\tat=parts/{REMOVED}/x.step\tok=true\tremoved=1"
 
 
 def test_a_line_with_nothing_removed_has_no_count() -> None:
-    line = shown_line(_MSG, {"n": 2, "at": Name("parts/x.step"), "note": Name("copied 2 files")}, None)
-    assert line == f"{_MSG.value}\tn=2\tat=parts/x.step\tnote=copied 2 files"
+    line = _line(_PLAIN, n=minted_count(2), at=name_of("parts/x.step"), note=name_of("copied 2 files"))
+    assert line == f"{_PLAIN.id}\tn=2\tat=parts/x.step\tnote=copied 2 files"
     assert "removed=" not in line
 
 
 def test_a_field_named_removed_or_a_bare_str_is_refused() -> None:
-    with pytest.raises(ValueError, match="field name"):
-        shown_line(_MSG, {"removed": 1}, None)
-    with pytest.raises(TypeError):
-        shown_line(_MSG, {"line": "bare"}, None)
+    with pytest.raises(ValueError, match="declares each key once"):
+        _Spec("storage.test_removed", (("removed", Count),))
+    with pytest.raises(TypeError, match="declared type"):
+        shown_line(_MSG, {"path": "bare"})
     with pytest.raises(TypeError, match="LogMessage"):
-        shown_line("two\nlines", {}, None)  # pyright: ignore[reportArgumentType]
+        shown_line("two\nlines", {})  # pyright: ignore[reportArgumentType]
 
 
 def test_no_field_type_takes_a_fragment_of_streamed_output() -> None:
     """G3: a job log records counts for worker output; no field holds a stream or a fragment handle."""
     for fragment in (b"bytes", bytearray(b"x"), memoryview(b"x"), iter(["x"]), ["x"]):
         with pytest.raises(TypeError):
-            shown_line(_MSG, {"output": fragment}, None)
+            shown_line(_MSG, {"path": fragment})
         with pytest.raises(TypeError):
-            Name(fragment)  # type: ignore[arg-type]
-    assert shown_line(_MSG, {"lines": 3, "bytes": 120}, None) == f"{_MSG.value}\tlines=3\tbytes=120"
+            minted_name(fragment)  # type: ignore[arg-type]
+    counts = _Spec("storage.test_counts", (("lines", Count), ("bytes", Count)))
+    assert _line(counts, lines=minted_count(3), bytes=minted_count(120)) == f"{counts.id}\tlines=3\tbytes=120"
 
 
 # A host path field.
 
+_HOST = _Spec("storage.test_host", (("p", HostPath),))
+
 
 def test_a_host_path_field_shows_home_or_is_removed(home: Path) -> None:
-    assert shown_line(_MSG, {"p": HostPath(home / "a" / "b.txt")}, home) == f"{_MSG.value}\tp=~/a/b.txt"
-    assert shown_line(_MSG, {"p": HostPath(Path("/srv/x"))}, home) == f"{_MSG.value}\tp={REMOVED}\tremoved=1"
+    (home / "a").mkdir()
+    (home / "a" / "b.txt").write_text("x")
+    assert _line(_HOST, p=HostPath(PosixPath(home / "a" / "b.txt"))) == f"{_HOST.id}\tp=~/a/b.txt"
+    assert _line(_HOST, p=HostPath(PosixPath("/srv/x"))) == f"{_HOST.id}\tp={REMOVED}\tremoved=1"
 
 
 # Properties over neighbour classes.
@@ -477,17 +484,16 @@ _CLEAN = st.lists(st.sampled_from(_CLEAN_WORDS), min_size=1, max_size=6).map(" "
 @_PROPERTY
 @given(text=_HITS)
 def test_property_every_composed_credential_removes_its_field(text: str) -> None:
-    line = shown_line(_MSG, {"line": Name(text)}, None)
-    assert line == f"{_MSG.value}\tline={REMOVED}\tremoved=1" and MARK not in line
+    line = _line(_MSG, path=name_of(text))
+    assert line == f"{_MSG.value.id}\tpath={REMOVED}\tremoved=1" and MARK not in line
 
 
 @_PROPERTY
-@given(text=_HITS, before=_CLEAN, after=_CLEAN)
-def test_property_a_credential_beside_clean_fields_removes_them_all(
-    text: str, before: str, after: str
-) -> None:
-    line = shown_line(_MSG, {"a": Name(before), "b": Name(text), "c": Name(after.replace(" ", "-"))}, None)
-    assert line == f"{_MSG.value}\ta={REMOVED}\tb={REMOVED}\tc={REMOVED}\tremoved=3"
+@given(text=_HITS, before=_CLEAN)
+def test_property_a_credential_beside_clean_fields_removes_them_all(text: str, before: str) -> None:
+    """At most two name fields per message (12.2): a credential in one removes the other too."""
+    line = _line(_PAIR, a=name_of(before), b=name_of(text))
+    assert line == f"{_PAIR.id}\ta={REMOVED}\tb={REMOVED}\tremoved=2"
 
 
 _SHAPE_CHARS = string.ascii_letters + string.digits + "._-"
@@ -518,7 +524,7 @@ def test_property_a_component_is_shown_iff_it_is_in_its_shape_and_nothing_hits(p
 @_PROPERTY
 @given(text=_HITS, folder=st.sampled_from(("parts", "a b", "x.step")))
 def test_property_a_composed_credential_is_no_shown_name(text: str, folder: str) -> None:
-    shown = shown_name(folder, *text.split("/"))
+    shown = shown_name(minted_name(folder, *text.split("/")))
     assert MARK not in shown and REMOVED in shown
 
 
@@ -542,5 +548,5 @@ def test_property_a_label_split_across_two_fields_is_still_one_hit(
     label: str, separator: str, cut: int
 ) -> None:
     left, right = _halves(label, separator, ("after-label", "after-separator")[cut])
-    line = shown_line(_MSG, {"a": Name(left), "b": Name(right)}, None)
+    line = _line(_PAIR, a=name_of(left), b=name_of(right))
     assert MARK not in line and line.endswith(f"a={REMOVED}\tb={REMOVED}\tremoved=2"), line

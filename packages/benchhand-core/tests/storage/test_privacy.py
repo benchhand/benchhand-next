@@ -18,8 +18,10 @@ from benchhand_contracts import Finding
 from benchhand_core.storage import ProjectLayout, StateOpening, storage_registry
 from benchhand_core.storage.logs import StorageLog, create_log
 from benchhand_core.storage.paths import PATH_REFUSED, PathRefusal, ProjectAnchor, RootName, SafeRoot
-from benchhand_core.storage.privacy import REMOVED, LogMessage, Name
+from benchhand_core.storage.privacy import REMOVED, LogMessage
 from benchhand_core.storage.state import StateDatabase, StateUnavailable, StateUnavailableReason
+
+from .conftest import name_of
 
 # An obviously fake credential, planted where a remote URL's token would be.
 _TOKEN = "planted-not-a-real-credential"
@@ -27,11 +29,11 @@ _REMOTE = f"https://someone:{_TOKEN}@git.example.invalid/owner/repo.git"
 
 _MSG = LogMessage.log_opened
 """The fixed message each ported `StorageLog.write` call writes; its one name field is `line` (no free text)."""
-_PREFIX = f"{_MSG.value}\tline="
+_PREFIX = f"{_MSG.value.id}\tpath="
 
 
 def _read(path: Path) -> str:
-    """A log file's text with each line's fixed message and `line=` field name taken off, so a ported case keeps
+    """A log file's text with each line's fixed message and `path=` field name taken off, so a ported case keeps
     its expected value; a line whose field was removed keeps its `removed=<count>`."""
     lines = path.read_text().splitlines(keepends=True)
     assert all(line.startswith(_PREFIX) for line in lines), lines
@@ -43,9 +45,10 @@ _GONE = f"{REMOVED}\tremoved=1"
 
 
 @pytest.fixture
-def home(tmp_path: Path) -> Path:
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = tmp_path / "home"
     folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
     return folder.resolve()
 
 
@@ -88,7 +91,11 @@ def _mode(path: Path) -> int:
 def _open(
     opened: list[StateOpening], project: Path, state_dir: Path | None = None, home: Path | None = None
 ) -> StateOpening:
-    opening = storage_registry().open(ProjectLayout(project), state_dir, home=home)
+    """The opening, with `HOME` naming `home` when one is given: storage takes the home folder itself (FO1).
+    The `home` fixture's monkeypatch restores `HOME` after the test."""
+    if home is not None:
+        os.environ["HOME"] = str(home)
+    opening = storage_registry().open(ProjectLayout(project), state_dir)
     opened.append(opening)
     return opening
 
@@ -106,7 +113,7 @@ def _with_sidecars(database: StateDatabase) -> None:
 
 
 def _log(anchor: ProjectAnchor, path: str, home: Path) -> StorageLog:
-    log = create_log(anchor, path, home=home)
+    log = create_log(anchor, path)
     assert isinstance(log, StorageLog), log
     return log
 
@@ -160,7 +167,7 @@ def test_a_first_nested_log_on_a_fresh_project_is_made_whatever_the_umask(
 ) -> None:
     """A umask that masks owner write would leave a fresh `.benchhand/` or `logs/jobs/` unwritable."""
     with _log(anchor, "jobs/job-1.log", home) as log:
-        log.write(_MSG, line=Name("first"))
+        log.write(_MSG, path=name_of("first"))
     machine = project / ".benchhand"
     for folder in (machine, machine / "logs", machine / "logs" / "jobs"):
         assert _mode(folder) == 0o700, folder
@@ -201,7 +208,7 @@ def test_each_log_file_is_0600_whatever_the_umask(
 def _logged(anchor: ProjectAnchor, project: Path, home: Path, line: str) -> str:
     """The bytes `StorageLog.write` writes for `line`, read back as text."""
     with _log(anchor, "storage.log", home) as log:
-        log.write(_MSG, line=Name(line))
+        log.write(_MSG, path=name_of(line))
     return _read(project / ".benchhand" / "logs" / "storage.log")
 
 
@@ -216,7 +223,7 @@ def linked_home(home: Path, tmp_path: Path) -> Path:
 def test_a_log_file_that_exists_is_not_reopened(anchor: ProjectAnchor, project: Path, home: Path) -> None:
     _log(anchor, "storage.log", home).close()
     with pytest.raises(FileExistsError):
-        create_log(anchor, "storage.log", home=home)
+        create_log(anchor, "storage.log")
 
 
 @pytest.mark.parametrize("kind", ["link", "dangling-link", "folder"])
@@ -234,7 +241,7 @@ def test_a_link_or_a_folder_at_the_log_name_is_refused(
         at.mkdir()
     else:
         at.symlink_to(outside / ("target.log" if kind == "link" else "absent.log"))
-    refused = create_log(anchor, "storage.log", home=home)
+    refused = create_log(anchor, "storage.log")
     assert isinstance(refused, PathRefusal), refused
     assert refused.finding.code == PATH_REFUSED
     assert refused.finding.path == ".benchhand/logs/storage.log"
@@ -253,7 +260,7 @@ def test_a_linked_logs_folder_is_refused_and_nothing_is_written_outside(
     machine = project / ".benchhand"
     (machine / at).parent.mkdir(parents=True, exist_ok=True)
     (machine / at).symlink_to(outside)
-    refused = create_log(anchor, "jobs/job-1.log", home=home)
+    refused = create_log(anchor, "jobs/job-1.log")
     assert isinstance(refused, PathRefusal), refused
     assert refused.finding.code == PATH_REFUSED
     assert refused.finding.path == f".benchhand/{at}"
@@ -262,7 +269,7 @@ def test_a_linked_logs_folder_is_refused_and_nothing_is_written_outside(
 
 
 def test_a_log_path_that_leaves_its_root_is_refused(anchor: ProjectAnchor, project: Path, home: Path) -> None:
-    refused = create_log(anchor, "../escaped.log", home=home)
+    refused = create_log(anchor, "../escaped.log")
     assert isinstance(refused, PathRefusal), refused
     assert refused.finding.code == PATH_REFUSED
     assert not (project / ".benchhand" / "escaped.log").exists()
@@ -361,7 +368,7 @@ def test_a_token_url_in_git_config_reaches_no_finding_row_or_log_line(
     (project / ".benchhand" / "sealed" / "link").symlink_to(project / ".git" / "config")
     findings.append(_refusal_finding(anchor))
     with _log(anchor, "jobs/job-1.log", home) as log:
-        log.write(_MSG, line=Name(f"remote {_REMOTE}"))
+        log.write(_MSG, path=name_of(f"remote {_REMOTE}"))
     rows = [
         row
         for database in (in_project, moved)
