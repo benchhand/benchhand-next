@@ -587,9 +587,12 @@ row's "none" holds whatever `model.py` is.
 - **FR-043**: Each contract change MUST be made in the TypeSpec source, with the generated schemas, models, types and
   docs regenerated and the tests added in one change. Nobody MUST hand-write a copy of a shape. (Source: ADR-0017;
   constitution II.)
-- **FR-044**: Each changed contract MUST raise its minor version, and the breaking-change check MUST report nothing.
+- **FR-044**: Each changed contract MUST raise its minor version, and the breaking-change check MUST report nothing,
+  except `record/manufacturing-capabilities` and `record/decision`, which take 2.0.0: each major announces a reviewed
+  change the check can't prove widening, and every committed and known record still validates (`record_version` stays
+  3, so no migrate step is involved).
   A contract that gains `x-dimension` takes a minor bump, and its versioning entry MUST state the one exception of
-  FR-060. (Source: `docs/contract/versioning.md`; critique C1.)
+  FR-060. (Source: `docs/contract/versioning.md`; critique C1; lead ruling 2026-12-05.)
 - **FR-045**: Each new or changed shape MUST carry examples that validate, and its conformance fixtures MUST be
   generated. (Source: `docs/contract/versioning.md`.)
 - **FR-046**: Every record that validates now MUST validate unchanged after these changes, with no migration step and
