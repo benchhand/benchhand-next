@@ -33,6 +33,7 @@ from benchhand_provider import (
     contract,
     framing,
 )
+from benchhand_provider.context import Request
 
 WAIT = 10.0
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -245,6 +246,48 @@ def test_a_request_gets_exactly_one_answer_when_its_id_arrives_twice(tmp_path: P
     assert len(answers) == 1 and "result" in answers[0]
 
 
+def test_a_replayed_id_of_a_settled_request_is_refused_and_its_hook_runs_once(tmp_path: Path) -> None:
+    provider, runs = Provider("replay", "0"), []
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        runs.append(ctx.request_id)
+        return _pass()
+
+    wire = Wire(provider)
+    wire.ready()
+    wire.send(_call(3, tmp_path))
+    assert "result" in wire.until_reply(3)[-1]
+    wire.send(_call(3, tmp_path))  # the same id, settled
+    wire.send(_call(2, tmp_path))  # an id below the highest, never used
+    refusals = wire.until_reply(None) + wire.until_reply(None)
+    assert [_code(f) for f in refusals] == ["invalid-request", "invalid-request"]
+    frames = wire.barrier(4)
+    assert [f.get("id") for f in frames] == [4]  # neither was dispatched, so neither has a reply of its own
+    assert runs == [3]
+
+
+def _context(out_dir: Path) -> Context:
+    return Context(Request(2, out_dir, frozenset(), threading.Event()), lambda method, params: None)
+
+
+def test_out_path_refuses_a_leaf_symlink_wherever_it_points(tmp_path: Path) -> None:
+    out_dir, outside = tmp_path / "out", tmp_path / "outside.txt"
+    out_dir.mkdir()
+    (out_dir / "inside.txt").write_bytes(b"kept")
+    (out_dir / "escapes").symlink_to(outside)
+    (out_dir / "stays").symlink_to(out_dir / "inside.txt")
+    (out_dir / "folder").symlink_to(tmp_path)
+    ctx = _context(out_dir)
+    for name in ("escapes", "stays", "folder/outside.txt"):
+        with pytest.raises(RuleViolation):
+            ctx.out_path(name).write_bytes(b"x")
+    assert not outside.exists() and (out_dir / "inside.txt").read_bytes() == b"kept"
+    ctx.out_path("inside.txt").write_bytes(b"new")  # a plain file under outDir is still writable
+    ctx.out_path("fresh.txt").write_bytes(b"new")
+    assert (out_dir / "fresh.txt").read_bytes() == b"new" == (out_dir / "inside.txt").read_bytes()
+
+
 def test_a_write_outside_out_dir_is_refused(tmp_path: Path) -> None:
     provider, seen = Provider("escape", "0"), Recorder()
     out_dir = tmp_path / "out"
@@ -357,35 +400,81 @@ def test_invalid_params_are_answered_with_their_schema_path(tmp_path: Path) -> N
 
 
 class Process:
-    """The fixture provider as a real process."""
+    """The fixture provider as a real process. Every read has a deadline: a reader thread collects frames,
+    and a read waits on that queue with a timeout, so a provider that stops answering fails the test."""
 
-    def __init__(self, mode: str, *, stdout: int | None = subprocess.PIPE) -> None:
+    def __init__(self, mode: str, *, reading: bool = True) -> None:
         self.popen = subprocess.Popen(
             [sys.executable, str(FIXTURE), mode],
             stdin=subprocess.PIPE,
-            stdout=stdout,
+            stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        assert self.popen.stdin is not None
+        assert self.popen.stdin is not None and self.popen.stdout is not None
         self.stdin = self.popen.stdin
+        self._frames: queue.Queue[dict[str, Any] | BaseException | None] = queue.Queue()
+        self._reader = threading.Thread(target=self._read, args=(self.popen.stdout,), daemon=True)
+        if reading:  # a host that never reads standard output starts none
+            self._reader.start()
+        else:
+            self._frames.put(None)
+
+    def _read(self, stream: IO[bytes]) -> None:
+        try:
+            while (body := framing.read_frame(stream, lambda: framing.DEFAULT_MAX_MESSAGE_BYTES)) is not None:
+                self._frames.put(framing.loads_strict(body))
+        except Exception as exc:  # bytes that are no frame: kept for the test to see
+            self._frames.put(exc)
+        self._frames.put(None)
 
     def send(self, *messages: dict[str, Any]) -> None:
         self.stdin.write(b"".join(_frame(m) for m in messages))
         self.stdin.flush()
 
     def reply(self) -> dict[str, Any]:
-        assert self.popen.stdout is not None
-        body = framing.read_frame(self.popen.stdout, lambda: framing.DEFAULT_MAX_MESSAGE_BYTES)
-        assert body is not None, self.popen.stderr.read() if self.popen.stderr else ""
-        return framing.loads_strict(body)
+        try:
+            item = self._frames.get(timeout=WAIT)
+        except queue.Empty:
+            pytest.fail(f"no frame from the provider within {WAIT} s")
+        assert isinstance(item, dict), f"expected a frame, got {item!r}"
+        return item
 
-    def finish(self) -> tuple[bytes, bytes]:
-        """Close standard input, wait for the exit and return what the process wrote."""
+    def finish(self) -> tuple[list[Any], bytes]:
+        """Close standard input, wait for the exit, and return what followed the frames read so far on
+        standard output (frames, or what wasn't one), and standard error."""
         if not self.stdin.closed:
             self.stdin.close()
         self.popen.wait(timeout=WAIT)
-        assert self.popen.stdout is not None and self.popen.stderr is not None
-        return self.popen.stdout.read(), self.popen.stderr.read()
+        if self._reader.is_alive():
+            self._reader.join(timeout=WAIT)
+        rest = []
+        while (item := self._frames.get(timeout=WAIT)) is not None:
+            rest.append(item)
+        assert self.popen.stderr is not None
+        return rest, self.popen.stderr.read()
+
+
+def _stderr_lines(process: Process) -> queue.Queue[bytes]:
+    """The provider's standard error, line by line; ``b""`` once it closes."""
+    stderr = process.popen.stderr
+    assert stderr is not None
+    lines: queue.Queue[bytes] = queue.Queue()
+
+    def drain() -> None:
+        for line in iter(stderr.readline, b""):
+            lines.put(line)
+        lines.put(b"")
+
+    threading.Thread(target=drain, daemon=True).start()
+    return lines
+
+
+def _wait_for_line(lines: queue.Queue[bytes], marker: bytes) -> None:
+    while True:
+        line = lines.get(timeout=WAIT)
+        assert line, f"the provider exited before it wrote {marker!r}"
+        if marker in line:
+            return
 
 
 def test_a_provider_exits_within_a_second_once_its_standard_input_closes() -> None:
@@ -400,31 +489,43 @@ def test_a_provider_exits_within_a_second_once_its_standard_input_closes() -> No
         process.finish()
 
 
+def test_end_of_input_exits_within_a_second_while_a_hook_is_blocked(tmp_path: Path) -> None:
+    process = Process("blocks")
+    lines = _stderr_lines(process)
+    try:
+        process.send(_initialize(), INITIALIZED, _cli(2, tmp_path, "probe", []))
+        assert process.reply()["id"] == 1
+        _wait_for_line(lines, b"entered")  # the hook is pending and will never return
+        process.stdin.close()
+        assert process.popen.wait(timeout=1.0) == 1  # FR-022
+    finally:
+        process.popen.kill()
+
+
 def test_end_of_input_exits_although_the_writer_is_blocked_on_a_host_that_stopped_reading(
     tmp_path: Path,
 ) -> None:
-    process = Process("floods")
-    stderr = process.popen.stderr
-    assert stderr is not None
-    lines: queue.Queue[bytes] = queue.Queue()
-
-    def drain() -> None:
-        for line in iter(stderr.readline, b""):
-            lines.put(line)
-        lines.put(b"")
-
-    threading.Thread(target=drain, daemon=True).start()
+    process = Process("floods", reading=False)
+    lines = _stderr_lines(process)
     try:
         process.send(_initialize(), INITIALIZED, _cli(2, tmp_path, "probe", []))
-        while True:  # the host reads nothing, so the writer blocks long before the hook is done queuing
-            line = lines.get(timeout=WAIT)
-            assert line, "the provider exited before it flooded its output"
-            if b"flooding" in line:
-                break
+        # The host reads nothing, so the writer blocks long before the hook is done queuing.
+        _wait_for_line(lines, b"flooding")
         process.stdin.close()
         assert process.popen.wait(timeout=1.0) == 1
     finally:
         process.popen.kill()
+
+
+def test_a_failed_initialize_never_lets_a_hook_run(tmp_path: Path) -> None:
+    process = Process("huge-init")
+    try:
+        process.send(_initialize(), INITIALIZED, _cli(2, tmp_path, "probe", []))
+        assert _code(process.reply()) == "message-too-large"
+        reply = process.reply()
+        assert reply["id"] == 2 and _code(reply) == "not-initialized"
+    finally:
+        process.finish()
 
 
 def test_a_cli_run_handler_receives_the_command_and_its_args(tmp_path: Path) -> None:
@@ -452,7 +553,7 @@ def test_stray_output_after_the_guard_never_reaches_the_frame_stream(tmp_path: P
     process.send({"jsonrpc": "2.0", "method": "exit"})
     out, err = process.finish()
     assert [r["id"] for r in replies] == [1, 2, 3]
-    assert out == b""  # nothing after the frames: every byte on stdout was a frame
+    assert out == []  # nothing after the frames: every byte on stdout was a frame
     assert b"stray output at import time" in err and b"stray output from a hook" in err
     assert process.popen.returncode == 0
 
@@ -462,10 +563,19 @@ def test_the_runtime_refuses_to_start_on_native_windows() -> None:
     out, err = process.finish()
     assert process.popen.returncode != 0
     assert b"benchhand mcp --container" in err
-    assert out == b""
+    assert out == []
 
 
 # The package ---------------------------------------------------------------------------------------------
+
+
+def test_the_framing_and_the_validator_load_without_the_rest_of_the_runtime() -> None:
+    loaded = "import sys, benchhand_provider.framing, benchhand_provider.contract; print(*sys.modules, sep=chr(10))"
+    result = subprocess.run([sys.executable, "-c", loaded], capture_output=True, text=True, check=True)
+    modules = set(result.stdout.splitlines())
+    assert {"benchhand_provider.framing", "benchhand_provider.contract"} <= modules
+    rest = {f"benchhand_provider.{name}" for name in ("provider", "context", "errors", "cli")}
+    assert modules.isdisjoint(rest)
 
 
 def test_the_only_runtime_dependency_is_benchhand_contracts() -> None:

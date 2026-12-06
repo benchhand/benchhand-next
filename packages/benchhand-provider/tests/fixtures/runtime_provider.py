@@ -7,12 +7,15 @@
 - ``probe``: a ``cli/run`` entry ``probe`` that reports its command and args in ``coverage.reason``;
 - ``stray``: claims standard output first, then writes to it at import time and from the hook;
 - ``floods``: the hook queues far more ``$/log`` frames than a pipe holds, then says so on stderr;
+- ``blocks``: the hook says ``entered`` on stderr, then blocks for good, ignoring cancels;
+- ``huge-init``: a provider version so long that the ``initialize`` reply exceeds the pre-initialize limit;
 - ``windows``: patches ``sys.platform`` to ``win32`` before :meth:`Provider.run`.
 """
 
 from __future__ import annotations
 
 import sys
+import threading
 
 MODE = sys.argv[1]
 
@@ -28,12 +31,14 @@ from benchhand_provider import (  # noqa: E402 - the stray mode claims stdout be
     Coverage,
     HookResultBase,
     Provider,
+    framing,
 )
 
 FLOOD_FRAMES = 2000
 """Each ``$/log`` frame is about 4 KB, so this is far more than a pipe's buffer."""
 
-provider = Provider("runtime-fixture", "0")
+VERSION = "0" * (framing.PRE_INITIALIZE_LIMIT + 1) if MODE == "huge-init" else "0"
+provider = Provider("runtime-fixture", VERSION)
 
 
 @provider.cli("probe")
@@ -44,6 +49,9 @@ def probe(params: CliRunParams, ctx: Context) -> HookResultBase:
         for _ in range(FLOOD_FRAMES):
             ctx.log("info", "x" * 3900)
         print("flooding", file=sys.stderr, flush=True)
+    if MODE == "blocks":
+        print("entered", file=sys.stderr, flush=True)
+        threading.Event().wait()
     said = " ".join([params.input.command, *params.input.args])
     return HookResultBase(coverage=Coverage.model_validate({"status": "pass", "reason": said}), artifacts=[])
 
