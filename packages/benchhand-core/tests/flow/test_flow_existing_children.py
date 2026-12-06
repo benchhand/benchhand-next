@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 from ancestry_support import count_listings, foreign, lower_budgets
+from benchhand_core.flow import boundary
 from benchhand_core.flow.boundary import decision_statuses
 from benchhand_core.flow.commits import (
     ASSEMBLY_AGE_SECONDS,
@@ -257,6 +258,38 @@ def test_a_set_aside_file_another_user_could_change_is_never_installed_until_it_
     assert files_under(lamp_arm / "design") == design
     assert not (lamp_arm / PRODUCT).exists()
     _findings_quote_nothing(refusal, lamp_arm)
+    aside.chmod(0o644)  # the operator's fix
+    recovery = make_boundary(lamp_arm).recover()
+    assert recovery is not None and recovery.state is CommitState.done
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("hostile", sorted(_HOSTILE))
+def test_a_file_the_walk_refuses_only_once_the_replay_runs_leaves_the_commit_unsettled_for_the_retry(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hostile: str
+) -> None:
+    """The set-aside file passes the plan and is opened up before the replay reads it again: the replay's own
+    guarded walk refuses, and the commit is left unsettled, never superseded or marked done, so the retry once the
+    file is fixed settles it with the commit's text."""
+    commit = _unsettled(lamp_arm, monkeypatch)
+    text = (commit / PRODUCT).read_text(encoding="utf-8")
+    aside = lamp_arm / f"{PRODUCT}.flow-prev-{NEW_ID}"
+    (lamp_arm / PRODUCT).rename(aside)
+    kept = aside.read_bytes()
+    replay = boundary.settle
+
+    def open_up_then_replay(*args: object) -> object:
+        _HOSTILE[hostile](monkeypatch, aside)
+        return replay(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(boundary, "settle", open_up_then_replay)
+    try:
+        refusal = attempt(make_boundary(lamp_arm).recover)
+    finally:
+        monkeypatch.undo()
+    _findings_quote_nothing(refusal, lamp_arm)
+    assert aside.read_bytes() == kept
+    assert commit_states(lamp_arm) == {NEW_ID: CommitState.unsettled}
     aside.chmod(0o644)  # the operator's fix
     recovery = make_boundary(lamp_arm).recover()
     assert recovery is not None and recovery.state is CommitState.done
