@@ -364,8 +364,10 @@ class WriteSession:
 class WriteBoundary:
     """The one write boundary of the project at `root`, rendering decisions through `writer`. Inside a
     transaction `root` is the project's anchor. `journal_limits` are the record journal's bounds in force, which
-    the command or service that builds the boundary resolved; when None, the settle of a record journal takes
-    them from the project's benchhand.toml (`record.store.journal_limits`), and refuses when it can't."""
+    the command or service that builds the boundary resolved. Every settle of a record journal passes them through
+    the store's limit gate (`record.store.settle_journal`): it reads the project's benchhand.toml whatever they are,
+    refuses when it can't be used, and lets them only lower the project's bounds; when None, the project's own
+    bounds are in force."""
 
     root: Root
     writer: DecisionWriter

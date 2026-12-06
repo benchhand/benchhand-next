@@ -56,11 +56,13 @@ files through one. The decisions this module takes where the spec leaves them op
   and `record-txn/`, before the first target is replaced, and each target's chain above its own folder, which its
   replace flushes, before the journal is deleted (`_flush_chain`).
 - **Journal bounds.** `JournalLimits` carries `record.max_journal_entries` and `record.max_journal_bytes` in
-  force. A caller that resolved them, from the user's and the project's files, passes `JournalLimits.resolved`;
-  without one, every transaction, recovery included, and the boundary's settle of a journal take them from the
-  project's own benchhand.toml (`journal_limits`, through `config.resolve_limits`, where a project may lower them
-  and never raise them), and refuse when that file can't be read. Every save and `recover` resolves them first,
-  before it checks what it was given or makes anything, and is refused when a settings file sets any limit the
+  force. A caller that resolved them, from the user's and the project's files, passes `JournalLimits.resolved`.
+  Whatever a caller gives, every transaction, recovery included, and the boundary's settle of a journal pass the
+  store's one limit gate (`_store_limits`): it reads the project's own benchhand.toml (`journal_limits`, through
+  `config.resolve_limits`, where a project may lower them and never raise them), lets a caller's bounds only
+  lower the project's, and refuses when that file can't be read. A transaction runs it as it is made, and every
+  save and `recover` makes its transaction first, before it checks what it was given or makes anything, so each
+  is refused when a settings file sets any limit the
   store reads, a work bound as much as a journal bound, to a value that can't be applied (`_STORE_READS`,
   `_store_limits`; spec 009, FR-073). The entry bound is checked before any earlier
   bytes are read, and the bytes left of the byte bound before each target is read, by the size of its no-follow
@@ -954,7 +956,7 @@ def _check_one_file_per_decision(root: Path, key: str, path: str) -> None:
 def _checked_decision(key: str, decision: Decision) -> tuple[str, Any]:
     """The decision file's path and front matter as data, after checking its file name, its front matter and
     that its id is `key`. Reads no file."""
-    path = documents.decision_path(f"{key}-{decision.slug}.md")
+    path = _decision_target(key, decision)
     _check_decision_name(path, decision.slug)
     front = as_json(decision.front)
     _decision_front(path, front)
@@ -962,6 +964,11 @@ def _checked_decision(key: str, decision: Decision) -> tuple[str, Any]:
         message = f"front matter id {front['id']} is saved as {key}"
         raise RecordError(path, message, code="decision.id_mismatch")
     return path, front
+
+
+def _decision_target(key: str, decision: Decision) -> str:
+    """The path the decision `decision` is saved at under the id `key`. Reads no file and checks nothing."""
+    return documents.decision_path(f"{key}-{decision.slug}.md")
 
 
 def render_new_decision(decision: Decision) -> tuple[str, str]:
@@ -1053,10 +1060,10 @@ def save_document(
     that breaks its contract creates nothing. The document is then rendered under the transaction's locks, because
     rendering reads the live file: the save creates the project folder, and the locks their lock files, when
     missing."""
-    limits = _store_limits(root, limits)
+    transaction = RecordTransaction(root, targets=[spec.path], limits=limits)  # the limit gate comes first
     _checked(spec, document)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
+    with transaction:
         text = _render(root, spec, document)
         if text is not None:
             transaction.write(spec.path, text)
@@ -1076,11 +1083,11 @@ def save_document_text(
     or a folder no longer where the walk found it gives `record.path_refused`, and nothing outside `root` is
     read or changed. A replaced file keeps its permissions; a new one gets `NEW_DOCUMENT_MODE`. The file it
     replaces is checked against the work bounds first, under the transaction's locks."""
-    limits = _store_limits(root, limits)
+    transaction = RecordTransaction(root, targets=[spec.path], limits=limits)  # the limit gate comes first
     _plain_parts(spec.path)
     _check_publishable(spec.path, text)
     document_from_text(spec, text)
-    with RecordTransaction(root, targets=[spec.path], limits=limits) as transaction:
+    with transaction:
         _preflight_existing(root, spec)
         transaction.write(spec.path, text)
     return transaction.recovered
@@ -1387,12 +1394,12 @@ def save_decision(root: Path, decision: Decision, *, limits: JournalLimits | Non
     """Write one decision record file as one `RecordTransaction`, and give what its start recovered. Its file
     name, front matter and id are checked first, which creates nothing; then, under the transaction's locks, the
     flow lock first, that no other file holds its id, and the write. `limits` are the journal's effective bounds
-    (`JournalLimits`), the project's own when not given (`_store_limits`)."""
-    limits = _store_limits(root, limits)
+    (`JournalLimits`), lowered to the project's own (`_store_limits`, run as the transaction is made)."""
     key = str(as_json(decision.front).get("id", ""))
-    target, _ = _checked_decision(key, decision)
+    transaction = RecordTransaction(root, targets=[_decision_target(key, decision)], limits=limits)
+    _checked_decision(key, decision)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=[target], limits=limits) as transaction:
+    with transaction:
         path, text = _render_decision(root, key, decision)
         if text is not None:
             transaction.write(path, text)
@@ -1407,10 +1414,10 @@ def save_record(root: Path, record: Record, *, limits: JournalLimits | None = No
     decision's id, and that the next read of each new text would accept it) run under the transaction's locks,
     the flow lock first, before its first write. A failure in any write restores every earlier byte and removes
     every file the save created (FR-006). Every folder it creates is linked durably (`_enter_folder`)."""
-    limits = _store_limits(root, limits)
+    transaction = RecordTransaction(root, targets=_record_paths(record), limits=limits)  # the gate first
     _check_record(record)
     _make_project_folder(root)  # STUB(bhn-cisl): follows a link
-    with RecordTransaction(root, targets=_record_paths(record), limits=limits) as transaction:
+    with transaction:
         files = _record_files(root, record)
         _make_folder(root, documents.PARTS_DIR)
         for path, text in files:
@@ -1534,7 +1541,7 @@ def recover(root: Path, *, limits: JournalLimits | None = None) -> list[Finding]
     """Open the store for writing and write nothing: settle what an interrupted transaction left, as every write
     does first, and give `record.transaction_recovered` when it restored one. It refuses, as every write then
     does, with `record.transaction_unrecoverable` when the journal can't be restored."""
-    with RecordTransaction(root, limits=_store_limits(root, limits)) as transaction:
+    with RecordTransaction(root, limits=limits) as transaction:
         pass
     return transaction.recovered
 
@@ -1632,10 +1639,12 @@ def _project_limits(root: Path) -> tuple[JournalLimits, ResolvedLimits]:
 
 
 def _store_limits(root: Path, limits: JournalLimits | None) -> JournalLimits:
-    """The store's limit gate, which every save and `recover` passes first, before it checks what it was given and
-    before it makes anything (spec 009, FR-073; PR #210 review r3, P1). It always reads the project's own file and
-    refuses for a bad value of any limit the store reads (`journal_limits`, the one rule `config.limit_refusals`),
-    whatever the caller gives: a caller's `limits` never stands in for that check.
+    """The store's one limit gate, which every entry point that takes limits passes first, before it checks what
+    it was given and before it makes anything (spec 009, FR-073; PR #210 review r3, P1, r4b): `RecordTransaction`
+    runs it as it is made, so every save and `recover`, which make their transaction first, and `settle_journal`
+    runs it before it takes the lock, so the flow write boundary does too. It always reads the project's own file
+    and refuses for a bad value of any limit the store reads (`journal_limits`, the one rule
+    `config.limit_refusals`), whatever the caller gives: a caller's `limits` never stand in for that check.
 
     Lower only: each bound of a caller's `limits` is the smaller of its value and the project's cap, which is the
     value the project's own file sets for it (a raise FR-074 ignores sets none), or else the registry ceiling, the
@@ -1670,8 +1679,9 @@ class RecordTransaction:
     needs and stages each
     file with `write`. A body that raises writes nothing. On a clean exit every staged target is resolved under
     the root without following a link and found a regular file or absent (`record.path_refused` otherwise), its
-    earlier bytes or absence are journalled and flushed, within `limits` (`JournalLimits`; when not given, the
-    project's own bounds, `journal_limits`, read when the transaction is made), the generation is bumped, each
+    earlier bytes or absence are journalled and flushed, within `limits` (`JournalLimits`), which pass the store's
+    limit gate (`_store_limits`) when the transaction is made, before it takes a lock or makes anything: a caller's
+    `limits` only lower the project's own bounds and never stand in for its check. The generation is bumped, each
     target is replaced whole
     through a temporary file and a rename, and then the generation is bumped, the journal deleted and the locks
     released. A failure in a write restores every earlier byte, removes every created file and deletes the
@@ -1685,10 +1695,10 @@ class RecordTransaction:
         allocates: bool = False,
         limits: JournalLimits | None = None,
     ) -> None:
+        self.limits = _store_limits(root, limits)  # the store's one limit gate, before anything else
         self.root = root
         self.allocates = allocates
         self.flow = allocates or any(_is_flow_effect_target(path) for path in targets)
-        self.limits = limits if limits is not None else journal_limits(root)
         self.recovered: list[Finding] = []
         self._writes: dict[str, str] = {}
         self._allocated: set[str] = set()
@@ -1880,8 +1890,9 @@ def settle_journal(root: int, project: Path, limits: JournalLimits | None = None
     """For spec 001's write boundary, which holds the flow lock: settle what an interrupted record transaction
     left before the boundary reads its snapshot, as a transaction's start does, and give
     `record.transaction_recovered` when it restored one. `root` is the boundary's handle to the project folder,
-    `project` its path, whose benchhand.toml gives the journal's bounds (`journal_limits`) when `limits` is None;
-    it is read only when a journal is there to restore.
+    `project` its path. The journal's bounds pass the store's limit gate first (`_store_limits`, on `project`'s
+    benchhand.toml), before the lock is taken, whether or not a journal is there: `limits` only lower the
+    project's own bounds and never stand in for its check.
 
     It takes `.benchhand/record-txn/lock` without waiting, the flow lock already held: a held lock is a live
     writer that holds no flow lock, and gives `record.busy` at once, so the boundary never waits on a record
@@ -1889,6 +1900,7 @@ def settle_journal(root: int, project: Path, limits: JournalLimits | None = None
     without `.benchhand/record-txn/` has no journal, and nothing is created. A journal that can't be restored, or
     one past the bounds in force, refuses with `record.transaction_unrecoverable`, which the boundary then
     refuses its publication with; it never proceeds as if there were no journal."""
+    limits = _store_limits(project, limits)
     with contextlib.ExitStack() as stack:
         try:
             walk = stack.enter_context(walk_to(root, TXN_LOCK, create=False))
@@ -1897,10 +1909,6 @@ def settle_journal(root: int, project: Path, limits: JournalLimits | None = None
         except OSError as failure:
             raise RecordError(TXN_LOCK, _write_failure(failure)) from None
         _hold(stack, file_fence(walk.folder, _LOCK_NAME, wait=False), TXN_LOCK)
-        if limits is None:  # no journal: no bound is read, and `_recover` only clears leftovers
-            limits = (
-                journal_limits(project) if _exists(walk.folder, _JOURNAL_NAME) else JournalLimits.default()
-            )
         return _recover(root, walk, True, limits)
 
 

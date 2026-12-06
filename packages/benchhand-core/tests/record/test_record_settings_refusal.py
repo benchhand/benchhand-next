@@ -367,7 +367,9 @@ def test_every_save_and_a_recovery_under_a_bad_work_bound_are_refused_with_its_f
     _assert_save_and_recovery_refused(lamp_arm, tmp_path, layer, text, code)
 
 
-@pytest.mark.parametrize("path", ["save_document_text", "save_record", "recover"])
+@pytest.mark.parametrize(
+    "path", ["save_document", "save_document_text", "save_record", "save_decision", "recover"]
+)
 def test_a_callers_explicit_default_limits_never_stand_in_for_the_projects_own_check(
     lamp_arm: Path, tmp_path: Path, path: str
 ) -> None:
