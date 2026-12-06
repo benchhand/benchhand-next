@@ -219,6 +219,48 @@ def test_a_leftover_past_the_walk_entry_budget_is_refused_before_anything_in_it_
     assert not folder.exists()
 
 
+@pytest.mark.parametrize("hostile", sorted(_HOSTILE))
+def test_a_record_txn_folder_another_user_could_change_is_never_listed_until_it_is_fixed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, hostile: str
+) -> None:
+    """`record-txn/` itself, with no journal and no leftover in it: its names decide what recovery removes, so its
+    listing passes the guarded walk first. One another user could change refuses the open with nothing changed,
+    and once it is private again the open settles."""
+    store.recover(lamp_arm)  # makes `.benchhand/record-txn/`, private
+    txn = lamp_arm / store.TXN_FOLDER
+    left = record_files(lamp_arm)
+    _HOSTILE[hostile](monkeypatch, txn)
+    try:
+        refusal = attempt(lambda: store.recover(lamp_arm))
+    finally:
+        monkeypatch.undo()
+    assert record_files(lamp_arm) == left
+    _refused(refusal, lamp_arm)
+    txn.chmod(0o700)  # the operator's fix
+    assert store.recover(lamp_arm) == []
+
+
+def test_a_record_txn_folder_past_the_walk_entry_budget_is_refused_before_any_name_is_used(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing of `record-txn/` is bounded: it takes the budget plus one entry, never the whole folder, and
+    refuses before any leftover in it is removed. Once the budget is back, the open removes the leftover."""
+    folder = _leftover(lamp_arm, store._DISCARD_PREFIX)
+    txn = folder.parent
+    for index in range(9):
+        (txn / f"other-{index}").write_bytes(b"x")
+    taken = count_listings(monkeypatch, txn)
+    lower_budgets(monkeypatch, max_walk_entries=3)
+    refusal = attempt(lambda: store.recover(lamp_arm))
+    assert taken == [4]
+    assert _names(folder) == ["0", "manifest.json"]
+    assert isinstance(refusal, RecordError), refusal
+    assert refusal.code == "storage.budget_exceeded"
+    monkeypatch.undo()
+    assert store.recover(lamp_arm) == []
+    assert not folder.exists()
+
+
 # --- the generation: read by every writer and reader --------------------------------------------------------
 
 
