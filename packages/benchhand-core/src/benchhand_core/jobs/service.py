@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import socket
+import stat
 import threading
 import uuid
 from collections.abc import Mapping, Sequence
@@ -277,10 +278,16 @@ class JobService:
         """The content of the result of a job that succeeded and wrote it. The file is opened once: its size, as
         the open handle reports it, is checked against ``RESULT_MAX_BYTES`` before anything is read, and the read
         takes at most one byte more than the cap, so a file that grew or was replaced after the check is
-        refused with ``JobResultTooLarge`` too (FR-055)."""
-        with open(self._delivered_result(job_id), "rb") as stream:
-            if os.fstat(stream.fileno()).st_size > RESULT_MAX_BYTES:
+        refused with ``JobResultTooLarge`` too (FR-055). The open doesn't block, so a path that isn't a regular
+        file, such as a FIFO, is refused with ``JobNotSucceeded`` rather than waited on (FR-051)."""
+        fd = os.open(self._delivered_result(job_id), os.O_RDONLY | os.O_NONBLOCK)
+        with open(fd, "rb", closefd=True) as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise JobNotSucceeded(f"job {job_id}'s result isn't a regular file")
+            if info.st_size > RESULT_MAX_BYTES:
                 raise _too_large(job_id)
+            os.set_blocking(fd, True)
             content = stream.read(RESULT_MAX_BYTES + 1)
         if len(content) > RESULT_MAX_BYTES:
             raise _too_large(job_id)

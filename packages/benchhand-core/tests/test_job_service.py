@@ -54,7 +54,7 @@ def test_a_job_that_exits_zero_succeeds_with_its_result(service: JobService, pro
     assert (done.status, done.exit_code, done.error) == (JobStatus.succeeded, 0, None)
     assert done.finished_at is not None
     result = service.result(handle.job_id)
-    assert json.loads(result.read_text()) == {"ok": True}
+    assert json.loads(service.read_result(handle.job_id)) == {"ok": True}
     assert done.result_path == str(result)
 
 
@@ -343,8 +343,8 @@ def test_an_oversized_result_is_refused_before_its_content_is_read(
     reads: list[int] = []
     real_open = open
 
-    def spying_open(path: Path, mode: str) -> Any:
-        stream = real_open(path, mode)
+    def spying_open(path: Any, mode: str, **options: Any) -> Any:
+        stream = real_open(path, mode, **options)
         read = stream.read
         stream.read = lambda size=-1: reads.append(size) or read(size)  # type: ignore[method-assign]
         return stream
@@ -362,8 +362,37 @@ def test_the_result_read_is_bounded_even_when_the_file_grew_after_the_size_check
     code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').truncate(int(sys.argv[1]))"
     handle = service.start(JobSpec("kernel/build", python(code, str(RESULT_MAX_BYTES + 1))))
     assert finished(service, handle.job_id).status is JobStatus.succeeded
-    monkeypatch.setattr(service_module.os, "fstat", lambda _fd: os.stat_result((0,) * 10))
+    real_fstat = os.fstat
+
+    def zero_size(fd: int) -> os.stat_result:
+        info = list(real_fstat(fd))
+        info[6] = 0  # st_size
+        return os.stat_result(info)
+
+    monkeypatch.setattr(service_module.os, "fstat", zero_size)
     with pytest.raises(JobResultTooLarge):
+        service.read_result(handle.job_id)
+
+
+def test_a_result_replaced_by_a_fifo_is_refused_without_blocking(
+    service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #228 review r2: the read opens non-blocking and refuses a path that isn't a regular file (FR-051), so a
+    FIFO with no writer, swapped in after the handle saw a regular file, doesn't hang it."""
+    code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}')"
+    handle = service.start(JobSpec("kernel/build", python(code)))
+    done = finished(service, handle.job_id)
+    assert done.status is JobStatus.succeeded
+    delivered = service._delivered_result
+
+    def swapped(job_id: str) -> Path:
+        path = delivered(job_id)  # the handle saw a regular file here
+        path.unlink()
+        os.mkfifo(path)
+        return path
+
+    monkeypatch.setattr(service, "_delivered_result", swapped)
+    with pytest.raises(JobNotSucceeded, match="isn't a regular file"):
         service.read_result(handle.job_id)
 
 
