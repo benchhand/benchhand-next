@@ -199,6 +199,11 @@ def _platform() -> str:
     return sys.platform
 
 
+def _proc_fd_present() -> bool:
+    """The `/proc` probe: a reopen through `/proc/self/fd` needs it mounted."""
+    return os.path.isdir("/proc/self/fd")
+
+
 def _rules(kind: Kind, need: Need) -> ancestry.LeafRules:
     strict = bool(need & (Need.STATE | Need.LOCK))
     return ancestry.LeafRules(
@@ -496,7 +501,7 @@ class Entry:
         return self._reopen(held, write=access == os.O_RDWR)
 
     def _reopen(self, held: _Held, *, write: bool) -> int:
-        if _platform() == "darwin" or not os.path.isdir("/proc/self/fd"):
+        if _platform() == "darwin" or not _proc_fd_present():
             return self._reopen_by_name(held, write=write)
         try:
             fd = _open_again(held, f"/proc/self/fd/{held.fd}", None, write=write)
@@ -508,11 +513,13 @@ class Entry:
 
     def _reopen_by_name(self, held: _Held, *, write: bool) -> int:
         """No `/proc`: a writer refuses on Linux (as `ACL_UNCHECKED` does); on macOS and for a reader below a
-        protected folder, a no-follow open by name with an identity comparison."""
-        if _platform() != "darwin" and held.trust is Trust.WRITER:
+        protected folder, a no-follow open by name with an identity comparison. An unguarded reader refuses: on
+        macOS for the missing no-FIFO open, on Linux for the missing `/proc`, each with its own text."""
+        darwin = _platform() == "darwin"
+        if not darwin and held.trust is Trust.WRITER:
             raise EntryRefused(held.parts, ancestry.ACL_UNCHECKED)
         if not held.guarded:
-            raise _refused(held.parts, ancestry.UNSAFE_OPEN_DARWIN)
+            raise _refused(held.parts, ancestry.UNSAFE_OPEN_DARWIN if darwin else ancestry.PROC_MISSING)
         try:
             fd = _open_again(held, held.name, held.parent.fd, write=write)
         except OSError as error:

@@ -356,6 +356,13 @@ def test_a_project_path_through_a_link_in_a_shared_folder_refuses_but_still_read
         assert isinstance(design, SafeRoot)
         with design:
             fd = design.open_file("product.yaml")
+            if sys.platform == "darwin":
+                # C6 / Q8 narrowed: macOS has no open that refuses a FIFO below a folder another user could change.
+                assert isinstance(fd, PathRefusal), fd
+                assert fd.finding.code == UNPROTECTED, fd.finding
+                assert ancestry.UNSAFE_OPEN_DARWIN in fd.finding.message, fd.finding.message
+                assert str(tmp_path) not in fd.finding.model_dump_json()
+                return
             assert isinstance(fd, int)
             assert os.read(fd, 100) == b"read me\n"
             os.close(fd)

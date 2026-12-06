@@ -142,6 +142,10 @@ UNSAFE_OPEN_DARWIN = (
     "is a file below a folder another local user could change, and macOS has no open that refuses a FIFO or "
     "device; remove group and other write, and any access-control list grant, from the folders above it"
 )
+PROC_MISSING = (
+    "is a file below a folder another local user could change, and /proc isn't mounted, so the checked file "
+    "can't be reopened safely; mount /proc, or run benchhand inside its container"
+)
 
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 # The walk's open of each folder it passes: search-only where the platform has the flag (Linux `O_PATH`, macOS

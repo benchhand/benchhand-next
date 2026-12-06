@@ -33,6 +33,7 @@ from benchhand_core.storage._entries import (
 )
 
 linux = pytest.mark.skipif(sys.platform != "linux", reason="Linux statx and /proc")
+darwin = pytest.mark.skipif(sys.platform != "darwin", reason="macOS open rules")
 
 
 @pytest.fixture
@@ -409,6 +410,7 @@ def test_a_read_past_its_bound_is_a_refusal(place: Place, root: Path) -> None:
             entry.read(4)
 
 
+@linux
 def test_a_reader_below_an_open_folder_still_reads_on_linux(
     place: Place, root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -420,6 +422,40 @@ def test_a_reader_below_an_open_folder_still_reads_on_linux(
     assert isinstance(got, Entry)
     with got:
         assert got.read(1) == b"x"
+
+
+@darwin
+def test_a_reader_below_an_open_folder_refuses_on_macos(place: Place, root: Path) -> None:
+    """T18's macOS twin: no open below the folder can refuse a FIFO, so the reader refuses by value."""
+    _file(root, "a")
+    os.chmod(root, 0o775)
+    with pytest.raises(ancestry.Breach) as refused:
+        acquire(place, "a", Kind.FILE, Need.READ, Trust.CONTENT)
+    assert refused.value.why == ancestry.UNSAFE_OPEN_DARWIN
+
+
+def test_a_linux_reader_without_proc_refuses_with_the_linux_text(
+    place: Place, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linux with no `/proc`: an unguarded reader refuses with its own text, never the macOS one (ML80)."""
+    monkeypatch.setattr(_entries, "_platform", lambda: "linux")
+    monkeypatch.setattr(_entries, "_proc_fd_present", lambda: False)
+    _file(root, "a")
+    os.chmod(root, 0o775)
+    got = acquire(place, "a", Kind.FILE, Need.READ, Trust.CONTENT)
+    assert isinstance(got, Entry)
+    with got, pytest.raises(ancestry.Breach) as refused:
+        got.read(1)
+    assert refused.value.why == (
+        "is a file below a folder another local user could change, and /proc isn't mounted, so the checked file "
+        "can't be reopened safely; mount /proc, or run benchhand inside its container"
+    )
+    assert refused.value.why != ancestry.UNSAFE_OPEN_DARWIN
+    os.chmod(root, 0o700)
+    again = acquire(place, "a", Kind.FILE, Need.READ, Trust.CONTENT)
+    assert isinstance(again, Entry)
+    with again:
+        assert again.read(1) == b"x"
 
 
 @pytest.mark.parametrize("trust", list(Trust))
@@ -454,6 +490,7 @@ def test_statx_layout_matches_the_uapi() -> None:
     assert layout.stx_mnt_id.offset == 0x90
 
 
+@linux
 def test_a_libc_without_statx_refuses(place: Place, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """T-C5sym, ML77: the one stubbed case; never counted as the same mount."""
     monkeypatch.setattr(ancestry, "_platform", lambda: "linux")
