@@ -261,7 +261,7 @@ V). Every path in a message is project-relative or shown with `~`, with control 
 | `objects.absent` | error | the presence check before a freeze or release; names each artifact | FR-037 |
 | `objects.manifest_unreadable` | error | garbage collection, which then removes nothing | FR-035 |
 | `state.reset` | info | a database with confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) moved aside with its `-wal` and `-shm`, and a fresh file started; names the kept copy | FR-041 |
-| `jobs.journal_reset` | info | jobs held only in the moved-aside file, reported once with the kept copy's name | FR-041 |
+| `jobs.journal_reset` | info | jobs held only in the moved-aside file, reported once with the kept copy's name; or, when an error or corruption stopped the probe of its `jobs` table or its schema, that its jobs couldn't be checked | FR-041 |
 | `state.kept_table_changed` | warning | a kept table, such as `jobs`, whose statements in the file differ from its owner's; never dropped, the file stays in place and the work runs without it | FR-041 |
 | `state.unavailable` | info | a busy, locked or read-only database, an open failure or a `quick_check` timeout; the file stays in place and the work runs without it | FR-041 |
 | `storage.state_unsafe` | superseded | not raised: storage makes no link, owner, mode or identity check on the database or its sidecars (FR-063, ADR-0026) | FR-063 |

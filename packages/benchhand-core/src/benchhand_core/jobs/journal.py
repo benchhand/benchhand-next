@@ -64,7 +64,8 @@ _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
 _JOB_ID_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobId"
 
 # The table as spec 003's registry takes it (its FR-043), so the swap registers this definition unchanged. It is
-# kept: a schema change never drops it, and a reset reports its rows as `jobs.journal_reset` (FR-010).
+# kept: a schema change never drops it, and a reset of a file that held jobs reports them as `jobs.journal_reset`
+# (FR-010).
 JOBS_TABLE = TableSchema(
     "jobs",
     (

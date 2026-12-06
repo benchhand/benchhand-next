@@ -273,14 +273,6 @@ STORAGE_TABLES = (
         ),
     ),
     TableSchema(
-        "leases",
-        (
-            "CREATE TABLE leases (subject TEXT PRIMARY KEY, token TEXT NOT NULL, pid INTEGER NOT NULL,"
-            " start_identity TEXT NOT NULL, host TEXT NOT NULL, started_at REAL NOT NULL,"
-            " heartbeat_at REAL NOT NULL) STRICT",
-        ),
-    ),
-    TableSchema(
         "staged_results",
         (
             "CREATE TABLE staged_results (build_digest TEXT NOT NULL, kind TEXT NOT NULL,"
@@ -461,11 +453,14 @@ def _state_reset(location: _Location, reason: _ResetReason, kept: str) -> Findin
     return _finding(location, Severity.info, "state.reset", shown, message)
 
 
-def _journal_reset(location: _Location, kept: str, rows: int | None) -> Finding:
-    """The jobs a reset moved aside with the file: `rows` of them, or None when they couldn't be counted."""
+def _journal_reset(location: _Location, kept: str, held: bool | None) -> Finding:
+    """The jobs a reset moved aside with the file: `held` is True when the file held some, None when that
+    couldn't be checked."""
     shown = location.shown(location.name)
-    held = "jobs that couldn't be counted" if rows is None else f"{rows} job{'' if rows == 1 else 's'}"
-    message = f"{_where(location, shown)} held {held}; the job journal lost them, and {kept} keeps them."
+    if held is None:
+        message = f"The jobs in {_where(location, shown)} couldn't be checked; {kept} keeps whatever it held."
+    else:
+        message = f"{_where(location, shown)} held jobs; the job journal lost them, and {kept} keeps them."
     return _finding(location, Severity.info, "jobs.journal_reset", shown, message)
 
 
@@ -738,10 +733,10 @@ def _reset(
                 return _attempt(location, folder, tables, limits, gate_held=True)
             except _Reset as reset:
                 reason = reset.reason
-            jobs = _held_jobs(location, folder / location.name, limits)
-            kept = _move_aside(location, folder)
+            with _held_jobs(location, folder / location.name, limits) as jobs:
+                kept = _move_aside(location, folder)
             findings.append(_state_reset(location, reason, kept))
-            if jobs != 0:
+            if jobs is not False:
                 findings.append(_journal_reset(location, kept, jobs))
             try:
                 return _attempt(location, folder, tables, limits, gate_held=True)
@@ -984,12 +979,13 @@ def _settle_schema(location: _Location, connection: sqlite3.Connection, tables: 
     as it is."""
     for schema in tables.schemas:
         found = _stored_statements(connection, schema.name)
-        if found == sorted(schema.statements):
+        if found == _registered_form(schema):
             continue
         if found and schema.kept:
             raise _kept_table_changed(location, schema.name)
         # The owners' own names and DDL from their TableSchema constants; no value from outside reaches them.
-        connection.execute(_drop_statement(schema.name))
+        if found:
+            connection.execute(_drop_statement(schema.name))
         for statement in schema.statements:
             connection.execute(statement)
     # A write even when no table changes, so a file that can't be written is found by the open and not by the
@@ -1005,18 +1001,36 @@ def _drop_statement(table: str) -> str:
 
 
 def _stored_statements(connection: sqlite3.Connection, table: str) -> list[str]:
-    """The statements the file holds for `table` and its indexes, sorted; empty when it has no such table."""
+    """The statements the file holds for `table` and its indexes, sorted; empty when it has no such table. The
+    name is matched without regard to case, as SQLite matches table names, so a `Jobs` table is the `jobs`
+    table."""
     rows = connection.execute(
-        "SELECT sql FROM sqlite_schema WHERE tbl_name = ? AND sql IS NOT NULL", (table,)
+        "SELECT sql FROM sqlite_schema WHERE tbl_name = ? COLLATE NOCASE AND sql IS NOT NULL", (table,)
     )
     return sorted(sql for (sql,) in rows)
 
 
-def _held_jobs(location: _Location, database: Path, limits: StateLimits) -> int | None:
-    """Before a move-aside: `BEGIN EXCLUSIVE` on the damaged file, then the rows of its `jobs` table, which the
-    reset takes from the job journal. Busy means another connection holds the file, so the reset is skipped and
-    the file kept; a file that isn't a database can't be held, so the reset goes on. 0 when the file has no
-    `jobs` table, None when it has one whose rows can't be counted."""
+def _registered_form(schema: TableSchema) -> list[str]:
+    """`schema`'s statements as SQLite stores them, read back from a scratch database built from them, so a
+    table compares equal to its own registration whatever SQLite trims from the text, such as a trailing
+    space."""
+    scratch = sqlite3.connect(":memory:")
+    try:
+        # The owner's DDL from its TableSchema constant, checked by `_ddl_of`; no value from outside reaches it.
+        for statement in schema.statements:
+            scratch.execute(statement)
+        return _stored_statements(scratch, schema.name)
+    finally:
+        scratch.close()
+
+
+@contextmanager
+def _held_jobs(location: _Location, database: Path, limits: StateLimits) -> Iterator[bool | None]:
+    """Before a move-aside: `BEGIN EXCLUSIVE` on the damaged file, held until the move is done, and whether its
+    `jobs` table, which the reset takes from the job journal, holds a row. Busy means another connection holds
+    the file, so the reset is skipped and the file kept; a file that isn't a database can't be held, so the reset
+    goes on. True when a row is found, False when the file has no `jobs` table or an empty one, None when an
+    error or corruption leaves that unknown. `BEGIN EXCLUSIVE` doesn't exclude a WAL-mode reader."""
     try:
         connection = sqlite3.connect(
             f"file:{quote(os.fsdecode(database))}?mode=rw",
@@ -1026,18 +1040,25 @@ def _held_jobs(location: _Location, database: Path, limits: StateLimits) -> int 
         )
     except sqlite3.Error as exc:
         _raise_unless_damage(location, exc)
-        return 0
+        yield None
+        return
+    try:
+        yield _exclusive_jobs(location, connection)
+    finally:
+        _close_as_found(connection)
+
+
+def _exclusive_jobs(location: _Location, connection: sqlite3.Connection) -> bool | None:
+    """`BEGIN EXCLUSIVE` on `connection`, then `_jobs_present`; None when damage stops the transaction."""
     try:
         # Schema entries that point past a truncated file's end are passed over, not refused, so a `jobs` table
         # on intact pages is still found. Nothing here writes.
         connection.execute("PRAGMA writable_schema = ON")
         connection.execute("BEGIN EXCLUSIVE")
-        return _jobs_rows(connection)
     except sqlite3.Error as exc:
         _raise_unless_damage(location, exc)
-        return 0
-    finally:
-        _close_as_found(connection)
+        return None
+    return _jobs_present(connection)
 
 
 def _raise_unless_damage(location: _Location, exc: sqlite3.Error) -> None:
@@ -1047,19 +1068,17 @@ def _raise_unless_damage(location: _Location, exc: sqlite3.Error) -> None:
         raise outcome from None
 
 
-def _jobs_rows(connection: sqlite3.Connection) -> int | None:
-    """The rows of the held file's `jobs` table, spec 004's journal, counted on the table itself, since its indexes
-    may be the damaged pages: 0 when its schema can't be read or has no such table."""
+def _jobs_present(connection: sqlite3.Connection) -> bool | None:
+    """Whether the held file's `jobs` table, spec 004's journal, has a row, probed on the table itself, since its
+    indexes may be the damaged pages, and stopped at the first row: False when the file has no such table, None
+    when its schema or the table can't be read."""
     try:
         found = connection.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'jobs'"
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'jobs' COLLATE NOCASE"
         ).fetchone()
-    except sqlite3.Error:
-        return 0
-    if found is None:
-        return 0
-    try:
-        return connection.execute("SELECT count(*) FROM jobs NOT INDEXED").fetchone()[0]
+        if found is None:
+            return False
+        return connection.execute("SELECT 1 FROM main.jobs NOT INDEXED LIMIT 1").fetchone() is not None
     except sqlite3.Error:
         return None
 
