@@ -178,6 +178,8 @@ Each entry states the decision, the reason and the alternatives considered. All 
 
 ## R13. Limits (ADR-0024)
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
 - **Decision**: register two limits in an `impact` table: `impact.max_entries`, the longest list in an impact
   result (entries), and `impact.max_changed_inputs`, the longest changed-inputs list in a verify finding
   (entries). Over a limit, the list is cut and the result says how many entries were left out.

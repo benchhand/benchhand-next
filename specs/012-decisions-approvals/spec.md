@@ -47,7 +47,7 @@ with its input `not yet defined`.
 **Reading and saving decisions.** The record store reads every `hw/decisions/DR-###-<slug>.md` file, checks the
 name against the front matter, keeps the ids of files that don't read, and refuses an oversized one with one
 `record.too_large` finding (`record/store.py:541`, `:677-679`). `save_decision` checks the file name, front matter
-and id, then, under the flow lock, that no other file holds the id, and replaces the file (`record/store.py:1224`).
+and id, then, under the flow lock, that no other file holds the id, and replaces the file (`record/store.py:1224`). This is the code before ADR-0026, which replaces the flow lock with the project lock.
 Nothing numbers a new decision, regenerates `hw/decisions/index.md`, renames a retitled file or rewrites a link.
 
 **Validate's decision rules** (`record/rules/decisions.py`). Validate reports a citation of an unknown decision, a
@@ -331,8 +331,8 @@ equal, and run the migrate reference test.
 - **FR-005**: One decision writer MUST write every decision as `hw/decisions/DR-###-<slug>.md` in the record version
   3 shape, with front matter `id` matching the file name, `title`, `date` and `kind`. It MUST reuse the record store's
   decision checks and rendering (the file name, front matter and id checks behind `render_new_decision`), and MUST NOT
-  call `save_decision` or take any lock itself. The renderer is lock-free. `decisions/` has one lock, spec 001's
-  `.benchhand/flow/.lock` (spec 001 FR-061), and each caller publishes through its own single transaction under
+  call `save_decision` or take any lock itself. The renderer is lock-free. `decisions/` has one lock, the project lock
+  on `.benchhand/lock` (spec 003 FR-069; spec 001 FR-061), and each caller publishes through its own single transaction under
   it, with no nested lock: spec 001's write boundary, for the flow engine's gate decisions, its own VOIDs and
   provisional decisions and spec 001's policy service (plan D1, research R1); and spec 005's `RecordTransaction`,
   for the profile recorder's decision with its profile, which takes that same lock whenever it writes `decisions/`

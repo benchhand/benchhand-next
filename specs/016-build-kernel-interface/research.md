@@ -82,6 +82,8 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 
 ## R11. The limits
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
 - **Decision.** `contracts/kernel/settings.tsp` defines `KernelSettings`. `benchhand_core.kernel.limits` registers its three entries. Until spec 009's `kernel` table lands, each default is a constant marked `STUB(bhn-ektj)`.
 
   | Name | Default | Minimum | Ceiling | Project may raise |

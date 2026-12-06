@@ -49,8 +49,8 @@ Rules:
 - A field that is a registered limit takes its default and its minimum from its owner's model. The registry
   adds its ceiling and whether a project may raise it. A layer's value outside the range is refused per layer,
   and a project's raise of an entry without `project_may_raise` is ignored (FR-071 to FR-074, research R16).
-- `config set` and `provider trust` write a file through `tomlkit`, which keeps its comments and layout
-  (FR-075, FR-078).
+- `config set` writes a file through `tomlkit`, which keeps its comments and layout
+  (FR-075).
 
 ### Limit list
 
@@ -77,37 +77,12 @@ holds one `LimitReport` per limit, sorted by name. `get` and `set` return the on
 `settings.limit_unknown`, `settings.limit_out_of_range` or `settings.limit_project_raise`, and the file is
 unchanged (FR-075).
 
-### Provider trust (Phase 4)
+### Provider trust (Removed, ADR-0026)
 
-Source: `contracts/config/trust.tsp`, namespace `Config.Trust`.
-
-`ProviderTrustInput`, which carries the `provider.trust` descriptor:
-
-| Field | Meaning | Rule | FR |
-| --- | --- | --- | --- |
-| `location` | the manifest location, as the user or the project's file wrote it | non-empty; relative to the project root | FR-078 |
-| `consent` | the user confirmed in a terminal | boolean, default false | FR-078 |
-| `manifest_sha256` | the digest the user saw | required with `consent`; `Provider.Protocol.Sha256` | FR-078 |
-
-`ProviderTrustResult`, the payload:
-
-| Field | Meaning | Rule | FR |
-| --- | --- | --- | --- |
-| `location` | the resolved location | shown by FR-065 | FR-078 |
-| `name` | the manifest's provider name | spec 010's `ProviderName` | FR-078 |
-| `manifest_sha256` | the SHA-256 of the manifest's bytes | `Provider.Protocol.Sha256` | FR-078 |
-| `written` | whether this call wrote the pinned entry to the user's file | boolean | FR-078 |
-| `already_trusted` | the user's file already pins it with this SHA-256 | boolean | FR-078 |
-| `previous_sha256` | the stale pin that this call replaced | present only when one was replaced; `Provider.Protocol.Sha256` | FR-078 |
-
-The entry written is spec 010's `PinnedManifest`, `{ path, sha256 }`, in `providers.manifests` (spec 010
-data-model, Provider settings).
-
-**The envelope**: `ok` with `written: false` for the first call and for a location already pinned with this
-SHA-256. `consent` with a different digest gives `refused` with `provider.trust.manifest_changed` and the new
-identity, and writes nothing. A manifest that doesn't read or validate gives spec 010's manifest finding and
-writes nothing. The edge refuses `provider.trust.needs_terminal` before any call when standard input isn't a
-terminal.
+`benchhand provider trust`, the `provider.trust` descriptor and `contracts/config/trust.tsp` (`Config.Trust`,
+`ProviderTrustInput`, `ProviderTrustResult`) are gone. A `PinnedManifest` entry in `providers.manifests` is read as
+its path, its SHA-256 is ignored, and `settings.provider_pin_ignored` (info) appears once per process (FR-078). The
+`Config.Trust` schema is deleted before the `v0.3.0` tag.
 
 ### Doctor input and report
 
@@ -259,9 +234,8 @@ Source: `contracts/rules/compile.tsp`, namespace `Rules.Compile`.
 A list that fails gives a finding and no entry (FR-043). A missing or wrong-version compile tool gives
 `infra.celcheck.missing` or `infra.celcheck.version` (research R9). A link out of `root`, or a run past the
 limits of FR-069, gives a named finding and no bundle for the list or the run. A root under a project's
-`design/rules/` runs spec 002's host compile, with origin `project`: each bundle and its MAC go under the
-project's `.benchhand/rules/`, and an unreadable key gives spec 002's `cel.bundle.key_unavailable` warning
-(FR-043). The command adds no finding code of its own for a project's list.
+`design/rules/` runs spec 002's host compile, with origin `project`: each bundle goes under the
+project's `.benchhand/rules/`, with no MAC and no key (FR-043). The command adds no finding code of its own for a project's list.
 
 ### Descriptors
 
@@ -300,7 +274,6 @@ Every body reports the files it reads and the providers it calls to spec 011's `
 - `env.warm`: the provider manifests and the providers whose environments it builds;
 - `rules.compile`: each rule list and the environment profile manifest;
 - `config.list`, `config.get` and `config.set`: each `benchhand.toml` read, and the one `set` writes;
-- `provider.trust`: the manifest it reads and the user's `benchhand.toml`.
 
 A file outside the project, such as the user's `benchhand.toml`, is stamped under spec 011's named roots
 `user-config`, `package` and `provider`, whose folders the edge sets in the call context (spec 011, FR-065).

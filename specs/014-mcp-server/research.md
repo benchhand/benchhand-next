@@ -195,7 +195,7 @@ Each is rechecked when the dependency is added.
      request fails, or the discovery deadline passes. The deadline is one absolute instant, fixed when the client
      sends `initialized` (or at the first request on 2026-07-28): that instant plus
      `server.roots_discovery_timeout_s`, default 2 s. That limit is registered like the other `server.*` entries
-     (data-model.md), `project may raise` false, and its code default carries `STUB(bhn-ektj)` until spec 009's
+     (data-model.md), and its code default carries `STUB(bhn-ektj)` until spec 009's
      swap. The startup budget's value is used, because the deadline is fixed before any late project binds. A
      longer wait only delays the working-directory fallback
      (estimate: hosts in probe run 1 answer `roots/list` within milliseconds, untested). Only then does the

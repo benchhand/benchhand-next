@@ -135,8 +135,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     the loaded value at the edge.
 - **Rationale**: FR-061 to FR-063. `tomllib` is in the standard library, so reading needs no dependency.
 - **Alternatives**: `tomlkit` for reading, which keeps positions. Only error lines need positions, so reading
-  stays on `tomllib`. Since ADR-0024, `tomlkit` is the writer of `config set` and `provider trust` (R16,
-  R17).
+  stays on `tomllib`. Since ADR-0024, `tomlkit` is the writer of `config set` (R16).
 
 ## R7. The doctor service
 
@@ -230,10 +229,9 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
     source size, its compile time of 10 seconds and the tool's output (002, FR-048; spec FR-069). The walk bounds
     and the count are estimates, well above benchhand's own four lists, to be measured by the Phase 3 review run.
   - For a root under `design/rules/`, the body calls `compile_rule_list` with origin `project`, as a load does
-    (002 FR-040 and FR-041; owner 009 Q6). That call writes each bundle and its MAC under the project's
-    `.benchhand/rules/`, signed with the user's key (002, FR-045). Without a usable key it writes no MAC and
-    gives `cel.bundle.key_unavailable`. The command and a load then write the same bytes for the same list, key
-    and tool, through one compile path.
+    (002 FR-040 and FR-041; owner 009 Q6). That call writes each bundle under the project's
+    `.benchhand/rules/`, with no MAC and no key (ADR-0026). The command and a load then write the same bytes for
+    the same list and tool, through one compile path.
   - The compile tool is found by spec 002's lookup: the installed `benchhand-celcheck` distribution's binary
     first, then only an explicitly selected repository build, never a binary from the root, the working
     directory or `PATH` (002, `bhn-9143`; spec FR-044).
@@ -343,6 +341,8 @@ imports change when `cli.py` becomes a package.
 
 ## R16. The limit registry (ADR-0024)
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
 - **Decision**:
   - **Libraries.** `tomllib` reads each layer and pydantic validates it, as R6 says. `tomlkit` 0.15 writes
     a `benchhand.toml`, keeping its comments and layout. `platformdirs` places the user's file. The ADR
@@ -398,24 +398,4 @@ imports change when `cli.py` becomes a package.
 
 ## R17. `benchhand provider trust` (FR-078)
 
-- **Decision**:
-  - The command runs `provider.trust` twice, as `setup` runs `env.setup` (R8). The first call, without
-    consent, resolves the location and returns its identity: the location, the manifest's `name` and the
-    SHA-256 of its bytes. Spec 010's `read_manifest_identity()` reads them: one no-follow, bounded read of
-    the manifest file, with no lock, package, pinned file or dependency read.
-  - The edge refuses at once with `provider.trust.needs_terminal` when `sys.stdin.isatty()` is false, with or
-    without `--yes`. Otherwise it prints the identity and asks, or takes `--yes`.
-  - The second call carries `consent: true` and the SHA-256 shown. The body reads the manifest again and
-    refuses with `provider.trust.manifest_changed` and the new identity when the digest differs. Otherwise it
-    writes a `PinnedManifest`, `{ path, sha256 }` with the absolute location and that SHA-256, into
-    `providers.manifests` in the user's file through R16's writer, replacing a stale pin for the same path.
-  - **The pin is checked later.** At launch and in `doctor`, spec 010's discovery compares each pinned
-    manifest's bytes with its pin and refuses a mismatch with `provider.trust_stale`, whose fix is to run
-    `benchhand provider trust <location>` again (spec 010 FR-074).
-  - The input is `Config.Trust.ProviderTrustInput` and the payload `Config.Trust.ProviderTrustResult`, in
-    `contracts/config/trust.tsp`. The manifest's `name` takes spec 010's `ProviderName` type.
-- **Rationale**: FR-078 and spec 010's FR-074. The two calls bind the write to the bytes the user saw, as
-  FR-067 binds setup, and the pin keeps binding them at each launch. Reading the manifest alone shows the user
-  what they authorize, and runs no provider code.
-- **Alternatives**: hand-editing the user's file, which the owner found harder; a bare path without a pin,
-  which the review rejected because it authorizes whatever the path later holds.
+*Removed by [ADR-0026](../../docs/adr/0026-threat-model.md), cuts 1 and 2 (owner, 2026-12-06). There is no `provider trust` command, no `provider.trust` descriptor and no pin check. A pinned entry is read as its path, with `settings.provider_pin_ignored` once per process (FR-078).*

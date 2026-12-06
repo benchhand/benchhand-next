@@ -158,20 +158,16 @@ Each phase gate copies the test project's record into `$SCRATCH/project` and run
 
 Record the commands and their outcomes, without record content, in the phase doc of `docs/phases/`.
 
-### 11. Provider trust (B14, Phase 4)
+### 11. Provider authority (Phase 4)
+
+`benchhand provider trust` is removed (ADR-0026). This section checks its replacement.
 
 1. Name a synthetic manifest location only in the project's file. Run `uv run benchhand doctor --project
-   "$SCRATCH/project"`. Expected: the location shows with its reason, and the fix is
-   `benchhand provider trust <location>`.
-2. Run that command in a terminal and answer no. Expected: it shows the location, the manifest's `name` and
-   its SHA-256, writes nothing, and starts no process.
-3. Run it again and answer yes. Expected: the user file gains a pinned entry, the location and its SHA-256,
-   with its comments kept, and the next `doctor` reports the provider.
-4. Run it with `--yes` and standard input from `/dev/null`. Expected: `provider.trust.needs_terminal`,
-   nothing written.
-5. Change one byte of the trusted manifest, then run `doctor` and a tool that launches the provider.
-   Expected: both refuse it with `provider.trust_stale`, start nothing, and give the fix
-   `benchhand provider trust <location>`. Running that command again replaces the pin.
+   "$SCRATCH/project"`. Expected: the location shows with its reason, and the fix names the user's
+   `providers.manifests`.
+2. Put a `{ path, sha256 }` entry in the user's file. Run `doctor`. Expected: the provider is read from its
+   path, `settings.provider_pin_ignored` appears once, and a later change to the manifest's bytes doesn't
+   refuse it.
 
 ## Clean up
 

@@ -350,7 +350,7 @@ Added at analyze (FR-045 to FR-052):
 - **B4**: the tool reads a list's bytes from standard input, writes its bundle whole to the destination it is
   given inside its root (FR-046), and holds to the size and depth bounds (FR-048).
 - **B6**:
-  - trust by origin, the per-user bundle MAC and the check order before any payload is deserialized (FR-045);
+  - trust by origin, the digest checks and the check order before any payload is deserialized (FR-045);
   - the root of each origin, the confined opens and the confined publish folder (FR-046);
   - the trusted tool lookup, with a development build only when explicitly selected, and its launch (FR-047);
   - the compile timeout and output caps from `CelSettings` (FR-048, FR-052);
@@ -436,8 +436,7 @@ This spec owns no tool, so it declares no descriptor. The checklist, item by ite
    spec 001's.
 2. **Stage-gate classes**: not applicable. Nothing here seals, freezes or releases.
 3. **Read tools change nothing**: the host compile writes a project's bundle during a load, which a read tool can
-   trigger. Under lead decision 002-Q1 that bundle and its MAC go under `.benchhand/rules/`, the derived zone, and
-   the first such write creates the per-user key in benchhand's user state folder. The load leaves `design/`,
+   trigger. Under lead decision 002-Q1 that bundle goes under `.benchhand/rules/`, the derived zone (no MAC and no per-user key; ADR-0026). The load leaves `design/`,
    sealed and released output and the flow state unchanged (FR-040, FR-045).
 4. **Envelope and contracts**: every finding is spec 008's `Common.Finding`. The only payload part is
    `RuleListCompile`, in TypeSpec. No quantity is used, except through spec 005's contract in B10.

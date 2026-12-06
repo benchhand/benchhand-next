@@ -233,6 +233,8 @@ relies on, in the form decision, rationale, alternatives.
 
 ## R17. The write boundary (added at analyze, revised at the analyze check)
 
+*Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). FR-061 now uses one record transaction under the project lock. The text below stays as history.*
+
 - **Decision**: `boundary.py` writes one commit per decision, numbered by the decision id. Steps 1 to 5 run
   under an advisory `fcntl.flock` on `.benchhand/flow/.lock`, held from the read of the parent through `.done`.
   The in-process record tools that write `product.yaml`, `policy.yaml` or `decisions/` take the same flock, so
@@ -325,6 +327,8 @@ relies on, in the form decision, rationale, alternatives.
 - **Rationale**: security reviews S3 and S4. The shipped flow is about 220 lines, far inside every bound.
 
 ## R19. Tunable limits (ADR-0024)
+
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `flow` table in `benchhand.toml`. Its

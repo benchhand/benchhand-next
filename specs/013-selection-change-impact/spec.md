@@ -392,7 +392,7 @@ the stamp.
 **Clarified 2026-12-03, plan rulings**
 
 - **FR-045**: The recheck stamp MUST be tool state outside the record, at `.benchhand/recheck.json`. It MUST NOT
-  be written under `design/`. It MUST be written only while holding spec 001's flow lock. A new stamp MUST
+  be written under `design/`. It MUST be written only while holding the project lock (spec 003 FR-069). A new stamp MUST
   replace the current one atomically at that same path: the new bytes go to a temporary file in `.benchhand/`
   under a fresh name, which is then renamed over `recheck.json` in one step. A reader MUST see either the old
   stamp whole or the new one whole. (Source: lead, 2026-12-03, D2; spec 003 FR-003; spec 001 FR-061; review
@@ -411,10 +411,10 @@ the stamp.
   project-relative path, to the SHA-256 of its bytes. Its record digest MUST be the digest of that manifest.
   When the digest differs, verify MUST list each added, edited and deleted path (FR-038), cut as FR-052 says.
   The manifest's entry
-  count MUST be bounded by a limit-registry entry, an estimate that a project may only lower (ADR-0024). (Source:
+  count MUST be bounded by a limit-registry entry, an estimate (ADR-0024). (Source:
   FR-038; lead, review round 1.)
 - **FR-049**: The confirmation MUST take the digest of the selection assessment report the user reviewed.
-  Holding spec 001's flow lock, it MUST re-run the assessment on the current record. It MUST refuse, writing
+  Holding the project lock (spec 003 FR-069), it MUST re-run the assessment on the current record. It MUST refuse, writing
   nothing, with `selection.confirm_stale` when the new report's digest differs from the reviewed one, and with
   `selection.confirm_ineligible` when the chosen candidate is ineligible in the new report. Otherwise it MUST
   give the write of that assessment with its input digest, `status: confirmed` and the decision, published as
@@ -425,9 +425,9 @@ the stamp.
 - **FR-050**: `report_sha256` MUST be the digest, through spec 007's `fingerprints.digest`, of the report payload
   with the `report_sha256` field left out. It is attached after hashing, so `selection.assess` and the
   confirmation compute it the same way. (Source: FR-018; FR-049; review round 2.)
-- **FR-051**: The confirmation MUST validate the reviewed digest and the candidate under spec 001's flow lock
-  before either write is published. The design decision and the selection write MUST be published together as
-  one commit through spec 001's write boundary, or not at all. A refusal MUST leave neither the decision nor the
+- **FR-051**: The confirmation MUST validate the reviewed digest and the candidate under the project lock (spec 003 FR-069)
+  before either write is published. The design decision and the selection write MUST be written together as
+  one record transaction through spec 001's write boundary (its FR-061), or not at all. A refusal MUST leave neither the decision nor the
   selection write behind. (Source: spec 001 FR-061; owner, 2026-12-03, D3; review round 2.)
 - **FR-052**: When verify's changed paths exceed `impact.max_changed_inputs`, it MUST keep the first paths in
   sorted order by project-relative path, and MUST report the count of the paths it left out. (Source: FR-038;

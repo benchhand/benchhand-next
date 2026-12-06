@@ -314,7 +314,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 
   | Name | Default | Ceiling | Note |
   |---|---|---|---|
-  | `kernel.build_workers` | 4 | 64 | Capped at use by the CPU count and the number of parts. An estimate. A project's file may lower it and never raise it (ADR-0024). Ceiling 16 times the default (lead ruling, 2026-12-03). |
+  | `kernel.build_workers` | 4 | 64 | Capped at use by the CPU count and the number of parts. An estimate. Plain precedence within the ceiling (ADR-0024, amendment). Ceiling 16 times the default (lead ruling, 2026-12-03). |
   | `kernel.diff_time_budget_s` | 30 | 480 | Estimate; bead `bhn-3muc.1` re-measures it. The budget in force is also capped by the host's effective deadline less the headroom below (FR-040). |
   | `kernel.diff_reply_headroom_s` | 5 | 80 | The time left between the diff budget's end and the host's deadline for the reply. An estimate. |
 
@@ -322,7 +322,7 @@ A released bundle holds each part's build123d `model.py` and a parameters file. 
 - **FR-053**: The kernel tools MUST NOT validate arguments, check policy, write audit entries, build the provenance stamp or cache results themselves. Spec 011's chain does that. (Source: spec 011; spec 010 FR-070.)
 - **FR-054**: `benchhand-sdk` MUST be licensed MPL-2.0 and MUST be published to PyPI with each benchhand release, so that the version a standalone script pins can be installed. The publishing pipeline belongs to list item 42. (Source: owner, 2026-12-03, Q5 and its licence decision; decision bead `bhn-hdy4`.)
 - **FR-055**: No kernel provider MAY write into the record, `.benchhand/staging/` or `.benchhand/sealed/`. It writes only under the request's `outDir`, and the server is the only writer of the staged build. (Source: owner, 2026-12-03, Q4; spec 010 FR-015; IR-189.)
-- **FR-056**: The write guard of FR-011 MUST be a Python audit hook in the kernel worker, installed before the model runs. It MUST refuse a write, rename, remove or `chdir` outside the part's run folder, and a subprocess start, and fail the part with `kernel.write_refused`. A provider test MUST show the hook refusing a write outside the run folder. The guard has a stated limit, which the spec, the docs and the `model.build` descriptor's `description` give in these words: "The write guard is a guard against accidents in agent-written model code, not a sandbox: native code can bypass it. Run untrusted models through the container." (Source: lead ruling on plan D2, 2026-12-03; IR-189.)
+- **FR-056**: Removed (ADR-0026). The worker's working directory is `outDir`.
 
 **Build coordination, assembly and reuse**
 

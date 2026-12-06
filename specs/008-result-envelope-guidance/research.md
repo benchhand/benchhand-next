@@ -384,6 +384,8 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
 
 ## R19. Tunable limits (ADR-0024)
 
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `envelope` table in `benchhand.toml`. Its
   default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
@@ -398,7 +400,7 @@ Each entry says what this plan decides, why, and which alternatives it weighed. 
   | `envelope.store_max_session_results` | 256 | 4,096 | no | FR-048, R12 |
   | `envelope.handle_retention_days` | 14 | 224 | yes | R12 |
   | `envelope.handle_max_rows` | 1,000 | 16,000 | yes | R12 |
-  | `envelope.quote_max_chars` | 200 | 3,200 | yes | FR-035, FR-051 |
+  | `envelope.quote_max_chars` (retired: a fixed 200-character constant for FR-051; FR-035 uses 005 FR-082's bound) | 200 | 3,200 | yes | FR-035, FR-051 |
 
 - **The bound's minimum**: spec 011's largest fallback plus its reserve must fit, about 15,750 bytes (011
   research R17), so the minimum is 16,384. Spec 011's T025 measures it.
