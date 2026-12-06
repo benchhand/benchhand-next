@@ -10,6 +10,7 @@ spec 010, FR-074; security S1). These tests stop at the loader's handoff; the la
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from collections.abc import Callable
 from dataclasses import replace
@@ -17,7 +18,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import UnknownSchemaError, violations
+from benchhand_contracts.base import ContractModel
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
     BenchhandProviderSettingsProvisional,
     PinnedManifest,
@@ -891,3 +894,102 @@ def test_what_the_loader_hands_on_passes_the_published_schema(tmp_path: Path, pr
     assert select is not None
     assert len(select) == len(set(select))
     assert loaded.providers.selected == frozenset(select)
+
+
+# --- The schema reference: the loader finds the selection under every spelling the validator takes (r2, P1) ---
+
+
+def _spellings(root: str) -> dict[str, str]:
+    """Every way to spell ``root`` that the validator resolves to that contract's root, as
+    ``benchhand_contracts.validation.root_schema_id`` lists them."""
+    scheme, rest = root.split(":", 1)
+    return {
+        "the-id": root,
+        "a-trailing-hash": root + "#",
+        "an-upper-case-scheme": scheme.upper() + ":" + rest + "#",
+        "an-empty-query": root + "?#",
+        "empty-parameters": root + ";#",
+        "a-leading-space": " " + root + "#",
+        "a-leading-control": "\x01" + root + "#",
+        "a-tab-inside": scheme + ":\t" + rest + "#",
+        "a-line-feed-inside": scheme + ":\n" + rest + "#",
+        "a-carriage-return": root + "\r#",
+    }
+
+
+CONTRACTS = {
+    "composed": (
+        BENCHHAND_CONFIG_SCHEMA_ID,
+        BenchhandConfig,
+        USERS_SELECT,
+        '[providers]\nselect = "kernel-local"\n',
+    ),
+    "standalone": (
+        PROVIDER_SETTINGS_SCHEMA_ID,
+        BenchhandProviderSettingsProvisional,
+        'select = ["solver-casadi", "kernel-local"]\n',
+        'select = "kernel-local"\n',
+    ),
+}
+SPELLED = [
+    pytest.param(contract, spelling, id=f"{contract}-{label}")
+    for contract, (root, *_) in CONTRACTS.items()
+    for label, spelling in _spellings(root).items()
+]
+
+
+def _selected(loaded: LoadedConfig[Any]) -> list[str] | None:
+    config = loaded.config
+    if isinstance(config, BenchhandProviderSettingsProvisional):
+        return config.select
+    return _selected_in_config(loaded)
+
+
+@pytest.mark.parametrize(("contract", "spelling"), SPELLED)
+def test_a_refused_project_select_selects_none_under_every_spelling_of_the_contract(
+    tmp_path: Path, contract: str, spelling: str
+) -> None:
+    """PR #213 review r2, P1: the validator takes a contract's ``$id`` in more than one spelling, and the loader
+    found the selection by the exact string, so with a trailing ``#`` a refused project ``select`` let the user's
+    list show through in the merged config, and the standalone handoff said no selection, which is all authorized.
+    Under each spelling both outputs select none."""
+    _, model, user, project = CONTRACTS[contract]
+
+    loaded = load_config(_paths(tmp_path, user=user, project=project), schema_id=spelling, model=model)
+
+    assert [finding.code for finding in loaded.findings] == [SETTINGS_INVALID_VALUE]
+    assert _selected(loaded) == []
+    assert loaded.providers.selected == frozenset()
+
+
+UNRECOGNISED = {
+    "a-part-of-the-config": (BENCHHAND_CONFIG_SCHEMA_ID + "#/properties/providers", BenchhandConfig),
+    "another-contract": (
+        "https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json",
+        BenchhandConfig,
+    ),
+    "the-config-with-the-settings-model": (
+        BENCHHAND_CONFIG_SCHEMA_ID + "#",
+        BenchhandProviderSettingsProvisional,
+    ),
+    "the-settings-with-the-config-model": (PROVIDER_SETTINGS_SCHEMA_ID, BenchhandConfig),
+}
+
+
+@pytest.mark.parametrize(("schema_id", "model"), UNRECOGNISED.values(), ids=UNRECOGNISED.keys())
+def test_a_reference_the_loader_does_not_know_is_refused(
+    tmp_path: Path, schema_id: str, model: type[ContractModel]
+) -> None:
+    """A reference the validator takes but that isn't the root of a contract the loader knows, with that
+    contract's model, raises a programming error that names it: it never loads with no selection path, so no
+    refusal can widen the selection."""
+    paths = _paths(tmp_path, user=USERS_SELECT, project='[providers]\nselect = "kernel-local"\n')
+
+    with pytest.raises(ValueError, match=re.escape(repr(schema_id))):
+        load_config(paths, schema_id=schema_id, model=model)
+
+
+def test_a_reference_that_resolves_to_nothing_is_refused(tmp_path: Path) -> None:
+    """A spelling the validator doesn't take either raises before any file is read, even when no file exists."""
+    with pytest.raises(UnknownSchemaError):
+        load_config(_paths(tmp_path), schema_id=BENCHHAND_CONFIG_SCHEMA_ID + " #", model=BenchhandConfig)
