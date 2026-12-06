@@ -403,7 +403,8 @@ def test_a_header_tomllib_reads_but_too_deep_to_check_gives_one_finding(tmp_path
     finding = _only(loaded.findings)
     assert (finding.code, finding.path, finding.line) == (SETTINGS_INVALID_VALUE, "benchhand.toml", None)
     assert finding.message == "benchhand.toml: can't be checked: a value is too large or too deep"
-    assert loaded.config == BenchhandConfig()
+    # The file gave no layer and may have set the selection, so the merged config selects none (PR #213 r1, P1).
+    assert loaded.config == BenchhandConfig.model_validate({"providers": {"select": []}})
 
 
 def test_an_integer_too_long_to_check_gives_one_finding(tmp_path: Path) -> None:

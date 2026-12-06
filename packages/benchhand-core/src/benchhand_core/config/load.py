@@ -7,7 +7,8 @@ of each finding (spec 009, FR-061 and FR-063; research R6).
 
 Each file is validated by itself as a partial config before the merge, so a valid project value can't hide a
 broken user value (critique C9). A value that fails the contract is dropped from its file, so the layer below
-gives the setting. A finding names the file, the line, the key and what the contract expects, and never copies
+gives the setting; ``providers.select`` is the exception, which a refusal never lets the layer below widen
+(``providers.py``). A finding names the file, the line, the key and what the contract expects, and never copies
 the value, the source text or a full host path (security S3, FR-065)."""
 
 from __future__ import annotations
@@ -27,14 +28,33 @@ from typing import Any, overload
 from benchhand_contracts import ContractViolation, Finding, UnknownSchemaError, schema_at, violations
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_contracts.validation import root_schema_id
 
 from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
 from benchhand_core.config.oserror import errno_name
-from benchhand_core.config.providers import ProviderLocations, provider_locations, without_project_manifests
+from benchhand_core.config.providers import (
+    SELECT,
+    SETTINGS_SELECT,
+    ProviderLocations,
+    closed_selection,
+    provider_locations,
+    with_closed_selection,
+    without_project_manifests,
+)
 from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.record.finding import Severity
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
+PROVIDER_SETTINGS_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
+
+_SELECT_AT: dict[str, tuple[type[ContractModel], KeyPath]] = {
+    BENCHHAND_CONFIG_SCHEMA_ID: (BenchhandConfig, SELECT),
+    PROVIDER_SETTINGS_SCHEMA_ID: (BenchhandProviderSettingsProvisional, SETTINGS_SELECT),
+}
+"""Each root contract the loader loads, by its ``$id``: the model its document loads as and where it holds the
+provider selection. The loader loads no other contract, since it can't prove that one holds no selection that a
+refusal would widen (PR #213 review r1, P2; r2, P1)."""
 
 CONFIG_FILE = "benchhand.toml"
 """The name of the user's configuration file in its folder, and of the project's in the project folder (FR-061)."""
@@ -106,8 +126,9 @@ class LoadedConfig[ModelT: ContractModel]:
     layers: tuple[ConfigLayer, ...] = ()
     providers: ProviderLocations = ProviderLocations()
     """The handoff to spec 010's discovery: the manifest locations the user's file authorized, each resolved
-    under its root, and the read-only list of those the loader didn't authorize (FR-061; spec 010, FR-074).
-    Discovery reads this, never ``config.providers.manifests``."""
+    under its root, the read-only list of those the loader didn't authorize, and the selection of
+    ``providers.select`` (FR-061; spec 010, FR-074). Discovery reads this, never ``config.providers.manifests``
+    or ``config.providers.select``."""
     reads: tuple[ConfigRead, ...] = ()
     unusable: tuple[Finding, ...] = ()
     """The loader's finding for each file that exists and gave no layer: it couldn't be read, was refused before
@@ -227,7 +248,14 @@ def load_config(
     file or value that is refused gives a finding and adds nothing. A file that exists and gives no layer, one
     that can't be read, parsed or checked, or whose path, links followed, leaves the folder that holds it (refused
     before it is read), also has its finding in ``unusable``, which a consumer refuses on rather than run on the
-    defaults (FR-063).
+    defaults (FR-063). Such a file may have set the selection, so the merged config selects none, as the handoff
+    does: a refusal never widens the selection in either output (PR #213 review r1, P1).
+
+    ``schema_id`` is the contract's ``$id`` in any spelling the validator takes for that contract's root, and
+    ``model`` its generated model: the loader knows the config and the standalone provider settings contract only.
+    Any other reference, a part of a contract included, raises :class:`ValueError` naming it, and one that
+    resolves to nothing :class:`UnknownSchemaError`, since the loader couldn't find the selection to close (PR
+    #213 review r2, P1).
 
     ``limit_paths`` are the key paths of the registered limits. A value there that breaks only its minimum
     gets no finding here: it stays in its layer, and the registry refuses it with the allowed range (FR-073)."""
@@ -236,6 +264,7 @@ def load_config(
     layers: list[ConfigLayer] = []
     reads: list[ConfigRead] = []
     unusable: list[Finding] = []
+    schema_id, select_at = _known_root(schema_id, model)
     for source in _sources(paths):
         raw, identity, unread = _read_source(source)
         findings.extend(unread)
@@ -246,12 +275,17 @@ def load_config(
         reads.append(read)
         data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
-        merged = _merge(merged, without_project_manifests(data, in_project=source.in_project))
+        own = with_closed_selection(
+            without_project_manifests(data, in_project=source.in_project), layer, at=select_at
+        )
+        merged = _merge(merged, own)
         if layer is not None:
             layers.append(layer)
         else:
             unusable.extend(found)
-    handoff, refused = provider_locations(layers)
+    if unusable:
+        merged = closed_selection(merged, select_at)
+    handoff, refused = provider_locations(layers, unusable=bool(unusable), select_at=select_at)
     findings.extend(refused)
     return LoadedConfig(
         config=model.model_validate(merged),
@@ -261,6 +295,21 @@ def load_config(
         reads=tuple(reads),
         unusable=tuple(unusable),
     )
+
+
+def _known_root(schema_id: str, model: type[ContractModel]) -> tuple[str, KeyPath]:
+    """The ``$id`` of the root contract ``schema_id`` names, by the validator's own resolution, and where it holds
+    the selection. Raise :class:`ValueError` naming the reference unless it is the root of a contract the loader
+    knows and ``model`` is that contract's model: a reference spelled another way must never lose the selection
+    path (PR #213 review r2, P1)."""
+    root = root_schema_id(schema_id)
+    known = _SELECT_AT.get(root) if root is not None else None
+    if root is None or known is None or not issubclass(model, known[0]):
+        raise ValueError(
+            f"load_config loads the root of {BENCHHAND_CONFIG_SCHEMA_ID} or {PROVIDER_SETTINGS_SCHEMA_ID} with its "
+            f"model only, not {schema_id!r} with {model.__name__}"
+        )
+    return root, known[1]
 
 
 def _sources(paths: ConfigPaths) -> list[_Source]:
