@@ -159,6 +159,8 @@ class Provider:
         self._initialized = False
         self._granted: frozenset[str] = frozenset()
         self._calls: dict[int, _Call] = {}
+        self._highest_id = 0
+        """The highest request id received: ids count up and are never reused on a connection (section 8)."""
         self._lock = threading.Lock()
         self._writer: _Writer | None = None
         self._dropped_methods: set[str] = set()
@@ -237,7 +239,11 @@ class Provider:
                 return status
 
     def _step(self, stdin: IO[bytes]) -> int | None:
-        """Read and dispatch one message; the exit status once the provider is done."""
+        """Read and dispatch one message; the exit status once the provider is done.
+
+        At end of input it returns at once, pending hooks or not (FR-022). That needs the main thread to
+        run: a native hook that holds the GIL keeps it from running, and the host's kill of the process
+        group covers that case (FR-024, bead bhn-oqqf)."""
         try:
             body = framing.read_frame(stdin, lambda: self._limit)
             if body is None:
@@ -276,12 +282,24 @@ class Provider:
 
     def _dispatch_request(self, message: dict[str, Any]) -> None:
         request_id = _request_id(message)
+        if request_id is not None and not self._claim_id(request_id):
+            # The id null: that id has, or had, an answer of its own (FR-056).
+            what = f"request id {request_id} was already used on this connection"
+            self._send_error(None, ProtocolError("invalid-request", what))
+            return
         try:
-            if self._in_flight(request_id):
-                raise ProtocolError("invalid-request", f"request {request_id} is already in flight")
             self._request(message)
         except ProtocolError as exc:
             self._send_error(request_id, exc)
+
+    def _claim_id(self, request_id: int) -> bool:
+        """Whether ``request_id`` is above every id received so far, recording it when it is. Ids count up
+        from 1 and are never reused on a connection (protocol section 8), so an id at or below the highest
+        is refused without dispatch: a replayed request never runs its hook twice."""
+        if request_id <= self._highest_id:
+            return False
+        self._highest_id = request_id
+        return True
 
     def _request(self, message: dict[str, Any]) -> None:
         method = message.get("method")
@@ -351,7 +369,7 @@ class Provider:
         proposed = init.limits.max_message_bytes or framing.DEFAULT_MAX_MESSAGE_BYTES
         limit = min(proposed, self.options.max_message_bytes)
         features = (*self.options.required_features, *self.options.optional_features)
-        self._granted = frozenset(f for f in features if f in offered)
+        granted = frozenset(f for f in features if f in offered)
         result = InitializeResult.model_validate(
             {
                 "protocolVersion": version,
@@ -365,9 +383,16 @@ class Provider:
                 "needs": contract.to_wire(self.options.needs),
             }
         )
-        self._send_result(request_id, "InitializeResult", contract.to_wire(result))
-        self._limit = limit  # the lower value binds both directions once initialize completes
-        self._state = "ready"
+        reply = self._checked_result(request_id, "InitializeResult", contract.to_wire(result))
+        body, as_given = self._encode_reply(reply)
+        with self._lock:
+            self._put(_Frame(body))
+        if as_given and "result" in reply:
+            # Only a successful reply commits the negotiation: after a failed one, hooks stay refused as
+            # before initialize, and the lower limit binds both directions only once initialize completes.
+            self._granted = granted
+            self._limit = limit
+            self._state = "ready"
 
     def _limits(self, limit: int) -> Limits:
         return Limits.model_validate({"maxMessageBytes": limit, "maxInFlight": self.options.max_in_flight})
@@ -461,10 +486,6 @@ class Provider:
             self._calls.pop(call.request_id, None)
         call.settled.set()
 
-    def _in_flight(self, request_id: int | None) -> bool:
-        with self._lock:
-            return request_id in self._calls
-
     # Writing --------------------------------------------------------------------------
 
     def _notify_about(self, call: _Call, method: str, params: dict[str, Any]) -> None:
@@ -496,11 +517,6 @@ class Provider:
             return {"jsonrpc": "2.0", "id": request_id, "error": error.to_wire()}
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
-    def _send_result(self, request_id: int, definition: str, result: Any) -> None:
-        body = self._encode(self._checked_result(request_id, definition, result))
-        with self._lock:
-            self._put(_Frame(body))
-
     def _send_error(self, request_id: int | None, error: ProtocolError) -> None:
         """An error that answers no hook. Its id is null when that id is in flight: the hook's reply is the
         request's one answer (FR-056)."""
@@ -514,6 +530,10 @@ class Provider:
         """The body of a reply, checked whole: the envelope against the contract, its depth and integers
         (protocol section 1), and its size. A reply that fails becomes an ``internal-error``, or
         ``message-too-large``, for the same id, so nothing invalid reaches standard output."""
+        return self._encode_reply(message)[0]
+
+    def _encode_reply(self, message: dict[str, Any]) -> tuple[bytes, bool]:
+        """:meth:`_encode`, and whether the body is ``message`` itself rather than an error in its place."""
         found = contract.check("", message)
         problem = str(found[0]) if found else framing.transport_problem(message)
         if problem is not None:
@@ -526,7 +546,8 @@ class Provider:
         if len(body) > self._limit:
             too_large = ProtocolError("message-too-large", f"the reply exceeds {self._limit} bytes")
             body = framing.dumps({"jsonrpc": "2.0", "id": message.get("id"), "error": too_large.to_wire()})
-        return body
+            return body, False
+        return body, problem is None
 
     def _put(self, frame: _Frame) -> None:
         assert self._writer is not None
