@@ -570,7 +570,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
 **Trust, confinement and bounds**
 
 - **FR-045**: The host MUST judge a compiled bundle in one fixed order and recover from each judgement by the same table. Before it deserializes a payload, it checks in this order:
-  1. the bundle's size against the fixed artifact cap (FR-048), reason `malformed`;
+  1. the bundle's size against the fixed artifact cap (FR-048). The cap stops the read, and the table below governs the recovery: an oversized project bundle is judged `malformed`, and an oversized benchhand or provider bundle is refused with `cel.limit.exceeded`;
   2. its JSON against the bundle contract, each payload's base64 form included, reason `malformed` (`cel.bundle.malformed`);
   3. its `rule_list` against the expected list path, scope, kind and output type, reason `wrong_list` (`cel.bundle.wrong_list`);
   4. the profile, checker and source judgements of FR-024 step 3: the recorded `profile_sha256` against the computed profile digest (which already binds the descriptor set), the checker against the manifest's checkers of record, and the recorded `source_sha256` against the SHA-256 of the list's bytes. A difference is stale, with the reason `profile_changed`, `checker_changed` or `source_changed`;
@@ -582,8 +582,8 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
 
   | Origin of the list | Outcome |
   | --- | --- |
-  | A project's own list | Recompile once (FR-040), write the bundle under `.benchhand/rules/` and evaluate the new bundle. The load reports each compile with its reason. A compile that fails stops the load (FR-040). |
-  | One of benchhand's own lists, or a provider's list | Refuse the load with a finding that names the file and `benchhand rules compile`. |
+  | A project's own list | Recompile once (FR-040), write the bundle under `.benchhand/rules/` and evaluate the new bundle. The load reports each compile with its reason. An oversized project bundle is rebuilt once, with the reason `malformed`. A compile that fails stops the load (FR-040). |
+  | One of benchhand's own lists, or a provider's list | Refuse the load with a finding that names the file and `benchhand rules compile`. An oversized bundle is refused with `cel.limit.exceeded` naming the cap. |
 
   A bundle isn't signed: there is no MAC and no per-user key. (Source: ADR-0026; ADR-0020, stale-bundle cases; analyze check C1, as history.)
 - **FR-046**: The host and the compile tool MUST read and write only paths that resolve inside the root their origin allows, and read only regular files. The roots are benchhand's installed package data for its own lists, manifests and descriptor sets; the provider's package folder for a provider's lists and bundles; `design/rules/` for a project's lists; and `.benchhand/rules/` for a project's bundles. A path outside its root, or a file that isn't regular, MUST be refused with `cel.path.outside_root` naming the path as given. Within a tool call, the loader reads each input it reports (FR-050) through the file handle that spec 011's step interface returns (its FR-065). The host MUST read a project list's bytes once, pass those bytes to the compile tool, and check that the published `source_sha256` is the SHA-256 of those bytes. A bundle MUST be published whole: written to a temporary file in its folder, then renamed into place. A reader or a concurrent compile never sees a partial bundle. No compile MAY write to a list source, `design/`, sealed or released output, or a provider's package. (Source: ADR-0026; spec 011, FR-065.)
@@ -603,7 +603,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
 - **FR-048**: The pipeline MUST bound what it reads and runs, and refuse past a bound with
   `cel.limit.exceeded` naming the bound, before a partial result exists. The bounds are:
   - a rule-list source: the fixed 4 MiB text-read cap, shared with record and flow reads;
-  - a bundle, manifest or descriptor set: a fixed 4 MiB;
+  - a bundle, manifest or descriptor set: a fixed 4 MiB. The cap stops the read. For an oversized project bundle, FR-045 governs the recovery and the cache is rebuilt once; for an oversized benchhand or provider bundle, manifest or descriptor set, the load refuses with `cel.limit.exceeded`;
   - the JSON nesting depth: a fixed 64;
   - the expression nesting depth: a fixed 64;
   - a compile's time: default 10 seconds (registry entry `cel.compile_timeout_seconds`; ceiling 160);

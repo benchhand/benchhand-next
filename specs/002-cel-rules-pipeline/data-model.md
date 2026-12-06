@@ -77,7 +77,8 @@ only the bundle's JSON and the base64-decoded payload bytes, and no payload is d
 
 ```text
 no file at the origin's bundle path    -> missing
-file past its size bound               -> refused, cel.limit.exceeded
+file past its size bound               -> read stops; project bundle: malformed (rebuilt once),
+                                          benchhand or provider bundle: refused, cel.limit.exceeded
 fails Cel.Bundle, a payload not base64 -> malformed
 rule_list names another list path,
   scope, kind or output type           -> wrong_list
@@ -90,8 +91,9 @@ otherwise                              -> valid
 ```
 
 For benchhand's own lists and a provider's, every result but `valid` refuses the load. For a project's list, it
-triggers one compile and gives one `RuleListCompile` (FR-040); an oversized project bundle is compiled again with
-the reason `malformed`. This is FR-045's one recovery table: `missing`, `malformed`, `wrong_list`, each stale reason
+triggers one compile and gives one `RuleListCompile` (FR-040); an oversized project bundle stops the read, is judged
+`malformed` and is rebuilt once, never refused. An oversized benchhand or provider bundle is refused with
+`cel.limit.exceeded`. This is FR-045's one recovery table: `missing`, `malformed`, `wrong_list`, each stale reason
 and `payload_mismatch` recompile a project's list and refuse benchhand's or a provider's. A descriptor set that differs
 from the manifest is not a bundle result: it refuses the load for every origin, with the reinstall action.
 

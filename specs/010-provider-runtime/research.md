@@ -197,7 +197,7 @@ Each entry states what was decided, why, and what else was weighed. The plan has
 
 *Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md). FR-002 now passes a fixed default set of names, `providers.env_passthrough` and `BENCHHAND_*`, with no refusal and no value replacement. The text below stays as history.*
 
-- **Current decision** (FR-002): inherited variables are the default set `PATH`, `HOME`, `USER`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `TERM`, `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_*`, `SSL_CERT_FILE` and `SSL_CERT_DIR`, the names in `providers.env_passthrough` and `BENCHHAND_*`. Host-set runtime variables are separate and need no passthrough entry: `FREECADCMD` for a `freecad` environment (R10) and `QT_QPA_PLATFORM=offscreen` in the container (design plan §8). The earlier allowlist below is history.
+- **Current decision** (FR-002): inherited variables are the default set `PATH`, `HOME`, `USER`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `TERM`, `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_*`, `SSL_CERT_FILE` and `SSL_CERT_DIR`, the names in `providers.env_passthrough` and `BENCHHAND_*`. Host-set runtime variables are separate and need no passthrough entry: `BENCHHAND_ENV_KEY`, `BENCHHAND_PROVIDER_FILES` when the environment has pinned files, `FREECADCMD` for a `freecad` environment (R10) and `QT_QPA_PLATFORM=offscreen` in the container (design plan §8). A host-computed value overrides an inherited variable of the same name. The earlier allowlist below is history.
 
 - **Decision**: the allowlist is fixed (A-4):
   - `PATH`, `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ` and `TMPDIR`, when set;

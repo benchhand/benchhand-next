@@ -9,7 +9,7 @@ SPDX-License-Identifier: MPL-2.0
 **Created**: 2026-11-28
 **Feature**: [Spec 005](../spec.md)
 
-The reviewer marks `[x]` for pass and `[ ]` for fail. A pass is about the requirement, not the implementation.
+The reviewer marks `[x]` for pass and `[ ]` for fail. A pass judges the requirement text only.
 
 ## Integrity and recovery
 
