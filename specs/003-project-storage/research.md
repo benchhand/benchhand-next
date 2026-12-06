@@ -548,10 +548,10 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-046 to FR
   - `reference/skills/cad-flow/tests/test_process_lifecycle.py:333`: a guard refuses only while its holder
     runs (FR-049, an `flock` that ends with its process). The lease cases aren't ported (R12 is history).
   - Not written under ADR-0026: tests for links, private modes, folder handles, object pins, leases, folder
-    fences and `version.seal_busy`. The tests that stand in their place are: a lock wait that times out gives
-    `storage.busy`; two seals over one eligible build give one publication, and the other seal gets
+    fences and `version.seal_busy`. These tests stand in their place. A lock wait that times out gives
+    `storage.busy`. Two seals over one eligible build give one publication, and the other seal gets
     `storage.busy` or `version.no_staged_build`, never `version.label_taken`, which is for a label already
-    taken; an admission after a take gives `staging.build_taken`; and a corrupt database is
+    taken. An admission after a take gives `staging.build_taken`. A corrupt database is
     moved aside with its `jobs` rows kept in the copy (FR-041).
   - The prototype digest case already on `main`, `packages/benchhand-core/tests/record/evidence/test_digest.py`
     with `lamp_arm_acceptance.412b5d9.json`, keeps verifying with `hw/` keys (FR-013).

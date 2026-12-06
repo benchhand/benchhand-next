@@ -265,7 +265,7 @@ runs before the producer lands.
 | **B1. Quantity contract** (first deliverable) | 2 | nothing | none |
 | **B2. Units behaviour and dimension declarations** | 2 | B1 | none |
 | **B3. Product identity** | 2 | nothing | none |
-| **B4. Bought-part geometry and the fidelity basis** | 2 | nothing; spec 006's `record/part` change only for version order; spec 003's bounded regular-file read helper (FR-063; `bhn-kumu`; the no-follow walk of its earlier design is superseded by ADR-0026), whichever lands first adds it | none. The F3 rule list (spec 001) and the Phase 4 detail gate call `fidelity.check` when they land. |
+| **B4. Bought-part geometry and the fidelity basis** | 2 | nothing. Spec 006's `record/part` change comes first only for version order. Whichever lands first adds spec 003's bounded regular-file read helper (FR-063, `bhn-kumu`; ADR-0026 supersedes the no-follow walk of its earlier design) | none. The F3 rule list (spec 001) and the Phase 4 detail gate call `fidelity.check` when they land. |
 | **B5. Supplier calibration** | 2 | B2 | none. The Phase 4 process checks call `calibration.select`. |
 | **B6. Approval manifest hash** | 2 | B3's `record/common` bump only for version order; spec 003's version-snapshot reader | `SealedManifests` returns "absent", so every hash is `decision.manifest_unverified`. **Swap**: spec 003's seal and verification (`bhn-4wby`, `bhn-iiwk`; spec 003, FR-015) once spec 003 defines the manifest's byte hash (M4); the match, mismatch, absent and failed-verification tests then run on a sealed fixture. |
 | **B7. FreeCAD environment pins** | 2 | nothing; spec 010's FR-071 change only for version order | none. The environment builder (spec 010, item 28) consumes it in Phase 4. |

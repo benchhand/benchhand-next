@@ -288,7 +288,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
   - `writer_hold_ms` bounds the start transaction of FR-050 step 1, which holds no spawn. A transaction that
     hasn't committed within it rolls back, nothing is spawned, and the start answers `jobs.journal_busy`.
 
-  The 8 MiB result cap is a constant, not a setting (ADR-0026, cut 8). `jobs.writer_wait_ms` and
+  The 8 MiB result cap is a constant (ADR-0026, cut 8). `jobs.writer_wait_ms` and
   `jobs.writer_hold_ms` stay settings, because they bound waits (ADR-0024; security review S5).
 - **FR-056**: The service MUST run each job's work through a `JobWork` protocol, so that spec 010's provider-request work shares the one job lifecycle (lead decision 004-Q2). During a session, the work's `exited()` decides that it is done. Several jobs MAY share one resident provider's process identity, and that identity is judged only after a restart (ledger 010-M1).
 - **FR-057**: Each start MUST carry a `ResultFinaliser` with one method, `finalise(finished: FinishedJob) -> bytes`. `FinishedJob` holds the job id, the tool, the validated call arguments, the final status (`succeeded`, `failed` or `cancelled`) and the worker's output or none. The service MUST call it once when it reaps a job, MUST NOT call it for an `interrupted` job, and MUST keep the returned bytes, which are RFC 8785 canonical JSON, as the kept result with their sha256 as `resultSha256` (spec 011 FR-062, A1 to A3).
