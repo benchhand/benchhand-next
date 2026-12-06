@@ -54,6 +54,7 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | Dependency vulnerabilities | `audit` | | | | `security` workflow |
 | Prose on changed Markdown | none (`uvx slopvac`) | | | | `prose` job, pull requests only |
 | Release gate, command items ([docs/release/readiness-gate.md](release/readiness-gate.md)) | `release-gate-ci` | | | | `release-gate` workflow: pull requests that change the gate, and every release tag (`release-candidate`) |
+| Pull request title is a Conventional Commit | none (a script step) | | | | `pr-title` workflow: each pull request, again when its title is edited |
 
 The duplicates removed:
 
@@ -138,7 +139,7 @@ The tests set the length of a run. Inside `just check` they take 73 to 82 s, and
 
 ## What CI runs, and what it doesn't
 
-`ci.yml` runs on every pull request, except one that changes only `reference/**`, nightly on `main`, and on demand (`workflow_dispatch`); a push to `main` runs nothing, because it lands a squash merge of a pull request that CI already ran. Its jobs run every test with coverage (eight `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
+`ci.yml` runs on every pull request, except one that changes only `reference/**`, nightly on `main`, and on demand (`workflow_dispatch`); a push to `main` runs no CI, because it lands a squash merge of a pull request that CI already ran. Its jobs run every test with coverage (eight `tests` shards), the wheel tests (which build a wheel of each package and install it outside the checkout), the TypeScript type check and `contracts-check`; the `check` job gates on all of them. Of the last 30 runs on `main` (checked on 2026-11-28), the `check` job passed 21 times, was cancelled 8 times and failed once. For the code, CI is the full gate: it runs every recipe that `just check` runs.
 
 ### CI run time
 
@@ -168,6 +169,15 @@ What CI doesn't run:
 - The vulnerability audit, except on a lockfile or `mise.toml` change and weekly (`security.yml`).
 - `issues-sync`, `contracts-equivalence` and `reference-changes`: these are on demand, and need private files, half an hour, or the network.
 - Any workflow for a branch other than `main` until it has a pull request.
+
+### Releases
+
+The release workflows run on `main` and on tags, not on pull requests ([docs/release/candidates.md](release/candidates.md), [ADR-0027](adr/0027-release-please.md)):
+
+- `release-please.yml` runs on each push to `main`. It keeps the release PR up to date: the next candidate's `CHANGELOG.md` entry and its version in `.release-please-manifest.json`. It acts with the release app's token, so CI runs on that PR. Merging the PR makes release-please tag `rc/vX.Y.Z-rc.N` and create an unpublished prerelease.
+- `release-candidate.yml` runs on that tag. It builds and checks the candidate, adopts release-please's unpublished release, attaches the assets and publishes it.
+- `pr-title.yml` fails a pull request whose title isn't a Conventional Commit, because release-please reads only those subjects. A hold goes on a label.
+- `release-docs.yml` and `release-provenance.yml` are for stable releases (`bhn-bn3w.1`).
 
 ## Skipping regeneration when nothing changed: not done
 
