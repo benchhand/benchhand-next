@@ -268,10 +268,30 @@ def test_a_replayed_id_of_a_settled_request_is_refused_and_its_hook_runs_once(tm
 
 
 def _context(out_dir: Path) -> Context:
-    return Context(Request(2, out_dir, frozenset(), threading.Event()), lambda method, params: None)
+    return Context(
+        Request(2, out_dir, frozenset({"artifacts"}), threading.Event()), lambda method, params: None
+    )
 
 
-def test_out_path_refuses_a_leaf_symlink_wherever_it_points(tmp_path: Path) -> None:
+def _refusal(call: Any) -> BaseException | None:
+    """What ``call`` raised, or None when it returned."""
+    try:
+        call()
+    except Exception as exc:
+        return exc
+    return None
+
+
+def _write_by_open_out(ctx: Context, name: str, data: bytes = b"x") -> None:
+    with ctx.open_out(name) as handle:
+        handle.write(data)
+
+
+def _tree(folder: Path) -> list[str]:
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
+
+
+def test_a_link_at_the_leaf_or_on_the_way_is_refused_wherever_it_points(tmp_path: Path) -> None:
     out_dir, outside = tmp_path / "out", tmp_path / "outside.txt"
     out_dir.mkdir()
     (out_dir / "inside.txt").write_bytes(b"kept")
@@ -279,13 +299,147 @@ def test_out_path_refuses_a_leaf_symlink_wherever_it_points(tmp_path: Path) -> N
     (out_dir / "stays").symlink_to(out_dir / "inside.txt")
     (out_dir / "folder").symlink_to(tmp_path)
     ctx = _context(out_dir)
-    for name in ("escapes", "stays", "folder/outside.txt"):
-        with pytest.raises(RuleViolation):
-            ctx.out_path(name).write_bytes(b"x")
-    assert not outside.exists() and (out_dir / "inside.txt").read_bytes() == b"kept"
-    ctx.out_path("inside.txt").write_bytes(b"new")  # a plain file under outDir is still writable
-    ctx.out_path("fresh.txt").write_bytes(b"new")
-    assert (out_dir / "fresh.txt").read_bytes() == b"new" == (out_dir / "inside.txt").read_bytes()
+    writes = (
+        lambda name: _write_by_open_out(ctx, name),
+        lambda name: ctx.write_artifact(name, b"x", "text/plain", "report"),
+    )
+    for write in writes:
+        for name in ("escapes", "stays", "folder/outside.txt"):
+            refused = _refusal(lambda write=write, name=name: write(name))
+            assert not outside.exists() and (out_dir / "inside.txt").read_bytes() == b"kept"
+            assert isinstance(refused, RuleViolation), name
+            assert str(tmp_path) not in str(refused)  # the message names the relative name only
+    assert (out_dir / "escapes").is_symlink() and (out_dir / "stays").is_symlink()
+    _write_by_open_out(ctx, "inside.txt", b"new")  # a plain file under outDir is still writable
+    _write_by_open_out(ctx, "made/fresh.txt", b"new")  # and a missing folder is made
+    assert (out_dir / "made" / "fresh.txt").read_bytes() == b"new" == (out_dir / "inside.txt").read_bytes()
+
+
+def test_a_folder_on_the_way_that_is_a_link_is_refused_by_every_route(tmp_path: Path) -> None:
+    out_dir, outside = tmp_path / "out", tmp_path / "outside"
+    out_dir.mkdir()
+    outside.mkdir()
+    (outside / "read.txt").write_bytes(b"secret")
+    (out_dir / "sub").symlink_to(outside, target_is_directory=True)
+    ctx = _context(out_dir)
+    routes = (
+        lambda: _write_by_open_out(ctx, "sub/file.txt"),
+        lambda: ctx.write_artifact("sub/file.txt", b"x", "text/plain", "report"),
+        lambda: ctx.artifact("sub/read.txt", "text/plain", "report"),
+    )
+    for route in routes:
+        refused = _refusal(route)
+        assert _tree(outside) == ["read.txt"]
+        assert isinstance(refused, RuleViolation)
+        assert str(tmp_path) not in str(refused)
+
+
+def test_a_folder_swapped_for_a_link_after_the_name_was_checked_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out_dir, outside = tmp_path / "out", tmp_path / "outside"
+    (out_dir / "sub").mkdir(parents=True)
+    outside.mkdir()
+    real_open = os.open
+
+    def swap_then_open(*args: Any, **kwargs: Any) -> int:
+        if not (out_dir / "moved").exists():  # once, at the first open after the name was checked
+            (out_dir / "sub").rename(out_dir / "moved")
+            (out_dir / "sub").symlink_to(outside, target_is_directory=True)
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+    refused = _refusal(lambda: _context(out_dir).write_artifact("sub/file.txt", b"x", "text/plain", "report"))
+    monkeypatch.undo()
+    assert _tree(outside) == []  # nothing landed outside outDir
+    assert isinstance(refused, RuleViolation)
+
+
+def test_a_leaf_swapped_for_a_link_between_the_walk_and_the_open_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from benchhand_provider import _safe_open
+
+    out_dir, secret = tmp_path / "out", tmp_path / "secret.txt"
+    (out_dir / "sub").mkdir(parents=True)
+    (out_dir / "sub" / "read.txt").write_bytes(b"inside")
+    secret.write_bytes(b"secret")
+    real_open_leaf = _safe_open._open_leaf
+
+    def swap_then_open(folder: int, leaf: str, flags: int, mode: int) -> int:
+        target = out_dir / "sub" / leaf
+        if target.exists() and not target.is_symlink():
+            target.unlink()
+        if not target.is_symlink():
+            target.symlink_to(secret)
+        return real_open_leaf(folder, leaf, flags, mode)
+
+    monkeypatch.setattr(_safe_open, "_open_leaf", swap_then_open)
+    ctx = _context(out_dir)
+    wrote = _refusal(lambda: _write_by_open_out(ctx, "sub/out.txt"))
+    read = _refusal(lambda: ctx.artifact("sub/read.txt", "text/plain", "report"))
+    monkeypatch.undo()
+    assert secret.read_bytes() == b"secret"  # never written through the link
+    assert isinstance(wrote, RuleViolation) and isinstance(read, RuleViolation)  # nor read through it
+
+
+def test_write_artifact_renames_in_its_folder_and_a_failed_write_leaves_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import resource
+    import signal
+
+    out_dir, elsewhere = tmp_path / "out", tmp_path / "cwd"
+    out_dir.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    ctx = _context(out_dir)
+    artifact = ctx.write_artifact("sub/a.txt", b"first", "text/plain", "report")
+    assert (artifact.path, artifact.bytes) == (str(out_dir / "sub" / "a.txt"), 5)
+    assert _tree(out_dir) == ["sub", "sub/a.txt"] and _tree(elsewhere) == []
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    previous = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024, hard))  # the write past it fails with EFBIG
+    try:
+        failed = _refusal(lambda: ctx.write_artifact("sub/a.txt", b"y" * 4096, "text/plain", "report"))
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        signal.signal(signal.SIGXFSZ, previous)
+    assert isinstance(failed, OSError)
+    assert _tree(out_dir) == ["sub", "sub/a.txt"]  # no temporary file is left
+    assert (out_dir / "sub" / "a.txt").read_bytes() == b"first"
+
+
+@pytest.mark.parametrize("name", ["../escape.txt", "a//b.txt", "a/", "", "./a.txt", "/abs.txt"])
+def test_a_name_that_isnt_plain_is_refused_before_any_open(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    ctx, opened = _context(out_dir), []
+    real_open = os.open
+    monkeypatch.setattr(os, "open", lambda *args, **kwargs: opened.append(args) or real_open(*args, **kwargs))
+    absolute = name.replace("/abs.txt", str(tmp_path / "abs.txt"))
+    refusals = [
+        _refusal(lambda: ctx.out_path(absolute)),
+        _refusal(lambda: _write_by_open_out(ctx, absolute)),
+        _refusal(lambda: ctx.write_artifact(absolute, b"x", "text/plain", "report")),
+    ]
+    monkeypatch.undo()
+    assert opened == [] and _tree(tmp_path) == ["out"]
+    assert all(isinstance(refused, RuleViolation) for refused in refusals)
+    assert not any(str(tmp_path) in str(refused) for refused in refusals)
+
+
+def test_the_opener_refuses_native_windows_and_names_the_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _context(tmp_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    refused = _refusal(lambda: ctx.write_artifact("a.txt", b"x", "text/plain", "report"))
+    monkeypatch.undo()
+    assert _tree(tmp_path) == []
+    assert isinstance(refused, RuleViolation) and "benchhand mcp --container" in str(refused)
 
 
 def test_a_write_outside_out_dir_is_refused(tmp_path: Path) -> None:
@@ -571,7 +725,9 @@ def test_the_runtime_refuses_to_start_on_native_windows() -> None:
 
 def test_the_framing_and_the_validator_load_without_the_rest_of_the_runtime() -> None:
     loaded = "import sys, benchhand_provider.framing, benchhand_provider.contract; print(*sys.modules, sep=chr(10))"
-    result = subprocess.run([sys.executable, "-c", loaded], capture_output=True, text=True, check=True)
+    result = subprocess.run(
+        [sys.executable, "-c", loaded], capture_output=True, text=True, check=True, timeout=WAIT
+    )
     modules = set(result.stdout.splitlines())
     assert {"benchhand_provider.framing", "benchhand_provider.contract"} <= modules
     rest = {f"benchhand_provider.{name}" for name in ("provider", "context", "errors", "cli")}

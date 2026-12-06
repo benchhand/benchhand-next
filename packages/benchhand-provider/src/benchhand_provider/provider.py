@@ -48,7 +48,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from . import contract, framing
 from .cli import CliCommands, CliHandler
 from .context import Context, Request
-from .errors import ProtocolError, RuleViolation
+from .errors import WINDOWS_REFUSAL, ProtocolError, RuleViolation
 
 log = logging.getLogger("benchhand_provider")
 
@@ -62,12 +62,6 @@ CLI_RUN = "cli/run"
 
 EXIT_AFTER_SHUTDOWN = 0
 EXIT_OTHERWISE = 1
-
-WINDOWS_REFUSAL = (
-    "benchhand providers don't run natively on Windows. "
-    "Run benchhand through its container instead: benchhand mcp --container"
-)
-"""What the runtime prints when it refuses to start on native Windows (FR-069, research R18)."""
 
 RUNNING, REPLYING, ANSWERED = "running", "replying", "answered"
 
@@ -456,7 +450,7 @@ class Provider:
         for artifact in artifacts:
             path = Path(str(artifact.get("path", "")))
             if not path.resolve().is_relative_to(out_dir.resolve()):
-                raise RuleViolation(f"artifact {path} is not under outDir {out_dir}")
+                raise RuleViolation("an artifact path in the result is not under outDir")
 
     def _cancel(self, params: Any) -> None:
         params, found = contract.receive("CancelParams", params)

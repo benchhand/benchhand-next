@@ -16,6 +16,13 @@ from benchhand_contracts.models.provider.protocol_schema import ErrorObject
 
 from .contract import error_codes, to_wire
 
+WINDOWS_REFUSAL = (
+    "benchhand providers don't run natively on Windows. "
+    "Run benchhand through its container instead: benchhand mcp --container"
+)
+"""What the runtime prints when it refuses to start on native Windows (FR-069, research R18), and what
+its file opener raises there."""
+
 
 class RuleViolation(RuntimeError):
     """The provider tried to break its side of the protocol (FR-056), and the runtime refused.

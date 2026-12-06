@@ -12,10 +12,11 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from benchhand_contracts.models.provider.protocol_schema import Artifact, LogParams, ProgressParams
 
+from . import _safe_open
 from .contract import to_wire
 from .errors import RequestCancelled, RuleViolation
 
@@ -88,61 +89,62 @@ class Context:
         self._notify("$/log", to_wire(params))
 
     def out_path(self, name: str) -> Path:
-        """``outDir/<name>``, for a hook that writes the file itself. Raises :class:`RuleViolation` unless it
-        stays under ``outDir``, and for a name that is already a symlink, wherever it points (FR-056).
+        """``outDir/<name>``, the name of an artifact. It only returns the name: it never writes and doesn't
+        look at the file system. Raises :class:`RuleViolation` for a name that isn't a plain relative path.
 
-        It checks the path when called and can't stop a link swapped in after the check: the write follows
-        it. :meth:`write_artifact` can't be redirected that way; prefer it where the bytes are at hand."""
-        path = self._under_out_dir(name)
-        if path.is_symlink():  # with its folder under outDir, a leaf that is no link stays there too
-            raise RuleViolation(f"{path} is a symlink")
-        return path
+        Writes go through the runtime's opener, which never follows a link (FR-056): :meth:`write_artifact`
+        where the bytes are at hand, :meth:`open_out` where the hook writes the file itself."""
+        return self.out_dir.joinpath(*_safe_open.parts_of(name))
 
-    def _under_out_dir(self, name: str) -> Path:
-        """``outDir/<name>`` for a plain relative name whose folder is under ``outDir``; the leaf may be
-        anything."""
-        relative = Path(name)
-        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
-            raise RuleViolation(f"{name!r} is not a plain path under outDir")
-        path = self.out_dir / relative
-        if not path.parent.resolve().is_relative_to(self.out_dir.resolve()):
-            raise RuleViolation(f"{path} is not under outDir {self.out_dir}")
-        return path
+    def open_out(self, name: str) -> BinaryIO:
+        """Open ``outDir/<name>`` for writing, emptied, making any missing folder on the way.
+
+        No part of the name may be a link, and the leaf must be a regular file with one name or missing: the
+        opener opens each part relative to the one before without following a link, so a link swapped in
+        after a check fails the open (FR-056). Raises :class:`RuleViolation` for a refused name or a link."""
+        self.out_path(name)  # the name is refused before any open
+        with _safe_open.opened_dir(self.out_dir) as root:
+            fd = _safe_open.open_under(root, name, os.O_WRONLY | os.O_CREAT)
+        try:
+            os.ftruncate(fd, 0)
+        except BaseException:
+            os.close(fd)
+            raise
+        return os.fdopen(fd, "wb")
 
     def write_artifact(self, name: str, data: bytes, media_type: str, role: str) -> Artifact:
         """Write ``outDir/<name>`` and describe it (protocol section 6).
 
-        The bytes go to a new temporary file that is renamed onto the name, so an existing file or symlink
-        there is replaced, never written through, and concurrent writers of one name never mix their
-        bytes. Refused unless the host offered ``artifacts``."""
+        The bytes go to a new temporary file in the leaf's folder, renamed onto the name through the same
+        folder descriptor, so concurrent writers of one name never mix their bytes. A link at the name or
+        on the way to it is refused with :class:`RuleViolation`, never written through. Refused unless the
+        host offered ``artifacts``."""
         self._need_artifacts()
-        path = self._under_out_dir(name)
-        temporary = path.with_name(f".{path.name}.{self.request_id}.{threading.get_ident()}.tmp")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        descriptor = os.open(temporary, flags, 0o644)
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(data)
-            os.replace(temporary, path)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
+        path = self.out_path(name)
+        temporary = f".{path.name}.{self.request_id}.{threading.get_ident()}.tmp"
+        with _safe_open.opened_dir(self.out_dir) as root:
+            _safe_open.replace_under(root, name, data, temporary)
         return self._describe(path, data, media_type, role)
 
     def artifact(self, path: Path | str, media_type: str, role: str) -> Artifact:
         """Describe a file the hook wrote under ``outDir``, with its size and sha256 (protocol section 6).
 
-        Refused for a path outside ``outDir``, a symlink, and when the host didn't offer ``artifacts``."""
+        The file is read through the opener, so a link at it or on the way to it is refused with
+        :class:`RuleViolation` and never followed. Refused for a path outside ``outDir``, and when the host
+        didn't offer ``artifacts``. ``ValueError`` for a file that isn't a regular file."""
         self._need_artifacts()
         file = Path(path)
         if file.is_absolute():
             if not file.is_relative_to(self.out_dir):
-                raise RuleViolation(f"{file} is not under outDir {self.out_dir}")
+                raise RuleViolation("an artifact path is not under outDir")
             file = file.relative_to(self.out_dir)
-        file = self._under_out_dir(str(file))
-        if file.is_symlink() or not file.is_file():
-            raise ValueError(f"artifact {file} is not a regular file")
-        return self._describe(file, file.read_bytes(), media_type, role)
+        name = file.as_posix()
+        path = self.out_path(name)
+        with _safe_open.opened_dir(self.out_dir) as root:
+            fd = _safe_open.open_under(root, name, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as handle:
+            data = handle.read()
+        return self._describe(path, data, media_type, role)
 
     def _need_artifacts(self) -> None:
         if not self.artifacts:
