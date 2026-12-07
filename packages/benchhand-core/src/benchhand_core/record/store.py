@@ -1324,7 +1324,9 @@ class RecordTransaction:
         self.root = root
         self.recovered: list[Finding] = []
         self._lock = lock
-        self._writes: dict[str, str] = {}  # each staged text, by its resolved destination
+        self._writes: dict[
+            str, str | None
+        ] = {}  # each staged text, None for a removal, by its resolved destination
         self._named: dict[str, str] = {}  # each resolved destination, to the record path that staged it
         self._allocated: set[str] = set()
         self._stack = contextlib.ExitStack()
@@ -1373,6 +1375,19 @@ class RecordTransaction:
         if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
             raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
         self._writes[destination] = text
+
+    def remove(self, path: str) -> None:
+        """Stage the removal of the record file at `path`, resolved and refused as `write` does. Its journal entry's
+        after-state is absent, so a recovery restores the file or leaves it removed; a file that is already absent
+        stays absent."""
+        self._held()
+        if not _is_record_path(path):
+            raise ValueError("a record transaction removes record files only")
+        destination = _destination(self.root, path)
+        named = self._named.setdefault(destination, path)
+        if named != path:
+            raise _path_refused(path, f"resolves to the same file as {named}")
+        self._writes[destination] = None
 
     def allocate_decision_id(self) -> str:
         """The next free `DR-###`, chosen under the lock by the project's one allocator (`next_decision_id`),
@@ -1535,7 +1550,7 @@ def settle_journal(project: Path, lock: ProjectLock) -> list[Finding]:
 # --- writing, committing and rolling back
 
 
-def _apply(root: Path, folder: Path, writes: dict[str, str]) -> None:
+def _apply(root: Path, folder: Path, writes: dict[str, str | None]) -> None:
     """Write every staged file, `writes` by its resolved destination (`_destination`), as one transaction, under
     the project lock: journal every target's earlier bytes and after-state, replace each target, bump the
     generation, then commit by renaming the journal away (`_commit`). A failure before that rename rolls every
@@ -1555,10 +1570,10 @@ def _apply(root: Path, folder: Path, writes: dict[str, str]) -> None:
     _commit(folder, discard)
 
 
-def _journal_entry(root: Path, path: str, text: str) -> Journalled:
+def _journal_entry(root: Path, path: str, text: str | None) -> Journalled:
     """The journal entry of the target at the resolved destination `path`: its earlier bytes and the sha256 of
-    `text`, its after-state."""
-    after = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    `text`, its after-state, which is absent for a removal (`text` None)."""
+    after = None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
     return Journalled(path, resolved=True, earlier=_earlier(root, path), after_sha256=after)
 
 
@@ -1578,11 +1593,15 @@ def _earlier(root: Path, path: str) -> bytes | None:
         raise RecordError(path, _read_failure(failure)) from None
 
 
-def _write_target(root: Path, path: str, text: str) -> None:
+def _write_target(root: Path, path: str, text: str | None) -> None:
     """Replace the target at the resolved destination `path` (`_destination`) whole by `write_atomic`, which syncs
-    its folder; a folder it makes is synced into its parent (`make_dirs`)."""
+    its folder; a folder it makes is synced into its parent (`make_dirs`). A removal (`text` None) unlinks it, if
+    it is there, and syncs its folder."""
     target = _at(root, path)
     try:
+        if text is None:
+            _remove(target)
+            return
         make_dirs(target.parent)
         write_atomic(target, text.encode("utf-8"))
     except OSError as failure:
