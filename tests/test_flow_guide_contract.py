@@ -65,6 +65,13 @@ def test_a_guide_request_refuses_an_empty_field_or_an_extra_property(
         GuideRequest.model_validate(instance)
 
 
+@pytest.mark.parametrize("field", ["role", "unit"])
+def test_the_published_schema_refuses_a_null_field(field: str) -> None:
+    # An omitted field and an explicit null differ on the wire. The generated model admits null, but
+    # the middleware checks the published schema first (middleware/validation.py).
+    assert [found.pointer for found in violations(GUIDE_ID, {field: None})] == [f"/{field}"]
+
+
 def test_a_guide_tool_validates() -> None:
     instance = {"tool": "env.doctor", "note": "Run it first when a provider or FreeCAD is missing."}
 
