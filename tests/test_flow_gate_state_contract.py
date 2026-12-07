@@ -63,10 +63,12 @@ def test_a_gate_state_refuses_a_missing_required_field(field: str) -> None:
         ({"gate": "intent", "state": "pending"}, "/state"),
         ({"gate": "intent", "state": "Open"}, "/state"),
         ({"gate": "intent", "state": "open", "stage": "brief"}, ""),
+        ({"gate": "Layout Freeze", "state": "open"}, "/gate"),
+        ({"gate": "intent", "state": "open", "version": "v0"}, "/version"),
     ],
-    ids=["unknown-state", "state-case", "extra-property"],
+    ids=["unknown-state", "state-case", "extra-property", "gate-not-a-gate-id", "version-not-a-version"],
 )
-def test_a_gate_state_refuses_a_state_outside_the_enum_or_an_extra_property(
+def test_a_gate_state_refuses_a_bad_field_or_an_extra_property(
     instance: dict[str, Any], pointer: str
 ) -> None:
     assert [found.pointer for found in violations(GATE_STATE_ID, instance)] == [pointer]

@@ -4,7 +4,8 @@
 
 // The state of one flow gate (spec 001, FR-053; data-model.md, "Transition tool contracts"; lead decision
 // 001-Q7). Spec 001 owns the contract. flow/transition's TransitionPayload.gates and flow/guide's
-// GuidePayload.open_gates reference GateState and don't redefine it. No tool registers it yet.
+// GuidePayload.open_gates, neither defined yet, will reference GateState and not redefine it. No tool
+// registers it yet.
 
 import "@typespec/json-schema";
 import "../record/common.tsp";

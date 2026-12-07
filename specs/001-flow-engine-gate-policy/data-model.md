@@ -142,7 +142,7 @@ Source: `contracts/flow/transition.tsp`, namespace `Flow.Transition`, `0.1.0`, p
 | | `gates` | a `GateState` for each gate the call touched |
 | | `decisions_written` | the decision ids the call wrote, in order |
 
-Superseded by bhn-mol-g7o.11: `GateState` has its own contract, `contracts/flow/gate-state.tsp`, namespace `Flow.GateState`, `0.1.0` provisional, published as `flow/gate-state.schema.json`. `TransitionPayload.gates` refers to that schema and doesn't redefine it. The fields are unchanged: `gate` is a `Records.Common.gate_id`, `state` is one of the five values above, and the optional `version` is a `Records.Common.version`.
+Superseded by bhn-mol-g7o.11: `GateState` has its own contract, `contracts/flow/gate-state.tsp`, namespace `Flow.GateState`, `0.1.0` provisional, published as `flow/gate-state.schema.json`. `TransitionPayload.gates` will refer to that schema and not redefine it. The fields are unchanged: `gate` is a `Records.Common.gate_id`, `state` is one of the five values in the history table below, and the optional `version` is a `Records.Common.version`.
 
 History: these rows listed `GateState` in this table, under `contracts/flow/transition.tsp`:
 
