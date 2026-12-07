@@ -90,7 +90,7 @@ def current_branch(root: Path, *, environ: Mapping[str, str] = os.environ) -> st
     Raises `GitUnavailable` when git can't answer. `root` is resolved once, so a project opened through a
     link is judged by the repository it lives in."""
     try:
-        resolved = root.resolve()
+        resolved = root.resolve(strict=True)
     except (OSError, RuntimeError):
         raise GitUnavailable("the project folder can't be resolved") from None
     if _is_confirmed_non_repository(resolved, environ):
@@ -107,7 +107,7 @@ def _run_git(root: Path, environ: Mapping[str, str]) -> ProbeResult:
         return run_probe(command, limits, dict(environ))
     except FileNotFoundError:
         raise GitUnavailable("git is not installed") from None
-    except OSError:
+    except (OSError, RuntimeError):  # RuntimeError: the output reader thread could not start
         raise GitUnavailable("git could not be run") from None
 
 

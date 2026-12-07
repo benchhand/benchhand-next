@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.storage import git
@@ -267,3 +268,32 @@ def test_a_submodule_resolves_its_own_branch(tmp_path: Path) -> None:
     assert check_main_line(checkout, "subline").allowed
     assert _codes(checkout, "main") == [NOT_MAIN_LINE]
     assert check_main_line(superproject, "main").allowed
+
+
+def test_a_reader_thread_that_cannot_start_is_unavailable_and_git_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #245 review r2: the host can't start the output reader. The seal check refuses as unavailable, and
+    the git it started is killed and reaped rather than left running."""
+    import threading
+
+    from benchhand_core.env import probe
+
+    started: list[subprocess.Popen[Any]] = []
+    popen = subprocess.Popen
+
+    def tracked(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+        process = popen(*args, **kwargs)
+        started.append(process)
+        return process
+
+    def refuse(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    repository = _repository(tmp_path / "repo")
+    monkeypatch.setattr(probe.subprocess, "Popen", tracked)
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+
+    assert _codes(repository, "main") == [GIT_UNAVAILABLE]
+    [process] = started
+    assert process.returncode is not None

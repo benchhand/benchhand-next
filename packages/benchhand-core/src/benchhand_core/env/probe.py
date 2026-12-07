@@ -141,8 +141,8 @@ def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[
         args=(process.stdout.fileno(), process.stderr.fileno(), limits.max_output_bytes + 1, output),
         daemon=True,
     )
-    reader.start()
     try:
+        reader.start()  # inside the try: a thread that can't start still ends the child
         reader.join(limits.timeout_s)
         if reader.is_alive():
             return ProbeResult(ProbeOutcome.timeout)
@@ -198,7 +198,8 @@ def _end(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
         process.wait(_REAP_S)
     except subprocess.TimeoutExpired:
         process.kill()
-    reader.join(_REAP_S)
+    if reader.ident is not None:  # a reader that never started has nothing to join
+        reader.join(_REAP_S)
     if not reader.is_alive():
         for pipe in (process.stdout, process.stderr):
             if pipe is not None:
