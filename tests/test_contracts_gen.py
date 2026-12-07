@@ -702,10 +702,13 @@ def test_both_validators_refuse_a_lone_surrogate_at_the_same_place(tmp_path: Pat
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
-    # Python writes the lone surrogate in a key as U+FFFD, so the pointer is text a finding can carry.
+    # Python ends the pointer at the object that holds a key with a lone surrogate, so the pointer is text a
+    # finding can carry and names no member the instance lacks.
     for stem, fragment, instance, pointer in LONE_SURROGATE_CASES:
         found = violations(f"{CONTRACTS_BASE}{stem}.schema.json{fragment}", instance)
-        written = pointer.replace("\ud800", "\ufffd")
+        written = (
+            pointer[: pointer.rindex("/", 0, pointer.index("\ud800"))] if "\ud800" in pointer else pointer
+        )
         assert [(violation.pointer, violation.message) for violation in found] == [(written, "i-json")]
 
 
