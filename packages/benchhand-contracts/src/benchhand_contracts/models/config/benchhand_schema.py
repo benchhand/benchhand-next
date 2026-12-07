@@ -148,22 +148,6 @@ class AssemblySettings(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    max_occurrences: Annotated[int, Field(ge=1)] = 5000
-    """
-    The most part occurrences one assembly may hold (spec 006, FR-055)
-    """
-    max_subassemblies: Annotated[int, Field(ge=1)] = 1000
-    """
-    The most subassemblies one assembly may hold (spec 006, FR-055)
-    """
-    max_steps: Annotated[int, Field(ge=1)] = 2000
-    """
-    The most steps one assembly may hold (spec 006, FR-055)
-    """
-    max_retained_by_ids: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most retained-by ids one assembly may hold (spec 006, FR-055)
-    """
     max_depth: Annotated[int, Field(ge=1)] = 32
     """
     How many levels of subassemblies one assembly may nest (spec 006, FR-055)
