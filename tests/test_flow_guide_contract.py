@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_contracts.models.flow.guide_schema import GuideRequest, GuideTool
+from benchhand_contracts.models.flow.guide_schema import BenchhandGuideRequestProvisional as GuideRequest
+from benchhand_contracts.models.flow.guide_schema import GuideTool
 from pydantic import ValidationError
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
