@@ -6,11 +6,7 @@
  */
 export interface BenchhandConfig {
   providers?: BenchhandProviderSettingsProvisional;
-  doctor?: DoctorSettings;
-  setup?: SetupSettings;
-  rules?: RulesSettings;
   flow?: FlowSettings;
-  cel?: CelLimits;
   storage?: StorageSettings;
   jobs?: JobSettings;
   assembly?: AssemblySettings;
@@ -23,9 +19,9 @@ export interface BenchhandConfig {
  */
 export interface BenchhandProviderSettingsProvisional {
   /**
-   * The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
+   * The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest, which loads as its path. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
    *
-   * Items: A manifest file a settings file lists: its relative path alone, or pinned to the bytes the user reviewed
+   * Items: A manifest file a settings file lists: its path alone, or a PinnedManifest
    *
    * This interface was referenced by `BenchhandProviderSettingsProvisional`'s JSON-Schema
    * via the `definition` "ProviderManifestEntry".
@@ -53,7 +49,7 @@ export interface BenchhandProviderSettingsProvisional {
   long_hook_timeout_s?: number;
 }
 /**
- * A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused
+ * A manifest entry with a sha256, kept so files written before the pin was dropped still parse. The entry is read as its path and the sha256 is ignored: benchhand doesn't compare it with the manifest's bytes. It authorizes only in the user's own file, as a plain path there does
  *
  * This interface was referenced by `BenchhandProviderSettingsProvisional`'s JSON-Schema
  * via the `definition` "PinnedManifest".
@@ -64,60 +60,9 @@ export interface PinnedManifest {
    */
   path: string;
   /**
-   * The SHA-256 of the manifest bytes the user reviewed
+   * The SHA-256 of the manifest bytes, ignored
    */
   sha256: string;
-}
-/**
- * The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066)
- */
-export interface DoctorSettings {
-  /**
-   * How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
-   */
-  probe_timeout_s?: number;
-  /**
-   * The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
-   */
-  probe_max_output_bytes?: number;
-}
-/**
- * The setup table, the bounds of the managed download and its extraction (spec 009, FR-068)
- */
-export interface SetupSettings {
-  /**
-   * How long the managed download may take, in seconds (FR-068)
-   */
-  download_timeout_s?: number;
-  /**
-   * The most bytes the managed download may fetch (FR-068)
-   */
-  download_max_bytes?: number;
-  /**
-   * The most bytes the extraction of a download may write (FR-068)
-   */
-  extract_max_bytes?: number;
-  /**
-   * The most archive entries the extraction of a download may write (FR-068)
-   */
-  extract_max_entries?: number;
-}
-/**
- * The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069)
- */
-export interface RulesSettings {
-  /**
-   * The most directory entries the walk of rules compile may visit under its root (FR-069)
-   */
-  max_walk_entries?: number;
-  /**
-   * How many levels below its root the walk of rules compile may descend (FR-069)
-   */
-  max_walk_depth?: number;
-  /**
-   * The most rule lists one run of rules compile may compile (FR-069)
-   */
-  max_lists?: number;
 }
 /**
  * The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)
@@ -155,43 +100,6 @@ export interface FlowSettings {
    * The most packets the issue view holds (spec 001, FR-067)
    */
   max_view_packets?: number;
-}
-/**
- * The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown
- */
-export interface CelLimits {
-  /**
-   * The largest rule-list source, in bytes
-   */
-  max_source_bytes?: number;
-  /**
-   * The largest bundle, manifest or descriptor set, in bytes
-   */
-  max_artifact_bytes?: number;
-  /**
-   * The deepest JSON nesting the pipeline reads
-   */
-  max_json_depth?: number;
-  /**
-   * The deepest expression nesting the pipeline checks
-   */
-  max_expression_depth?: number;
-  /**
-   * The longest one compile may run, in seconds
-   */
-  compile_timeout_seconds?: number;
-  /**
-   * The most the compile tool may write to its output, in bytes
-   */
-  max_output_bytes?: number;
-  /**
-   * The most the compile tool may write to its error stream, in bytes
-   */
-  max_error_bytes?: number;
-  /**
-   * The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's message
-   */
-  max_authored_text_bytes?: number;
 }
 /**
  * The storage table, the bounds of project storage (spec 003, research R18)
@@ -274,57 +182,6 @@ export interface AuditSettings {
    * Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day
    */
   rotate_bytes?: number;
-}
-/**
- * The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
- */
-export interface DoctorSettings1 {
-  /**
-   * How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
-   */
-  probe_timeout_s?: number;
-  /**
-   * The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
-   */
-  probe_max_output_bytes?: number;
-}
-/**
- * The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
- */
-export interface SetupSettings1 {
-  /**
-   * How long the managed download may take, in seconds (FR-068)
-   */
-  download_timeout_s?: number;
-  /**
-   * The most bytes the managed download may fetch (FR-068)
-   */
-  download_max_bytes?: number;
-  /**
-   * The most bytes the extraction of a download may write (FR-068)
-   */
-  extract_max_bytes?: number;
-  /**
-   * The most archive entries the extraction of a download may write (FR-068)
-   */
-  extract_max_entries?: number;
-}
-/**
- * The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
- */
-export interface RulesSettings1 {
-  /**
-   * The most directory entries the walk of rules compile may visit under its root (FR-069)
-   */
-  max_walk_entries?: number;
-  /**
-   * How many levels below its root the walk of rules compile may descend (FR-069)
-   */
-  max_walk_depth?: number;
-  /**
-   * The most rule lists one run of rules compile may compile (FR-069)
-   */
-  max_lists?: number;
 }
 /**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)

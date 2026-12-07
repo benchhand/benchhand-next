@@ -432,11 +432,10 @@ def test_result_retrieve_gets_the_project_and_session_from_the_context(
 
 @pytest.mark.parametrize(
     ("tool_name", "command"),
-    # spec 009, FR-008: `setup`, `policy set` and `provider trust` are its admin commands.
+    # spec 009, FR-008: `setup` and `policy set` are its admin commands.
     [
         ("policy.set", "benchhand policy set"),
         ("setup", "benchhand setup"),
-        ("provider.trust", "benchhand provider trust"),
     ],
 )
 def test_the_admin_command_is_the_cli_name_in_spec_009(tool_name: str, command: str) -> None:

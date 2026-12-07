@@ -66,7 +66,7 @@ const configSetTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name */
 @summary("benchhand limit list, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/config/limits.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 model LimitList {
   /** One entry per limit, sorted by name */
@@ -168,39 +168,28 @@ enum LimitSource {
   cli,
 }
 
-/** A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s */
+/** A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s */
 @extension("x-inline", true)
 @pattern("^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$")
 scalar LimitName extends string;
 
 @@example(LimitListInput, #{});
-@@example(LimitGetInput, #{ name: "doctor.probe_timeout_s" });
+@@example(LimitGetInput, #{ name: "providers.hook_timeout_s" });
 @@example(
   LimitSetInput,
-  #{ name: "setup.download_timeout_s", value: 3600, target: "user" }
+  #{ name: "providers.long_hook_timeout_s", value: 7200, target: "user" }
 );
 @@example(
   LimitSetInput,
-  #{ name: "doctor.probe_timeout_s", value: 3, target: "project" }
+  #{ name: "providers.hook_timeout_s", value: 120, target: "project" }
 );
 @@example(
   LimitList,
   #{
     limits: #[
       #{
-        name: "doctor.probe_timeout_s",
-        owner: "009",
-        value: 3,
-        default: 5,
-        minimum: 1,
-        ceiling: 80,
-        unit: LimitUnit.seconds,
-        source: LimitSource.project,
-        file: "~/projects/lamp/benchhand.toml",
-      },
-      #{
-        name: "rules.max_walk_depth",
-        owner: "009",
+        name: "assembly.max_depth",
+        owner: "006",
         value: 64,
         default: 32,
         minimum: 1,
@@ -209,25 +198,36 @@ scalar LimitName extends string;
         source: LimitSource.cli,
       },
       #{
-        name: "setup.download_timeout_s",
-        owner: "009",
-        value: 3600,
-        default: 1800,
+        name: "flow.max_view_packets",
+        owner: "001",
+        value: 200,
+        default: 200,
         minimum: 1,
-        ceiling: 28800,
+        ceiling: 3200,
+        unit: LimitUnit.entries,
+        source: LimitSource.default,
+      },
+      #{
+        name: "providers.hook_timeout_s",
+        owner: "010",
+        value: 120,
+        default: 300,
+        minimum: 1,
+        ceiling: 4800,
+        unit: LimitUnit.seconds,
+        source: LimitSource.project,
+        file: "~/projects/lamp/benchhand.toml",
+      },
+      #{
+        name: "providers.long_hook_timeout_s",
+        owner: "010",
+        value: 7200,
+        default: 3600,
+        minimum: 1,
+        ceiling: 57600,
         unit: LimitUnit.seconds,
         source: LimitSource.user,
         file: "~/.config/benchhand/benchhand.toml",
-      },
-      #{
-        name: "setup.extract_max_entries",
-        owner: "009",
-        value: 200000,
-        default: 200000,
-        minimum: 1,
-        ceiling: 3200000,
-        unit: LimitUnit.entries,
-        source: LimitSource.default,
       }
     ],
   }

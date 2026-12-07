@@ -31,7 +31,7 @@ The spec has no open clarification. Each entry records a design decision, the re
   - the managed root moves from the macOS cache folder to the user data folder (R4);
   - Windows, the Intel Mac and the `7z` and `zip` archive kinds go (R5);
   - the probe's own `DoctorFinding` model gives way to `env/doctor`'s fields;
-  - the download bounds read spec 009's registry;
+  - the download bounds are the fixed constants of `benchhand_core.env.limits` (superseded by security cut S24: they once read spec 009's registry);
   - the module list is FR-039's base cases: Part, TechDraw and Assembly, where the prior list had `Import` in place of `Assembly`.
 - **Alternatives**: rewrite from the spec alone. That loses tested security fixes.
 
@@ -154,7 +154,7 @@ Not ported:
 
 *Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
 
-- **Decision**: F1 registers the four entries of FR-040 in spec 009's registry, with `project may raise` false and ceilings of 16 times the default (ADR-0024 decision 7). F3 reads spec 009's `setup.download_timeout_s` and `setup.download_max_bytes` entries, which spec 009 registers (`bhn-9ljy`), and holds the extraction caps as fixed constants (009 FR-068; ADR-0026). F5 registers no limit of its own, because the hook deadlines are spec 010's.
+- **Decision**: F1 registers the four entries of FR-040 in spec 009's registry, with `project may raise` false and ceilings of 16 times the default (ADR-0024 decision 7). F3 holds the download and extraction bounds as the fixed constants of spec 009 (`benchhand_core.env.limits`; 009 FR-068; ADR-0026; security cut S24). The keys `setup.download_timeout_s` and `setup.download_max_bytes` are retired and no registry entry holds them (earlier text read them from spec 009's registry, `bhn-9ljy`). F5 registers no limit of its own, because the hook deadlines are spec 010's.
 - **Rationale**: ADR-0024 decisions 2, 5 and 7.
 - **Alternatives**: hook-level deadlines for each job. They would double spec 010's timers.
 

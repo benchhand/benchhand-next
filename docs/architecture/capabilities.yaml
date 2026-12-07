@@ -5030,15 +5030,6 @@ cli:
     source:
       kind: plan
       ref: specs/009-cli-setup-doctor/spec.md:728
-  - name: provider trust
-    capability: provider-host
-    status: planned
-    phase: 4
-    access: admin
-    role: admin
-    source:
-      kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:610
   - name: policy get
     capability: gate-policy
     status: planned

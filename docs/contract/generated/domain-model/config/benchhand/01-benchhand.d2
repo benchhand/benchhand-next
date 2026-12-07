@@ -9,41 +9,13 @@ direction: right
     label: "benchhand  «document»"
     shape: sql_table
     "providers": "settings"
-    "doctor": "DoctorSettings"
-    "setup": "SetupSettings"
-    "rules": "RulesSettings"
     "flow": "FlowSettings"
-    "cel": "CelLimits"
     "storage": "StorageSettings"
     "jobs": "JobSettings"
     "assembly": "AssemblySettings"
     "record": "RecordSettings"
     "chain": "ChainSettings"
     "audit": "AuditSettings"
-  }
-  "config_benchhand__DoctorSettings": {
-    class: owned
-    label: "DoctorSettings  «type»"
-    shape: sql_table
-    "probe_timeout_s": "integer"
-    "probe_max_output_bytes": "integer"
-  }
-  "config_benchhand__SetupSettings": {
-    class: owned
-    label: "SetupSettings  «type»"
-    shape: sql_table
-    "download_timeout_s": "integer"
-    "download_max_bytes": "integer"
-    "extract_max_bytes": "integer"
-    "extract_max_entries": "integer"
-  }
-  "config_benchhand__RulesSettings": {
-    class: owned
-    label: "RulesSettings  «type»"
-    shape: sql_table
-    "max_walk_entries": "integer"
-    "max_walk_depth": "integer"
-    "max_lists": "integer"
   }
   "config_benchhand__FlowSettings": {
     class: owned
@@ -84,11 +56,6 @@ direction: right
     "max_arguments_depth": "integer"
   }
 }
-"stub__cel_settings__CelLimits": {
-  class: stub
-  label: "CelLimits\n(cel/settings)"
-  link: "../../cel/settings/01-settings.svg"
-}
 "stub__jobs_job__JobSettings": {
   class: stub
   label: "JobSettings\n(jobs/job)"
@@ -106,11 +73,7 @@ direction: right
 }
 
 "aggregate__config_benchhand"."config_benchhand"."providers" -> "stub__provider_settings": "providers [0..1]" { class: association }
-"aggregate__config_benchhand"."config_benchhand"."doctor" -> "aggregate__config_benchhand"."config_benchhand__DoctorSettings": "doctor [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."setup" -> "aggregate__config_benchhand"."config_benchhand__SetupSettings": "setup [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."rules" -> "aggregate__config_benchhand"."config_benchhand__RulesSettings": "rules [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."flow" -> "aggregate__config_benchhand"."config_benchhand__FlowSettings": "flow [0..1]" { class: composition }
-"aggregate__config_benchhand"."config_benchhand"."cel" -> "stub__cel_settings__CelLimits": "cel [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."storage" -> "aggregate__config_benchhand"."config_benchhand__StorageSettings": "storage [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."jobs" -> "stub__jobs_job__JobSettings": "jobs [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."assembly" -> "aggregate__config_benchhand"."config_benchhand__AssemblySettings": "assembly [0..1]" { class: composition }

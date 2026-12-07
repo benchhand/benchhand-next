@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
-from benchhand_contracts.models.cel.settings_schema import BenchhandCelSettingsProvisional
+from benchhand_contracts.models.config.benchhand_schema import AssemblySettings
 from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
 from benchhand_core.config import (
     SETTINGS_INVALID_VALUE,
@@ -51,12 +51,13 @@ HOOK = LimitEntry(
     unit=LimitUnit.seconds,
 )
 """Default 300 and minimum 1 from the generated field, so the derived ceiling is 4800."""
-JSON_DEPTH = LimitEntry(
-    name="cel.max_json_depth",
-    owner="002",
-    settings=BenchhandCelSettingsProvisional,
+ASSEMBLY_DEPTH = LimitEntry(
+    name="assembly.max_depth",
+    owner="006",
+    settings=AssemblySettings,
     unit=LimitUnit.levels,
 )
+"""A depth entry: default 32 and minimum 1 from the generated field, so the derived ceiling is the depth ceiling."""
 
 
 def _registry(*entries: LimitEntry) -> LimitRegistry:
@@ -314,7 +315,7 @@ def test_the_units_are_the_six_of_adr_0024_and_the_two_the_moved_limits_count() 
 
 def test_an_entry_takes_its_default_and_minimum_from_the_owner_field() -> None:
     assert (HOOK.default, HOOK.minimum, HOOK.ceiling) == (300, 1, 4800)
-    assert (JSON_DEPTH.default, JSON_DEPTH.minimum, JSON_DEPTH.ceiling) == (64, 1, 256)
+    assert (ASSEMBLY_DEPTH.default, ASSEMBLY_DEPTH.minimum, ASSEMBLY_DEPTH.ceiling) == (32, 1, 256)
     assert replace(HOOK, stated_ceiling=1000).ceiling == 1000
 
 
@@ -323,7 +324,7 @@ def test_the_derived_ceilings_move_with_the_constants(monkeypatch: pytest.Monkey
     monkeypatch.setattr(limits_module, "DEFAULT_CEILING_FACTOR", 4)
     monkeypatch.setattr(limits_module, "DEPTH_CEILING", 128)
 
-    assert (HOOK.ceiling, JSON_DEPTH.ceiling, stated.ceiling) == (1200, 128, 1000)
+    assert (HOOK.ceiling, ASSEMBLY_DEPTH.ceiling, stated.ceiling) == (1200, 128, 1000)
 
 
 @pytest.mark.parametrize(
@@ -340,58 +341,6 @@ def test_an_entry_that_breaks_its_shape_is_refused(changes: dict[str, object], p
         replace(HOOK, **changes)
 
 
-SPEC_009_LIMITS = {
-    "doctor.probe_timeout_s": (5, 1, 80, LimitUnit.seconds),
-    "doctor.probe_max_output_bytes": (65_536, 1, 1_048_576, LimitUnit.bytes),
-    "setup.download_timeout_s": (1800, 1, 28_800, LimitUnit.seconds),
-    "setup.download_max_bytes": (2_147_483_648, 1, 34_359_738_368, LimitUnit.bytes),
-    "setup.extract_max_bytes": (8_589_934_592, 1, 137_438_953_472, LimitUnit.bytes),
-    "setup.extract_max_entries": (200_000, 1, 3_200_000, LimitUnit.entries),
-    "rules.max_walk_entries": (10_000, 1, 160_000, LimitUnit.entries),
-    "rules.max_walk_depth": (32, 1, 256, LimitUnit.levels),
-    "rules.max_lists": (256, 1, 4096, LimitUnit.entries),
-}
-"""Research R16's table: each limit's default, minimum, ceiling and unit."""
-
-
-def _spec_009_entries() -> tuple[LimitEntry, ...]:
-    """Spec 009's entries, read through the module's ``REGISTRY`` alone, which loads its owners."""
-    return tuple(entry for entry in limits_module.REGISTRY.entries() if entry.owner == "009")
-
-
-def test_spec_009_registers_the_nine_limits_of_research_r16() -> None:
-    registered = {entry.name: entry for entry in _spec_009_entries()}
-
-    assert set(registered) == set(SPEC_009_LIMITS)
-    for name, expected in SPEC_009_LIMITS.items():
-        entry = registered[name]
-        assert (entry.default, entry.minimum, entry.ceiling, entry.unit) == expected, name
-
-
-def test_spec_009_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path) -> None:
-    registry = _registry(*_spec_009_entries())
-    user = "[setup]\ndownload_timeout_s = 3600\n"
-    project = "[doctor]\nprobe_timeout_s = 0\n\n[rules]\nmax_walk_depth = 64\nmax_lists = 8\n"
-    loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
-    resolved = resolve_limits(loaded.layers, registry=registry)
-
-    assert loaded.findings == (), "the loader leaves each registered limit's minimum to the registry"
-    assert [(f.code, f.pointer) for f in resolved.findings] == [
-        (SETTINGS_LIMIT_OUT_OF_RANGE, "/doctor/probe_timeout_s"),
-    ]
-    values = resolved.values
-    assert values["setup.download_timeout_s"] == LimitValue(
-        "setup.download_timeout_s", 3600, LimitSource.user, USER_DISPLAY
-    )
-    assert values["doctor.probe_timeout_s"] == LimitValue("doctor.probe_timeout_s", 5, LimitSource.default)
-    assert values["rules.max_walk_depth"] == LimitValue(
-        "rules.max_walk_depth", 64, LimitSource.project, "benchhand.toml"
-    )
-    assert values["rules.max_lists"] == LimitValue(
-        "rules.max_lists", 8, LimitSource.project, "benchhand.toml"
-    )
-
-
 MOVED_LIMITS = {
     # spec 001, research R19
     "flow.max_file_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes),
@@ -402,15 +351,6 @@ MOVED_LIMITS = {
     "flow.settled_retention_days": (14, 1, 224, LimitUnit.days),
     "flow.escalate_after_attempts": (3, 1, 48, LimitUnit.attempts),
     "flow.max_view_packets": (200, 1, 3200, LimitUnit.entries),
-    # spec 002, research R20
-    "cel.max_source_bytes": (262_144, 1, 4_194_304, LimitUnit.bytes),
-    "cel.max_artifact_bytes": (4_194_304, 1, 67_108_864, LimitUnit.bytes),
-    "cel.max_json_depth": (64, 1, 256, LimitUnit.levels),
-    "cel.max_expression_depth": (64, 1, 256, LimitUnit.levels),
-    "cel.compile_timeout_seconds": (10, 1, 160, LimitUnit.seconds),
-    "cel.max_output_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes),
-    "cel.max_error_bytes": (65_536, 1, 1_048_576, LimitUnit.bytes),
-    "cel.max_authored_text_bytes": (1024, 1, 16_384, LimitUnit.bytes),
     # spec 003, research R18
     "storage.max_path_bytes": (4096, 1, 4096, LimitUnit.bytes),
     # spec 004, research R21

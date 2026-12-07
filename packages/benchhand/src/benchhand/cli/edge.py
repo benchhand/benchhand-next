@@ -34,6 +34,7 @@ import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
     REGISTRY,
     SETTINGS_LIMIT_NOT_APPLIED,
@@ -425,11 +426,27 @@ def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
     _print_limit_findings(edge.limits.findings)
 
 
+_NOTICES = {
+    SETTINGS_PROVIDER_PIN_IGNORED: (
+        "pins a provider manifest, but the pin is no longer checked, so the entry loads as its path"
+    ),
+}
+"""The fixed text of each info notice of the loader, by its code, which the edge prints in place of the generic
+line: a pinned manifest isn't a setting that takes its default (security cut S20)."""
+
+
 def _print_load_findings(findings: Sequence[Finding]) -> None:
-    settings = [finding for finding in findings if finding.action is None]
+    """Print each finding with a fix, then each info notice the edge knows (``_NOTICES``) in its fixed text, then
+    one line per other setting the loader couldn't use. Every line is fixed text (FR-065)."""
+    notices = [finding for finding in findings if finding.action is None and finding.code in _NOTICES]
+    settings = [finding for finding in findings if finding.action is None and finding not in notices]
     for finding in findings:
         if finding.action is not None:
             _print_with_fix(finding)
+    for finding in notices:
+        typer.echo(
+            f"info {finding.code}: the {_whose(finding)} {CONFIG_FILE} {_NOTICES[finding.code]}", err=True
+        )
     for finding in settings:
         typer.echo(
             f"{finding.severity.value} {finding.code}: the {_whose(finding)} {CONFIG_FILE} has a setting benchhand "
@@ -507,7 +524,7 @@ def require_default_limits(edge: Edge, argv: Sequence[str]) -> None:
     ``LIMITLESS_COMMANDS``, such as ``version``, reads no limit and is exempt too."""
     # STUB(bhn-ut5o): each consumer reads its entry's default, not its resolved value, so a run that sets a limit
     # is refused rather than run with a value it would silently ignore. This check goes when the consumers read it.
-    # The reporter runs no consumer today; doctor's own probes must read their resolved doctor.* limits when they land.
+    # The reporter runs no consumer today. Doctor's probes use the fixed bounds of benchhand_core.env.limits.
     if reports_config(argv) or command_word(argv) in LIMITLESS_COMMANDS:
         return
     defaults = {entry.name: entry.default for entry in REGISTRY.entries()}

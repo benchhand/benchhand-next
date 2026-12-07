@@ -143,6 +143,19 @@ ignore_names = [
   "JOB_HANDLE_MAX_BYTES",
   # Spec 002's manifest type check (contracts_gen/cel_scopes.py); CP-3 calls it on each manifest once bhn-5hf lands.
   "check_declared_types",
+  # Spec 002's compile bounds (benchhand_core/cel/limits.py, FR-048 and FR-049); the compile pipeline reads them once
+  # it is built, and ADR-0024 records their fixed values.
+  "MAX_EXPRESSION_DEPTH",
+  "COMPILE_TIMEOUT_SECONDS",
+  "MAX_OUTPUT_BYTES",
+  "MAX_ERROR_BYTES",
+  "MAX_AUTHORED_TEXT_BYTES",
+  # Spec 009's download and extraction bounds (benchhand_core/env/limits.py, FR-068); the managed download reads
+  # them once it is built, and ADR-0024 records their fixed values.
+  "DOWNLOAD_TIMEOUT_S",
+  "DOWNLOAD_MAX_BYTES",
+  "EXTRACT_MAX_BYTES",
+  "EXTRACT_MAX_ENTRIES",
 ]
 
 [tool.coverage.run]

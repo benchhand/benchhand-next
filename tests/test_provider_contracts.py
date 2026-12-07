@@ -135,9 +135,9 @@ DUPLICATE_SELECT = {"select": ["solver-casadi", "kernel-local", "solver-casadi"]
 model doesn't check, so the loader, which validates against the schema, refuses it."""
 
 
-def test_the_settings_contract_is_provisional_at_0_2_0() -> None:
+def test_the_settings_contract_is_provisional_at_0_2_1() -> None:
     published = _published()
-    assert (published["x-version"], published["x-status"]) == ("0.2.0", "provisional")
+    assert (published["x-version"], published["x-status"]) == ("0.2.1", "provisional")
 
 
 def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
