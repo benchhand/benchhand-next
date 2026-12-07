@@ -685,7 +685,7 @@ LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
 
 
 @needs_node
-def test_both_validators_refuse_a_lone_surrogate_at_the_same_pointer(tmp_path: Path) -> None:
+def test_both_validators_refuse_a_lone_surrogate_at_the_same_place(tmp_path: Path) -> None:
     cases = []
     for stem, fragment, instance, _ in LONE_SURROGATE_CASES:
         name = "validate" + fragment.removeprefix("#/$defs/")
@@ -702,9 +702,14 @@ def test_both_validators_refuse_a_lone_surrogate_at_the_same_pointer(tmp_path: P
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
+    # Python ends the pointer at the object that holds a key with a lone surrogate, so the pointer is text a
+    # finding can carry and names no member the instance lacks.
     for stem, fragment, instance, pointer in LONE_SURROGATE_CASES:
         found = violations(f"{CONTRACTS_BASE}{stem}.schema.json{fragment}", instance)
-        assert [(violation.pointer, violation.message) for violation in found] == [(pointer, "i-json")]
+        written = (
+            pointer[: pointer.rindex("/", 0, pointer.index("\ud800"))] if "\ud800" in pointer else pointer
+        )
+        assert [(violation.pointer, violation.message) for violation in found] == [(written, "i-json")]
 
 
 def test_a_lone_surrogate_in_a_patterned_field_is_a_violation_not_a_crash() -> None:

@@ -444,7 +444,13 @@ def test_a_reason_code_other_than_the_first_finding_code_is_refused() -> None:
     with pytest.raises(ContractRefusal) as refused:
         AuditEntry.model_validate(entry)
     assert refused.value.errors() == [
-        {"pointer": "/reason_code", "schema_path": "", "rule": "first of finding_codes", "missing": None}
+        {
+            "pointer": "/reason_code",
+            "schema_path": "",
+            "rule": "first of finding_codes",
+            "missing": None,
+            "quote": None,
+        }
     ]
 
 

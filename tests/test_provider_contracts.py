@@ -64,21 +64,23 @@ class Refused(NamedTuple):
 REFUSED = {
     "timeout-key-with-a-space": Refused(
         {"timeouts": {"solver solve": 60}},
-        "/timeouts",
+        "/timeouts/solver solve",
         f"{SETTINGS}#/properties/timeouts/propertyNames/pattern",
     ),
     "timeout-key-with-an-uppercase-method": Refused(
         {"timeouts": {"solver/Solve": 60}},
-        "/timeouts",
+        "/timeouts/solver~1Solve",
         f"{SETTINGS}#/properties/timeouts/propertyNames/pattern",
     ),
     "timeout-key-with-an-uppercase-provider": Refused(
         {"timeouts": {"Solver-casadi:solver/solve": 60}},
-        "/timeouts",
+        "/timeouts/Solver-casadi:solver~1solve",
         f"{SETTINGS}#/properties/timeouts/propertyNames/pattern",
     ),
     "timeout-key-without-a-hook-id": Refused(
-        {"timeouts": {"solver": 60}}, "/timeouts", f"{SETTINGS}#/properties/timeouts/propertyNames/pattern"
+        {"timeouts": {"solver": 60}},
+        "/timeouts/solver",
+        f"{SETTINGS}#/properties/timeouts/propertyNames/pattern",
     ),
     "timeout-of-zero": Refused(
         {"timeouts": {"solver/solve": 0}},

@@ -96,7 +96,6 @@ from benchhand_core.record.errors import (
     RecordTooLargeError,
     RecordTransactionError,
     RecordVersionError,
-    ValueFreeViolation,
     WorkLimit,
 )
 from benchhand_core.record.finding import Finding, info
@@ -497,7 +496,7 @@ def _matrix_row(index: int, row: KeyedRow, table: KeyedCsv, errors: list[RecordE
     kept = [violation for violation in found if not _header_caused(violation, table)]
     model = None
     if kept:
-        shown: list[ContractViolation] = [_value_free(index, violation, row.cells) for violation in kept]
+        shown = [_at_row(index, violation) for violation in kept]
         errors.append(RecordSchemaError(spec.path, shown))
     elif not found:
         try:
@@ -560,23 +559,17 @@ def _named_columns(rule: Any) -> set[str]:
     return named.union(*(_named_columns(value) for value in rule.values()))
 
 
-def _value_free(index: int, violation: ContractViolation, cells: dict[str, Any]) -> ValueFreeViolation:
-    """`violation` at its row, with a message that quotes no cell: the column it is in, or for a `required` rule
-    the column the row lacks. The schema location names the rule."""
-    column = _column(violation.pointer)
-    if column is not None:
-        message = f"the {column} cell breaks the row contract"
-    elif violation.schema_path.endswith("/required"):
-        required = _rule(violation.schema_path) or []
-        lacking = [
-            name for name in required if cells.get(name) is None and violation.message.startswith(f"'{name}'")
-        ]
-        message = f"the row lacks its {lacking[0]}" if lacking else "the row lacks a column its result needs"
-    else:
-        message = "the row breaks the row contract"
-    return ValueFreeViolation(
-        violation.schema_id, f"/{index}{violation.pointer}", violation.schema_path, message
+def _at_row(index: int, violation: ContractViolation) -> ContractViolation:
+    """`violation` with its pointer from the matrix's root, the row's index ahead of the column."""
+    at = ContractViolation(
+        violation.schema_id,
+        f"/{index}{violation.pointer}",
+        violation.schema_path,
+        violation.message,
+        violation.missing,
     )
+    at.quote = violation.quote
+    return at
 
 
 def read_decision(root: Path, file_name: str) -> Decision:

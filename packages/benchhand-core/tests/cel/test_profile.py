@@ -25,6 +25,7 @@ from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.profile import (
     EXTENSION_INVENTORY,
     MAX_ARTIFACT_BYTES,
+    ProfileRefused,
     manifest_digest,
     profile_canonical_json,
     profile_digest,
@@ -309,3 +310,20 @@ def test_an_artifact_bound_that_isnt_a_positive_int_is_refused_before_any_file_i
 def test_a_json_depth_bound_that_isnt_a_positive_int_is_refused(encode: object, bound: object) -> None:
     with pytest.raises(ValueError, match="max_json_depth"):
         encode({"a": 1}, "manifest.json", max_json_depth=bound)  # type: ignore[operator]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "pointer"),
+    [
+        ({"a": {"café": 1}}, "/a/café"),
+        ({"a": {"k\ud800": 1}}, "/a"),
+        ({"a": [{"é": 1.5}]}, "/a/0/é"),
+    ],
+    ids=["non-ascii-key", "lone-surrogate-key", "non-ascii-key-below-an-array"],
+)
+def test_a_refusal_points_at_the_key_as_the_manifest_spells_it_or_at_its_object(
+    manifest: dict[str, object], pointer: str
+) -> None:
+    with pytest.raises(ProfileRefused) as refused:
+        profile_digest(manifest, "manifest.json")  # type: ignore[arg-type]
+    assert refused.value.finding.pointer == pointer
