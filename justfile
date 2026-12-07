@@ -211,10 +211,12 @@ contracts: contracts-toolchain contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen generate
 
 # Fail on unformatted TypeSpec, a schema that fails meta-validation or lint, generated files that differ
-# from a fresh run, and a breaking change without a major bump.
+# from a fresh run, a breaking change without a major bump, and a changed contract without the x-version
+# bump and history sentence that it needs (`contracts_gen bump`, against the base branch).
 contracts-check: contracts-validate contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen check
     PYTHONPATH=tools/gen uv run python -m contracts_gen breaking
+    PYTHONPATH=tools/gen uv run python -m contracts_gen bump
     uv run pytest -q -p no:cacheprovider packages/benchhand-contracts/tests/test_schema_self_contained.py
 
 # The contract errors that need no regeneration: unformatted TypeSpec, a TypeSpec warning, a schema that fails
@@ -282,8 +284,9 @@ contracts-lint:
     report=$({{bin}}/jsonschema lint --json --resolve {{schemas}} --only required_properties_in_properties {{schemas}} || [ $? -eq 2 ])
     PYTHONPATH=tools/gen uv run python -m contracts_gen lint-allowed <<< "$report"
 
-# CI: regenerate in place and fail if any generated file changed. Locally `contracts-check` compares a fresh
-# run in a scratch directory instead, so it passes before the regenerated files are committed.
+# CI: regenerate in place and fail if any generated file changed, then run the version-bump gate. Locally
+# `contracts-check` compares a fresh run in a scratch directory instead, so it passes before the regenerated
+# files are committed.
 contracts-drift: contracts
     #!/usr/bin/env bash
     set -euo pipefail
@@ -294,6 +297,7 @@ contracts-drift: contracts
         exit 1
     fi
     echo "contracts: no drift"
+    PYTHONPATH=tools/gen uv run python -m contracts_gen bump
 
 # Migration evidence (ADR-0017), on demand and not a CI gate: it compares the published schemas with the
 # hand-written ones at the migration base 41598c2, which a later contract change will rightly differ from.
