@@ -175,7 +175,14 @@ def _bundle_folders(root: Path, checks: str) -> tuple[list[Path], str | None]:
         return [], "resolves outside the project"
     except OSError as error:
         return [], f"cannot be resolved: {error}"
-    return (sorted(folder.iterdir()) if folder.is_dir() else []), None
+    try:
+        return sorted(folder.iterdir()), None
+    except FileNotFoundError:
+        return [], None  # an absent checks folder holds no packets
+    except NotADirectoryError:
+        return [], "is not a folder"
+    except OSError as error:
+        return [], f"cannot be listed: {error}"
 
 
 def _collect(

@@ -218,6 +218,32 @@ def test_a_checks_folder_that_is_no_directory_is_an_anchor_finding(lamp_arm: Pat
     checks.write_text("not a folder\n", encoding="utf-8")
     [finding] = _anchor_findings(root)
     assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    [packet] = built.packet_findings
+    assert packet.message == "hw/checks/v1: is not a folder; no packet is read from it"
+    assert _acceptance(root)["status"] == "refused"
+
+
+def test_a_checks_folder_that_fails_to_list_is_refused_and_assess_does_not_crash(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent rename between resolving the checks folder and listing it: a refusal, never an exception."""
+    root = _frozen(lamp_arm)
+    checks = (root / "hw" / "checks" / "v1").resolve()
+    listing = Path.iterdir
+
+    def gone(self: Path) -> Any:
+        if self == checks:
+            raise PermissionError(13, "listing failed")
+        return listing(self)
+
+    monkeypatch.setattr(Path, "iterdir", gone)
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    [packet] = built.packet_findings
+    assert packet.path == "hw/checks/v1" and "cannot be listed" in packet.message
+    assert _acceptance(root)["status"] == "refused"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
