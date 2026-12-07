@@ -11,7 +11,7 @@ The page has two parts, and a reader must not mix them:
 1. [What the code does](#part-1-what-the-code-does). Each statement cites the file and line it describes. Source paths below `jobs/`, `middleware/` or `storage/` are under `packages/benchhand-core/src/benchhand_core/`.
 2. [The contract the specs require](#part-2-the-contract-the-specs-require). No code builds it yet. Each item names the bead that builds it. Until that bead lands, nothing in this part is true of the running code.
 
-The last section, [the handle's budget](#the-handles-budget), describes code that exists.
+The last section, [the handle's budget](#the-handles-budget), describes a constant that exists and its size. The cut's use of it is Part 2's.
 
 ## Part 1: What the code does
 
@@ -66,7 +66,7 @@ SQLite checks a UNIQUE column per statement, so the old claim must go before the
 1. Clear the old row's `claim_key`. Its entry keeps its request key. The journal refuses the clear (`claim_not_movable`) unless the old row holds that claim, ended `failed`, `cancelled` or `interrupted` (`_CLAIM_MOVES_FROM`, `jobs/journal.py:85`), and has the same tool and inputs digest as the new entry (`_same_request`, `jobs/journal.py:491-494`).
 2. Insert the new row as `queued`, with the claim, the key in its entry and no process.
 
-A step that fails spoils the transaction: every later step raises the same error, and leaving the block rolls back all of it, even when the block caught the error (`jobs/journal.py:518-575`). So a refused insert never commits a claim that it cleared first. The old row's kept result stays retrievable (FR-024).
+A step that fails spoils the transaction: every later step raises the same error, and leaving the block rolls back all of it, even when the block caught the error (`jobs/journal.py:518-575`). So a refused insert never commits a claim that it cleared first.
 
 `_same_request` is the journal's own guard until the key table is built (`STUB(bhn-55v)`, `jobs/journal.py:491`). It isn't the key table.
 
@@ -83,8 +83,8 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### Reads, queued writes and pruning
 
-- `JobJournal.read(job_id)` first flushes the queue. A job with a queued write answers that latest queued entry, with no SQL read. Otherwise it reads the row (`jobs/journal.py:648-658`).
-- `JobJournal.write(entry)` writes `running` with its process, or a final status. Contention or a failed write queues the write, in order, for the next call. The queue is a constant of 256 writes; past it the write raises `JournalBusy` and every queued write stays (`jobs/journal.py:101-103,660-687,795-807`).
+- `JobJournal.read(job_id)` returns `None` for an id that doesn't match `JobId`, before it flushes anything. For any other id it flushes the queue. A job with a queued write then answers that latest queued entry, with no SQL read. Otherwise it reads the row (`jobs/journal.py:648-658`).
+- `JobJournal.write(entry)` writes `running` with its process, or a final status. Contention or a failed write queues the write, in order, for the next call. The queue holds `queue_max` writes, a constructor argument whose default is 256 (`JOURNAL_QUEUE_MAX`). With that many queued, a write raises `JournalBusy` and every queued write stays. An identical repeat of the job's latest queued write is accepted even then, and adds nothing (`jobs/journal.py:101-103,600-612,660-687,795-807`).
 - A queued write that a row rule refuses when it is written is reported in `refused_writes` (`jobs/journal.py:185-190,795-807`).
 - `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`, and return the deleted job ids for the caller to delete their files. An unfinished row is never pruned (`jobs/journal.py:467-481,635-641,734-741`).
 - The journal doesn't enforce `journal_max_rows`, doesn't delete files and doesn't prune after a final write.
@@ -104,7 +104,7 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### Fixed values
 
-Two values are fixed and aren't settings: the result cap, 8 MiB (`jobs/limits.py:42-44`), enforced on result reads as above, and the handle's budget (`jobs/limits.py:46-48`; the last section). A start's argument size is the chain's bound, which the job service inherits (spec 011 FR-069; `jobs/limits.py:10-11`; `middleware/limits.py:27`).
+Two values are fixed and aren't settings: the result cap, 8 MiB (`jobs/limits.py:42-44`), enforced on result reads as above, and the handle's budget (`jobs/limits.py:46-48`; the last section). `JobService.start` takes a `JobSpec` and checks no argument size (`jobs/service.py:59-68`).
 
 ## Part 2: The contract the specs require
 
@@ -114,17 +114,22 @@ Nothing below is true of the running code. Each item names the bead that builds 
 | --- | --- | --- |
 | Key table, claim lookup and the keyed start in `jobs/keys.py` | FR-019 to FR-028, research R4, R5 | `bhn-55v` |
 | Commit, confirm, fence and spawn in the start | FR-050 | `bhn-10c0` |
-| The service on the journal, journal fallback, final-write retry, pruning | FR-001 to FR-009 | `bhn-5qa`, `bhn-mol-zg6.5` |
+| The service on the journal, journal fallback, final-write retry, pruning at start | FR-001 to FR-009 | `bhn-5qa`, `bhn-mol-zg6.5` |
+| Pruning after each final write | FR-007, FR-049 | `bhn-mol-zg6.6` |
 | Owner judgement and the `interrupted` answer | FR-011 to FR-018 | `bhn-f2f5` |
-| Inputs digest in the journal entry | FR-020, FR-049 | `bhn-55v` |
+| Inputs digest in the journal entry (written by the service cutover; the key table compares it) | FR-020, FR-049 | `bhn-5qa`, `bhn-55v` |
 | Staging judgement and removal | FR-033 to FR-038, FR-052 | `bhn-mol-zg6.1` |
-| Garbage collection that calls `staging_state` | spec 003 FR-022 | spec 003 T019 (collection), after `bhn-mol-zg6.1` |
+| Garbage collection that a leftover staging folder doesn't block | spec 003 FR-022 | spec 003 T019 (it doesn't call `staging_state` and doesn't wait for `bhn-mol-zg6.1`) |
 | Finaliser protocol | FR-057 | `bhn-dpom` |
 | Finalise at reap, the kept result file | FR-049, FR-051 | `bhn-mol-zg6.3` |
 | Result reads of the kept file | FR-051, FR-055 | `bhn-mol-zg6.4` |
-| `KeepOutput` swapped for spec 011's finaliser | spec 011 FR-062 | `bhn-3rzy` |
+| `CallState.job_finaliser()`, spec 011's finaliser | spec 011 FR-062 | `bhn-zjg6` |
+| `KeepOutput` swapped for that finaliser | spec 011 FR-062 | `bhn-3rzy` |
+| The old row's kept result stays retrievable after a failed start | FR-024, FR-051 | `bhn-mol-zg6.4` |
+| A start's argument size is the chain's bound; the job-specific bound is retired | spec 011 FR-069 | `bhn-bfou` |
+| The cut reserves `JOB_HANDLE_MAX_BYTES` | spec 011 FR-063 | `bhn-ozek` |
 | Findings, per code | the findings table below | the beads named there |
-| Settings behaviour: running jobs, argument size, log, retained rows | FR-049, FR-055 | `bhn-bfou`, `bhn-mol-zg6.6` |
+| Settings behaviour: running jobs, log, retained rows | FR-049, FR-055 | `bhn-bfou`, `bhn-mol-zg6.6` |
 | `LocalStateDatabase` swapped for spec 003's database | spec 003 FR-010, FR-043 | `bhn-3hdo` |
 
 ### The key table (`bhn-55v`)
@@ -149,9 +154,9 @@ This table amends research R5. R5 looked a key up in the entries. A lookup goes 
 
 `_same_request` in the journal (Part 1) stays a guard under this table, and the move itself is the one Part 1 describes.
 
-### The inputs digest in the journal entry (`bhn-55v`)
+### The inputs digest in the journal entry (`bhn-5qa`, `bhn-55v`)
 
-`inputsDigest` is the sha256 of the starting call's arguments in RFC 8785 canonical JSON, with the idempotency key field left out (spec 004 FR-020; research R4; lead decision 004-Q5). For `jobs.start` the digested object holds the kind and the arguments, which is the call without `idempotency_key`. The journal gets it from `arguments_digest(arguments, idempotency_key_field)` (Part 1). The key has to stay out of the digest, or a retry under a new key would never match its first run.
+`inputsDigest` is the sha256 of the starting call's arguments in RFC 8785 canonical JSON, with the idempotency key field left out (spec 004 FR-020; research R4; lead decision 004-Q5). For `jobs.start` the digested object holds the kind and the arguments, which is the call without `idempotency_key`. The service cutover (`bhn-5qa`) gets it from `arguments_digest(arguments, idempotency_key_field)` (Part 1) and writes it in the entry. The key table (`bhn-55v`) compares it. The key has to stay out of the digest, or a retry under a new key would never match its first run.
 
 The tool is compared on its own, beside the digest. Two tools that share arguments and a key never replay each other's job.
 
@@ -163,12 +168,16 @@ The journal gives steps 1 and 2 (Part 1). The service has to run all of them, in
 
 1. One start transaction: claim lookup, the claim move when the key table says so, and the insert of the `queued` row. Commit.
 2. Confirm the commit by a reread. It must show this job id, `queued`, and this service as the owner.
-3. Only then take the job's fence, spawn the worker with the fence inherited, and record `running` and the process in a transaction of its own.
+3. Only then take the job's fence, exclusive and without waiting, creating `.benchhand/jobs/<jobId>.fence`.
+4. Spawn the worker with the fence inherited, then record `running` and the process in a transaction of its own.
 
 The failure rules:
 
-- A transaction that fails before its commit rolls back both writes, and the start answers an error. The claim is back on the old row (FR-024).
-- A commit that raised, or a reread that failed, answers `jobs.start_undetermined` and spawns nothing. The service keeps the job id as an unconfirmed start. The owning service resolves it on a retry of the same call, or at its next journal access. It spawns a confirmed `queued` row that it owns, once. With no row, it drops the start, and a retry starts fresh.
+- A transaction that fails before its commit rolls back both writes, and the start answers an error. The claim is back on the old row, and the old row's kept result stays retrievable (FR-024).
+- The commit outcomes exclude each other (`jobs/journal.py:767-782`):
+  - a `COMMIT` that the `writer_hold_ms` deadline interrupted, whose rollback is confirmed, answers `jobs.journal_busy` and spawns nothing (FR-055);
+  - any other commit that raised, and a reread that failed, answers `jobs.start_undetermined` and spawns nothing. The service keeps the job id as an unconfirmed start. The owning service resolves it on a retry of the same call, or at its next journal access. It spawns a confirmed `queued` row that it owns, once, through steps 3 and 4. With no row, it drops the start, and a retry starts fresh.
+- A fence that the start can't take means another service judged the row. The start spawns nothing and answers `jobs.start_undetermined` (FR-050).
 - A spawn that fails after a confirmed commit marks the row `failed` with the code `jobs.launch_failed`, in its own transaction, and the start answers that finding (FR-024, FR-050). The current service deletes the record instead.
 
 ### Staging cleanup and garbage collection (`bhn-mol-zg6.1`)
@@ -185,7 +194,7 @@ Only a direct child of `.benchhand/staging/` whose name matches `JobId` is judge
 4. The owner is `owned` or `orphaned`: keep it.
 5. In every other case, keep the folder and name it in the start report with the reason and the action: delete it by hand once no server runs for the project. The cases are: no journal entry, an unavailable journal, and an `unverifiable` entry (another host, or an identity that can't be read).
 
-`staging_state(job_id)` reports `complete`, `running`, `stale` or `unverifiable` by this order. Spec 003's garbage collection calls it, so one rule serves the version store, the garbage collection and the service (FR-038). The service start doesn't run spec 003's garbage collection (ledger 003-M5). A leftover folder of a gone owner doesn't block that collection (FR-037).
+`staging_state(job_id)` reports `complete`, `running`, `stale` or `unverifiable` by this order. The version store and the service use it, so one rule serves both (FR-038). Spec 003's garbage collection doesn't call it (spec 003 T019), and the service start doesn't run that collection (ledger 003-M5). A leftover folder of a gone owner doesn't block that collection (FR-037).
 
 #### Coordination with the staging writer
 
@@ -200,7 +209,7 @@ Spec 004 FR-052 states this rule, and spec 003 cites it in FR-022 (also spec 003
 
 [ADR-0026](../adr/0026-threat-model.md) supersedes the staged-build fence, the two-lock order and a rename of the folder to a `.removing-` name that earlier drafts of spec 003 research R5 and spec 004 FR-052 described. `build.json` says the build is ready. Spec 003 still verifies its bytes before a seal.
 
-### The finaliser seam (`bhn-dpom`, `bhn-mol-zg6.3`, `bhn-3rzy`)
+### The finaliser seam (`bhn-dpom`, `bhn-mol-zg6.3`, `bhn-zjg6`, `bhn-3rzy`)
 
 None of this exists in the code. `FinishedJob`, `ResultFinaliser`, `KeepOutput` and `CallState.job_finaliser()` are all unbuilt. The current start carries only a `JobSpec` (`jobs/service.py:58-68`), and reaping never reads the worker's output (`jobs/service.py:333-363`).
 
@@ -217,7 +226,7 @@ finalise(finished: FinishedJob) -> bytes
 - A later read serves the kept file for any of the three final outcomes. It reads the file as a regular file inside that folder and doesn't compare its sha256 with the journal's. The journal keeps the digest as written at finalisation (`bhn-mol-zg6.4`).
 - A file that is missing, isn't a regular file or can't be read gives `jobs.result_missing` and the recovery action of FR-032.
 - A worker output over the fixed 8 MiB cap isn't read, so a job that would have succeeded ends `failed` and is finalised with no output. A finalised result over it isn't kept. `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart (`bhn-mol-zg6.6`). The code checks the cap only on a read (Part 1).
-- Spec 011's `CallState.job_finaliser()` builds the real finaliser for each start (`bhn-3rzy`). The Phase 2 stand-in, `KeepOutput`, returns RFC 8785 JSON of an object that holds the final status and the output, null when there is none. That object is no envelope.
+- Spec 011's `CallState.job_finaliser()` builds the real finaliser for each start (`bhn-zjg6` builds it, and `bhn-3rzy` wires it in). The Phase 2 stand-in, `KeepOutput`, returns RFC 8785 JSON of an object that holds the final status and the output, null when there is none. That object is no envelope.
 
 ### Finding codes
 
@@ -233,7 +242,7 @@ Each code is stable and has the finding contract's code pattern. Result is the e
 | `jobs.key_conflict` | the key's claim is held by another tool or digest | `refused`; the reason names the key; next action: `jobs.status` of the claiming job | `bhn-55v` |
 | `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start once the journal is back, or `jobs.status` of earlier work | `bhn-55v` |
 | `jobs.journal_busy` | a start waited on the writer past `writer_wait_ms`, or its transaction hadn't committed within `writer_hold_ms` and its rollback is confirmed | `error`, nothing spawned | `bhn-bfou` |
-| `jobs.start_undetermined` | the commit raised, the reread after it failed, or the rollback of an interrupted commit isn't confirmed | `error`, nothing spawned; next action: the same call with the same key | `bhn-10c0` |
+| `jobs.start_undetermined` | the commit raised for a reason other than the interrupted commit above, the reread after it failed, the rollback of an interrupted commit isn't confirmed, or the job's fence can't be taken after a confirmed commit | `error`, nothing spawned; next action: the same call with the same key | `bhn-10c0` |
 | `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction | `bhn-10c0` |
 | `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job | `bhn-bfou` |
 | `jobs.owned_elsewhere` | `jobs.cancel` of a job that another live server owns | `refused`; next action: `jobs.status` | `bhn-rgjg` |
@@ -250,8 +259,8 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 
 | Field | Over the limit | Bead |
 | --- | --- | --- |
-| `journal_retention_days` | finished rows older than this are pruned at start and after each final write | `bhn-mol-zg6.5` |
-| `journal_max_rows` | the oldest finished rows, and their files, are pruned at start and after each final write | `bhn-mol-zg6.5`, `bhn-mol-zg6.6` |
+| `journal_retention_days` | finished rows older than this are pruned at start and after each final write | `bhn-mol-zg6.5` (at start), `bhn-mol-zg6.6` (after each final write) |
+| `journal_max_rows` | the oldest finished rows, and their files, are pruned at start and after each final write | `bhn-mol-zg6.5` (at start), `bhn-mol-zg6.6` (after each final write) |
 | `max_running_jobs` | `jobs.too_many_running` | `bhn-bfou` |
 | `log_max_bytes` | the log is cut, ending with the line `benchhand: log truncated at <N> bytes` | `bhn-mol-zg6.6` |
 | `writer_wait_ms` | `jobs.journal_busy`, nothing spawned | `bhn-bfou` |
@@ -261,7 +270,7 @@ Unfinished rows are never pruned. The retired keys `jobs.max_arguments_bytes` an
 
 ## The handle's budget
 
-`JOB_HANDLE_MAX_BYTES` in `benchhand_core.jobs.limits` is the reserved budget of one `JobHandle` in RFC 8785 JSON: 11,264 bytes (11 KiB, spec 004 FR-058). Spec 011's cut imports it and reserves that many bytes inside spec 008's result bound (spec 011 FR-063). It is a wire budget, not a tunable limit, and it has no entry in spec 009's limit registry (spec 004 research R21).
+`JOB_HANDLE_MAX_BYTES` in `benchhand_core.jobs.limits` is the reserved budget of one `JobHandle` in RFC 8785 JSON: 11,264 bytes (11 KiB, spec 004 FR-058). Spec 011's cut is to import it and reserve that many bytes inside spec 008's result bound (spec 011 FR-063; Part 2). `middleware/bounding.py:14-18` is an identity stub today. It is a wire budget, not a tunable limit, and it has no entry in spec 009's limit registry (spec 004 research R21).
 
 The largest handle is a different number. It is the most bytes that a handle the contract accepts takes, which the field bounds fix. Under `jobs/job.schema.json` 2.0.0 it is 10,729 bytes, 535 under the reserved budget. RFC 8785 can write every handle the contract accepts. Its strings are I-JSON, a rule of the validation boundary ([versioning](versioning.md#generated-outputs)), and its integers are bounded well inside the range a double holds exactly. `tests/test_contracts_job_handle_bounds.py` builds it from the published schema and prints its size. Each optional field is present and each nullable field takes its longer branch. Each string has its maximum length in the character that RFC 8785 writes longest among those its pattern accepts:
 
