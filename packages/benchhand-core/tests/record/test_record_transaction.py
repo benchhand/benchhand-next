@@ -1330,6 +1330,57 @@ def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_lef
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
+# --- PR #242 review r2 ----------------------------------------------------------------------------------------
+
+
+def test_a_record_path_into_the_folder_benchhand_links_to_is_refused_and_the_lock_is_left_alone(
+    lamp_arm: Path,
+) -> None:
+    """P1 (FR-080): .benchhand is a link to state/, a folder of the project, so the lock is opened at state/lock.
+    design/x is a link to state/lock; a write to it is refused with `record.path_refused` before anything is
+    journalled, though its path doesn't name .benchhand/."""
+    (lamp_arm / "state").mkdir()
+    (lamp_arm / ".benchhand").symlink_to("state")
+    store.recover(lamp_arm)  # makes the lock file
+    lock = lamp_arm / "state" / Path(LOCK_PATH).name
+    held = (lock.stat().st_ino, lock.read_bytes())
+    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / "state" / lock.name)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
+    assert (lock.stat().st_ino, lock.read_bytes()) == held
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refused_and_touches_neither(
+    lamp_arm: Path,
+) -> None:
+    """P1 (FR-081): a writer is killed after it replaced product.yaml, and product.yaml is then replaced by a link
+    to notes/other.yaml. The recovery resolves the journalled destination once more, finds another file, and
+    refuses with `record.transaction_unrecoverable`: the other file and the link are untouched, and the journal
+    stays."""
+    writes = changed_pair(lamp_arm)
+    interrupted(lamp_arm, writes, PRODUCT)
+    (lamp_arm / "notes").mkdir()
+    other = lamp_arm / "notes" / "other.yaml"
+    other.write_text("another file\n", encoding="utf-8")
+    (lamp_arm / PRODUCT).unlink()
+    (lamp_arm / PRODUCT).symlink_to(Path("..") / "notes" / other.name)
+    before = project_files(lamp_arm)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert project_files(lamp_arm) == before
+    assert other.read_text(encoding="utf-8") == "another file\n"
+    assert (lamp_arm / PRODUCT).is_symlink()
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+
+
 # --- round 3: a journal refusal is the boundary's one result ------------------------------------------------
 
 

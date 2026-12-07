@@ -622,3 +622,62 @@ def test_a_save_that_finds_a_project_folder_another_writer_made_and_hasnt_flushe
 
     assert _parent_flushed_before_first_publish(log, _ident(tmp_path), root)
     assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
+
+
+# --- PR #242 review r2, P1: only a parent that can't be opened skips its flush -------------------------------
+
+
+def test_a_save_whose_project_parent_cant_be_opened_skips_that_flush_and_commits(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder that holds the project folder can be searched but not read, so its open is refused with EACCES.
+    That flush is best effort: it is skipped, and the save commits."""
+    parent = lamp_arm.resolve().parent
+    real_open = os.open
+    denied: list[Path] = []
+
+    def open_(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if kwargs.get("dir_fd") is None and Path(path) == parent:
+            denied.append(parent)
+            raise PermissionError(errno.EACCES, "the open was refused")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", open_)
+    texts = changed_pair(lamp_arm)
+
+    with store.RecordTransaction(lamp_arm) as transaction:
+        for path, text in texts.items():
+            transaction.write(path, text)
+
+    assert denied
+    assert {path: (lamp_arm / path).read_text(encoding="utf-8") for path in texts} == texts
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_save_whose_project_parent_flush_is_refused_with_eperm_is_refused_and_keeps_the_old_targets(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder that holds the project folder opens, but its flush fails with EPERM. That isn't a parent the user
+    can't open, so the save is refused before its first publish and every target keeps its old bytes."""
+    parent = _ident(lamp_arm.resolve().parent)
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        if _folder_of(fd, None) == parent:
+            raise PermissionError(errno.EPERM, "the flush was refused")
+        real_fsync(fd)
+
+    texts = changed_pair(lamp_arm)
+    before = record_files(lamp_arm)
+    monkeypatch.delattr(
+        fcntl, "F_FULLFSYNC", raising=False
+    )  # macOS: the storage primitives flush by os.fsync
+    monkeypatch.setattr(os, "fsync", fsync)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        for path, text in texts.items():
+            transaction.write(path, text)
+
+    assert "(EPERM)" in str(caught.value)
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()

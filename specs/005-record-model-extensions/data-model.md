@@ -348,7 +348,7 @@ superseded by ADR-0026 and 005 FR-081: the whole transaction runs under the proj
 | --- | --- |
 | lock | take the project lock; a second writer waits up to its bound, then is refused with `record.busy` (003's `storage.busy`) |
 | allocate | a new decision id is chosen under the lock, the next free `DR-###` |
-| resolve | each target resolves under the record root, once, when it is staged, and is a regular file or absent, else `record.path_refused` and nothing is written. A target that resolves into `.benchhand/`, the lock included, or to the same file as another target, is refused the same way. The resolved file is the one journalled, written and restored |
+| resolve | each target resolves under the record root, once, when it is staged, and is a regular file or absent, else `record.path_refused` and nothing is written. A target that resolves into `.benchhand/`, the lock included, or to the same file as another target, is refused the same way. The resolved file is the one journalled, written and restored. Transaction state under `.benchhand/` is read as found; a link placed there is not guarded against (accepted) |
 | journal | write the journal, format `benchhand.record-txn.journal/2`, atomically to `.benchhand/record-txn/journal`: for each target its earlier bytes (or absent) and length, and the sha256 of its after-state (or absent) |
 | write | replace each target whole, through a temporary file and a rename in its folder, or unlink it |
 | commit | bump the generation, rename the journal away and sync its folder, then release the lock. Success is reported only after the sync |

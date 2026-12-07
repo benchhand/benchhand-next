@@ -135,7 +135,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic
+from benchhand_core.storage.atomic import make_dirs, sync_folder, sync_folder_if_openable, write_atomic
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -1292,9 +1292,15 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _DECISION_ONLY = re.compile(r"DR-[0-9]{3}")
 _LAST_DECISION = 999
 
-# A target's resolved project-relative path (a journal of an earlier build holds its record path), and its bytes
-# before the transaction (None: absent).
+# A target's resolved project-relative path, and its bytes before the transaction (None: absent).
 Earlier = tuple[str, bytes | None]
+# A journal entry as read: its path, whether that path is a resolved destination (`destination` in the manifest,
+# as this build writes) rather than a record path (`path`, as an earlier build of format /1 wrote), and its
+# earlier bytes.
+Journalled = tuple[str, bool, bytes | None]
+# A manifest entry: its path and whether it is resolved (`Journalled`), then its earlier bytes' size and sha256,
+# both None for a target that was absent.
+ManifestEntry = tuple[str, bool, int | None, str | None]
 
 
 @dataclass(frozen=True)
@@ -1418,10 +1424,13 @@ def _is_plain_path(path: str) -> bool:
 def _destination(root: Path, path: str) -> str:
     """The project-relative path the record path `path` resolves to, by `inside` (FR-080). One that resolves
     outside the project folder, onto it, or into its state folder `.benchhand/`, the project lock included, gives
-    `record.path_refused`, so a record write never replaces project state."""
+    `record.path_refused`, so a record write never replaces project state. The state folder is refused both where
+    it is named and where it resolves to, as through a link to another folder of the project, which is where the
+    lock is opened."""
     top = root.resolve()
     resolved = _target(root, path)
-    if resolved == top or resolved.is_relative_to(ProjectLayout(top).machine):
+    state = ProjectLayout(top).machine
+    if resolved == top or resolved.is_relative_to(state) or resolved.is_relative_to(state.resolve()):
         raise _path_refused(path, "resolves to the project folder or into its state folder .benchhand/")
     return resolved.relative_to(top).as_posix()
 
@@ -1633,12 +1642,9 @@ def _sync_project_parent(root: Path) -> None:
     """Flush the folder that holds the project folder `root`, on every transaction: `make_dirs` skips a folder
     that exists, so a writer killed between the project folder's mkdir and its parent's flush, or another writer
     that hasn't flushed it yet, leaves an entry only this flush makes durable. A parent the user can't open
-    (EACCES or EPERM: one they can search but not read) is not flushed; that is best effort. A flush never gives
-    either errno, so every flush error refuses."""
-    try:
-        sync_folder(root.resolve().parent)
-    except PermissionError:
-        return
+    (EACCES or EPERM: one they can search but not read) is not flushed; that is best effort. Once it is open, every
+    flush error refuses."""
+    sync_folder_if_openable(root.resolve().parent)
 
 
 def _write_journal(folder: Path, entries: list[Earlier], limits: JournalLimits) -> None:
@@ -1674,7 +1680,7 @@ def _fill_journal(staging: Path, entries: list[Earlier], manifest: bytes) -> Non
 def _manifest_bytes(entries: list[Earlier]) -> bytes:
     listed = [
         {
-            "path": path,
+            "destination": path,
             "size": None if earlier is None else len(earlier),
             "sha256": None if earlier is None else hashlib.sha256(earlier).hexdigest(),
         }
@@ -1812,14 +1818,22 @@ def _recover(root: Path, folder: Path, limits: JournalLimits) -> list[Finding]:
     return [info(TRANSACTION_RECOVERED, TXN_JOURNAL, message)]
 
 
-def _resolved_entries(root: Path, entries: list[Earlier]) -> list[Earlier]:
-    """The journal's `entries` by their resolved destinations (`_destination`): one of this build is resolved
-    already, and one of an earlier build, which holds its record path, resolves as it did when it was written. One
-    that resolves outside the project folder or into `.benchhand/` can't be restored."""
+def _resolved_entries(root: Path, entries: list[Journalled]) -> list[Earlier]:
+    """The journal's `entries` by their resolved destinations (`_destination`). One of this build holds its
+    resolved destination: it is resolved once more, and one that resolves to another file now, as through a link
+    placed since, can't be restored, so a recovery never writes or removes a file the transaction didn't. One of an
+    earlier build, which holds its record path, resolves as it did when it was written. One that resolves outside
+    the project folder or into `.benchhand/` can't be restored. A refusal comes before any restore."""
+    restorable: list[Earlier] = []
     try:
-        return [(_destination(root, path), earlier) for path, earlier in entries]
+        for path, resolved, earlier in entries:
+            destination = _destination(root, path)
+            if resolved and destination != path:
+                raise _path_refused(path, "resolves to another file than the one journalled")
+            restorable.append((destination, earlier))
     except RecordError as refusal:
         raise _unrecoverable("a file of the journal can't be restored", refusal) from None
+    return restorable
 
 
 def _clear_leftovers(root: Path, folder: Path) -> None:
@@ -1835,7 +1849,7 @@ def _clear_leftovers(root: Path, folder: Path) -> None:
         _remove_flat_folder(folder / name)
 
 
-def _read_journal(folder: Path, limits: JournalLimits) -> list[Earlier]:
+def _read_journal(folder: Path, limits: JournalLimits) -> list[Journalled]:
     """The journal's entries, each checked against its manifest entry (FR-081), within `limits`. Any fault
     refuses."""
     journal = folder / _JOURNAL_NAME
@@ -1849,14 +1863,13 @@ def _read_journal(folder: Path, limits: JournalLimits) -> list[Earlier]:
         raise _unrecoverable(_past(limits.total_bytes)) from None
     listed = _manifest_entries(manifest, limits)
     return [
-        (path, _entry_bytes(journal, index, size, digest))
-        for index, (path, size, digest) in enumerate(listed)
+        (path, resolved, _entry_bytes(journal, index, size, digest))
+        for index, (path, resolved, size, digest) in enumerate(listed)
     ]
 
 
-def _manifest_entries(data: bytes | None, limits: JournalLimits) -> list[tuple[str, int | None, str | None]]:
-    """The entries of the manifest `data`: a target path under the project folder, and its earlier bytes' size
-    and sha256, both None for a target that was absent. A manifest past the journal's bounds is refused."""
+def _manifest_entries(data: bytes | None, limits: JournalLimits) -> list[ManifestEntry]:
+    """The entries of the manifest `data` (`ManifestEntry`). A manifest past the journal's bounds is refused."""
     try:
         manifest = json.loads(b"" if data is None else data)
     except (UnicodeDecodeError, ValueError):
@@ -1868,9 +1881,9 @@ def _manifest_entries(data: bytes | None, limits: JournalLimits) -> list[tuple[s
     if len(listed) > limits.entries.value:
         raise _unrecoverable(_past(limits.entries))
     entries = [_manifest_entry(entry) for entry in listed]
-    if len({path for path, _, _ in entries}) != len(entries):
+    if len({path for path, _, _, _ in entries}) != len(entries):
         raise _unrecoverable("the journal's manifest names a file twice")
-    if len(data or b"") + sum(size or 0 for _, size, _ in entries) > limits.total_bytes.value:
+    if len(data or b"") + sum(size or 0 for _, _, size, _ in entries) > limits.total_bytes.value:
         raise _unrecoverable(_past(limits.total_bytes))
     return entries
 
@@ -1881,10 +1894,13 @@ def _past(limit: WorkLimit) -> str:
     return f"the journal is past its bound {limit.name}"
 
 
-def _manifest_entry(entry: Any) -> tuple[str, int | None, str | None]:
-    if not isinstance(entry, dict) or set(entry) != {"path", "size", "sha256"}:
+def _manifest_entry(entry: Any) -> ManifestEntry:
+    keys = set(entry) if isinstance(entry, dict) else set()
+    named = keys - {"size", "sha256"}
+    if len(keys) != len(named) + 2 or named not in ({"destination"}, {"path"}):
         raise _unrecoverable("an entry of the journal's manifest is malformed")
-    path, size, digest = entry["path"], entry["size"], entry["sha256"]
+    [key] = named
+    path, size, digest = entry[key], entry["size"], entry["sha256"]
     absent = size is None and digest is None
     held = (
         isinstance(size, int)
@@ -1895,7 +1911,7 @@ def _manifest_entry(entry: Any) -> tuple[str, int | None, str | None]:
     )
     if not (isinstance(path, str) and _is_plain_path(path)) or not (absent or held):
         raise _unrecoverable("an entry of the journal's manifest is malformed")
-    return path, size, digest
+    return path, key == "destination", size, digest
 
 
 def _entry_bytes(journal: Path, index: int, size: int | None, digest: str | None) -> bytes | None:
