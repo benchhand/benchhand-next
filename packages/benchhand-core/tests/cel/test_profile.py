@@ -146,7 +146,7 @@ def test_manifest_past_its_size_bound_is_refused(profiles: Path) -> None:
     assert (profiles / f"{scope}.binpb").stat().st_size < size
     refused = _refusal(scope, max_artifact_bytes=size - 1)
     assert _codes(refused) == [LIMIT_EXCEEDED]
-    assert "cel.max_artifact_bytes" in refused.findings[0].message
+    assert "MAX_ARTIFACT_BYTES" in refused.findings[0].message
     assert refused.findings[0].message.startswith(f"benchhand_contracts/cel/{scope}.profile.json: ")
     CelHost(SCOPES, max_artifact_bytes=size).load(scope)
 
@@ -207,7 +207,7 @@ def test_manifest_nested_past_its_depth_bound_is_refused_before_it_is_decoded(
     manifest.write_text('{"container": ' + _nested(levels) + "}", encoding="utf-8")
     refused = _refusal()
     assert _codes(refused) == [LIMIT_EXCEEDED]
-    assert "cel.max_json_depth" in refused.findings[0].message
+    assert "MAX_JSON_DEPTH" in refused.findings[0].message
 
 
 def test_the_depth_scan_skips_brackets_inside_strings(profiles: Path) -> None:

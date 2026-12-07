@@ -156,6 +156,30 @@ def test_each_retired_audit_key_warns_while_the_audit_limits_beside_it_apply(
     assert f"audit.{key}" not in {entry.name for entry in REGISTRY.entries()}
 
 
+def test_each_retired_cel_key_warns_while_the_neighbouring_tables_still_apply(tmp_path: Path) -> None:
+    keys = (
+        "max_source_bytes",
+        "max_artifact_bytes",
+        "max_json_depth",
+        "max_expression_depth",
+        "compile_timeout_seconds",
+        "max_output_bytes",
+        "max_error_bytes",
+        "max_authored_text_bytes",
+    )
+    project = "[cel]\n" + "".join(f"{key} = 1\n" for key in keys) + "[assembly]\nmax_depth = 8\n"
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+
+    assert [(f.code, f.severity, f.pointer) for f in loaded.findings] == [
+        (SETTINGS_RETIRED_KEY, Severity.warning, f"/cel/{key}") for key in keys
+    ]
+    assert loaded.unusable == ()
+    assert resolved.values["assembly.max_depth"].value == 8
+    assert not {entry.name for entry in REGISTRY.entries() if entry.name.startswith("cel.")}
+
+
 def test_an_unknown_key_beside_a_retired_one_is_still_an_error(tmp_path: Path) -> None:
     project = "[jobs]\nresult_max_bytes = 5\nresult_max_byte = 5\n"
 
@@ -178,9 +202,9 @@ def test_a_retired_key_outside_its_table_is_an_unknown_key(tmp_path: Path) -> No
 @pytest.mark.parametrize("parts", sorted(RETIRED_KEYS))
 def test_each_retired_key_is_out_of_the_contract(parts: tuple[str, str]) -> None:
     """A retired key is taken out of the contract in the change that retires it, so no layer can set it. A table
-    that lost its last key is out of the contract too, so the refusal is at the document."""
+    that lost its last key (`evidence`, `cel`) is out of the contract too, so the refusal is at the document."""
     table, key = parts
-    refused_at = "" if table == "evidence" else f"/{table}"
+    refused_at = "" if table in {"evidence", "cel"} else f"/{table}"
     found = violations(BENCHHAND_CONFIG_SCHEMA_ID, {table: {key: 1}})
     assert [violation.pointer for violation in found] == [refused_at]
 

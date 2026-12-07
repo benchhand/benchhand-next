@@ -113,11 +113,11 @@ These are in-process types of `benchhand_core.cel`. They hold contract models an
 ## CEL settings
 
 Source: `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`: the `cel` table of the user's
-`benchhand.toml`, which spec 009 composes (its FR-062). The compile time follows plain precedence within its ceiling, and only the user's file may set `celcheck_path` (FR-052). FR-048 fixes every other bound as a constant in code. *Superseded by ADR-0026: the earlier rule let a project only lower a bound.*
+`benchhand.toml`, which spec 009 composed once (its FR-062). `benchhand.toml` holds no `cel` table now (security cut S25), and FR-048 fixes every bound as a constant in code. *Superseded by ADR-0026 and S25: the earlier rules made the bounds settings.*
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
-| `CelSettings` | `compile_timeout_seconds` (default 10, ceiling 160) and an optional `celcheck_path`. *Superseded by ADR-0026: `max_source_bytes`, `max_artifact_bytes`, `max_json_depth`, `max_expression_depth`, `max_output_bytes`, `max_error_bytes` and `max_authored_text_bytes` are fixed constants (FR-048), not fields* | sealed; the compile time a positive integer within its ceiling; `celcheck_path` an absolute path, set only in the user's file; `BENCHHAND_CELCHECK` overrides `celcheck_path` | FR-047, FR-048, FR-052 |
+| `CelSettings` | an optional `celcheck_path`. *Superseded by ADR-0026 and S25: `compile_timeout_seconds`, `max_source_bytes`, `max_artifact_bytes`, `max_json_depth`, `max_expression_depth`, `max_output_bytes`, `max_error_bytes` and `max_authored_text_bytes` are fixed constants (FR-048), not fields* | sealed; `celcheck_path` an absolute path, never set by a project's file; `BENCHHAND_CELCHECK` overrides `celcheck_path` | FR-047, FR-048, FR-052 |
 
 
 ## Finding codes

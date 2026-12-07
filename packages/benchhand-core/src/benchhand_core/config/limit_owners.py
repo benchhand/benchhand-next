@@ -13,7 +13,6 @@ from __future__ import annotations
 LIMIT_OWNERS: tuple[str, ...] = (
     "benchhand_core.env.limits",
     "benchhand_core.flow.limits",
-    "benchhand_core.cel.limits",
     "benchhand_core.storage.limits",
     "benchhand_core.jobs.limits",
     "benchhand_core.record.limits",

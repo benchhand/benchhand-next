@@ -209,7 +209,7 @@ decision that rests on a probe made for this plan says so, with the command's re
   `version` isn't a checker of record gives `infra.celcheck.version`. Either stops the load of a project list
   that needs compiling (FR-040), and spec 009's command exits 2 on them. Tests pass the binary's path to
   `compile_rule_list` instead of searching.
-- **Bounds** (FR-048, FR-052): the host reads the compile time from `CelSettings` and holds the other bounds as fixed constants (FR-048; superseded by ADR-0026: it once read them all from `CelSettings`). The tool's
+- **Bounds** (FR-048, FR-052): the host holds every bound as a fixed constant in `benchhand_core.cel.limits` (FR-048; superseded by ADR-0026 and security cut S25: it once read them from `CelSettings`). The tool's
   output is read up to its bound; past it the host kills the tool, refuses with `cel.limit.exceeded` and
   evaluates nothing from that compile. The error stream is cut at its bound and dropped. The compile time default is
   an unvalidated estimate, and the Phase 2 review gate (`bhn-b52q`) measures it.
@@ -320,13 +320,13 @@ decision that rests on a probe made for this plan says so, with the command's re
 
 ## R20. Tunable limits (ADR-0024)
 
-*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. The table below stays as history.*
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md) and the amendment of [ADR-0024](../../docs/adr/0024-settings-tunable-limits.md). The "project may raise" column is dropped, because precedence is plain. A key that became a fixed constant or was removed is retired and gives `settings.retired_key`. Security cut S25 retired all eight keys of the table below, including `cel.compile_timeout_seconds`, into fixed constants in `benchhand_core.cel.limits`, and `benchhand.toml` holds no `cel` table. The table below stays as history.*
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `cel` table in `benchhand.toml`. Its
   default is unchanged. Its ceiling follows ADR-0024's starting rule, 16 times the default and 256 for a nesting
   depth, unless the table gives another value and its reason. A project's file may lower each one and may raise
-  none (009 FR-074), which keeps FR-052. *Superseded by ADR-0026, cut 8 (FR-048, FR-052): only the compile time stays a setting, with plain precedence within its ceiling. Every other bound is a fixed constant, and only the user's file sets `celcheck_path`.*
+  none (009 FR-074), which keeps FR-052. *Superseded by ADR-0026, cut 8 and security cut S25 (FR-048, FR-052): every bound is a fixed constant, and `benchhand.toml` holds no `cel` table.*
 
   | Name | Default | Ceiling | Project may raise | Source |
   | --- | --- | --- | --- | --- |

@@ -606,14 +606,14 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   - a bundle, manifest or descriptor set: a fixed 4 MiB. The cap stops the read. For an oversized project bundle, FR-045 governs the recovery and the cache is rebuilt once; for an oversized benchhand or provider bundle, manifest or descriptor set, the load refuses with `cel.limit.exceeded`;
   - the JSON nesting depth: a fixed 64;
   - the expression nesting depth: a fixed 64;
-  - a compile's time: default 10 seconds (registry entry `cel.compile_timeout_seconds`; ceiling 160);
+  - a compile's time: a fixed 10 seconds;
   - the tool's output: a fixed 1 MiB;
   - the tool's error stream: a fixed 64 KiB.
 
-  Only the compile's time is a setting (FR-052). Every other bound is a constant in code (ADR-0024,
-  amendment; ADR-0026, cut 8), and their old keys (`cel.max_source_bytes`, `cel.max_artifact_bytes`,
-  `cel.max_json_depth`, `cel.max_expression_depth`, `cel.max_output_bytes`, `cel.max_error_bytes`) are
-  retired. The host stops a compile tool that
+  No bound is a setting. Every bound is a constant in code (ADR-0024, amendment; ADR-0026, cut 8 and security
+  cut S25; `benchhand_core.cel.limits`), and the old keys (`cel.max_source_bytes`, `cel.max_artifact_bytes`,
+  `cel.max_json_depth`, `cel.max_expression_depth`, `cel.compile_timeout_seconds`, `cel.max_output_bytes`,
+  `cel.max_error_bytes` and `cel.max_authored_text_bytes`) are retired. The host stops a compile tool that
   runs past its time and refuses with `cel.compile.timeout`. It stops one whose output passes its bound and
   refuses with `cel.limit.exceeded`. In both cases it evaluates no bundle from that compile. The host cuts the error stream at its
   bound and drops it (FR-049), and the compile goes on.
@@ -627,7 +627,6 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   plan, "Kubernetes controls", and ADR-0020; the lead's limits and evaluation-cost rulings at the analyze
   check.)
 
-  The compile timeout is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. Every layer follows plain precedence within the ceiling (009 FR-071, FR-072, FR-074; ADR-0024, amendment).
 - **FR-049**: A finding MUST carry its code, its file, its line and column where they apply, and a message
   built from the scope's names and types. It MUST NOT carry the compile tool's raw error stream, an activation
   value, or source text beyond the names of the identifiers involved. The host MUST drop the
@@ -638,7 +637,7 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   - a design-parameter rule's message (FR-044) is a literal of the part record. Its finding adds the names of
     the part, the rule and the parameters, never their values.
 
-  The host MUST bound authored text to a fixed 1 KiB (a constant, not a setting; key `cel.max_authored_text_bytes` is retired), and escape control characters in it. No contract that a scope
+  The host MUST bound authored text to a fixed 1 KiB (a constant, not a setting; key `cel.max_authored_text_bytes` is retired, security cut S25), and escape control characters in it. No contract that a scope
   points at holds a credential, so authored text shows design data. The host doesn't scan or mask it (ADR-0026). (Source: security review S5; CWE-532; analyze check S5.)
 - **FR-050**: A load MUST return a `RuleLoadReport` to its caller, a refused load included. It lists every
   rule list, bundle, manifest and descriptor set the load read, each by its spec 011 root (the project
@@ -652,12 +651,11 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   integer outside the 64-bit range of its field, with `cel.activation.unrepresentable` naming the variable and
   the field path, and MUST NOT evaluate the rule. It MUST NOT round or truncate such a value. (Source: critique
   C10.)
-- **FR-052**: The compile time of FR-048 and the development build of FR-047 MUST be settings of a `cel` table
-  in the user's `benchhand.toml` (spec 009, FR-061 and FR-062), with the shape `Cel.Settings.CelSettings` from
-  `contracts/cel/settings.tsp`. An unset compile time takes FR-048's default, and `celcheck_path` has none. A
-  project's `benchhand.toml` follows plain precedence for the compile time (spec 009 FR-074), and MUST NOT
-  set the development build or `celcheck_path`, because a project is data: it can't pick the program that
-  compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup
+- **FR-052**: The compile time of FR-048 is a fixed constant, not a setting, and `benchhand.toml` holds no
+  `cel` table (security cut S25). The development build of FR-047 is the `celcheck_path` of
+  `Cel.Settings.CelSettings` from `contracts/cel/settings.tsp`, which no `benchhand.toml` composes yet. A
+  project's `benchhand.toml` MUST NOT set the development build or `celcheck_path`, because a project is data:
+  it can't pick the program that compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup
   items; lead review rulings, 2026-11-29.)
 
 ### Key Entities

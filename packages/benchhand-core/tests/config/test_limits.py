@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
-from benchhand_contracts.models.cel.settings_schema import BenchhandCelSettingsProvisional
+from benchhand_contracts.models.config.benchhand_schema import AssemblySettings
 from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
 from benchhand_core.config import (
     SETTINGS_INVALID_VALUE,
@@ -51,12 +51,13 @@ HOOK = LimitEntry(
     unit=LimitUnit.seconds,
 )
 """Default 300 and minimum 1 from the generated field, so the derived ceiling is 4800."""
-JSON_DEPTH = LimitEntry(
-    name="cel.max_json_depth",
-    owner="002",
-    settings=BenchhandCelSettingsProvisional,
+ASSEMBLY_DEPTH = LimitEntry(
+    name="assembly.max_depth",
+    owner="006",
+    settings=AssemblySettings,
     unit=LimitUnit.levels,
 )
+"""A depth entry: default 32 and minimum 1 from the generated field, so the derived ceiling is the depth ceiling."""
 
 
 def _registry(*entries: LimitEntry) -> LimitRegistry:
@@ -314,7 +315,7 @@ def test_the_units_are_the_six_of_adr_0024_and_the_two_the_moved_limits_count() 
 
 def test_an_entry_takes_its_default_and_minimum_from_the_owner_field() -> None:
     assert (HOOK.default, HOOK.minimum, HOOK.ceiling) == (300, 1, 4800)
-    assert (JSON_DEPTH.default, JSON_DEPTH.minimum, JSON_DEPTH.ceiling) == (64, 1, 256)
+    assert (ASSEMBLY_DEPTH.default, ASSEMBLY_DEPTH.minimum, ASSEMBLY_DEPTH.ceiling) == (32, 1, 256)
     assert replace(HOOK, stated_ceiling=1000).ceiling == 1000
 
 
@@ -323,7 +324,7 @@ def test_the_derived_ceilings_move_with_the_constants(monkeypatch: pytest.Monkey
     monkeypatch.setattr(limits_module, "DEFAULT_CEILING_FACTOR", 4)
     monkeypatch.setattr(limits_module, "DEPTH_CEILING", 128)
 
-    assert (HOOK.ceiling, JSON_DEPTH.ceiling, stated.ceiling) == (1200, 128, 1000)
+    assert (HOOK.ceiling, ASSEMBLY_DEPTH.ceiling, stated.ceiling) == (1200, 128, 1000)
 
 
 @pytest.mark.parametrize(
@@ -402,15 +403,6 @@ MOVED_LIMITS = {
     "flow.settled_retention_days": (14, 1, 224, LimitUnit.days),
     "flow.escalate_after_attempts": (3, 1, 48, LimitUnit.attempts),
     "flow.max_view_packets": (200, 1, 3200, LimitUnit.entries),
-    # spec 002, research R20
-    "cel.max_source_bytes": (262_144, 1, 4_194_304, LimitUnit.bytes),
-    "cel.max_artifact_bytes": (4_194_304, 1, 67_108_864, LimitUnit.bytes),
-    "cel.max_json_depth": (64, 1, 256, LimitUnit.levels),
-    "cel.max_expression_depth": (64, 1, 256, LimitUnit.levels),
-    "cel.compile_timeout_seconds": (10, 1, 160, LimitUnit.seconds),
-    "cel.max_output_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes),
-    "cel.max_error_bytes": (65_536, 1, 1_048_576, LimitUnit.bytes),
-    "cel.max_authored_text_bytes": (1024, 1, 16_384, LimitUnit.bytes),
     # spec 003, research R18
     "storage.max_path_bytes": (4096, 1, 4096, LimitUnit.bytes),
     # spec 004, research R21
