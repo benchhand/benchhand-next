@@ -28,7 +28,7 @@ from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import NotComputed
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
-from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version
+from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
@@ -332,18 +332,6 @@ def test_a_packet_repeating_an_expected_id_is_not_credited(
     assert result["complete"] is False
 
 
-def test_a_changed_file_breaks_the_packet_seal(built: tuple[Path, str], write_packet: WritePacket) -> None:
-    """test_evidence.py:591 (layout.py:837, evidence.py:1185): bytes that differ from the manifest count as
-    nothing."""
-    root, version_sha = built
-    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
-    (bundle / "result.json").write_text((bundle / "result.json").read_text() + " ", encoding="utf-8")
-    result = run(root)
-    assert statuses(result)[READBACK]["result"] == "unknown"
-    [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
-    assert "result.json changed after it was sealed" in finding["message"]
-
-
 def test_a_packet_bound_to_another_build_counts_as_nothing(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
@@ -353,14 +341,6 @@ def test_a_packet_bound_to_another_build_counts_as_nothing(
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert any("bound to another build" in f["message"] for f in result["findings"])
-
-
-def test_an_unsealed_version_is_refused(built: tuple[Path, str]) -> None:
-    """layout.py:942 built_version: a version whose files changed after sealing is no build."""
-    root, _ = built
-    (root / "hw/versions/v1/record/product.yaml").write_text("changed\n", encoding="utf-8")
-    with pytest.raises(BuiltVersionError, match="changed after it was sealed"):
-        read_built_version(root, load_record(root), "v1", shipped_guidelines=None)
 
 
 def test_an_outcome_whose_inputs_changed_since_the_build_is_stale(
@@ -407,34 +387,6 @@ def test_a_snapshot_that_does_not_read_leaves_staleness_not_computed(built: tupl
 # Seals
 
 
-def test_a_linked_check_bundle_counts_as_nothing(
-    built: tuple[Path, str], write_packet: WritePacket, tmp_path: Path
-) -> None:
-    """A seal read through a link proves nothing: a check bundle that is a link is packet.invalid."""
-    root, version_sha = built
-    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
-    elsewhere = tmp_path / "elsewhere"
-    bundle.rename(elsewhere)
-    bundle.symlink_to(elsewhere, target_is_directory=True)
-    result = run(root)
-    assert statuses(result)[READBACK]["result"] == "unknown"
-    assert any(
-        "is a symbolic link" in f["message"] for f in result["findings"] if f["code"] == "packet.invalid"
-    )
-    assert result["complete"] is False
-
-
-def test_a_linked_version_root_is_refused(built: tuple[Path, str], tmp_path: Path) -> None:
-    """A version directory reached through a link is no build."""
-    root, _ = built
-    versions = root / "hw/versions"
-    elsewhere = tmp_path / "versions-elsewhere"
-    versions.rename(elsewhere)
-    versions.symlink_to(elsewhere, target_is_directory=True)
-    with pytest.raises(BuiltVersionError, match="hw/versions is a symbolic link"):
-        read_built_version(root, load_record(root), "v1", shipped_guidelines=None)
-
-
 def test_a_bundle_without_its_result_is_packet_invalid(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
@@ -448,33 +400,6 @@ def test_a_bundle_without_its_result_is_packet_invalid(
         "has no result.json" in f["message"] for f in result["findings"] if f["code"] == "packet.invalid"
     )
     assert result["complete"] is False
-
-
-def test_a_cited_bundle_is_verified_in_full(built: tuple[Path, str]) -> None:
-    """A ledger entry citing a bundle relies on every payload file: an edited, added or removed file fails
-    the seal even though the manifest's own sha256 is unchanged."""
-    root, version_sha = built
-    bundle = root / "hw/captures/v1/bench"
-    bundle.mkdir(parents=True)
-    (bundle / "photo.txt").write_text("bench photo\n", encoding="utf-8")
-    manifest_sha = seal(bundle)
-    entry = ledger_entry(
-        root, version_sha, bundle={"path": "hw/captures/v1/bench", "manifest_sha256": manifest_sha}
-    )
-    write_ledger(root, entry)
-    assert statuses(run(root))[READBACK]["result"] == "pass"
-    for change in ("edit", "add", "remove"):
-        if change == "edit":
-            (bundle / "photo.txt").write_text("another photo\n", encoding="utf-8")
-        elif change == "add":
-            (bundle / "photo.txt").write_text("bench photo\n", encoding="utf-8")
-            (bundle / "extra.txt").write_text("extra\n", encoding="utf-8")
-        else:
-            (bundle / "extra.txt").unlink()
-            (bundle / "photo.txt").unlink()
-        result = run(root)
-        assert statuses(result)[READBACK]["result"] == "stale", change
-        assert "evidence.bundle_seal" in codes(result), change
 
 
 # Fingerprints: guideline sets and the model frame
@@ -912,6 +837,58 @@ def test_git_that_cannot_be_read_refuses_unmanaged_citations(
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert any("cannot be checked against git" in f["message"] for f in result["findings"])
+
+
+def test_a_git_that_times_out_is_unavailable_and_refuses_unmanaged_citations(
+    built: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0026: git runs with a timeout, and one that does not answer counts as unavailable."""
+    import subprocess
+
+    from benchhand_core.record.evidence import path_judge
+
+    root, version_sha = built
+    write_ledger(root, ledger_entry(root, version_sha))
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
+    seen: list[float | None] = []
+
+    def hang(argv: list[str], **kwargs: Any) -> Any:
+        seen.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(path_judge.subprocess, "run", hang)
+    assert path_judge.git_view(root).unavailable is not None
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert any("cannot be checked against git" in f["message"] for f in result["findings"])
+    assert seen and set(seen) == {path_judge.GIT_TIMEOUT_S}
+
+
+def test_a_path_that_starts_with_a_dash_is_passed_to_git_after_the_double_dash(
+    built: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from benchhand_core.record.evidence import path_judge
+    from benchhand_core.record.evidence.paths import PathQuery
+
+    root, _ = built
+    (root / "-notes.txt").write_text("notes\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "--", "-notes.txt"], check=True)
+    real_run = subprocess.run
+    argvs: list[list[str]] = []
+
+    def recording(argv: list[str], **kwargs: Any) -> Any:
+        argvs.append(list(argv))
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(path_judge.subprocess, "run", recording)
+    verdict = path_judge.PathJudge(root, path_judge.git_view(root)).judge(PathQuery("-notes.txt", True))
+    assert verdict.problem is None
+    [listing] = [argv for argv in argvs if "ls-files" in argv]
+    assert listing[listing.index("--") :] == ["--", "-notes.txt"]
 
 
 @pytest.mark.parametrize("where", ["root", "ancestor"])
@@ -1553,33 +1530,3 @@ def test_the_acceptance_digest_covers_the_ledger_and_its_citations(built: tuple[
     assert {"design/manufacturing/evidence.yaml", "design/docs/readback.txt"} <= set(first["inventory"])
     (root / "design/docs/readback.txt").write_text("edited\n", encoding="utf-8")
     assert run(root)["acceptance"]["evidence_sha256"] != first["evidence_sha256"]
-
-
-def test_a_link_in_the_sources_refuses_the_digest(built: tuple[Path, str]) -> None:
-    """evidence.py:1261: the inventory refuses a symbolic link."""
-    root, _ = built
-    sources = root / "design/manufacturing/sources"
-    sources.mkdir(parents=True, exist_ok=True)
-    (sources / "datasheet.pdf").symlink_to(root / "design/product.yaml")
-    acceptance = run(root)["acceptance"]
-    assert acceptance["status"] == "refused"
-    assert "symbolic link" in acceptance["reason"]
-
-
-@pytest.mark.parametrize("linked", ["design/manufacturing/sources", "design/manufacturing/findings.yaml"])
-def test_a_linked_ledger_file_or_empty_sources_root_refuses_the_digest(
-    built: tuple[Path, str], tmp_path: Path, linked: str
-) -> None:
-    """evidence.py:1306-1307, 1261: a linked sources root, even an empty one, and a linked ledger file refuse
-    the inventory; neither may silently drop out of it."""
-    root, _ = built
-    target = tmp_path / "elsewhere"
-    if linked.endswith(".yaml"):
-        target.write_text("dispositions: []\n", encoding="utf-8")
-    else:
-        target.mkdir()
-    (root / linked).parent.mkdir(parents=True, exist_ok=True)
-    (root / linked).symlink_to(target)
-    acceptance = run(root)["acceptance"]
-    assert acceptance["status"] == "refused"
-    assert f"{linked} lies behind or is a symbolic link" in acceptance["reason"]

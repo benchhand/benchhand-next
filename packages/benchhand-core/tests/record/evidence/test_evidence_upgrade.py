@@ -23,7 +23,7 @@ import pytest
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import BuiltVersion, ChangedSinceBuild, NotComputed
-from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version, read_snapshot
+from benchhand_core.record.evidence.reader import read_built_version, read_snapshot
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import Record
 from benchhand_core.record.rules.assembly import inventory
@@ -171,25 +171,6 @@ def test_a_v3_packet_that_breaks_its_contract_stays_packet_invalid(migrated_v2: 
     seal(twin / PACKET, version_manifest_sha256=_version_sha(twin))
     _, built = read(twin)
     assert [finding.code for finding in built.packet_findings] == ["packet.invalid"]
-
-
-def test_the_seal_is_verified_on_the_bytes_before_the_upgrade(migrated_v2: Path) -> None:
-    """A v2 packet changed after it was sealed is stale, however well it would upgrade."""
-    result_json = migrated_v2 / PACKET / "result.json"
-    result_json.write_text(result_json.read_text(encoding="utf-8") + " ", encoding="utf-8")
-    _, built = read(migrated_v2)
-    assert built.packets == ()
-    [finding] = built.packet_findings
-    assert finding.code == "packet.invalid"
-    assert "result.json changed after it was sealed" in finding.message
-    assert PACKET not in built.bound_bundles
-
-
-def test_a_v2_snapshot_changed_after_sealing_is_no_build(migrated_v2: Path) -> None:
-    product = migrated_v2 / VERSION / "record/product.yaml"
-    product.write_text(product.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
-    with pytest.raises(BuiltVersionError, match="changed after it was sealed"):
-        read(migrated_v2)
 
 
 def rebuilt_in_v3(migrated_v2: Path, tmp_path: Path) -> Path:

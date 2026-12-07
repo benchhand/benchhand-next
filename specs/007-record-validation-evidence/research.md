@@ -291,8 +291,6 @@ the findings, and a copy is a second shape (checklist item 4).
   | `evidence.max_hashed_bytes` | 1 GiB | 16 GiB | no | FR-041 |
   | `evidence.job_threshold_packets` | 200 | 3,200 | no | FR-044 |
   | `evidence.job_threshold_bytes` | 256 MiB | 4 GiB | no | FR-044 |
-  | `evidence.git_timeout_s` | 10 | 160 | no | FR-042 |
-  | `evidence.git_max_output_bytes` | 1 MiB | 16 MiB | no | FR-042 |
 
 - *Superseded by ADR-0026, cut 8 (007 FR-041): validate and the assessment read text through the fixed 4 MiB text cap and the bounded YAML loader, with no separate BOM byte or row bounds. A `bom.csv` over the cap is refused as a whole. The paragraph below stays as history.*
 - **The `bom.csv` bounds** (owner, 2026-12-02, bead `bhn-7cwl`): the BOM is parsed into rows, so it takes a

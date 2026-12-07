@@ -115,12 +115,21 @@ def test_a_source_added_after_the_freeze_needs_a_new_anchor(lamp_arm: Path) -> N
     assert [f.code for f in _anchor_findings(root)] == [EVIDENCE_ANCHOR]
 
 
-def test_an_inventory_that_cannot_form_is_an_anchor_finding_and_no_exception(lamp_arm: Path) -> None:
+def test_a_missing_cited_file_on_a_frozen_record_is_named(lamp_arm: Path) -> None:
+    """FR-046: the inventory cannot form without a cited file; the finding gives that file's project path."""
     root = _frozen(lamp_arm)
     os.remove(root / "design" / "docs" / "readback.txt")  # an artifact the ledger entry cites
     [finding] = _anchor_findings(root)
     assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
-    assert "cannot be formed" in finding.message and "readback" not in finding.message
+    assert "cannot be formed" in finding.message
+    assert finding.message.endswith("missing: design/docs/readback.txt")
+
+
+def test_an_unfrozen_record_is_skipped_with_no_anchor_finding(lamp_arm: Path) -> None:
+    """FR-046: no `flow.frozen.evidence_sha256`, no anchor check: nothing is read, whatever the evidence holds."""
+    write_case(lamp_arm, built_as=3)
+    os.remove(lamp_arm / "design" / "docs" / "readback.txt")  # the freeze it would anchor does not exist
+    assert _anchor_findings(lamp_arm) == []
 
 
 def test_a_linked_source_is_an_anchor_finding_that_names_no_path(lamp_arm: Path, tmp_path: Path) -> None:
@@ -141,30 +150,10 @@ def test_a_frozen_version_that_is_not_built_is_an_anchor_finding(lamp_arm: Path)
     assert "not built" in finding.message
 
 
-def test_a_frozen_version_that_fails_its_seal_is_an_anchor_finding(lamp_arm: Path) -> None:
-    root = _frozen(lamp_arm)
-    with (root / "hw" / "versions" / "v1" / "record" / "product.yaml").open("a", encoding="utf-8") as stream:
-        stream.write("# changed after the seal\n")
-    assert [f.code for f in _anchor_findings(root)] == [EVIDENCE_ANCHOR]
-
-
-def test_a_cited_bundle_payload_changed_under_its_manifest_is_an_anchor_finding(lamp_arm: Path) -> None:
-    """The inventory holds a cited bundle's manifest, not its payload: only the bundle's seal shows the payload
-    the ledger relied on changed, and the assessment refuses that entry's credit."""
-    root = _frozen(lamp_arm)
-    bundle = root / "hw" / "captures" / "v1" / "bench"
-    manifest = (bundle / "manifest.json").read_bytes()
-    (bundle / "photo.txt").write_text("another photo\n", encoding="utf-8")
-    assert (bundle / "manifest.json").read_bytes() == manifest
-    [finding] = _anchor_findings(root)
-    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
-    assert "fails its seal" in finding.message and "bench" not in finding.message
-
-
 @pytest.mark.parametrize(
     "manifest",
-    ["versions/v1/manifest.json", "checks/v1/cad/manifest.json", "captures/v1/bench/manifest.json"],
-    ids=["version", "packet", "cited-bundle"],
+    ["versions/v1/manifest.json", "checks/v1/cad/manifest.json"],
+    ids=["version", "packet"],
 )
 def test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception(
     lamp_arm: Path, manifest: str
@@ -181,7 +170,7 @@ def test_a_manifest_nested_too_deep_is_an_anchor_finding_and_no_exception(
 
 
 BROKEN_PACKET = json.dumps({"expected": [], "outcomes": []})  # a packet's keys, but not its contract
-UNSEALED = "fails its seal"
+UNSEALED = "check bundle of the frozen version"
 MALFORMED = "does not parse"
 
 
@@ -235,57 +224,14 @@ def test_a_sources_folder_that_does_not_read_is_an_anchor_finding(lamp_arm: Path
     assert finding.code == EVIDENCE_ANCHOR and "cannot be formed" in finding.message
 
 
-def test_a_disposition_producer_payload_changed_under_its_manifest_is_an_anchor_finding(
-    lamp_arm: Path,
-) -> None:
-    """A finding disposition's producer bundle outside the frozen version's checks: the inventory holds its
-    manifest, so only its seal shows a payload changed under an unchanged manifest."""
-    hw = lamp_arm / "hw"
-    write_case(lamp_arm, built_as=3)
-    producer = hw / "checks" / "v0" / "old"
-    producer.mkdir(parents=True)
-    (producer / "report.txt").write_text("old report\n", encoding="utf-8")
-    bundle = {"bundle": "hw/checks/v0/old", "manifest_sha256": seal(producer)}
-    disposition = {"finding": "late_finding", "producer": bundle, "status": "open", "reason": "Kept open."}
-    write_yaml(lamp_arm / "design" / "manufacturing" / "findings.yaml", {"dispositions": [disposition]})
-    _freeze(lamp_arm, _assessed_anchor(lamp_arm))
-    assert _anchor_findings(lamp_arm) == []
-    manifest = (producer / "manifest.json").read_bytes()
-    (producer / "report.txt").write_text("another report\n", encoding="utf-8")
-    assert (producer / "manifest.json").read_bytes() == manifest
-    [finding] = _anchor_findings(lamp_arm)
-    assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
-def test_a_cited_bundle_folder_that_does_not_read_fails_its_seal(lamp_arm: Path) -> None:
-    """A folder of a sealed bundle that the walk cannot list could hold any unlisted file: the seal fails."""
-    root = _frozen(lamp_arm)
-    hidden = root / "hw" / "captures" / "v1" / "bench" / "hidden"
-    hidden.mkdir()
-    (hidden / "extra.txt").write_text("unlisted\n", encoding="utf-8")
-    hidden.chmod(0)
-    try:
-        [finding] = _anchor_findings(root)
-    finally:
-        hidden.chmod(0o755)
-    assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
-
-
-@pytest.mark.parametrize("form", ["file", "dangling-link"])
-def test_a_checks_parent_that_is_no_directory_is_an_anchor_finding(
-    lamp_arm: Path, tmp_path: Path, form: str
-) -> None:
-    """A freeze with no packets: hw/checks as a file or a dangling link would read as holding none."""
+def test_a_checks_parent_that_is_no_directory_is_an_anchor_finding(lamp_arm: Path) -> None:
+    """A freeze with no packets: hw/checks as a file would read as holding none."""
     hw = lamp_arm / "hw"
     write_case(lamp_arm, built_as=3)
     shutil.rmtree(hw / "checks")
     _freeze(lamp_arm, _assessed_anchor(lamp_arm))
     assert _anchor_findings(lamp_arm) == []
-    if form == "file":
-        (hw / "checks").write_text("not a folder\n", encoding="utf-8")
-    else:
-        (hw / "checks").symlink_to(tmp_path / "absent")
+    (hw / "checks").write_text("not a folder\n", encoding="utf-8")
     [finding] = _anchor_findings(lamp_arm)
     assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
 

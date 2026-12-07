@@ -9,9 +9,7 @@ here by validate as well as by the assessment's PathJudge through the one shared
 
 from __future__ import annotations
 
-import builtins
 import csv
-import io
 import os
 import subprocess
 from pathlib import Path
@@ -221,13 +219,11 @@ def test_an_absolute_path_inside_the_project_is_judged_as_the_project_path_it_na
     """evidence_paths.py:134-149: an absolute citation that lies inside the root is judged by the usual rules."""
     (root / "design/.cad").mkdir()
     (root / "design/.cad/builds.json").write_text("scratch\n", encoding="utf-8")
-    (root / "design/linked-checks").symlink_to("checks")
     absolute = root.resolve()
     cells = [
         SWEEP,
         "design/checks/absent.json",
         "design/.cad/builds.json",
-        "design/linked-checks/sweep.json",
         "design/checks",
     ]
     set_cells(root, {index: ("pass", f"{absolute}/{cell}") for index, cell in enumerate(cells)})
@@ -236,11 +232,7 @@ def test_an_absolute_path_inside_the_project_is_judged_as_the_project_path_it_na
     assert shown(findings) == [
         ("verification.evidence_missing", "/1/evidence"),
         ("verification.evidence_location", "/2/evidence"),
-        (
-            "verification.evidence_not_regular",
-            "/3/evidence",
-        ),  # walked from the project folder, no link followed
-        ("verification.evidence_not_regular", "/4/evidence"),
+        ("verification.evidence_not_regular", "/3/evidence"),
     ]
     assert findings[0].message == "row 1 (line 3): evidence design/checks/absent.json does not exist"
     assert findings[1].message == f"row 2 (line 4): evidence design/.cad/builds.json {SCRATCH}"
@@ -326,121 +318,41 @@ def test_validate_and_the_path_judge_give_each_path_the_same_location_verdict(ro
 # --- links and files that are not regular (FR-039) --------------------------------------------------------
 
 
-@pytest.fixture
-def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The name of each path validate opens, through os.open or the io open."""
-    names: list[str] = []
-    real_os_open, real_io_open = os.open, io.open
-
-    def os_open(path: Any, *args: Any, **kwargs: Any) -> int:
-        names.append(os.fsdecode(path))
-        return real_os_open(path, *args, **kwargs)
-
-    def io_open(file: Any, *args: Any, **kwargs: Any) -> Any:
-        names.append(os.fsdecode(file) if isinstance(file, (str, bytes, os.PathLike)) else repr(file))
-        return real_io_open(file, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", os_open)
-    monkeypatch.setattr(io, "open", io_open)
-    monkeypatch.setattr(builtins, "open", io_open)
-    return names
+def test_a_directory_and_a_fifo_give_a_not_regular_finding_without_blocking(root: Path) -> None:
+    os.mkfifo(root / "design/checks/pipe.json")
+    set_cells(root, {0: ("pass", "design/checks/pipe.json"), 1: ("pass", "design/checks")})
+    findings = evidence_findings(root)
+    assert shown(findings) == [
+        ("verification.evidence_not_regular", "/0/evidence"),
+        ("verification.evidence_not_regular", "/1/evidence"),
+    ]
+    assert findings[1].message == "row 1 (line 3): evidence design/checks is not a regular file"
 
 
-def _links(root: Path) -> dict[str, str]:
-    """A cell for each link case: a link to a current file, a link below a linked folder, a link out of the
-    project, and a directory."""
+def test_a_link_inside_the_project_is_followed_and_a_link_out_of_it_is_outside(root: Path) -> None:
+    """ADR-0026: containment, not link identity. A link that resolves inside the project reads as the file it
+    leads to; one that leads out is refused as outside the project."""
     checks = root / "design/checks"
     (checks / "to-sweep.json").symlink_to("sweep.json")
-    (root / "design/linked-checks").symlink_to("checks")
     outside = root.parent / "outside-target.json"
     outside.write_text("outside\n", encoding="utf-8")
     (checks / "to-outside.json").symlink_to(outside)
-    return {
-        "link to a current file": "design/checks/to-sweep.json",
-        "below a linked folder": "design/linked-checks/sweep.json",
-        "link out of the project": "design/checks/to-outside.json",
-        "directory": "design/checks",
-    }
-
-
-def test_a_link_at_any_part_and_a_directory_each_give_a_not_regular_finding_and_no_read(
-    root: Path, opened: list[str]
-) -> None:
-    cases = _links(root)
-    set_cells(root, {index: ("pass", cell) for index, cell in enumerate(cases.values())})
-    opened.clear()
-    findings = evidence_findings(root)
-    names = list(opened)
-
-    assert shown(findings) == [
-        ("verification.evidence_not_regular", f"/{index}/evidence") for index in range(len(cases))
-    ]
-    assert findings[0].message == (
-        "row 0 (line 2): evidence design/checks/to-sweep.json is a symbolic link or lies below one: cite the file itself"
+    set_cells(
+        root, {0: ("pass", "design/checks/to-sweep.json"), 1: ("pass", "design/checks/to-outside.json")}
     )
-    assert findings[3].message == "row 3 (line 5): evidence design/checks is not a regular file"
-    # no cited file, link or link target is opened; the record's own documents are
-    assert any(name.endswith("verification.csv") for name in names)
-    cited = ("sweep.json", "to-sweep.json", "to-outside.json", "outside-target.json", "linked-checks")
-    assert [name for name in names if Path(name).name in cited] == []
-
-
-def test_a_fifo_gives_a_not_regular_finding_without_blocking(root: Path) -> None:
-    os.mkfifo(root / "design/checks/pipe.json")
-    set_cells(root, {0: ("pass", "design/checks/pipe.json")})
-    assert shown(evidence_findings(root)) == [("verification.evidence_not_regular", "/0/evidence")]
-
-
-def test_a_folder_swapped_for_a_link_after_its_check_is_refused_and_never_followed(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The walk opens each folder with O_NOFOLLOW, so a folder replaced by a link between its stat and its open
-    fails the open instead of following the link to the current file it names."""
-    set_cells(root, {0: ("pass", SWEEP)})
-    real_stat = os.stat
-    swapped: list[str] = []
-
-    def swapping_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-        found = real_stat(path, *args, **kwargs)
-        if path == "checks" and kwargs.get("dir_fd") is not None and not swapped:
-            os.rename(root / "design/checks", root / "design/checks-real")
-            os.symlink("checks-real", root / "design/checks")
-            swapped.append(path)
-        return found
-
-    monkeypatch.setattr(os, "stat", swapping_stat)
     findings = evidence_findings(root)
-    monkeypatch.undo()
-    assert swapped == ["checks"]
-    assert shown(findings) == [("verification.evidence_not_regular", "/0/evidence")]
+    assert shown(findings) == [("verification.evidence_location", "/1/evidence")]
+    assert findings[0].message == (
+        "row 1 (line 3): evidence design/checks/to-outside.json resolves outside the project: cite a file "
+        "inside it"
+    )
 
 
-def test_a_project_folder_swapped_during_validation_leaves_every_cell_judged_in_the_folder_first_opened(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The project folder is opened once for the whole matrix (spec 003 FR-063's one anchor): after the first
-    cell, the folder is moved away and its name made a link to an outside folder that lacks the file, and the
-    later cells are still judged in the folder the matrix began in."""
-    set_cells(root, {0: ("pass", SWEEP), 1: ("pass", SWEEP), 2: ("pass", "design/checks/absent.json")})
-    decoy = root.parent / "decoy"
-    (decoy / "design/checks").mkdir(parents=True)
-    moved = root.parent / "moved"
-    real_stat = os.stat
-    swapped: list[str] = []
-
-    def swapping_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-        found = real_stat(path, *args, **kwargs)
-        if path == "sweep.json" and kwargs.get("dir_fd") is not None and not swapped:
-            os.rename(root, moved)
-            os.symlink(decoy, root)
-            swapped.append(path)
-        return found
-
-    monkeypatch.setattr(os, "stat", swapping_stat)
-    findings = evidence_findings(root)
-    monkeypatch.undo()
-    assert swapped == ["sweep.json"]
-    assert shown(findings) == [("verification.evidence_missing", "/2/evidence")]
+def test_a_file_past_the_text_cap_is_a_regular_file(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("benchhand_core.record.rules.evidence_cells.MAX_TEXT_BYTES", 4)
+    (root / "design/checks/big.json").write_text("longer than four bytes\n", encoding="utf-8")
+    set_cells(root, {0: ("pass", "design/checks/big.json")})
+    assert evidence_findings(root) == []
 
 
 # --- existence (FR-011) ----------------------------------------------------------------------------------
@@ -473,8 +385,7 @@ def test_a_folder_that_cannot_be_opened_is_unreadable_and_never_passes(root: Pat
         os.chmod(locked, 0o755)
     assert shown(findings) == [("verification.evidence_unreadable", "/0/evidence")]
     assert findings[0].message == (
-        "row 0 (line 2): evidence evidence/locked/result.json cannot be checked: a folder on its path cannot be "
-        "opened"
+        "row 0 (line 2): evidence evidence/locked/result.json cannot be checked: the file cannot be opened"
     )
     validate_contract(FINDING_ID, findings[0].model_dump(mode="json", exclude_unset=True))
 
