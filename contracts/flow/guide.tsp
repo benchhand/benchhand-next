@@ -121,7 +121,10 @@ model GuideNoProjectPayload {
     unit: "PN-0001",
     steps: "1. Place the part.",
     tools: #[
-      #{ tool: "env.doctor", note: "Run it first when a provider or FreeCAD is missing." }
+      #{
+        tool: "env.doctor",
+        note: "Run it first when a provider or FreeCAD is missing.",
+      }
     ],
     open_gates: #[#{ gate: "layout_freeze", state: "open" }],
   }
