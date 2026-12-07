@@ -215,6 +215,7 @@ contracts: contracts-toolchain contracts-d2 contracts-buf
 contracts-check: contracts-validate contracts-d2 contracts-buf
     PYTHONPATH=tools/gen uv run python -m contracts_gen check
     PYTHONPATH=tools/gen uv run python -m contracts_gen breaking
+    uv run pytest -q -p no:cacheprovider packages/benchhand-contracts/tests/test_schema_self_contained.py
 
 # The contract errors that need no regeneration: unformatted TypeSpec, a TypeSpec warning, a schema that fails
 # meta-validation or lint. The pre-commit hook runs this; drift (a full regeneration) is `contracts-drift`.

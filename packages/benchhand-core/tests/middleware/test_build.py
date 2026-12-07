@@ -46,7 +46,7 @@ class Inputs:
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
 
-    def report_config(self, call: CallState) -> Envelope | None:
+    def report_config(self, call: CallState) -> None:
         return None
 
 

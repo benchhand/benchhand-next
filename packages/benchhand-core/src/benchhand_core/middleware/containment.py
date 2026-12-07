@@ -2,51 +2,45 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Containment of reported files (spec 011, FR-065; research R18; CWE-22, CWE-59, CWE-367).
+"""Containment of reported files (spec 011, FR-065; research R18; ADR-0026).
 
 A tool's reported input is opened only inside an allowed root: the project folder, or a named root
-(``user-config``, ``package``, ``provider``) whose folder the edge set in ``CallContext``. The open has three
-steps. ``os.path.realpath`` resolves the path, links followed, and the result must lie under a root. Then the
-resolved path is opened one part at a time from a descriptor of the root's folder, each part relative to the one
-before and with ``O_NOFOLLOW``, so a folder that changed after the check fails the open and never moves it
-outside the root. ``O_NONBLOCK`` keeps a FIFO from blocking the open. Last, ``fstat`` must show a regular file,
-and only then is ``O_NONBLOCK`` cleared for the reads.
+(``user-config``, ``package``, ``provider``) whose folder the edge set in ``CallContext``. ``inside`` resolves the
+path under a root, links followed, and refuses one that resolves outside it, as ``..`` does. ``stat`` must show
+a regular file before the resolved path is opened, so a FIFO can't block the open, and ``fstat`` shows it again
+on the open descriptor. A link that resolves inside a root is followed.
 
 A refusal raises ``InputOutsideRoots`` with the finding ``chain.provenance.input_outside_roots``. Its message is
 fixed and quotes no path; the finding names the path as the tool gave it in ``path`` only when that is a safe
 project-relative path, and never names the resolved path. A file missing inside a root raises the
 ``FileNotFoundError`` of the open.
 
-A caller that pins its own folder, such as the guide, uses ``open_beneath`` and ``open_folder_beneath``
-instead: they take a folder descriptor the caller holds and open a relative path beneath it, every part with
-``O_NOFOLLOW``, so no part may be a link at all, with the same ``O_NONBLOCK`` and ``fstat`` steps. The descriptor
-must be a non-negative one that ``fstat`` shows is a folder: ``AT_FDCWD`` or a file's descriptor is refused
-before anything is opened, so the walk never starts from the working folder."""
+The guide reads its files through ``open_beneath`` and ``open_folder_beneath``, which walk a path below a
+folder descriptor the caller holds, every part opened with ``O_NOFOLLOW``."""
 
 from __future__ import annotations
 
 import errno
 import fcntl
 import os
-import re
 import stat
-from contextlib import ExitStack, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from io import BufferedReader, FileIO
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from benchhand_contracts import violations
 
 from benchhand_core.middleware.findings import INPUT_PATH_SUBJECT, PROVENANCE_INPUT_OUTSIDE_ROOTS
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.storage.inside import PathOutsideRootError, inside
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.step import CallContext
 
 
-_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 _FOLDER_FLAGS = _FILE_FLAGS | os.O_DIRECTORY
@@ -56,9 +50,6 @@ _LINK_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
 
 _OUTSIDE = "lies outside the project and every named root"
 _NOT_REGULAR = "is not a regular file"
-_CHANGED = "changed into a link while it was opened"
-_ROOT_MOVED = "lies under a root folder that changed while it was opened"
-_WINDOWS_STYLE = "is a Windows-style path"
 _UNREADABLE_NAME = "is empty or holds a NUL character"
 _NOT_CONTAINED = "is not the contained relative path of its root"
 _NOT_BENEATH = "is not a relative path of plain parts beneath its folder"
@@ -96,32 +87,41 @@ class InputOutsideRoots(Exception):
         self.finding = finding
 
 
-@dataclass(frozen=True)
-class _PinnedRoot:
-    """An allowed root, opened once: the walk starts from ``fd``, never from the root's path."""
-
-    name: NamedRoot | None
-    folder: Path
-    fd: int
-    identity: tuple[int, int]
-    """``(st_dev, st_ino)`` of the folder ``fd`` opened."""
-
-
-@dataclass(frozen=True)
-class _Located:
-    root: _PinnedRoot
-    parts: tuple[str, ...]
-
-
 def open_contained(reported: str | os.PathLike[str], context: CallContext) -> ContainedFile:
     """Open ``reported`` read-only inside an allowed root of ``context``, or raise ``InputOutsideRoots``.
 
     A relative path is taken from the project folder, never the working folder; with no project it is
-    refused. Where roots nest, the first that holds the file names it, in the order project, user-config,
-    package, provider."""
+    refused. An absolute path is tried against each root in the order project, user-config, package, provider,
+    and the first that holds it names it."""
     given = os.fspath(reported)
-    fd, located = _open_file(given, context)
-    return ContainedFile(handle=_as_regular(fd, given), root=located.root.name, path="/".join(located.parts))
+    _refuse_unreadable(given)
+    absolute = os.path.isabs(given)
+    for name, folder in _roots(context):
+        if not absolute and name is not None:
+            continue
+        try:
+            resolved = inside(folder, given)
+        except PathOutsideRootError:
+            continue
+        relative = resolved.relative_to(folder.resolve()).as_posix()
+        if not stat.S_ISREG(resolved.stat().st_mode):  # before any open, which a FIFO would block
+            raise _refusal(given, _NOT_REGULAR)
+        return ContainedFile(handle=_as_regular(_open_for_read(resolved), given), root=name, path=relative)
+    raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
+
+
+def _roots(context: CallContext) -> list[tuple[NamedRoot | None, Path]]:
+    roots = [
+        (None, context.project_root),
+        (NamedRoot.user_config, context.user_config_root),
+        (NamedRoot.package, context.package_root),
+        (NamedRoot.provider, context.provider_root),
+    ]
+    return [(name, folder) for name, folder in roots if folder is not None]
+
+
+def _open_for_read(path: Path) -> int:
+    return os.open(path, os.O_RDONLY | os.O_NONBLOCK | _CLOEXEC)
 
 
 def open_beneath(folder_fd: int, relative: str) -> BufferedReader:
@@ -203,8 +203,7 @@ def _under_named(root: NamedRoot, path: str, context: CallContext) -> str:
     folder = folders[root]
     if folder is None:
         raise _refusal("", _OUTSIDE, action=_OUTSIDE_ACTION)
-    # Absolute, as ``_locate`` resolves a named root, so a relative folder is never taken from the project.
-    return os.path.join(os.path.realpath(folder), path)
+    return os.path.join(folder.resolve(), path)
 
 
 def _adopt(fd: int) -> BufferedReader:
@@ -222,113 +221,15 @@ def _adopt(fd: int) -> BufferedReader:
         raise
 
 
-def _open_file(given: str, context: CallContext) -> tuple[int, _Located]:
-    """Steps 1 and 2: the descriptor of the file and where it lies. Every root descriptor is closed before
-    this returns, and the file's own descriptor too when anything fails, even a close."""
-    fd = -1
-    try:
-        with ExitStack() as held_roots:
-            pinned = _pin_roots(context)
-            for root in pinned:
-                held_roots.callback(os.close, root.fd)
-            located = _locate(given, context, pinned)
-            fd = _open_beneath(located.root.fd, located.parts, given, _FILE_FLAGS, _CHANGED)
-    except BaseException:
-        if fd >= 0:
-            _close_quietly(fd)
-        raise
-    return fd, located
-
-
 def _close_quietly(fd: int) -> None:
     """Close a descriptor while another failure is on its way out; that failure is the one to report."""
     with suppress(OSError):
         os.close(fd)
 
 
-def _pin_roots(context: CallContext) -> list[_PinnedRoot]:
-    """Open each allowed root once and record what it opened. A root that can't be opened holds nothing.
-    When a root's ``fstat`` fails, every root pinned so far is closed before the error propagates."""
-    roots = [
-        (None, context.project_root),
-        (NamedRoot.user_config, context.user_config_root),
-        (NamedRoot.package, context.package_root),
-        (NamedRoot.provider, context.provider_root),
-    ]
-    pinned: list[_PinnedRoot] = []
-    for name, folder in roots:
-        if folder is None:
-            continue
-        try:
-            pinned.append(_pin(name, folder))
-        except _Unopenable:
-            continue
-        except BaseException:
-            for earlier in pinned:
-                _close_quietly(earlier.fd)
-            raise
-    return pinned
-
-
-class _Unopenable(Exception):
-    """A root's folder could not be opened."""
-
-
-def _pin(name: NamedRoot | None, folder: Path) -> _PinnedRoot:
-    try:
-        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | _CLOEXEC)
-    except OSError:
-        raise _Unopenable from None
-    try:
-        return _PinnedRoot(name=name, folder=folder, fd=fd, identity=_identity(os.fstat(fd)))
-    except BaseException:
-        _close_quietly(fd)
-        raise
-
-
-def _identity(status: os.stat_result) -> tuple[int, int]:
-    return (status.st_dev, status.st_ino)
-
-
-def _candidate(given: str, context: CallContext) -> str:
-    """The path to resolve: ``given`` itself when absolute, else ``given`` below the project folder."""
-    _refuse_unreadable(given)
-    if os.path.isabs(given):
-        return given
-    if context.project_root is not None:
-        return os.path.join(context.project_root, given)
-    raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
-
-
 def _refuse_unreadable(given: str) -> None:
     if not given or "\0" in given:
         raise _refusal(given, _UNREADABLE_NAME)
-    if "\\" in given or _WINDOWS_DRIVE.match(given):
-        raise _refusal(given, _WINDOWS_STYLE)
-
-
-def _locate(given: str, context: CallContext, pinned: list[_PinnedRoot]) -> _Located:
-    """Step 1: the resolved path, links followed, as a pinned root and the parts below it. The root's folder
-    must still be the folder that was pinned, so the parts are below the folder the walk starts from."""
-    resolved = PurePath(os.path.realpath(_candidate(given, context)))
-    for root in pinned:
-        folder = os.path.realpath(root.folder)
-        if not resolved.is_relative_to(folder):
-            continue
-        if not _still_pinned(folder, root):
-            raise _refusal(given, _ROOT_MOVED)
-        parts = resolved.relative_to(folder).parts
-        if not parts:
-            raise _refusal(given, _NOT_REGULAR)
-        return _Located(root=root, parts=parts)
-    raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
-
-
-def _still_pinned(folder: str, root: _PinnedRoot) -> bool:
-    try:
-        return _identity(os.stat(folder)) == root.identity
-    except OSError:
-        return False
 
 
 def _open_beneath(root_fd: int, parts: tuple[str, ...], given: str, last_flags: int, link_reason: str) -> int:

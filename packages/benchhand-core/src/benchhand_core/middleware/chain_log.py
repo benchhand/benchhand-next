@@ -13,7 +13,7 @@ import json
 import os
 from datetime import UTC, datetime
 
-from benchhand_core.middleware.logs_zone import PROJECT_LOGS, open_log_file, open_logs_folder
+from benchhand_core.middleware.logs_zone import PROJECT_LOGS, make_dirs
 from benchhand_core.middleware.step import CallContext, CallState
 
 CHAIN_LOG = PROJECT_LOGS / "chain.log"
@@ -41,12 +41,10 @@ def write(call: CallState, code: str, where: str, error: Exception) -> None:
 
 
 def _append(context: CallContext, text: str) -> None:
-    """Append ``text`` to the chain log of the call's logs zone."""
-    folder = open_logs_folder(context)
-    try:
-        log = open_log_file(folder, CHAIN_LOG.name)
-    finally:
-        os.close(folder)
+    """Append ``text`` to the chain log of the call's logs zone. ``O_NONBLOCK`` makes a FIFO in the log's place
+    fail to open rather than wait for a reader."""
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK | os.O_CLOEXEC
+    log = os.open(make_dirs(context) / CHAIN_LOG.name, flags, 0o666)
     try:
         os.write(log, text.encode("utf-8"))
     finally:

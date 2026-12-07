@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import errno
 import hashlib
-import os
 import tomllib
 import typing
 from pathlib import Path
@@ -477,50 +476,6 @@ def test_each_file_read_keeps_the_digest_of_its_bytes_whether_or_not_it_could_be
         ConfigRead(paths.user_file, in_project=False, sha256=_sha256(user)),
         ConfigRead(paths.project_file, in_project=True, sha256=_sha256(project)),
     )
-
-
-def test_each_file_read_keeps_the_identity_its_descriptor_gave(tmp_path: Path) -> None:
-    """The identity comes from the descriptor the loader read through, so it is of the file whose bytes were
-    read, whatever the path names later (FR-058; bhn-mol-fvtx.6, review r1)."""
-    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
-    assert paths.project_file is not None
-    found = os.stat(paths.project_file)
-
-    [read] = _load(paths).reads
-
-    assert read.identity == (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
-
-
-def test_a_file_written_while_the_loader_reads_it_is_unreadable_and_gives_no_layer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #184 review r6, F1, fail closed (FR-061, FR-063): a writer between the read and the ``fstat`` after it
-    leaves bytes that may be of neither state. They give no layer and no read; the file is refused as
-    settings.unreadable in ``unusable``, naming the file alone and quoting none of its values."""
-    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
-    project_file = paths.project_file
-    assert project_file is not None
-    real_fstat = os.fstat
-    calls: list[int] = []
-
-    def fstat_after_a_write(fd: int) -> os.stat_result:
-        calls.append(fd)
-        if len(calls) == 2:
-            with project_file.open("ab") as writer:
-                writer.write(b"# appended\n")
-        return real_fstat(fd)
-
-    monkeypatch.setattr(os, "fstat", fstat_after_a_write)
-    loaded = _load(paths)
-
-    assert len(calls) == 2
-    assert loaded.reads == () and loaded.layers == ()
-    assert [(finding.code, finding.path) for finding in loaded.unusable] == [
-        ("settings.unreadable", "benchhand.toml")
-    ]
-    assert list(loaded.findings) == list(loaded.unusable)
-    assert loaded.unusable[0].message == "benchhand.toml: changed while it was read"
-    assert loaded.config.hook_timeout_s != 600
 
 
 def test_a_missing_file_is_not_read(tmp_path: Path) -> None:

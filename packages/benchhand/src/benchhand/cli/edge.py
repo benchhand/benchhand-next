@@ -14,12 +14,8 @@ so the edge never holds a body (spec 011, FR-060). A command calls a tool throug
 host; benchhand-core takes the values.
 
 A call that uses the configuration reports each file the loader read with the loader's digest
-(``EdgeInputs.report_config``; FR-058). The loader takes each file's identity on the descriptor it reads through,
-and a file whose contained descriptor still gives it isn't read again; any other file is read again and must hold
-the same bytes, or the call is refused with ``cli.config_changed``. The limit: a rewrite that keeps the inode and
-the size within one tick of the filesystem's timestamps goes unseen, and the stamp then names the bytes the run
-used, not the file's new ones. The lead accepted it under the single-user threat model (bhn-mol-fvtx.6, ruling of
-2026-12-03); an editor's save, which renames a new file over the old or changes its size or times, is caught."""
+(``EdgeInputs.report_config``; FR-058). The configuration is read once: the file isn't read again, and the stamp
+names the bytes the run used."""
 
 from __future__ import annotations
 
@@ -37,7 +33,6 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
 from benchhand_core.config.limits import (
     REGISTRY,
@@ -58,17 +53,14 @@ from benchhand_core.middleware import (
     CallState,
     Chain,
     Envelope,
-    InputDigestMismatch,
-    InputIdentityChanged,
     InputModelMissing,
-    InputOutsideRoots,
+    NamedRoot,
     RegistryRefused,
     Surface,
     ToolRegistry,
     build_chain,
 )
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
-from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
@@ -89,11 +81,6 @@ RECORD_FOLDER = ProjectLayout(Path()).design.as_posix()
 PROJECT_OPTION = "--project"
 PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
-CONFIG_CHANGED = "cli.config_changed"
-"""The refusal of a call that read a configuration file whose bytes are no longer those the edge parsed, so its
-stamp would name bytes the run never used (FR-058)."""
-CONFIG_CHANGED_MESSAGE = "a configuration file changed while the command ran; run it again"
-"""Fixed text: it names no host path and quotes no file content (FR-065)."""
 REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
 CONFIG_REPORTERS = frozenset({"doctor"})
@@ -171,66 +158,23 @@ class EdgeInputs:
         """A copy of the merged configuration."""
         return self._config.model_copy(deep=True)
 
-    def report_config(self, call: CallState) -> Envelope | None:
-        """Report each configuration file read to the call's provenance, so its stamp names the file under the
-        project or a named root with the digest of the bytes the loader parsed (FR-058). A body that uses the
-        configuration calls this and returns the refusal it gives, if any.
-
-        A file whose identity the loader took on the descriptor it read through is reported as read before the
-        call, with the loader's digest, from one contained open: when that descriptor still gives the identity,
-        the file is registered under the root and path the same open names, and isn't read again. Any other file
-        is read whole once
-        more, and reported only when its bytes are still those the loader parsed. When they aren't, it is gone,
-        it can't be read or the containment walk refuses it, the call is refused with ``cli.config_changed``,
-        whose stamp names only the files reported before it; a refused walk's finding stays in
-        ``call.report.refusals``. The loader refused a file outside its folder before reading it, so a refused
-        walk means the file changed after the parse. The identity's limit is the one ``benchhand_core.files``
-        states: a rewrite that keeps the inode and the size within one timestamp tick goes unseen."""
+    def report_config(self, call: CallState) -> None:
+        """Report each configuration file the loader read to the call's provenance, under the root and contained
+        path that name it, with the digest of the bytes the loader parsed (FR-058). The file is opened and closed
+        unread: a missing one raises ``FileNotFoundError``, and one outside the roots ``InputOutsideRoots``."""
         for read in self.config_files:
-            if not _reported(call, read):
-                return _config_changed(call)
-        return None
+            root, path = _place(call.context, read.file)
+            call.report.pre_read_input(root, path, sha256=read.sha256)
 
 
-def _reported(call: CallState, read: ConfigRead) -> bool:
-    """Whether ``read``'s file was reported with the loader's digest: as read before the call when its identity
-    still holds, else through ``read_input_matching``, which registers it only when its bytes still match."""
-    try:
-        if not _pre_read(call, read):
-            call.report.read_input_matching(read.file, read.sha256)
-    except (InputDigestMismatch, InputOutsideRoots, OSError):
-        return False
-    return True
-
-
-def _pre_read(call: CallState, read: ConfigRead) -> bool:
-    """Report ``read``'s file as read before the call, from one contained open whose descriptor still gives the
-    identity the loader took; False, with nothing registered, when the loader took none or it changed, so the
-    bytes need reading. A refused or missing file raises, which refuses the call; a refusal's finding is kept."""
-    if read.identity is None:
-        return False
-    try:
-        call.report.pre_read_unchanged(read.file, read.sha256, read.identity)
-    except InputIdentityChanged:
-        return False
-    return True
-
-
-def _config_changed(call: CallState) -> Envelope:
-    """The ``cli.config_changed`` refusal of ``call``, whose next action is the same call again."""
-    tool = APP_NAME if call.descriptor is None else call.descriptor.name
-    finding = Finding.model_validate(
-        {"code": CONFIG_CHANGED, "severity": "error", "subject": tool, "message": CONFIG_CHANGED_MESSAGE}
-    )
-    again = EnvelopeNextAction(tool=tool, reason="run it again", needs_user=False)
-    return Envelope(
-        status=EnvelopeStatus.refused,
-        warm=True,
-        warm_reason=NO_PROVIDER_RAN,
-        reason=CONFIG_CHANGED_MESSAGE,
-        findings=[finding],
-        next_actions=[again],
-    )
+def _place(context: CallContext, file: Path) -> tuple[NamedRoot | None, str]:
+    """The root and contained path that name ``file``, links followed: under the project when it lies there, else
+    under ``user-config``. A file under neither is given as it is, and ``pre_read_input`` refuses it."""
+    resolved = _resolved(file)
+    for root, folder in ((None, context.project_root), (NamedRoot.user_config, context.user_config_root)):
+        if folder is not None and resolved.is_relative_to(top := _resolved(folder)):
+            return root, resolved.relative_to(top).as_posix()
+    return None, str(file)
 
 
 @dataclass(frozen=True)

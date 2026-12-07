@@ -760,29 +760,9 @@ def _a_link_out_of_its_folder(file: Path, _monkeypatch: pytest.MonkeyPatch) -> N
     file.symlink_to(target)
 
 
-def _changed_while_read(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    file.write_text('[providers]\nselect = ["kernel-local"]\n', encoding="utf-8")
-    real_fstat = os.fstat
-    inode = file.stat().st_ino
-    calls: list[int] = []
-
-    def fstat_after_a_write(fd: int) -> os.stat_result:
-        status = real_fstat(fd)
-        if status.st_ino != inode:
-            return status
-        calls.append(fd)
-        if len(calls) == 2:
-            with file.open("ab") as writer:
-                writer.write(b"# appended\n")
-        return real_fstat(fd)
-
-    monkeypatch.setattr(os, "fstat", fstat_after_a_write)
-
-
 UNUSABLE_KINDS: dict[str, tuple[Callable[[Path, pytest.MonkeyPatch], None], str]] = {
     "unreadable": (_a_folder, SETTINGS_UNREADABLE),
     "a-dangling-link": (_a_dangling_link, SETTINGS_UNREADABLE),
-    "changed-while-read": (_changed_while_read, SETTINGS_UNREADABLE),
     "outside-its-root": (_a_link_out_of_its_folder, SETTINGS_OUTSIDE_ROOTS),
     "not-utf8": (_write(SELECTS + b'name = "\xff"\n'), SETTINGS_UNREADABLE),
     "not-toml": (_write(b'[providers\nselect = ["kernel-local"]\n'), SETTINGS_PARSE_ERROR),
