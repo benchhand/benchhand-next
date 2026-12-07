@@ -67,13 +67,13 @@ import contextlib
 import dataclasses
 import errno
 import hashlib
-import io
 import json
 import os
+import posixpath
 import re
 import secrets
 import stat
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
@@ -136,7 +136,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic
+from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic, write_new
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -324,9 +324,6 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 # --- reading -----------------------------------------------------------------------------------------
 
 
-_READ_CHUNK = 1024 * 1024  # the most one os-level read of a bounded file asks for
-
-
 def _read_bytes(root: Path, path: str) -> bytes:
     """The bytes of the record file `path` under `root`, by `read_regular`: past `MAX_DOCUMENT_BYTES` is
     RecordTooLargeError, a file that isn't regular an OSError, and an absent one FileNotFoundError."""
@@ -334,25 +331,6 @@ def _read_bytes(root: Path, path: str) -> bytes:
         return read_regular(root / path, MAX_DOCUMENT_BYTES.value)
     except FileOverCapError:
         raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES) from None
-
-
-def bounded_read(stream: io.FileIO, path: str, limit: WorkLimit | None) -> bytes:
-    """The bytes of the open, unbuffered `stream`, refused past `limit` with RecordTooLargeError: early on the
-    open file's size, then on the read itself. It asks for at most one byte past the limit in all, so a file
-    that grows after the size check, or whose size is reported short, is never read further. With no limit, the
-    whole file."""
-    if limit is None:
-        return stream.readall()
-    if os.fstat(stream.fileno()).st_size > limit.value:
-        raise RecordTooLargeError(path, limit)
-    chunks: list[bytes] = []
-    budget = limit.value + 1
-    while budget > 0 and (chunk := stream.read(min(budget, _READ_CHUNK))):
-        chunks.append(chunk)
-        budget -= len(chunk)
-    if budget <= 0:
-        raise RecordTooLargeError(path, limit)
-    return b"".join(chunks)
 
 
 def _read_failure(failure: OSError) -> str:
@@ -1034,57 +1012,8 @@ def record_lock(root: Path, *, busy_code: str | None = None) -> Iterator[Project
         yield held
 
 
-# --- the flow write's no-follow walk ---------------------------------------------------------------------
-# STUB(bhn-cisl): only the flow write (flow/files.py, flow/commits.py, flow/swap.py) uses `FolderWalk` and
-# `walk_to`; the record store's own writes resolve their targets with `inside` instead.
-
 NEW_DOCUMENT_MODE = 0o644  # a record file is text the project shares, like a file git checks out
-_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC  # the project folder itself, opened by the caller's path
-# what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
-_LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
 _NOT_REGULAR = "is not a regular file"
-
-
-@dataclass(frozen=True)
-class FolderWalk:
-    """The folders from the root down to a file's folder, each held open, reached without following a link.
-    STUB(bhn-cisl): storage/paths.py's SafeRoot replaces it."""
-
-    fds: tuple[int, ...]  # the root, then each folder of `folders`
-    folders: tuple[str, ...]
-    name: str  # the file's name in the last folder
-    path: str
-
-    @property
-    def folder(self) -> int:
-        return self.fds[-1]
-
-    def check_still_placed(self) -> None:
-        _check_still_placed(list(self.fds), list(self.folders), self.path)
-
-
-@contextlib.contextmanager
-def walk_to(root: Path | int, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
-    """The folders of the project-relative `path` below `root`, opened one at a time without following a link.
-    `root` is the project folder's path, or a handle to it already open, which the walk duplicates and so
-    leaves open. A missing folder is created, or with `create` off gives `FileNotFoundError`. A link at any
-    folder gives `record.path_refused`. Every handle the walk opens is closed on exit."""
-    *folders, name = _plain_parts(path)
-    fds: list[int] = []
-    try:
-        fds.append(os.dup(root) if isinstance(root, int) else os.open(root, _ROOT))
-        for index, folder in enumerate(folders):
-            shown = "/".join(folders[: index + 1])
-            opened = _enter_folder if create else _open_folder
-            fd = opened(fds[-1], folder, path, shown)
-            if fd is None:
-                raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
-            fds.append(fd)
-        yield FolderWalk(tuple(fds), tuple(folders), name, path)
-    finally:
-        for fd in fds:
-            os.close(fd)
 
 
 def _write_failure(failure: OSError) -> str:
@@ -1104,51 +1033,6 @@ def _plain_parts(path: str) -> list[str]:
     if any(part in ("", ".", "..") or "\0" in part for part in parts):
         raise ValueError("a document path is relative, with no empty, . or .. part")
     return parts
-
-
-def _open_folder(parent: int, name: str, path: str, shown: str) -> int | None:
-    """The folder `name` below `parent`, opened without following a link; None when it does not exist."""
-    try:
-        return os.open(name, _FOLDER, dir_fd=parent)
-    except FileNotFoundError:
-        return None
-    except OSError as failure:
-        if failure.errno in _LINK_ERRNOS:
-            raise _path_refused(path, f"{shown} is a symbolic link or not a folder") from None
-        raise
-
-
-def _enter_folder(parent: int, name: str, path: str, shown: str) -> int:
-    """The folder `name` below `parent`, created when missing, opened without following a link. A folder it
-    creates is linked durably: `parent` is flushed before it returns, so a file the caller then renames into the
-    new folder, or a journal that lists one, never outlives the folder's own entry across a power loss."""
-    fd = _open_folder(parent, name, path, shown)
-    if fd is None:
-        created = True
-        try:
-            os.mkdir(name, dir_fd=parent)
-        except FileExistsError:  # another writer made it first, and links it
-            created = False
-        if created:
-            os.fsync(parent)
-        fd = _open_folder(parent, name, path, shown)
-    if fd is None:
-        raise _path_refused(path, f"{shown} was removed while it was opened")
-    return fd
-
-
-def _check_still_placed(fds: list[int], folders: list[str], path: str) -> None:
-    """Refuse when a folder held open is no longer the one its name in the folder before it points at, from
-    the root down: one swapped for a link, or one moved away."""
-    for index, (parent, name, held) in enumerate(zip(fds[:-1], folders, fds[1:], strict=True)):
-        try:
-            placed = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        except FileNotFoundError:
-            placed = None
-        opened = os.fstat(held)
-        if placed is None or (placed.st_dev, placed.st_ino) != (opened.st_dev, opened.st_ino):
-            shown = "/".join(folders[: index + 1])
-            raise _path_refused(path, f"{shown} was moved or replaced while the file was written")
 
 
 # --- containment of the store's own writes (FR-080) ---------------------------------------------------------
@@ -1302,6 +1186,18 @@ class Journalled:
     after_sha256: str | None = None
 
 
+class RecordTargetExistsError(RecordError):
+    """A file a record transaction creates (`RecordTransaction.create`) is there already, or landed at its name
+    before the link: the transaction writes nothing, and the file stays as it is."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            path,
+            "a file is at this new record file's name, so nothing is written over it",
+            code="record.path_refused",
+        )
+
+
 class RecordTransaction:
     """Several record file writes as one (spec 005, FR-006, FR-081; data-model.md, Record transaction).
 
@@ -1324,9 +1220,12 @@ class RecordTransaction:
             str, str | None
         ] = {}  # each staged text, None for a removal, by its resolved destination
         self._named: dict[str, str] = {}  # each resolved destination, to the record path that staged it
+        self._created: set[str] = (
+            set()
+        )  # each resolved destination `create` staged, installed without a replace
         self._allocated: set[str] = set()
         self._stack = contextlib.ExitStack()
-        self._folder: Path | None = None
+        self._entered = False
 
     def __enter__(self) -> RecordTransaction:
         stack = contextlib.ExitStack()
@@ -1335,12 +1234,12 @@ class RecordTransaction:
                 stack.enter_context(record_lock(self.root))
             else:
                 self._lock.check(self.root)
-            folder = _transaction_folder(self.root)
-            self.recovered = _recover(self.root, folder)
+            folder = _target(self.root, TXN_FOLDER)  # made only by a write that passed staging (`_apply`)
+            self.recovered = _recover(self.root, folder) if os.path.lexists(folder) else []
         except BaseException:
             stack.close()
             raise
-        self._folder, self._stack = folder, stack
+        self._entered, self._stack = True, stack
         return self
 
     def __exit__(
@@ -1348,12 +1247,12 @@ class RecordTransaction:
     ) -> None:
         with self._stack:
             if kind is None and self._writes:
-                _apply(self.root, self._held(), self._writes)
+                self._held()
+                _apply(self.root, self._writes, self._created)
 
-    def _held(self) -> Path:
-        if self._folder is None:
+    def _held(self) -> None:
+        if not self._entered:
             raise ValueError("a record transaction is used inside its with block")
-        return self._folder
 
     def write(self, path: str, text: str) -> None:
         """Stage `text` as the record file at `path`, written when the transaction exits cleanly. `path` is
@@ -1361,16 +1260,28 @@ class RecordTransaction:
         rolled back. A second record path that resolves to the same file is refused with `record.path_refused`
         before anything is written, and a `text` past the text cap with `record.too_large`, since a recovery reads
         a target within that cap to recognise its after-state."""
+        self._stage(path, text, _destination)
+
+    def _stage(self, path: str, text: str, resolve: Callable[[Path, str], str]) -> str:
         self._held()
         if not (_is_record_path(path) or path == FLOW_SETTLED_MARKER):
             raise ValueError("a record transaction writes record files only")
-        destination = _destination(self.root, path)
+        destination = resolve(self.root, path)
         named = self._named.setdefault(destination, path)
         if named != path:
             raise _path_refused(path, f"resolves to the same file as {named}")
         if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
             raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
         self._writes[destination] = text
+        return destination
+
+    def create(self, path: str, text: str) -> None:
+        """Stage `text` as the new record file at `path`, staged and refused as `write` does, and installed by a
+        link that never replaces a file (`write_new`): a file at its name when the transaction exits, or one
+        that lands there before the link, refuses the transaction with `RecordTargetExistsError`, and nothing
+        is written. Only its folder is resolved (`_new_destination`), so a link at its name, a dangling one
+        included, takes the name."""
+        self._created.add(self._stage(path, text, _new_destination))
 
     def remove(self, path: str) -> None:
         """Stage the removal of the record file at `path`, resolved and refused as `write` does. Its journal entry's
@@ -1426,8 +1337,20 @@ def _destination(root: Path, path: str) -> str:
     lock is opened. A path that resolves into the prototype's sealed trees, `hw/versions/` and `hw/checks/`, is
     refused the same way, so a link from the record can't rewrite a sealed snapshot or check bundle. The one
     exception is `FLOW_SETTLED_MARKER`, named and resolving as itself."""
+    return _contained(root, path, _target(root, path))
+
+
+def _new_destination(root: Path, path: str) -> str:
+    """The project-relative path of the new record file at `path`: its folder resolved and refused as
+    `_destination` does, and its own name kept as named, so a link at that name is the file there."""
+    parent, name = posixpath.split(path)
+    return _contained(root, path, _target(root, parent) / name)
+
+
+def _contained(root: Path, path: str, resolved: Path) -> str:
+    """`resolved`, the record path `path` resolved under `root`, as a project-relative path, refused as
+    `_destination` says."""
     top = root.resolve()
-    resolved = _target(root, path)
     if path == FLOW_SETTLED_MARKER and resolved == top / FLOW_SETTLED_MARKER:
         return path
     state = ProjectLayout(top).machine
@@ -1549,20 +1472,40 @@ def settle_journal(project: Path, lock: ProjectLock) -> list[Finding]:
 # --- writing, committing and rolling back
 
 
-def _apply(root: Path, folder: Path, writes: dict[str, str | None]) -> None:
+def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None:
     """Write every staged file, `writes` by its resolved destination (`_destination`), as one transaction, under
     the project lock: journal every target's earlier bytes and after-state, replace each target, bump the
-    generation, then commit by renaming the journal away (`_commit`). A failure before that rename rolls every
-    target the transaction reached back, then raises."""
+    generation, then commit by renaming the journal away (`_commit`). Each target of `created` is installed
+    without a replace: one that is there already, or lands before its link, refuses with
+    `RecordTargetExistsError`, before `.benchhand/record-txn/` is made when it is there at the snapshot. A failure
+    before that rename rolls every target the transaction reached back, then raises."""
+    # A new file's name is checked before any target is read, without following a link there, so a link at
+    # that name refuses as taken even when reading through it would fail (S13 final delta).
+    taken = [path for path in writes if path in created and os.path.lexists(_at(root, path))]
+    if taken:
+        raise RecordTargetExistsError(taken[0])
     entries = [_journal_entry(root, path, text) for path, text in writes.items()]
-    _write_journal(folder, entries)
+    taken = [entry.path for entry in entries if entry.path in created and entry.earlier is not None]
+    if taken:
+        raise RecordTargetExistsError(taken[0])
+    data = _journal_data(entries)
+    folder = _transaction_folder(root)
+    _write_journal(folder, data)
     attempted = 0
     try:
         for path, text in writes.items():
             attempted += 1
-            _write_target(root, path, text)
+            if path in created and text is not None:
+                _create_target(root, path, text)
+            else:
+                _write_target(root, path, text)
         _bump_generation(folder)
         discard = _rename_journal_away(folder)
+    except RecordTargetExistsError:  # its link found the name taken: that target was never reached
+        # Accepted gap (S13 r2): losing this race still made the journal folder and bumps the generation in
+        # the roll-back; only `.benchhand/` transaction state changes, and the write is refused.
+        _roll_back(root, folder, entries[: attempted - 1])
+        raise
     except BaseException:
         _roll_back(root, folder, entries[:attempted])
         raise
@@ -1607,10 +1550,23 @@ def _write_target(root: Path, path: str, text: str | None) -> None:
         raise RecordError(path, _write_failure(failure)) from None
 
 
-def _write_journal(folder: Path, entries: list[Journalled]) -> None:
-    """Write the journal of `entries` to `.benchhand/record-txn/journal` in one step, by `write_atomic`. A journal
-    past `MAX_JOURNAL_BYTES` refuses with `record.transaction_too_large`, and a failure leaves no journal; either
-    way no target is touched. One published before its folder sync failed is retired, as far as it can be."""
+def _create_target(root: Path, path: str, text: str) -> None:
+    """Create the target at the resolved destination `path` (`_destination`) by `write_new`, which never replaces
+    a file and syncs its folder; a name already taken refuses with `RecordTargetExistsError`, nothing written."""
+    target = _at(root, path)
+    try:
+        make_dirs(target.parent)
+        try:
+            write_new(target, text.encode("utf-8"))
+        except FileExistsError:
+            raise RecordTargetExistsError(path) from None
+    except OSError as failure:
+        raise RecordError(path, _write_failure(failure)) from None
+
+
+def _journal_data(entries: list[Journalled]) -> bytes:
+    """The journal of `entries` as `.benchhand/record-txn/journal` holds it. One past `MAX_JOURNAL_BYTES` refuses
+    with `record.transaction_too_large`, before anything is made or touched."""
     listed = [
         {
             "destination": entry.path,
@@ -1627,6 +1583,13 @@ def _write_journal(folder: Path, entries: list[Journalled]) -> None:
             "a recovery reads, so nothing is written; save fewer or smaller files at a time"
         )
         raise RecordTransactionError(TXN_JOURNAL, message, code=TRANSACTION_TOO_LARGE)
+    return data
+
+
+def _write_journal(folder: Path, data: bytes) -> None:
+    """Write the journal `data` (`_journal_data`) to `.benchhand/record-txn/journal` in one step, by
+    `write_atomic`. A failure leaves no journal, and no target is touched. One published before its folder sync
+    failed is retired, as far as it can be."""
     try:
         write_atomic(folder / _JOURNAL_NAME, data)
     except OSError as failure:

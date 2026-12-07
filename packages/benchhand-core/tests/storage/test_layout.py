@@ -61,7 +61,6 @@ _DATA_MODEL_LAYOUT = [
     ".benchhand/state.sqlite",  # :33
     ".benchhand/rules",  # :34
     ".benchhand/flow/commits/DR-007",  # :35
-    ".benchhand/flow/.lock",  # :35
     ".benchhand/jobs/job-1.fence",  # :36
     ".benchhand/work/bracket",  # :37
     ".benchhand/logs/jobs",  # :38
@@ -168,7 +167,6 @@ def test_the_layout_matches_spec_003(tmp_path: Path) -> None:
         "rules": ([layout.rules], [".benchhand/rules"]),
         "flow": ([layout.flow], [".benchhand/flow"]),
         "flow_commit": ([layout.flow_commit("DR-007")], [".benchhand/flow/commits/DR-007"]),
-        "flow_lock": ([layout.flow_lock], [".benchhand/flow/.lock"]),
         "jobs": ([layout.jobs], [".benchhand/jobs"]),
         "job_fence": ([layout.job_fence("job-1")], [".benchhand/jobs/job-1.fence"]),
         "sealed_version": ([layout.sealed_version("v3")], [".benchhand/sealed/versions/v3"]),

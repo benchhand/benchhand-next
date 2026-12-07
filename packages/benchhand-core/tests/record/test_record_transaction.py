@@ -32,7 +32,6 @@ from typing import Any
 import pytest
 from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
-from benchhand_core.flow.commits import commit_states
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError, RecordTransactionError
@@ -865,7 +864,6 @@ def test_the_boundary_refuses_to_publish_over_a_record_journal_it_cant_restore(l
         ("record.transaction_unrecoverable", store.TXN_JOURNAL)
     ]
     assert settled == ["record.transaction_unrecoverable"]
-    assert commit_states(lamp_arm) == {}
     assert record_files(lamp_arm) == left
     assert (lamp_arm / store.TXN_JOURNAL).is_file()
 
@@ -891,8 +889,8 @@ def test_the_boundary_and_a_record_transaction_share_one_decision_id_allocator(
     lamp_arm: Path, first: str
 ) -> None:
     """PR #184 review r1, P1 (spec 001 FR-061, spec 012 FR-005): the real write boundary and a record transaction
-    that allocates take turns, each writer order, four decisions in all, so the boundary has a flow parent when
-    the record writer's id is newer. Every decision gets the next id, each held by one file, and none is reused."""
+    that allocates take turns, each writer order, four decisions in all. Every decision gets the next id, each
+    held by one file, and none is reused."""
     writers = {"record": record_allocation, "boundary": boundary_allocation}
     second = "boundary" if first == "record" else "record"
     order = [first, second, first, second]
@@ -902,9 +900,6 @@ def test_the_boundary_and_a_record_transaction_share_one_decision_id_allocator(
     assert ids == ["DR-011", "DR-012", "DR-013", "DR-014"]
     held = sorted(path.name[:6] for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[1-4]-*.md"))
     assert held == ids
-    assert sorted(commit_states(lamp_arm)) == [
-        ids[turn] for turn, name in enumerate(order) if name == "boundary"
-    ]
 
 
 # --- round 2: flushes and renames, noted ---------------------------------------------------------------------
@@ -958,7 +953,6 @@ def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_
         thread = run_in_thread("boundary", publish, results)
         thread.join(WAIT)
         after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-        published = commit_states(lamp_arm)
         assert finish(process).startswith("committed")
 
     assert not thread.is_alive()
@@ -968,7 +962,6 @@ def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_
     assert [(finding.code, finding.path) for finding in outcome.findings] == [("storage.busy", LOCK_PATH)]
     assert settled == ["storage.busy"]
     assert after == before
-    assert published == {}
     assert (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") == writes[ASSEMBLY]
 
 
@@ -1048,9 +1041,7 @@ def test_a_record_writer_and_the_boundary_in_either_forced_lock_order_never_shar
     boundary, each in its own process, take the project lock in turns, `first` first, four decisions in all. Each
     order and each overlap is forced, not left to start-up or timing: a writer that holds the lock allocates only
     once the next one says it is `blocked` on that lock, so the two always contend and the next takes the lock
-    only after the holder released it. So the boundary allocates both with a flow parent older than the record
-    writer's id and, `first` the record, with none. Every decision gets the next id, held by one file, the
-    boundary's each by one commit, and none is reused."""
+    only after the holder released it. Every decision gets the next id, held by one file, and none is reused."""
     second = "boundary" if first == "record" else "record"
     order = [first, second, first, second]
     with contextlib.ExitStack() as stack:
@@ -1084,8 +1075,6 @@ def test_a_record_writer_and_the_boundary_in_either_forced_lock_order_never_shar
     assert ids == ["DR-011", "DR-012", "DR-013", "DR-014"]
     held = sorted(path.name[:6] for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-01[1-9]-*.md"))
     assert held == ids
-    boundary_ids = [ids[turn] for turn, kind in enumerate(order) if kind == "boundary"]
-    assert sorted(commit_states(lamp_arm)) == boundary_ids
     assert store.read_record(lamp_arm).errors == []
 
 
@@ -1350,9 +1339,9 @@ def exhaust_decision_ids(root: Path) -> None:
 
 
 def session_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Each snapshot read, decision-id allocation and flow recovery a write session runs, by its name."""
+    """Each record journal settle, snapshot read and decision-id allocation a write session runs, by its name."""
     ran: list[str] = []
-    for name in ("read_confined", "commit_states", "last_settled", "next_decision_id"):
+    for name in ("settle_journal", "read_confined"):
         real = getattr(boundary_module, name)
 
         def spy(*args: Any, _real: Callable[..., Any] = real, _name: str = name, **kwargs: Any) -> Any:
@@ -1360,13 +1349,13 @@ def session_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             return _real(*args, **kwargs)
 
         monkeypatch.setattr(boundary_module, name, spy)
-    real_recover = WriteBoundary._recover
+    real_allocate = store.RecordTransaction.allocate_decision_id
 
-    def recover(self: WriteBoundary) -> Any:
-        ran.append("_recover")
-        return real_recover(self)
+    def allocate(self: store.RecordTransaction) -> str:
+        ran.append("allocate_decision_id")
+        return real_allocate(self)
 
-    monkeypatch.setattr(WriteBoundary, "_recover", recover)
+    monkeypatch.setattr(store.RecordTransaction, "allocate_decision_id", allocate)
     return ran
 
 
@@ -1376,8 +1365,8 @@ def test_a_publication_that_meets_a_live_record_writer_gives_storage_busy_before
     """PR #184 review r3, medium (spec 001 FR-061): the project's decision ids are exhausted, and a child holds a
     record transaction of assembly.yaml mid-way, with the project lock. A publication through the real write
     boundary waits out the lock's bound, here shortened, and gives exactly one storage.busy, not
-    decision.ids_exhausted: the lock refuses first, and the session reads no file, parent or decision id and runs
-    no flow recovery. Every file is byte-identical."""
+    decision.ids_exhausted: the lock refuses first, and the session settles no journal, reads no file and
+    allocates no decision id. Every file is byte-identical."""
     short_lock_wait(monkeypatch)
     exhaust_decision_ids(lamp_arm)
     writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
@@ -1395,4 +1384,3 @@ def test_a_publication_that_meets_a_live_record_writer_gives_storage_busy_before
     assert not outcome.written and read == {} and settled == ["storage.busy"]
     assert ran == []
     assert after == before
-    assert commit_states(lamp_arm) == {}

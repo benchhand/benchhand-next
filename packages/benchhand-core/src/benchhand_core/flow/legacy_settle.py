@@ -100,6 +100,10 @@ _UNRESOLVED = (
     "from git or the set-aside file beside each, then delete the commit's folder"
 )
 _OLD_LOCK_HELD = "a process of the previous release holds the old flow lock; stop it, then try again"
+_UNREADABLE_LAYOUT = (
+    "an earlier release's flow folder isn't laid out as that release left it, so nothing was settled; restore it "
+    "from a backup, or restore the record by hand from git and then move the folder out of the project"
+)
 
 
 class _State(StrEnum):
@@ -168,26 +172,44 @@ class _Marker:
         return json.dumps(fields) + "\n"
 
 
+class _UnreadableLayoutError(Exception):
+    """Reading the previous release's `.benchhand/flow/` raised an OSError before the settle wrote anything."""
+
+
 class _UndecidedError(Exception):
     def __init__(self, paths: tuple[str, ...]) -> None:
         super().__init__("a legacy flow commit can't be decided")
         self.paths = paths
 
 
+def has_legacy_flow_state(project_root: Path) -> bool:
+    """Whether the previous release's `.benchhand/flow/commits` is there in the project at `project_root`. A probe
+    that can't tell, such as on an unsearchable `.benchhand/flow/`, refuses as an unreadable layout does, with
+    `flow.legacy_state_unresolved`."""
+    try:
+        return (ProjectLayout(project_root).flow / "commits").exists()
+    except OSError:
+        refusal = error(LEGACY_UNRESOLVED, _FLOW, _UNREADABLE_LAYOUT)
+        raise LegacyFlowRefusedError(LEGACY_UNRESOLVED, (refusal,)) from None
+
+
 def settle_legacy_flow(project_root: Path, *, lock: ProjectLock) -> SettleResult:
     """Settle the previous release's flow state of the project at `project_root`, whose project lock the caller
     holds as `lock`; a project without `.benchhand/flow/commits/` is left as it is."""
     layout = ProjectLayout(project_root)
-    if not (layout.flow / "commits").exists():
+    if not has_legacy_flow_state(project_root):
         return SettleResult()
     lock.check(project_root)
-    with _old_flow_lock(layout.flow):
-        settle_journal(project_root, lock)
-        try:
+    try:
+        with _old_flow_lock(layout.flow):
+            settle_journal(project_root, lock)
             return _settle(project_root, layout, lock)
-        except _UndecidedError as undecided:
-            refusals = tuple(error(LEGACY_UNRESOLVED, path, _UNRESOLVED) for path in undecided.paths)
-            raise LegacyFlowRefusedError(LEGACY_UNRESOLVED, refusals) from None
+    except _UndecidedError as undecided:
+        refusals = tuple(error(LEGACY_UNRESOLVED, path, _UNRESOLVED) for path in undecided.paths)
+        raise LegacyFlowRefusedError(LEGACY_UNRESOLVED, refusals) from None
+    except _UnreadableLayoutError:
+        refusal = error(LEGACY_UNRESOLVED, _FLOW, _UNREADABLE_LAYOUT)
+        raise LegacyFlowRefusedError(LEGACY_UNRESOLVED, (refusal,)) from None
 
 
 def _settle(root: Path, layout: ProjectLayout, lock: ProjectLock) -> SettleResult:
@@ -199,9 +221,12 @@ def _settle(root: Path, layout: ProjectLayout, lock: ProjectLock) -> SettleResul
         return SettleResult(
             marker.commits, set_asides=marker.set_asides, kept_saves=marker.kept_saves, retired=retired
         )
-    commits = _read_commits(layout.flow / "commits")
-    changes, kept_saves = _changes(root, commits)
-    set_asides = _set_asides(root, commits)
+    try:
+        commits = _read_commits(layout.flow / "commits")
+        changes, kept_saves = _changes(root, commits)
+        set_asides = _set_asides(root, commits)
+    except OSError:  # the legacy layout can't be read, such as a file at `.benchhand/flow/commits`
+        raise _UnreadableLayoutError from None
     commit_ids = tuple(commit.decision_id for commit in commits)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     with RecordTransaction(root, lock=lock) as transaction:
@@ -257,7 +282,10 @@ def _old_flow_lock(flow: Path) -> Iterator[None]:
     if not (flow / ".lock").exists():
         yield
         return
-    fd = os.open(flow / ".lock", os.O_RDWR | os.O_CLOEXEC)
+    try:
+        fd = os.open(flow / ".lock", os.O_RDWR | os.O_CLOEXEC)
+    except OSError:  # a `.lock` that isn't the file the previous release made, such as a folder
+        raise _UnreadableLayoutError from None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -434,4 +462,4 @@ def _retire(layout: ProjectLayout, stamp: str) -> str:
     return f"{layout.machine.name}/{name}"
 
 
-__all__ = ["LegacyFlowRefusedError", "SettleResult", "settle_legacy_flow"]
+__all__ = ["LegacyFlowRefusedError", "SettleResult", "has_legacy_flow_state", "settle_legacy_flow"]

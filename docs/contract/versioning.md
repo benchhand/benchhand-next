@@ -144,6 +144,8 @@ The breaking-change check against `main` reports `ref-changed` on `path`, `const
 
 The 1.1.2 schema closes the finding object, so no finding valid under 1.1.2 holds either property. Every finding valid under 1.1.2 stays valid. The published 1.1.0 examples also still validate. That doesn't hold for every finding 1.1.0 accepted: 1.1.1 refuses a `path` such as `C:/hw/x.yaml`, and 1.2.0 still does.
 
+Security cut S13 adds two info codes, `flow.legacy_settled.set_aside` and `flow.legacy_settled.kept_save`, for the one-time notices of a legacy flow settle. `FindingCode` is an open pattern and the flow engine's catalogue of codes is `flow/findings.py`, so both codes fit `common/finding.schema.json` 1.2.1 unchanged, and no version moves.
+
 `jobs/job.schema.json` 1.1.0 is the first of three steps that replace the per-job run record with the `jobs` table of the state database (ADR-0023 §7, spec 004). It adds the following, and removes nothing:
 
 - the `interrupted` status, which a consumer that switches on `status` must handle
