@@ -13,7 +13,7 @@ occurrence.
 from __future__ import annotations
 
 import graphlib
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -116,14 +116,12 @@ def _error(code: str, message: str, *parts: str | int, subject: str | None = Non
 
 @dataclass(frozen=True)
 class SizeLimits:
-    """FR-055's size budget, counted from the parsed record before the inventory, the tree paths or the build
-    state are built (research R20, R21). Each value is an estimate that a project and the CLI tune, up to its
-    ceiling (ADR-0024). A field is the limit `assembly.<field>`."""
+    """FR-055's size budget, the nesting depth only, counted from the parsed record before the inventory, the
+    tree paths or the build state are built (research R20, R21). The value is an estimate that a project and the
+    CLI tune, up to its ceiling (ADR-0024). The record file's own read bound limits the counts of occurrences,
+    subassemblies, steps and retained-by ids (ADR-0026), so they have no limit. A field is the limit
+    `assembly.<field>`."""
 
-    max_occurrences: int = ENTRIES["assembly.max_occurrences"].default
-    max_subassemblies: int = ENTRIES["assembly.max_subassemblies"].default
-    max_steps: int = ENTRIES["assembly.max_steps"].default
-    max_retained_by_ids: int = ENTRIES["assembly.max_retained_by_ids"].default
     max_depth: int = ENTRIES["assembly.max_depth"].default
 
     def __post_init__(self) -> None:
@@ -138,31 +136,8 @@ class SizeLimits:
         return ENTRIES[f"assembly.{name}"].ceiling
 
 
-def _length(items: Any) -> int:
-    return len(items) if isinstance(items, list) else 0
-
-
 def _mappings(items: Any) -> list[Mapping[str, Any]]:
     return [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
-
-
-def _counts(assembly: Mapping[str, Any], limits: SizeLimits) -> Iterator[tuple[str, int, int, str]]:
-    """Each counted limit's name, its count, its value and what it counts, from the parsed lists. An occurrence
-    is an explicit one or a PN in a subassembly's parts list."""
-    subassemblies = _mappings(assembly.get("subassemblies"))
-    implicit = sum(_length(subassembly.get("parts")) for subassembly in subassemblies)
-    occurrences = _length(assembly.get("occurrences")) + implicit
-    yield "max_occurrences", occurrences, limits.max_occurrences, "occurrences"
-    yield (
-        "max_subassemblies",
-        _length(assembly.get("subassemblies")),
-        limits.max_subassemblies,
-        "subassemblies",
-    )
-    steps = assembly.get("operations")
-    yield "max_steps", _length(steps), limits.max_steps, "steps"
-    retained = sum(_length(step.get("retained_by")) for step in _mappings(steps))
-    yield "max_retained_by_ids", retained, limits.max_retained_by_ids, "retained_by ids in total"
 
 
 def _parent_links(subassemblies: list[Mapping[str, Any]]) -> dict[str, set[str]]:
@@ -215,14 +190,9 @@ def _nesting_depth(subassemblies: list[Mapping[str, Any]]) -> int:
 
 
 def too_large(assembly: Mapping[str, Any], limits: SizeLimits | None = None) -> Finding | None:
-    """The one `assembly.too_large` of a parsed assembly.yaml past FR-055's budget, naming the first limit it
-    passes and the count, else None. The nesting depth is walked only once the subassembly count is within its
-    limit. The finding holds counts and limits, never record values."""
+    """The one `assembly.too_large` of a parsed assembly.yaml whose subassemblies nest past FR-055's depth
+    limit, naming the depth, else None. The finding holds counts and limits, never record values."""
     limits = limits or SizeLimits()
-    for name, count, limit, what in _counts(assembly, limits):
-        if count > limit:
-            message = f"{ASSEMBLY} has {count:,} {what}, past the limit of {limit:,} (assembly.{name})"
-            return error(TOO_LARGE, ASSEMBLY, message)
     depth = _nesting_depth(_mappings(assembly.get("subassemblies")))
     if depth > limits.max_depth:
         message = (

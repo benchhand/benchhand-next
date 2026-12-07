@@ -109,10 +109,6 @@ The assembly table of benchhand.toml. Each field is a limit in spec 009's limit 
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `max_occurrences` | `integer` | no | The most part occurrences one assembly may hold (spec 006, FR-055) |
-| `max_subassemblies` | `integer` | no | The most subassemblies one assembly may hold (spec 006, FR-055) |
-| `max_steps` | `integer` | no | The most steps one assembly may hold (spec 006, FR-055) |
-| `max_retained_by_ids` | `integer` | no | The most retained-by ids one assembly may hold (spec 006, FR-055) |
 | `max_depth` | `integer` | no | How many levels of subassemblies one assembly may nest (spec 006, FR-055) |
 
 ### `RecordSettings`

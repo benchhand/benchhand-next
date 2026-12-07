@@ -117,6 +117,23 @@ def test_a_retired_storage_key_warns_while_the_storage_limit_beside_it_applies(t
     assert resolved.values["storage.max_path_bytes"].value == 1000
 
 
+def test_each_retired_assembly_count_warns_while_the_depth_limit_beside_it_applies(tmp_path: Path) -> None:
+    project = (
+        "[assembly]\nmax_occurrences = 1\nmax_subassemblies = 1\nmax_steps = 1\n"
+        "max_retained_by_ids = 1\nmax_depth = 8\n"
+    )
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+
+    assert [(f.code, f.severity, f.pointer) for f in loaded.findings] == [
+        (SETTINGS_RETIRED_KEY, Severity.warning, f"/assembly/{key}")
+        for key in ("max_occurrences", "max_subassemblies", "max_steps", "max_retained_by_ids")
+    ]
+    assert loaded.unusable == ()
+    assert resolved.values["assembly.max_depth"].value == 8
+
+
 def test_an_unknown_key_beside_a_retired_one_is_still_an_error(tmp_path: Path) -> None:
     project = "[jobs]\nresult_max_bytes = 5\nresult_max_byte = 5\n"
 

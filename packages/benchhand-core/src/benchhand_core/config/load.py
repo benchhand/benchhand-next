@@ -88,6 +88,10 @@ RETIRED_KEYS: dict[KeyPath, str] = {
     ("record", "max_journal_bytes"): "a record transaction's journal has a fixed bound",
     ("evidence", "yaml_aliases"): "a record YAML file may use a fixed 1000 aliases",
     ("storage", "max_git_file_bytes"): "git reads the repository itself; no file bound applies",
+    ("assembly", "max_occurrences"): "an assembly is bounded by the record file's fixed 4 MiB read",
+    ("assembly", "max_subassemblies"): "an assembly is bounded by the record file's fixed 4 MiB read",
+    ("assembly", "max_steps"): "an assembly is bounded by the record file's fixed 4 MiB read",
+    ("assembly", "max_retained_by_ids"): "an assembly is bounded by the record file's fixed 4 MiB read",
 }
 """The keys of ``benchhand.toml`` that were settings once and are no longer, each with what replaced it. The
 loader removes each from its file before the contract check and warns with ``settings.retired_key``, so an older

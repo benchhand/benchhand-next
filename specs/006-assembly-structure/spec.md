@@ -608,18 +608,16 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 **Limits and authored text**
 
 - **FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a
-  record over any of these bounds:
-  - occurrences: default 5,000 (registry entry `assembly.max_occurrences`; ceiling 80,000);
-  - subassemblies: default 1,000 (registry entry `assembly.max_subassemblies`; ceiling 16,000);
-  - steps: default 2,000 (registry entry `assembly.max_steps`; ceiling 32,000);
-  - `retained_by` ids in total: default 10,000 (registry entry `assembly.max_retained_by_ids`; ceiling 160,000);
+  record past this bound:
   - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256).
 
-  The counts MUST be taken before the inventory, the
-  tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
+  The occurrence, subassembly, step and `retained_by` id counts have no limit: the record file's fixed read
+  bound limits them (ADR-0026; security cut S22, which retired `assembly.max_occurrences`,
+  `assembly.max_subassemblies`, `assembly.max_steps` and `assembly.max_retained_by_ids`). The nesting MUST be
+  counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
   resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result.
   A build or export MUST run the same check before it dispatches anything to a provider, so a refused record
-  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entries.
+  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) The depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.
 - **FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39)
   MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source
   references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw
