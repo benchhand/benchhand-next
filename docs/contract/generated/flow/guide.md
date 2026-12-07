@@ -56,3 +56,81 @@ Example:
   "note": "Run it first when a provider or FreeCAD is missing."
 }
 ```
+
+### `GuidePayload`
+
+The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
+
+Type: [`GuideProjectPayload`](#guideprojectpayload) or [`GuideNoProjectPayload`](#guidenoprojectpayload)
+
+### `GuideProjectPayload`
+
+The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `stage` | [`stage`](../record/common.md#stage) | yes | The current stage |
+| `goal` | string | yes | The stage's goal: the first paragraph of the lead fragment `minLength: 1` |
+| `role` | string | yes | The role asked for, or lead `minLength: 1` |
+| `fragment` | [`FlowGuideFragment`](flow.md#flowguidefragment) | yes | The fragment rendered, which shows when the lead's fragment stood in |
+| `unit` | string | no | The unit asked for `minLength: 1` |
+| `steps` | string | yes | The fragment's Markdown `minLength: 1` |
+| `tools` | array of [`GuideTool`](#guidetool) | yes | The tools relevant now, each with its note |
+| `open_gates` | array of [`gate-state.schema.json`](gate-state.md) | yes | The open gates and what each needs, from spec 001's gate-state reader |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "stage": "layout",
+  "goal": "Fix the layout of the parts.",
+  "role": "cad-part-designer",
+  "fragment": "guides/layout.md#part-designer",
+  "unit": "PN-0001",
+  "steps": "1. Place the part.",
+  "tools": [
+    {
+      "tool": "env.doctor",
+      "note": "Run it first when a provider or FreeCAD is missing."
+    }
+  ],
+  "open_gates": [
+    {
+      "gate": "layout_freeze",
+      "state": "open"
+    }
+  ]
+}
+```
+
+### `GuideNoProjectPayload`
+
+The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `goal` | string | yes | The first paragraph of the fragment `minLength: 1` |
+| `role` | string | yes | The role asked for, or lead `minLength: 1` |
+| `fragment` | [`FlowGuideFragment`](flow.md#flowguidefragment) | yes | The fragment rendered, such as guides/open-project.md |
+| `steps` | string | yes | The fragment's Markdown `minLength: 1` |
+| `tools` | array of [`GuideTool`](#guidetool) | yes | The tools relevant now, each with its note |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "goal": "Open or start a project.",
+  "role": "lead",
+  "fragment": "guides/open-project.md",
+  "steps": "1. Open the project.",
+  "tools": []
+}
+```

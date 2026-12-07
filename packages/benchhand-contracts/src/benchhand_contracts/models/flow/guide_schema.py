@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 from typing import Annotated
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, RootModel
 from benchhand_contracts.base import ContractModel
+from ..record import common_schema
+from . import gate_state_schema
 
 
 class BenchhandGuideRequestProvisional(ContractModel):
@@ -43,4 +45,89 @@ class GuideTool(ContractModel):
     note: Annotated[str, Field(min_length=1)]
     """
     The note from guides/tools.md
+    """
+
+
+class GuideProjectPayload(ContractModel):
+    """
+    The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: common_schema.Stage
+    """
+    The current stage
+    """
+    goal: Annotated[str, Field(min_length=1)]
+    """
+    The stage's goal: the first paragraph of the lead fragment
+    """
+    role: Annotated[str, Field(min_length=1)]
+    """
+    The role asked for, or lead
+    """
+    fragment: Annotated[
+        str, Field(pattern="^guides/[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*\\.md(#[a-z0-9][a-z0-9-]*)?$")
+    ]
+    """
+    The fragment rendered, which shows when the lead's fragment stood in
+    """
+    unit: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The unit asked for
+    """
+    steps: Annotated[str, Field(min_length=1)]
+    """
+    The fragment's Markdown
+    """
+    tools: list[GuideTool]
+    """
+    The tools relevant now, each with its note
+    """
+    open_gates: list[gate_state_schema.BenchhandGateStateProvisional]
+    """
+    The open gates and what each needs, from spec 001's gate-state reader
+    """
+
+
+class GuideNoProjectPayload(ContractModel):
+    """
+    The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    goal: Annotated[str, Field(min_length=1)]
+    """
+    The first paragraph of the fragment
+    """
+    role: Annotated[str, Field(min_length=1)]
+    """
+    The role asked for, or lead
+    """
+    fragment: Annotated[
+        str, Field(pattern="^guides/[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*\\.md(#[a-z0-9][a-z0-9-]*)?$")
+    ]
+    """
+    The fragment rendered, such as guides/open-project.md
+    """
+    steps: Annotated[str, Field(min_length=1)]
+    """
+    The fragment's Markdown
+    """
+    tools: list[GuideTool]
+    """
+    The tools relevant now, each with its note
+    """
+
+
+class GuidePayload(RootModel[GuideProjectPayload | GuideNoProjectPayload]):
+    root: GuideProjectPayload | GuideNoProjectPayload
+    """
+    The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
     """
