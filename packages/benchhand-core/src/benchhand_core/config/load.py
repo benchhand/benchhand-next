@@ -42,8 +42,8 @@ from benchhand_core.config.providers import (
     with_closed_selection,
     without_project_manifests,
 )
-from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.record.finding import Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
 PROVIDER_SETTINGS_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
@@ -153,7 +153,7 @@ class LoadedConfig[ModelT: ContractModel]:
     reads: tuple[ConfigRead, ...] = ()
     unusable: tuple[Finding, ...] = ()
     """The loader's finding for each file that exists and gave no layer: it couldn't be read, was refused before
-    its read, changed while it was read, isn't UTF-8 text, isn't valid TOML or can't be checked. Every setting
+    its read, isn't UTF-8 text, isn't valid TOML or can't be checked. Every setting
     such a file may set is unknown, so no consumer runs on the defaults in its place: only a file whose entry
     ``lstat`` proves missing gives them (spec 009, FR-061, FR-063; PR #184 review r5, P1; r6, F1). A value refused
     inside a file that gave a layer isn't here."""
@@ -161,17 +161,16 @@ class LoadedConfig[ModelT: ContractModel]:
 
 @dataclass(frozen=True)
 class ConfigRead:
-    """One file the loader read: where it is, and the sha256 of the exact bytes it parsed, or tried to. The edge
-    reports each to provenance, and checks the bytes reported are these (spec 009, FR-058)."""
+    """One file the loader read: where it is, the path it resolved to before the read, and the sha256 of the exact
+    bytes it parsed, or tried to. The edge reports each to provenance under ``resolved``, never the name that may
+    point elsewhere by then, so the stamp pairs the digest with the file those bytes came from (spec 009,
+    FR-058)."""
 
     file: Path
     in_project: bool
     sha256: str
-    identity: FileIdentity | None = field(default=None, compare=False)
-    """What ``fstat`` of the descriptor the loader read through gave of the file: the same before and after the
-    read, and of the size read. The loader refuses a file whose read they don't match (``settings.unreadable``), so
-    its reads always have one; None only for a read made elsewhere. It describes the
-    file, not what was read, so it takes no part in comparing two reads."""
+    resolved: Path
+    """``file`` with links resolved, once, before the read; the read opened this path."""
 
 
 @dataclass(frozen=True)
@@ -287,12 +286,12 @@ def load_config(
     unusable: list[Finding] = []
     schema_id, select_at = _known_root(schema_id, model)
     for source in _sources(paths):
-        raw, identity, unread = _read_source(source)
+        raw, resolved, unread = _read_source(source)
         findings.extend(unread)
         unusable.extend(unread)
-        if raw is None:
+        if raw is None or resolved is None:
             continue
-        read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest(), identity)
+        read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest(), resolved)
         reads.append(read)
         data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
@@ -351,11 +350,20 @@ def _host_path(file: Path, home: Path | None, *, folder: bool = False) -> str:
     return USER_CONFIG_LABEL if folder else f"{USER_CONFIG_LABEL}/{file.name}"
 
 
-def _read_source(source: _Source) -> tuple[bytes | None, FileIdentity | None, list[Finding]]:
-    """The bytes of one file, read once, and its identity as ``_read_whole`` gives it; None for a file whose entry
-    ``lstat`` proves absent (``_entry_absent``), or with a finding for one that can't be read, a dangling link
-    included, that changed while it was read, or that resolves outside the folder that holds it."""
-    if not _inside_its_folder(source.file):
+def _read_source(source: _Source) -> tuple[bytes | None, Path | None, list[Finding]]:
+    """The bytes of one file and the path they were read from, read once; None for a file whose entry ``lstat``
+    proves absent (``_entry_absent``), or with a finding for one that can't be read, a dangling link, a FIFO, a
+    file over the text cap and a file that isn't regular included, or that resolves outside the folder that holds
+    it. The path is resolved once, before the read, and that path is the one read."""
+    # Imported here, not at the top: ``storage`` imports ``config.limits``, which imports this module.
+    from benchhand_core.storage.inside import (  # noqa: PLC0415
+        FileOverCapError,
+        NotRegularFileError,
+        read_regular,
+    )
+
+    resolved = _resolved_inside_its_folder(source.file)
+    if resolved is None:
         # ``_finding``, not ``described()``: a filesystem refusal, not a contract violation, whose fixed text
         # names the file and its folder by their display labels and quotes no path, link target or OS text.
         refused = _finding(source, SETTINGS_OUTSIDE_ROOTS, f"leads outside {source.root}, so it isn't read")
@@ -363,23 +371,22 @@ def _read_source(source: _Source) -> tuple[bytes | None, FileIdentity | None, li
         with_fix = Finding.model_validate({**refused.model_dump(exclude_none=True), "action": action})
         return None, None, [with_fix]
     try:
-        whole = _read_whole(source.file)
+        raw = read_regular(resolved, MAX_TEXT_BYTES)
     except FileNotFoundError as error:
         if _entry_absent(source.file):
             return None, None, []
         # A present entry whose target is missing, such as a dangling link, isn't absent (PR #184 review r4, P1).
         what = f"can't be read ({errno_name(error)})"
         return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
+    except FileOverCapError:
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, f"is larger than {MAX_TEXT_BYTES} bytes")]
+    except NotRegularFileError:
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, "isn't a regular file")]
     except OSError as error:
         # The OS's message can quote the path, so only the errno name is kept (FR-065).
         what = f"can't be read ({errno_name(error)})"
         return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
-    if whole is None:
-        # A writer was at work during the read, so the bytes may be of neither state: every setting the file sets
-        # is unknown, as for a file that can't be read (PR #184 review r6, F1). No second read: it could hide a
-        # race that repeats.
-        return None, None, [_finding(source, SETTINGS_UNREADABLE, "changed while it was read")]
-    return *whole, []
+    return raw, resolved, []
 
 
 def _entry_absent(file: Path) -> bool:
@@ -405,25 +412,14 @@ def _entry_absent(file: Path) -> bool:
         return False
 
 
-def _read_whole(file: Path) -> tuple[bytes, FileIdentity] | None:
-    """All of ``file``'s bytes, read through one descriptor, and the identity an ``fstat`` of that descriptor gave
-    before the read. None when the ``fstat`` after the read differs, or the size isn't the number of bytes read,
-    since a writer was then at work and the bytes may not be those of either state."""
-    with file.open("rb") as handle:
-        before = file_identity(os.fstat(handle.fileno()))
-        raw = handle.read()
-        after = file_identity(os.fstat(handle.fileno()))
-    steady = before == after and before[2] == len(raw)
-    return (raw, before) if steady else None
-
-
-def _inside_its_folder(file: Path) -> bool:
-    """Whether ``file``, links followed, lies under the folder that holds it, links followed, as the
-    containment walk of spec 011 resolves it (FR-065). A missing file resolves to itself, so it is inside."""
+def _resolved_inside_its_folder(file: Path) -> Path | None:
+    """``file`` with links resolved, or None when that lies outside the folder that holds it, links followed, as
+    the containment walk of spec 011 resolves it (FR-065). A missing file resolves to itself, so it is inside."""
     try:
-        return Path(os.path.realpath(file)).is_relative_to(os.path.realpath(file.parent))
+        resolved = Path(os.path.realpath(file))
+        return resolved if resolved.is_relative_to(os.path.realpath(file.parent)) else None
     except (OSError, ValueError):
-        return False
+        return None
 
 
 def _load_source(
