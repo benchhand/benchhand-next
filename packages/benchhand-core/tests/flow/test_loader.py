@@ -12,7 +12,6 @@ import copy
 import hashlib
 import logging
 import re
-from collections.abc import Mapping
 from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
@@ -31,17 +30,11 @@ from benchhand_core.flow.definition import (
     RulesBundle,
     VerifiedRuleList,
 )
-from benchhand_core.flow.limits import (
-    DEFAULT_LIMITS,
-    ActivationLimitExceeded,
-    FlowLimits,
-    bounded_eval,
-    file_bound,
-)
+from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits, file_bound
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents
-from benchhand_core.record.formats import MAX_YAML_DEPTH
+from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
 from cel_expr_python import cel
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
@@ -789,7 +782,10 @@ def test_a_decision_file_name_with_a_backslash_is_named_by_its_folder(lamp_arm: 
     assert SECRET not in read.findings[0].message
 
 
-# FR-063: the bounds, each on a fixture just over it.
+# FR-063: the bounds, each on a fixture just over it. The file-size and depth bounds are the record store's fixed
+# constants, and the finding names each by these words.
+_TEXT_CAP = "fixed text-read cap"
+_YAML_DEPTH = "fixed YAML depth"
 
 
 def _padded(text: str, size: int) -> bytes:
@@ -831,24 +827,24 @@ def _load_with(
     )
 
 
-def test_flow_file_over_size_bound(flow_folder: Path) -> None:
+def test_a_flow_file_over_the_fixed_text_read_cap_is_refused_before_a_parse(flow_folder: Path) -> None:
     text = flow_source(flow_folder).decode()
     cel = SyntaxOnlyCel()
-    over = _load_with(flow_folder, _padded(text, DEFAULT_LIMITS.max_file_bytes + 1), cel=cel)
-    _bound(_only(over, limits.LIMIT_EXCEEDED), "flow.yaml", "flow.max_file_bytes")
+    over = _load_with(flow_folder, _padded(text, MAX_TEXT_BYTES + 1), cel=cel)
+    _bound(_only(over, limits.LIMIT_EXCEEDED), "flow.yaml", f"{_TEXT_CAP}, {MAX_TEXT_BYTES} bytes")
     assert cel.checked == []  # refused before any parse, so no expression was reached
-    at = _load_with(flow_folder, _padded(text, DEFAULT_LIMITS.max_file_bytes))
+    at = _load_with(flow_folder, _padded(text, MAX_TEXT_BYTES))
     assert at.flow is not None, at.issues
 
 
 def test_flow_file_over_depth_bound(flow_folder: Path) -> None:
     text = flow_source(flow_folder).decode()
     cel = SyntaxOnlyCel()
-    over = _load_with(flow_folder, (text + _nested(65)).encode(), cel=cel)
-    _bound(_only(over, limits.LIMIT_EXCEEDED), "flow.yaml", "flow.max_depth")
+    over = _load_with(flow_folder, (text + _nested(MAX_YAML_DEPTH + 1)).encode(), cel=cel)
+    _bound(_only(over, limits.LIMIT_EXCEEDED), "flow.yaml", f"{_YAML_DEPTH}, {MAX_YAML_DEPTH} levels")
     assert cel.checked == []
     # At the bound the file is parsed, and the contract refuses the key it doesn't declare.
-    at = _codes(_load_with(flow_folder, (text + _nested(64)).encode()))
+    at = _codes(_load_with(flow_folder, (text + _nested(MAX_YAML_DEPTH)).encode()))
     assert limits.LIMIT_EXCEEDED not in at and loader.CONTRACT in at
 
 
@@ -878,28 +874,6 @@ def test_an_alias_to_a_sequence_still_open_is_refused(flow_folder: Path) -> None
     _alias_refused(_with_flow_tail(flow_folder, f"{SECRET}: &loop [a, *loop]\n"), line)
 
 
-def test_a_document_past_the_fixed_yaml_depth_is_refused_and_not_reparsed(
-    flow_folder: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With flow.max_depth raised past the fixed YAML depth, the event scan lets this file through and the
-    loader's own bound refuses it; the recovery for repeated keys never composes it again."""
-    depth = MAX_YAML_DEPTH + 1
-    nested = f"{SECRET}: {'[' * depth}{']' * depth}\n"
-    reparsed: list[str] = []
-    monkeypatch.setattr(loader, "compose", lambda text: reparsed.append(text))
-    monkeypatch.setattr(loader, "_with_duplicates", lambda *args: reparsed.append("duplicates"))
-    source = (flow_source(flow_folder).decode() + nested).encode()
-
-    issue = _only(
-        _load_with(flow_folder, source, FlowLimits(max_depth=2 * MAX_YAML_DEPTH)), limits.LIMIT_EXCEEDED
-    )
-
-    assert reparsed == []
-    assert (issue.file, issue.pointer, issue.line, issue.excerpt) == ("flow.yaml", "", None, None)
-    assert "fixed YAML bound" in issue.message
-    assert SECRET not in issue.message
-
-
 def test_an_alias_to_a_scalar_still_loads(flow_folder: Path) -> None:
     _seed(
         flow_folder,
@@ -914,8 +888,8 @@ def test_an_alias_to_a_scalar_still_loads(flow_folder: Path) -> None:
 
 def test_a_rule_list_over_its_bound_is_refused_without_a_parse(flow_folder: Path) -> None:
     path = flow_folder / "fidelity.celpolicy"
-    path.write_text(path.read_text(encoding="utf-8") + _nested(65), encoding="utf-8")
-    _bound(_only(_load(flow_folder), limits.LIMIT_EXCEEDED), "fidelity.celpolicy", "flow.max_depth")
+    path.write_text(path.read_text(encoding="utf-8") + _nested(MAX_YAML_DEPTH + 1), encoding="utf-8")
+    _bound(_only(_load(flow_folder), limits.LIMIT_EXCEEDED), "fidelity.celpolicy", _YAML_DEPTH)
 
 
 @pytest.mark.parametrize(
@@ -926,12 +900,12 @@ def test_every_verified_rule_list_meets_the_size_bound_before_it_is_admitted(
 ) -> None:
     path = flow_folder / f"{kind.value.replace('_', '-')}.celpolicy"
     text = path.read_text(encoding="utf-8")
-    path.write_bytes(_padded(text, DEFAULT_LIMITS.max_file_bytes))
+    path.write_bytes(_padded(text, MAX_TEXT_BYTES))
     at = _load(flow_folder)
     assert at.flow is not None, at.issues
-    path.write_bytes(_padded(text, DEFAULT_LIMITS.max_file_bytes + 1))
+    path.write_bytes(_padded(text, MAX_TEXT_BYTES + 1))
     over = _load(flow_folder)
-    _bound(_only(over, limits.LIMIT_EXCEEDED), path.name, "flow.max_file_bytes")
+    _bound(_only(over, limits.LIMIT_EXCEEDED), path.name, _TEXT_CAP)
 
 
 def test_policy_file_over_size_bound() -> None:
@@ -939,19 +913,16 @@ def test_policy_file_over_size_bound() -> None:
         "examples"
     ][1]
     text = yaml.safe_dump(example, sort_keys=False)
-    over = file_bound(documents.POLICY.path, _padded(text, DEFAULT_LIMITS.max_file_bytes + 1), DEFAULT_LIMITS)
+    over = file_bound(documents.POLICY.path, _padded(text, MAX_TEXT_BYTES + 1))
     assert over is not None
-    _bound(over, "design/policy.yaml", "flow.max_file_bytes")
-    assert (
-        file_bound(documents.POLICY.path, _padded(text, DEFAULT_LIMITS.max_file_bytes), DEFAULT_LIMITS)
-        is None
-    )
+    _bound(over, "design/policy.yaml", _TEXT_CAP)
+    assert file_bound(documents.POLICY.path, _padded(text, MAX_TEXT_BYTES)) is None
 
 
 def test_file_bound_leaves_an_oversized_version_directive_to_the_parse_after() -> None:
     raw = ("%YAML 1." + "9" * 5000 + "\n---\na: 1\n").encode()
-    assert len(raw) < DEFAULT_LIMITS.max_file_bytes
-    assert file_bound("flow.yaml", raw, DEFAULT_LIMITS) is None
+    assert len(raw) < MAX_TEXT_BYTES
+    assert file_bound("flow.yaml", raw) is None
 
 
 def _undeclared_edges(folder: Path, count: int) -> None:
@@ -975,72 +946,26 @@ def test_diagnostics_at_the_cap_are_all_reported(flow_folder: Path) -> None:
 
 
 def test_a_limit_is_tuned_up_to_its_ceiling(flow_folder: Path) -> None:
-    raised = FlowLimits(
-        max_file_bytes=2 * DEFAULT_LIMITS.max_file_bytes, max_issues=FlowLimits.ceiling("max_issues")
-    )
-    padded = _padded(flow_source(flow_folder).decode(), DEFAULT_LIMITS.max_file_bytes + 1)
-    load = _load_with(flow_folder, padded, raised)
-    assert load.flow is not None, load.issues
+    raised = FlowLimits(max_issues=FlowLimits.ceiling("max_issues"))
     _undeclared_edges(flow_folder, 101)
     assert _codes(_load_with(flow_folder, flow_source(flow_folder), raised)) == [loader.UNDECLARED_GATE] * 101
-    assert (FlowLimits.ceiling("max_depth"), FlowLimits.ceiling("max_file_bytes")) == (256, 16 * 1024 * 1024)
-    with pytest.raises(ValueError, match="flow.max_depth must be from 1 to 256"):
-        FlowLimits(max_depth=257)
-
-
-def _record_bytes(root: Path) -> dict[str, bytes]:
-    return {
-        str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()
-    }
-
-
-class _CountingCel(SyntaxOnlyCel):
-    def __init__(self) -> None:
-        super().__init__()
-        self.evaluated = 0
-
-    def eval(self, program: object, activation: Mapping[str, object]) -> object:
-        self.evaluated += 1
-        return super().eval(program, activation)
-
-
-def test_activation_list_over_bound(lamp_arm: Path) -> None:
-    before = _record_bytes(lamp_arm)
-    cel = _CountingCel()
-    program = cel.check(ScopeSlot.gate_requirement, "record.parts.all(part, size(part.ids) > 0)").program
-    # The list over the bound is two levels inside the activation.
-    over = {"record": {"parts": [{"ids": list(range(DEFAULT_LIMITS.max_activation_entries + 1))}]}}
-    with pytest.raises(ActivationLimitExceeded) as refused:
-        bounded_eval(cel, program, over, DEFAULT_LIMITS)
-    assert refused.value.code == limits.EVAL_LIMIT_EXCEEDED
-    assert "flow.max_activation_entries, 10000" in refused.value.message
-    assert cel.evaluated == 0
-    assert _record_bytes(lamp_arm) == before
-
-
-def test_an_activation_list_at_the_bound_reaches_the_engine_whole() -> None:
-    # This measures the admission only: the program counts the list, it doesn't iterate it. cel-expr-python's own
-    # iteration budget stops a comprehension at 10,000 iterations, and spec 002's eval (bead bhn-fam2) turns that
-    # into a typed refusal.
-    entries = DEFAULT_LIMITS.max_activation_entries
-    cel = _CountingCel()
-    program = cel.check(
-        ScopeSlot.gate_requirement, f"record.parts.all(part, size(part.ids) == {entries})"
-    ).program
-    at = {"record": {"parts": [{"ids": list(range(entries))}]}}
-    assert bounded_eval(cel, program, at, DEFAULT_LIMITS) is True
-    assert cel.evaluated == 1
+    assert FlowLimits.ceiling("max_issues") == 1600
+    with pytest.raises(ValueError, match="flow.max_issues must be from 1 to 1600"):
+        FlowLimits(max_issues=1601)
+    for not_an_int in (True, 2.0):
+        with pytest.raises(ValueError, match="flow.max_issues must be from 1 to 1600"):
+            FlowLimits(max_issues=not_an_int)  # type: ignore[arg-type]
 
 
 def test_shipped_flow_within_bounds() -> None:
     # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists, which have the same names.
     for name in ("flow.yaml", "hybrid.yaml"):
         source = (SHIPPED_FLOW / name).read_bytes()
-        assert file_bound(name, source, DEFAULT_LIMITS) is None, name
+        assert file_bound(name, source) is None, name
         load = _load_with(PROTOTYPE_FLOW, source)
         assert load.flow is not None, load.issues
     for path in sorted(PROTOTYPE_FLOW.glob("*.celpolicy")):
-        assert file_bound(path.name, path.read_bytes(), DEFAULT_LIMITS) is None, path.name
+        assert file_bound(path.name, path.read_bytes()) is None, path.name
 
 
 # The hybrid profile (spec 001, FR-066 to FR-074): the loadable hybrid fixture, seeded with one refusal each.
@@ -1657,15 +1582,13 @@ def test_an_unavailable_cel_host_keeps_the_providers_other_findings(flow_folder:
         ).encode(),
         {**first.rule_lists, **second.rule_lists},
     )
-    small = replace(DEFAULT_LIMITS, max_file_bytes=len(flow_source(flow_folder)))
-    oversized = _contribution("acme", RuleListKind.dispatch, pad=(0, small.max_file_bytes))
+    oversized = _contribution("acme", RuleListKind.dispatch, pad=(0, MAX_TEXT_BYTES))
     both = replace(both, rule_lists={**first.rule_lists, **oversized.rule_lists})
     load = load_flow(
         flow_source(flow_folder),
         cel=CelHostUnavailable(),
         rule_lists=verified_bundles(flow_folder),
         contributions=[both],
-        limits=small,
     )
     assert load.flow is None
     codes = sorted(i.code for i in load.issues)
@@ -1687,38 +1610,32 @@ def test_every_contribution_refusal_is_reported_in_one_pass(flow_folder: Path) -
 
 
 def test_a_contributed_list_over_its_bound_is_refused_not_treated_as_absent(flow_folder: Path) -> None:
-    bound = len(flow_source(flow_folder))
-    small = replace(DEFAULT_LIMITS, max_file_bytes=bound)
     base = len(_contribution("acme", RuleListKind.fidelity).rule_lists[RuleListKind.fidelity].source)
     at = _load_contributions(
-        flow_folder, _contribution("acme", RuleListKind.fidelity, pad=(0, bound - base)), bounds=small
+        flow_folder, _contribution("acme", RuleListKind.fidelity, pad=(0, MAX_TEXT_BYTES - base))
     )
     assert at.flow is not None, at.issues
     over = _load_contributions(
-        flow_folder, _contribution("acme", RuleListKind.fidelity, pad=(0, bound - base + 1)), bounds=small
+        flow_folder, _contribution("acme", RuleListKind.fidelity, pad=(0, MAX_TEXT_BYTES - base + 1))
     )
     issue = _only(over, limits.LIMIT_EXCEEDED)
     assert issue.file == "provider/acme/fidelity.celpolicy"
-    assert "flow.max_file_bytes" in issue.message
+    assert _TEXT_CAP in issue.message
 
 
 def test_a_gate_only_contribution_document_over_its_bound_is_refused_before_it_is_parsed(
     flow_folder: Path,
 ) -> None:
-    bound = len(flow_source(flow_folder))
-    small = replace(DEFAULT_LIMITS, max_file_bytes=bound)
     gates = {"intent": {"human": ["true"]}}
     base = len(_contribution("acme", gates=gates).source)
-    at = _load_contributions(
-        flow_folder, _contribution("acme", gates=gates, pad=(bound - base, 0)), bounds=small
-    )
+    at = _load_contributions(flow_folder, _contribution("acme", gates=gates, pad=(MAX_TEXT_BYTES - base, 0)))
     assert at.flow is not None, at.issues
     over = _load_contributions(
-        flow_folder, _contribution("acme", gates=gates, pad=(bound - base + 1, 0)), bounds=small
+        flow_folder, _contribution("acme", gates=gates, pad=(MAX_TEXT_BYTES - base + 1, 0))
     )
     issue = _only(over, limits.LIMIT_EXCEEDED)
     assert issue.file == f"provider/acme/{_CONTRIBUTION_FILE}"
-    assert "flow.max_file_bytes" in issue.message
+    assert _TEXT_CAP in issue.message
 
 
 def test_a_contribution_document_that_breaks_its_contract_is_located_in_its_file(flow_folder: Path) -> None:

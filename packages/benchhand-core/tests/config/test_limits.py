@@ -343,12 +343,8 @@ def test_an_entry_that_breaks_its_shape_is_refused(changes: dict[str, object], p
 
 MOVED_LIMITS = {
     # spec 001, research R19
-    "flow.max_file_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes),
-    "flow.max_depth": (64, 1, 256, LimitUnit.levels),
     "flow.max_issues": (100, 1, 1600, LimitUnit.entries),
-    "flow.max_activation_entries": (10_000, 1, 160_000, LimitUnit.entries),
     "flow.excerpt_max_chars": (200, 1, 3200, LimitUnit.chars),
-    "flow.settled_retention_days": (14, 1, 224, LimitUnit.days),
     "flow.escalate_after_attempts": (3, 1, 48, LimitUnit.attempts),
     "flow.max_view_packets": (200, 1, 3200, LimitUnit.entries),
     # spec 003, research R18

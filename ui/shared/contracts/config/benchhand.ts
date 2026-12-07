@@ -65,33 +65,17 @@ export interface PinnedManifest {
   sha256: string;
 }
 /**
- * The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)
+ * The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026)
  */
 export interface FlowSettings {
-  /**
-   * The largest flow, policy or contribution file, in bytes (spec 001, FR-063)
-   */
-  max_file_bytes?: number;
-  /**
-   * How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063)
-   */
-  max_depth?: number;
   /**
    * The most issues one load reports before it counts the rest (spec 001, FR-063)
    */
   max_issues?: number;
   /**
-   * The most entries a list in an evaluation's activation may hold (spec 001, FR-063)
-   */
-  max_activation_entries?: number;
-  /**
    * The most characters of a finding's excerpt (spec 001, FR-064)
    */
   excerpt_max_chars?: number;
-  /**
-   * Days a settled commit is kept (spec 001, FR-061)
-   */
-  settled_retention_days?: number;
   /**
    * How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)
    */
@@ -188,29 +172,13 @@ export interface AuditSettings {
  */
 export interface FlowSettings1 {
   /**
-   * The largest flow, policy or contribution file, in bytes (spec 001, FR-063)
-   */
-  max_file_bytes?: number;
-  /**
-   * How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063)
-   */
-  max_depth?: number;
-  /**
    * The most issues one load reports before it counts the rest (spec 001, FR-063)
    */
   max_issues?: number;
   /**
-   * The most entries a list in an evaluation's activation may hold (spec 001, FR-063)
-   */
-  max_activation_entries?: number;
-  /**
    * The most characters of a finding's excerpt (spec 001, FR-064)
    */
   excerpt_max_chars?: number;
-  /**
-   * Days a settled commit is kept (spec 001, FR-061)
-   */
-  settled_retention_days?: number;
   /**
    * How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)
    */

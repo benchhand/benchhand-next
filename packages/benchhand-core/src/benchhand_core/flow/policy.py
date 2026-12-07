@@ -8,9 +8,9 @@ FR-033, FR-063, FR-074; research R3, R11).
 `PolicyService.load` writes nothing (see `_policy_snapshot`): it samples the record transaction state before and
 after it reads, and reads once more when it changed (spec 005, FR-081). It takes no lock, except to settle an
 earlier release's flow state first when `.benchhand/flow/commits/` is there (`settle_legacy_state`, security cut
-S13). It reads design/policy.yaml as it stands through the contained read, under `flow.max_file_bytes` before the
-record store's own bound. The bytes pass `file_bound` before they are parsed, and a file
-over a bound gives its one `flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
+S13). It reads design/policy.yaml as it stands through the contained read, up to the fixed text-read cap. The
+bytes pass `file_bound` before they are parsed, and a file over the cap or the fixed YAML depth gives its one
+`flow.load.limit_exceeded` finding (FR-063). A file that can't be read, for a
 permission or an I/O failure, gives `flow.policy.unreadable` with a fixed message and is never read as absent.
 The record service then checks the bytes against `record/policy` 2.0.0, which refuses a mode or a default other
 than `ask` without its decision (FR-026) and `auto` on a commitment gate (FR-027). The service refuses a policy
@@ -96,7 +96,7 @@ from benchhand_core.flow.records import error_findings
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error
-from benchhand_core.record.formats import render_yaml
+from benchhand_core.record.formats import MAX_TEXT_BYTES, render_yaml
 from benchhand_core.record.model import Decision, Policy, as_json
 from benchhand_core.record.store import (
     READ_PASSES,
@@ -330,10 +330,10 @@ def _effective(
     return EffectivePolicy(gates, policy.default, policy.decision, policy.rigor)
 
 
-def _parsed(raw: bytes, limits: FlowLimits) -> tuple[Policy | None, tuple[Finding, ...]]:
+def _parsed(raw: bytes) -> tuple[Policy | None, tuple[Finding, ...]]:
     """The policy in `raw`, the bytes of design/policy.yaml, once they are inside the file bounds and meet the
     contract; else None with the findings."""
-    issue = file_bound(POLICY, raw, limits)
+    issue = file_bound(POLICY, raw)
     if issue is not None:
         return None, (issue.finding(),)
     try:
@@ -399,14 +399,12 @@ def _decision(change: PolicyChange, today: datetime.date) -> Decision:
     return Decision(slug=_SLUG, front=front, body=_body(change))
 
 
-def _read(
-    raw: bytes | None, declared: Mapping[str, bool], limits: FlowLimits
-) -> tuple[Policy | None, tuple[Finding, ...]]:
+def _read(raw: bytes | None, declared: Mapping[str, bool]) -> tuple[Policy | None, tuple[Finding, ...]]:
     """The policy in `raw`, None with no finding when there is no file, or None with the findings that refuse
     it: a bound, the contract, or a gate the flow doesn't declare."""
     if raw is None:
         return None, ()
-    policy, findings = _parsed(raw, limits)
+    policy, findings = _parsed(raw)
     if policy is not None:
         findings = _undeclared(policy, declared)
     return (None, findings) if findings else (policy, ())
@@ -450,7 +448,7 @@ def _errno_name(failure: OSError) -> str:
     return _ERRNO_NAMES.get(failure.errno or 0, "unknown")
 
 
-def _read_refusal(failure: Exception, limits: FlowLimits) -> tuple[Finding, ...]:
+def _read_refusal(failure: Exception) -> tuple[Finding, ...]:
     """The fixed-message finding of a policy file the confined read refused or couldn't read. An I/O or
     permission failure never reads as an absent file, and its finding names the errno at most (FR-064)."""
     if isinstance(failure, FlowFileError):
@@ -458,7 +456,7 @@ def _read_refusal(failure: Exception, limits: FlowLimits) -> tuple[Finding, ...]
     if isinstance(failure, RecordTooLargeError):
         return tuple(failure.findings())
     if isinstance(failure, FileOverBoundError):
-        return (over_byte_bound(POLICY, limits).finding(),)
+        return (over_byte_bound(POLICY).finding(),)
     if isinstance(failure, OSError):
         message = (
             f"the policy file can't be read ({_errno_name(failure)}), so no policy is taken in its place"
@@ -467,22 +465,18 @@ def _read_refusal(failure: Exception, limits: FlowLimits) -> tuple[Finding, ...]
     raise failure
 
 
-def _policy_bytes(limits: FlowLimits) -> FileReader:
-    """The confined read of design/policy.yaml under `flow.max_file_bytes`, before the record store's own bound
-    (FR-063). A refused or failed read raises one of `_READ_FAILURES`."""
-
-    def read(at: ProjectAnchor, path: str) -> bytes | None:
-        return read_confined(at, path, max_bytes=limits.max_file_bytes)
-
-    return read
+def _policy_bytes(at: ProjectAnchor, path: str) -> bytes | None:
+    """The confined read of design/policy.yaml up to the fixed text-read cap, `MAX_TEXT_BYTES` (FR-063): a file
+    over it gives `FileOverBoundError`. A refused or failed read raises one of `_READ_FAILURES`."""
+    return read_confined(at, path, max_bytes=MAX_TEXT_BYTES)
 
 
-def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
+def _policy_snapshot(at: ProjectAnchor) -> bytes | None:
     """design/policy.yaml's bytes as they stand, read without a lock and creating nothing. Each pass samples the
     record transaction state, a journal check and then the generation (spec 005, FR-081), before and after it
     reads the bytes; a pass that saw it change is read once more. A journal open at a pass's start raises its
     `RecordTransactionError`, and a change during the last pass `record.read_inconsistent`."""
-    read = _policy_bytes(limits)
+    read: FileReader = _policy_bytes
     for _ in range(READ_PASSES):
         records = settled_transaction_state(at.path)
         raw = read(at, POLICY)
@@ -519,13 +513,13 @@ class PolicyService:
             except RecordError as failure:  # the settle's own findings, its repair instruction kept
                 return PolicyLoad(None, _capped((*failure.findings(), *refused), self.limits))
             try:
-                raw = _policy_snapshot(at, self.limits)
+                raw = _policy_snapshot(at)
             except _READ_FAILURES as failure:
-                findings = _read_refusal(failure, self.limits)
+                findings = _read_refusal(failure)
                 return PolicyLoad(None, _capped((*findings, *refused), self.limits), notices)
             except RecordError as failure:  # an open, changing or unreadable record transaction state
                 return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits), notices)
-        policy, findings = _read(raw, declared, self.limits)
+        policy, findings = _read(raw, declared)
         if findings or refused:
             return PolicyLoad(None, _capped((*findings, *refused), self.limits), notices)
         return PolicyLoad(_effective(declared, policy, self.mode_override), records=notices)
@@ -535,8 +529,8 @@ class PolicyService:
         text as the commit's effect, through the write boundary (FR-030, FR-061). It refuses, writing nothing, a
         change the load would refuse, and any change while the policy file itself is refused.
 
-        One write session settles legacy flow state and a record journal, then reads the policy under
-        `flow.max_file_bytes`, before the call judges the request. A lock wait that runs out, `storage.busy`, or a
+        One write session settles legacy flow state and a record journal, then reads the policy up to the fixed
+        text-read cap, before the call judges the request. A lock wait that runs out, `storage.busy`, or a
         settle that refuses is the call's one result, before the policy is read or the change judged. A read
         failure gives `flow.policy.unreadable`, and a failure of the commit's own write still raises. The change
         is made on the bytes the write session read, the bytes its commit checks again, so a save after that
@@ -545,14 +539,14 @@ class PolicyService:
         with project_anchor(self.boundary.root) as at:
             bound = dataclasses.replace(self.boundary, root=at)
             try:
-                with bound.write([POLICY], read=_policy_bytes(self.limits)) as session:
+                with bound.write([POLICY], read=_policy_bytes) as session:
                     outcome = self._judged(session, change, today, declared)
                     return dataclasses.replace(outcome, records=session.state.records)
             except JournalRefusedError as refusal:  # before any read or check: the call's one result
                 refused = tuple(refusal.findings())
                 return PolicyChangeOutcome(None, None, refused, records=refused)
             except SnapshotReadError as refusal:  # the session's read of the policy only, never its commit
-                findings = _capped(_read_refusal(refusal.failure, self.limits), self.limits)
+                findings = _capped(_read_refusal(refusal.failure), self.limits)
                 return PolicyChangeOutcome(None, None, findings, records=refusal.records)
 
     def _judged(
@@ -577,11 +571,11 @@ class PolicyService:
         """The change's one commit in `session`, made on the policy bytes the session read (FR-061), so the
         commit's text and its conflict check judge the same snapshot."""
         declared = _declared(self.flow)
-        policy, findings = _read(session.state.files[POLICY], declared, self.limits)
+        policy, findings = _read(session.state.files[POLICY], declared)
         if findings:
             return PolicyChangeOutcome(None, None, _capped(findings, self.limits))
         text = render_yaml(_changed(policy, change))
-        changed, findings = _read(text.encode("utf-8"), declared, self.limits)
+        changed, findings = _read(text.encode("utf-8"), declared)
         if findings:  # the contract's own check of the new text, after the change's checks passed
             return PolicyChangeOutcome(None, None, _capped(findings, self.limits))
         written = session.commit(_decision(change, today), {POLICY: text})

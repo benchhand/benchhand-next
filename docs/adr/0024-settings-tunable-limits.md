@@ -76,8 +76,8 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
 
   | Key | Constant |
   |---|---|
-  | `record.max_document_bytes`, `flow.max_file_bytes`, `cel.max_source_bytes` | one text-read cap of 4 MiB (the defaults were 4 MiB, 1 MiB and 256 KiB) |
-  | `record.max_document_depth`, `flow.max_depth` | YAML depth 64 |
+  | `record.max_document_bytes`, `flow.max_file_bytes`, `cel.max_source_bytes` | one text-read cap of 4 MiB (the defaults were 4 MiB, 1 MiB and 256 KiB; the flow key retired by security cut S23) |
+  | `record.max_document_depth`, `flow.max_depth` | YAML depth 64 (the flow key retired by security cut S23; both constants are in `benchhand_core.record.formats`) |
   | `evidence.yaml_aliases` | 1,000 alias expansions |
   | `jobs.result_max_bytes` | 8 MiB |
   | `doctor.probe_max_output_bytes` | 64 KiB over both pipes (security cut S24) |
@@ -95,7 +95,7 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   - `jobs.max_arguments_bytes`: the chain's argument bound applies (011 FR-069);
   - `storage.max_path_bytes` and `storage.max_git_file_bytes` (the second retired by security cut S8: git reads the repository itself);
   - `record.max_matrix_bytes`, `record.max_matrix_rows`, `record.max_bom_bytes`, `record.max_bom_rows`, `record.max_part_folders`, `record.max_journal_entries` and `record.max_journal_bytes`;
-  - `flow.max_activation_entries` and `flow.settled_retention_days`;
+  - `flow.max_activation_entries` and `flow.settled_retention_days` (security cut S23): an activation list has no entry bound (001 FR-063), and no settled commit is left to prune;
   - `rules.max_walk_entries`, `rules.max_walk_depth` and `rules.max_lists`: the walk of `rules compile` has no entry, depth or list-count bound (009 FR-069);
   - `audit.budget_bytes` and `audit.lock_wait_ms`.
 - **Keys that stay settings** include `record.quote_max_chars`, `assembly.max_depth`, the `chain.*` argument caps, the provider hook timeouts, and `jobs.writer_wait_ms` and `jobs.writer_hold_ms`, which bound waits.

@@ -180,6 +180,27 @@ def test_each_retired_cel_key_warns_while_the_neighbouring_tables_still_apply(tm
     assert not {entry.name for entry in REGISTRY.entries() if entry.name.startswith("cel.")}
 
 
+def test_each_retired_flow_key_warns_while_the_flow_settings_beside_it_apply(tmp_path: Path) -> None:
+    """Security cut S23: the file-size and depth bounds are fixed, and the activation-list and retention keys have
+    no bound left. The flow table's other limits still load from the same table."""
+    keys = ("max_file_bytes", "max_depth", "max_activation_entries", "settled_retention_days")
+    project = (
+        "[flow]\n" + "".join(f"{key} = 1\n" for key in keys) + "max_issues = 7\nexcerpt_max_chars = 50\n"
+    )
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+
+    assert [(f.code, f.severity, f.line, f.pointer) for f in loaded.findings] == [
+        (SETTINGS_RETIRED_KEY, Severity.warning, line, f"/flow/{key}")
+        for line, key in enumerate(keys, start=2)
+    ]
+    assert loaded.unusable == ()
+    assert resolved.values["flow.max_issues"].value == 7
+    assert resolved.values["flow.excerpt_max_chars"].value == 50
+    assert not {f"flow.{key}" for key in keys} & {entry.name for entry in REGISTRY.entries()}
+
+
 SPEC_009_KEYS = {
     "doctor": ("probe_timeout_s", "probe_max_output_bytes"),
     "setup": ("download_timeout_s", "download_max_bytes", "extract_max_bytes", "extract_max_entries"),

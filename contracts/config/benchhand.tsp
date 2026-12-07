@@ -19,13 +19,13 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.12.0")
+@extension("x-version", "0.13.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
   providers?: Provider.Settings.ProviderSettings;
 
-  /** The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19) */
+  /** The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026) */
   flow?: FlowSettings;
 
   /** The storage table, the bounds of project storage (spec 003, research R18) */
@@ -49,29 +49,13 @@ model BenchhandConfig {
 
 /** The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19) */
 model FlowSettings {
-  /** The largest flow, policy or contribution file, in bytes (spec 001, FR-063) */
-  @minValue(1)
-  max_file_bytes?: integer = 1048576;
-
-  /** How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063) */
-  @minValue(1)
-  max_depth?: integer = 64;
-
   /** The most issues one load reports before it counts the rest (spec 001, FR-063) */
   @minValue(1)
   max_issues?: integer = 100;
 
-  /** The most entries a list in an evaluation's activation may hold (spec 001, FR-063) */
-  @minValue(1)
-  max_activation_entries?: integer = 10000;
-
   /** The most characters of a finding's excerpt (spec 001, FR-064) */
   @minValue(1)
   excerpt_max_chars?: integer = 200;
-
-  /** Days a settled commit is kept (spec 001, FR-061) */
-  @minValue(1)
-  settled_retention_days?: integer = 14;
 
   /** How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070) */
   @minValue(1)
