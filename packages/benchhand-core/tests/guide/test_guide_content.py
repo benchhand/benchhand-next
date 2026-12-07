@@ -856,9 +856,21 @@ def test_the_no_project_guide_gives_the_bind_and_create_steps() -> None:
     a folder with no project gets the create action or the statement that creating is not available."""
     text = one_line(OPEN_PROJECT.read_text(encoding="utf-8"))
     assert re.search(r"no arguments\. It reports the project", text)
-    assert re.search(r"absolute path of the folder that holds the project", text)
-    assert re.search(r"follow the create action when the response offers one", text)
-    assert re.search(r"creating a project is not available yet", text)
+    steps = [
+        one_line(step)
+        for _, step in numbered(section(OPEN_PROJECT.read_text(encoding="utf-8"), "steps") or "")
+    ]
+    bind = next(index for index, step in enumerate(steps) if "the folder for a new one" in step)
+    assert "Call `project.open` again with that path" in steps[bind]
+    # The create fallback comes only after an explicit bind of the intended folder was refused.
+    create = next(
+        index for index, step in enumerate(steps) if "creating a project is not available yet" in step
+    )
+    assert create > bind
+    assert re.search(
+        r"Follow the create action when that refusal offers one\. Only when it offers none", steps[create]
+    )
+    assert "no arguments. It reports the project" in text
 
 
 def test_the_gate_decision_is_recorded_by_the_transition_not_by_write_decision() -> None:
@@ -871,3 +883,19 @@ def test_the_gate_decision_is_recorded_by_the_transition_not_by_write_decision()
     write_decision = one_line(notes["record.write_decision"])
     assert "design decision" in write_decision
     assert "Do not use it to record a gate approval" in write_decision
+
+
+@pytest.mark.parametrize("guide", ["intent.md", "concept.md"])
+def test_a_stage_guide_has_the_gate_recorded_by_the_transition_after_its_inputs(guide: str) -> None:
+    """Flow contract, "Gate decisions", and flow.yaml's gate requirements: a stage guide doesn't tell the agent to
+    record the gate decision itself, and it calls flow.transition only after the inputs the gate needs (the
+    selection decision in INTENT, the checked handoff in CONCEPT)."""
+    text = one_line((SHIPPED / "guides" / guide).read_text(encoding="utf-8"))
+    assert "record the confirmation and the approval decision" not in text
+    assert "After the decision is recorded" not in text
+    needed = (
+        "Record the selection decision first"
+        if guide == "intent.md"
+        else "export the handoff for layout and check it"
+    )
+    assert text.index(needed) < text.index("`flow.transition`")
