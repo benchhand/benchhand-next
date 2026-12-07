@@ -2,17 +2,19 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The flow/guide contract: the flow.guide request and the payload's tool entry (spec 008, FR-015, FR-016, FR-032;
-data-model.md, "Guide request and guide payload"; lead decision 001-Q2 / 008-Q1)."""
+"""The flow/guide contract: the flow.guide request and payload (spec 008, FR-014 to FR-016, FR-020, FR-032;
+data-model.md, "Guide request and guide payload"; lead decisions 001-Q2 / 008-Q1 and bhn-c1dt)."""
 
 from __future__ import annotations
 
 import json
 from importlib.resources import files
 from typing import Any
+from urllib.parse import urljoin
 
 import pytest
 from benchhand_contracts import violations
+from benchhand_contracts.models.flow import guide_schema
 from benchhand_contracts.models.flow.guide_schema import BenchhandGuideRequestProvisional as GuideRequest
 from benchhand_contracts.models.flow.guide_schema import GuideTool
 from pydantic import ValidationError
@@ -21,6 +23,30 @@ CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 GUIDE_ID = f"{CONTRACTS}flow/guide.schema.json"
 GUIDE_TOOL_ID = f"{GUIDE_ID}#/$defs/GuideTool"
 TOOL_NAME_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/ToolName"
+GUIDE_PAYLOAD_ID = f"{GUIDE_ID}#/$defs/GuidePayload"
+GATE_STATE_ID = f"{CONTRACTS}flow/gate-state.schema.json"
+FLOW_GUIDE_FRAGMENT_ID = f"{CONTRACTS}flow/flow.schema.json#/$defs/FlowGuideFragment"
+
+NO_PROJECT_PAYLOAD: dict[str, Any] = {
+    "goal": "Open or start a project.",
+    "role": "lead",
+    "fragment": "guides/open-project.md",
+    "steps": "1. Open the project.",
+    "tools": [],
+}
+PROJECT_PAYLOAD: dict[str, Any] = {
+    "stage": "layout",
+    "goal": "Fix the layout of the parts.",
+    "role": "cad-part-designer",
+    "fragment": "guides/layout.md#part-designer",
+    "unit": "PN-0001",
+    "steps": "1. Place the part.",
+    "tools": [{"tool": "env.doctor", "note": "Run it first when a provider or FreeCAD is missing."}],
+    "open_gates": [
+        {"gate": "layout_freeze", "state": "open"},
+        {"gate": "intent", "state": "approved", "version": "v3"},
+    ],
+}
 
 
 def _schema() -> dict[str, Any]:
@@ -100,3 +126,67 @@ def test_a_guide_tool_refuses_an_empty_or_missing_note(instance: dict[str, Any],
     assert [found.pointer for found in violations(GUIDE_TOOL_ID, instance)] == [pointer]
     with pytest.raises(ValidationError):
         GuideTool.model_validate(instance)
+
+
+def test_the_guide_payload_refers_to_gate_state_and_the_flow_guide_fragment() -> None:
+    defs = _schema()["$defs"]
+    project = defs["GuideProjectPayload"]["properties"]
+    no_project = defs["GuideNoProjectPayload"]["properties"]
+
+    assert [variant["$ref"] for variant in defs["GuidePayload"]["oneOf"]] == [
+        "#/$defs/GuideProjectPayload",
+        "#/$defs/GuideNoProjectPayload",
+    ]
+    assert urljoin(GUIDE_ID, project["open_gates"]["items"]["$ref"]) == GATE_STATE_ID
+    assert urljoin(GUIDE_ID, project["fragment"]["$ref"]) == FLOW_GUIDE_FRAGMENT_ID
+    assert urljoin(GUIDE_ID, no_project["fragment"]["$ref"]) == FLOW_GUIDE_FRAGMENT_ID
+
+
+@pytest.mark.parametrize(
+    ("instance", "variant"),
+    [(PROJECT_PAYLOAD, "GuideProjectPayload"), (NO_PROJECT_PAYLOAD, "GuideNoProjectPayload")],
+    ids=["open-project", "no-project"],
+)
+def test_a_guide_payload_validates(instance: dict[str, Any], variant: str) -> None:
+    assert violations(GUIDE_PAYLOAD_ID, instance) == []
+    payload = guide_schema.GuidePayload.model_validate(instance).root
+    assert type(payload).__name__ == variant
+    assert payload.model_dump(mode="json", exclude_none=True) == instance
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"open_gates": []}, {"open_gates": [{"gate": "intent", "state": "open"}]}, {"unit": "PN-0001"}],
+    ids=["empty-open-gates", "open-gates", "unit"],
+)
+def test_a_guide_payload_without_a_stage_refuses_the_project_parts(extra: dict[str, Any]) -> None:
+    instance = {**NO_PROJECT_PAYLOAD, **extra}
+
+    assert [found.pointer for found in violations(GUIDE_PAYLOAD_ID, instance)] == [""]
+    with pytest.raises(ValidationError):
+        guide_schema.GuidePayload.model_validate(instance)
+
+
+@pytest.mark.parametrize(
+    "instance",
+    [
+        {**PROJECT_PAYLOAD, "unit": None},
+        {**PROJECT_PAYLOAD, "open_gates": [{"gate": "intent", "state": "open", "version": None}]},
+    ],
+    ids=["null-unit", "null-gate-version"],
+)
+def test_the_published_schema_refuses_an_explicit_null_in_a_payload(instance: dict[str, Any]) -> None:
+    # The generated models admit an explicit null for an optional field, but the middleware checks the
+    # published schema first (middleware/validation.py), so null never passes on the wire.
+    assert violations(GUIDE_PAYLOAD_ID, instance) != []
+
+
+def test_a_guide_payload_refuses_a_gate_entry_without_a_state() -> None:
+    instance = {**PROJECT_PAYLOAD, "open_gates": [{"gate": "layout_freeze"}]}
+
+    found = violations(GUIDE_PAYLOAD_ID, instance)
+
+    assert [violation.pointer for violation in found] == ["/open_gates/0"]
+    assert all(violation.schema_path.startswith(f"{GATE_STATE_ID}#") for violation in found)
+    with pytest.raises(ValidationError):
+        guide_schema.GuidePayload.model_validate(instance)
