@@ -29,6 +29,7 @@ const jobsStartTool: Tool.Descriptor.ToolDescriptor = #{
   execution_mode: "job",
   idempotency_key: "idempotency_key",
   phase: 4,
+  flag: "jobs-start",
   annotations: #{
     read_only: false,
     destructive: false,

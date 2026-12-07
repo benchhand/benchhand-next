@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -123,20 +125,48 @@ def test_jobs_start_waits_for_phase_4_and_the_id_tools_ship_in_phase_3() -> None
     assert phases == {"jobs.start": 4, "jobs.status": 3, "jobs.result": 3, "jobs.cancel": 3}
 
 
+@pytest.fixture(scope="module")
+def compiler_extensions() -> dict[str, list[str]]:
+    """The @extension keys the TypeSpec compiler reads on each declaration, by $id, once per decorator."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not found: the TypeSpec compiler needs Node.js")
+    result = subprocess.run(
+        [node, "scripts/declarations.mjs", "main.tsp"],
+        cwd=REPO_ROOT / "contracts",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return {entry["id"]: entry["extensions"] for entry in json.loads(result.stdout)["declarations"]}
+
+
+def test_only_jobs_start_sits_behind_a_flag_and_it_is_one_flags_yaml_defines() -> None:
+    # Spec 014, FR-035 supersedes spec 004's table: jobs.start waits behind the jobs-start flag, off by default.
+    flags = {name: _entries()[name]["descriptor"].get("flag") for name in NAMES}
+
+    assert flags == {
+        "jobs.start": "jobs-start",
+        "jobs.status": None,
+        "jobs.result": None,
+        "jobs.cancel": None,
+    }
+    assert "jobs-start" in defined_flags(FLAGS_FILE)
+
+
 @pytest.mark.parametrize("name", NAMES)
-def test_each_input_model_carries_exactly_one_descriptor_and_one_payload(name: str) -> None:
+def test_each_input_model_carries_exactly_one_descriptor_and_one_payload(
+    name: str, compiler_extensions: dict[str, list[str]]
+) -> None:
     # Analyze T4: each id tool has its own input anchor, so no x-tool or x-tool-payload is shared. The normaliser
-    # lifts both out of the published schema, so the source declares them.
-    source = (REPO_ROOT / "contracts" / "jobs" / "tools.tsp").read_text()
-    model = re.search(rf"((?:^@.*\n)*)model {INPUT_MODELS[name]} \{{", source, re.MULTILINE)
-    assert model is not None
-    decorators = model.group(1)
+    # lifts both out of the published schema; the compiler's own count of them is what is checked.
+    extensions = compiler_extensions[f"{CONTRACTS}jobs/tools/{INPUT_MODELS[name]}.json"]
     lifted = [
         entry for entry in _entries().values() if entry["input"]["id"].endswith(f"/{INPUT_MODELS[name]}")
     ]
 
-    assert decorators.count('@extension("x-tool",') == 1
-    assert decorators.count('@extension("x-tool-payload",') == 1
+    assert extensions.count("x-tool") == 1
+    assert extensions.count("x-tool-payload") == 1
     assert [entry["descriptor"]["name"] for entry in lifted] == [name]
     assert "x-tool" not in _schema()["$defs"][INPUT_MODELS[name]]
 

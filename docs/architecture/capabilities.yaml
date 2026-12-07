@@ -3862,6 +3862,7 @@ tools:
     envelope: job
     gate: none
     phase: 4
+    flag: jobs-start
     status: planned
     source:
       kind: plan
