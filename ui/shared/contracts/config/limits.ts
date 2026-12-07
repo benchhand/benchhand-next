@@ -6,7 +6,7 @@
  */
 export type LimitReport = {
   /**
-   * A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s
+   * A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
    */
   name: string;
   /**
@@ -69,7 +69,7 @@ export interface LimitListInput {}
  */
 export interface LimitGetInput {
   /**
-   * A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s
+   * A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
    */
   name: string;
 }
@@ -78,7 +78,7 @@ export interface LimitGetInput {
  */
 export interface LimitSetInput {
   /**
-   * A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s
+   * A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
    */
   name: string;
   /**

@@ -180,6 +180,35 @@ def test_each_retired_cel_key_warns_while_the_neighbouring_tables_still_apply(tm
     assert not {entry.name for entry in REGISTRY.entries() if entry.name.startswith("cel.")}
 
 
+SPEC_009_KEYS = {
+    "doctor": ("probe_timeout_s", "probe_max_output_bytes"),
+    "setup": ("download_timeout_s", "download_max_bytes", "extract_max_bytes", "extract_max_entries"),
+    "rules": ("max_walk_entries", "max_walk_depth", "max_lists"),
+}
+"""The nine keys of the doctor, setup and rules tables that security cut S24 retired."""
+
+
+def test_each_retired_spec_009_key_warns_while_the_neighbouring_tables_still_apply(tmp_path: Path) -> None:
+    pairs = [(table, key) for table, keys in SPEC_009_KEYS.items() for key in keys]
+    project = (
+        "".join(
+            f"[{table}]\n" + "".join(f"{key} = 1\n" for key in keys) for table, keys in SPEC_009_KEYS.items()
+        )
+        + "[assembly]\nmax_depth = 8\n"
+    )
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+
+    assert len(pairs) == 9
+    assert [(f.code, f.severity, f.pointer) for f in loaded.findings] == [
+        (SETTINGS_RETIRED_KEY, Severity.warning, f"/{table}/{key}") for table, key in pairs
+    ]
+    assert loaded.unusable == ()
+    assert resolved.values["assembly.max_depth"].value == 8
+    assert not {entry.name for entry in REGISTRY.entries() if entry.name.split(".")[0] in SPEC_009_KEYS}
+
+
 def test_an_unknown_key_beside_a_retired_one_is_still_an_error(tmp_path: Path) -> None:
     project = "[jobs]\nresult_max_bytes = 5\nresult_max_byte = 5\n"
 
@@ -202,9 +231,9 @@ def test_a_retired_key_outside_its_table_is_an_unknown_key(tmp_path: Path) -> No
 @pytest.mark.parametrize("parts", sorted(RETIRED_KEYS))
 def test_each_retired_key_is_out_of_the_contract(parts: tuple[str, str]) -> None:
     """A retired key is taken out of the contract in the change that retires it, so no layer can set it. A table
-    that lost its last key (`evidence`, `cel`) is out of the contract too, so the refusal is at the document."""
+    that lost its last key (`evidence`, `cel`, `doctor`, `setup`, `rules`) is out of the contract too, so the refusal is at the document."""
     table, key = parts
-    refused_at = "" if table in {"evidence", "cel"} else f"/{table}"
+    refused_at = "" if table in {"evidence", "cel", "doctor", "setup", "rules"} else f"/{table}"
     found = violations(BENCHHAND_CONFIG_SCHEMA_ID, {table: {key: 1}})
     assert [violation.pointer for violation in found] == [refused_at]
 

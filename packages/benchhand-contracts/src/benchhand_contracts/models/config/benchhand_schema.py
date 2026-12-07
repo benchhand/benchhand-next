@@ -11,75 +11,6 @@ from ..jobs import job_schema
 from ..tool import audit_schema
 
 
-class DoctorSettings(ContractModel):
-    """
-    The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    probe_timeout_s: Annotated[int, Field(ge=1)] = 5
-    """
-    How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
-    """
-    probe_max_output_bytes: Annotated[int, Field(ge=1)] = 65536
-    """
-    The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
-    """
-
-
-class SetupSettings(ContractModel):
-    """
-    The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    download_timeout_s: Annotated[int, Field(ge=1)] = 1800
-    """
-    How long the managed download may take, in seconds (FR-068)
-    """
-    download_max_bytes: Annotated[int, Field(ge=1)] = 2147483648
-    """
-    The most bytes the managed download may fetch (FR-068)
-    """
-    extract_max_bytes: Annotated[int, Field(ge=1)] = 8589934592
-    """
-    The most bytes the extraction of a download may write (FR-068)
-    """
-    extract_max_entries: Annotated[int, Field(ge=1)] = 200000
-    """
-    The most archive entries the extraction of a download may write (FR-068)
-    """
-
-
-class RulesSettings(ContractModel):
-    """
-    The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    max_walk_entries: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most directory entries the walk of rules compile may visit under its root (FR-069)
-    """
-    max_walk_depth: Annotated[int, Field(ge=1)] = 32
-    """
-    How many levels below its root the walk of rules compile may descend (FR-069)
-    """
-    max_lists: Annotated[int, Field(ge=1)] = 256
-    """
-    The most rule lists one run of rules compile may compile (FR-069)
-    """
-
-
 class FlowSettings(ContractModel):
     """
     The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
@@ -199,18 +130,6 @@ class BenchhandConfig(ContractModel):
     providers: settings_schema.BenchhandProviderSettingsProvisional | None = None
     """
     The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
-    """
-    doctor: DoctorSettings | None = None
-    """
-    The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066)
-    """
-    setup: SetupSettings | None = None
-    """
-    The setup table, the bounds of the managed download and its extraction (spec 009, FR-068)
-    """
-    rules: RulesSettings | None = None
-    """
-    The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069)
     """
     flow: FlowSettings | None = None
     """

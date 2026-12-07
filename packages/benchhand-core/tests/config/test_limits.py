@@ -341,58 +341,6 @@ def test_an_entry_that_breaks_its_shape_is_refused(changes: dict[str, object], p
         replace(HOOK, **changes)
 
 
-SPEC_009_LIMITS = {
-    "doctor.probe_timeout_s": (5, 1, 80, LimitUnit.seconds),
-    "doctor.probe_max_output_bytes": (65_536, 1, 1_048_576, LimitUnit.bytes),
-    "setup.download_timeout_s": (1800, 1, 28_800, LimitUnit.seconds),
-    "setup.download_max_bytes": (2_147_483_648, 1, 34_359_738_368, LimitUnit.bytes),
-    "setup.extract_max_bytes": (8_589_934_592, 1, 137_438_953_472, LimitUnit.bytes),
-    "setup.extract_max_entries": (200_000, 1, 3_200_000, LimitUnit.entries),
-    "rules.max_walk_entries": (10_000, 1, 160_000, LimitUnit.entries),
-    "rules.max_walk_depth": (32, 1, 256, LimitUnit.levels),
-    "rules.max_lists": (256, 1, 4096, LimitUnit.entries),
-}
-"""Research R16's table: each limit's default, minimum, ceiling and unit."""
-
-
-def _spec_009_entries() -> tuple[LimitEntry, ...]:
-    """Spec 009's entries, read through the module's ``REGISTRY`` alone, which loads its owners."""
-    return tuple(entry for entry in limits_module.REGISTRY.entries() if entry.owner == "009")
-
-
-def test_spec_009_registers_the_nine_limits_of_research_r16() -> None:
-    registered = {entry.name: entry for entry in _spec_009_entries()}
-
-    assert set(registered) == set(SPEC_009_LIMITS)
-    for name, expected in SPEC_009_LIMITS.items():
-        entry = registered[name]
-        assert (entry.default, entry.minimum, entry.ceiling, entry.unit) == expected, name
-
-
-def test_spec_009_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path) -> None:
-    registry = _registry(*_spec_009_entries())
-    user = "[setup]\ndownload_timeout_s = 3600\n"
-    project = "[doctor]\nprobe_timeout_s = 0\n\n[rules]\nmax_walk_depth = 64\nmax_lists = 8\n"
-    loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
-    resolved = resolve_limits(loaded.layers, registry=registry)
-
-    assert loaded.findings == (), "the loader leaves each registered limit's minimum to the registry"
-    assert [(f.code, f.pointer) for f in resolved.findings] == [
-        (SETTINGS_LIMIT_OUT_OF_RANGE, "/doctor/probe_timeout_s"),
-    ]
-    values = resolved.values
-    assert values["setup.download_timeout_s"] == LimitValue(
-        "setup.download_timeout_s", 3600, LimitSource.user, USER_DISPLAY
-    )
-    assert values["doctor.probe_timeout_s"] == LimitValue("doctor.probe_timeout_s", 5, LimitSource.default)
-    assert values["rules.max_walk_depth"] == LimitValue(
-        "rules.max_walk_depth", 64, LimitSource.project, "benchhand.toml"
-    )
-    assert values["rules.max_lists"] == LimitValue(
-        "rules.max_lists", 8, LimitSource.project, "benchhand.toml"
-    )
-
-
 MOVED_LIMITS = {
     # spec 001, research R19
     "flow.max_file_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes),

@@ -740,9 +740,14 @@ install one whose name matches a core command.
 - **FR-076**: `doctor`'s `config` check MUST list, as facts, each limit whose value isn't its default, with
   its value and its source. A file is shown by FR-065. The check MUST report each refused or ignored value as a
   finding. (Source: ADR-0024, decision 9.)
-- **FR-077**: This spec's own limits MUST be registry entries: the probe timeout of FR-066 and the download bounds
-  of FR-068. The probe output cap, the extraction caps and the rules walk have no entry (FR-066, FR-068,
-  FR-069). Research R16 gives each entry its name, default and ceiling. (Source: ADR-0024; bead `bhn-3muc.1`.)
+- **FR-077**: This spec's own limits have no registry entry. Superseded by ADR-0026 and security cut S24: the probe
+  timeout and output cap of FR-066, the download and extraction bounds of FR-068 and the walk bounds and list count
+  that FR-069 once named are fixed constants in `benchhand_core.env.limits`, each at its old default. The
+  keys `doctor.probe_timeout_s`, `doctor.probe_max_output_bytes`, `setup.download_timeout_s`,
+  `setup.download_max_bytes`, `setup.extract_max_bytes`, `setup.extract_max_entries`, `rules.max_walk_entries`,
+  `rules.max_walk_depth` and `rules.max_lists` are retired and give `settings.retired_key`, and `config/benchhand`
+  0.12.0 has no `doctor`, `setup` or `rules` table. The earlier text required the probe timeout and the download
+  bounds as registry entries, with the names and ceilings of research R16. (Source: ADR-0024; bead `bhn-3muc.1`.)
 
 **Output, diagnostics and limits**
 
@@ -763,17 +768,21 @@ install one whose name matches a core command.
 - **FR-065**: A finding, fix or doctor fact that this spec produces MUST keep its code, a location and an actionable fix. Each doctor check MUST take its facts from its own list of named facts, such as the FreeCAD version and the supported versions. A tool's own findings follow their producer (spec 011, FR-066). (Source: constitution X; analyze S3; ADR-0026.)
 - **FR-066**: Each doctor check MUST either inspect passively, by reading a file or looking up a path, or run
   one named local probe, such as `uv --version`. A probe MUST NOT use the network and MUST NOT import provider code
-  into core. It MUST end within a time limit, default 5 seconds (registry entry `doctor.probe_timeout_s`;
-  ceiling 80). Its output cap is a fixed 64 KiB over both pipes (a constant, not a setting; ADR-0024,
+  into core. It MUST end within a time limit of a fixed 5 seconds. Its output cap is a fixed 64 KiB over both pipes. Both are
+  constants in `benchhand_core.env.limits` (`PROBE_TIMEOUT_S`, `PROBE_MAX_OUTPUT_BYTES`); the keys `doctor.probe_timeout_s`
+  and `doctor.probe_max_output_bytes` are retired (superseded by ADR-0026 and security cut S24; ADR-0024,
   amendment). A check MAY declare smaller ones. A probe that passes either limit MUST give the check `unknown` with the finding
   `doctor.<check id>.probe_timeout` or `doctor.<check id>.probe_output`. (Source: analyze S6; CWE-400;
   CWE-426.)
 - **FR-067**: A setup plan MUST carry a digest of its resolved project root and its steps. The plan that the user approves, at the prompt or in the output that a `--yes` run prints before it applies, MUST show the project root and each step. An apply MUST carry that digest back, and setup MUST recompute the plan and refuse a different digest with `setup.plan_changed` and the new plan, changing nothing. The fix is "preview again". The rule MUST hold for `--yes` as well as for a yes at the prompt. The wire shape is unchanged, so a digest made by an older plan meets the same refusal. The owning services keep their own checks of paths and branches. (Source: analyze S2; ADR-0026.)
 - **FR-068**: Spec 28's managed download MUST check its SHA-256 and extract inside the staging folder. A tar MUST extract with the stdlib `data` filter, and a zip MUST refuse a member name that escapes. Extraction MUST stop at the fixed expanded-bytes cap (8 GiB) and the fixed entry cap (200,000). The result MUST be published with one atomic rename. A failed or interrupted download MUST clean up its staging and leave a working install as it was. It MUST also hold these bounds:
-  - the transfer deadline: default 30 minutes (registry entry `setup.download_timeout_s`; ceiling 8 hours);
-  - the bytes fetched: default 2 GiB (registry entry `setup.download_max_bytes`; ceiling 32 GiB).
+  - the transfer deadline: a fixed 30 minutes (`DOWNLOAD_TIMEOUT_S`; the key `setup.download_timeout_s` is retired);
+  - the bytes fetched: a fixed 2 GiB (`DOWNLOAD_MAX_BYTES`; the key `setup.download_max_bytes` is retired).
 
-  The defaults are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source: analyze S4 and S7; ADR-0026; ADR-0024, amendment.)
+  Superseded by ADR-0026 and security cut S24: the four bounds of this requirement are constants in
+  `benchhand_core.env.limits` (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_BYTES`, `EXTRACT_MAX_BYTES`,
+  `EXTRACT_MAX_ENTRIES`), and the keys `setup.extract_max_bytes` and `setup.extract_max_entries` are retired too.
+  The values are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source: analyze S4 and S7; ADR-0026; ADR-0024, amendment.)
 - **FR-069**: `rules compile` MUST read and write only paths that resolve under its root. A project's list is the one exception for writes: spec 002's compile writes its bundle under the project's `.benchhand/rules/`, confined by spec 002's FR-046. Spec 002's compile operation bounds each list: its source size, its compile time, a fixed 10 seconds that is not a setting, and the tool's output (spec 002, FR-048). Passing one gives spec 002's finding for that list and no bundle for it. The walk has no entry, depth or list-count bound (ADR-0024, amendment). (Source: analyze S5 and S7; ADR-0026.)
 - **FR-070**: Each call that a command makes through the chain MUST leave one audit entry when the audit log
   can be written, and spec 011's `chain.audit.not_written` finding when it can't, with the outcome unchanged.

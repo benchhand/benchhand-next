@@ -6,9 +6,6 @@
  */
 export interface BenchhandConfig {
   providers?: BenchhandProviderSettingsProvisional;
-  doctor?: DoctorSettings;
-  setup?: SetupSettings;
-  rules?: RulesSettings;
   flow?: FlowSettings;
   storage?: StorageSettings;
   jobs?: JobSettings;
@@ -66,57 +63,6 @@ export interface PinnedManifest {
    * The SHA-256 of the manifest bytes, ignored
    */
   sha256: string;
-}
-/**
- * The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066)
- */
-export interface DoctorSettings {
-  /**
-   * How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
-   */
-  probe_timeout_s?: number;
-  /**
-   * The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
-   */
-  probe_max_output_bytes?: number;
-}
-/**
- * The setup table, the bounds of the managed download and its extraction (spec 009, FR-068)
- */
-export interface SetupSettings {
-  /**
-   * How long the managed download may take, in seconds (FR-068)
-   */
-  download_timeout_s?: number;
-  /**
-   * The most bytes the managed download may fetch (FR-068)
-   */
-  download_max_bytes?: number;
-  /**
-   * The most bytes the extraction of a download may write (FR-068)
-   */
-  extract_max_bytes?: number;
-  /**
-   * The most archive entries the extraction of a download may write (FR-068)
-   */
-  extract_max_entries?: number;
-}
-/**
- * The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069)
- */
-export interface RulesSettings {
-  /**
-   * The most directory entries the walk of rules compile may visit under its root (FR-069)
-   */
-  max_walk_entries?: number;
-  /**
-   * How many levels below its root the walk of rules compile may descend (FR-069)
-   */
-  max_walk_depth?: number;
-  /**
-   * The most rule lists one run of rules compile may compile (FR-069)
-   */
-  max_lists?: number;
 }
 /**
  * The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)
@@ -236,57 +182,6 @@ export interface AuditSettings {
    * Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day
    */
   rotate_bytes?: number;
-}
-/**
- * The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
- */
-export interface DoctorSettings1 {
-  /**
-   * How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066)
-   */
-  probe_timeout_s?: number;
-  /**
-   * The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066)
-   */
-  probe_max_output_bytes?: number;
-}
-/**
- * The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
- */
-export interface SetupSettings1 {
-  /**
-   * How long the managed download may take, in seconds (FR-068)
-   */
-  download_timeout_s?: number;
-  /**
-   * The most bytes the managed download may fetch (FR-068)
-   */
-  download_max_bytes?: number;
-  /**
-   * The most bytes the extraction of a download may write (FR-068)
-   */
-  extract_max_bytes?: number;
-  /**
-   * The most archive entries the extraction of a download may write (FR-068)
-   */
-  extract_max_entries?: number;
-}
-/**
- * The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)
- */
-export interface RulesSettings1 {
-  /**
-   * The most directory entries the walk of rules compile may visit under its root (FR-069)
-   */
-  max_walk_entries?: number;
-  /**
-   * How many levels below its root the walk of rules compile may descend (FR-069)
-   */
-  max_walk_depth?: number;
-  /**
-   * The most rule lists one run of rules compile may compile (FR-069)
-   */
-  max_lists?: number;
 }
 /**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
