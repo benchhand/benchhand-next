@@ -17,6 +17,7 @@ from pathlib import Path
 
 import platformdirs
 import pytest
+from benchhand_contracts import Finding
 from benchhand_core.jobs.journal import JOBS_TABLE
 from benchhand_core.storage import ProjectLayout, state
 from benchhand_core.storage import lock as lock_module
@@ -343,27 +344,31 @@ def _wal_only_keyed_job(opened: list[StateOpening], project: Path, tmp_path: Pat
     return database.path
 
 
-def _open_registry(opened: list[StateOpening], project: Path) -> None:
+def _open_registry(opened: list[StateOpening], project: Path) -> tuple[Finding, ...]:
     opening = _open(opened, project, registry=_journal_registry())
-    assert opening.findings == ()
     assert _database(opening).connection.execute("SELECT count(*) FROM jobs").fetchone() == (0,)
+    return opening.findings
 
 
-def _open_job_journal(opened: list[StateOpening], project: Path) -> None:
-    state.connect_project_database(project, 0.2).close()
+def _open_job_journal(opened: list[StateOpening], project: Path) -> tuple[Finding, ...]:
+    findings: list[Finding] = []
+    state.connect_project_database(project, 0.2, findings=findings).close()
+    return tuple(findings)
 
 
+@pytest.mark.parametrize("cut_after", [1, 2], ids=["after-the-file", "after-the-wal"])
 @pytest.mark.parametrize("opener", [_open_registry, _open_job_journal], ids=["registry", "job-journal"])
 def test_the_next_open_finishes_a_move_aside_cut_short_after_the_file(
     project: Path,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     opened: list[StateOpening],
-    opener: Callable[[list[StateOpening], Path], None],
+    opener: Callable[[list[StateOpening], Path], tuple[Finding, ...]],
+    cut_after: int,
 ) -> None:
-    """PR #237 review r2, FR-041: a reset that stops after renaming the file leaves its sidecars without it. The
-    next open, by either opener, moves them after the kept file before it connects, so the kept copy is whole:
-    read with its WAL it still holds the keyed job committed only there."""
+    """PR #237 reviews r2 and r3, FR-041: a reset that stops after renaming the file leaves its sidecars without
+    it. The next open, by either opener, moves them after the kept file before it connects, so the kept copy is
+    whole: read with its WAL it still holds the keyed job committed only there. The open reports the reset it
+    finished, naming the kept copy, and the jobs that copy holds."""
     path = _wal_only_keyed_job(opened, project, tmp_path)
     folder = path.parent
     location = state._Location(project, project, (".benchhand",), "state.sqlite", None, b"")
@@ -371,20 +376,23 @@ def test_the_next_open_finishes_a_move_aside_cut_short_after_the_file(
     renamed: list[str] = []
 
     def cut_short(source: Path, target: Path, *args: object, **kwargs: object) -> None:
-        if renamed:
+        if len(renamed) == cut_after:
             raise OSError(errno.EIO, "the process stopped here")
         renamed.append(Path(source).name)
         real_rename(source, target, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(state.os, "rename", cut_short)
-    with pytest.raises(state._Refusal):
-        state._move_aside(location, folder)
-    monkeypatch.undo()
-    assert renamed == ["state.sqlite"]
-    assert (folder / "state.sqlite-wal").exists()
-    opener(opened, project)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(state.os, "rename", cut_short)
+        with pytest.raises(state._Refusal):
+            state._move_aside(location, folder)
+    assert renamed == ["state.sqlite", "state.sqlite-wal"][:cut_after]
+    assert (folder / "state.sqlite-shm").exists()
+    findings = opener(opened, project)
     (kept,) = {name for name in _kept_copies(folder) if name.endswith("Z")}
     assert _kept_copies(folder) == {kept, kept + "-wal", kept + "-shm"}
+    assert [(finding.code, finding.severity.value) for finding in findings] == _TORN_RESET
+    assert all(kept in finding.message for finding in findings)
+    assert "held jobs;" in findings[1].message
     connection = sqlite3.connect(f"file:{folder / kept}?mode=ro", uri=True)
     try:
         assert connection.execute("SELECT claim_key FROM jobs").fetchall() == [(_KEY,)]

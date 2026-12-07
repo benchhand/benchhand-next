@@ -380,6 +380,7 @@ class _Refusal(Exception):
 class _ResetReason(StrEnum):
     unreadable = "it couldn't be read as a database"
     integrity = "it failed its integrity check"
+    found_earlier = "an earlier open found it damaged and was cut short while moving it aside"
 
 
 class _Reset(Exception):
@@ -773,10 +774,11 @@ def _attempt(
     location: _Location, folder: Path, tables: _Tables, limits: StateLimits, *, gate_held: bool = False
 ) -> tuple[sqlite3.Connection, tuple[Finding, ...]]:
     """A checked open, then its preparation; it raises `_Reset` only on affirmative damage (FR-041). A reset
-    that holds the open gate exclusively passes `gate_held`, and no open takes the gate again."""
-    connection = _checked_connect(location, folder, limits, gate_held=gate_held)
+    that holds the open gate exclusively passes `gate_held`, and no open takes the gate again. The findings of a
+    move-aside the open finished come first."""
+    connection, finished = _checked_connect(location, folder, limits, gate_held=gate_held)
     try:
-        return connection, _prepared(location, connection, tables, limits)
+        return connection, (*finished, *_prepared(location, connection, tables, limits))
     except _Reset as reset:
         if reset.reason is _ResetReason.integrity:
             _confirm_damage(location, folder, limits, gate_held=gate_held)
@@ -785,26 +787,34 @@ def _attempt(
 
 def _checked_connect(
     location: _Location, folder: Path, limits: StateLimits, *, gate_held: bool = False
-) -> sqlite3.Connection:
+) -> tuple[sqlite3.Connection, tuple[Finding, ...]]:
     """Under the open gate, shared, unless the caller holds it: the file checks, then the open, so no reset
     moves a file between them. Sidecars left without their database are first moved aside under the gate,
-    exclusive, as finishing that move renames names another opener could be checking. The registry and the job
-    journal both open through it."""
+    exclusive, as finishing that move renames names another opener could be checking; the findings report the
+    reset that finishing completed. The registry and the job journal both open through it."""
     if gate_held:
         return _finished_connect(location, folder, limits)
     with _gate(location, folder, fcntl.LOCK_SH, limits):
         _check_files(location, folder)
         if not _orphaned_sidecars(location, folder):
-            return _connected(location, folder / location.name, limits)
+            return _connected(location, folder / location.name, limits), ()
     with _gate(location, folder, fcntl.LOCK_EX, limits):
         return _finished_connect(location, folder, limits)
 
 
-def _finished_connect(location: _Location, folder: Path, limits: StateLimits) -> sqlite3.Connection:
-    """The file checks, any move-aside cut short finished, then the open; the caller holds the gate, exclusive."""
+def _finished_connect(
+    location: _Location, folder: Path, limits: StateLimits
+) -> tuple[sqlite3.Connection, tuple[Finding, ...]]:
+    """The file checks, any move-aside cut short finished and reported as the reset it completes, then the open;
+    the caller holds the gate, exclusive."""
     _check_files(location, folder)
-    _finish_move_aside(location, folder)
-    return _connected(location, folder / location.name, limits)
+    notes: list[Finding] = []
+    for kept in _finish_move_aside(location, folder):
+        notes.append(_state_reset(location, _ResetReason.found_earlier, kept))
+        jobs = _kept_jobs(folder / kept, limits)
+        if jobs is not False:
+            notes.append(_journal_reset(location, kept, jobs))
+    return _connected(location, folder / location.name, limits), tuple(notes)
 
 
 class StateConnectRefusedError(Exception):
@@ -821,10 +831,14 @@ class StateDamagedError(Exception):
     """SQLite found the file corrupt or not a database on the open (SQLITE_CORRUPT, SQLITE_NOTADB)."""
 
 
-def connect_project_database(root: Path, busy_timeout_s: float) -> sqlite3.Connection:
+def connect_project_database(
+    root: Path, busy_timeout_s: float, *, findings: list[Finding] | None = None
+) -> sqlite3.Connection:
     """The project's `.benchhand/state.sqlite`, opened as the registry opens it: the folder checked and
-    created, then the entry checks and `connect` under the open gate, shared. It never resets or moves the
-    file. Raises `StateConnectRefusedError` or `StateDamagedError` when nothing was opened."""
+    created, then the entry checks and `connect` under the open gate, shared. It never resets the file, but it
+    finishes a move-aside cut short, as the registry does, and appends the `state.reset` and `jobs.journal_reset`
+    findings that report it to `findings`. Raises `StateConnectRefusedError` or `StateDamagedError` when nothing
+    was opened."""
     location = _location(ProjectLayout(root), None)
     limits = StateLimits(busy_timeout_s=busy_timeout_s)
     try:
@@ -832,11 +846,14 @@ def connect_project_database(root: Path, busy_timeout_s: float) -> sqlite3.Conne
     except _Refusal as refusal:
         raise StateConnectRefusedError(refusal.reason, folder=True) from None
     try:
-        return _checked_connect(location, folder, limits)
+        connection, finished = _checked_connect(location, folder, limits)
     except _Refusal as refusal:
         raise StateConnectRefusedError(refusal.reason, folder=False) from None
     except _Reset:
         raise StateDamagedError from None
+    if findings is not None:
+        findings.extend(finished)
+    return connection
 
 
 def _connected(location: _Location, database: Path, limits: StateLimits) -> sqlite3.Connection:
@@ -870,7 +887,7 @@ def _confirm_damage(location: _Location, folder: Path, limits: StateLimits, *, g
     """
     shown = location.shown(location.name)
     try:
-        connection = _checked_connect(location, folder, limits, gate_held=gate_held)
+        connection, _ = _checked_connect(location, folder, limits, gate_held=gate_held)
     except _Reset:
         return
     try:
@@ -1097,6 +1114,28 @@ def _jobs_present(connection: sqlite3.Connection) -> bool | None:
         return None
 
 
+def _kept_jobs(kept: Path, limits: StateLimits) -> bool | None:
+    """`_jobs_present` on a kept copy a finished move-aside completed, opened read-only, so closing it
+    checkpoints nothing into the copy and deletes none of its sidecars; None when it can't be read."""
+    try:
+        connection = sqlite3.connect(
+            f"file:{quote(os.fsdecode(kept))}?mode=ro",
+            uri=True,
+            timeout=limits.busy_timeout_s,
+            isolation_level=None,
+        )
+    except sqlite3.Error:
+        return None
+    try:
+        # As in `_exclusive_jobs`: schema entries past a truncated file's end are passed over. Nothing here writes.
+        connection.execute("PRAGMA writable_schema = ON")
+        return _jobs_present(connection)
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+
+
 def _move_aside(location: _Location, folder: Path) -> str:
     """Rename the database and each sidecar in the checked `folder` to `state.sqlite.corrupt-<UTC stamp>`, each
     sidecar with its own suffix, and return that name. The database goes first, so a move cut short leaves
@@ -1125,13 +1164,15 @@ def _orphaned_sidecars(location: _Location, folder: Path) -> tuple[str, ...]:
     return tuple(suffix for suffix in _SIDECAR_SUFFIXES if os.path.lexists(folder / (location.name + suffix)))
 
 
-def _finish_move_aside(location: _Location, folder: Path) -> None:
+def _finish_move_aside(location: _Location, folder: Path) -> tuple[str, ...]:
     """Move each sidecar left without its database after the newest kept copy that lacks it, so that copy is
     whole again, or to a fresh kept name when none does. The fresh file never meets a stale sidecar, and
-    nothing is deleted. The caller has checked the entries and holds the open gate, exclusive."""
+    nothing is deleted. Returns the existing kept copies it completed, whose reset the caller reports; sidecars
+    filed under a fresh name, as from a database deleted by hand, complete none. The caller has checked the
+    entries and holds the open gate, exclusive."""
     orphaned = _orphaned_sidecars(location, folder)
     if not orphaned:
-        return
+        return ()
     shown_main = location.shown(location.name)
     stamped = re.compile(re.escape(location.name) + r"\.corrupt-\d{8}T\d{6}Z")
     with _guard(location, shown_main):
@@ -1147,3 +1188,4 @@ def _finish_move_aside(location: _Location, folder: Path) -> None:
     for suffix, kept in targets.items():
         with _guard(location, location.shown(location.name + suffix)), suppress(FileNotFoundError):
             os.rename(folder / (location.name + suffix), folder / (kept + suffix))
+    return tuple(dict.fromkeys(kept for kept in targets.values() if kept in copies))
