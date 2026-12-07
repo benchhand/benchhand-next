@@ -1479,12 +1479,13 @@ def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None
     without a replace: one that is there already, or lands before its link, refuses with
     `RecordTargetExistsError`, before `.benchhand/record-txn/` is made when it is there at the snapshot. A failure
     before that rename rolls every target the transaction reached back, then raises."""
+    # A new file's name is checked before any target is read, without following a link there, so a link at
+    # that name refuses as taken even when reading through it would fail (S13 final delta).
+    taken = [path for path in writes if path in created and os.path.lexists(_at(root, path))]
+    if taken:
+        raise RecordTargetExistsError(taken[0])
     entries = [_journal_entry(root, path, text) for path, text in writes.items()]
-    taken = [
-        entry.path
-        for entry in entries
-        if entry.path in created and (entry.earlier is not None or os.path.lexists(_at(root, entry.path)))
-    ]
+    taken = [entry.path for entry in entries if entry.path in created and entry.earlier is not None]
     if taken:
         raise RecordTargetExistsError(taken[0])
     data = _journal_data(entries)
