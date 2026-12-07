@@ -12,6 +12,7 @@ an event or a flock probe, never on a timer, and every wait is bounded by WAIT s
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import dataclasses
 import errno
@@ -34,7 +35,7 @@ from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
 from benchhand_core.flow.commits import commit_states
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.record import documents, store
-from benchhand_core.record.errors import RecordError, RecordTooLargeError, RecordTransactionError, WorkLimit
+from benchhand_core.record.errors import RecordError, RecordTransactionError
 from benchhand_core.record.model import as_json
 from benchhand_core.record.validate import validate
 from benchhand_core.storage import lock as lock_module
@@ -453,38 +454,46 @@ def test_a_writer_killed_after_its_first_write_is_rolled_back_by_the_next_store_
     assert store.recover(lamp_arm) == []
 
 
-def _unreadable_manifest(journal: Path) -> None:
-    (journal / "manifest.json").chmod(0o000)
+def _unreadable_journal(journal: Path) -> None:
+    journal.chmod(0o000)
 
 
-def _garbled_manifest(journal: Path) -> None:
-    (journal / "manifest.json").write_bytes(b"{not json")
+def _garbled_journal(journal: Path) -> None:
+    journal.write_bytes(b"{not json")
 
 
-def _damaged_entry(journal: Path) -> None:
-    (journal / "0").write_bytes(b"other bytes\n")
+def _journal_of_another_format(journal: Path) -> None:
+    document = json.loads(journal.read_bytes())
+    journal.write_text(json.dumps(document | {"format": "benchhand.record-txn.journal/3"}))
 
 
-def _missing_entry(journal: Path) -> None:
-    (journal / "0").unlink()
+def _earlier_copy_of_another_length(journal: Path) -> None:
+    document = json.loads(journal.read_bytes())
+    document["entries"][0]["earlier"] = base64.b64encode(b"other bytes\n").decode("ascii")
+    journal.write_text(json.dumps(document))
 
 
-def _journal_not_a_folder(journal: Path) -> None:
-    for entry in journal.iterdir():
-        entry.unlink()
-    journal.rmdir()
-    journal.write_bytes(b"")
+def _folder_without_a_manifest(journal: Path) -> None:
+    journal.unlink()
+    journal.mkdir()
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 @pytest.mark.parametrize(
-    "spoil", [_unreadable_manifest, _garbled_manifest, _damaged_entry, _missing_entry, _journal_not_a_folder]
+    "spoil",
+    [
+        _unreadable_journal,
+        _garbled_journal,
+        _journal_of_another_format,
+        _earlier_copy_of_another_length,
+        _folder_without_a_manifest,
+    ],
 )
 def test_a_journal_that_cant_be_restored_refuses_every_write(
     lamp_arm: Path, spoil: Callable[[Path], None]
 ) -> None:
-    """The bead's fourth criterion, failing closed: a journal that can't be read, parsed or checked against its
-    sizes and digests is never taken as absent. The next store open and every later write are refused with
+    """The bead's fourth criterion, failing closed: a journal that can't be read or parsed, or holds an earlier
+    copy of another length than it records, is never taken as absent. The next store open and every later write are refused with
     record.transaction_unrecoverable naming the journal, and no file changes."""
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
     journal = lamp_arm / store.TXN_JOURNAL
@@ -496,8 +505,8 @@ def test_a_journal_that_cant_be_restored_refuses_every_write(
         with pytest.raises(RecordTransactionError) as on_write:
             store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n")
     finally:
-        if journal.is_dir() and (journal / "manifest.json").exists():
-            (journal / "manifest.json").chmod(0o600)
+        if journal.is_file():
+            journal.chmod(0o600)
 
     for caught in (on_open, on_write):
         assert caught.value.code == "record.transaction_unrecoverable"
@@ -528,41 +537,7 @@ def test_a_restore_target_replaced_by_a_link_outside_the_root_is_refused(
     ]
     assert outside.read_bytes() == OUTSIDE_TEXT
     assert (lamp_arm / PRODUCT).is_symlink()
-    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
-
-
-# --- the journal's bounds -----------------------------------------------------------------------------------
-
-
-def test_the_journal_bounds_have_their_defaults() -> None:
-    assert (store.MAX_JOURNAL_ENTRIES.name, store.MAX_JOURNAL_ENTRIES.value) == (
-        "record.journal_entries",
-        10_000,
-    )
-    assert (store.MAX_JOURNAL_BYTES.name, store.MAX_JOURNAL_BYTES.value) == (
-        "record.journal_bytes",
-        64 * 2**20,
-    )
-
-
-@pytest.mark.parametrize("bound", ["entries", "total_bytes"])
-def test_a_journal_past_a_bound_is_not_restored_and_refuses_writes(lamp_arm: Path, bound: str) -> None:
-    """Recovery reads a journal within the bounds it is given: one past its entries or bytes is refused as
-    unrecoverable before any entry is read, and nothing is restored."""
-    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    left = record_files(lamp_arm)
-    limits = lowered(**{bound: 1 if bound == "entries" else 100})
-
-    with pytest.raises(RecordTransactionError) as caught:
-        store.recover(lamp_arm, limits=limits)
-
-    assert caught.value.code == "record.transaction_unrecoverable"
-    # PR #184 review r4, low: the bound is named, never the file's content
-    assert caught.value.message == (
-        f"the journal is past its bound {getattr(limits, bound).name}, so writes are refused until the journal "
-        "is restored or removed by hand"
-    )
-    assert record_files(lamp_arm) == left
+    assert (lamp_arm / store.TXN_JOURNAL).is_file()
 
 
 # --- readers ------------------------------------------------------------------------------------------------
@@ -787,83 +762,6 @@ def test_a_save_that_meets_a_live_flow_transaction_is_refused_with_one_record_bu
     assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == writes[PRODUCT]
 
 
-# --- round 1: the effective journal bounds, checked before the reads they bound -----------------------------
-
-
-def lowered(*, entries: int = 10_000, total_bytes: int = 64 * 2**20) -> store.JournalLimits:
-    """The fixed journal bounds with `entries` or `total_bytes` set lower, as a caller may pass them."""
-    return store.JournalLimits(
-        WorkLimit("record.journal_entries", entries, "entries"),
-        WorkLimit("record.journal_bytes", total_bytes, "bytes"),
-    )
-
-
-def record_reads(monkeypatch: pytest.MonkeyPatch, root: Path) -> list[str]:
-    """The record files under `root` read through `read_regular`, in order."""
-    reads: list[str] = []
-    real = store.read_regular
-
-    def read_regular(path: Path, cap: int) -> bytes:
-        shown = path.relative_to(root.resolve()).as_posix()
-        if shown.startswith(f"{documents.DESIGN}/"):
-            reads.append(shown)
-        return real(path, cap)
-
-    monkeypatch.setattr(store, "read_regular", read_regular)
-    return reads
-
-
-def test_the_journal_bounds_in_force_are_the_fixed_ones_unless_a_caller_passes_smaller() -> None:
-    assert store.JournalLimits.default() == store.JournalLimits(
-        store.MAX_JOURNAL_ENTRIES, store.MAX_JOURNAL_BYTES
-    )
-    assert lowered() == store.JournalLimits.default()
-
-
-def test_a_transaction_past_the_lowered_entry_bound_reads_no_earlier_bytes(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """CWE-400 (PR #184 review r1, medium): with the entry bound lowered to 1, a transaction of two files is
-    refused with record.too_large at that bound before it reads either file."""
-    limits = lowered(entries=1)
-    texts = changed_pair(lamp_arm)
-    reads = record_reads(monkeypatch, lamp_arm)
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordTooLargeError) as caught:
-        with store.RecordTransaction(lamp_arm, limits=limits) as transaction:
-            for path, text in texts.items():
-                transaction.write(path, text)
-
-    assert (caught.value.path, caught.value.limit) == (store.TXN_JOURNAL, limits.entries)
-    assert reads == []
-    assert record_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-def test_a_transaction_past_the_lowered_byte_bound_stops_before_the_read_that_would_pass_it(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """CWE-400 (PR #184 review r1, medium): with the byte bound lowered to one byte more than product.yaml, a
-    transaction of product.yaml and requirements.yaml reads product.yaml, then is refused with record.too_large
-    at that bound, by requirements.yaml's size, before it reads requirements.yaml."""
-    limits = lowered(total_bytes=(lamp_arm / PRODUCT).stat().st_size + 1)
-    texts = changed_pair(lamp_arm)
-    assert list(texts) == [PRODUCT, REQUIREMENTS]
-    reads = record_reads(monkeypatch, lamp_arm)
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordTooLargeError) as caught:
-        with store.RecordTransaction(lamp_arm, limits=limits) as transaction:
-            for path, text in texts.items():
-                transaction.write(path, text)
-
-    assert (caught.value.path, caught.value.limit) == (store.TXN_JOURNAL, limits.total_bytes)
-    assert reads == [PRODUCT]
-    assert record_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
 # --- round 1: the seam with spec 001's write boundary --------------------------------------------------------
 
 
@@ -906,11 +804,11 @@ def test_the_boundary_settles_a_killed_record_writers_journal_before_it_reads_an
 
 
 def test_the_boundary_refuses_to_publish_over_a_record_journal_it_cant_restore(lamp_arm: Path) -> None:
-    """PR #184 review r1, P1, failing closed: after a killed record writer, its journal's manifest is garbled. A
+    """PR #184 review r1, P1, failing closed: after a killed record writer, its journal is garbled. A
     boundary publication is refused with record.transaction_unrecoverable naming the journal; no commit is
     published, no file changes and the journal stays."""
     interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    _garbled_manifest(lamp_arm / store.TXN_JOURNAL)
+    _garbled_journal(lamp_arm / store.TXN_JOURNAL)
     left = record_files(lamp_arm)
 
     outcome, _, settled = boundary_write(lamp_arm, left[PRODUCT].decode() + "# moved by the flow\n")
@@ -922,7 +820,7 @@ def test_the_boundary_refuses_to_publish_over_a_record_journal_it_cant_restore(l
     assert settled == ["record.transaction_unrecoverable"]
     assert commit_states(lamp_arm) == {}
     assert record_files(lamp_arm) == left
-    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+    assert (lamp_arm / store.TXN_JOURNAL).is_file()
 
 
 def record_allocation(root: Path, slug: str) -> str:
@@ -962,7 +860,7 @@ def test_the_boundary_and_a_record_transaction_share_one_decision_id_allocator(
     ]
 
 
-# --- round 2: the folder chains are flushed on every transaction ---------------------------------------------
+# --- round 2: flushes and renames, noted ---------------------------------------------------------------------
 
 
 def flush_and_rename_events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
@@ -988,43 +886,6 @@ def flush_and_rename_events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, 
     monkeypatch.setattr(os, "rename", renaming(os.rename))
     monkeypatch.setattr(os, "replace", renaming(os.replace))
     return events
-
-
-def test_folders_an_interrupted_writer_made_are_flushed_before_the_first_replace_and_the_journal_delete(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-081's durability (PR #184 review r2, P1): a writer killed after its mkdir and before its parent's flush
-    leaves .benchhand/record-txn/ and a part folder that may not be on disk. The next transaction finds them and
-    creates no folder, yet flushes the journal's folder chain, the project, .benchhand/ and record-txn/, once the
-    journal is named and before the first target is replaced, and the target's chain, the project, design/ and
-    design/parts/, before the journal is deleted."""
-    part = documents.part("LMP-0099").path
-    text = (lamp_arm / documents.part("LMP-0001").path).read_text(encoding="utf-8")
-    (lamp_arm / store.TXN_FOLDER).mkdir(parents=True)  # no flush of any parent, as a killed writer leaves it
-    (lamp_arm / part).parent.mkdir()
-    events = flush_and_rename_events(monkeypatch)
-
-    commit(lamp_arm, {part: text})
-
-    def flushes(path: Path) -> list[int]:
-        status = path.stat()
-        return [
-            index for index, event in enumerate(events) if event == ("fsync", (status.st_dev, status.st_ino))
-        ]
-
-    named = events.index(("rename", "journal"))
-    first_replace = events.index(("rename", Path(part).name))
-    [deleted] = [
-        index
-        for index, (kind, name) in enumerate(events)
-        if kind == "rename" and str(name).startswith(store._DISCARD_PREFIX)
-    ]
-    for folder in (lamp_arm, lamp_arm / ".benchhand", lamp_arm / store.TXN_FOLDER):
-        assert any(named < index < first_replace for index in flushes(folder)), folder.name
-    for folder in (lamp_arm, lamp_arm / documents.DESIGN, lamp_arm / documents.PARTS_DIR):
-        assert any(index < deleted for index in flushes(folder)), folder.name
-    assert first_replace < deleted
-    assert (lamp_arm / part).read_text(encoding="utf-8") == text
 
 
 # --- round 2: the boundary meets a live record writer -----------------------------------------------------------
@@ -1246,15 +1107,15 @@ def project_files(root: Path) -> dict[str, bytes]:
     [_product_target, _part_target, _linked_target],
     ids=["earlier-bytes", "absent-before", "linked-elsewhere"],
 )
-def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journal_is_deleted(
+def test_a_restore_a_killed_recovery_left_unflushed_has_its_folder_flushed_before_the_journal_is_retired(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, target: Callable[[Path], tuple[dict[str, str], str, str]]
 ) -> None:
     """FR-081's durability (PR #184 review r3, P1): a writer is killed after its first write, and the recovery
     that follows puts the target back, by a rename of its earlier bytes or an unlink of a file it created, then
     fails before it flushes that change. The target is as it was in memory only, and the journal stays. The next
-    recovery finds it so and changes nothing, yet flushes every folder of the target's chain before it deletes
-    the journal, so no power loss brings the uncommitted target back with no journal left to undo it. The chain is
-    that of the file the record path resolves to (PR #242 review r1, P1)."""
+    recovery finds it so and changes nothing, yet flushes the target's folder before it retires the journal, so
+    no power loss brings the uncommitted target back with no journal left to undo it. The folder is that of the
+    file the record path resolves to (PR #242 review r1, P1)."""
     writes, path, change = target(lamp_arm)
     before = project_files(lamp_arm)
     interrupted(lamp_arm, writes, path)
@@ -1267,7 +1128,7 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
     assert failed == [Path(path).name]
     assert caught.value.code == "record.transaction_unrecoverable"
     assert project_files(lamp_arm) == before  # put back, but not yet flushed
-    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+    assert (lamp_arm / store.TXN_JOURNAL).is_file()
 
     events = flush_and_rename_events(monkeypatch)
     recovered = store.recover(lamp_arm)
@@ -1280,10 +1141,8 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
         if kind == "rename" and str(name).startswith(store._DISCARD_PREFIX)
     ]
     flushed = {event[1] for event in events[:deleted] if event[0] == "fsync"}
-    chain = [lamp_arm, *[lamp_arm / parent for parent in Path(path).parents if parent != Path()]]
-    for folder in chain:
-        status = folder.stat()
-        assert (status.st_dev, status.st_ino) in flushed, folder.relative_to(lamp_arm.parent).as_posix()
+    status = (lamp_arm / path).parent.stat()
+    assert (status.st_dev, status.st_ino) in flushed
     assert project_files(lamp_arm) == before
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
@@ -1398,7 +1257,7 @@ def test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refuse
     assert project_files(lamp_arm) == before
     assert other.read_text(encoding="utf-8") == "another file\n"
     assert (lamp_arm / PRODUCT).is_symlink()
-    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
+    assert (lamp_arm / store.TXN_JOURNAL).is_file()
 
 
 # --- round 3: a journal refusal is the boundary's one result ------------------------------------------------

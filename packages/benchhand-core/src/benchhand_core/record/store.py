@@ -26,8 +26,10 @@ files through one. The decisions this module takes where the spec leaves them op
 - **The next store open.** The store has no open object, so a write is the open: each transaction, under the
   lock and before its own work, settles what an earlier one left. It restores a journal's earlier bytes and
   reports `record.transaction_recovered` (info) in its `recovered` findings, which every save returns; `recover`
-  does only that. A journal that can't be read, parsed, checked against its sizes and digests, or restored is
-  never treated as absent: it refuses the write, and every later one, with `record.transaction_unrecoverable`.
+  does only that. A journal that can't be read or parsed, or holds an earlier copy of another length than it
+  records, is never treated as absent: it refuses the write, and every later one, with
+  `record.transaction_unrecoverable`. A `/2` journal is restored only when every target holds its earlier bytes
+  or its after-state; one edited since refuses with `record.recovery_conflict` and is left as it is.
 - **Readers.** A reader takes no lock, needs no write access, creates nothing and never restores (FR-081). It
   can't tell a live writer's journal from one a killed writer left, so `read_record`
   reports any journal it finds when it starts as `record.transaction_open`: an open or interrupted transaction,
@@ -37,20 +39,18 @@ files through one. The decisions this module takes where the spec leaves them op
   `validate()` reports its findings alone, so the record is never reported valid. Another reader of record files
   makes the same check with `settled_transaction_state` and `transaction_state`.
 - **The journal format** is this module's private recovery state, not a wire shape, so it has no contract:
-  `journal/manifest.json` lists each target's record path with the size and sha256 of its earlier bytes (both null
-  for an absent target), and `journal/<n>` holds the earlier bytes of the n-th entry. It is written in a
-  `.journal-*` folder, flushed, and renamed to `journal`; it is deleted by a rename to `.discard-*`. Both
-  leftovers are cleared by the next writer. `.benchhand/record-txn/` is recovery state, never a cache (plan M17).
+  `.benchhand/record-txn/journal` is one JSON file in format `benchhand.record-txn.journal/2`, written by
+  `write_atomic`. Each entry holds a target's resolved destination, its earlier bytes in base64 and their size
+  (both null for an absent target), and the sha256 of its after-state. The previous release's `/1` journal, a
+  folder of `manifest.json` and one file of earlier bytes per entry, is read for recovery only. A journal is
+  retired by a rename to `.discard-*` and a sync of its folder, the commit point; a leftover discard or temporary
+  file is cleared by the next writer. `.benchhand/record-txn/` is recovery state, never a cache (plan M17).
 - **Targets** are record files under design/, each resolved under the project folder by `inside`, read by
-  `read_regular` and replaced whole by `write_atomic`. A folder a transaction created stays when it rolls back;
-  every file it created is removed. Every folder a write creates, on the journal's side or a target's, has its
-  parent flushed as it is made (`make_dirs`). A folder a killed writer made may not be on disk even though the
-  next writer finds it, so every transaction also flushes the journal's whole folder chain, the project folder,
-  `.benchhand/` and `record-txn/`, before the first target is replaced, and each target's chain, before the
-  journal is deleted (`_flush_chain`).
-- **Journal bounds.** `JournalLimits` carries the journal's two fixed bounds, `MAX_JOURNAL_ENTRIES` and
-  `MAX_JOURNAL_BYTES`. The entry bound is checked before any earlier bytes are read, and the bytes left of the
-  byte bound before each target is read, by its size. Recovery reads a journal within the same bounds.
+  `read_regular` and replaced whole by `write_atomic`, which syncs the target's folder. A folder a transaction
+  created stays when it rolls back; every file it created is removed and its folder synced. Every folder a write
+  creates, on the journal's side or a target's, has its parent synced as it is made (`make_dirs`). A crash and a
+  power loss together, after a killed writer's mkdir and before its parent's sync, can lose that folder; nothing
+  else is deleted then, and it is an accepted gap (ADR-0026).
 - **Decision ids.** `next_decision_id` is the project's one allocator, which spec 001's write boundary and
   `allocate_decision_id` both call under the project lock: the next free `DR-###` past every id a decision file
   starts with and every commit of the write boundary, so neither writer reuses an id the other published.
@@ -62,7 +62,9 @@ files through one. The decisions this module takes where the spec leaves them op
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import dataclasses
 import errno
 import hashlib
 import io
@@ -135,7 +137,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.atomic import make_dirs, sync_folder, sync_folder_if_openable, write_atomic
+from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -976,9 +978,7 @@ def _check_record(record: Record) -> None:
         _checked_decision(key, decision)
 
 
-def save_document(
-    root: Path, spec: DocumentSpec, document: Document, *, limits: JournalLimits | None = None
-) -> list[Finding]:
+def save_document(root: Path, spec: DocumentSpec, document: Document) -> list[Finding]:
     """Write one YAML document or the rows of one CSV file, after the checks `save_record` makes of it, as one
     `RecordTransaction`, and give what its start recovered. The checks that read no file come first, so a document
     that breaks its contract creates nothing. The document is then rendered under the project lock, because
@@ -986,16 +986,14 @@ def save_document(
     missing."""
     _checked(spec, document)
     _make_project_folder(root)
-    with RecordTransaction(root, limits=limits) as transaction:
+    with RecordTransaction(root) as transaction:
         text = _render(root, spec, document)
         if text is not None:
             transaction.write(spec.path, text)
     return transaction.recovered
 
 
-def save_document_text(
-    root: Path, spec: DocumentSpec, text: str, *, limits: JournalLimits | None = None
-) -> list[Finding]:
+def save_document_text(root: Path, spec: DocumentSpec, text: str) -> list[Finding]:
     """Write `text` as `spec`'s file, after checking it as `read_document` does, so a text that breaks its
     contract is refused before any file is touched (FR-007), and give what the transaction's start recovered. The
     text is written as it is, so its comments, key order and flow style stay.
@@ -1007,7 +1005,7 @@ def save_document_text(
     _plain_parts(spec.path)
     _check_publishable(spec.path, text)
     document_from_text(spec, text)
-    with RecordTransaction(root, limits=limits) as transaction:
+    with RecordTransaction(root) as transaction:
         _refuse_past_bounds(root, spec)
         transaction.write(spec.path, text)
     return transaction.recovered
@@ -1048,10 +1046,8 @@ def record_lock(root: Path, *, busy_code: str | None = None) -> Iterator[Project
 # `walk_to`; the record store's own writes resolve their targets with `inside` instead.
 
 NEW_DOCUMENT_MODE = 0o644  # a record file is text the project shares, like a file git checks out
-_PRIVATE_MODE = 0o600  # a journal file, whatever the umask
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC  # the project folder itself, opened by the caller's path
-_NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 # what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
 _LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
 _NOT_REGULAR = "is not a regular file"
@@ -1191,29 +1187,21 @@ def _refuse_past_bounds(root: Path, spec: DocumentSpec) -> None:
     _past_row_bounds(spec, text)
 
 
-def _renamed(folder: Path, source: str, destination: str) -> None:
-    """Rename `source` to `destination` in `folder`, then flush `folder`: so the journal or its discard is on
-    disk under its new name before any step that depends on it runs (PR #184 review r4, sweep (a))."""
-    os.rename(folder / source, folder / destination)
-    sync_folder(folder)
-
-
-def save_decision(root: Path, decision: Decision, *, limits: JournalLimits | None = None) -> list[Finding]:
+def save_decision(root: Path, decision: Decision) -> list[Finding]:
     """Write one decision record file as one `RecordTransaction`, and give what its start recovered. Its file
     name, front matter and id are checked first, which creates nothing; then, under the project lock, that no
-    other file holds its id, and the write. `limits` are the journal's effective bounds
-    (`JournalLimits`), the registry defaults when not given."""
+    other file holds its id, and the write."""
     key = str(as_json(decision.front).get("id", ""))
     target, _ = _checked_decision(key, decision)
     _make_project_folder(root)
-    with RecordTransaction(root, limits=limits) as transaction:
+    with RecordTransaction(root) as transaction:
         path, text = _render_decision(root, key, decision)
         if text is not None:
             transaction.write(path, text)
     return transaction.recovered
 
 
-def save_record(root: Path, record: Record, *, limits: JournalLimits | None = None) -> list[Finding]:
+def save_record(root: Path, record: Record) -> list[Finding]:
     """Write every document of `record` under `root/design` as one `RecordTransaction`, and give what its start
     recovered. Every document is checked first, so a violation leaves every file as it was. Files the record does
     not hold are left alone; nothing is deleted. The checks that read no file come first and create nothing; the
@@ -1223,7 +1211,7 @@ def save_record(root: Path, record: Record, *, limits: JournalLimits | None = No
     every file the save created (FR-006). Every folder it creates is linked durably (`make_dirs`)."""
     _check_record(record)
     _make_project_folder(root)
-    with RecordTransaction(root, limits=limits) as transaction:
+    with RecordTransaction(root) as transaction:
         files = _record_files(root, record)
         _make_folder(root, documents.PARTS_DIR)
         for path, text in files:
@@ -1251,11 +1239,12 @@ def _make_project_folder(root: Path) -> None:
         raise RecordError(documents.DESIGN, _write_failure(failure)) from None
 
 
-def recover(root: Path, *, limits: JournalLimits | None = None) -> list[Finding]:
+def recover(root: Path) -> list[Finding]:
     """Open the store for writing and write nothing: settle what an interrupted transaction left, as every write
     does first, and give `record.transaction_recovered` when it restored one. It refuses, as every write then
-    does, with `record.transaction_unrecoverable` when the journal can't be restored."""
-    with RecordTransaction(root, limits=limits) as transaction:
+    does, with `record.transaction_unrecoverable` when the journal can't be restored, and with
+    `record.recovery_conflict` when a target changed since the transaction was interrupted."""
+    with RecordTransaction(root) as transaction:
         pass
     return transaction.recovered
 
@@ -1273,47 +1262,48 @@ BUSY = "record.busy"
 TRANSACTION_OPEN = "record.transaction_open"
 TRANSACTION_RECOVERED = "record.transaction_recovered"
 TRANSACTION_UNRECOVERABLE = "record.transaction_unrecoverable"
+COMMIT_UNCONFIRMED = "record.commit_unconfirmed"
+RECOVERY_CONFLICT = "record.recovery_conflict"
+TRANSACTION_TOO_LARGE = "record.transaction_too_large"
 READ_INCONSISTENT = "record.read_inconsistent"
 
-# The journal's fixed bounds: one save of the largest record the read bounds allow stays well inside each.
-MAX_JOURNAL_ENTRIES = WorkLimit("record.journal_entries", 10_000, "entries")
-MAX_JOURNAL_BYTES = WorkLimit("record.journal_bytes", 64 * 1024 * 1024, "bytes")
+# The fixed read cap of a journal: a save whose journal would pass it is refused before any target is touched, so
+# every journal written can be read back.
+MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 _GENERATION_LIMIT = WorkLimit("record.txn_generation_bytes", 32, "bytes")  # the counter's own format
 READ_PASSES = 2  # a read, and the one more FR-081 allows when a transaction starts or commits during it
 
 _GENERATION_NAME = "generation"
 _JOURNAL_NAME = "journal"
-_MANIFEST_NAME = "manifest.json"
-_STAGING_PREFIX = ".journal-"  # a journal being written; no target is touched until it is named `journal`
-_DISCARD_PREFIX = ".discard-"  # a settled journal, renamed away in one step, then removed
-_JOURNAL_FORMAT = "benchhand.record-txn.journal/1"
+_MANIFEST_NAME = "manifest.json"  # the entry list of a /1 journal, a folder
+# a journal being written: `write_atomic`'s temporary file, or a /1 journal's staging folder
+_STAGING_PREFIX = ".journal"
+_DISCARD_PREFIX = ".discard-"  # a retired journal, renamed away in one step, then removed
+_JOURNAL_FORMAT = "benchhand.record-txn.journal/2"
+_JOURNAL_FORMAT_1 = "benchhand.record-txn.journal/1"  # the previous release's, read for recovery only
+_LENGTH_DIFFERS = "an earlier copy in the journal is missing or has another length than the journal records"
+_UNMATCHED = object()  # a target past the text cap or not a regular file: no state a journal records
 _GENERATION_TEXT = re.compile(rb"[0-9]{1,20}\n")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _DECISION_ONLY = re.compile(r"DR-[0-9]{3}")
 _LAST_DECISION = 999
 
-# A target's resolved project-relative path, and its bytes before the transaction (None: absent).
-Earlier = tuple[str, bytes | None]
-# A journal entry as read: its path, whether that path is a resolved destination (`destination` in the manifest,
-# as this build writes) rather than a record path (`path`, as an earlier build of format /1 wrote), and its
-# earlier bytes.
-Journalled = tuple[str, bool, bytes | None]
-# A manifest entry: its path and whether it is resolved (`Journalled`), then its earlier bytes' size and sha256,
-# both None for a target that was absent.
-ManifestEntry = tuple[str, bool, int | None, str | None]
+# A /1 manifest entry: its path, whether that path is a resolved destination, and its earlier bytes' size (None:
+# absent).
+ManifestEntry = tuple[str, bool, int | None]
 
 
 @dataclass(frozen=True)
-class JournalLimits:
-    """The journal's two bounds for one transaction: `entries` and `total_bytes`. `default` gives the fixed
-    ones; a caller may pass smaller."""
+class Journalled:
+    """One target of a journal: its path, whether that path is a resolved destination (`destination`, as every
+    `/2` entry and a `/1` entry of a later build hold) rather than a record path (`path`, as an early `/1` build
+    wrote), its bytes before the transaction (None: absent), and the sha256 of the bytes the transaction leaves
+    (None: absent, or unknown, for a `/1` entry)."""
 
-    entries: WorkLimit
-    total_bytes: WorkLimit
-
-    @classmethod
-    def default(cls) -> JournalLimits:
-        return cls(MAX_JOURNAL_ENTRIES, MAX_JOURNAL_BYTES)
+    path: str
+    resolved: bool
+    earlier: bytes | None
+    after_sha256: str | None = None
 
 
 class RecordTransaction:
@@ -1324,21 +1314,14 @@ class RecordTransaction:
     transaction left, into `recovered`. The body reads what it needs and stages each
     file with `write`, which resolves its name once, by `inside` (`_destination`). A body that raises writes
     nothing. On a clean exit every resolved target is found a regular file or absent (`record.path_refused`
-    otherwise), its earlier bytes or absence are journalled under its resolved path and flushed, within `limits`
-    (`JournalLimits`; when not given, the fixed bounds), the generation is bumped, each resolved target is
-    replaced whole by `write_atomic`, and then the generation is bumped, the journal deleted and the lock
-    released, when it took it. A failure in a write restores every earlier byte, removes every created file and
-    deletes the journal before it is raised."""
+    otherwise), and its earlier bytes and after-state are journalled (`_apply`); each target is replaced whole by
+    `write_atomic`, the generation is bumped, and the journal is renamed away and its folder synced, the commit
+    point, before the lock is released, when it took it. A failure before that rename restores every earlier
+    byte, removes every created file and retires the journal before it is raised; a sync that fails after it
+    gives `record.commit_unconfirmed`."""
 
-    def __init__(
-        self,
-        root: Path,
-        *,
-        lock: ProjectLock | None = None,
-        limits: JournalLimits | None = None,
-    ) -> None:
+    def __init__(self, root: Path, *, lock: ProjectLock | None = None) -> None:
         self.root = root
-        self.limits = limits if limits is not None else JournalLimits.default()
         self.recovered: list[Finding] = []
         self._lock = lock
         self._writes: dict[str, str] = {}  # each staged text, by its resolved destination
@@ -1355,7 +1338,7 @@ class RecordTransaction:
             else:
                 self._lock.check(self.root)
             folder = _transaction_folder(self.root)
-            self.recovered = _recover(self.root, folder, self.limits)
+            self.recovered = _recover(self.root, folder)
         except BaseException:
             stack.close()
             raise
@@ -1367,7 +1350,7 @@ class RecordTransaction:
     ) -> None:
         with self._stack:
             if kind is None and self._writes:
-                _apply(self.root, self._held(), self._writes, self.limits)
+                _apply(self.root, self._held(), self._writes)
 
     def _held(self) -> Path:
         if self._folder is None:
@@ -1378,7 +1361,8 @@ class RecordTransaction:
         """Stage `text` as the record file at `path`, written when the transaction exits cleanly. `path` is
         resolved now, once (`_destination`), and that destination is the one backed up, written, journalled and
         rolled back. A second record path that resolves to the same file is refused with `record.path_refused`
-        before anything is written."""
+        before anything is written, and a `text` past the text cap with `record.too_large`, since a recovery reads
+        a target within that cap to recognise its after-state."""
         self._held()
         if not _is_record_path(path):
             raise ValueError("a record transaction writes record files only")
@@ -1386,6 +1370,8 @@ class RecordTransaction:
         named = self._named.setdefault(destination, path)
         if named != path:
             raise _path_refused(path, f"resolves to the same file as {named}")
+        if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
+            raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
         self._writes[destination] = text
 
     def allocate_decision_id(self) -> str:
@@ -1529,65 +1515,59 @@ def _transaction_folder(root: Path) -> Path:
     return folder
 
 
-def settle_journal(project: Path, lock: ProjectLock, limits: JournalLimits | None = None) -> list[Finding]:
+def settle_journal(project: Path, lock: ProjectLock) -> list[Finding]:
     """For spec 001's write boundary, which holds the project lock `lock`: settle what an interrupted record
     transaction left before the boundary reads its snapshot, as a transaction's start does, and give
-    `record.transaction_recovered` when it restored one. `project` is the project folder; `limits` default to the
-    fixed journal bounds.
+    `record.transaction_recovered` when it restored one. `project` is the project folder.
 
     It takes no lock of its own: the boundary's lock keeps every record writer out. A project
-    without `.benchhand/record-txn/` has no journal, and nothing is created. A journal that can't be restored, or
-    one past the bounds in force, refuses with `record.transaction_unrecoverable`, which the boundary then
-    refuses its publication with; it never proceeds as if there were no journal."""
+    without `.benchhand/record-txn/` has no journal, and nothing is created. A journal that can't be restored
+    refuses with `record.transaction_unrecoverable`, and one whose targets changed since with
+    `record.recovery_conflict`, which the boundary then refuses its publication with; it never proceeds as if
+    there were no journal."""
     lock.check(project)
     folder = _target(project, TXN_FOLDER)
     if not os.path.lexists(folder):  # no record transaction ever ran here
         return []
-    return _recover(project, folder, limits if limits is not None else JournalLimits.default())
+    return _recover(project, folder)
 
 
 # --- writing, committing and rolling back
 
 
-def _apply(root: Path, folder: Path, writes: dict[str, str], limits: JournalLimits) -> None:
+def _apply(root: Path, folder: Path, writes: dict[str, str]) -> None:
     """Write every staged file, `writes` by its resolved destination (`_destination`), as one transaction, under
-    the project lock. Every target's earlier bytes are read
-    and journalled in `folder` before the first write, within `limits`: the entry bound is checked before any
-    earlier bytes are read, and the bytes left of the byte bound before each read; a failure from then on rolls
-    every target back before it is raised. A failure to settle after the last write keeps the journal, so the next
-    store open restores it."""
-    if len(writes) > limits.entries.value:
-        raise RecordTooLargeError(TXN_JOURNAL, limits.entries)
-    entries: list[Earlier] = []
-    remaining = limits.total_bytes.value
-    for path in writes:
-        earlier = _earlier(root, path, remaining, limits.total_bytes)
-        remaining -= 0 if earlier is None else len(earlier)
-        entries.append((path, earlier))
-    _write_journal(folder, entries, limits)
+    the project lock: journal every target's earlier bytes and after-state, replace each target, bump the
+    generation, then commit by renaming the journal away (`_commit`). A failure before that rename rolls every
+    target the transaction reached back, then raises."""
+    entries = [_journal_entry(root, path, text) for path, text in writes.items()]
+    _write_journal(folder, entries)
     attempted = 0
     try:
-        _flush_journal_chain(root)
-        _bump_generation(folder)
         for path, text in writes.items():
             attempted += 1
             _write_target(root, path, text)
+        _bump_generation(folder)
+        discard = _rename_journal_away(folder)
     except BaseException:
         _roll_back(root, folder, entries[:attempted])
         raise
-    _settle(folder)
+    _commit(folder, discard)
 
 
-def _earlier(root: Path, path: str, remaining: int, limit: WorkLimit) -> bytes | None:
+def _journal_entry(root: Path, path: str, text: str) -> Journalled:
+    """The journal entry of the target at the resolved destination `path`: its earlier bytes and the sha256 of
+    `text`, its after-state."""
+    after = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return Journalled(path, resolved=True, earlier=_earlier(root, path), after_sha256=after)
+
+
+def _earlier(root: Path, path: str) -> bytes | None:
     """The bytes of the target at the resolved destination `path` (`_destination`) before the transaction, None
     when it is absent. It is read by `read_regular`; one that isn't a regular file is refused with
-    `record.path_refused` (FR-080). A file larger than the `remaining` bytes of the journal's bound `limit` is
-    refused with `record.too_large` before it is read."""
-    target = _at(root, path)
+    `record.path_refused` (FR-080)."""
     try:
-        if os.stat(target).st_size > remaining:
-            raise RecordTooLargeError(TXN_JOURNAL, limit)
-        data = read_regular(target, MAX_DOCUMENT_BYTES.value)
+        return read_regular(_at(root, path), MAX_DOCUMENT_BYTES.value)
     except FileNotFoundError:
         return None
     except FileOverCapError:
@@ -1596,112 +1576,46 @@ def _earlier(root: Path, path: str, remaining: int, limit: WorkLimit) -> bytes |
         raise _path_refused(path, _NOT_REGULAR) from None
     except OSError as failure:
         raise RecordError(path, _read_failure(failure)) from None
-    if len(data) > remaining:  # it grew after its size was read
-        raise RecordTooLargeError(TXN_JOURNAL, limit)
-    return data
 
 
-def _write_target(root: Path, path: str, text: str | bytes) -> None:
-    """Replace the target at the resolved destination `path` (`_destination`) whole by `write_atomic`, its
-    folders made when missing, then flush its folder chain (`_flush_chain`), before the journal that lists it can
-    be deleted."""
+def _write_target(root: Path, path: str, text: str) -> None:
+    """Replace the target at the resolved destination `path` (`_destination`) whole by `write_atomic`, which syncs
+    its folder; a folder it makes is synced into its parent (`make_dirs`)."""
     target = _at(root, path)
     try:
         make_dirs(target.parent)
-        write_atomic(target, text.encode("utf-8") if isinstance(text, str) else text)
-        _flush_chain(root, path)
+        write_atomic(target, text.encode("utf-8"))
     except OSError as failure:
         raise RecordError(path, _write_failure(failure)) from None
 
 
-def _flush_chain(root: Path, path: str) -> None:
-    """Flush the project folder and each folder of `path` below it, down to the last one that exists, so every
-    entry from the project folder down is on disk, whoever made it. A writer killed between a folder's mkdir and
-    its parent's flush leaves a folder the next writer finds and so doesn't make (`make_dirs`): only this flush,
-    on every transaction, links it durably (PR #184 review r2)."""
-    *folders, _ = _plain_parts(path)
-    folder = root
-    sync_folder(folder)
-    for name in folders:
-        folder = folder / name
-        if not folder.is_dir():
-            return
-        sync_folder(folder)
-
-
-def _flush_journal_chain(root: Path) -> None:
-    """Flush the folder that holds the project folder (`_sync_project_parent`) and the journal's folder chain, the
-    project folder, `.benchhand/` and `record-txn/`, once the journal is named and before the first target is
-    replaced, so no power loss keeps a replaced target and loses the journal that restores it, or loses the
-    project folder a save made, or found made by a writer that never flushed it."""
-    try:
-        _sync_project_parent(root)
-        _flush_chain(root, TXN_JOURNAL)
-    except OSError as failure:
-        raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
-
-
-def _sync_project_parent(root: Path) -> None:
-    """Flush the folder that holds the project folder `root`, on every transaction: `make_dirs` skips a folder
-    that exists, so a writer killed between the project folder's mkdir and its parent's flush, or another writer
-    that hasn't flushed it yet, leaves an entry only this flush makes durable. A parent the user can't open
-    (EACCES or EPERM: one they can search but not read) is not flushed; that is best effort. Once it is open, every
-    flush error refuses."""
-    sync_folder_if_openable(root.resolve().parent)
-
-
-def _write_journal(folder: Path, entries: list[Earlier], limits: JournalLimits) -> None:
-    """Journal `entries` in `folder`, `.benchhand/record-txn/`: within `limits`, each file flushed, then the whole
-    renamed to `journal` in one step and the folder flushed. A failure leaves no journal and nothing written."""
-    manifest = _manifest_bytes(entries)
-    if (
-        len(manifest) + sum(len(earlier) for _, earlier in entries if earlier is not None)
-        > limits.total_bytes.value
-    ):
-        raise RecordTooLargeError(TXN_JOURNAL, limits.total_bytes)
-    staging = folder / f"{_STAGING_PREFIX}{secrets.token_hex(8)}"
-    try:
-        os.mkdir(staging, TXN_FOLDER_MODE)
-        try:
-            _fill_journal(staging, entries, manifest)
-            _renamed(folder, staging.name, _JOURNAL_NAME)
-        except BaseException:
-            _remove_flat_folder(staging)
-            raise
-    except OSError as failure:
-        raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
-
-
-def _fill_journal(staging: Path, entries: list[Earlier], manifest: bytes) -> None:
-    for index, (_, earlier) in enumerate(entries):
-        if earlier is not None:
-            _write_new(staging, str(index), earlier)
-    _write_new(staging, _MANIFEST_NAME, manifest)
-    sync_folder(staging)
-
-
-def _manifest_bytes(entries: list[Earlier]) -> bytes:
+def _write_journal(folder: Path, entries: list[Journalled]) -> None:
+    """Write the journal of `entries` to `.benchhand/record-txn/journal` in one step, by `write_atomic`. A journal
+    past `MAX_JOURNAL_BYTES` refuses with `record.transaction_too_large`, and a failure leaves no journal; either
+    way no target is touched. One published before its folder sync failed is retired, as far as it can be."""
     listed = [
         {
-            "destination": path,
-            "size": None if earlier is None else len(earlier),
-            "sha256": None if earlier is None else hashlib.sha256(earlier).hexdigest(),
+            "destination": entry.path,
+            "size": None if entry.earlier is None else len(entry.earlier),
+            "earlier": None if entry.earlier is None else base64.b64encode(entry.earlier).decode("ascii"),
+            "after_sha256": entry.after_sha256,
         }
-        for path, earlier in entries
+        for entry in entries
     ]
-    return json.dumps({"format": _JOURNAL_FORMAT, "entries": listed}).encode("utf-8")
-
-
-def _write_new(folder: Path, name: str, data: bytes) -> None:
-    """A new private file `name` in `folder` holding `data`, flushed to disk."""
-    fd = os.open(folder / name, _NEW_FILE, _PRIVATE_MODE)
+    data = json.dumps({"format": _JOURNAL_FORMAT, "entries": listed}).encode("utf-8")
+    if len(data) > MAX_JOURNAL_BYTES:
+        message = (
+            f"the save's journal would be {len(data):,} bytes, past the fixed cap of {MAX_JOURNAL_BYTES:,} bytes "
+            "a recovery reads, so nothing is written; save fewer or smaller files at a time"
+        )
+        raise RecordTransactionError(TXN_JOURNAL, message, code=TRANSACTION_TOO_LARGE)
     try:
-        view = memoryview(data)
-        while view:
-            view = view[os.write(fd, view) :]
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+        write_atomic(folder / _JOURNAL_NAME, data)
+    except OSError as failure:
+        if os.path.lexists(folder / _JOURNAL_NAME):  # renamed into place, then the folder sync failed
+            with contextlib.suppress(RecordError):
+                _retire(folder)
+        raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
 
 
 def _bump_generation(folder: Path) -> None:
@@ -1717,63 +1631,114 @@ def _bump_generation(folder: Path) -> None:
         raise RecordError(TXN_GENERATION, _write_failure(failure)) from None
 
 
-def _settle(folder: Path) -> None:
-    """Commit, or finish a roll-back: bump the generation, then delete the journal by renaming it away."""
-    _bump_generation(folder)
+def _rename_journal_away(folder: Path) -> str:
+    """Rename the journal to a `.discard-<hex>` name in `folder`, and give that name: the step that retires it."""
     discard = f"{_DISCARD_PREFIX}{secrets.token_hex(8)}"
     try:
-        _renamed(folder, _JOURNAL_NAME, discard)
+        os.rename(folder / _JOURNAL_NAME, folder / discard)
     except OSError as failure:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
+    return discard
+
+
+def _commit(folder: Path, discard: str) -> None:
+    """The commit point, once the journal is renamed to `discard`: sync `folder`, then remove the discard. A sync
+    that fails leaves every target written but the commit not known to be on disk: `record.commit_unconfirmed`,
+    which is not a rollback."""
+    try:
+        sync_folder(folder)
+    except OSError:
+        _remove_flat_folder(folder / discard)
+        message = (
+            f"the save is in place, but the sync of {TXN_FOLDER} after its journal was retired failed, so it is "
+            "not known to be on disk; check the record, and save again if it isn't as you wrote it"
+        )
+        raise RecordTransactionError(TXN_JOURNAL, message, code=COMMIT_UNCONFIRMED) from None
     _remove_flat_folder(folder / discard)
 
 
-def _roll_back(root: Path, folder: Path, entries: list[Earlier]) -> None:
-    """Restore every earlier byte of the targets the transaction reached, `entries`, and remove every file it
-    created, then settle; when that fails, the journal stays and `record.transaction_unrecoverable` refuses
-    writes until a store open restores it."""
-    _restore_all(root, entries)
+def _retire(folder: Path) -> None:
+    """Retire the journal once every target is as it was: bump the generation, rename the journal away and sync
+    `folder`, then remove the discard. A sync that fails after the rename leaves the discard in place, since a `/1`
+    discard is a folder emptied one file at a time, and the next open syncs before it removes it
+    (`_clear_leftovers`). The targets already hold their earlier bytes, so a journal that comes back finds nothing
+    to restore."""
+    _bump_generation(folder)
+    discard = _rename_journal_away(folder)
     try:
-        _settle(folder)
+        sync_folder(folder)
+    except OSError:
+        return
+    _remove_flat_folder(folder / discard)
+
+
+def _roll_back(root: Path, folder: Path, entries: list[Journalled]) -> None:
+    """Restore every earlier byte of the targets the transaction reached, `entries`, and remove every file it
+    created, then retire the journal; when that fails, the journal stays and `record.transaction_unrecoverable`
+    refuses writes until a store open restores it. A target edited meanwhile stops it with
+    `record.recovery_conflict` (`_restore`)."""
+    _restore_all(root, entries, checked=True)
+    try:
+        _retire(folder)
     except RecordError as refusal:
         raise _unrecoverable("the rolled-back journal can't be deleted", refusal) from None
 
 
-def _restore_all(root: Path, entries: list[Earlier]) -> None:
-    for path, earlier in entries:
+def _restore_all(root: Path, entries: list[Journalled], *, checked: bool) -> None:
+    for entry in entries:
         try:
-            _restore(root, path, earlier)
+            _restore(root, entry, checked=checked)
+        except RecordTransactionError:
+            raise
         except RecordError as refusal:
             raise _unrecoverable("a file of the journal can't be restored", refusal) from None
         except OSError as failure:
-            cause = RecordError(path, _write_failure(failure))
+            cause = RecordError(entry.path, _write_failure(failure))
             raise _unrecoverable("a file of the journal can't be restored", cause) from None
 
 
-def _restore(root: Path, path: str, earlier: bytes | None) -> None:
-    """Put the target at the resolved destination `path` (`_destination`) back as it was: its earlier bytes,
-    replaced whole unless it holds them already, or, for a target that was absent, no file.
-
-    Every path flushes the resolved target's folder chain, up from the project folder, before it returns, a
-    target found already as it was included: a recovery killed after its rename or unlink and before that flush
-    leaves the change in memory only, and the retry that finds it done must make it durable before the journal
-    that undoes it can be deleted (PR #184 review r3, P1)."""
-    target = _at(root, path)
-    if earlier is None:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(target)
-    elif not _holds(target, earlier):
+def _restore(root: Path, entry: Journalled, *, checked: bool) -> None:
+    """Put the target of `entry`, at its resolved destination (`_destination`), back as it was: its earlier bytes,
+    replaced whole unless it holds them already, or, for a target that was absent, no file. Its folder is synced
+    even when it was as it was already, since a recovery killed before that sync may have left the change in
+    memory only. When `checked`, as for an entry with an after-state, the bytes read just before the replace or
+    the removal must be its earlier bytes or its after-state, or it stops with `record.recovery_conflict`: an
+    edit made since the all-target check (`_refuse_conflicts`) is never overwritten."""
+    target = _at(root, entry.path)
+    if not checked and entry.earlier is None:  # a /1 entry for a created file: remove it, no read needed
+        _remove(target)
+        return
+    now = _current(target)
+    if now == entry.earlier:
+        with contextlib.suppress(FileNotFoundError):  # no folder left, so no entry to sync
+            sync_folder(target.parent)
+        return
+    if checked and not _is_journalled_state(entry, now):
+        raise _recovery_conflict([entry.path])
+    if entry.earlier is None:
+        _remove(target)
+    else:
         make_dirs(target.parent)
-        write_atomic(target, earlier)
-    _flush_chain(root, path)
+        write_atomic(target, entry.earlier)
 
 
-def _holds(target: Path, earlier: bytes) -> bool:
-    """Whether the file `target` holds `earlier` already; an absent one, or one past its bound, doesn't."""
+def _remove(target: Path) -> None:
+    """Unlink `target` if it is there, then sync its folder if that is there."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(target)
+    with contextlib.suppress(FileNotFoundError):
+        sync_folder(target.parent)
+
+
+def _current(target: Path) -> object:
+    """The bytes of the file `target` now: None when it is absent, and `_UNMATCHED` when it is past the text cap
+    or not a regular file, which matches no state a journal records."""
     try:
-        return read_regular(target, MAX_DOCUMENT_BYTES.value) == earlier
-    except (FileNotFoundError, FileOverCapError):
-        return False
+        return read_regular(target, MAX_DOCUMENT_BYTES.value)
+    except FileNotFoundError:
+        return None
+    except (FileOverCapError, NotRegularFileError):
+        return _UNMATCHED
 
 
 def _unrecoverable(message: str, cause: RecordError | None = None) -> RecordTransactionError:
@@ -1782,9 +1747,9 @@ def _unrecoverable(message: str, cause: RecordError | None = None) -> RecordTran
 
 
 def _remove_flat_folder(folder: Path) -> None:
-    """Remove the scratch entry `folder`: a real folder and the files in it, as a journal holds only files; a link
-    or a file at that name is unlinked itself, never followed, so a removal never reaches outside
-    `record-txn/`. A folder that can't be removed stays, and the next writer tries again."""
+    """Remove the scratch entry `folder`: a real folder and the files in it, as a `/1` journal holds only files;
+    a link or a file at that name is unlinked itself, never followed, so a removal never reaches outside
+    `record-txn/`. One that can't be removed stays, and the next writer tries again."""
     try:
         if not stat.S_ISDIR(os.lstat(folder).st_mode):
             os.unlink(folder)
@@ -1799,20 +1764,25 @@ def _remove_flat_folder(folder: Path) -> None:
 # --- recovery: the next store open
 
 
-def _recover(root: Path, folder: Path, limits: JournalLimits) -> list[Finding]:
-    """Under the project lock, before a writer's own work: clear what an interrupted journal write or delete left,
-    then restore a journal's earlier bytes and report it. A journal that can't be read or restored, or one past
-    `limits`, is never treated as absent: it refuses with `record.transaction_unrecoverable`."""
+def _recover(root: Path, folder: Path) -> list[Finding]:
+    """Under the project lock, before a writer's own work: clear what an interrupted journal write or retirement
+    left, then restore a journal's earlier bytes and report it. A `/2` journal is restored only when every target
+    holds its earlier bytes or its after-state (`_refuse_conflicts`); a `/1` journal records no after-state and is
+    restored as it is. A journal that can't be read or restored is never treated as absent: it refuses with
+    `record.transaction_unrecoverable`."""
     try:
-        _clear_leftovers(root, folder)
+        _clear_leftovers(folder)
         if not os.path.lexists(folder / _JOURNAL_NAME):
             return []
-        entries = _read_journal(folder, limits)
+        entries, with_after_states = _read_journal(folder)
     except OSError as failure:
         raise _unrecoverable(f"the journal {_read_failure(failure)}") from None
-    _restore_all(root, _resolved_entries(root, entries))
+    restorable = _resolved_entries(root, entries)
+    if with_after_states:
+        _refuse_conflicts(root, restorable)
+    _restore_all(root, restorable, checked=with_after_states)
     try:
-        _settle(folder)
+        _retire(folder)
     except RecordError as refusal:
         raise _unrecoverable("the restored journal can't be deleted", refusal) from None
     message = (
@@ -1821,111 +1791,188 @@ def _recover(root: Path, folder: Path, limits: JournalLimits) -> list[Finding]:
     return [info(TRANSACTION_RECOVERED, TXN_JOURNAL, message)]
 
 
-def _resolved_entries(root: Path, entries: list[Journalled]) -> list[Earlier]:
-    """The journal's `entries` by their resolved destinations (`_destination`). One of this build holds its
-    resolved destination: it is resolved once more, and one that resolves to another file now, as through a link
-    placed since, can't be restored, so a recovery never writes or removes a file the transaction didn't. One of an
-    earlier build, which holds its record path, resolves as it did when it was written. One that resolves outside
-    the project folder or into `.benchhand/` can't be restored. A refusal comes before any restore."""
-    restorable: list[Earlier] = []
+def _resolved_entries(root: Path, entries: list[Journalled]) -> list[Journalled]:
+    """The journal's `entries` by their resolved destinations (`_destination`). One that holds its resolved
+    destination is resolved once more, and one that resolves to another file now, as through a link placed since,
+    can't be restored, so a recovery never writes or removes a file the transaction didn't. One of an early `/1`
+    build, which holds its record path, resolves as it did when it was written. One that resolves outside the
+    project folder or into `.benchhand/` can't be restored. A refusal comes before any restore."""
+    restorable: list[Journalled] = []
     try:
-        for path, resolved, earlier in entries:
-            destination = _destination(root, path)
-            if resolved and destination != path:
-                raise _path_refused(path, "resolves to another file than the one journalled")
-            restorable.append((destination, earlier))
+        for entry in entries:
+            destination = _destination(root, entry.path)
+            if entry.resolved and destination != entry.path:
+                raise _path_refused(entry.path, "resolves to another file than the one journalled")
+            restorable.append(dataclasses.replace(entry, path=destination))
     except RecordError as refusal:
         raise _unrecoverable("a file of the journal can't be restored", refusal) from None
     return restorable
 
 
-def _clear_leftovers(root: Path, folder: Path) -> None:
-    """Flush the journal's folder chain, the project folder, `.benchhand/` and `record-txn/` (`_flush_chain`), then
-    remove what an interrupted journal write or delete left in `record-txn/`: a staging folder, or a settled journal
-    renamed away. The flush is unconditional and comes before any removal or restore, so the rename a writer killed
-    before its flush made is on disk: no power loss then leaves `journal` naming a folder this removal half emptied
-    (PR #184 review r4, P1), or keeps a part of a recovery's restores and loses the journal they finish (review r5,
-    P1)."""
-    _flush_chain(root, TXN_JOURNAL)
+def _refuse_conflicts(root: Path, entries: list[Journalled]) -> None:
+    """Refuse with `record.recovery_conflict`, before anything is restored, when a target of `entries` holds
+    neither its earlier bytes nor its after-state, absent counting as a state: it was edited since the
+    transaction was interrupted, and a restore would overwrite that edit."""
+    conflicted = [entry.path for entry in entries if not _holds_a_journalled_state(root, entry)]
+    if conflicted:
+        raise _recovery_conflict(conflicted)
+
+
+def _recovery_conflict(conflicted: list[str]) -> RecordTransactionError:
+    message = (
+        f"{', '.join(conflicted)} changed since an interrupted record transaction, so it is not rolled back "
+        f"and writes are refused; keep or revert each edit by hand, then delete {TXN_JOURNAL}"
+    )
+    return RecordTransactionError(TXN_JOURNAL, message, code=RECOVERY_CONFLICT)
+
+
+def _holds_a_journalled_state(root: Path, entry: Journalled) -> bool:
+    try:
+        now = _current(_at(root, entry.path))
+    except OSError as failure:
+        cause = RecordError(entry.path, _read_failure(failure))
+        raise _unrecoverable("a file of the journal can't be read", cause) from None
+    return _is_journalled_state(entry, now)
+
+
+def _is_journalled_state(entry: Journalled, now: object) -> bool:
+    """Whether `now`, a target's bytes as `_current` gives them, is the earlier state of `entry` or its
+    after-state, absent counting as a state."""
+    if now == entry.earlier:
+        return True
+    if now is None:
+        return entry.after_sha256 is None
+    return isinstance(now, bytes) and hashlib.sha256(now).hexdigest() == entry.after_sha256
+
+
+def _clear_leftovers(folder: Path) -> None:
+    """Remove what an interrupted journal write or retirement left in `record-txn/`: a journal's temporary file
+    (`write_atomic`), a `/1` staging folder, or a journal renamed away. `folder` is synced first, so the rename
+    that retired a discard is on disk before the discard is emptied; a sync that fails leaves them all, and the
+    next open tries again."""
     leftovers = [name for name in os.listdir(folder) if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX))]
+    if not leftovers:
+        return
+    try:
+        sync_folder(folder)
+    except OSError:
+        return
     for name in leftovers:
         _remove_flat_folder(folder / name)
 
 
-def _read_journal(folder: Path, limits: JournalLimits) -> list[Journalled]:
-    """The journal's entries, each checked against its manifest entry (FR-081), within `limits`. Any fault
-    refuses."""
+def _read_journal(folder: Path) -> tuple[list[Journalled], bool]:
+    """The journal's entries, and whether they record after-states: a `/2` journal is a file, and a `/1` journal,
+    of the previous release, a folder (`_read_journal_1`). Any fault refuses."""
     journal = folder / _JOURNAL_NAME
-    if not journal.is_dir():
-        raise _unrecoverable("the journal is not a folder")
+    if journal.is_dir():
+        return _read_journal_1(journal), False
     try:
-        manifest: bytes | None = read_regular(journal / _MANIFEST_NAME, limits.total_bytes.value)
+        data = read_regular(journal, MAX_JOURNAL_BYTES)
+    except FileOverCapError:
+        raise _unrecoverable("the journal is past its fixed read cap") from None
+    except NotRegularFileError:
+        raise _unrecoverable("the journal is not a regular file") from None
+    entries = [_entry_2(entry) for entry in _journal_listing(data, _JOURNAL_FORMAT)]
+    _refuse_duplicates(entries)
+    return entries, True
+
+
+def _journal_listing(data: bytes | None, known: str) -> list[Any]:
+    """The entries of the journal document `data` in format `known`; one that doesn't parse refuses."""
+    try:
+        document = json.loads(b"" if data is None else data)
+    except (UnicodeDecodeError, ValueError):
+        raise _unrecoverable("the journal can't be read") from None
+    listed = (
+        document.get("entries") if isinstance(document, dict) and document.get("format") == known else None
+    )
+    if not isinstance(listed, list):
+        raise _unrecoverable("the journal is not one this release reads")
+    return listed
+
+
+def _refuse_duplicates(entries: list[Journalled]) -> None:
+    if len({entry.path for entry in entries}) != len(entries):
+        raise _unrecoverable("the journal names a file twice")
+
+
+def _entry_2(entry: Any) -> Journalled:
+    """A `/2` journal entry: its destination, the base64 of its earlier bytes and their size (both null for a
+    target that was absent), and the sha256 of its after-state (null for one left absent)."""
+    malformed = _unrecoverable("an entry of the journal is malformed")
+    if not isinstance(entry, dict) or set(entry) != {"destination", "size", "earlier", "after_sha256"}:
+        raise malformed
+    path, size, encoded, after = entry["destination"], entry["size"], entry["earlier"], entry["after_sha256"]
+    if not (isinstance(path, str) and _is_plain_path(path)):
+        raise malformed
+    if not (after is None or (isinstance(after, str) and _SHA256_HEX.fullmatch(after) is not None)):
+        raise malformed
+    return Journalled(path, resolved=True, earlier=_earlier_copy(size, encoded), after_sha256=after)
+
+
+def _earlier_copy(size: Any, encoded: Any) -> bytes | None:
+    """The earlier bytes of a `/2` entry, from their base64 `encoded`, checked against their recorded `size`."""
+    if size is None and encoded is None:
+        return None
+    if not (_is_size(size) and isinstance(encoded, str)):
+        raise _unrecoverable("an entry of the journal is malformed")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:  # binascii.Error, and the ValueError of text that isn't ASCII
+        raise _unrecoverable("an entry of the journal is malformed") from None
+    if len(data) != size:
+        raise _unrecoverable(_LENGTH_DIFFERS)
+    return data
+
+
+def _is_size(size: Any) -> bool:
+    return isinstance(size, int) and not isinstance(size, bool) and size >= 0
+
+
+def _read_journal_1(journal: Path) -> list[Journalled]:
+    """A `/1` journal, of the previous release: `manifest.json` lists each target with the size of its earlier
+    bytes, and `<n>` holds the earlier bytes of the n-th entry, each checked against its recorded size."""
+    try:
+        manifest: bytes | None = read_regular(journal / _MANIFEST_NAME, MAX_JOURNAL_BYTES)
     except FileNotFoundError:
         manifest = None
     except FileOverCapError:
-        raise _unrecoverable(_past(limits.total_bytes)) from None
-    listed = _manifest_entries(manifest, limits)
-    return [
-        (path, resolved, _entry_bytes(journal, index, size, digest))
-        for index, (path, resolved, size, digest) in enumerate(listed)
+        raise _unrecoverable("the journal is past its fixed read cap") from None
+    listed = [_entry_1(entry) for entry in _journal_listing(manifest, _JOURNAL_FORMAT_1)]
+    if sum(size for _, _, size in listed if size is not None) > MAX_JOURNAL_BYTES:  # each size is at least 0
+        raise _unrecoverable("the journal is past its fixed read cap")
+    entries = [
+        Journalled(path, resolved=resolved, earlier=_entry_bytes(journal, index, size))
+        for index, (path, resolved, size) in enumerate(listed)
     ]
-
-
-def _manifest_entries(data: bytes | None, limits: JournalLimits) -> list[ManifestEntry]:
-    """The entries of the manifest `data` (`ManifestEntry`). A manifest past the journal's bounds is refused."""
-    try:
-        manifest = json.loads(b"" if data is None else data)
-    except (UnicodeDecodeError, ValueError):
-        raise _unrecoverable("the journal's manifest can't be read") from None
-    known = isinstance(manifest, dict) and manifest.get("format") == _JOURNAL_FORMAT
-    listed = manifest.get("entries") if known else None
-    if not isinstance(listed, list):
-        raise _unrecoverable("the journal's manifest is not one this release writes")
-    if len(listed) > limits.entries.value:
-        raise _unrecoverable(_past(limits.entries))
-    entries = [_manifest_entry(entry) for entry in listed]
-    if len({path for path, _, _, _ in entries}) != len(entries):
-        raise _unrecoverable("the journal's manifest names a file twice")
-    if len(data or b"") + sum(size or 0 for _, _, size, _ in entries) > limits.total_bytes.value:
-        raise _unrecoverable(_past(limits.total_bytes))
+    _refuse_duplicates(entries)
     return entries
 
 
-def _past(limit: WorkLimit) -> str:
-    """The journal past its bound `limit`, named by its registered name alone: the value in force can be one the
-    project's benchhand.toml set, which a finding never quotes (PR #184 review r4, low)."""
-    return f"the journal is past its bound {limit.name}"
-
-
-def _manifest_entry(entry: Any) -> ManifestEntry:
+def _entry_1(entry: Any) -> ManifestEntry:
+    """A `/1` manifest entry: its path, under `destination` (resolved) or `path` (a record path, as an early build
+    wrote), with its earlier bytes' size and sha256, both null for a target that was absent. The sha256 isn't
+    checked: the size is."""
     keys = set(entry) if isinstance(entry, dict) else set()
     named = keys - {"size", "sha256"}
     if len(keys) != len(named) + 2 or named not in ({"destination"}, {"path"}):
         raise _unrecoverable("an entry of the journal's manifest is malformed")
     [key] = named
-    path, size, digest = entry[key], entry["size"], entry["sha256"]
-    absent = size is None and digest is None
-    held = (
-        isinstance(size, int)
-        and not isinstance(size, bool)
-        and size >= 0
-        and isinstance(digest, str)
-        and _SHA256_HEX.fullmatch(digest) is not None
-    )
-    if not (isinstance(path, str) and _is_plain_path(path)) or not (absent or held):
+    path, size = entry[key], entry["size"]
+    if not (isinstance(path, str) and _is_plain_path(path)) or not (size is None or _is_size(size)):
         raise _unrecoverable("an entry of the journal's manifest is malformed")
-    return path, key == "destination", size, digest
+    return path, key == "destination", size
 
 
-def _entry_bytes(journal: Path, index: int, size: int | None, digest: str | None) -> bytes | None:
-    """The earlier bytes of entry `index`, read within its recorded size and checked against its sha256."""
+def _entry_bytes(journal: Path, index: int, size: int | None) -> bytes | None:
+    """The earlier bytes of `/1` entry `index`, read within its recorded `size`; a copy of another length refuses."""
     if size is None:
         return None
-    damaged = "an entry of the journal is missing or damaged"
     try:
         data = read_regular(journal / str(index), size)
     except (FileNotFoundError, FileOverCapError):
-        raise _unrecoverable(damaged) from None
-    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
-        raise _unrecoverable(damaged)
+        raise _unrecoverable(_LENGTH_DIFFERS) from None
+    if len(data) != size:
+        raise _unrecoverable(_LENGTH_DIFFERS)
     return data

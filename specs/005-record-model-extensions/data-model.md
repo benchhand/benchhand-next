@@ -354,13 +354,13 @@ superseded by ADR-0026 and 005 FR-081: the whole transaction runs under the proj
 | commit | bump the generation, rename the journal away and sync its folder, then release the lock. Success is reported only after the sync |
 | fail | before the commit rename: restore every earlier byte, remove every created file, bump the generation, then retire the journal the same way |
 
-The generation is bumped on every journal retirement, after the last write or restore and before the rename. Before
-the first target is written, every transaction syncs the folder that holds the project folder, since a writer killed
-after creating the project folder may have left that entry unsynced. A parent folder the user can't open is not
-synced; that's best effort. The next
+The generation is bumped on every journal retirement, after the last write or restore and before the rename. A
+transaction syncs only `.benchhand/record-txn/`, each target's own folder and the parent of each folder it creates.
+A crash and a power loss together, after a killed writer created a folder and before it synced that folder's
+parent, can lose the folder; nothing else is deleted then, so that is an accepted gap (ADR-0026). The next
 transaction or store open that finds a `/2` journal checks every target first: each must hold its earlier bytes or its
 after-state, absent counting as a state. When one holds neither, it leaves everything untouched and refuses writes with
-`record.recovery_conflict`, naming the paths. Otherwise it restores the earlier bytes, bumps the generation and retires
+`record.recovery_conflict`, naming the paths. It checks each target again just before it restores it. An edit saved in the instant between that check and the replace can still be overwritten; recovery runs once at open, in milliseconds, so that is an accepted gap. Otherwise it restores the earlier bytes, bumps the generation and retires
 the journal, and reports `record.transaction_recovered` (info). A journal of the previous release, in format
 `benchhand.record-txn.journal/1`, records no after-state: it is restored as before, without the conflict check and
 without refusing it, for that one upgrade only (FR-081, ADR-0026 cut 15). A journal that doesn't parse, or an earlier copy whose
@@ -392,11 +392,14 @@ writes it through a temporary file and a rename.
   one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
   `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
-- **Journal size** (FR-081): a transaction's journal has no size bound of its own. `record.max_journal_entries` and
-  `record.max_journal_bytes` are retired (ADR-0024 amendment), so neither a write nor a recovery is refused for a
-  journal's size, and no `record.too_large` or `settings.*` finding applies. Recovery refuses only as FR-081 says:
-  `record.recovery_conflict`, or `record.transaction_unrecoverable` for a journal that doesn't parse or an earlier
-  copy whose length differs.
+- **Journal size** (FR-081): a transaction's journal has one fixed cap, `MAX_JOURNAL_BYTES` (64 MiB), the size a
+  recovery reads. A save whose serialized journal would pass it is refused with `record.transaction_too_large`
+  before the journal is written or any target touched, and a staged file past the 4 MiB text cap with
+  `record.too_large`, so a recovery can always read the journal and recognise each after-state.
+  `record.max_journal_entries` and `record.max_journal_bytes` stay retired (ADR-0024 amendment): no `settings.*`
+  finding applies. Recovery refuses only as FR-081 says: `record.recovery_conflict`, or
+  `record.transaction_unrecoverable` for a journal past the cap, one that doesn't parse, or an earlier copy whose
+  length differs.
 - **Safe text** (FR-082): a finding names a field by its location (a JSON Pointer), with a code and safe labels (a PN, an
   id). It may quote a rejected scalar value, cut to the quote bound, and never quotes a whole object or array. There is
   no credential-name exception and no `record.url_credentials` warning (FR-082, ADR-0026). The URL fields this spec
