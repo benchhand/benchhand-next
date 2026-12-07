@@ -420,7 +420,7 @@ def test_a_record_save_holds_the_project_lock_from_its_checks_through_its_replac
     """A save checks a decision id is free and replaces the file inside one hold of the project lock, so a flow
     write can't publish the id between them."""
     seen: dict[str, list[bool]] = {"check": [], "replace": []}
-    check, replace = store._check_one_file_per_decision, store._replace_through
+    check, replace = store._check_one_file_per_decision, store._write_target
 
     def probed_check(*args: Any) -> None:
         seen["check"].append(flock_probe.held())
@@ -431,7 +431,7 @@ def test_a_record_save_holds_the_project_lock_from_its_checks_through_its_replac
         replace(*args)
 
     monkeypatch.setattr(store, "_check_one_file_per_decision", probed_check)
-    monkeypatch.setattr(store, "_replace_through", probed_replace)
+    monkeypatch.setattr(store, "_write_target", probed_replace)
     if save == "save_decision":
         store.save_decision(lamp_arm, _changed_decision(lamp_arm))
     else:

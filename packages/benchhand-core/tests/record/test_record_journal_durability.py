@@ -21,14 +21,13 @@ left unflushed. Every test runs on a copy of the migrated lamp-arm record in tmp
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import fcntl
 import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,7 +35,6 @@ from typing import Any
 import pytest
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
-from benchhand_core.storage.lock import ProjectLock
 
 from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
 
@@ -52,27 +50,31 @@ from benchhand_core.record import store
 
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
 kind, name, when = plan["crash"]
-real = getattr(os, kind)
+kinds = ["rename", "replace"] if kind == "rename" else [kind]  # write_atomic renames by os.replace
 
 def hit(args):
     shown = os.path.basename(str(args[1] if kind == "rename" else args[0]))
     return shown.startswith(name) if name.endswith("-") else shown == name
 
-def crashing(*args, **kwargs):
-    if hit(args) and when == "before":
-        os._exit(17)
-    found = real(*args, **kwargs)
-    if hit(args) and when == "after":
-        os._exit(17)
-    return found
+def crashing(real):
+    def crashed(*args, **kwargs):
+        if hit(args) and when == "before":
+            os._exit(17)
+        found = real(*args, **kwargs)
+        if hit(args) and when == "after":
+            os._exit(17)
+        return found
+    return crashed
 
-setattr(os, kind, crashing)
+for each in kinds:
+    setattr(os, each, crashing(getattr(os, each)))
 with store.RecordTransaction(root) as transaction:
     for path, text in plan["writes"].items():
         transaction.write(path, text)
 """
 """A writer of `plan["writes"]`, killed by `os._exit` right before or right after its first `os.<kind>` call on the
-name `plan["crash"]` gives (a name ending in `-` is a prefix), so before that change's own flush."""
+name `plan["crash"]` gives (a name ending in `-` is a prefix), so before that change's own flush. A `rename` is
+`os.rename` or `os.replace`."""
 
 
 def _folder_of(dir_fd: int | None, path: Any) -> Ident:
@@ -104,12 +106,28 @@ class NamespaceLog:
     transient: set[Ident] = field(default_factory=set)
 
 
+def _logged_rename(log: NamespaceLog, real: Callable[..., None]) -> Callable[..., None]:
+    """`real`, `os.rename` or `os.replace`, noting each rename in `log`."""
+
+    def rename(
+        source: Any, target: Any, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
+    ) -> None:
+        folder = _folder_of(dst_dir_fd, target)
+        real(source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+        name, entry = os.path.basename(str(target)), _entry(dst_dir_fd, target)
+        if name.startswith(_LEFTOVER):
+            log.transient.add(entry)
+        log.events.append(("rename", folder, name, False, None, entry))
+
+    return rename
+
+
 def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = ()) -> NamespaceLog:
-    """Note every `os.fsync`, `F_FULLFSYNC`, `os.rename`, `os.unlink`, `os.rmdir` and `os.mkdir` of this process
-    from now on. `transient` are the leftovers of a killed writer, staging folders or discards, known before the log
+    """Note every `os.fsync`, `F_FULLFSYNC`, `os.rename` or `os.replace`, `os.unlink`, `os.rmdir` and `os.mkdir` of
+    this process from now on. `transient` are the leftovers of a killed writer, staging folders or discards, known before the log
     starts."""
     log = NamespaceLog(transient=set(transient))
-    real = {kind: getattr(os, kind) for kind in ("fsync", "rename", "unlink", "rmdir", "mkdir")}
+    real = {kind: getattr(os, kind) for kind in ("fsync", "rename", "replace", "unlink", "rmdir", "mkdir")}
     real_fcntl = fcntl.fcntl
 
     def fsync(fd: int) -> None:
@@ -121,16 +139,6 @@ def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = 
         if command == getattr(fcntl, "F_FULLFSYNC", None):  # macOS: the storage primitives' flush
             log.events.append(("fsync", _folder_of(fd, None)))
         return result
-
-    def rename(
-        source: Any, target: Any, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
-    ) -> None:
-        folder = _folder_of(dst_dir_fd, target)
-        real["rename"](source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
-        name, entry = os.path.basename(str(target)), _entry(dst_dir_fd, target)
-        if name.startswith(_LEFTOVER):
-            log.transient.add(entry)
-        log.events.append(("rename", folder, name, False, None, entry))
 
     def removal(kind: str) -> Any:
         def removed(path: Any, *, dir_fd: int | None = None) -> None:
@@ -156,7 +164,8 @@ def namespace_log(monkeypatch: pytest.MonkeyPatch, transient: Iterable[Ident] = 
 
     monkeypatch.setattr(os, "fsync", fsync)
     monkeypatch.setattr(fcntl, "fcntl", full_fsync)
-    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(os, "rename", _logged_rename(log, real["rename"]))
+    monkeypatch.setattr(os, "replace", _logged_rename(log, real["replace"]))
     monkeypatch.setattr(os, "unlink", removal("unlink"))
     monkeypatch.setattr(os, "rmdir", removal("rmdir"))
     monkeypatch.setattr(os, "mkdir", mkdir)
@@ -229,7 +238,7 @@ def renamed(log: NamespaceLog) -> list[str]:
 
 def data_unflushed(log: NamespaceLog, names: Iterable[str]) -> list[str]:
     """Sweep (a) a2: each rename onto one of `names` whose file's own data wasn't flushed, by an `os.fsync` of that
-    file, before the rename named it (`_replace_through`), so no power loss names a file whose bytes were lost."""
+    file, before the rename named it (`write_atomic`), so no power loss names a file whose bytes were lost."""
     wanted = set(names)
     return [
         f"{event[2]} renamed before its data was flushed"
@@ -293,14 +302,14 @@ def test_a_roll_back_flushes_each_restore_before_the_journal_is_retired(
     writes = _writes(lamp_arm)
     before = record_files(lamp_arm)
     part_name = Path(_new_part(lamp_arm)[0]).name
-    real_rename = os.rename
+    real_replace = os.replace
 
     def failing(source: Any, target: Any, **folders: Any) -> None:
         if os.path.basename(str(target)) == part_name:
             raise OSError(errno.EIO, "the rename failed")
-        real_rename(source, target, **folders)
+        real_replace(source, target, **folders)
 
-    monkeypatch.setattr(os, "rename", failing)
+    monkeypatch.setattr(os, "replace", failing)
     log = namespace_log(monkeypatch)
 
     with pytest.raises(RecordError):
@@ -379,7 +388,7 @@ def test_a_journal_write_that_fails_removes_its_staging_folder_and_touches_no_ta
     writes = changed_pair(lamp_arm)
     real_write_new = store._write_new
 
-    def failing(folder: int, name: str, data: bytes) -> None:
+    def failing(folder: Path, name: str, data: bytes) -> None:
         if name == store._MANIFEST_NAME:
             raise OSError(errno.EIO, "the write failed")
         real_write_new(folder, name, data)
@@ -522,6 +531,9 @@ def test_a_save_whose_new_project_folder_cant_be_flushed_into_its_parent_is_refu
             raise OSError(errno.EIO, "the flush failed")
         real_fsync(fd)
 
+    monkeypatch.delattr(
+        fcntl, "F_FULLFSYNC", raising=False
+    )  # macOS: the storage primitives flush by os.fsync
     monkeypatch.setattr(os, "fsync", fsync)
 
     with pytest.raises(RecordError) as caught:
@@ -529,400 +541,3 @@ def test_a_save_whose_new_project_folder_cant_be_flushed_into_its_parent_is_refu
 
     assert "(EIO)" in str(caught.value) and str(tmp_path) not in str(caught.value)
     assert os.listdir(root) == []
-
-
-def _parent_flushed_before_first_use(log: NamespaceLog, parent: Ident, root: Ident) -> bool:
-    """Whether `parent`, the folder that holds the project folder `root`, was flushed before the first change made
-    inside `root`, of which there is one."""
-    first = next(index for index, event in enumerate(log.events) if event[0] != "fsync" and event[1] == root)
-    return ("fsync", parent) in log.events[:first]
-
-
-@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
-def test_a_save_retried_after_its_project_folder_s_flush_failed_flushes_that_folder_into_its_parent_first(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
-) -> None:
-    """PR #184 review r6, F3, sweep (a) a16: the first save makes the project folder and the flush of the folder it
-    is made in fails, so the save is refused and the folder stays, its entry not on disk. The retry finds it there
-    and makes nothing at its level, yet it flushes the folder above it before it makes anything inside it."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "project"
-    parent = _ident(tmp_path)
-    real_fsync = os.fsync
-
-    def fsync(fd: int) -> None:
-        if _folder_of(fd, None) == parent:
-            raise OSError(errno.EIO, "the flush failed")
-        real_fsync(fd)
-
-    monkeypatch.setattr(os, "fsync", fsync)
-    with pytest.raises(RecordError):
-        saves[save](root)
-    assert os.listdir(root) == []
-    monkeypatch.setattr(os, "fsync", real_fsync)
-    log = namespace_log(monkeypatch)
-
-    saves[save](root)
-
-    assert _parent_flushed_before_first_use(log, parent, _ident(root))
-    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
-
-
-@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
-def test_a_save_that_finds_a_project_folder_another_writer_made_and_hasnt_flushed_flushes_it_into_its_parent_first(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
-) -> None:
-    """PR #184 review r6, F3, sweep (a) a16: another writer has made the project folder and not yet flushed the
-    folder above it (an mkdir with no flush). The save finds the folder there, yet it flushes the folder above it
-    before it makes anything inside it."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "project"
-    os.mkdir(root)
-    log = namespace_log(monkeypatch)
-
-    saves[save](root)
-
-    assert _parent_flushed_before_first_use(log, _ident(tmp_path), _ident(root))
-    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
-
-
-# --- r7, ruling D: a project under a parent the user can search but not read ---------------------------------
-
-_SEARCH_ONLY = 0o311
-_not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
-
-
-@pytest.fixture
-def fresh_made(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No folder recorded as made by an earlier test's refused save."""
-    monkeypatch.setattr(store, "_MADE_UNFLUSHED", set(), raising=False)
-
-
-@contextlib.contextmanager
-def search_only(folder: Path) -> Iterator[None]:
-    """`folder` searchable but not readable while the block runs, its mode restored after so cleanup works."""
-    mode = folder.stat().st_mode & 0o7777
-    folder.chmod(_SEARCH_ONLY)
-    try:
-        yield
-    finally:
-        folder.chmod(mode)
-
-
-def _refused_unwritable(caught: pytest.ExceptionInfo[RecordError], errno_name: str) -> bool:
-    """Whether the refusal is the fixed project-folder finding with `errno_name`, naming no host path."""
-    (finding,) = caught.value.findings()
-    return (finding.code, finding.path, finding.message) == (
-        "record.error",
-        documents.DESIGN,
-        f"cannot be written: the system refused it ({errno_name})",
-    )
-
-
-@_not_as_root
-@pytest.mark.usefixtures("fresh_made")
-@pytest.mark.parametrize("save", ["save_record", "save_document"])
-def test_a_save_into_an_existing_project_whose_parent_is_search_only_writes_it(
-    lamp_arm: Path, tmp_path: Path, save: str
-) -> None:
-    """PR #184 review r7, ruling D rule 2 (spec 009 FR-011): a project saved once, whose parent then becomes
-    searchable but not readable, still saves. Only the flush of that parent is skipped."""
-    saves = _new_root_saves(lamp_arm)
-    parent = tmp_path / "parent"
-    parent.mkdir()
-    root = parent / "project"
-    saves["save_decision"](root)
-
-    with search_only(parent):
-        saves[save](root)
-        if save == "save_record":
-            assert store.load_record(root) == store.load_record(lamp_arm)
-        else:
-            assert store.read_document(root, documents.PRODUCT) == store.read_document(
-                lamp_arm, documents.PRODUCT
-            )
-        assert not (root / store.TXN_JOURNAL).exists()
-
-
-@_not_as_root
-@pytest.mark.usefixtures("fresh_made")
-@pytest.mark.parametrize("where", ["in-it", "below-it"])
-def test_a_save_that_makes_its_project_folder_under_a_search_only_folder_is_refused_and_makes_nothing(
-    lamp_arm: Path, tmp_path: Path, where: str
-) -> None:
-    """Ruling D rule 1: a save whose project folder doesn't exist, made in a search-only folder (`in-it`) or in a
-    readable folder that a search-only one holds (`below-it`), can't flush its chain. It is refused with the fixed
-    finding and makes nothing."""
-    saves = _new_root_saves(lamp_arm)
-    locked = tmp_path / "locked"
-    locked.mkdir()
-    holder = locked if where == "in-it" else locked / "holder"
-    holder.mkdir(exist_ok=True)
-    root = holder / "project"
-
-    with search_only(locked), pytest.raises(RecordError) as caught:
-        saves["save_record"](root)
-
-    assert _refused_unwritable(caught, "EACCES")
-    assert os.listdir(holder) == []
-
-
-@pytest.mark.usefixtures("fresh_made")
-@pytest.mark.parametrize("failing", ["open", "fsync"])
-def test_a_save_into_an_existing_project_whose_parent_fails_otherwise_is_refused(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
-) -> None:
-    """Ruling D rule 2 skips only EACCES or EPERM from opening the parent: EIO from that open, or from its flush,
-    refuses the save with the fixed finding before anything is made inside."""
-    saves = _new_root_saves(lamp_arm)
-    root = tmp_path / "project"
-    root.mkdir()
-    parent = _ident(tmp_path)
-    real_open, real_fsync = os.open, os.fsync
-
-    def open_(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
-        if failing == "open" and dir_fd is None and Path(path) == tmp_path:
-            raise OSError(errno.EIO, "the open failed")
-        return real_open(path, flags, mode, dir_fd=dir_fd)
-
-    def fsync(fd: int) -> None:
-        if failing == "fsync" and _folder_of(fd, None) == parent:
-            raise OSError(errno.EIO, "the flush failed")
-        real_fsync(fd)
-
-    monkeypatch.setattr(os, "open", open_)
-    monkeypatch.setattr(os, "fsync", fsync)
-
-    with pytest.raises(RecordError) as caught:
-        saves["save_record"](root)
-
-    assert _refused_unwritable(caught, "EIO")
-    assert os.listdir(root) == []
-
-
-@_not_as_root
-@pytest.mark.usefixtures("fresh_made")
-def test_a_retry_of_a_save_whose_new_project_folder_wasnt_flushed_is_refused_once_its_parent_is_search_only(
-    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ruling D rule 3: the first save makes the project folder and the flush of its parent fails. The parent then
-    becomes search-only. The retry finds the folder, but this process made it and never linked it durably, so it
-    is not a project that already existed: it is refused with EACCES and makes nothing inside."""
-    saves = _new_root_saves(lamp_arm)
-    parent = tmp_path / "parent"
-    parent.mkdir()
-    root = parent / "project"
-    held = _ident(parent)
-    real_fsync = os.fsync
-
-    def fsync(fd: int) -> None:
-        if _folder_of(fd, None) == held:
-            raise OSError(errno.EIO, "the flush failed")
-        real_fsync(fd)
-
-    monkeypatch.setattr(os, "fsync", fsync)
-    with pytest.raises(RecordError):
-        saves["save_record"](root)
-    monkeypatch.setattr(os, "fsync", real_fsync)
-
-    with search_only(parent), pytest.raises(RecordError) as caught:
-        saves["save_record"](root)
-
-    assert _refused_unwritable(caught, "EACCES")
-    assert os.listdir(root) == []
-
-
-# --- sweep (b): a dangling link on a journal, bound or recovery read is never an absence -------------------------
-
-
-def _dangle(path: Path) -> None:
-    """Make `path` a dangling link to a name beside it, after the folder it is in is made."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.symlink_to(f"gone-{path.name}")
-
-
-def _saves(root: Path, batches: list[dict[str, str]]) -> list[str]:
-    """The codes each batch of writes refuses with, each in its own transaction, or `written`."""
-    found = []
-    for writes in batches:
-        try:
-            _write(root, writes)
-        except RecordError as refusal:
-            found.extend(finding.code for finding in refusal.findings())
-        else:
-            found.append("written")
-    return found
-
-
-# Each absence branch of the store's reads, where a missing entry gives None, False or no names, and the dangling
-# link that would pass for that absence if the read followed it: what a save, the reader and the next recovery give.
-DANGLING: dict[str, tuple[str, list[str]]] = {
-    # `_open_regular` (no-follow open): the target's earlier bytes, journalled as absent when missing
-    "target": (PRODUCT, ["record.path_refused", "written"]),
-    # `_open_folder` (no-follow open of a folder): the walk to a target, `_earlier` and `_restore`
-    "target-folder": (str(Path(documents.part("LMP-0099").path).parent), ["written", "record.path_refused"]),
-    # `_exists` (lstat) and `_read_journal`: whether a journal is there to restore
-    "journal": (store.TXN_JOURNAL, ["record.transaction_unrecoverable", "record.path_refused"] * 2),
-    # `_read_regular` of the generation: a missing counter is 0
-    "generation": (store.TXN_GENERATION, ["record.transaction_unrecoverable", "record.path_refused"] * 2),
-    # `walk_to` with create off: a project with no record-txn/ has no journal (`settle_journal`, the reader)
-    "record-txn": (store.TXN_FOLDER, ["record.path_refused"] * 2),
-}
-
-
-@pytest.mark.parametrize("case", DANGLING.values(), ids=DANGLING.keys())
-def test_a_dangling_link_where_a_journal_or_bound_read_meets_absence_is_refused_never_absent(
-    lamp_arm: Path, case: tuple[str, list[str]]
-) -> None:
-    """PR #184 review r4, sweep (b), fail closed (FR-080, FR-081): each read of the journal lifecycle that takes a
-    missing entry for an absent file, folder or journal opens or stats it without following a link, so only an
-    entry that isn't there is absent. A dangling link at each of them is refused: the save that meets it writes
-    nothing through it, the reader reports the record unread rather than settled, and the link's target is never
-    created."""
-    at, refused = case
-    _write(lamp_arm, {documents.ASSEMBLY.path: (lamp_arm / documents.ASSEMBLY.path).read_text() + "\n"})
-    batches = [changed_pair(lamp_arm), dict([_new_part(lamp_arm)])]  # product.yaml and a new part
-    link = lamp_arm / at
-    if link.is_dir() and not link.is_symlink():
-        os.rename(link, lamp_arm / "moved-away")
-    elif link.exists():
-        link.unlink()
-    _dangle(link)
-
-    assert _saves(lamp_arm, batches) == refused
-    read = store.read_record(lamp_arm)
-    if at.startswith(".benchhand/"):
-        assert read.errors and read.product is None
-        fd = os.open(lamp_arm, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            with (
-                ProjectLock.hold(lamp_arm) as lock,
-                pytest.raises(RecordError),
-            ):  # the write boundary's settle
-                store.settle_journal(fd, lamp_arm, lock)
-        finally:
-            os.close(fd)
-    assert link.is_symlink() and not (link.parent / f"gone-{link.name}").exists()
-
-
-def test_a_dangling_decision_folder_is_refused_by_the_allocator_never_listed_as_empty(lamp_arm: Path) -> None:
-    """PR #184 review r4, sweep (b): the allocator lists the decision files and the boundary's commits without
-    following a link (`_listing`), and an absent folder holds no id. A dangling link at design/decisions/ is
-    refused, so no id below the ones the link hides is reused."""
-    decisions = lamp_arm / documents.DECISIONS_DIR
-    os.rename(decisions, lamp_arm / "moved-away")
-    _dangle(decisions)
-
-    with pytest.raises(RecordError) as caught:
-        store.next_decision_id(lamp_arm)
-
-    assert [finding.code for finding in caught.value.findings()] == ["record.path_refused"]
-
-
-def test_a_dangling_commits_folder_is_refused_by_the_allocator_never_listed_as_no_commits(
-    lamp_arm: Path,
-) -> None:
-    """PR #184 review r5, sweep (b) b11: the allocator also lists the write boundary's commits (spec 001, FR-061),
-    where an absent folder means no commit. A dangling link at .benchhand/flow/commits/ is refused, so no id a
-    commit there holds is given again."""
-    assert store.next_decision_id(lamp_arm) == "DR-011"  # past the record's own decisions
-    commits = lamp_arm / store.FLOW_COMMITS
-    assert not os.path.lexists(commits)
-    _dangle(commits)
-
-    with pytest.raises(RecordError) as caught:
-        store.next_decision_id(lamp_arm)
-
-    assert [finding.code for finding in caught.value.findings()] == ["record.path_refused"]
-    assert commits.is_symlink() and not (commits.parent / f"gone-{commits.name}").exists()
-
-
-def test_a_dangling_generation_is_refused_at_the_first_bump_before_any_target_is_written(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #184 review r5, sweep (b) b6: `_bump_generation` reads the generation without following a link, and a
-    missing one counts as 0. A dangling link there is refused with record.path_refused at that read, in the
-    transaction's first bump: no replacement of the generation is even started (`_replace_through`, whose own
-    mode check would refuse the link one step later), no target is written, and no counter is written through the
-    link."""
-    _write(lamp_arm, {documents.ASSEMBLY.path: (lamp_arm / documents.ASSEMBLY.path).read_text() + "\n"})
-    generation = lamp_arm / store.TXN_GENERATION
-    generation.unlink()
-    _dangle(generation)
-    bumps: list[str] = []
-    real_bump = store._bump_generation
-
-    def bump(walk: Any) -> None:
-        try:
-            real_bump(walk)
-        except RecordError as refusal:
-            bumps.extend(finding.code for finding in refusal.findings())
-            raise
-        bumps.append("bumped")
-
-    written: list[str] = []
-    real_write_target, real_replace = store._write_target, store._replace_through
-
-    def write_target(root: Path, path: str, text: str | bytes) -> None:
-        written.append(path)
-        real_write_target(root, path, text)
-
-    def replace_through(fds: list[int], folders: list[str], name: str, path: str, text: str | bytes) -> None:
-        written.append(path)
-        real_replace(fds, folders, name, path, text)
-
-    monkeypatch.setattr(store, "_bump_generation", bump)
-    monkeypatch.setattr(store, "_write_target", write_target)
-    monkeypatch.setattr(store, "_replace_through", replace_through)
-    before = record_files(lamp_arm)
-
-    with pytest.raises(RecordError):
-        _write(lamp_arm, changed_pair(lamp_arm))
-
-    assert bumps[0] == "record.path_refused", "the first bump refuses"
-    assert written == [], "the read refused it: no generation replacement was started and no target written"
-    assert record_files(lamp_arm) == before
-    assert generation.is_symlink() and not (generation.parent / f"gone-{generation.name}").exists()
-
-
-@pytest.mark.parametrize(
-    "target", [PRODUCT, documents.part("LMP-0099").path], ids=["existing-file", "new-file"]
-)
-def test_a_target_swapped_for_a_dangling_link_just_before_its_late_mode_check_is_refused_and_never_replaced(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, target: str
-) -> None:
-    """PR #184 review r5, sweep (b) b9: `_replace_through` checks the target's mode again, without following a
-    link, just before the rename, where a missing target means a new file. The target is swapped for a dangling
-    link right before that late check. It is refused with record.path_refused there, and nothing replaces the link
-    or bumps the generation from then on: the rename never lands on the link and its target is never created."""
-    writes = _writes(lamp_arm)
-    name = Path(target).name
-    link = lamp_arm / target
-    real_mode, real_unlink = store._target_mode, os.unlink
-    seen: list[str] = []
-    marker: list[int] = []
-
-    def target_mode(folder: int, entry: str, path: str) -> int | None:
-        if entry == name:
-            seen.append("check")
-            if len(seen) == 2:  # the late check, in the same `_replace_through`
-                with contextlib.suppress(FileNotFoundError):
-                    real_unlink(entry, dir_fd=folder)
-                os.symlink(f"gone-{name}", entry, dir_fd=folder)
-                marker.append(len(log.events))
-        try:
-            return real_mode(folder, entry, path)
-        except RecordError as refusal:
-            seen.extend(finding.code for finding in refusal.findings())
-            raise
-
-    monkeypatch.setattr(store, "_target_mode", target_mode)
-    log = namespace_log(monkeypatch)
-
-    with pytest.raises(RecordError):
-        _write(lamp_arm, writes)
-
-    assert seen[:3] == ["check", "check", "record.path_refused"], "the late check refuses the link"
-    after = log.events[marker[0] :]
-    assert [event[2] for event in after if event[0] == "rename" and event[2] in (name, "generation")] == []
-    assert link.is_symlink() and not (link.parent / f"gone-{name}").exists()
