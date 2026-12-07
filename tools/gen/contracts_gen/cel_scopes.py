@@ -526,9 +526,9 @@ def _as_json(document: Any) -> Any:
 
 def _contract_findings(document: Any, schemas: _Schemas) -> list[Finding]:
     """The scope file judged by the shared validator against the freshly published schemas, so the NaN and
-    I-JSON boundary and the pointer redaction are the same as at every other contract boundary."""
+    I-JSON boundary and the pointer are the same as at every other contract boundary."""
     found = violations(SCOPE_SCHEMA_ID, document, registry=schemas.registry)
-    return [_file_finding(violation.public_pointer, _contract_message(violation)) for violation in found]
+    return [_file_finding(violation.pointer, _contract_message(violation)) for violation in found]
 
 
 def _contract_message(violation: ContractViolation) -> str:

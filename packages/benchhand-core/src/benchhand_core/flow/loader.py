@@ -28,7 +28,6 @@ from benchhand_contracts import ContractViolation, violations
 from benchhand_contracts.models.flow import flow_schema
 from benchhand_contracts.models.policy.contribution_schema import PolicyGateRequirements
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_contracts.validation import redacted_pointer
 from pydantic import BaseModel
 
 from benchhand_core.flow.cel import CelCheck, CelHostUnavailable, CelUnavailableError, FlowCel, ScopeSlot
@@ -232,12 +231,11 @@ def _structural_location(error: FormatError) -> Location:
     return Location(int(found.group(1)), 1) if found else Location(1, 1)
 
 
-def _duplicate_issue(file: str, schema_id: str, found: DuplicateKey) -> LoadIssue:
-    # The raw pointer names the key as the file writes it; the finding's names only the keys the contract declares.
+def _duplicate_issue(file: str, found: DuplicateKey) -> LoadIssue:
     return LoadIssue(
         DUPLICATE_KEY,
         file,
-        redacted_pointer(schema_id, found.parts),
+        json_pointer(*found.parts),
         found.location.line,
         found.location.column,
         None,
@@ -269,7 +267,7 @@ def _with_duplicates(
         return None, _not_yaml(file, error)
     if not duplicates:
         return None, _not_yaml(file, error)
-    issues = [_duplicate_issue(file, schema_id, found) for found in duplicates]
+    issues = [_duplicate_issue(file, found) for found in duplicates]
     ambiguous = tuple(found.pointer for found in duplicates)
     return _Document(file, data, locator, ambiguous, tuple(locator.readings(data))), issues
 
@@ -322,7 +320,7 @@ def _contract_issues(document: _Document, schema_id: str) -> list[LoadIssue]:
             LoadIssue(
                 CONTRACT,
                 document.file,
-                violation.public_pointer,
+                violation.pointer,
                 location.line,
                 location.column,
                 None,
@@ -676,7 +674,7 @@ def _check_ids(document: _Document) -> list[LoadIssue]:
             LoadIssue(
                 CHECK_UNKNOWN,
                 document.file,
-                redacted_pointer(FLOW_SCHEMA, ("check_evidence", key)),
+                json_pointer("check_evidence", key),
                 location.line,
                 location.column,
                 None,
@@ -937,12 +935,13 @@ def _contributed_lists(cel: FlowCel, contribution: Contribution, limits: FlowLim
 
 
 def _requirement_issue(code: str, document: _Document, parts: tuple[str, ...], message: str) -> LoadIssue:
-    """An issue at `parts` of a contribution file: located in the file, with the pointer's gate id redacted (FR-064)."""
-    location = document.locator.at(json_pointer(*parts))
+    """An issue at `parts` of a contribution file, located in the file."""
+    at = json_pointer(*parts)
+    location = document.locator.at(at)
     return LoadIssue(
         code,
         document.file,
-        redacted_pointer(CONTRIBUTION_SCHEMA, parts),
+        at,
         location.line,
         location.column,
         None,
@@ -1003,13 +1002,11 @@ def _requirement_check(
     checker found, an output that isn't bool, or no program with no issue, which is refused too (fail closed).
 
     Each is located and excerpted as a flow expression's is: its source line with each literal's content elided,
-    or none when the literal scan is unsure, and its caret (FR-004, FR-064). It carries no checker text, and the
-    pointer's gate id is redacted."""
+    or none when the literal scan is unsure, and its caret (FR-004, FR-064). It carries no checker text."""
     found = FoundExpression(json_pointer(*parts), text)
-    redacted = redacted_pointer(CONTRIBUTION_SCHEMA, parts)
 
     def issue(code: str, offset: int, message: str) -> LoadIssue:
-        return replace(source.expression_issue(code, found, offset, message), pointer=redacted)
+        return source.expression_issue(code, found, offset, message)
 
     if result.issues:
         return [

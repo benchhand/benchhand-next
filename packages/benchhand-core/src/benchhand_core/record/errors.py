@@ -166,34 +166,28 @@ class RecordRowWidthError(RecordError):
         ]
 
 
-# The keywords whose jsonschema message names only what the schema asks for, never a value from the instance:
-# `'x' is a required property` and `'b' is a dependency of 'a'`. Every other keyword's message quotes the
-# instance (`'…' does not match '^…'`, `'…' is not of type 'integer'`, `Additional properties are not allowed
-# ('…' was unexpected)`), so it is replaced by a fixed text (spec 005, FR-082). A violation without a schema
-# location carries one of benchhand_contracts' own fixed messages, such as the NaN refusal.
+# The keywords whose jsonschema message names only what the schema asks for: `'x' is a required property` and
+# `'b' is a dependency of 'a'`. Every other keyword's message can quote a whole object or array from the instance
+# (`{…} is not of type 'string'`), so it is replaced by a fixed text and the violation's capped scalar quote
+# (spec 005, FR-082). A violation without a schema location carries one of benchhand_contracts' own fixed
+# messages, such as the NaN refusal.
 _SCHEMA_ONLY_KEYWORDS = frozenset({"required", "dependentRequired"})
 _UNDECLARED_KEYWORDS = frozenset({"additionalProperties", "unevaluatedProperties"})
 
 
-class ValueFreeViolation(ContractViolation):
-    """A violation whose message the record service wrote, naming a column or a rule and quoting no value, so
-    `described` keeps it."""
-
-
 def described(violation: ContractViolation) -> str:
-    """`violation` as text that quotes no value of the instance, followed by the failing rule's location in the
-    contracts. A refusal or finding that leaves the process uses this, never `violation.message`."""
+    """`violation` as text, followed by the failing rule's location in the contracts: the rule, and the rejected
+    value when it is a scalar, cut to the quote bound (`ContractViolation.quote`). A refusal or finding that leaves
+    the process uses this, never `violation.message`."""
     keyword = violation.schema_path.rsplit("/", 1)[-1]
-    if (
-        isinstance(violation, ValueFreeViolation)
-        or not violation.schema_path
-        or keyword in _SCHEMA_ONLY_KEYWORDS
-    ):
+    if not violation.schema_path or keyword in _SCHEMA_ONLY_KEYWORDS:
         message = violation.message
     elif keyword in _UNDECLARED_KEYWORDS:
         message = "the object holds a property its contract doesn't declare"
     else:
         message = "the value doesn't match the field's rule"
+    if violation.quote is not None:
+        message = f"{message}: {violation.quote}"
     if len(message) > MESSAGE_LIMIT:
         message = message[: MESSAGE_LIMIT - 1] + "…"
     where = f" ({shown_location(violation.schema_path)})" if violation.schema_path else ""

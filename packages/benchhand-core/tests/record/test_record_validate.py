@@ -481,7 +481,7 @@ def test_a_render_default_other_than_shown_ghost_or_hidden_is_refused(lamp_arm: 
     assert part_findings == {("record.schema", "design/parts/LMP-0003/part.yaml", "/render")}
 
 
-CREDENTIAL_URL = "https://user:secret@example.com/x"  # gitleaks:allow (test literal: a seeded credential)
+REJECTED = "example-value"
 GENERATED_STEP = {
     "origin": "generated",
     "sha256": "9e4d1a7c3f0b6e2d8a5c1f4b7e0d3a6c9f2b5e8d1a4c7f0b3e6d9a2c5f8b1e4d",
@@ -489,7 +489,7 @@ GENERATED_STEP = {
     "verified": {
         "kind": "test",
         "reference": "Overlay test report",
-        "url": CREDENTIAL_URL,
+        "url": REJECTED,
         "accessed": "2026-11-28",
     },
 }
@@ -502,26 +502,25 @@ GENERATED_STEP = {
             "LMP-0005",
             lambda part: part.update(bought_geometry={"step": GENERATED_STEP}),
             "/bought_geometry/step/verified/url",
-            id="verified-url-with-userinfo",
+            id="verified-url",
         ),
-        pytest.param("LMP-0003", lambda part: part.update(rev="user:secret"), "/rev", id="legacy-revision"),
+        pytest.param("LMP-0003", lambda part: part.update(rev=REJECTED), "/rev", id="legacy-revision"),
     ],
 )
-def test_a_record_schema_refusal_names_the_pointer_and_quotes_no_value(
+def test_a_record_schema_refusal_names_the_pointer_and_quotes_the_rejected_scalar(
     lamp_arm: Path, part_number: str, change: Callable[[Any], None], pointer: str
 ) -> None:
-    """FR-082: a pattern refusal names the field by its pointer and the rule by its location, and never quotes
-    the rejected value, here a URL that carries a credential."""
+    """FR-082: a pattern refusal names the field by its pointer and the rule by its location, and quotes the
+    rejected scalar."""
     path = f"design/parts/{part_number}/part.yaml"
     edit(lamp_arm, path.removeprefix("design/"), change)
     findings = [finding for finding in validate(lamp_arm) if finding.path == path]
-    assert [(finding.code, finding.pointer) for finding in findings] == [("record.schema", pointer)]
+    assert {(finding.code, finding.pointer) for finding in findings} == {("record.schema", pointer)}
     with pytest.raises(RecordError) as raised:
         load_record(lamp_arm)
+    assert pointer in str(raised.value)
     for text in (findings[0].message, str(raised.value)):
-        assert pointer in str(raised.value)
-        assert "user" not in text, text
-        assert "secret" not in text, text
+        assert f"the value doesn't match the field's rule: \"{REJECTED}\" (record/" in text, text
 
 
 # --- BOM ------------------------------------------------------------------------------------------------
@@ -1109,7 +1108,9 @@ def test_csv_header_naming_reason_twice_still_reports_the_waived_row_lacking_its
         ("record.check_skipped", "info", MATRIX, 1, None, "reason"),
         ("verification.missing", "error", MATRIX, None, None, "REQ-004"),
     ]
-    assert findings[1].message.startswith("the row lacks its decision (record/verification-row.schema.json#/")
+    assert findings[1].message.startswith(
+        "'decision' is a required property (record/verification-row.schema.json#/"
+    )
     assert findings[3].message == "requirement REQ-004 has no verification row that meets its contract"
 
 
@@ -1212,14 +1213,16 @@ def test_a_matrix_row_that_breaks_its_contract_counts_toward_no_coverage_and_the
         ("verification.unknown_requirement", "error", MATRIX, None, "/7/requirement", None),
         ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
     ]
-    assert findings[0].message.startswith("the method cell breaks the row contract (record/verification-row")
+    assert findings[0].message.startswith(
+        "the value doesn't match the field's rule: \"X\" (record/verification-row"
+    )
 
 
 SEEDED_PATH = "/private/example"
 SECRET_MARKER = "SEEDED-MARKER-7f3a"
 
 
-def test_no_matrix_finding_quotes_a_cell(lamp_arm: Path) -> None:
+def test_a_matrix_finding_quotes_only_the_rejected_cell(lamp_arm: Path) -> None:
     seeded = f"{SEEDED_PATH}/{SECRET_MARKER}"
     header = ["requirement", "method", "criteria", "result", "evidence", "reason", "reason"]
     rows = [[*cells, "", ""] for cells in in_order(matrix_rows(lamp_arm), header[:5])]
@@ -1235,14 +1238,13 @@ def test_no_matrix_finding_quotes_a_cell(lamp_arm: Path) -> None:
     findings = validate(lamp_arm)
 
     assert {"record.csv_row_width", "record.schema", "record.csv_columns"} <= {f.code for f in findings}
+    cells = {"/2/requirement", "/3/method", "/5/result", "/7/requirement"}
     for finding in findings:
-        text = finding.model_dump_json()
-        assert SEEDED_PATH not in text, text
-        assert SECRET_MARKER not in text, text
-    with pytest.raises(RecordError) as raised:
-        load_record(lamp_arm)
-    assert SEEDED_PATH not in str(raised.value)
-    assert SECRET_MARKER not in str(raised.value)
+        if finding.code == "record.schema" and finding.pointer in cells:
+            assert f'"{seeded}"' in finding.message, finding
+        else:
+            assert SECRET_MARKER not in finding.model_dump_json(), finding
+    assert cells <= {finding.pointer for finding in findings}
 
 
 def test_a_not_applicable_row_without_reason_or_decision_names_the_rule_and_quotes_no_cell(
@@ -1254,8 +1256,9 @@ def test_a_not_applicable_row_without_reason_or_decision_names_the_rule_and_quot
     edit_csv(lamp_arm, "verification.csv", rows)
     [finding] = [finding for finding in validate(lamp_arm) if finding.code == "record.schema"]
     assert finding.pointer == "/0"
+    # the rule judges the whole row, an object, so no cell is quoted
     assert finding.message.startswith(
-        "the row breaks the row contract (record/verification-row.schema.json#/allOf/0"
+        "the value doesn't match the field's rule (record/verification-row.schema.json#/allOf/0"
     )
     assert SEEDED_PATH not in finding.model_dump_json()
     assert SECRET_MARKER not in finding.model_dump_json()
@@ -1304,7 +1307,7 @@ def test_a_justified_not_applicable_row_is_accepted_by_the_evidence_assessment_a
     ]
     # blank reason and decision cells count as absent, so the finding names the row's rule, not a cell
     assert findings[0].message.startswith(
-        "the row breaks the row contract (record/verification-row.schema.json#/allOf/0"
+        "the value doesn't match the field's rule (record/verification-row.schema.json#/allOf/0"
     )
     # the assessment takes only a complete record, so the row is never a stated result
     with pytest.raises(RecordSchemaError):
@@ -1360,8 +1363,8 @@ def test_a_waived_row_with_blank_reason_and_decision_cells_lacks_each_by_name(la
     set_row(lamp_arm, 2, "waived", "", "")
     findings = [finding for finding in validate(lamp_arm) if finding.code == "record.schema"]
     assert [(finding.pointer, finding.message.split(" (")[0]) for finding in findings] == [
-        ("/2", "the row lacks its reason"),
-        ("/2", "the row lacks its decision"),
+        ("/2", "'reason' is a required property"),
+        ("/2", "'decision' is a required property"),
     ]
 
 
@@ -1414,14 +1417,15 @@ def test_a_row_citing_an_unknown_decision_with_a_broken_result_cell_names_one_sk
 def test_a_not_applicable_row_with_a_malformed_decision_id_is_the_reader_s_named_finding_and_raises_nothing(
     lamp_arm: Path,
 ) -> None:
-    """SC-004: the reader names the decision cell, and the unknown-decision rule never sees or quotes it."""
+    """SC-004: the reader names the decision cell and quotes it, and the unknown-decision rule never sees it."""
     set_row(lamp_arm, 2, "not_applicable", "", f"DR-4 {SECRET_MARKER}")
     findings = validate(lamp_arm)
     assert [shown(finding) for finding in findings] == [
         ("record.schema", "error", MATRIX, None, "/2/decision", None),
         ("verification.missing", "error", MATRIX, None, None, "REQ-003"),
     ]
-    assert all(SECRET_MARKER not in finding.model_dump_json() for finding in findings)
+    assert f'"DR-4 {SECRET_MARKER}"' in findings[0].message
+    assert SECRET_MARKER not in findings[1].model_dump_json()
 
 
 def test_csv_header_naming_decision_twice_names_the_decision_reference_check_as_skipped(

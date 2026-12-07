@@ -11,9 +11,8 @@ The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an
 ``pattern`` is an ECMAScript regular expression in both, NaN and Infinity are never valid numbers, and a string or
 object key that holds a lone surrogate is never valid I-JSON.
 
-A violation's ``public_pointer`` shows only the object keys that a schema which always applies declares, reached
-from the root through named ``properties``. Every other key is masked as ``*``: a map's keys, every key below a
-map key, and a key only an ``anyOf``/``oneOf`` branch declares. Array indices stay.
+A violation's ``pointer`` is the real location of the offending value. Its ``quote`` is the rejected value when
+that is a scalar, cut to ``QUOTE_MAX_CHARS``; an object or array is never quoted (spec 005, FR-082).
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from functools import cache, lru_cache
@@ -35,11 +35,15 @@ from jsonschema.exceptions import ValidationError, best_match
 from referencing import Registry, Resource
 from referencing._core import Resolver
 from referencing.exceptions import NoSuchResource, Unresolvable
-from referencing.jsonschema import DRAFT202012
+
+from .models.config.benchhand_schema import RecordSettings
 
 SCHEMA_SUFFIX = ".schema.json"
 I_JSON_RULE = "i-json"
 """The message of a violation for a string or key that holds a lone surrogate, which no schema keyword judges."""
+QUOTE_MAX_CHARS: int = RecordSettings.model_fields["quote_max_chars"].default
+"""The most characters of a violation's ``quote``: the contract default of ``record.quote_max_chars``, since this
+package reads no settings."""
 
 
 class ContractViolation(ValueError):
@@ -57,14 +61,13 @@ class ContractViolation(ValueError):
         holds it and a JSON pointer, such as ``…/record/common.schema.json#/$defs/revision/pattern``.
         ``""`` for a NaN or Infinity, or a string or key that isn't I-JSON."""
         self.message = message
-        """The validator's message. It may quote the instance, so a refusal that leaves the process uses
-        ``public_pointer``, ``schema_path`` and ``missing`` instead."""
+        """The validator's message. It can quote a whole object or array, so a refusal that leaves the process
+        uses ``pointer``, ``schema_path``, ``missing`` and ``quote`` instead."""
         self.missing = missing
         """For a ``required`` violation, the property the schema asks for and the instance lacks."""
-        self.public_pointer = pointer
-        """``pointer`` with every object key that the module's disclosure rule doesn't show, such as a key of a
-        map or any key below one, written as ``*``. Array indices stay. ``violations`` sets it;
-        a violation built elsewhere keeps ``pointer``."""
+        self.quote: str | None = None
+        """The rejected value, by :func:`quoted`: a scalar as JSON text cut to ``QUOTE_MAX_CHARS``; None for an
+        object, an array, or a value no schema keyword judged. ``violations`` sets it."""
 
 
 class UnknownSchemaError(LookupError):
@@ -127,7 +130,7 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
     the contracts generator. Nothing is cached for it."""
     catalog = _default_catalog() if registry is None else _catalog_of(registry)
     validator = _validator(schema_id) if registry is None else _validator_in(registry, schema_id)
-    boundary = _boundary_violation(schema_id, instance, catalog)
+    boundary = _boundary_violation(schema_id, instance)
     if boundary is not None:
         return [boundary]
     errors = list(validator.iter_errors(instance))
@@ -135,7 +138,7 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
         return []
     first = _best_match(errors, catalog)
     rest = [_best_match([error], catalog) for error in errors]
-    rest.sort(key=lambda error: _pointer(error.absolute_path))
+    rest.sort(key=lambda error: json_pointer(error.absolute_path))
     found: dict[tuple[str, str, str], ContractViolation] = {}
     for error in [first, *rest]:  # best_match of a oneOf error and of its own best branch can agree
         violation = _violation(schema_id, error, catalog)
@@ -410,120 +413,23 @@ def _lone_surrogate(value: Any) -> tuple[str | int, ...] | None:
     return _first(value, _holds_surrogate)
 
 
-def _with_public_pointer(
-    violation: ContractViolation, parts: Iterable[str | int], catalog: _Catalog
-) -> ContractViolation:
-    violation.public_pointer = redacted_pointer(violation.schema_id, parts, registry=catalog.registry)
-    return violation
-
-
-def _boundary_violation(schema_id: str, instance: Any, catalog: _Catalog) -> ContractViolation | None:
+def _boundary_violation(schema_id: str, instance: Any) -> ContractViolation | None:
     """The one violation of a value no schema keyword judges, which the schema must never see: a NaN or
-    Infinity, a string or key that holds a lone surrogate, or a container that isn't JSON."""
+    Infinity, a string or key that holds a lone surrogate, or a container that isn't JSON. It quotes nothing."""
     try:
         parts = _non_finite_number(instance)
         if parts is not None:
             message = "NaN and Infinity are not JSON numbers"
-            violation = ContractViolation(schema_id, _pointer(parts), "", message)
-            return _with_public_pointer(violation, parts, catalog)
+            return ContractViolation(schema_id, json_pointer(parts), "", message)
         parts = _lone_surrogate(instance)
     except _NotJson as refused:
         parts = refused.parts
     if parts is None:
         return None
-    violation = ContractViolation(schema_id, _pointer(parts), "", I_JSON_RULE)
-    return _with_public_pointer(violation, parts, catalog)
+    return ContractViolation(schema_id, json_pointer(parts), "", I_JSON_RULE)
 
 
 _Node = tuple[Any, Resolver]
-_UNION = ("anyOf", "oneOf")
-
-# The label pydantic writes into a location for the branch of a union it tried: a class name such as
-# BenchhandAuditEntryProvisional1, or a core-schema name such as str or function-after[check(), str].
-_PYDANTIC_UNION_LABEL = regress.Regex(r"^[A-Za-z_][A-Za-z0-9_-]*(\[.*\])?$", "u")
-
-
-def redacted_pointer(
-    schema_id: str,
-    parts: Iterable[str | int],
-    *,
-    registry: Registry | None = None,
-    union_labels: bool = False,
-) -> str:
-    """The JSON pointer of ``parts`` in an instance of the schema at ``schema_id``, with every object key written
-    as ``*`` unless a subschema that always applies at that depth names it under ``properties``: one reached
-    from the root through named ``properties``, array items, ``$ref`` and ``allOf`` alone, never through an
-    ``anyOf``/``oneOf`` branch or ``then``/``else``. The value schema of a map (``additionalProperties`` and
-    ``patternProperties``) counts as one that always applies below the map key, so a key it declares under
-    ``properties``, directly or through ``$ref``/``allOf``, prints (``/*/marker``). A map's own keys are
-    masked, and so is every key the value schema doesn't declare (owner decision A, bhn-mol-fvtx.3, over the
-    fail-closed ruling on #121).
-    It is an allow-list: a key only a branch names is masked, whatever the other branches take, since which
-    branch applies is unknown. Each ``$ref`` resolves in the scope of the schema that holds it, entering every
-    embedded ``$id`` on the way as the validator does; a key below a ``$ref`` that doesn't resolve, or below an
-    ``$id`` that is no string or isn't a valid URI, is masked (fail closed). Below a key no schema takes, every key is masked, since
-    the schema says nothing there. The one exception, only when ``union_labels`` says ``parts`` is a pydantic
-    location, is the label pydantic writes for a union's branch, which is not in the instance: it is masked,
-    and past it the walk stays at the union. An instance path holds no such label, so by default every
-    unmatched key clears the walk. Array indices stay. ``registry`` replaces the packaged contracts."""
-    nodes = _lookup((_registry() if registry is None else registry).resolver(), schema_id)
-    fixed = nodes
-    shown: list[str | int] = []
-    for part in parts:
-        leaves = _leaves(nodes)
-        always = _leaves(fixed, conjunctive=True)
-        if isinstance(part, int):
-            shown.append(part)
-            nodes, fixed = _items_at(leaves, part), _items_at(always, part)
-            continue
-        named, mapped, below = _key_in(leaves, part)
-        declared = any(part in schema.get("properties", {}) for schema, _ in always)
-        shown.append(part if declared else "*")
-        if named or mapped:
-            nodes, fixed = below, _key_in(always, part)[2]
-        elif not (union_labels and _is_union_label(leaves, part)):
-            nodes, fixed = [], []
-    return _pointer(shown)
-
-
-def _enter(resolver: Resolver, segments: tuple[str | int, ...], child: Any) -> list[_Node]:
-    """``child``, reached through ``segments`` from a schema in ``resolver``'s scope, with the resolver of its
-    own scope: referencing enters ``child``'s ``$id`` where ``segments`` make it a subresource, so a relative
-    ``$ref`` in ``child`` resolves as the validator resolves it. ``[]`` when that scope is unknown, an ``$id``
-    that is no string or isn't a valid URI, so nothing below ``child`` is trusted."""
-    if not isinstance(child, dict):
-        return [(child, resolver)]
-    if "$id" in child and not isinstance(child["$id"], str):
-        return []
-    subresource = DRAFT202012.create_resource(child)
-    try:
-        scope = DRAFT202012.maybe_in_subresource(
-            segments=segments, resolver=resolver, subresource=subresource
-        )
-    except ValueError:  # urllib refuses a malformed $id, such as one with an unclosed IPv6 bracket.
-        return []
-    return [(child, scope)]
-
-
-def _subschemas(schema: dict[str, Any], resolver: Resolver, keywords: tuple[str, ...]) -> list[_Node]:
-    """The subschemas ``schema`` holds under ``keywords``, each a list such as ``allOf``, in their own scope."""
-    return [
-        node
-        for keyword in keywords
-        for index, branch in enumerate(schema.get(keyword, []))
-        for node in _enter(resolver, (keyword, index), branch)
-    ]
-
-
-def _is_union_label(leaves: list[_Node], part: str) -> bool:
-    """Whether ``part``, which no schema at ``leaves`` takes as a key, is the label pydantic gives a branch of a
-    union there: the union is in ``leaves``, and ``part`` has a label's form or is a branch's tag value."""
-    branches = [branch for schema, resolver in leaves for branch in _subschemas(schema, resolver, _UNION)]
-    if not branches:
-        return False
-    if _PYDANTIC_UNION_LABEL.find(part) is not None:
-        return True
-    return any(part in _pinned_properties(branch, resolver).values() for branch, resolver in branches)
 
 
 def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
@@ -534,83 +440,6 @@ def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     except (Unresolvable, ValueError, AttributeError):
         return []
     return [(resolved.contents, resolved.resolver)]
-
-
-def _leaves(nodes: list[_Node], *, conjunctive: bool = False) -> list[_Node]:
-    """Every subschema that applies at the same place as ``nodes``, through references and combinators, each in
-    its own scope. ``conjunctive`` keeps only those that apply together: ``$ref`` and ``allOf``, not
-    alternatives."""
-    found: list[_Node] = []
-    seen: set[int] = set()
-    stack = list(nodes)
-    while stack:
-        schema, resolver = stack.pop()
-        if not isinstance(schema, dict) or id(schema) in seen:
-            continue
-        seen.add(id(schema))
-        found.append((schema, resolver))
-        if isinstance(schema.get("$ref"), str):
-            stack.extend(_lookup(resolver, schema["$ref"]))
-        stack.extend(_subschemas(schema, resolver, ("allOf",)))
-        if conjunctive:
-            continue
-        stack.extend(_subschemas(schema, resolver, _UNION))
-        for keyword in ("then", "else"):
-            stack.extend(_enter(resolver, (keyword,), schema[keyword]) if keyword in schema else [])
-    return found
-
-
-def _key_in(leaves: list[_Node], key: str) -> tuple[bool, bool, list[_Node]]:
-    """Whether a leaf names ``key`` under ``properties``, whether one takes it as an instance-defined key, and
-    the subschemas below it, each in its own scope. Neither decides whether ``key`` is shown, only where the
-    walk goes on."""
-    named = mapped = False
-    below: list[_Node] = []
-    for schema, resolver in leaves:
-        properties = schema.get("properties", {})
-        is_named = key in properties
-        taken = _map_value_schemas(schema, key, named=is_named)
-        if is_named:
-            named = True
-            below.extend(_enter(resolver, ("properties", key), properties[key]))
-        elif taken is not None:
-            mapped = True
-        for segments, subschema in taken or []:
-            below.extend(_enter(resolver, segments, subschema))
-    return named, mapped, below
-
-
-def _map_value_schemas(
-    schema: dict[str, Any], key: str, *, named: bool
-) -> list[tuple[tuple[str, ...], Any]] | None:
-    """The subschemas ``key`` meets in ``schema`` besides its own ``properties`` entry, each with the keywords
-    that reach it, or None when ``schema`` takes no such key. Every matching ``patternProperties`` schema
-    applies, named or not; ``additionalProperties`` only when neither a property nor a pattern takes ``key``."""
-    matched = [
-        (("patternProperties", pattern), subschema)
-        for pattern, subschema in schema.get("patternProperties", {}).items()
-        if _ecmascript_regex(pattern).find(key) is not None
-    ]
-    additional = schema.get("additionalProperties")
-    if matched or named:
-        return matched or None
-    if additional is False:
-        return None
-    if additional is not None:
-        return [(("additionalProperties",), additional)]
-    # An object schema without additionalProperties is open: any other key comes from the instance.
-    return [] if schema.get("type") == "object" or "properties" in schema else None
-
-
-def _items_at(leaves: list[_Node], index: int) -> list[_Node]:
-    below: list[_Node] = []
-    for schema, resolver in leaves:
-        prefix = schema.get("prefixItems", [])
-        if index < len(prefix):
-            below.extend(_enter(resolver, ("prefixItems", index), prefix[index]))
-        elif "items" in schema:
-            below.extend(_enter(resolver, ("items",), schema["items"]))
-    return below
 
 
 @cache
@@ -634,12 +463,13 @@ def _schema_files(directory: Traversable) -> Iterable[Traversable]:
 def _violation(schema_id: str, error: ValidationError, catalog: _Catalog) -> ContractViolation:
     violation = ContractViolation(
         schema_id=schema_id,
-        pointer=_pointer(error.absolute_path),
+        pointer=json_pointer(error.absolute_path),
         schema_path=_keyword_location(error, catalog),
         message=error.message,
         missing=_missing_property(error),
     )
-    return _with_public_pointer(violation, error.absolute_path, catalog)
+    violation.quote = quoted(error.instance)
+    return violation
 
 
 def _missing_property(error: ValidationError) -> str | None:
@@ -661,7 +491,7 @@ def _keyword_location(error: ValidationError, catalog: _Catalog) -> str:
     location = catalog.locations().get(id(error.schema))
     if location is None or not isinstance(error.validator, str):
         return ""
-    return location + _pointer([error.validator])
+    return location + json_pointer([error.validator])
 
 
 @cache
@@ -686,8 +516,23 @@ def _index_schema(node: Any, location: str, locations: dict[int, str]) -> None:
     else:
         return
     for key, child in children:
-        _index_schema(child, location + _pointer([key]), locations)
+        _index_schema(child, location + json_pointer([key]), locations)
 
 
-def _pointer(parts: Iterable[str | int]) -> str:
-    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def json_pointer(parts: Iterable[str | int]) -> str:
+    """The JSON pointer (RFC 6901) of ``parts``, the keys and indices from an instance's root; ``""`` for none. A
+    lone surrogate in a key is written as U+FFFD, so the pointer is I-JSON text that a finding can carry."""
+    text = "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+    return _SURROGATE.sub("\ufffd", text)
+
+
+def quoted(value: Any) -> str | None:
+    """``value`` as JSON text cut to ``QUOTE_MAX_CHARS``, ending in ``…`` when cut, for a finding to quote; None for
+    an object or an array, which a finding never quotes whole (spec 005, FR-082)."""
+    if isinstance(value, dict | list | tuple):
+        return None
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= QUOTE_MAX_CHARS else text[: QUOTE_MAX_CHARS - 1] + "…"

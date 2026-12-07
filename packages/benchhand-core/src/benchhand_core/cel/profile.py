@@ -35,7 +35,7 @@ from benchhand_contracts.models.cel.profile_schema import (
     BenchhandCelEnvironmentProfileManifestProvisional as EnvironmentProfile,
 )
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration
-from benchhand_contracts.validation import redacted_pointer, violations
+from benchhand_contracts.validation import json_pointer, violations
 from pydantic import JsonValue
 
 from benchhand_core.cel.findings import (
@@ -80,7 +80,7 @@ def _is_container(value: object) -> bool:
 
 class ProfileRefused(ValueError):
     """A manifest the digest refuses. ``finding`` is ``cel.profile.not_canonical``, which places the first value
-    outside the FR-009 subset by a redacted JSON pointer, or ``cel.limit.exceeded``, which names only the depth
+    outside the FR-009 subset by its JSON pointer, or ``cel.limit.exceeded``, which names only the depth
     bound. Neither quotes a value of the manifest."""
 
     def __init__(self, finding: Finding) -> None:
@@ -107,8 +107,8 @@ def profile_digest(manifest: JsonValue, path: str, max_json_depth: int = MAX_JSO
 @dataclass(frozen=True)
 class _Member:
     """A value met on the scan: its path, whether it is an object member and under which key, and its nesting
-    level, counted in containers. A key that isn't a string is ``*`` in ``parts``, so no raw key reaches
-    ``redacted_pointer``, which would read an integer key as an array index and show it."""
+    level, counted in containers. A key that isn't an ASCII string is ``*`` in ``parts``: a pointer would read
+    an integer key as an array index, and the finding keeps to the subset it refuses."""
 
     parts: tuple[str | int, ...]
     has_key: bool
@@ -119,7 +119,7 @@ class _Member:
 
 @dataclass(frozen=True)
 class _Outside:
-    """The first value outside the subset: its redacted pointer and what it is, in fixed text."""
+    """The first value outside the subset: its pointer and what it is, in fixed text."""
 
     pointer: str
     reason: str
@@ -180,7 +180,8 @@ def _children(member: _Member) -> list[_Member]:
 
 
 def _segment(key: object) -> str:
-    return key if type(key) is str else "*"
+    """``key`` as a pointer segment; a key outside the subset, which the finding refuses, is ``*``."""
+    return key if type(key) is str and key.isascii() else "*"
 
 
 def _key_outside_subset(member: _Member) -> _Outside | None:
@@ -209,7 +210,7 @@ def _value_outside_subset(member: _Member) -> _Outside | None:
 
 
 def _pointer(member: _Member) -> str:
-    return redacted_pointer(PROFILE_SCHEMA_ID, member.parts)
+    return json_pointer(member.parts)
 
 
 # --- the packaged profile of a scope (FR-023, FR-038) -----------------------------------------------------
@@ -310,7 +311,7 @@ def read_scope_declaration(
     document = _parsed(_read_bounded(root, file, scope, max_artifact_bytes), scope, file, "declaration")
     found = violations(SCOPE_DECLARATION_SCHEMA_ID, document)
     if found:
-        at = found[0].public_pointer or "/"
+        at = found[0].pointer or "/"
         message = f"the declaration breaks its contract Cel.Scope.ScopeDeclaration at {at}"
         raise _refused(PROFILE_INVALID, scope, file, message)
     declaration = ScopeDeclaration.model_validate(document)
@@ -433,7 +434,7 @@ def _option_refusal(name: object, value: object, scope: str, file: str) -> Findi
 def _validated(document: JsonValue, scope: str, file: str) -> EnvironmentProfile:
     found = violations(PROFILE_SCHEMA_ID, document)
     if found:
-        at = found[0].public_pointer or "/"
+        at = found[0].pointer or "/"
         raise _refused(PROFILE_INVALID, scope, file, f"the manifest breaks its contract Cel.Profile at {at}")
     manifest = EnvironmentProfile.model_validate(document)
     if manifest.name != scope:

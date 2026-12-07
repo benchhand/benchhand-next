@@ -178,7 +178,8 @@ packages/benchhand-core/src/benchhand_core/record/
 packages/benchhand-core/tests/record/
 ├── test_units.py, test_identity.py, test_fidelity.py, test_calibration_select.py,
 │   test_manifest_hash.py, test_parameters.py, test_annotations.py, test_record_transaction.py,
-│   test_save_document_text.py, test_print_settings.py, test_url_credentials.py, test_work_limits.py
+│   test_save_document_text.py, test_print_settings.py, test_work_limits.py
+│   (test_url_credentials.py: removed with record.url_credentials, security cut S19)
 └── profile/test_questions.py, test_record.py, test_check.py, test_conflicts.py
 
 packages/benchhand-contracts/tests/test_validation.py      # x-dimension cases added

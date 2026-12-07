@@ -407,7 +407,7 @@ writes it through a temporary file and a rename.
 - **No free text in the profile input** (FR-082): each answer takes its field's enum, boolean or number
   (`contracts/record/product.tsp:225` to `:300`), and the decision id its `DR-###` pattern. A string where a field
   takes none, such as a pasted credential, is refused as `record.schema` at the answer's pointer. The refusal
-  quotes nothing, and the recording writes nothing.
+  may quote the rejected string, cut to the quote bound, and the recording writes nothing.
 
 ### Calibration selection result
 

@@ -112,7 +112,7 @@ def test_invalid_text_is_refused_with_a_located_finding_before_any_write(root: P
 
     [finding] = caught.value.findings()
     assert (finding.path, finding.pointer) == (documents.PRODUCT.path, "/units")
-    assert "furlongs" not in finding.message
+    assert finding.message.startswith("the value doesn't match the field's rule: \"furlongs\" (record/")
     assert files_under(root) == before
 
 

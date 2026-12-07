@@ -111,16 +111,11 @@ def _uv_manifest(**environment: Any) -> dict[str, Any]:
 
 
 def test_a_oneof_tie_descends_into_the_branch_that_its_kind_const_picks() -> None:
-    # lock is in both the uv and the freecad branch, so best_match alone ties them and stops at the oneOf. Only
-    # branches declare lock and path, so the public pointer masks them.
+    # lock is in both the uv and the freecad branch, so best_match alone ties them and stops at the oneOf.
     manifest = _uv_manifest(lock={"path": "../requirements.txt", "sha256": "0" * 64})
     found = violations(MANIFEST_ID, manifest)
-    assert [(violation.pointer, violation.public_pointer, violation.schema_path) for violation in found] == [
-        (
-            "/environment/lock/path",
-            "/environment/*/*",
-            f"{CONTRACTS}common/finding.schema.json#/$defs/ProjectPath/not",
-        )
+    assert [(violation.pointer, violation.schema_path) for violation in found] == [
+        ("/environment/lock/path", f"{CONTRACTS}common/finding.schema.json#/$defs/ProjectPath/not")
     ]
 
 
@@ -172,11 +167,8 @@ def synthetic(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[dict[str, A
     validation._schema_locations.cache_clear()
 
 
-def _found(schema_id: str, instance: Any) -> list[tuple[str, str, str]]:
-    return [
-        (violation.pointer, violation.public_pointer, violation.schema_path)
-        for violation in violations(schema_id, instance)
-    ]
+def _found(schema_id: str, instance: Any) -> list[tuple[str, str]]:
+    return [(violation.pointer, violation.schema_path) for violation in violations(schema_id, instance)]
 
 
 def _tagged(tags: dict[str, Any]) -> dict[str, Any]:
@@ -192,18 +184,18 @@ def test_a_oneof_with_a_false_branch_and_no_discriminator_is_reported_at_the_one
     synthetic: Callable[[dict[str, Any]], str],
 ) -> None:
     schema_id = synthetic({"oneOf": [False, {"required": ["x"]}]})
-    assert _found(schema_id, {}) == [("", "", f"{SYNTHETIC}#/oneOf")]
+    assert _found(schema_id, {}) == [("", f"{SYNTHETIC}#/oneOf")]
 
 
 def test_consts_equal_as_json_numbers_pick_no_branch(synthetic: Callable[[dict[str, Any]], str]) -> None:
     # JSON Schema reads 1 and 1.0 as one value, so the tag v doesn't tell the branches apart.
     schema_id = synthetic({"oneOf": [_tagged({"v": 1}), _tagged({"v": 1.0})]})
-    assert _found(schema_id, {"v": 1, "n": {"m": 7}}) == [("", "", f"{SYNTHETIC}#/oneOf")]
+    assert _found(schema_id, {"v": 1, "n": {"m": 7}}) == [("", f"{SYNTHETIC}#/oneOf")]
 
 
 def test_tags_that_pick_different_branches_pick_none(synthetic: Callable[[dict[str, Any]], str]) -> None:
     schema_id = synthetic({"oneOf": [_tagged({"a": "x", "b": "y"}), _tagged({"a": "z", "b": "w"})]})
-    assert _found(schema_id, {"a": "x", "b": "w", "n": {"m": 7}}) == [("", "", f"{SYNTHETIC}#/oneOf")]
+    assert _found(schema_id, {"a": "x", "b": "w", "n": {"m": 7}}) == [("", f"{SYNTHETIC}#/oneOf")]
 
 
 def test_tags_that_together_pick_one_branch_descend_into_it(
@@ -211,15 +203,14 @@ def test_tags_that_together_pick_one_branch_descend_into_it(
 ) -> None:
     schema_id = synthetic({"oneOf": [_tagged({"a": "x", "b": "y"}), _tagged({"a": "x", "b": "w"})]})
     assert _found(schema_id, {"a": "x", "b": "w", "n": {"m": 7}}) == [
-        ("/n/m", "/*/*", f"{SYNTHETIC}#/oneOf/1/properties/n/properties/m/type")
+        ("/n/m", f"{SYNTHETIC}#/oneOf/1/properties/n/properties/m/type")
     ]
 
 
-def test_a_map_key_in_the_branch_a_discriminator_picks_is_redacted(
+def test_a_map_key_in_the_branch_a_discriminator_picks_is_in_the_pointer(
     synthetic: Callable[[dict[str, Any]], str],
 ) -> None:
-    # Each branch gets its own entries dict: a violation's schema_path is found by the subschema's identity. Only
-    # the branches declare entries, so it is masked with the map key below it.
+    # Each branch gets its own entries dict: a violation's schema_path is found by the subschema's identity.
     branches = [
         {
             "type": "object",
@@ -232,11 +223,7 @@ def test_a_map_key_in_the_branch_a_discriminator_picks_is_redacted(
     ]
     schema_id = synthetic({"oneOf": branches})
     assert _found(schema_id, {"kind": "a", "entries": {"hidden~/key": "bad"}}) == [
-        (
-            "/entries/hidden~0~1key",
-            "/*/*",
-            f"{SYNTHETIC}#/oneOf/0/properties/entries/additionalProperties/type",
-        )
+        ("/entries/hidden~0~1key", f"{SYNTHETIC}#/oneOf/0/properties/entries/additionalProperties/type")
     ]
 
 
@@ -261,27 +248,6 @@ def test_violations_with_an_explicit_registry_judge_its_schemas_and_leave_the_de
     assert [v.message for v in violations(text, "\ud800", registry=fresh)] == [validation.I_JSON_RULE]
     assert violations(text, "words") == []
     assert [v.schema_path for v in violations(text, 7)] == [f"{common}#/$defs/text/type"]
-
-
-def test_violations_with_an_explicit_registry_redact_a_nested_dynamic_key() -> None:
-    """The redactor reads the explicit registry: a map key is written as *, a key the map's value schema
-    declares stays (owner decision A, bhn-mol-fvtx.3), and a declared property above the map stays."""
-    nested = {
-        "type": "object",
-        "properties": {
-            "groups": {
-                "type": "object",
-                "additionalProperties": {"type": "object", "properties": {"n": {"type": "integer"}}},
-            }
-        },
-    }
-    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(nested)))
-    (found,) = violations(SYNTHETIC, {"groups": {"private-key": {"n": "x"}}}, registry=fresh)
-    assert (found.pointer, found.public_pointer, found.schema_path) == (
-        "/groups/private-key/n",
-        "/groups/*/n",
-        f"{SYNTHETIC}#/properties/groups/additionalProperties/properties/n/type",
-    )
 
 
 def test_compiled_patterns_are_cached_within_a_bound() -> None:
@@ -359,302 +325,24 @@ def test_root_schema_id_of_a_part_of_a_contract_is_none() -> None:
     assert validation.root_schema_id(f"{SETTINGS_ID}#/$defs/PinnedManifest") is None
 
 
-def _redacted(schema: dict[str, Any], *parts: str | int, union_labels: bool = False) -> str:
-    document = _synthetic_document(schema)
-    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(document))
-    return validation.redacted_pointer(SYNTHETIC, parts, registry=fresh, union_labels=union_labels)
-
-
-def test_an_allof_conjunct_that_declares_a_key_keeps_it_while_a_map_key_stays_masked() -> None:
-    """The envelope pattern: one conjunct declares ``job``, another is open and carries a map."""
-    schema = {
-        "allOf": [
-            {
-                "type": "object",
-                "properties": {"job": {"type": "object", "properties": {"error": {"type": "string"}}}},
-            },
-            {
-                "type": "object",
-                "properties": {"tags": {"type": "object", "additionalProperties": {"type": "string"}}},
-            },
-        ]
-    }
-    assert _redacted(schema, "job", "error") == "/job/error"
-    assert _redacted(schema, "tags", "customer-secret") == "/tags/*"
-    assert _redacted(schema, "customer-secret") == "/*"
-
-
-def test_a_key_open_in_one_oneof_branch_and_named_in_another_is_still_masked() -> None:
-    """Which branch applies is unknown, so the key may be the instance's: fail closed."""
-    schema = {
-        "oneOf": [
-            {"type": "object", "properties": {"kind": {"type": "string"}}},
-            {"type": "object"},
-        ]
-    }
-    assert _redacted(schema, "kind") == "/*"
-
-
-def test_a_key_under_an_unresolvable_ref_is_masked() -> None:
-    assert _redacted({"allOf": [{"$ref": "#/$defs/missing"}]}, "job") == "/*"
-
-
-def _branches_split_on(key: str) -> dict[str, Any]:
-    """Two alternatives for an object with ``key``: one names ``secret`` under it, the other takes any key there."""
-    named = {"type": "object", "properties": {"secret": {"type": "string"}}}
-    open_map = {"type": "object", "additionalProperties": {"type": "string"}}
-    return {
-        "oneOf": [
-            {"type": "object", "properties": {key: named}},
-            {"type": "object", "properties": {key: open_map}},
-        ]
-    }
-
-
-def test_a_key_one_branch_below_a_property_names_and_another_maps_is_masked() -> None:
-    """The branch is chosen a level up, so under the other branch the key is the instance's own; only the
-    branches declare ``p``, so it is masked too."""
-    schema = {"type": "object", "properties": {"wrap": _branches_split_on("p")}}
-    assert _redacted(schema, "wrap", "p", "secret") == "/wrap/*/*"
-
-
-def test_a_key_one_branch_in_an_array_item_names_and_another_maps_is_masked() -> None:
-    schema = {"type": "object", "properties": {"list": {"type": "array", "items": _branches_split_on("p")}}}
-    assert _redacted(schema, "list", 0, "p", "secret") == "/list/0/*/*"
-
-
-def test_a_key_a_conjunct_below_a_property_declares_is_kept() -> None:
-    open_map = {"type": "object", "additionalProperties": {"type": "string"}}
-    declares = {"type": "object", "properties": {"job": {"type": "string"}}}
-    schema = {
-        "type": "object",
-        "properties": {"list": {"type": "array", "items": {"allOf": [declares, open_map]}}},
-    }
-    assert _redacted(schema, "list", 0, "job") == "/list/0/job"
-    assert _redacted(schema, "list", 0, "other") == "/list/0/*"
-
-
-def test_below_a_key_no_schema_takes_every_key_is_masked() -> None:
-    """The schema says nothing below the key, so a deeper key can't be matched to a declaration higher up."""
-    schema = {"type": "object", "properties": {"name": {"type": "string"}}, "additionalProperties": False}
-    assert _redacted(schema, "unknown", "name") == "/*/*"
-
-
-def test_a_pydantic_union_tag_keeps_the_walk_at_the_union() -> None:
-    """Pydantic puts the branch's class name in a location; past it the walk stays at the union, where a key
-    declared beside the union is shown and a key only its branches declare is masked."""
-    branch = {"type": "object", "properties": {"zone": {"type": "string"}}, "additionalProperties": False}
-    schema = {
-        "type": "object",
-        "properties": {"time": {"type": "string"}},
-        "additionalProperties": False,
-        "oneOf": [branch, {**branch, "required": ["zone"]}],
-    }
-    assert _redacted(schema, "BenchhandEntry1", "time", union_labels=True) == "/*/time"
-    assert _redacted(schema, "BenchhandEntry1", "zone", union_labels=True) == "/*/*"
-    assert _redacted(schema, "not a tag", "time", union_labels=True) == "/*/*"
-
-
-def test_in_an_instance_path_a_label_shaped_key_under_a_union_clears_the_walk() -> None:
-    """An instance path holds no pydantic label, so a key no schema takes is the instance's own, however it
-    looks, and a key below it can't be matched to a declaration at the union's depth."""
-    schema = {
-        "type": "object",
-        "properties": {"name": {"type": "string"}},
-        "additionalProperties": False,
-        "oneOf": [{"required": ["name"]}, {"required": ["name"]}],
-    }
-    assert _redacted(schema, "Unknown1", "name") == "/*/*"
-    assert _redacted(schema, "Unknown1", "name", union_labels=True) == "/*/name"
-
-
-def test_a_violation_below_a_key_branches_split_on_has_the_key_masked_in_its_public_pointer() -> None:
-    """The public pointer the validation middleware copies into a finding and its message. The tag picks the
-    branch that maps keys under ``p``; the other branch names ``secret`` there, so the key stays masked, and so
-    does ``p``, which only the branches declare."""
-    named = {"type": "object", "properties": {"secret": {"type": "string"}}}
-    open_map = {"type": "object", "additionalProperties": {"type": "string"}}
-    wrap = {
-        "oneOf": [
-            {"type": "object", "properties": {"kind": {"const": "named"}, "p": named}},
-            {"type": "object", "properties": {"kind": {"const": "open"}, "p": open_map}},
-        ]
-    }
-    schema = {"type": "object", "properties": {"wrap": wrap}}
-    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
-    (found,) = violations(SYNTHETIC, {"wrap": {"kind": "open", "p": {"secret": 7}}}, registry=fresh)
-    assert found.public_pointer == "/wrap/*/*"
-
-
-def _named_or_implicitly_open(name: str) -> dict[str, Any]:
-    """Two alternatives: one names ``name`` under ``properties``; the other asks only for ``id``, so with no
-    ``type``, ``properties`` or ``additionalProperties`` it takes any other key, ``name`` included."""
-    return {"anyOf": [{"type": "object", "properties": {name: {"type": "string"}}}, {"required": ["id"]}]}
-
-
-def test_a_key_only_a_branch_names_is_masked_when_another_branch_is_implicitly_open() -> None:
-    schema = {"type": "object", "properties": {"wrap": _named_or_implicitly_open("secret")}}
-    assert _redacted(schema, "wrap", "secret") == "/wrap/*"
-
-
-def test_a_violation_under_a_key_only_a_branch_names_has_the_key_masked_in_its_public_pointer() -> None:
-    schema = {"type": "object", "properties": {"wrap": _named_or_implicitly_open("secret")}}
-    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
-    (found,) = violations(SYNTHETIC, {"wrap": {"id": 1, "secret": float("nan")}}, registry=fresh)
-    assert found.public_pointer == "/wrap/*"
-
-
-def test_a_key_only_a_branch_behind_a_ref_in_an_allof_names_is_masked() -> None:
-    schema = {
-        "type": "object",
-        "properties": {"wrap": {"allOf": [{"$ref": "#/$defs/Tagged"}]}},
-        "$defs": {"Tagged": _named_or_implicitly_open("secret")},
-    }
-    assert _redacted(schema, "wrap", "secret") == "/wrap/*"
-
-
-def _two_parts() -> dict[str, Any]:
-    """Two schemas a relative ``part.schema.json`` can mean: one beside the root, which declares ``secret``,
-    and one beside an embedded resource, an open map that declares only ``shown``."""
-    return {
-        "type": "object",
-        "properties": {
-            "outer": {"$ref": "part.schema.json"},
-            "inner": {"$id": "embedded/inner.schema.json", "$ref": "part.schema.json"},
-        },
-        "$defs": {
-            "RootPart": {
-                "$id": "part.schema.json",
-                "type": "object",
-                "properties": {"secret": {"type": "string"}},
-            },
-            "EmbeddedPart": {
-                "$id": "embedded/part.schema.json",
-                "type": "object",
-                "properties": {"shown": {"type": "string"}},
-                "additionalProperties": {"type": "string"},
-            },
-        },
-    }
-
-
-def test_a_relative_ref_resolves_against_the_embedded_id_in_scope() -> None:
-    """Under ``inner`` the reference means the embedded open map, so ``secret`` there is a map key."""
-    assert _redacted(_two_parts(), "outer", "secret") == "/outer/secret"
-    assert _redacted(_two_parts(), "inner", "secret") == "/inner/*"
-    assert _redacted(_two_parts(), "inner", "shown") == "/inner/shown"
-
-
-def test_a_violation_under_an_embedded_resource_has_its_map_key_masked_in_its_public_pointer() -> None:
-    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(_two_parts())))
-    (found,) = violations(SYNTHETIC, {"inner": {"secret": 7}}, registry=fresh)
-    assert found.pointer == "/inner/secret"
-    assert found.public_pointer == "/inner/*"
-
-
-def test_below_an_id_that_is_no_string_every_key_is_masked() -> None:
-    """The scope a relative reference would resolve in is unknown there, so nothing below is trusted."""
-    schema = {
-        "type": "object",
-        "properties": {"inner": {"$id": 5, "properties": {"name": {"type": "string"}}}},
-    }
-    assert _redacted(schema, "inner", "name") == "/inner/*"
-
-
-def _map_of_marked(keyword: str) -> dict[str, Any]:
-    """An object whose values, under ``keyword``, are objects an ``allOf`` conjunct declares ``marker`` in."""
-    value = {"allOf": [{"type": "object", "properties": {"marker": {"type": "string"}}}]}
-    if keyword == "patternProperties":
-        return {"type": "object", "patternProperties": {"^": value}}
-    return {"type": "object", "additionalProperties": value}
-
-
-@pytest.mark.parametrize("keyword", ["additionalProperties", "patternProperties"])
-def test_a_violation_below_a_map_key_prints_a_key_the_value_schema_declares(keyword: str) -> None:
-    """Owner decision A (bhn-mol-fvtx.3): the value schema's allOf conjunct declares ``marker``, so it prints;
-    the map key, which the instance picks, stays masked."""
-    fresh = Registry().with_resource(
-        SYNTHETIC, Resource.from_contents(_synthetic_document(_map_of_marked(keyword)))
-    )
-    (found,) = violations(SYNTHETIC, {"k": {"marker": 7}}, registry=fresh)
-    assert found.pointer == "/k/marker"
-    assert found.public_pointer == "/*/marker"
-
-
-@pytest.mark.parametrize("keyword", ["additionalProperties", "patternProperties"])
-def test_a_key_the_map_value_schema_does_not_declare_stays_masked(keyword: str) -> None:
-    schema = _map_of_marked(keyword)
-    assert _redacted(schema, "private-key", "marker") == "/*/marker"
-    assert _redacted(schema, "marker", "other") == "/*/*"
-    assert _redacted(schema, "marker") == "/*"
-
-
-def test_a_pattern_value_schema_applies_to_a_key_that_properties_also_names() -> None:
-    """The validator applies every matching pattern next to the named property, so the walk must too."""
-    schema = {
-        "type": "object",
-        "properties": {"known": True},
-        "patternProperties": {"^": {"properties": {"marker": {"type": "string"}}}},
-    }
-    assert _redacted(schema, "known", "marker") == "/known/marker"
-    assert _redacted(schema, "instance-key", "marker") == "/*/marker"
-    assert _redacted(schema, "known", "other") == "/known/*"
-
-
-def test_a_key_only_a_branch_of_a_map_value_schema_declares_stays_masked() -> None:
-    value = {"oneOf": [{"type": "object", "properties": {"marker": {"type": "string"}}}, {"type": "object"}]}
-    schema = {"type": "object", "additionalProperties": value}
-    assert _redacted(schema, "k", "marker") == "/*/*"
-
-
-def test_a_malformed_id_in_an_unused_anyof_branch_leaves_the_real_finding() -> None:
-    """Entering that branch's scope fails, so the branch is dropped from the walk instead of raising."""
-    schema = {
-        "type": "object",
-        "properties": {"n": {"type": "string"}},
-        # The validator stops at the first branch that matches, so it never enters the malformed one.
-        "anyOf": [True, {"$id": "http://[malformed"}],
-    }
-    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
-    (found,) = violations(SYNTHETIC, {"n": 7}, registry=fresh)
-    assert (found.public_pointer, found.schema_path) == ("/n", f"{SYNTHETIC}#/properties/n/type")
-
-
-@pytest.mark.parametrize("ref", ["#/$defs/text/0", "#/$defs/number/x"])
-def test_a_key_under_a_ref_that_traverses_a_scalar_is_masked(ref: str) -> None:
-    schema = {"type": "object", "properties": {"a": {"$ref": ref}}, "$defs": {"text": "str", "number": 5}}
-    assert _redacted(schema, "a", "k") == "/a/*"
-
-
-def test_a_key_under_a_ref_into_a_schema_whose_id_is_no_string_is_masked() -> None:
-    schema = {
-        "type": "object",
-        "properties": {"a": {"$ref": "#/$defs/odd/properties/k"}},
-        "$defs": {"odd": {"$id": 5, "properties": {"k": {"properties": {"name": {"type": "string"}}}}}},
-    }
-    assert _redacted(schema, "a", "name") == "/a/*"
-
-
 # A recursive YAML alias builds a list or mapping that holds itself. No JSON text can write one, so the walk
 # that runs before the schema refuses it with the i-json rule at the container that repeats its ancestor.
 COMMON_ID = f"{CONTRACTS}record/common.schema.json"  # its root accepts any JSON value
 
 
 @pytest.mark.parametrize(
-    ("text", "pointer", "public_pointer"),
-    [("- &loop [*loop]", "/0/0", "/0/0"), ("a: &loop {b: *loop}", "/a/b", "/*/*")],
+    ("text", "pointer"),
+    [("- &loop [*loop]", "/0/0"), ("a: &loop {b: *loop}", "/a/b")],
     ids=["list", "mapping"],
 )
-def test_a_container_that_holds_itself_is_refused_not_walked_forever(
-    text: str, pointer: str, public_pointer: str
-) -> None:
+def test_a_container_that_holds_itself_is_refused_not_walked_forever(text: str, pointer: str) -> None:
     instance = yaml.safe_load(text)
     (found,) = violations(COMMON_ID, instance)
-    assert (found.pointer, found.public_pointer, found.schema_path, found.message) == (
+    assert (found.pointer, found.schema_path, found.message, found.quote) == (
         pointer,
-        public_pointer,
         "",
         validation.I_JSON_RULE,
+        None,
     )
     with pytest.raises(ContractViolation, match="i-json"):
         validate(COMMON_ID, instance)
@@ -692,28 +380,66 @@ def test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_
 # refused with the i-json rule at the container, before a permissive schema could accept it or the walk could miss
 # an edge through it.
 @pytest.mark.parametrize(
-    ("text", "pointer", "public_pointer"),
+    ("text", "pointer"),
     [
-        ("a: &loop !!omap [k: *loop]", "/a/0", "/*/0"),
-        ("a: &loop !!pairs [k: *loop]", "/a/0", "/*/0"),
-        ("a: !!set {k}", "/a", "/*"),
-        ("a: [1, {null: &loop [*loop]}]", "/a/1", "/*/1"),
-        ("a: {1: &loop [*loop]}", "/a", "/*"),
-        ("a: {true: x}", "/a", "/*"),
-        ("a: !!binary YQ==", "/a", "/*"),
+        ("a: &loop !!omap [k: *loop]", "/a/0"),
+        ("a: &loop !!pairs [k: *loop]", "/a/0"),
+        ("a: !!set {k}", "/a"),
+        ("a: [1, {null: &loop [*loop]}]", "/a/1"),
+        ("a: {1: &loop [*loop]}", "/a"),
+        ("a: {true: x}", "/a"),
+        ("a: !!binary YQ==", "/a"),
     ],
     ids=["omap-cycle", "pairs-cycle", "set", "null-key", "integer-key", "boolean-key", "binary"],
 )
-def test_a_container_json_cannot_write_is_refused_at_the_container(
-    text: str, pointer: str, public_pointer: str
-) -> None:
+def test_a_container_json_cannot_write_is_refused_at_the_container(text: str, pointer: str) -> None:
     instance = yaml.safe_load(text)
     (found,) = violations(COMMON_ID, instance)
-    assert (found.pointer, found.public_pointer, found.schema_path, found.message) == (
+    assert (found.pointer, found.schema_path, found.message, found.quote) == (
         pointer,
-        public_pointer,
         "",
         validation.I_JSON_RULE,
+        None,
     )
     with pytest.raises(ContractViolation, match="i-json"):
         validate(COMMON_ID, instance)
+
+
+def _string_fields() -> Registry:
+    schema = {"type": "object", "properties": {name: {"type": "string"} for name in ("a", "b", "c")}}
+    return Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
+
+
+def test_a_rejected_scalar_is_quoted_cut_to_the_quote_bound() -> None:
+    long_value = 7 * 10**200  # a number's JSON text longer than the bound
+    (short,) = violations(SYNTHETIC, {"a": 7}, registry=_string_fields())
+    (cut,) = violations(SYNTHETIC, {"a": long_value}, registry=_string_fields())
+    assert (short.pointer, short.quote) == ("/a", "7")
+    expected = str(long_value)[: validation.QUOTE_MAX_CHARS - 1] + "…"
+    assert (cut.pointer, cut.quote) == ("/a", expected)
+    assert len(expected) == validation.QUOTE_MAX_CHARS == 120
+
+
+def test_a_rejected_object_or_array_is_never_quoted_and_its_pointer_is_named() -> None:
+    instance = {"a": {"k": "example-value"}, "b": ["example-value"], "c": True}
+    found = violations(SYNTHETIC, instance, registry=_string_fields())
+    assert {(violation.pointer, violation.quote) for violation in found} == {
+        ("/a", None),
+        ("/b", None),
+        ("/c", "true"),
+    }
+
+
+def test_a_pointer_names_every_key_as_the_instance_holds_it() -> None:
+    schema = {
+        "type": "object",
+        "additionalProperties": {"type": "object", "properties": {"n": {"type": "integer"}}},
+    }
+    fresh = Registry().with_resource(SYNTHETIC, Resource.from_contents(_synthetic_document(schema)))
+    (found,) = violations(SYNTHETIC, {"example~key/x": {"n": "example-value"}}, registry=fresh)
+    assert (found.pointer, found.quote) == ("/example~0key~1x/n", '"example-value"')
+
+
+def test_json_pointer_writes_a_lone_surrogate_in_a_key_as_the_replacement_character() -> None:
+    (found,) = violations(f"{CONTRACTS}record/common.schema.json", {"k\ud800": 1})
+    assert (found.pointer, found.message) == ("/k\ufffd", validation.I_JSON_RULE)
