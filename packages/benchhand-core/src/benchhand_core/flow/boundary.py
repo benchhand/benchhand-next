@@ -250,7 +250,7 @@ def _settle_records(
     """Settle a record journal under the held lock and give what it restored; a refusal raises
     `JournalRefusedError`."""
     try:
-        return tuple(settle_journal(at.fd, at.path, lock, limits))
+        return tuple(settle_journal(at.path, lock, limits))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
 
@@ -455,7 +455,7 @@ class WriteBoundary:
                 except Exception as failure:
                     raise SnapshotReadError(failure, recovery, records) from failure
             parent = last_settled(commit_states(at))
-            state = ReadState(files, parent, next_decision_id(at.fd), recovery, records)
+            state = ReadState(files, parent, next_decision_id(at.path), recovery, records)
             session = WriteSession(bound, state, lock)
             try:
                 yield session
@@ -467,7 +467,7 @@ class WriteBoundary:
         and report the commit's. A lock wait that runs out raises `storage.busy`, and a record journal that can't
         be restored its `RecordTransactionError`; the commit is then left as it is."""
         with project_anchor(self.root) as at, record_lock(at.path, busy_code=BUSY) as lock:
-            settle_journal(at.fd, at.path, lock, self.journal_limits)
+            settle_journal(at.path, lock, self.journal_limits)
             return dataclasses.replace(self, root=at)._recover()
 
     def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:

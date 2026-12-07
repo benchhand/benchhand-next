@@ -779,8 +779,8 @@ def _plain_or_absent(folder: int, name: str, shown: tuple[str, ...]) -> None:
 
 
 def _replace_in(chain: _Chain, name: str, shown: tuple[str, ...], data: bytes) -> None:
-    """Record store's `_replace_through`, on bytes: the target must be a regular file or absent, and keeps its
-    mode; the temporary file is private until the rename."""
+    """Replace `name` in the held folder `chain` by `data`: the target must be a regular file or absent, and keeps
+    its mode; the temporary file is private until the rename."""
     mode = _target_mode(chain.fd, name, shown)
     chain.check()
     temporary = f".{name}.{secrets.token_hex(8)}.tmp"

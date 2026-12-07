@@ -46,6 +46,19 @@ def sync_folder(folder: Path) -> None:
         os.close(fd)
 
 
+def sync_folder_if_openable(folder: Path) -> None:
+    """Flush the folder `folder` as `sync_folder` does, unless the user can't open it (EACCES or EPERM: one they
+    can search but not read), which is skipped. Once it is open, any flush error raises."""
+    try:
+        fd = os.open(folder, _FOLDER)
+    except PermissionError:
+        return
+    try:
+        _sync(fd)
+    finally:
+        os.close(fd)
+
+
 def _write_all(fd: int, data: bytes) -> None:
     view = memoryview(data)
     while view:

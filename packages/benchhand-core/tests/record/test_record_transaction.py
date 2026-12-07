@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
+import fcntl
 import json
 import os
 import select
@@ -56,17 +57,17 @@ from pathlib import Path
 from benchhand_core.record import store
 
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
-real = store._replace_through
+real = store._write_target
 stopped = []
 
-def replaced_then_wait(fds, folders, name, path, text):
-    real(fds, folders, name, path, text)
+def replaced_then_wait(root, path, text):
+    real(root, path, text)
     if not stopped and path.startswith(plan["stop_after"]):
         stopped.append(path)
         print("stopped", flush=True)
         sys.stdin.read()
 
-store._replace_through = replaced_then_wait
+store._write_target = replaced_then_wait
 
 def decision(decision_id):
     source = store.read_decision(root, plan["source"])
@@ -252,19 +253,20 @@ def test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file(
     decision = record.decisions["DR-004"]
     record.decisions["DR-004"] = dataclasses.replace(decision, body=f"{decision.body}\nA later note.\n")
     before = record_files(lamp_arm)
-    real = store._replace_through
+    real = store.write_atomic
     written: list[str] = []
 
-    def replace(fds: list[int], folders: list[str], name: str, path: str, text: str | bytes) -> None:
+    def replace(target: Path, data: bytes) -> None:
+        path = target.relative_to(lamp_arm.resolve()).as_posix()
         if path.startswith(f"{documents.DESIGN}/"):
             written.append(path)
             if len(written) == failing:
                 if landed:
-                    real(fds, folders, name, path, text)
+                    real(target, data)
                 raise OSError(errno.ENOSPC, f"the disk at {lamp_arm} is full")
-        real(fds, folders, name, path, text)
+        real(target, data)
 
-    monkeypatch.setattr(store, "_replace_through", replace)
+    monkeypatch.setattr(store, "write_atomic", replace)
 
     with pytest.raises(RecordError) as caught:
         store.save_record(lamp_arm, record)
@@ -628,15 +630,15 @@ def test_a_transaction_that_only_starts_after_the_first_file_gives_it_open_or_th
     old = pair_of(store.read_record(lamp_arm))
     texts = changed_pair(lamp_arm)
     started, release = threading.Event(), threading.Event()
-    real = store._replace_through
+    real = store._bump_generation
 
-    def replace(fds: list[int], folders: list[str], name: str, path: str, text: str | bytes) -> None:
-        real(fds, folders, name, path, text)
+    def bump(folder: Path) -> None:
+        real(folder)
         if threading.current_thread().name == "writer" and not started.is_set():
             started.set()  # its journal is written and the generation bumped; no target is written yet
             assert release.wait(WAIT)
 
-    monkeypatch.setattr(store, "_replace_through", replace)
+    monkeypatch.setattr(store, "_bump_generation", bump)
     results: list[Any] = []
 
     def start(n: int) -> None:
@@ -729,22 +731,7 @@ def test_a_new_folder_is_flushed_into_its_parent_before_the_first_replace_and_th
     folder's parent, before the journal is deleted."""
     part = documents.part("LMP-0099").path
     text = (lamp_arm / documents.part("LMP-0001").path).read_text(encoding="utf-8")
-    events: list[tuple[str, Any]] = []
-    real_fsync, real_rename = os.fsync, os.rename
-
-    def fsync(fd: int) -> None:
-        status = os.fstat(fd)
-        events.append(("fsync", (status.st_dev, status.st_ino)))
-        real_fsync(fd)
-
-    def rename(
-        source: str, target: str, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
-    ) -> None:
-        events.append(("rename", target))
-        real_rename(source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
-
-    monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(os, "rename", rename)
+    events = flush_and_rename_events(monkeypatch)
     assert not (lamp_arm / ".benchhand").exists() and not (lamp_arm / part).parent.exists()
 
     commit(lamp_arm, {part: text})
@@ -811,17 +798,18 @@ def lowered(*, entries: int = 10_000, total_bytes: int = 64 * 2**20) -> store.Jo
     )
 
 
-def record_reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The record files read through `bounded_read`, in order."""
+def record_reads(monkeypatch: pytest.MonkeyPatch, root: Path) -> list[str]:
+    """The record files under `root` read through `read_regular`, in order."""
     reads: list[str] = []
-    real = store.bounded_read
+    real = store.read_regular
 
-    def bounded_read(stream: Any, path: str, limit: WorkLimit | None) -> bytes:
-        if path.startswith(f"{documents.DESIGN}/"):
-            reads.append(path)
-        return real(stream, path, limit)
+    def read_regular(path: Path, cap: int) -> bytes:
+        shown = path.relative_to(root.resolve()).as_posix()
+        if shown.startswith(f"{documents.DESIGN}/"):
+            reads.append(shown)
+        return real(path, cap)
 
-    monkeypatch.setattr(store, "bounded_read", bounded_read)
+    monkeypatch.setattr(store, "read_regular", read_regular)
     return reads
 
 
@@ -839,7 +827,7 @@ def test_a_transaction_past_the_lowered_entry_bound_reads_no_earlier_bytes(
     refused with record.too_large at that bound before it reads either file."""
     limits = lowered(entries=1)
     texts = changed_pair(lamp_arm)
-    reads = record_reads(monkeypatch)
+    reads = record_reads(monkeypatch, lamp_arm)
     before = record_files(lamp_arm)
 
     with pytest.raises(RecordTooLargeError) as caught:
@@ -862,7 +850,7 @@ def test_a_transaction_past_the_lowered_byte_bound_stops_before_the_read_that_wo
     limits = lowered(total_bytes=(lamp_arm / PRODUCT).stat().st_size + 1)
     texts = changed_pair(lamp_arm)
     assert list(texts) == [PRODUCT, REQUIREMENTS]
-    reads = record_reads(monkeypatch)
+    reads = record_reads(monkeypatch, lamp_arm)
     before = record_files(lamp_arm)
 
     with pytest.raises(RecordTooLargeError) as caught:
@@ -978,24 +966,27 @@ def test_the_boundary_and_a_record_transaction_share_one_decision_id_allocator(
 
 
 def flush_and_rename_events(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
-    """Every `os.fsync`, by the device and inode of the folder or file flushed, and every `os.rename`, by its new
-    name, in order."""
+    """Every `os.fsync`, by the device and inode of the folder or file flushed, and every `os.rename` or
+    `os.replace`, by its new name, in order. On macOS the storage primitives flush by `os.fsync` here too."""
     events: list[tuple[str, Any]] = []
-    real_fsync, real_rename = os.fsync, os.rename
+    real_fsync = os.fsync
 
     def fsync(fd: int) -> None:
         status = os.fstat(fd)
         events.append(("fsync", (status.st_dev, status.st_ino)))
         real_fsync(fd)
 
-    def rename(
-        source: str, target: str, *, src_dir_fd: int | None = None, dst_dir_fd: int | None = None
-    ) -> None:
-        events.append(("rename", target))
-        real_rename(source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+    def renaming(real: Callable[..., None]) -> Callable[..., None]:
+        def renamed(source: Any, target: Any, **folders: Any) -> None:
+            events.append(("rename", os.path.basename(str(target))))
+            real(source, target, **folders)
 
+        return renamed
+
+    monkeypatch.delattr(fcntl, "F_FULLFSYNC", raising=False)
     monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(os, "rename", renaming(os.rename))
+    monkeypatch.setattr(os, "replace", renaming(os.replace))
     return events
 
 
@@ -1194,7 +1185,7 @@ def test_a_record_writer_and_the_boundary_in_either_forced_lock_order_never_shar
 
 
 def fsync_fails_after(monkeypatch: pytest.MonkeyPatch, change: str, name: str) -> list[str]:
-    """The first `os.fsync` after the `os.rename` onto, or the `os.unlink` of, the file `name` raises EIO, as a
+    """The first `os.fsync` after the `os.replace` onto, or the `os.unlink` of, the file `name` raises EIO, as a
     recovery killed between its namespace change and that change's flush stops there. It gives what failed."""
     armed: list[str] = []
     failed: list[str] = []
@@ -1202,7 +1193,7 @@ def fsync_fails_after(monkeypatch: pytest.MonkeyPatch, change: str, name: str) -
 
     def changed(*args: Any, **kwargs: Any) -> None:
         real_change(*args, **kwargs)
-        if (args[1] if change == "rename" else args[0]) == name:
+        if os.path.basename(str(args[1] if change == "replace" else args[0])) == name:
             armed.append(name)
 
     def fsync(fd: int) -> None:
@@ -1211,6 +1202,9 @@ def fsync_fails_after(monkeypatch: pytest.MonkeyPatch, change: str, name: str) -
             raise OSError(errno.EIO, "the flush failed")
         real_fsync(fd)
 
+    monkeypatch.delattr(
+        fcntl, "F_FULLFSYNC", raising=False
+    )  # macOS: the storage primitives flush by os.fsync
     monkeypatch.setattr(os, change, changed)
     monkeypatch.setattr(os, "fsync", fsync)
     return failed
@@ -1224,11 +1218,34 @@ def _part_target(root: Path) -> tuple[dict[str, str], str, str]:
 
 
 def _product_target(root: Path) -> tuple[dict[str, str], str, str]:
-    """product.yaml, whose earlier bytes a roll-back puts back by `os.rename`."""
-    return changed_pair(root), PRODUCT, "rename"
+    """product.yaml, whose earlier bytes a roll-back puts back by `os.replace`."""
+    return changed_pair(root), PRODUCT, "replace"
 
 
-@pytest.mark.parametrize("target", [_product_target, _part_target], ids=["earlier-bytes", "absent-before"])
+_LINKED = f"{documents.DESIGN}/linked.yaml"
+_LINKED_FILE = "notes/linked.yaml"
+
+
+def _linked_target(root: Path) -> tuple[dict[str, str], str, str]:
+    """PR #242 review r1, P1: a record path that is a link to a file in another folder of the project,
+    notes/linked.yaml, whose earlier bytes a roll-back puts back there by `os.replace`. Its record path's folder
+    chain, design/, isn't the folder that holds it."""
+    (root / "notes").mkdir()
+    (root / _LINKED_FILE).write_text("earlier\n", encoding="utf-8")
+    (root / _LINKED).symlink_to(Path("..") / _LINKED_FILE)
+    return {_LINKED: "changed\n"}, _LINKED_FILE, "replace"
+
+
+def project_files(root: Path) -> dict[str, bytes]:
+    """Every file of the project outside `.benchhand/`, with its bytes."""
+    return {path: data for path, data in tree(root).items() if not path.startswith(".benchhand/")}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [_product_target, _part_target, _linked_target],
+    ids=["earlier-bytes", "absent-before", "linked-elsewhere"],
+)
 def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journal_is_deleted(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, target: Callable[[Path], tuple[dict[str, str], str, str]]
 ) -> None:
@@ -1236,11 +1253,12 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
     that follows puts the target back, by a rename of its earlier bytes or an unlink of a file it created, then
     fails before it flushes that change. The target is as it was in memory only, and the journal stays. The next
     recovery finds it so and changes nothing, yet flushes every folder of the target's chain before it deletes
-    the journal, so no power loss brings the uncommitted target back with no journal left to undo it."""
-    before = record_files(lamp_arm)
+    the journal, so no power loss brings the uncommitted target back with no journal left to undo it. The chain is
+    that of the file the record path resolves to (PR #242 review r1, P1)."""
     writes, path, change = target(lamp_arm)
+    before = project_files(lamp_arm)
     interrupted(lamp_arm, writes, path)
-    assert record_files(lamp_arm) != before
+    assert project_files(lamp_arm) != before
 
     with monkeypatch.context() as patched:
         failed = fsync_fails_after(patched, change, Path(path).name)
@@ -1248,7 +1266,7 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
             store.recover(lamp_arm)
     assert failed == [Path(path).name]
     assert caught.value.code == "record.transaction_unrecoverable"
-    assert record_files(lamp_arm) == before  # put back, but not yet flushed
+    assert project_files(lamp_arm) == before  # put back, but not yet flushed
     assert (lamp_arm / store.TXN_JOURNAL).is_dir()
 
     events = flush_and_rename_events(monkeypatch)
@@ -1266,8 +1284,101 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
     for folder in chain:
         status = folder.stat()
         assert (status.st_dev, status.st_ino) in flushed, folder.relative_to(lamp_arm.parent).as_posix()
-    assert record_files(lamp_arm) == before
+    assert project_files(lamp_arm) == before
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- PR #242 review r1: one resolved destination for each staged record path --------------------------------
+
+
+def test_two_record_paths_that_resolve_to_one_file_are_refused_before_anything_is_written(
+    lamp_arm: Path,
+) -> None:
+    """P1 (FR-080): design/alias.yaml is a link to product.yaml. A transaction that stages both is refused with
+    `record.path_refused` at the second, and no file changes, rather than two writes collapsing into one."""
+    alias = f"{documents.DESIGN}/alias.yaml"
+    (lamp_arm / alias).symlink_to(Path(PRODUCT).name)
+    texts = changed_pair(lamp_arm)
+    before = project_files(lamp_arm)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(PRODUCT, texts[PRODUCT])
+        transaction.write(alias, "# another text\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", alias)
+    assert project_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_left_alone(
+    lamp_arm: Path,
+) -> None:
+    """P1 (FR-080): design/x is a link to .benchhand/lock. A write to it is refused with `record.path_refused`
+    before anything is journalled, so a record write never replaces the lock another writer holds."""
+    store.recover(lamp_arm)  # makes the lock file
+    lock = lamp_arm / LOCK_PATH
+    held = (lock.stat().st_ino, lock.read_bytes())
+    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / LOCK_PATH)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
+    assert (lock.stat().st_ino, lock.read_bytes()) == held
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- PR #242 review r2 ----------------------------------------------------------------------------------------
+
+
+def test_a_record_path_into_the_folder_benchhand_links_to_is_refused_and_the_lock_is_left_alone(
+    lamp_arm: Path,
+) -> None:
+    """P1 (FR-080): .benchhand is a link to state/, a folder of the project, so the lock is opened at state/lock.
+    design/x is a link to state/lock; a write to it is refused with `record.path_refused` before anything is
+    journalled, though its path doesn't name .benchhand/."""
+    (lamp_arm / "state").mkdir()
+    (lamp_arm / ".benchhand").symlink_to("state")
+    store.recover(lamp_arm)  # makes the lock file
+    lock = lamp_arm / "state" / Path(LOCK_PATH).name
+    held = (lock.stat().st_ino, lock.read_bytes())
+    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / "state" / lock.name)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
+    assert (lock.stat().st_ino, lock.read_bytes()) == held
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refused_and_touches_neither(
+    lamp_arm: Path,
+) -> None:
+    """P1 (FR-081): a writer is killed after it replaced product.yaml, and product.yaml is then replaced by a link
+    to notes/other.yaml. The recovery resolves the journalled destination once more, finds another file, and
+    refuses with `record.transaction_unrecoverable`: the other file and the link are untouched, and the journal
+    stays."""
+    writes = changed_pair(lamp_arm)
+    interrupted(lamp_arm, writes, PRODUCT)
+    (lamp_arm / "notes").mkdir()
+    other = lamp_arm / "notes" / "other.yaml"
+    other.write_text("another file\n", encoding="utf-8")
+    (lamp_arm / PRODUCT).unlink()
+    (lamp_arm / PRODUCT).symlink_to(Path("..") / "notes" / other.name)
+    before = project_files(lamp_arm)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert project_files(lamp_arm) == before
+    assert other.read_text(encoding="utf-8") == "another file\n"
+    assert (lamp_arm / PRODUCT).is_symlink()
+    assert (lamp_arm / store.TXN_JOURNAL).is_dir()
 
 
 # --- round 3: a journal refusal is the boundary's one result ------------------------------------------------
