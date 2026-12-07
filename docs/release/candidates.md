@@ -33,8 +33,9 @@ Each candidate is one review gate. The phase summary is the file that the gate n
 | Candidate | Gate | Phase summary | Acceptance |
 |---|---|---|---|
 | rc.1 | Phases 0 and 1, approved on 2026-11-27, as built by this pipeline | `docs/phases/phase-0-1.md` | `rc1`: the installed wheels report their version, migrate the reference lamp-arm record and validate it, and `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off |
+| rc.2 | Phase 2a: the record core of specs 003, 005, 006 and 007, with the security cut so far | `docs/phases/phase-2a.md` | `rc2`: the installed wheels validate a `design/` copy of the reference lamp-arm record with no finding, assess its evidence, commit and roll back a record transaction, and take the project lock and create the state database |
 
-`release-gate.toml` lists rc.1 to rc.8, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-0lyy`, rc.5 `bhn-nc2h`, rc.6 `bhn-vbr7`, rc.7 `bhn-fq6s`, rc.8 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.2 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
+`release-gate.toml` lists rc.1 to rc.8, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-0lyy`, rc.5 `bhn-nc2h`, rc.6 `bhn-vbr7`, rc.7 `bhn-fq6s`, rc.8 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.3 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
 
 ## Prerequisites
 
@@ -58,7 +59,7 @@ Before release-please tags `rc/vX.Y.Z-rc.N`, `just release-gate rc/vX.Y.Z-rc.N` 
 
 ## Cut a candidate
 
-Nobody pushes a candidate tag by hand. On each push to `main`, release-please (`.github/workflows/release-please.yml`) keeps one release PR open on the branch `release-please--branches--main--components--rc`. It is titled `chore: release X.Y.Z-rc.N`, and it adds that candidate's changelog to `CHANGELOG.md` and its version to the manifest. Merging the PR cuts the candidate. Only the owner merges it, at the candidate's review gate, so don't merge it early.
+Nobody pushes a candidate tag by hand. On each push to `main`, release-please (`.github/workflows/release-please.yml`) keeps one release PR open on the branch `release-please--branches--main--components--rc`. It is titled `chore: release X.Y.Z-rc.N`, and it adds that candidate's changelog to `CHANGELOG.md` and its version to the manifest. Merging the PR cuts the candidate. Merge it at the candidate's review gate, so don't merge it early. The owner granted agents tagging and releasing on 2026-12-06, so the lead may merge it.
 
 1. At the gate, the lead checks out the release PR's head and runs the gate on it. That commit's parent must be the tip of `main`:
 
@@ -66,10 +67,10 @@ Nobody pushes a candidate tag by hand. On each push to `main`, release-please (`
    just release-gate rc/v0.3.0-rc.2
    ```
 
-2. The owner squash-merges the release PR.
+2. The release PR is squash-merged.
 3. release-please tags the merge commit `rc/v0.3.0-rc.2` and creates an unpublished prerelease on that commit, with the changelog as its body.
 
-A candidate is cut only by merging the release PR. A tag pushed by hand has no release-please release, so the workflow below fails its `release` job with `no release-please draft for <tag>; cut candidates by merging the release PR`, and it creates no release. No agent tags, merges the release PR or publishes.
+A candidate is cut only by merging the release PR. A tag pushed by hand has no release-please release, so the workflow below fails its `release` job with `no release-please draft for <tag>; cut candidates by merging the release PR`, and it creates no release. The owner granted agents tagging and releasing on 2026-12-06, so the lead may merge the release PR. The owner's sign-off still gates the next candidate.
 
 The tag starts `.github/workflows/release-candidate.yml`:
 

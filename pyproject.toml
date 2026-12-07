@@ -65,6 +65,7 @@ addopts = "-q -m 'not wheel'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
+  "rc2: the acceptance of release candidate 2 (docs/release/candidates.md); the release gate runs `pytest -m rc2`",
 ]
 
 [tool.pyright]
