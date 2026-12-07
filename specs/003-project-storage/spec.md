@@ -557,13 +557,34 @@ seal the same label, merge them, and validate.
   schema change never drops it. Deleting the file at any point MUST lose no sealed bundle, record file,
   decision or log, and the next call of any operation that doesn't need the job journal MUST succeed. A keyed
   job start needs the journal and is refused while it is unavailable (spec 004, FR-025). Deleting the file
-  costs the jobs it held. Only storage resets the file (FR-041); no other service deletes or recreates it.
+  costs the jobs it held. Sidecars left without their file are moved aside before the next open, never applied
+  to the fresh file. Only storage resets the file (FR-041); no other service deletes or recreates it.
   (Source: ADR-0023 Decision 5, as ADR-0026 amends it; constitution VI.)
-- **FR-041**: A disposable table whose version differs MUST be dropped and recreated on its own. A file with
-  confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) MUST
-  be moved aside with its `-wal` and `-shm`, under the project lock and only when no other connection holds
-  it. A fresh file is then started, with `state.reset` naming the kept copy. Jobs held only in the old file
-  are reported once as `jobs.journal_reset`. Busy, locked, read-only, an open failure or a `quick_check`
+- **FR-041**: A table's version is the statements its owner registers, compared in the form SQLite stores them,
+  and a table is named without regard to case, as SQLite names it, so a `Jobs` table is the `jobs` table. A
+  disposable table whose statements in the file differ MUST be dropped and recreated on its own, with no reset
+  of the file. A kept table whose
+  statements differ MUST NOT be dropped: the open refuses with `state.kept_table_changed`, keeps the file
+  unchanged and the work runs without it. A file with confirmed corruption (`SQLITE_CORRUPT` or
+  `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) MUST be moved aside with its `-wal` and `-shm`,
+  under the project lock and only when no other connection holds it (`BEGIN EXCLUSIVE` succeeds, or the file
+  isn't a database), held until the move is done. `BEGIN EXCLUSIVE` doesn't detect a WAL-mode reader: the file
+  is then moved aside under it, and nothing is lost. The file moves before its sidecars. Sidecars found without
+  their file mean a move cut short: the next open, under the open gate held exclusively, moves each one after
+  the newest kept copy that lacks it, or to a fresh kept name, before it connects. Completing a kept copy reports
+  `state.reset` and `jobs.journal_reset` for it, as below; `connect_project_database` adds them to the
+  `findings` list its caller passes, which the job journal doesn't pass until bhn-3hdo. Two double faults are
+  accepted gaps that keep every file: a crash after the last rename reports nothing on the next open, and a
+  clock set back between two resets can file the orphaned sidecars under an older kept copy. When the
+  fresh open after a finished move-aside fails too, its findings are not reported. The kept copies sit
+  in the state folder under names Benchhand chose, so their probe is not re-checked as a regular file.
+  A version
+  difference never resets the file. A fresh file
+  is then started, with `state.reset` naming the kept copy. A probe that stops at the first row of the old
+  file's `jobs` table decides `jobs.journal_reset`, with the kept copy's name: a file that held jobs reports
+  them once; one whose jobs couldn't be checked, because an error or corruption stopped the probe or the
+  schema read, reports that instead; a file with no `jobs` table, or an empty one, reports nothing. Busy,
+  locked, read-only, an open failure or a `quick_check`
   timeout MUST leave the file in place, and the work runs without it. There is no crash and no exit 2.
   (Source: ADR-0023 Consequences, as ADR-0026 amends it; RULE-08.)
 - **FR-042**: `BENCHHAND_STATE_DIR` MUST move the database out of the project. Unset, the user state folder is
