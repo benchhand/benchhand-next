@@ -144,7 +144,6 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
         ("env.setup", "bhn-wqqi"),
         ("provider.cli", "bhn-mol-psm3.3"),
         ("provider.cli_admin", "bhn-mol-psm3.3"),
-        ("provider.trust", "bhn-kfd6"),
         ("rules.compile", "bhn-iby0"),
     ],
 )
@@ -171,7 +170,6 @@ STUB_ARGUMENTS = {
     "config.set": {"name": "jobs.log_max_bytes", "value": 1, "target": "user"},
     "provider.cli": {"provider": "solver-calculix", "command": "probe"},
     "provider.cli_admin": {"provider": "solver-calculix", "command": "rebuild"},
-    "provider.trust": {"location": "providers/manifest.yaml"},
     "rules.compile": {"root": "design/rules"},
 }
 """The arguments a tool needs beyond an empty object, to pass its input schema."""

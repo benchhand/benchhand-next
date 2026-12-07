@@ -30,7 +30,7 @@ from benchhand_core.config import (
     SETTINGS_OUTSIDE_ROOTS,
     SETTINGS_PARSE_ERROR,
     SETTINGS_PROVIDER_OUTSIDE_ROOT,
-    SETTINGS_PROVIDER_PIN_CONFLICT,
+    SETTINGS_PROVIDER_PIN_IGNORED,
     SETTINGS_PROVIDER_UNAUTHORIZED,
     SETTINGS_PROVIDER_UNRESOLVED,
     SETTINGS_UNKNOWN_KEY,
@@ -46,12 +46,18 @@ from benchhand_core.config import (
 )
 from benchhand_core.config.lines import Position
 from benchhand_core.config.load import PROVIDER_SETTINGS_SCHEMA_ID
-from benchhand_core.config.providers import layer_selection
+from benchhand_core.config.providers import _PIN_NOTICED, layer_selection
 from benchhand_core.record.finding import Severity
 
 PIN = "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
 OTHER_PIN = "f" * 64
 MANIFEST = "benchhand-provider.toml"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_process_pin_notices() -> None:
+    """Each test starts as a new process, so no earlier test has used up a pin notice."""
+    _PIN_NOTICED.clear()
 
 
 def _user_file(tmp_path: Path) -> Path:
@@ -100,7 +106,7 @@ def test_the_table_loads_a_path_a_pin_and_deadline_overrides(tmp_path: Path) -> 
 
     loaded = load_config(_paths(tmp_path, user=user))
 
-    assert loaded.findings == ()
+    assert [(f.code, f.severity) for f in loaded.findings] == [(SETTINGS_PROVIDER_PIN_IGNORED, Severity.info)]
     providers = loaded.config.providers
     assert providers is not None
     assert providers.manifests == [
@@ -139,7 +145,7 @@ def test_project_only_manifest_location_not_handed_to_discovery(tmp_path: Path) 
     loaded = load_config(paths)
 
     assert loaded.providers.authorized == ()
-    # The list reaches the handoff unchanged: each location as the project's file wrote it, a pin included.
+    # The list reaches the handoff unchanged: each location as the project's file wrote it.
     assert loaded.providers.unauthorized == (
         UnauthorizedLocation(
             written, _project_file(tmp_path), "benchhand.toml", UnauthorizedReason.PROJECT_ONLY
@@ -152,7 +158,8 @@ def test_project_only_manifest_location_not_handed_to_discovery(tmp_path: Path) 
         (SETTINGS_PROVIDER_UNAUTHORIZED, Severity.warning, 3, "/providers/manifests/0"),
         (SETTINGS_PROVIDER_UNAUTHORIZED, Severity.warning, 4, "/providers/manifests/1"),
     ]
-    assert all("benchhand provider trust" in finding.message for finding in loaded.findings)
+    assert all("add its path to providers.manifests" in finding.message for finding in loaded.findings)
+    assert all("provider trust" not in finding.message for finding in loaded.findings)
     _assert_no_location_quoted(loaded, written, str(pinned), str(plain), str(tmp_path))
     # The project's list never reaches the merged config; its deadline override does.
     assert loaded.config.providers is not None
@@ -168,13 +175,13 @@ def test_user_authorized_location_handed_over(tmp_path: Path) -> None:
         "[providers]\n"
         f'manifests = ["providers/kernel-local/{MANIFEST}", {{ path = "{pinned}", sha256 = "{PIN}" }}]\n'
     )
-    # The project selects the pinned provider; its own pin authorizes nothing and changes no pin.
+    # The project names the pinned provider too; that authorizes nothing and changes nothing.
     project = f'[providers]\nmanifests = [{{ path = "{pinned}", sha256 = "{OTHER_PIN}" }}]\n'
     paths = _paths(tmp_path, user=user, project=project)
 
     loaded = load_config(paths)
 
-    assert loaded.findings == ()
+    assert [f.code for f in loaded.findings] == [SETTINGS_PROVIDER_PIN_IGNORED]
     assert loaded.providers == ProviderLocations(
         authorized=(
             AuthorizedLocation(
@@ -183,9 +190,7 @@ def test_user_authorized_location_handed_over(tmp_path: Path) -> None:
                 user_dir.resolve(),
                 relative.resolve(),
             ),
-            AuthorizedLocation(
-                str(pinned), _user_file(tmp_path), pinned.parent.resolve(), pinned.resolve(), PIN
-            ),
+            AuthorizedLocation(str(pinned), _user_file(tmp_path), pinned.parent.resolve(), pinned.resolve()),
         ),
     )
     assert loaded.config.providers is not None
@@ -214,7 +219,7 @@ def test_locations_through_a_link_are_one_provider_at_its_real_path(tmp_path: Pa
 
     loaded = load_config(_paths(tmp_path, user=user))
 
-    assert loaded.findings == ()
+    assert [f.code for f in loaded.findings] == [SETTINGS_PROVIDER_PIN_IGNORED]
     (authorized,) = loaded.providers.authorized
     assert authorized.path == target.resolve()
 
@@ -344,7 +349,7 @@ def test_a_missing_user_location_does_not_block_the_others(tmp_path: Path) -> No
             UnauthorizedReason.UNRESOLVED,
         ),
     )
-    (finding,) = loaded.findings
+    finding, _notice = sorted(loaded.findings, key=lambda f: f.severity != Severity.error)
     assert (finding.code, finding.severity) == (SETTINGS_PROVIDER_UNRESOLVED, Severity.error)
     assert finding.message == (
         "~/.config/benchhand/benchhand.toml line 4: providers.manifests[1] can't be resolved (ENOENT), "
@@ -411,7 +416,8 @@ def test_a_nul_in_a_project_location_is_unresolved_and_keeps_the_others(tmp_path
         (f"bad\x00/{MANIFEST}", UnauthorizedReason.UNRESOLVED),
         (f"later/{MANIFEST}", UnauthorizedReason.PROJECT_ONLY),
     ]
-    finding, later = loaded.findings
+    notice, finding, later = loaded.findings
+    assert (notice.code, notice.severity) == (SETTINGS_PROVIDER_PIN_IGNORED, Severity.info)
     assert (later.code, later.pointer) == (SETTINGS_PROVIDER_UNAUTHORIZED, "/providers/manifests/2")
     assert (finding.code, finding.pointer) == (SETTINGS_PROVIDER_UNRESOLVED, "/providers/manifests/0")
     assert finding.message.split(": ", 1)[1] == (
@@ -498,22 +504,34 @@ def test_a_nul_in_a_user_location_is_unresolved_and_keeps_the_others(tmp_path: P
     assert "\\u0000" not in finding.model_dump_json()
 
 
-@pytest.mark.parametrize("pinned_first", [True, False])
-def test_a_pin_survives_an_unpinned_alias_in_either_order(tmp_path: Path, pinned_first: bool) -> None:
-    user_dir = tmp_path / "home" / ".config" / "benchhand"
-    manifest = _manifest(user_dir / "p")
-    pinned = f'{{ path = "{manifest}", sha256 = "{PIN}" }}'
-    entries = [pinned, f'"./p/{MANIFEST}"', pinned] if pinned_first else [f'"p/{MANIFEST}"', pinned, pinned]
+def test_a_pinned_entry_with_a_wrong_sha256_loads_as_its_path_and_says_so_once_per_process(
+    tmp_path: Path,
+) -> None:
+    manifest = _manifest(tmp_path / "home" / ".config" / "benchhand" / "p")
+    user = f'[providers]\nmanifests = [{{ path = "{manifest}", sha256 = "{OTHER_PIN}" }}]\n'
+    paths = _paths(tmp_path, user=user)
 
-    loaded = load_config(_paths(tmp_path, user=f"[providers]\nmanifests = [{', '.join(entries)}]\n"))
+    first = load_config(paths)
+    second = load_config(paths)
 
-    assert loaded.findings == ()
-    (authorized,) = loaded.providers.authorized
-    assert (authorized.path, authorized.sha256) == (manifest.resolve(), PIN)
-    assert authorized.location == str(manifest)
+    for loaded in (first, second):
+        assert loaded.providers.authorized == (
+            AuthorizedLocation(
+                str(manifest), _user_file(tmp_path), manifest.parent.resolve(), manifest.resolve()
+            ),
+        )
+        assert loaded.providers.unauthorized == ()
+    [notice] = first.findings
+    assert (notice.code, notice.severity) == (SETTINGS_PROVIDER_PIN_IGNORED, Severity.info)
+    assert notice.message == (
+        "~/.config/benchhand/benchhand.toml line 2: providers.manifests[0] pins a provider manifest, but the pin "
+        "is no longer checked, so the entry loads as its path"
+    )
+    assert second.findings == ()
+    _assert_no_location_quoted(first, str(manifest), PIN, OTHER_PIN)
 
 
-def test_conflicting_pins_for_one_file_authorize_neither(tmp_path: Path) -> None:
+def test_two_pinned_entries_for_one_manifest_file_load_once_with_one_notice(tmp_path: Path) -> None:
     user_dir = tmp_path / "home" / ".config" / "benchhand"
     manifest = _manifest(user_dir / "p")
     other = _manifest(user_dir / "q")
@@ -521,73 +539,38 @@ def test_conflicting_pins_for_one_file_authorize_neither(tmp_path: Path) -> None
         "[providers]\nmanifests = [\n"
         f'  {{ path = "{manifest}", sha256 = "{PIN}" }},\n'
         f'  "q/{MANIFEST}",\n'
-        f'  "p/{MANIFEST}",\n'
         f'  {{ path = "p/{MANIFEST}", sha256 = "{OTHER_PIN}" }},\n'
+        f'  {{ path = "{other}", sha256 = "{OTHER_PIN}" }},\n'
         "]\n"
     )
 
     loaded = load_config(_paths(tmp_path, user=user))
 
-    assert [location.path for location in loaded.providers.authorized] == [other.resolve()]
-    assert [(location.location, location.reason) for location in loaded.providers.unauthorized] == [
-        (str(manifest), UnauthorizedReason.CONFLICTING_PINS),
-        (f"p/{MANIFEST}", UnauthorizedReason.CONFLICTING_PINS),
-        (f"p/{MANIFEST}", UnauthorizedReason.CONFLICTING_PINS),
+    assert [location.path for location in loaded.providers.authorized] == [
+        manifest.resolve(),
+        other.resolve(),
     ]
-    # A finding about the user's file has its line in the message alone (STUB(bhn-bpvi) in load.py).
-    assert [(f.code, f.severity, f.message.split(":", 1)[0]) for f in loaded.findings] == [
-        (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 3"),
-        (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 5"),
-        (SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, "~/.config/benchhand/benchhand.toml line 6"),
-    ]
-    assert loaded.findings[2].message.split(": ", 1)[1].startswith("providers.manifests[3] names ")
-    _assert_no_location_quoted(loaded, str(manifest), PIN, OTHER_PIN)
+    assert loaded.providers.authorized[0].location == str(manifest)
+    assert loaded.providers.unauthorized == ()
+    assert [f.code for f in loaded.findings] == [SETTINGS_PROVIDER_PIN_IGNORED] * 2
 
 
-def _symlink(manifest: Path) -> str:
-    """A second name for ``manifest`` in its own directory: another path string, the same real file."""
+def test_a_symlink_alias_of_a_pinned_manifest_is_one_provider_at_the_first_spelling(tmp_path: Path) -> None:
+    manifest = _manifest(tmp_path / "home" / ".config" / "benchhand" / "p")
     alias = manifest.with_name("alias.toml")
     alias.symlink_to(manifest)
-    return f"p/{alias.name}"
-
-
-ALIASES = pytest.mark.parametrize("alias", [_symlink], ids=["symlink"])
-
-
-@ALIASES
-@pytest.mark.parametrize("pinned_first", [True, False])
-def test_a_pin_survives_an_alias_with_another_spelling(tmp_path: Path, alias, pinned_first: bool) -> None:  # noqa: ANN001
-    manifest = _manifest(tmp_path / "home" / ".config" / "benchhand" / "p")
-    pinned = f'{{ path = "{manifest}", sha256 = "{PIN}" }}'
-    unpinned = f'"{alias(manifest)}"'
-    entries = [pinned, unpinned] if pinned_first else [unpinned, pinned]
-
-    loaded = load_config(_paths(tmp_path, user=f"[providers]\nmanifests = [{', '.join(entries)}]\n"))
-
-    assert loaded.findings == ()
-    (authorized,) = loaded.providers.authorized
-    assert (authorized.location, authorized.sha256) == (str(manifest), PIN)
-
-
-@ALIASES
-def test_conflicting_pins_through_an_alias_authorize_neither(tmp_path: Path, alias) -> None:  # noqa: ANN001
-    manifest = _manifest(tmp_path / "home" / ".config" / "benchhand" / "p")
     user = (
         "[providers]\nmanifests = [\n"
+        f'  "p/{alias.name}",\n'
         f'  {{ path = "{manifest}", sha256 = "{PIN}" }},\n'
-        f'  {{ path = "{alias(manifest)}", sha256 = "{OTHER_PIN}" }},\n'
         "]\n"
     )
 
     loaded = load_config(_paths(tmp_path, user=user))
 
-    assert loaded.providers.authorized == ()
-    assert [location.reason for location in loaded.providers.unauthorized] == [
-        UnauthorizedReason.CONFLICTING_PINS,
-        UnauthorizedReason.CONFLICTING_PINS,
-    ]
-    assert [finding.code for finding in loaded.findings] == [SETTINGS_PROVIDER_PIN_CONFLICT] * 2
-    _assert_no_location_quoted(loaded, str(manifest), PIN, OTHER_PIN)
+    (authorized,) = loaded.providers.authorized
+    assert (authorized.location, authorized.path) == (f"p/{alias.name}", manifest.resolve())
+    assert [f.code for f in loaded.findings] == [SETTINGS_PROVIDER_PIN_IGNORED]
 
 
 # --- providers.select: a project narrows the authorized providers by name (spec 009 FR-061; lead ruling A) ---

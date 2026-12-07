@@ -8,11 +8,12 @@
 A project's ``benchhand.toml`` may select among the providers the user's file authorized and lower their
 deadlines, but it can't register an executable manifest location by itself. Only a location that the user's file
 names is authorized, and only once its path stays under its configured root: the directory of the user's file for a
-relative path, the path's own directory for an absolute one. A location that only the project's file names, a
-pin there included, stays unstarted: it goes on the unauthorized list with its reason and gives a finding, and is
+relative path, the path's own directory for an absolute one. A location that only the project's file names stays
+unstarted: it goes on the unauthorized list with its reason and gives a finding, and is
 never among the locations handed to discovery. So is a user location that leaves its root through ``..`` or that
 can't be resolved. A link is followed, and entries count as one manifest file by its real path, not by how they
-spell it. A finding names the key, never the location or a host path (FR-065).
+spell it. A ``PinnedManifest`` entry loads as its path: the pin isn't compared with the manifest's bytes, and the
+user's file gets one info finding per manifest file and process (security cut S20). A finding names the key, never the location or a host path (FR-065).
 
 The handoff also carries the project's selection, ``providers.select``: the provider names a file narrows the
 authorized providers to. It is an ordinary setting, so the project's value overrides the user's, and no key in
@@ -64,24 +65,27 @@ SETTINGS_PROVIDER_OUTSIDE_ROOT = "settings.provider_outside_root"
 SETTINGS_PROVIDER_UNRESOLVED = "settings.provider_unresolved"
 """A location in the user's file that can't be resolved, such as a missing file, a link loop or a NUL, or one in a
 project's file that the OS refuses for any reason but "not found", such as a NUL, a too-long name or a link loop."""
-SETTINGS_PROVIDER_PIN_CONFLICT = "settings.provider_pin_conflict"
-"""Entries of the user's file that name one manifest file with different pins, so neither pin authorizes it."""
+SETTINGS_PROVIDER_PIN_IGNORED = "settings.provider_pin_ignored"
+"""A ``PinnedManifest`` entry of the user's file: the pin is no longer checked and the entry loads as its path."""
 
-_FIX = "run `benchhand provider trust <location>` to authorize it in the user's benchhand.toml"
+_FIX = (
+    "add its path to providers.manifests in the user's benchhand.toml, or install the provider as a package"
+)
+
+_PIN_NOTICED: set[Path] = set()
+"""The manifest files whose ignored pin this process already reported, by real path."""
 
 
 class UnauthorizedReason(StrEnum):
     """Why the loader didn't authorize a manifest location."""
 
     PROJECT_ONLY = "project-only"
-    """Only a project's file names it; a pin there authorizes nothing."""
+    """Only a project's file names it."""
     OUTSIDE_ROOT = "outside-root"
     """The user's file names it, but its path leaves its configured root through ``..``."""
     UNRESOLVED = "unresolved"
     """The user's file names it but it can't be resolved, or a project's file names a path the OS refuses for any
     reason but "not found" (a NUL, a too-long name, a link loop)."""
-    CONFLICTING_PINS = "conflicting-pins"
-    """The user's file names its manifest file more than once, with different pins: neither pin wins."""
 
 
 @dataclass(frozen=True)
@@ -97,15 +101,13 @@ class AuthorizedLocation:
     """The configured root, resolved: the user file's directory, or an absolute location's own directory."""
     path: Path
     """The manifest file, as its real path."""
-    sha256: str | None = None
-    """The pin of a ``PinnedManifest`` entry, which discovery compares with the manifest's bytes."""
 
 
 @dataclass(frozen=True)
 class UnauthorizedLocation:
     """A manifest location the loader didn't authorize (spec 010's ``UnauthorizedLocation``). Read-only: discovery
-    reads no manifest there and starts nothing for it; the inspection lists it with the fix
-    ``benchhand provider trust <location>``."""
+    reads no manifest there and starts nothing for it; the inspection lists it with the fix of
+    naming it in the user's file."""
 
     location: str
     """The location as the file wrote it."""
@@ -131,14 +133,15 @@ class ProviderLocations:
 
 @dataclass(frozen=True)
 class _Entry:
-    """One item of ``providers.manifests``: where the file lists it, the location and its pin."""
+    """One item of ``providers.manifests``: where the file lists it, the location and whether it was a
+    ``PinnedManifest``."""
 
     index: int
     """The item's index in the layer's values, after the contract check removed any refused item."""
     written: int
     """The item's index as the file wrote it, which a finding names."""
     location: str
-    sha256: str | None
+    pinned: bool
 
 
 class _Refused(Exception):
@@ -255,13 +258,13 @@ def provider_locations(
                 handoff.refuse(layer, entry, refused.reason, _refused_finding(layer, entry, refused))
                 continue
             handoff.by_file.setdefault(real_path, []).append(_Named(layer, entry, found))
-    authorized = [_one_pin(handoff, named) for named in handoff.by_file.values()]
+            _note_ignored_pin(handoff, layer, entry, real_path)
+    authorized = [named[0].location for named in handoff.by_file.values()]
     for layer in (layer for layer in layers if layer.in_project):
         for entry in _entries(layer):
             _select(handoff, layer, entry)
-    found = tuple(location for location in authorized if location is not None)
     selected = _selection(layers, unusable=unusable, at=select_at)
-    return ProviderLocations(found, tuple(handoff.unauthorized), selected), handoff.findings
+    return ProviderLocations(tuple(authorized), tuple(handoff.unauthorized), selected), handoff.findings
 
 
 def _select(handoff: _Handoff, layer: ConfigLayer, entry: _Entry) -> None:
@@ -280,17 +283,12 @@ def _select(handoff: _Handoff, layer: ConfigLayer, entry: _Entry) -> None:
         handoff.refuse(layer, entry, UnauthorizedReason.PROJECT_ONLY, _project_only_finding(layer, entry))
 
 
-def _one_pin(handoff: _Handoff, named: list[_Named]) -> AuthorizedLocation | None:
-    """The one authorized location for a manifest file the user's file names, perhaps more than once: the first
-    pinned entry when any entry pins it, else the first entry, so an unpinned alias never drops a pin. Entries
-    that pin it differently authorize nothing, and each entry naming the file gives a finding (fail closed)."""
-    pinned = [one.location for one in named if one.location.sha256 is not None]
-    if len({location.sha256 for location in pinned}) > 1:
-        for one in named:
-            finding = _pin_conflict_finding(one.layer, one.entry)
-            handoff.refuse(one.layer, one.entry, UnauthorizedReason.CONFLICTING_PINS, finding)
-        return None
-    return (pinned or [named[0].location])[0]
+def _note_ignored_pin(handoff: _Handoff, layer: ConfigLayer, entry: _Entry, real_path: Path) -> None:
+    """One info finding for a ``PinnedManifest`` entry of the user's file, the first time this process sees its
+    manifest file."""
+    if entry.pinned and real_path not in _PIN_NOTICED:
+        _PIN_NOTICED.add(real_path)
+        handoff.findings.append(_pin_ignored_finding(layer, entry))
 
 
 def _entries(layer: ConfigLayer) -> Iterable[_Entry]:
@@ -300,15 +298,14 @@ def _entries(layer: ConfigLayer) -> Iterable[_Entry]:
         written = layer.written_path((*MANIFESTS, index))[-1]
         written = written if isinstance(written, int) else index
         if isinstance(item, str):
-            yield _Entry(index, written, item, None)
+            yield _Entry(index, written, item, pinned=False)
         elif isinstance(item, dict) and isinstance(item.get("path"), str):
-            sha256 = item.get("sha256")
-            yield _Entry(index, written, item["path"], sha256 if isinstance(sha256, str) else None)
+            yield _Entry(index, written, item["path"], pinned=True)
 
 
 def _authorize(layer: ConfigLayer, entry: _Entry) -> tuple[Path, AuthorizedLocation]:
     root, path = _resolve(layer.file.parent, entry.location)
-    return path, AuthorizedLocation(entry.location, layer.file, root, path, entry.sha256)
+    return path, AuthorizedLocation(entry.location, layer.file, root, path)
 
 
 def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
@@ -354,12 +351,9 @@ def _project_only_finding(layer: ConfigLayer, entry: _Entry) -> Finding:
     return layer.finding(SETTINGS_PROVIDER_UNAUTHORIZED, Severity.warning, (*MANIFESTS, entry.index), what)
 
 
-def _pin_conflict_finding(layer: ConfigLayer, entry: _Entry) -> Finding:
-    what = (
-        f"{_key(entry)} names a provider manifest that another entry pins differently, so neither pin authorizes "
-        f"it and it stays unstarted: {_FIX}"
-    )
-    return layer.finding(SETTINGS_PROVIDER_PIN_CONFLICT, Severity.error, (*MANIFESTS, entry.index), what)
+def _pin_ignored_finding(layer: ConfigLayer, entry: _Entry) -> Finding:
+    what = f"{_key(entry)} pins a provider manifest, but the pin is no longer checked, so the entry loads as its path"
+    return layer.finding(SETTINGS_PROVIDER_PIN_IGNORED, Severity.info, (*MANIFESTS, entry.index), what)
 
 
 def _refused_finding(layer: ConfigLayer, entry: _Entry, refused: _Refused) -> Finding:

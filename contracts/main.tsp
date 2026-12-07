@@ -46,7 +46,6 @@ import "./common/quantity.tsp";
 import "./common/url.tsp";
 import "./config/benchhand.tsp";
 import "./config/limits.tsp";
-import "./config/trust.tsp";
 import "./env/doctor.tsp";
 import "./env/setup.tsp";
 import "./envelope/envelope.tsp";
