@@ -248,7 +248,7 @@ def _json_equal(one: Any, other: Any) -> bool:
     return type(one) is type(other) and one == other
 
 
-# STUB(bhn-05iz): spec 009's limit registry gives the value.
+# A fixed bound, not a setting.
 PATTERN_CACHE_SIZE = 256
 """How many compiled patterns stay cached across calls. The packaged contracts hold under a hundred, and an
 explicit registry's patterns can't pile up past the bound."""
