@@ -553,6 +553,15 @@ An optional check never changes the status, and FreeCAD's check is optional (FR-
 
 `provider/cli.schema.json` (version `0.1.0`) is provisional. It holds the inputs of the `benchhand <provider> <cmd>` mount (spec 010, FR-051 to FR-053, lead decision 010-Q1). Its root, `ProviderCliArguments`, is what the caller gives: `provider`, spec 010's `Provider.Manifest.ProviderName`; `command`, the entry's `Provider.Protocol.CliCommandName`; and `args`, a list of words that defaults to empty. The object is closed, so an input that names `projectRoot` or `outDir` is refused: the host chooses both for the `cli/run` request. `ProviderCliReadInput` and `ProviderCliAdminInput` spread the root. They carry the `providerCliRead` descriptor (`provider.cli`, access `read`) and the `providerCliAdmin` descriptor (`provider.cli_admin`, access `admin`, which no MCP surface offers), both of class `none`, mode `sync` and phase 4, with no idempotency key and no flag. The payload of both is `Provider.Protocol.CliRunResult`. The contract moves to `1.0.0` with the mount in phase 4. Migration note: none, because the contract is new.
 
+`jobs/tools.schema.json` (version `0.1.0`) is provisional. It holds the inputs and payloads of the four `jobs.*` tools, and their descriptors (spec 004, FR-046 and FR-047). Each tool has its own input model, which carries its own `x-tool` and `x-tool-payload` (analyze T4):
+
+- The root, `JobIdInput`, holds `job_id`, the `JobId` of `jobs/job`. `JobStatusInput`, `JobResultInput` and `JobCancelInput` spread it.
+- `JobStartInput` holds `kind`, a `JobKind`, and `arguments`, a JSON object. Its optional `idempotency_key` is an `IdempotencyKey`, so the schema refuses a key outside that pattern (FR-026).
+- `JobResult` is the payload of `jobs.result`. It holds the `job`, a `JobHandle`, and the kept, finalised `result`.
+- `jobs.status` and `jobs.cancel` name `JobHandle` as their payload. `jobs.start` names `NoPayload`, because its handle travels in the envelope's `job` field.
+
+The descriptors take the values of [spec 004's data model](../../specs/004-jobs/data-model.md#tool-descriptors). `jobs.start` is phase 4, with the first registered job kind. The other three tools are phase 3 (critique C10, lead decision LD2). Spec 004 declares the descriptors, and spec 011 owns their model. Spec 24 registers the tools, and until then each body is a stub. Migration note: none, because the contract is new.
+
 ## The acceptance digest
 
 The v3 acceptance digest (`evidence_sha256` of `record/evidence-assessment`) covers every source artifact the record names. It also covers the files the prototype's digest covers: the ledgers, `verification.csv`, cited artifacts and bundle manifests, the sealed packet manifests, and every file under `hw/manufacturing/sources/`. The prototype's digest covers only the artifacts that its source readers collect, so a bought part's procurement specification falls outside it. A v3 digest is therefore not byte-compatible with a prototype digest. That is safe: migrate refuses a frozen record whose digest inputs change, and a v3 freeze records a new digest.

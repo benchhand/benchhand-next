@@ -540,7 +540,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.transition` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |
 | `jobs.cancel` | [job-service](#job-service) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `tasks/cancel without its baseline` | – |
 | `jobs.result` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
-| `jobs.start` | [job-service](#job-service) | write | not yet defined | not yet defined | job | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
+| `jobs.start` | [job-service](#job-service) | write | not yet defined | not yet defined | job | none | P4 | planned | plan: `docs/design-plan.md:345` | – |
 | `jobs.status` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
 | `jobs.strays` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `process_lifecycle.py` | `process_lifecycle.py strays` |
 | `layout.from_concept` | [layout-skeleton](#layout-skeleton) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:380` | `concept.py handoff` |

@@ -55,6 +55,7 @@ import "./flow/migration.tsp";
 import "./flow/rules.tsp";
 import "./flow/view.tsp";
 import "./jobs/job.tsp";
+import "./jobs/tools.tsp";
 import "./policy/contribution.tsp";
 import "./provider/cli.tsp";
 import "./provider/manifest.tsp";
