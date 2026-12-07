@@ -458,6 +458,53 @@ def _unreadable_journal(journal: Path) -> None:
     journal.chmod(0o000)
 
 
+def _stopped_removal(monkeypatch: pytest.MonkeyPatch, root: Path, step: str) -> None:
+    """A transaction that removes the product, stopped as a kill would stop it at `step`: the transaction's own
+    rollback never runs, so the journal is left for the next store open."""
+    monkeypatch.setattr(store, "_roll_back", lambda *_: None)
+    monkeypatch.setattr(store, step, _stop)
+    with pytest.raises(OSError), store.RecordTransaction(root) as transaction:
+        transaction.remove(PRODUCT)
+    monkeypatch.undo()
+
+
+def _stop(*_: Any) -> None:
+    raise OSError(errno.EIO, "stopped")
+
+
+@pytest.mark.parametrize("step", ["_write_target", "_bump_generation"], ids=["before-unlink", "after-unlink"])
+def test_a_removal_stopped_before_its_commit_point_is_restored_by_the_next_store_open(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """S12: a removal's journal entry has an absent after-state; a stop before the journal is renamed away leaves
+    the file restored by the next store open."""
+    before = record_files(lamp_arm)
+    _stopped_removal(monkeypatch, lamp_arm, step)
+    assert (lamp_arm / store.TXN_JOURNAL).exists()
+
+    assert [finding.code for finding in store.recover(lamp_arm)] == ["record.transaction_recovered"]
+    assert record_files(lamp_arm) == before
+
+
+def test_a_removal_stopped_after_its_commit_point_stays_removed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stopped_removal(monkeypatch, lamp_arm, "_commit")
+
+    assert store.recover(lamp_arm) == []
+    assert not (lamp_arm / PRODUCT).exists()
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_removing_an_absent_record_file_is_a_no_op(lamp_arm: Path) -> None:
+    before = record_files(lamp_arm)
+    with store.RecordTransaction(lamp_arm) as transaction:
+        transaction.remove(documents.decision_path("DR-099-absent.md"))
+
+    assert record_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
 def _garbled_journal(journal: Path) -> None:
     journal.write_bytes(b"{not json")
 
@@ -1187,6 +1234,34 @@ def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_lef
     assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
     assert (lock.stat().st_ino, lock.read_bytes()) == held
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+@pytest.mark.parametrize("path", [LOCK_PATH, ".benchhand/flow/legacy-settled.x", ".benchhand/flow/settled/x"])
+def test_a_state_folder_path_other_than_the_settle_marker_is_still_refused(lamp_arm: Path, path: str) -> None:
+    """S12 review r1: `FLOW_SETTLED_MARKER` is the one path under `.benchhand/` a transaction writes; any other
+    is refused before anything is written."""
+    before = project_files(lamp_arm)
+
+    with pytest.raises(ValueError), store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(path, "replaced\n")
+
+    assert project_files(lamp_arm) == before
+    assert path == LOCK_PATH or not (lamp_arm / path).exists()
+
+
+def test_a_record_path_linked_to_the_settle_marker_is_refused(lamp_arm: Path) -> None:
+    """S12 review r1: the marker is matched as it is named and as it resolves, so design/x linked to it is
+    refused with `record.path_refused`, as a link into `.benchhand/` is; the marker itself is written."""
+    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / store.FLOW_SETTLED_MARKER)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
+    with store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(store.FLOW_SETTLED_MARKER, "marker\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
+    assert (lamp_arm / store.FLOW_SETTLED_MARKER).read_text(encoding="utf-8") == "marker\n"
 
 
 @pytest.mark.parametrize("sealed", ["versions", "checks"])

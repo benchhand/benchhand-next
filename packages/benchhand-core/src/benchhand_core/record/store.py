@@ -1257,6 +1257,9 @@ TXN_GENERATION = f"{TXN_FOLDER}/generation"
 TXN_JOURNAL = f"{TXN_FOLDER}/journal"
 TXN_FOLDER_MODE = 0o700  # recovery state of this user only
 FLOW_COMMITS = ProjectLayout(Path("/")).flow_commit("DR-001").parent.relative_to("/").as_posix()
+# STUB(bhn-5wqf.26): the one file under `.benchhand/` a record transaction writes, for `flow/legacy_settle.py` only,
+# so its settled texts and this marker commit or roll back together. S26 deletes it with the settler.
+FLOW_SETTLED_MARKER = ".benchhand/flow/legacy-settled"
 
 BUSY = "record.busy"
 TRANSACTION_OPEN = "record.transaction_open"
@@ -1324,7 +1327,9 @@ class RecordTransaction:
         self.root = root
         self.recovered: list[Finding] = []
         self._lock = lock
-        self._writes: dict[str, str] = {}  # each staged text, by its resolved destination
+        self._writes: dict[
+            str, str | None
+        ] = {}  # each staged text, None for a removal, by its resolved destination
         self._named: dict[str, str] = {}  # each resolved destination, to the record path that staged it
         self._allocated: set[str] = set()
         self._stack = contextlib.ExitStack()
@@ -1364,7 +1369,7 @@ class RecordTransaction:
         before anything is written, and a `text` past the text cap with `record.too_large`, since a recovery reads
         a target within that cap to recognise its after-state."""
         self._held()
-        if not _is_record_path(path):
+        if not (_is_record_path(path) or path == FLOW_SETTLED_MARKER):
             raise ValueError("a record transaction writes record files only")
         destination = _destination(self.root, path)
         named = self._named.setdefault(destination, path)
@@ -1373,6 +1378,19 @@ class RecordTransaction:
         if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
             raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
         self._writes[destination] = text
+
+    def remove(self, path: str) -> None:
+        """Stage the removal of the record file at `path`, resolved and refused as `write` does. Its journal entry's
+        after-state is absent, so a recovery restores the file or leaves it removed; a file that is already absent
+        stays absent."""
+        self._held()
+        if not _is_record_path(path):
+            raise ValueError("a record transaction removes record files only")
+        destination = _destination(self.root, path)
+        named = self._named.setdefault(destination, path)
+        if named != path:
+            raise _path_refused(path, f"resolves to the same file as {named}")
+        self._writes[destination] = None
 
     def allocate_decision_id(self) -> str:
         """The next free `DR-###`, chosen under the lock by the project's one allocator (`next_decision_id`),
@@ -1413,9 +1431,12 @@ def _destination(root: Path, path: str) -> str:
     `record.path_refused`, so a record write never replaces project state. The state folder is refused both where
     it is named and where it resolves to, as through a link to another folder of the project, which is where the
     lock is opened. A path that resolves into the prototype's sealed trees, `hw/versions/` and `hw/checks/`, is
-    refused the same way, so a link from the record can't rewrite a sealed snapshot or check bundle."""
+    refused the same way, so a link from the record can't rewrite a sealed snapshot or check bundle. The one
+    exception is `FLOW_SETTLED_MARKER`, named and resolving as itself."""
     top = root.resolve()
     resolved = _target(root, path)
+    if path == FLOW_SETTLED_MARKER and resolved == top / FLOW_SETTLED_MARKER:
+        return path
     state = ProjectLayout(top).machine
     if resolved == top or resolved.is_relative_to(state) or resolved.is_relative_to(state.resolve()):
         raise _path_refused(path, "resolves to the project folder or into its state folder .benchhand/")
@@ -1535,7 +1556,7 @@ def settle_journal(project: Path, lock: ProjectLock) -> list[Finding]:
 # --- writing, committing and rolling back
 
 
-def _apply(root: Path, folder: Path, writes: dict[str, str]) -> None:
+def _apply(root: Path, folder: Path, writes: dict[str, str | None]) -> None:
     """Write every staged file, `writes` by its resolved destination (`_destination`), as one transaction, under
     the project lock: journal every target's earlier bytes and after-state, replace each target, bump the
     generation, then commit by renaming the journal away (`_commit`). A failure before that rename rolls every
@@ -1555,10 +1576,10 @@ def _apply(root: Path, folder: Path, writes: dict[str, str]) -> None:
     _commit(folder, discard)
 
 
-def _journal_entry(root: Path, path: str, text: str) -> Journalled:
+def _journal_entry(root: Path, path: str, text: str | None) -> Journalled:
     """The journal entry of the target at the resolved destination `path`: its earlier bytes and the sha256 of
-    `text`, its after-state."""
-    after = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    `text`, its after-state, which is absent for a removal (`text` None)."""
+    after = None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
     return Journalled(path, resolved=True, earlier=_earlier(root, path), after_sha256=after)
 
 
@@ -1578,11 +1599,15 @@ def _earlier(root: Path, path: str) -> bytes | None:
         raise RecordError(path, _read_failure(failure)) from None
 
 
-def _write_target(root: Path, path: str, text: str) -> None:
+def _write_target(root: Path, path: str, text: str | None) -> None:
     """Replace the target at the resolved destination `path` (`_destination`) whole by `write_atomic`, which syncs
-    its folder; a folder it makes is synced into its parent (`make_dirs`)."""
+    its folder; a folder it makes is synced into its parent (`make_dirs`). A removal (`text` None) unlinks it, if
+    it is there, and syncs its folder."""
     target = _at(root, path)
     try:
+        if text is None:
+            _remove(target)
+            return
         make_dirs(target.parent)
         write_atomic(target, text.encode("utf-8"))
     except OSError as failure:
