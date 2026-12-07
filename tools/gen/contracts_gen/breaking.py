@@ -65,7 +65,25 @@ STRICT_KEYWORDS = ("oneOf", "not", "if", "contains", "dependentSchemas")
 """Removing one of these drops a constraint, but any other change can make the parent reject more,
 even when the subschema got wider: a wider ``oneOf`` branch can overlap another, ``not`` and ``if``
 invert their subschema, and ``contains`` is bounded by ``maxContains``. A ``oneOf`` whose branches are
-provably disjoint is the exception: it behaves like ``anyOf``."""
+provably disjoint is the exception: it behaves like ``anyOf``. Removing one drops a constraint, which is a
+widening unless an ``unevaluated*`` keyword can refuse what the subschema evaluated (``EVALUATING_KEYWORDS``)."""
+EVALUATING_KEYWORDS = (
+    "$ref",
+    "anyOf",
+    "oneOf",
+    "if",
+    "then",
+    "else",
+    "contains",
+    "items",
+    "additionalProperties",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+)
+"""Keywords whose subschema marks properties or items as evaluated, as ``allOf`` branches do. ``not`` isn't
+here: a ``not`` subschema must fail, so it never evaluates anything. ``dependentSchemas`` is compared entry by
+entry. ``properties``, ``patternProperties`` and ``prefixItems`` have their own rules, which report a removal."""
+UNEVALUATED = ("unevaluatedProperties", "unevaluatedItems")
 ROOT = ""
 """The name under which a whole contract, rather than one ``$defs`` entry, is a strict target."""
 MAX_REF_DEPTH = 16
@@ -463,6 +481,54 @@ def _strict_changed(
             yield from _must_match(old[keyword], new[keyword], f"{pointer}/{keyword}")
 
 
+def _evaluation_dropped(
+    old: dict[str, Any], new: dict[str, Any], pointer: str, scope: Scope
+) -> Iterator[BreakingChange]:
+    """A removed keyword or ``allOf`` branch that evaluated properties or items.
+
+    On its own, removing it drops a constraint. An ``unevaluated*`` keyword that can refuse, in any new
+    contract or in ``new``, now refuses the properties or items that it evaluated, as it can one that
+    an old instance carries.
+    """
+    dropped = [keyword for keyword in EVALUATING_KEYWORDS if keyword in old and keyword not in new]
+    if len(new.get("allOf", [])) < len(old.get("allOf", [])):
+        dropped.append("allOf")
+    if dropped and _refusing_unevaluated(new, scope):
+        for keyword in dropped:
+            yield BreakingChange(
+                f"{pointer}/{keyword}",
+                "evaluation-dropped",
+                f"{keyword} no longer evaluates properties or items that an unevaluated keyword refuses",
+            )
+
+
+def _refusing_unevaluated(new: dict[str, Any], scope: Scope) -> bool:
+    return _has_refusing_unevaluated(new) or any(
+        _has_refusing_unevaluated(contract) for contract in scope.contracts.values()
+    )
+
+
+def _has_refusing_unevaluated(node: Any) -> bool:
+    """Whether a schema in ``node`` has an ``unevaluated*`` keyword with a subschema other than ``true``."""
+    if isinstance(node, list):
+        return any(_has_refusing_unevaluated(item) for item in node)
+    if not isinstance(node, dict):
+        return False
+    return any(
+        _keyword_refuses_unevaluated(key, value)
+        for key, value in node.items()
+        if not (key in DATA_KEYWORDS or key in ANNOTATIONS or key.startswith("x-"))
+    )
+
+
+def _keyword_refuses_unevaluated(keyword: str, value: Any) -> bool:
+    if keyword in UNEVALUATED and _semantic(value) not in (True, {}):
+        return True
+    if keyword in SCHEMA_MAPS and isinstance(value, dict):
+        return any(_has_refusing_unevaluated(schema) for schema in value.values())
+    return _has_refusing_unevaluated(value)
+
+
 def _other_keywords(
     old: dict[str, Any], new: dict[str, Any], pointer: str, _scope: Scope
 ) -> Iterator[BreakingChange]:
@@ -548,6 +614,7 @@ RULES: tuple[Callable[[dict[str, Any], dict[str, Any], str, Scope], Iterator[Bre
     _exact_changed,
     _bounds_tightened,
     _strict_changed,
+    _evaluation_dropped,
     _other_keywords,
     _properties,
     _definitions,

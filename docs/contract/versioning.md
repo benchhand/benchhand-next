@@ -71,13 +71,18 @@ The check walks the old and new schema in parallel through `properties`, `$defs`
 | `schema-closed` | A schema becomes `false`, for example `additionalProperties: false` is added. |
 | `branches-reduced` | `anyOf` loses a branch, or is added where there was none. |
 | `constraint-added` | `oneOf`, `not`, `if`, `contains` or `dependentSchemas` is added. |
+| `evaluation-dropped` | A keyword or `allOf` branch that marks properties or items as evaluated is removed, while an `unevaluatedProperties` or `unevaluatedItems` other than `true` exists in the schema or in any other contract. See below. |
 | `unproven-change` | Anything else changes, as described below. |
 
-`oneOf`, `not`, `if`, `contains` and `dependentSchemas` are strict keywords. Removing one widens the schema. Any other change to it is `unproven-change`, even a wider subschema:
+`oneOf`, `not`, `if`, `contains` and `dependentSchemas` are strict keywords. Removing one widens the schema, with one exception: `evaluation-dropped` (below). Any other change to it is `unproven-change`, even a wider subschema:
 
 - a wider `oneOf` branch can overlap another, so an instance that matched one branch now matches two;
 - `not` and `if` invert their subschema;
 - `contains` is bounded by `maxContains`.
+
+Superseded by bhn-8y77, `evaluation-dropped`: `unevaluatedProperties` and `unevaluatedItems` refuse what no keyword in the schema evaluated, and `$ref`, `allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`, `contains`, `items`, `additionalProperties` and a nested `unevaluated*` count as evaluating. Removing one of them, or an `allOf` branch, can turn a property or item that an old instance carried into one that nothing evaluates. The check reports the removal when an `unevaluated*` keyword with a schema other than `true` exists anywhere in the new contracts, because it doesn't follow which contract references which. Without such a keyword the removal is a widening. `not` never evaluates anything, so removing it is always a widening. A property dropped from a branch is `property-removed`, as anywhere else.
+
+History: the paragraph above used to say that removing a strict keyword widens the schema in every case, and the check didn't look at `unevaluated*`.
 
 A `$defs` entry referenced from under a strict keyword, and every entry it references in turn, must stay the same apart from annotations. The exception is a `oneOf` whose branches are provably disjoint: their types don't overlap, or one branch is an object that requires a property the other can't have, because the other forbids it with `additionalProperties: false` or gives it a different `const` or `enum`. Such a `oneOf` is compared like `anyOf`. The protocol envelopes are disjoint this way, so a new `Method` value is a minor change. A keyword without a rule, such as `prefixItems` or `patternProperties`, is `unproven-change` on any change.
 
