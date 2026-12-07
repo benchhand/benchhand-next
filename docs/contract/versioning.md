@@ -71,13 +71,18 @@ The check walks the old and new schema in parallel through `properties`, `$defs`
 | `schema-closed` | A schema becomes `false`, for example `additionalProperties: false` is added. |
 | `branches-reduced` | `anyOf` loses a branch, or is added where there was none. |
 | `constraint-added` | `oneOf`, `not`, `if`, `contains` or `dependentSchemas` is added. |
+| `evaluation-dropped` | A keyword or `allOf` branch that marks properties or items as evaluated is removed, while an `unevaluatedProperties` or `unevaluatedItems` other than `true` exists in the schema or in any other contract. See below. |
 | `unproven-change` | Anything else changes, as described below. |
 
-`oneOf`, `not`, `if`, `contains` and `dependentSchemas` are strict keywords. Removing one widens the schema. Any other change to it is `unproven-change`, even a wider subschema:
+`oneOf`, `not`, `if`, `contains` and `dependentSchemas` are strict keywords. Removing one widens the schema, with one exception: `evaluation-dropped` (below). Any other change to it is `unproven-change`, even a wider subschema:
 
 - a wider `oneOf` branch can overlap another, so an instance that matched one branch now matches two;
 - `not` and `if` invert their subschema;
 - `contains` is bounded by `maxContains`.
+
+Superseded by bhn-8y77, `evaluation-dropped`: `unevaluatedProperties` and `unevaluatedItems` refuse what no keyword in the schema evaluated, and `$ref`, `allOf`, `anyOf`, `oneOf`, `if`, `then`, `else`, `contains`, `items`, `additionalProperties` and a nested `unevaluated*` count as evaluating. Removing one of them, or an `allOf` branch, can turn a property or item that an old instance carried into one that nothing evaluates. The check reports the removal when an `unevaluated*` keyword with a schema other than `true` exists anywhere in the new contracts, because it doesn't follow which contract references which. Without such a keyword the removal is a widening. `not` never evaluates anything, so removing it is always a widening. A property dropped from a branch is `property-removed`, as anywhere else.
+
+History: the paragraph above used to say that removing a strict keyword widens the schema in every case, and the check didn't look at `unevaluated*`.
 
 A `$defs` entry referenced from under a strict keyword, and every entry it references in turn, must stay the same apart from annotations. The exception is a `oneOf` whose branches are provably disjoint: their types don't overlap, or one branch is an object that requires a property the other can't have, because the other forbids it with `additionalProperties: false` or gives it a different `const` or `enum`. Such a `oneOf` is compared like `anyOf`. The protocol envelopes are disjoint this way, so a new `Method` value is a minor change. A keyword without a rule, such as `prefixItems` or `patternProperties`, is `unproven-change` on any change.
 
@@ -552,6 +557,15 @@ An optional check never changes the status, and FreeCAD's check is optional (FR-
 `config/trust.schema.json` was removed with the `provider.trust` tool and `benchhand provider trust` (spec 009, FR-078; ADR-0026, cut 2; security slice S20). Migration note: no schema reads a `config/trust` document and no tool is named `provider.trust`. The legacy `PinnedManifest` shape still parses in `providers.manifests` and loads as its path; see `provider/settings` `0.2.1`.
 
 `provider/cli.schema.json` (version `0.1.0`) is provisional. It holds the inputs of the `benchhand <provider> <cmd>` mount (spec 010, FR-051 to FR-053, lead decision 010-Q1). Its root, `ProviderCliArguments`, is what the caller gives: `provider`, spec 010's `Provider.Manifest.ProviderName`; `command`, the entry's `Provider.Protocol.CliCommandName`; and `args`, a list of words that defaults to empty. The object is closed, so an input that names `projectRoot` or `outDir` is refused: the host chooses both for the `cli/run` request. `ProviderCliReadInput` and `ProviderCliAdminInput` spread the root. They carry the `providerCliRead` descriptor (`provider.cli`, access `read`) and the `providerCliAdmin` descriptor (`provider.cli_admin`, access `admin`, which no MCP surface offers), both of class `none`, mode `sync` and phase 4, with no idempotency key and no flag. The payload of both is `Provider.Protocol.CliRunResult`. The contract moves to `1.0.0` with the mount in phase 4. Migration note: none, because the contract is new.
+
+`jobs/tools.schema.json` (version `0.1.0`) is provisional. It holds the inputs and payloads of the four `jobs.*` tools, and their descriptors (spec 004, FR-046 and FR-047). Each tool has its own input model, which carries its own `x-tool` and `x-tool-payload` (analyze T4):
+
+- The root, `JobIdInput`, holds `job_id`, the `JobId` of `jobs/job`. `JobStatusInput`, `JobResultInput` and `JobCancelInput` spread it.
+- `JobStartInput` holds `kind`, a `JobKind`, and `arguments`, a JSON object. Its optional `idempotency_key` is an `IdempotencyKey`, so the schema refuses a key outside that pattern (FR-026).
+- `JobResult` is the payload of `jobs.result`. It holds the `job`, a `JobHandle`, and the kept, finalised `result`.
+- `jobs.status` and `jobs.cancel` name `JobHandle` as their payload. `jobs.start` names `NoPayload`, because its handle travels in the envelope's `job` field.
+
+The descriptors take the values of [spec 004's data model](../../specs/004-jobs/data-model.md#tool-descriptors). `jobs.start` is phase 4, with the first registered job kind, and sits behind the `jobs-start` feature flag, off by default (spec 014, FR-035). The other three tools are phase 3 and carry no flag (critique C10, lead decision LD2). Spec 004 declares the descriptors, and spec 011 owns their model. Spec 24 registers the tools, and until then each body is a stub. Migration note: none, because the contract is new.
 
 ## The acceptance digest
 

@@ -119,6 +119,16 @@ def test_the_shipped_registry_loads_with_the_real_wiring() -> None:
     assert set(registry.view(Surface.cli)) <= set(SHIPPED_TOOLS)
 
 
+def test_jobs_start_is_listed_only_behind_its_flag_and_the_other_jobs_tools_are_not_gated() -> None:
+    # Spec 014, FR-035: with jobs-start off, jobs.start is not listed; jobs.status, result and cancel don't wait on it.
+    off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
+    on, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags={"jobs-start"})
+
+    assert "jobs.start" not in off.view(Surface.cli)
+    assert {"jobs.status", "jobs.result", "jobs.cancel"} <= set(off.view(Surface.cli))
+    assert "jobs.start" in on.view(Surface.cli)
+
+
 def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_flag(tmp_path: Path) -> None:
     off, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
     assert "flow.migrate" not in off.view(Surface.cli)
