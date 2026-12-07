@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import re
 import shutil
 from dataclasses import replace
@@ -25,10 +26,10 @@ import yaml
 from benchhand_core.record.errors import RecordSchemaError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.built import NotComputed
+from benchhand_core.record.evidence.built import DigestRefusal, NotComputed
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
-from benchhand_core.record.evidence.reader import read_built_version
+from benchhand_core.record.evidence.reader import read_built_version, version_digest
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
@@ -1530,3 +1531,40 @@ def test_the_acceptance_digest_covers_the_ledger_and_its_citations(built: tuple[
     assert {"design/manufacturing/evidence.yaml", "design/docs/readback.txt"} <= set(first["inventory"])
     (root / "design/docs/readback.txt").write_text("edited\n", encoding="utf-8")
     assert run(root)["acceptance"]["evidence_sha256"] != first["evidence_sha256"]
+
+
+SOURCES = "design/manufacturing/sources"
+
+
+@pytest.fixture
+def surrogate_listing(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A listing seam for a name that is no strict UTF-8: a POSIX file system decodes such a name to a lone
+    surrogate, and macOS refuses to create one. Returns the setter of what the sources walk lists extra."""
+    real_walk = os.walk
+    extra: dict[str, list[str]] = {"names": [], "folders": []}
+
+    def walk(top: Any, *args: Any, **kwargs: Any) -> Any:
+        for directory, folders, names in real_walk(top, *args, **kwargs):
+            if Path(directory).as_posix().endswith(SOURCES):
+                folders += extra["folders"]
+                names = [*names, *extra["names"]]
+            yield directory, folders, names
+
+    monkeypatch.setattr(os, "walk", walk)
+    return extra
+
+
+@pytest.mark.parametrize("kind", ["names", "folders"])
+def test_a_source_name_that_is_no_strict_utf8_refuses_the_acceptance_digest_on_both_paths(
+    built: tuple[Path, str], surrogate_listing: dict[str, list[str]], kind: str
+) -> None:
+    """bhn-xot0: assess() refuses the acceptance, and version_digest refuses, instead of assess() raising
+    while version_digest refuses; the refusal names no part of the file name."""
+    root, _ = built
+    (root / SOURCES).mkdir(parents=True, exist_ok=True)
+    (root / SOURCES / "datasheet.pdf").write_bytes(b"datasheet")
+    surrogate_listing[kind].append("secret-\udcff.pdf")
+    acceptance = run(root)["acceptance"]
+    assert acceptance["status"] == "refused"
+    assert "secret" not in acceptance["reason"]
+    assert version_digest(root, load_record(root), "v1").refusal is DigestRefusal.UNFORMED
