@@ -9,7 +9,6 @@ spec 010, FR-074; security S1). These tests stop at the loader's handoff; the la
 
 from __future__ import annotations
 
-import os
 import re
 import tomllib
 from collections.abc import Callable
