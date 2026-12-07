@@ -190,6 +190,9 @@ class _Document:
     data: Any
     locator: YamlLocator
     ambiguous: tuple[str, ...] = ()
+    # Exact pointers (DuplicateKey.pointer), which escape ~ and /, so equality and a "/"-bounded prefix match the
+    # path tuples. Accepted gap (S19 r3): a lone-surrogate key cuts a finding's pointer at its parent, so an error
+    # under that key's ambiguous value reads as clear. That needs a crafted file.
     readings: tuple[Any, ...] = ()
     """For a file with repeated keys, each way of reading it with every repeated key set (`YamlLocator.readings`)."""
 
