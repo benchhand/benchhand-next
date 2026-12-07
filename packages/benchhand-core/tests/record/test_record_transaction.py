@@ -1330,6 +1330,26 @@ def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_lef
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
+@pytest.mark.parametrize("sealed", ["versions", "checks"])
+def test_a_record_path_linked_into_a_sealed_folder_is_refused_and_the_sealed_file_is_unchanged(
+    lamp_arm: Path, sealed: str
+) -> None:
+    """PR #243 review r3: design/x links to a file under hw/versions/ or hw/checks/. Saving through it is
+    refused with `record.path_refused` before anything is journalled, so a sealed file is never rewritten."""
+    target = lamp_arm / documents.LEGACY / sealed / "v9" / "product.yaml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("sealed: true\n", encoding="utf-8")
+    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / target.relative_to(lamp_arm))
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
+    assert target.read_text(encoding="utf-8") == "sealed: true\n"
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
 # --- PR #242 review r2 ----------------------------------------------------------------------------------------
 
 

@@ -7,12 +7,14 @@ ADR-0026 decision 2).
 
 `inside` resolves a path below an allowed root and refuses one that resolves outside it. `read_regular` reads a
 regular file up to a cap and refuses anything else, so a FIFO can't hang a read and a huge file can't exhaust
-memory. Each caller passes its own root and cap. Neither makes a link, owner, mode or identity check: a link that
+memory. `sha256_regular` digests a regular file by streaming it, for cited files with no size limit. Each caller
+passes its own root and cap. Neither makes a link, owner, mode or identity check: a link that
 resolves inside the root is followed (ADR-0026).
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -42,9 +44,13 @@ class FileOverCapError(OSError):
 
 def inside(root: Path, relative: str | Path) -> Path:
     """`relative` under `root`, resolved; `PathOutsideRootError` when it resolves outside `root`, as `..`, an
-    absolute path or a link that leads out does."""
-    top = root.resolve()
-    resolved = (top / relative).resolve()
+    absolute path or a link that leads out does. A path that can't be resolved gives OSError, as an unreadable
+    file does: Python 3.12 raises RuntimeError for a link loop."""
+    try:
+        top = root.resolve()
+        resolved = (top / relative).resolve()
+    except (RuntimeError, OSError) as error:
+        raise OSError(f"{relative}: cannot be resolved: {error}") from error
     if not resolved.is_relative_to(top):
         raise PathOutsideRootError(str(relative))
     return resolved
@@ -71,3 +77,16 @@ def read_regular(path: Path, cap: int) -> bytes:
     if size > cap:
         raise FileOverCapError(path, cap)
     return b"".join(chunks)
+
+
+def sha256_regular(path: Path) -> str:
+    """The sha256 of the regular file `path`, streamed so no size limit applies and memory stays bounded. Anything
+    that isn't a regular file gives `NotRegularFileError` without blocking, and an absent one `FileNotFoundError`."""
+    fd = os.open(path, _READ)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotRegularFileError(f"{path.name}: not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    finally:
+        os.close(fd)

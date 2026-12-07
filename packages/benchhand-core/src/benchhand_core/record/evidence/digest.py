@@ -54,18 +54,6 @@ def acceptance_digest(inventory: Mapping[str, str]) -> str:
     return canonical_sha({"schema": INVENTORY_SCHEMA, "files": pairs})
 
 
-def cited_bundles(record: RecordView) -> set[str]:
-    """The sealed bundles (hw/<kind>/<V>/<S>) the ledger entries cite, which must verify in full."""
-    found = {mapping(entry.get("bundle")).get("path") for entry in record.evidence}
-    return {path for path in found if isinstance(path, str)}
-
-
-def disposition_bundles(record: RecordView) -> set[str]:
-    """The producer bundles the finding dispositions name, whose manifests the inventory holds."""
-    found = {mapping(disposition.get("producer")).get("bundle") for disposition in record.dispositions}
-    return {path for path in found if isinstance(path, str)}
-
-
 def cited_paths(record: RecordView, bundles: Iterable[str]) -> set[str]:
     """The project paths the inventory needs beside the ledger files and the sources directory: cited
     artifacts and bundle manifests, dispositioned and packet bundle manifests, and named source artifacts."""
