@@ -65,7 +65,7 @@ S2 (#222) and S3 (#224) cut the specs to the plan, and #227 trimmed spec 003's t
 ## What was left out and why
 
 - **The rest of the security cut.** S8, S11 to S13, S15, S16 (#243), S18 to S26 and the seal service are still running. They are not in rc.2, so what the candidate ships is the cut as far as #242.
-- **The seal and object store.** Building and sealing a version, the object store and `version.verify` are open. `assess()` reads a sealed build only from the prototype's `hw/versions/` layout, which the core's tests build by hand, so the `rc2` acceptance gives `assess()` a build with no sealed record.
+- **The seal and object store.** Building and sealing a version, the object store and `version.verify` are open. `read_built_version()` reads a sealed build only from the prototype's `hw/versions/` layout, which the core's tests build by hand. `assess()` takes a `BuiltVersion`, so the `rc2` acceptance passes it a synthetic one with no sealed record.
 - **The profile check and annotations.** Their scope beads are open.
 - **The 006 and 007 review-gate runs.** Their review beads are open. The specs' code is merged, but the review gates have not run.
 - **Record commands on the command line.** `benchhand record migrate` stays behind its flag, and no command validates or assesses a record. The wheels expose these only as Python calls, as in rc.1.
@@ -80,9 +80,9 @@ S2 (#222) and S3 (#224) cut the specs to the plan, and #227 trimmed spec 003's t
 
 The `rc2` acceptance (`tests/test_acceptance_rc2.py`, run by `pytest -m rc2`) installs every workspace wheel into a fresh venv. It runs three scripts there on a `design/` copy of the reference lamp-arm record. The copy comes from the installed wheels' `migrate` dry run, through the same `record_support.convert` that the core's tests use. The conversion and the first script also assert that the installed `benchhand_core` is not the checkout's.
 
-1. `validate()` returns no finding on the clean record. `assess()` returns an `EvidenceAssessment` with statuses and `build_staleness` of `not_computed`. An unreadable `product.yaml` then gives `record.unreadable`, so the empty list was not a validator that does nothing.
-2. A `RecordTransaction` commits a changed `general_tolerance`. A re-read shows the new value, and `validate()` now gives exactly `drawing.general_tolerance`. A second transaction that raises after staging a write leaves the file as the first one left it.
-3. `ProjectLock.hold` creates `.benchhand/lock`. `storage_registry().open` creates `.benchhand/state.sqlite` with the three storage tables and finds it again on a second open.
+1. `validate()` returns no finding on the clean record. `assess()` returns an `EvidenceAssessment` with `build_staleness` of `not_computed` and `cad.product_exports@product` as `unknown`, because no producer decides it. An unreadable `product.yaml` then gives `record.unreadable`, so the empty list was not a validator that does nothing.
+2. A `RecordTransaction` commits a changed `general_tolerance`. A re-read shows the new value, and `validate()` now gives exactly `drawing.general_tolerance`. A second transaction that raises a sentinel exception after staging a write leaves the file as the first one left it, and that exact exception reaches the caller.
+3. `ProjectLock.hold` creates `.benchhand/lock`, and while it is held a second file descriptor's non-blocking `flock` fails. `storage_registry().open` creates `.benchhand/state.sqlite`. `sqlite_schema` lists the three storage tables, and a row inserted into `objects_index` is still there after a reopen.
 
 The test does not cover building or sealing a version, any `design/` write by a command, or the job service. Those have no public path from the wheels yet, or belong to another candidate.
 
@@ -103,7 +103,8 @@ cd bh-rc2
 uv tool install --python 3.12 ./benchhand-0.3.0rc2-py3-none-any.whl \
   --with ./benchhand_core-0.3.0rc2-py3-none-any.whl \
   --with ./benchhand_contracts-0.3.0rc2-py3-none-any.whl \
-  --with ./benchhand_provider-0.3.0rc2-py3-none-any.whl
+  --with ./benchhand_provider-0.3.0rc2-py3-none-any.whl \
+  --with ./benchhand_sdk-0.3.0rc2-py3-none-any.whl
 benchhand version
 ```
 

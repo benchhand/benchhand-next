@@ -64,7 +64,9 @@ built = BuiltVersion("v1", "0" * 64, NotComputed("no sealed build"))
 assessment = assess(load_record(project), built, date(2026, 1, 1))
 assert assessment.version == "v1"
 assert assessment.build_staleness.value == "not_computed", assessment.build_staleness
-assert assessment.statuses, "the lamp-arm record has required evidence, so it has statuses"
+# The product-level export is owed, and no producer decides it, so its verdict is open and never a pass.
+by_id = {status["obligation"]["id"]: status for status in assessment.model_dump(mode="json", by_alias=True)["statuses"]}
+assert by_id["cad.product_exports@product"]["result"] == "unknown", by_id.get("cad.product_exports@product")
 (project / "design" / "product.yaml").write_text("product: [unclosed\\n", encoding="utf-8")
 codes = {finding.code for finding in validate(project)}
 assert "record.unreadable" in codes, codes
@@ -72,7 +74,8 @@ print("ok")
 """
 
 # A transaction commits a changed document and a re-read shows it: validate() now reports the changed
-# tolerance against the machining policy, which it did not before. A body that raises afterwards writes nothing.
+# tolerance against the machining policy, which it did not before. A body that raises afterwards writes nothing,
+# and that very exception reaches the caller, so a failure of the transaction itself can't pass for it.
 WRITE_AND_REREAD = """
 import sys
 from pathlib import Path
@@ -92,20 +95,33 @@ with RecordTransaction(project) as transaction:
 assert path.read_text(encoding="utf-8") == after
 assert "2768-f" in str(load_record(project).product.general_tolerance)
 assert [finding.code for finding in validate(project)] == ["drawing.general_tolerance"]
+
+
+class Stop(Exception):
+    pass
+
+
+stop = Stop("stop after staging")
 try:
     with RecordTransaction(project) as transaction:
         transaction.write("design/product.yaml", before)
-        raise RuntimeError("stop")
-except RuntimeError:
-    pass
+        raise stop
+except Stop as caught:
+    assert caught is stop, caught
+else:
+    raise AssertionError("the transaction swallowed the exception")
 assert path.read_text(encoding="utf-8") == after
 assert "2768-f" in str(load_record(project).product.general_tolerance)
 print("ok")
 """
 
-# The project lock creates .benchhand/ and its lock file; the state database is created on first use, holds
-# the storage tables, and a second open finds it again.
+# While ProjectLock.hold is active a second file descriptor on .benchhand/lock can't take the lock, and it can
+# once the hold ends. The state database is created on first use with the three storage tables (read from
+# sqlite_schema, not from the registry), and a row written to one is still there after the database is reopened.
 LOCK_AND_STATE = """
+import fcntl
+import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -116,18 +132,43 @@ from benchhand_core.storage.state import StateDatabase, storage_registry
 project = Path(sys.argv[1])
 assert not (project / ".benchhand").exists()
 with ProjectLock.hold(project):
-    assert (project / LOCK_PATH).is_file()
+    lock_file = project / LOCK_PATH
+    assert lock_file.is_file()
+    other = os.open(lock_file, os.O_RDWR)
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise AssertionError("a second descriptor took the lock while ProjectLock.hold was active")
+    finally:
+        os.close(other)
+other = os.open(lock_file, os.O_RDWR)
+try:
+    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+finally:
+    os.close(other)
+
 database = project / ".benchhand" / "state.sqlite"
 assert not database.exists()
 registry = storage_registry()
-for _ in range(2):
+tables = {"objects_index", "object_uses", "staged_results"}
+row = ("a" * 64, 7, "text/plain", 1.5)
+for opening_number in range(2):
     opening = registry.open(ProjectLayout(project))
     assert opening.findings == (), opening.findings
     assert isinstance(opening.state, StateDatabase), opening.state
     assert opening.state.path == database
-    assert set(opening.state.tables) == set(registry.names)
     opening.state.close()
     assert database.is_file()
+    with sqlite3.connect(database) as check:
+        names = {name for (name,) in check.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+        assert tables <= names, names
+        if opening_number == 0:
+            check.execute("INSERT INTO objects_index VALUES (?, ?, ?, ?)", row)
+        else:
+            assert check.execute("SELECT * FROM objects_index").fetchall() == [row]
+    check.close()
 print("ok")
 """
 

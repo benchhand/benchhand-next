@@ -16,10 +16,20 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UV = shutil.which("uv")
+
+
+def workspace_distributions() -> set[str]:
+    """The wheel file name of every uv workspace member: each pyproject.toml under packages/."""
+    names = (
+        tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["name"]
+        for pyproject in sorted((ROOT / "packages").glob("*/pyproject.toml"))
+    )
+    return {name.replace("-", "_") for name in names}
 
 
 def _env() -> dict[str, str]:
@@ -44,11 +54,8 @@ def install_wheels(root: Path) -> Path:
     if not given:
         ok(root, UV, "build", "--all-packages", "--wheel", "--quiet", "--out-dir", dist, ROOT)
     wheels = sorted(dist.glob("*.whl"))
-    assert {wheel.name.split("-")[0] for wheel in wheels} >= {
-        "benchhand",
-        "benchhand_core",
-        "benchhand_contracts",
-    }
+    missing = workspace_distributions() - {wheel.name.split("-")[0] for wheel in wheels}
+    assert not missing, f"{dist} has no wheel for workspace distribution(s) {sorted(missing)}"
     venv = root / "venv"
     ok(root, UV, "venv", "--quiet", "--python", sys.executable, venv)
     ok(root, UV, "pip", "install", "--quiet", "--python", venv / "bin" / "python", *wheels)
