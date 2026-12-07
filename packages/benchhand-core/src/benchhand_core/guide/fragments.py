@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib.resources import files
 from importlib.resources.abc import Traversable
+from pathlib import Path
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -37,6 +38,8 @@ from benchhand_core.flow.loader import FLOW_SCHEMA
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import ReportedInput
 from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES as MAX_GUIDE_BYTES
+from benchhand_core.storage.inside import FileOverCapError, read_regular
 
 __all__ = [
     "FRAGMENT_INVALID",
@@ -209,12 +212,24 @@ class GuideReader:
         reported = posixpath.join(folder, file)
         if reported in self._read_files:
             return self._read_files[reported]
-        data = self._package.root.joinpath(*reported.split("/")).read_bytes()
+        data = _read_capped(self._package.root.joinpath(*reported.split("/")))
         self._read_files[reported] = data
         self._sink(
             ReportedInput(root=NamedRoot.package, path=reported, sha256=hashlib.sha256(data).hexdigest())
         )
         return data
+
+
+def _read_capped(resource: Traversable) -> bytes:
+    """A packaged file's bytes, at most `MAX_GUIDE_BYTES`. On disk it must be a regular file, read without
+    blocking; a link to one is followed. A resource that isn't on disk, such as one in a zip, is read up to the cap."""
+    if isinstance(resource, Path):
+        return read_regular(resource, MAX_GUIDE_BYTES)
+    with resource.open("rb") as stream:
+        data = stream.read(MAX_GUIDE_BYTES + 1)
+    if len(data) > MAX_GUIDE_BYTES:
+        raise FileOverCapError(Path(resource.name), MAX_GUIDE_BYTES)
+    return data
 
 
 def _section_of(text: str, anchor: str, subject: str) -> str:

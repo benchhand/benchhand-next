@@ -8,6 +8,7 @@ FR-052; ADR-0026)."""
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import NamedTuple
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.guide import fragments
 from benchhand_core.guide.fragments import (
     FRAGMENT_INVALID,
     SHIPPED_FLOW,
@@ -217,6 +219,22 @@ def test_missing_file_refused(tree: Tree) -> None:
 def test_a_file_that_is_not_utf8_text_is_refused(tree: Tree) -> None:
     (tree.guides / "binary.md").write_bytes(b"\xff\xfe")
     refused(lambda: reader(tree).fragment("guides/binary.md"), tree)
+
+
+def test_a_guide_name_that_names_a_fifo_is_refused_without_blocking(tree: Tree) -> None:
+    os.mkfifo(tree.guides / "pipe.md")  # reading a FIFO with no writer would block
+    refused(lambda: reader(tree).fragment("guides/pipe.md"), tree)
+
+
+def test_a_guide_file_past_the_byte_cap_is_refused(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fragments, "MAX_GUIDE_BYTES", 64)
+    (tree.guides / "big.md").write_text("## Big\n\n" + "x" * 64, encoding="utf-8")
+    refused(lambda: reader(tree).fragment("guides/big.md"), tree)
+
+
+def test_a_guide_name_that_is_a_link_to_a_regular_file_is_read(tree: Tree) -> None:
+    (tree.guides / "linked.md").symlink_to(tree.guides / "parts.md")
+    assert reader(tree).fragment("guides/linked.md#light-review") == "## Light review\n\nReview it.\n"
 
 
 def test_package_reads_reported(tree: Tree) -> None:

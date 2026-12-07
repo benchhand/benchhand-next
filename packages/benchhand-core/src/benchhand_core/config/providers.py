@@ -336,7 +336,8 @@ def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
         # A path the OS can't hold; the message can quote it, so it is never kept.
         raise _Refused(UnauthorizedReason.UNRESOLVED, "EINVAL") from None
     named_path = Path(os.path.normpath(holder / written))
-    if named_path == named_root or not named_path.is_relative_to(named_root):
+    named_top = Path(os.path.normpath(named_root))
+    if named_path == named_top or not named_path.is_relative_to(named_top):
         raise _Refused(UnauthorizedReason.OUTSIDE_ROOT)
     return root, path
 

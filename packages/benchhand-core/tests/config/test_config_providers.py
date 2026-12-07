@@ -220,6 +220,20 @@ def test_locations_through_a_link_are_one_provider_at_its_real_path(tmp_path: Pa
     assert authorized.path == target.resolve()
 
 
+def test_a_config_path_with_dotdot_still_finds_its_own_provider(tmp_path: Path) -> None:
+    paths = _paths(tmp_path, user=f'[providers]\nmanifests = ["{MANIFEST}"]\n')
+    user_file = _user_file(tmp_path)
+    target = _manifest(user_file.parent)
+    (tmp_path / "work").mkdir()
+    roundabout = tmp_path / "work" / ".." / user_file.relative_to(tmp_path)
+
+    loaded = load_config(replace(paths, user_file=roundabout))
+
+    assert loaded.findings == ()
+    (authorized,) = loaded.providers.authorized
+    assert authorized.path == target.resolve()
+
+
 def _escape_by_dotdot(tmp_path: Path, user_dir: Path) -> str:
     _manifest(tmp_path / "outside")
     return f"../../../outside/{MANIFEST}"
