@@ -1041,57 +1041,8 @@ def record_lock(root: Path, *, busy_code: str | None = None) -> Iterator[Project
         yield held
 
 
-# --- the flow write's no-follow walk ---------------------------------------------------------------------
-# STUB(bhn-cisl): only the flow write (flow/files.py, flow/commits.py, flow/swap.py) uses `FolderWalk` and
-# `walk_to`; the record store's own writes resolve their targets with `inside` instead.
-
 NEW_DOCUMENT_MODE = 0o644  # a record file is text the project shares, like a file git checks out
-_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC  # the project folder itself, opened by the caller's path
-# what a no-follow open of a folder that is a link gives: ELOOP (Linux), ENOTDIR (macOS), EMLINK (FreeBSD)
-_LINK_ERRNOS = frozenset({errno.ELOOP, errno.ENOTDIR, errno.EMLINK})
 _NOT_REGULAR = "is not a regular file"
-
-
-@dataclass(frozen=True)
-class FolderWalk:
-    """The folders from the root down to a file's folder, each held open, reached without following a link.
-    STUB(bhn-cisl): storage/paths.py's SafeRoot replaces it."""
-
-    fds: tuple[int, ...]  # the root, then each folder of `folders`
-    folders: tuple[str, ...]
-    name: str  # the file's name in the last folder
-    path: str
-
-    @property
-    def folder(self) -> int:
-        return self.fds[-1]
-
-    def check_still_placed(self) -> None:
-        _check_still_placed(list(self.fds), list(self.folders), self.path)
-
-
-@contextlib.contextmanager
-def walk_to(root: Path | int, path: str, *, create: bool = True) -> Iterator[FolderWalk]:
-    """The folders of the project-relative `path` below `root`, opened one at a time without following a link.
-    `root` is the project folder's path, or a handle to it already open, which the walk duplicates and so
-    leaves open. A missing folder is created, or with `create` off gives `FileNotFoundError`. A link at any
-    folder gives `record.path_refused`. Every handle the walk opens is closed on exit."""
-    *folders, name = _plain_parts(path)
-    fds: list[int] = []
-    try:
-        fds.append(os.dup(root) if isinstance(root, int) else os.open(root, _ROOT))
-        for index, folder in enumerate(folders):
-            shown = "/".join(folders[: index + 1])
-            opened = _enter_folder if create else _open_folder
-            fd = opened(fds[-1], folder, path, shown)
-            if fd is None:
-                raise FileNotFoundError(errno.ENOENT, "a folder of the path is missing")
-            fds.append(fd)
-        yield FolderWalk(tuple(fds), tuple(folders), name, path)
-    finally:
-        for fd in fds:
-            os.close(fd)
 
 
 def _write_failure(failure: OSError) -> str:
@@ -1111,51 +1062,6 @@ def _plain_parts(path: str) -> list[str]:
     if any(part in ("", ".", "..") or "\0" in part for part in parts):
         raise ValueError("a document path is relative, with no empty, . or .. part")
     return parts
-
-
-def _open_folder(parent: int, name: str, path: str, shown: str) -> int | None:
-    """The folder `name` below `parent`, opened without following a link; None when it does not exist."""
-    try:
-        return os.open(name, _FOLDER, dir_fd=parent)
-    except FileNotFoundError:
-        return None
-    except OSError as failure:
-        if failure.errno in _LINK_ERRNOS:
-            raise _path_refused(path, f"{shown} is a symbolic link or not a folder") from None
-        raise
-
-
-def _enter_folder(parent: int, name: str, path: str, shown: str) -> int:
-    """The folder `name` below `parent`, created when missing, opened without following a link. A folder it
-    creates is linked durably: `parent` is flushed before it returns, so a file the caller then renames into the
-    new folder, or a journal that lists one, never outlives the folder's own entry across a power loss."""
-    fd = _open_folder(parent, name, path, shown)
-    if fd is None:
-        created = True
-        try:
-            os.mkdir(name, dir_fd=parent)
-        except FileExistsError:  # another writer made it first, and links it
-            created = False
-        if created:
-            os.fsync(parent)
-        fd = _open_folder(parent, name, path, shown)
-    if fd is None:
-        raise _path_refused(path, f"{shown} was removed while it was opened")
-    return fd
-
-
-def _check_still_placed(fds: list[int], folders: list[str], path: str) -> None:
-    """Refuse when a folder held open is no longer the one its name in the folder before it points at, from
-    the root down: one swapped for a link, or one moved away."""
-    for index, (parent, name, held) in enumerate(zip(fds[:-1], folders, fds[1:], strict=True)):
-        try:
-            placed = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        except FileNotFoundError:
-            placed = None
-        opened = os.fstat(held)
-        if placed is None or (placed.st_dev, placed.st_ino) != (opened.st_dev, opened.st_ino):
-            shown = "/".join(folders[: index + 1])
-            raise _path_refused(path, f"{shown} was moved or replaced while the file was written")
 
 
 # --- containment of the store's own writes (FR-080) ---------------------------------------------------------

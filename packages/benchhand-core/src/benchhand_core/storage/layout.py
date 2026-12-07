@@ -236,10 +236,6 @@ class ProjectLayout:
         return self.flow / "commits" / _matching(decision_id, _DECISION, "a decision id")
 
     @property
-    def flow_lock(self) -> Path:
-        return self.flow / ".lock"
-
-    @property
     def jobs(self) -> Path:
         return self.machine / "jobs"
 
