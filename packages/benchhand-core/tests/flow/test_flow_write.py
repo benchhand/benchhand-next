@@ -12,6 +12,7 @@ earlier release's `.benchhand/flow/commits/`, from the saved trees under `fixtur
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 import sys
@@ -23,11 +24,15 @@ from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import CONFLICT, LEGACY_SET_ASIDE, LEGACY_UNRESOLVED
+from benchhand_core.flow.legacy_settle import LegacyFlowRefusedError
 from benchhand_core.flow.policy import PolicyService, RigorChange
+from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.record import documents, store
+from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
+from benchhand_core.record.model import Decision
 
-from .test_legacy_settle import SET_ASIDE, SETTLED, TRIALS_SET_ASIDE, design, from_fixture, tree
+from .test_legacy_settle import SET_ASIDE, SETTLED, TRIALS_SET_ASIDE, design, from_fixture, settle, tree
 from .test_policy import TODAY, _flow
 
 PRODUCT = documents.PRODUCT.path
@@ -190,6 +195,84 @@ def test_a_save_reverted_before_the_commit_is_no_conflict(lamp_arm: Path) -> Non
     assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == text
 
 
+@dataclasses.dataclass(frozen=True)
+class _SaveWhileRendering:
+    """A decision writer during whose rendering, after the decision id is allocated, a hand save lands at
+    `path`: the allocated decision's own path when `path` is None."""
+
+    root: Path
+    path: str | None
+    saved: str
+
+    def render(self, decision: Decision) -> tuple[str, str]:
+        path, text = RecordStoreDecisionWriter().render(decision)
+        (self.root / (self.path or path)).write_text(self.saved, encoding="utf-8")
+        return path, text
+
+
+def test_an_editor_save_between_the_rendering_and_the_commit_gives_a_conflict_and_writes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """S13 review r1, P1 (FR-061): product.yaml is saved once the decision id is allocated and the decision
+    rendered, the latest point before the transaction journals its targets. The re-check runs after that, so the
+    commit refuses with flow.write.conflict naming the file: no decision is written and the save stands."""
+    saved = "# placeholder editor save\n"
+    writer = _SaveWhileRendering(lamp_arm, PRODUCT, saved)
+    with WriteBoundary(lamp_arm, writer).write([PRODUCT]) as session:
+        outcome = session.commit(store.read_decision(lamp_arm, _source(lamp_arm)), {PRODUCT: "# lost\n"})
+
+    assert outcome.decision_id is None and not outcome.written
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [(CONFLICT, PRODUCT)]
+    assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == saved
+    assert _decisions(lamp_arm, "DR-011") == []
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_hand_save_at_the_allocated_decision_path_is_a_conflict_and_writes_nothing(lamp_arm: Path) -> None:
+    """S13 review r1, P1 (FR-061), ported from the deleted write-boundary suite: a decision file is saved by hand
+    at the allocated decision's path while the decision renders. The decision is installed without a replace, so
+    the commit refuses with flow.write.conflict naming that path, the hand save stands and product.yaml keeps its
+    bytes."""
+    saved = "a hand save at the allocated path\n"
+    product = (lamp_arm / PRODUCT).read_bytes()
+    with WriteBoundary(lamp_arm, _SaveWhileRendering(lamp_arm, None, saved)).write([PRODUCT]) as session:
+        outcome = session.commit(
+            store.read_decision(lamp_arm, _source(lamp_arm)), {PRODUCT: _flow_text(lamp_arm)}
+        )
+
+    [hand] = _decisions(lamp_arm, "DR-011")
+    assert outcome.decision_id is None and not outcome.written
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        (CONFLICT, hand.relative_to(lamp_arm).as_posix())
+    ]
+    assert hand.read_text(encoding="utf-8") == saved
+    assert (lamp_arm / PRODUCT).read_bytes() == product
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_refused_flow_write_leaves_no_record_journal_folder(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S13 review r1, P1: on a project whose lock file is there but that never had a record journal, a flow write
+    whose effect is past the record text bound is refused with record.too_large before it journals anything, and it
+    leaves no `.benchhand/record-txn/` folder behind. The bound is lowered here."""
+    store.recover(lamp_arm)  # makes .benchhand/lock
+    assert (lamp_arm / ".benchhand" / "lock").exists() and not (lamp_arm / store.TXN_FOLDER).exists()
+    before = tree(lamp_arm)
+    decision = store.read_decision(lamp_arm, _source(lamp_arm))
+    bound = max(
+        len(before[PRODUCT]), len((lamp_arm / documents.DECISIONS_DIR / _source(lamp_arm)).read_bytes())
+    )
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", bound, "bytes"))
+
+    with _boundary(lamp_arm).write([PRODUCT]) as session:
+        outcome = session.commit(decision, {PRODUCT: "x" * (bound + 1)})
+
+    assert [finding.code for finding in outcome.findings] == ["record.too_large"]
+    assert not (lamp_arm / store.TXN_FOLDER).exists()
+    assert tree(lamp_arm) == before
+
+
 # --- decision id allocation ------------------------------------------------------------------------------
 
 
@@ -285,3 +368,75 @@ def test_a_flow_write_on_a_legacy_tree_settles_it_before_it_reads(tmp_path: Path
     assert read == SETTLED["unsettled-set-aside"][PRODUCT].encode()
     assert records == [(LEGACY_SET_ASIDE, SET_ASIDE)]
     assert not (root / ".benchhand" / "flow").exists()
+
+
+def test_an_evaluation_read_settles_a_legacy_tree_first_and_gives_its_notices(tmp_path: Path) -> None:
+    """S13 review r1, P1: the evaluation reader settles the previous release's flow state before it reads the
+    record, so it reads the bytes the old readers showed, and the run that settled gives the settle's notices apart
+    from the record's findings."""
+    root = _legacy_project("unsettled-in-force", tmp_path)
+
+    read = read_evaluation_record(root)
+
+    assert design(root) == SETTLED["unsettled-in-force"]
+    assert not (root / ".benchhand" / "flow").exists()
+    assert [(finding.code, finding.path) for finding in read.records] == [
+        (LEGACY_SET_ASIDE, SET_ASIDE),
+        (LEGACY_SET_ASIDE, TRIALS_SET_ASIDE),
+    ]
+
+
+def test_a_legacy_tree_the_settle_cant_decide_refuses_each_read_with_the_settles_own_findings(
+    tmp_path: Path, prototype: Flow
+) -> None:
+    """S13 review r1, P1: on a conflicted commit of the previous release, an evaluation read and a policy load each
+    give no result and exactly the findings the settle refused with, its repair instruction included, and every
+    file stays byte for byte."""
+    root = _legacy_project("conflicted", tmp_path)
+    with pytest.raises(LegacyFlowRefusedError) as refused:
+        settle(from_fixture("conflicted", tmp_path / "copy"))
+    expected = [(finding.code, finding.path, finding.message) for finding in refused.value.findings()]
+    before = tree(root)
+
+    read = read_evaluation_record(root)
+    load = PolicyService(_boundary(root), prototype).load()
+
+    assert read.record is None and [(f.code, f.path, f.message) for f in read.findings] == expected
+    assert load.policy is None and [(f.code, f.path, f.message) for f in load.findings] == expected
+    assert tree(root) == before
+
+
+def test_a_file_at_the_legacy_commits_folder_refuses_the_read_and_the_write_with_a_finding(
+    lamp_arm: Path, prototype: Flow
+) -> None:
+    """S13 review r1, P1: a regular file where the previous release kept `.benchhand/flow/commits/` is legacy
+    state the settle can't read. A policy load and a flow write each refuse with flow.legacy_state_unresolved,
+    never an uncaught OSError, and nothing is written."""
+    commits = lamp_arm / ".benchhand" / "flow" / "commits"
+    commits.parent.mkdir(parents=True)
+    commits.write_text("placeholder, not a folder\n", encoding="utf-8")
+    before = tree(lamp_arm)
+
+    load = PolicyService(_boundary(lamp_arm), prototype).load()
+    with pytest.raises(JournalRefusedError) as refused, _boundary(lamp_arm).write([PRODUCT]):
+        pytest.fail("a session whose settle refuses never starts")
+
+    assert load.policy is None and {finding.code for finding in load.findings} == {LEGACY_UNRESOLVED}
+    assert {finding.code for finding in refused.value.findings()} == {LEGACY_UNRESOLVED}
+    assert tree(lamp_arm) == before
+
+
+def test_a_policy_read_that_fails_after_the_settle_keeps_its_notices(tmp_path: Path, prototype: Flow) -> None:
+    """S13 review r1, P1: the settle succeeds, then design/policy.yaml can't be read (a folder here). The policy
+    load refuses, and the run that settled still gives the settle's one-time notices."""
+    root = _legacy_project("unsettled-in-force", tmp_path)
+    (root / documents.POLICY.path).unlink(missing_ok=True)
+    (root / documents.POLICY.path).mkdir()
+
+    load = PolicyService(_boundary(root), prototype).load()
+
+    assert load.policy is None and load.findings != ()
+    assert [(finding.code, finding.path) for finding in load.records] == [
+        (LEGACY_SET_ASIDE, SET_ASIDE),
+        (LEGACY_SET_ASIDE, TRIALS_SET_ASIDE),
+    ]
