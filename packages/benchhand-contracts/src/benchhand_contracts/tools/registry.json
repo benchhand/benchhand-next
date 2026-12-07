@@ -165,6 +165,116 @@
     },
     {
       "descriptor": {
+        "name": "jobs.cancel",
+        "title": "Cancel a job",
+        "description": "Stops a running job of this server: TERM to its group, the grace period, then KILL. A job that already ended keeps its status.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobCancelInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle",
+        "version": "3.0.0"
+      },
+      "input_schema": "jobs.cancel.input.schema.json",
+      "output_schema": "jobs.cancel.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "jobs.result",
+        "title": "Job result",
+        "description": "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobResultInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobResult",
+        "version": "0.1.0"
+      },
+      "input_schema": "jobs.result.input.schema.json",
+      "output_schema": "jobs.result.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "jobs.start",
+        "title": "Start a job",
+        "description": "Starts a registered job kind with its arguments and returns its handle. The same idempotency key with the same inputs returns the job that already ran. Seal and release kinds are refused.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "job",
+        "idempotency_key": "idempotency_key",
+        "phase": 4,
+        "flag": "jobs-start",
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "jobs.start.input.schema.json",
+      "output_schema": "jobs.start.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "jobs.status",
+        "title": "Job status",
+        "description": "Returns a job's handle by id, including a job that a restart interrupted, with its re-run call.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle",
+        "version": "3.0.0"
+      },
+      "input_schema": "jobs.status.input.schema.json",
+      "output_schema": "jobs.status.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "provider.cli",
         "title": "Run a provider's diagnostic subcommand",
         "description": "Starts the named provider in its environment and runs one of its `read` subcommands through the provider protocol's `cli/run` hook. Changes no record file, sealed output, release or flow state. The provider must be installed, and must declare the subcommand with access `read`.",
