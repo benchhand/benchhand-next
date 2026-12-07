@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Spec 009's fixed bounds (FR-066, FR-068 and FR-069; research R16; ADR-0024, ADR-0026): the probe bounds of
-``doctor``, the managed download's bounds of ``setup``, and the walk bounds and list count of ``rules compile``.
-Each was a ``doctor.*``, ``setup.*`` or ``rules.*`` setting once; each is now a constant at its old default, and
-``benchhand.toml`` holds no ``doctor``, ``setup`` or ``rules`` table (security cut S24).
+``doctor`` and the managed download's bounds of ``setup``. Each was a ``doctor.*`` or ``setup.*`` setting once;
+each is now a constant at its old default (security cut S24). The ``rules.*`` walk bounds are retired with no
+constant: the walk of ``rules compile`` has no entry, depth or list-count bound (FR-069; ADR-0024, amendment).
+``benchhand.toml`` holds no ``doctor``, ``setup`` or ``rules`` table.
 
-Only the probe bounds are read today. The download, extraction and walk bounds are for code that isn't built yet:
-the managed FreeCAD download (spec 009 FR-068; spec 015) and the walk of ``rules compile`` (FR-069)."""
+Only the probe bounds are read today. The download and extraction bounds are for code that isn't built yet: the
+managed FreeCAD download (spec 009 FR-068; spec 015)."""
 
 from __future__ import annotations
 
@@ -27,12 +28,3 @@ EXTRACT_MAX_BYTES = 8_589_934_592
 EXTRACT_MAX_ENTRIES = 200_000
 """The most archive entries the extraction of a download may write. Bound for the extraction (FR-068), not built
 yet."""
-
-MAX_WALK_ENTRIES = 10_000
-"""The most directory entries the walk of ``rules compile`` may visit under its root. Bound for the walk (FR-069),
-not built yet."""
-MAX_WALK_DEPTH = 32
-"""How many levels below its root the walk of ``rules compile`` may descend. Bound for the walk (FR-069), not built
-yet."""
-MAX_LISTS = 256
-"""The most rule lists one run of ``rules compile`` may compile. Bound for the walk (FR-069), not built yet."""

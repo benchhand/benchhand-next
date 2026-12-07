@@ -106,9 +106,9 @@ RETIRED_KEYS: dict[KeyPath, str] = {
     ("setup", "download_max_bytes"): "the managed download is bounded at a fixed 2 GiB",
     ("setup", "extract_max_bytes"): "the extraction of a download is bounded at a fixed 8 GiB",
     ("setup", "extract_max_entries"): "the extraction of a download is bounded at a fixed 200,000 entries",
-    ("rules", "max_walk_entries"): "the walk of rules compile visits at most a fixed 10,000 entries",
-    ("rules", "max_walk_depth"): "the walk of rules compile descends at most a fixed 32 levels",
-    ("rules", "max_lists"): "one run of rules compile compiles at most a fixed 256 rule lists",
+    ("rules", "max_walk_entries"): "the walk of rules compile has no entry bound",
+    ("rules", "max_walk_depth"): "the walk of rules compile has no depth bound",
+    ("rules", "max_lists"): "rules compile has no bound on the number of rule lists",
     ("audit", "budget_bytes"): "the audit folder is held by its retention in days and its rotation size only",
     ("audit", "lock_wait_ms"): "the audit never waits for a file's lock",
 }

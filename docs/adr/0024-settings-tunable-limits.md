@@ -89,7 +89,6 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   | `setup.extract_max_bytes`, `setup.extract_max_entries` | 8 GiB expanded, 200,000 entries (security cut S24) |
   | `doctor.probe_timeout_s` | 5 seconds (security cut S24; the constants are in `benchhand_core.env.limits`) |
   | `setup.download_timeout_s`, `setup.download_max_bytes` | 30 minutes, 2 GiB (security cut S24) |
-  | `rules.max_walk_entries`, `rules.max_walk_depth`, `rules.max_lists` | 10,000 entries, 32 levels, 256 lists (security cut S24); the walk of `rules compile` reads them once it is built |
   | `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps`, `assembly.max_retained_by_ids` | 5,000, 1,000, 2,000 and 10,000 (security cut S22) |
 
 - **Keys retired with no constant:**
@@ -97,5 +96,6 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   - `storage.max_path_bytes` and `storage.max_git_file_bytes` (the second retired by security cut S8: git reads the repository itself);
   - `record.max_matrix_bytes`, `record.max_matrix_rows`, `record.max_bom_bytes`, `record.max_bom_rows`, `record.max_part_folders`, `record.max_journal_entries` and `record.max_journal_bytes`;
   - `flow.max_activation_entries` and `flow.settled_retention_days`;
+  - `rules.max_walk_entries`, `rules.max_walk_depth` and `rules.max_lists`: the walk of `rules compile` has no entry, depth or list-count bound (009 FR-069);
   - `audit.budget_bytes` and `audit.lock_wait_ms`.
 - **Keys that stay settings** include `record.quote_max_chars`, `assembly.max_depth`, the `chain.*` argument caps, the provider hook timeouts, and `jobs.writer_wait_ms` and `jobs.writer_hold_ms`, which bound waits.

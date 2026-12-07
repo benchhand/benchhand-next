@@ -741,8 +741,8 @@ install one whose name matches a core command.
   its value and its source. A file is shown by FR-065. The check MUST report each refused or ignored value as a
   finding. (Source: ADR-0024, decision 9.)
 - **FR-077**: This spec's own limits have no registry entry. Superseded by ADR-0026 and security cut S24: the probe
-  timeout and output cap of FR-066, the download and extraction bounds of FR-068 and the walk bounds and list count
-  that FR-069 once named are fixed constants in `benchhand_core.env.limits`, each at its old default. The
+  timeout and output cap of FR-066 and the download and extraction bounds of FR-068 are fixed constants in
+  `benchhand_core.env.limits`, each at its old default, and the walk of FR-069 has no bound. The
   keys `doctor.probe_timeout_s`, `doctor.probe_max_output_bytes`, `setup.download_timeout_s`,
   `setup.download_max_bytes`, `setup.extract_max_bytes`, `setup.extract_max_entries`, `rules.max_walk_entries`,
   `rules.max_walk_depth` and `rules.max_lists` are retired and give `settings.retired_key`, and `config/benchhand`

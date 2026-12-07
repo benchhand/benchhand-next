@@ -386,8 +386,9 @@ imports change when `cli.py` becomes a package.
   Superseded by ADR-0026 and security cut S24; see FR-077: all nine keys of this spec, `doctor.probe_timeout_s`,
   `doctor.probe_max_output_bytes`, `setup.download_timeout_s`, `setup.download_max_bytes`,
   `setup.extract_max_bytes`, `setup.extract_max_entries`, `rules.max_walk_entries`, `rules.max_walk_depth` and
-  `rules.max_lists`, are fixed constants in `benchhand_core.env.limits`, each at its old default, and are retired
-  keys that give `settings.retired_key`. The registry holds none of them, so the table above and its ceilings are
+  `rules.max_lists`, are retired keys that give `settings.retired_key`. The six `doctor.*` and `setup.*` bounds are
+  fixed constants in `benchhand_core.env.limits`, each at its old default, and the `rules.*` walk has no bound
+  (FR-069). The registry holds none of them, so the table above and its ceilings are
   kept as history. An earlier table listed all nine entries, each with "Project may raise: no".
 
   A check that declares a smaller probe limit keeps it, under FR-066.
