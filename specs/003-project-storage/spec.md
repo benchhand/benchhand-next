@@ -575,7 +575,10 @@ seal the same label, merge them, and validate.
   `state.reset` and `jobs.journal_reset` for it, as below; `connect_project_database` adds them to the
   `findings` list its caller passes, which the job journal doesn't pass until bhn-3hdo. Two double faults are
   accepted gaps that keep every file: a crash after the last rename reports nothing on the next open, and a
-  clock set back between two resets can file the orphaned sidecars under an older kept copy. A version
+  clock set back between two resets can file the orphaned sidecars under an older kept copy. When the
+  fresh open after a finished move-aside fails too, its findings are not reported. The kept copies sit
+  in the state folder under names Benchhand chose, so their probe is not re-checked as a regular file.
+  A version
   difference never resets the file. A fresh file
   is then started, with `state.reset` naming the kept copy. A probe that stops at the first row of the old
   file's `jobs` table decides `jobs.journal_reset`, with the kept copy's name: a file that held jobs reports
