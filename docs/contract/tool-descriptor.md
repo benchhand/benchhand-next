@@ -276,10 +276,10 @@ A part record that breaks its schema, such as `mass_target: "12"`, raises `Recor
 `open_input` works in three steps:
 
 1. It resolves the path with links followed, and requires the result to lie inside an allowed root. A link inside a root is allowed.
-2. It opens the resolved path one part at a time with `O_NOFOLLOW`, so a folder that changes after step 1 can't move the open outside the root.
-3. It checks that the file is regular, hashes the whole file, and returns a read-only handle rewound to the start.
+2. It checks by `stat` that the resolved path is a regular file, before it opens it. A FIFO is refused without an open that would wait for a writer.
+3. It opens the file, hashes what the body reads, and returns a read-only handle.
 
-The sha256 of the handle's bytes goes into `call.report.inputs`. The planned provenance step reads it into the stamp. A path outside every root, a part that became a link, or a file that isn't regular raises `InputOutsideRoots` and keeps the finding `chain.provenance.input_outside_roots` in `call.report.refusals`. No step places that finding yet, and an uncaught `InputOutsideRoots` becomes the error finding `chain.tool.failed`. The body mustn't open the same path another way.
+The sha256 of the handle's bytes goes into `call.report.inputs`. The planned provenance step reads it into the stamp. A path outside every root, or a file that isn't regular, raises `InputOutsideRoots` and keeps the finding `chain.provenance.input_outside_roots` in `call.report.refusals`. No step places that finding yet, and an uncaught `InputOutsideRoots` becomes the error finding `chain.tool.failed`. The body mustn't open the same path another way.
 
 A caller that already holds the digest a file must have, such as one recorded at sealing, reads it with `call.report.read_input_matching(path, expected_sha256)`. It runs the same containment checks, reads the whole file and returns its bytes, and registers the input only when they hash to `expected_sha256`. On a mismatch it registers nothing and raises `InputDigestMismatch`, so the stamp never names a replacement file's digest. Core gives that exception no finding code: the caller maps it to its own refusal. An `expected_sha256` that isn't 64 lowercase hex digits raises `ValueError` before the file is opened.
 

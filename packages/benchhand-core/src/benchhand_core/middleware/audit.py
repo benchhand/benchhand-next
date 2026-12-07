@@ -58,7 +58,7 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.limits import ENTRIES
-from benchhand_core.middleware.logs_zone import AUDIT_LOGS, PROJECT_LOGS, open_log_file, open_logs_folder
+from benchhand_core.middleware.logs_zone import AUDIT_LOGS, PROJECT_LOGS, make_dirs
 from benchhand_core.middleware.step import CallContext, CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Severity
 
@@ -146,7 +146,7 @@ class AuditStep:
         within the one lock wait. An entry longer than the rotation size is refused under the folder's lock, after
         the chain's first visit to the folder has removed its old files."""
         deadline = time.monotonic() + self._lock_wait_s
-        folder = open_logs_folder(context, AUDIT_FOLDER)
+        folder = os.open(make_dirs(context, AUDIT_FOLDER), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
             _lock(folder, self._lock_wait_s)
             try:
@@ -271,6 +271,18 @@ def _next_name(day: str, latest: _AuditFile | None) -> str:
     if part > _MAX_PART:
         raise _NotWritten(_NO_PART)
     return f"{day}.{part}.jsonl"
+
+
+def open_log_file(folder: int, name: str, *, readable: bool = False, create: bool = True) -> int:
+    """The descriptor of the audit file ``name`` in ``folder``, opened to append; also to read when ``readable``;
+    made when missing unless ``create`` is False, when a missing file raises ``FileNotFoundError``. Raises
+    ``OSError`` when it isn't a regular file. ``O_NONBLOCK`` makes a FIFO in its place fail to open."""
+    flags = (os.O_RDWR if readable else os.O_WRONLY) | os.O_APPEND | os.O_NONBLOCK | os.O_CLOEXEC
+    log = os.open(name, flags | (os.O_CREAT if create else 0), 0o666, dir_fd=folder)
+    if not stat.S_ISREG(os.fstat(log).st_mode):
+        os.close(log)
+        raise OSError(errno.EINVAL, "the audit file is not a regular file")
+    return log
 
 
 def _tear(log: int, size: int) -> int:
