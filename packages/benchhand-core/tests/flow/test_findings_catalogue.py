@@ -173,6 +173,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/invariant.py:_check_refusals": {
         "code": "the first item of each pair of `faults`, each a catalogue constant"
     },
+    "flow/legacy_settle.py:_old_flow_lock": {
+        "BUSY": "the storage layer's `storage.busy`, for the previous release's flow lock held by its process; no flow code"
+    },
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
     },
