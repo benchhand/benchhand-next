@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from datetime import UTC, datetime
 
 from benchhand_core.middleware.logs_zone import PROJECT_LOGS, make_dirs
@@ -42,10 +43,12 @@ def write(call: CallState, code: str, where: str, error: Exception) -> None:
 
 def _append(context: CallContext, text: str) -> None:
     """Append ``text`` to the chain log of the call's logs zone. ``O_NONBLOCK`` makes a FIFO in the log's place
-    fail to open rather than wait for a reader."""
+    open at once rather than wait for a reader, and ``fstat`` then shows it isn't a regular file, so nothing is
+    written, as for an unwritable log."""
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK | os.O_CLOEXEC
     log = os.open(make_dirs(context) / CHAIN_LOG.name, flags, 0o666)
     try:
-        os.write(log, text.encode("utf-8"))
+        if stat.S_ISREG(os.fstat(log).st_mode):
+            os.write(log, text.encode("utf-8"))
     finally:
         os.close(log)

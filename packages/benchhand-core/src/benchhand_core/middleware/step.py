@@ -265,9 +265,10 @@ class ToolReport:
         carries that digest, so it names the bytes the loader read and validated, and the file isn't read again.
 
         The checks of ``open_input`` still apply (FR-065): the file is opened and closed unread, and ``path`` must
-        be the contained relative path of ``root``. A file missing inside ``root`` raises ``FileNotFoundError``.
-        One that isn't a regular file contained under ``root`` is refused: its finding is kept in ``refusals`` and
-        ``InputOutsideRoots`` is raised. Neither registers anything. A ``sha256`` that breaks the contract's
+        be the contained relative path of ``root``. A file missing inside ``root`` is reported all the same: the
+        edge read it earlier, and its removal since doesn't change the bytes the digest names. One that isn't a
+        regular file contained under ``root`` is refused: its finding is kept in ``refusals`` and
+        ``InputOutsideRoots`` is raised, and nothing is registered. A ``sha256`` that breaks the contract's
         pattern raises ``ValueError`` with a fixed message before the file is opened and registers nothing;
         giving both or neither of ``data`` and ``sha256`` raises ``TypeError``.
 
@@ -276,6 +277,8 @@ class ToolReport:
         digest = _given_digest(data, sha256)
         try:
             check_contained(root, str(path), self.context)
+        except FileNotFoundError:
+            pass  # read before the call and removed since: the stamp still names those bytes
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise

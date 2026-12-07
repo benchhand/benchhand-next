@@ -160,21 +160,22 @@ class EdgeInputs:
 
     def report_config(self, call: CallState) -> None:
         """Report each configuration file the loader read to the call's provenance, under the root and contained
-        path that name it, with the digest of the bytes the loader parsed (FR-058). The file is opened and closed
-        unread: a missing one raises ``FileNotFoundError``, and one outside the roots ``InputOutsideRoots``."""
+        path that name the path the loader resolved and read, with the digest of the bytes it parsed (FR-058). The
+        path is never resolved again, and a file deleted since the load is reported all the same. One outside the
+        roots raises ``InputOutsideRoots``."""
         for read in self.config_files:
-            root, path = _place(call.context, read.file)
+            root, path = _place(call.context, read.resolved)
             call.report.pre_read_input(root, path, sha256=read.sha256)
 
 
-def _place(context: CallContext, file: Path) -> tuple[NamedRoot | None, str]:
-    """The root and contained path that name ``file``, links followed: under the project when it lies there, else
-    under ``user-config``. A file under neither is given as it is, and ``pre_read_input`` refuses it."""
-    resolved = _resolved(file)
+def _place(context: CallContext, resolved: Path) -> tuple[NamedRoot | None, str]:
+    """The root and contained path that name ``resolved``, a path with links already resolved: under the project when
+    it lies there, else under ``user-config``. A file under neither is given as it is, and ``pre_read_input``
+    refuses it."""
     for root, folder in ((None, context.project_root), (NamedRoot.user_config, context.user_config_root)):
         if folder is not None and resolved.is_relative_to(top := _resolved(folder)):
             return root, resolved.relative_to(top).as_posix()
-    return None, str(file)
+    return None, str(resolved)
 
 
 @dataclass(frozen=True)

@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from benchhand_core.middleware.step import CallContext
+from benchhand_core.storage.atomic import make_dirs as make_dirs_synced
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.state import user_folders
 
@@ -37,5 +38,5 @@ def make_dirs(context: CallContext, *private: str) -> Path:
         # until it does, a no-project MCP call writes under the platform user state folder.
         folder = user_folders(context.state_dir).state / STATE_LOGS
     folder = folder.joinpath(*private)
-    folder.mkdir(parents=True, exist_ok=True)
+    make_dirs_synced(folder)
     return folder

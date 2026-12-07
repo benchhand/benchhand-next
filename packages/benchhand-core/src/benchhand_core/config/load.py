@@ -43,6 +43,7 @@ from benchhand_core.config.providers import (
     without_project_manifests,
 )
 from benchhand_core.record.finding import Severity
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
 PROVIDER_SETTINGS_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
@@ -160,12 +161,16 @@ class LoadedConfig[ModelT: ContractModel]:
 
 @dataclass(frozen=True)
 class ConfigRead:
-    """One file the loader read: where it is, and the sha256 of the exact bytes it parsed, or tried to. The edge
-    reports each to provenance, and checks the bytes reported are these (spec 009, FR-058)."""
+    """One file the loader read: where it is, the path it resolved to before the read, and the sha256 of the exact
+    bytes it parsed, or tried to. The edge reports each to provenance under ``resolved``, never the name that may
+    point elsewhere by then, so the stamp pairs the digest with the file those bytes came from (spec 009,
+    FR-058)."""
 
     file: Path
     in_project: bool
     sha256: str
+    resolved: Path
+    """``file`` with links resolved, once, before the read; the read opened this path."""
 
 
 @dataclass(frozen=True)
@@ -281,12 +286,12 @@ def load_config(
     unusable: list[Finding] = []
     schema_id, select_at = _known_root(schema_id, model)
     for source in _sources(paths):
-        raw, unread = _read_source(source)
+        raw, resolved, unread = _read_source(source)
         findings.extend(unread)
         unusable.extend(unread)
-        if raw is None:
+        if raw is None or resolved is None:
             continue
-        read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest())
+        read = ConfigRead(source.file, source.in_project, hashlib.sha256(raw).hexdigest(), resolved)
         reads.append(read)
         data, found, layer = _load_source(source, raw, read.sha256, schema_id, frozenset(limit_paths))
         findings.extend(found)
@@ -345,30 +350,43 @@ def _host_path(file: Path, home: Path | None, *, folder: bool = False) -> str:
     return USER_CONFIG_LABEL if folder else f"{USER_CONFIG_LABEL}/{file.name}"
 
 
-def _read_source(source: _Source) -> tuple[bytes | None, list[Finding]]:
-    """The bytes of one file, read once; None for a file whose entry ``lstat`` proves absent (``_entry_absent``), or
-    with a finding for one that can't be read, a dangling link included, or that resolves outside the folder that
-    holds it."""
-    if not _inside_its_folder(source.file):
+def _read_source(source: _Source) -> tuple[bytes | None, Path | None, list[Finding]]:
+    """The bytes of one file and the path they were read from, read once; None for a file whose entry ``lstat``
+    proves absent (``_entry_absent``), or with a finding for one that can't be read, a dangling link, a FIFO, a
+    file over the text cap and a file that isn't regular included, or that resolves outside the folder that holds
+    it. The path is resolved once, before the read, and that path is the one read."""
+    # Imported here, not at the top: ``storage`` imports ``config.limits``, which imports this module.
+    from benchhand_core.storage.inside import (  # noqa: PLC0415
+        FileOverCapError,
+        NotRegularFileError,
+        read_regular,
+    )
+
+    resolved = _resolved_inside_its_folder(source.file)
+    if resolved is None:
         # ``_finding``, not ``described()``: a filesystem refusal, not a contract violation, whose fixed text
         # names the file and its folder by their display labels and quotes no path, link target or OS text.
         refused = _finding(source, SETTINGS_OUTSIDE_ROOTS, f"leads outside {source.root}, so it isn't read")
         action = f"replace the link with the file, or move it inside {source.root}"
         with_fix = Finding.model_validate({**refused.model_dump(exclude_none=True), "action": action})
-        return None, [with_fix]
+        return None, None, [with_fix]
     try:
-        raw = source.file.read_bytes()
+        raw = read_regular(resolved, MAX_TEXT_BYTES)
     except FileNotFoundError as error:
         if _entry_absent(source.file):
-            return None, []
+            return None, None, []
         # A present entry whose target is missing, such as a dangling link, isn't absent (PR #184 review r4, P1).
         what = f"can't be read ({errno_name(error)})"
-        return None, [_finding(source, SETTINGS_UNREADABLE, what)]
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
+    except FileOverCapError:
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, f"is larger than {MAX_TEXT_BYTES} bytes")]
+    except NotRegularFileError:
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, "isn't a regular file")]
     except OSError as error:
         # The OS's message can quote the path, so only the errno name is kept (FR-065).
         what = f"can't be read ({errno_name(error)})"
-        return None, [_finding(source, SETTINGS_UNREADABLE, what)]
-    return raw, []
+        return None, None, [_finding(source, SETTINGS_UNREADABLE, what)]
+    return raw, resolved, []
 
 
 def _entry_absent(file: Path) -> bool:
@@ -394,13 +412,14 @@ def _entry_absent(file: Path) -> bool:
         return False
 
 
-def _inside_its_folder(file: Path) -> bool:
-    """Whether ``file``, links followed, lies under the folder that holds it, links followed, as the
-    containment walk of spec 011 resolves it (FR-065). A missing file resolves to itself, so it is inside."""
+def _resolved_inside_its_folder(file: Path) -> Path | None:
+    """``file`` with links resolved, or None when that lies outside the folder that holds it, links followed, as
+    the containment walk of spec 011 resolves it (FR-065). A missing file resolves to itself, so it is inside."""
     try:
-        return Path(os.path.realpath(file)).is_relative_to(os.path.realpath(file.parent))
+        resolved = Path(os.path.realpath(file))
+        return resolved if resolved.is_relative_to(os.path.realpath(file.parent)) else None
     except (OSError, ValueError):
-        return False
+        return None
 
 
 def _load_source(

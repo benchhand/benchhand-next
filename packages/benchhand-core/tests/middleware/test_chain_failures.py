@@ -12,6 +12,8 @@ part with a named finding and no traceback" (``reference/skills/cad-model/tests/
 from __future__ import annotations
 
 import json
+import os
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -467,6 +469,26 @@ def test_a_failed_chain_log_write_is_dropped_and_the_call_still_returns(tmp_path
     result = scenario.call(tmp_path)
 
     assert result == baseline("body", tmp_path)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_a_fifo_in_the_chain_logs_place_receives_nothing_and_the_call_still_returns(tmp_path: Path) -> None:
+    logs = tmp_path / ".benchhand" / "logs"
+    logs.mkdir(parents=True)
+    os.mkfifo(logs / "chain.log")
+    reader = os.open(logs / "chain.log", os.O_RDONLY | os.O_NONBLOCK)  # a reader, so the log's open succeeds
+    results: list[Envelope] = []
+    call = threading.Thread(
+        target=lambda: results.append(Scenario(failing="telemetry", fails_on="outbound").call(tmp_path))
+    )
+    try:
+        call.start()
+        call.join(timeout=5)  # a call that waits on the pipe fails the test instead of hanging it
+        assert not call.is_alive()
+        assert os.read(reader, 4096) == b""  # no writer is left and nothing was written
+    finally:
+        os.close(reader)
+    assert results == [baseline("body", tmp_path)]
 
 
 def test_a_call_with_no_project_writes_its_chain_log_line_under_the_user_state_folder(

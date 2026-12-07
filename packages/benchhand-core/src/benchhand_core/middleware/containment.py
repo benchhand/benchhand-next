@@ -5,8 +5,8 @@
 """Containment of reported files (spec 011, FR-065; research R18; ADR-0026).
 
 A tool's reported input is opened only inside an allowed root: the project folder, or a named root
-(``user-config``, ``package``, ``provider``) whose folder the edge set in ``CallContext``. ``inside`` resolves the
-path under a root, links followed, and refuses one that resolves outside it, as ``..`` does. ``stat`` must show
+(``user-config``, ``package``, ``provider``) whose folder the edge set in ``CallContext``. ``open_contained`` resolves the
+path, links followed, and refuses one that resolves outside every root, as ``..`` does. ``stat`` must show
 a regular file before the resolved path is opened, so a FIFO can't block the open, and ``fstat`` shows it again
 on the open descriptor. A link that resolves inside a root is followed.
 
@@ -31,7 +31,6 @@ from benchhand_contracts import violations
 
 from benchhand_core.middleware.findings import INPUT_PATH_SUBJECT, PROVENANCE_INPUT_OUTSIDE_ROOTS
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.storage.inside import PathOutsideRootError, inside
 
 if TYPE_CHECKING:
     from benchhand_core.middleware.step import CallContext
@@ -79,23 +78,30 @@ def open_contained(reported: str | os.PathLike[str], context: CallContext) -> Co
     """Open ``reported`` read-only inside an allowed root of ``context``, or raise ``InputOutsideRoots``.
 
     A relative path is taken from the project folder, never the working folder; with no project it is
-    refused. An absolute path is tried against each root in the order project, user-config, package, provider,
-    and the first that holds it names it."""
+    refused. The path, resolved once with links followed, is tried against each root in the order project,
+    user-config, package, provider, and the first that holds it names it."""
     given = os.fspath(reported)
     _refuse_unreadable(given)
-    absolute = os.path.isabs(given)
+    resolved = _resolve(given, context)
     for name, folder in _roots(context):
-        if not absolute and name is not None:
+        top = folder.resolve()
+        if resolved is None or not resolved.is_relative_to(top):
             continue
-        try:
-            resolved = inside(folder, given)
-        except PathOutsideRootError:
-            continue
-        relative = resolved.relative_to(folder.resolve()).as_posix()
         if not stat.S_ISREG(resolved.stat().st_mode):  # before any open, which a FIFO would block
             raise _refusal(given, _NOT_REGULAR)
+        relative = resolved.relative_to(top).as_posix()
         return ContainedFile(handle=_as_regular(_open_for_read(resolved), given), root=name, path=relative)
     raise _refusal(given, _OUTSIDE, action=_OUTSIDE_ACTION)
+
+
+def _resolve(given: str, context: CallContext) -> Path | None:
+    """``given`` resolved, links followed, once: a relative path from the project folder, or None when there is no
+    project to anchor it."""
+    if os.path.isabs(given):
+        return Path(given).resolve()
+    if context.project_root is None:
+        return None
+    return (context.project_root.resolve() / given).resolve()
 
 
 def _roots(context: CallContext) -> list[tuple[NamedRoot | None, Path]]:
