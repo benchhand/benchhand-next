@@ -63,7 +63,6 @@ files through one. The decisions this module takes where the spec leaves them op
 from __future__ import annotations
 
 import base64
-import binascii
 import contextlib
 import dataclasses
 import errno
@@ -1265,9 +1264,11 @@ TRANSACTION_RECOVERED = "record.transaction_recovered"
 TRANSACTION_UNRECOVERABLE = "record.transaction_unrecoverable"
 COMMIT_UNCONFIRMED = "record.commit_unconfirmed"
 RECOVERY_CONFLICT = "record.recovery_conflict"
+TRANSACTION_TOO_LARGE = "record.transaction_too_large"
 READ_INCONSISTENT = "record.read_inconsistent"
 
-# The fixed read cap of a journal: one save of the largest record the read caps allow stays well inside it.
+# The fixed read cap of a journal: a save whose journal would pass it is refused before any target is touched, so
+# every journal written can be read back.
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 _GENERATION_LIMIT = WorkLimit("record.txn_generation_bytes", 32, "bytes")  # the counter's own format
 READ_PASSES = 2  # a read, and the one more FR-081 allows when a transaction starts or commits during it
@@ -1360,7 +1361,8 @@ class RecordTransaction:
         """Stage `text` as the record file at `path`, written when the transaction exits cleanly. `path` is
         resolved now, once (`_destination`), and that destination is the one backed up, written, journalled and
         rolled back. A second record path that resolves to the same file is refused with `record.path_refused`
-        before anything is written."""
+        before anything is written, and a `text` past the text cap with `record.too_large`, since a recovery reads
+        a target within that cap to recognise its after-state."""
         self._held()
         if not _is_record_path(path):
             raise ValueError("a record transaction writes record files only")
@@ -1368,6 +1370,8 @@ class RecordTransaction:
         named = self._named.setdefault(destination, path)
         if named != path:
             raise _path_refused(path, f"resolves to the same file as {named}")
+        if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
+            raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
         self._writes[destination] = text
 
     def allocate_decision_id(self) -> str:
@@ -1586,8 +1590,9 @@ def _write_target(root: Path, path: str, text: str) -> None:
 
 
 def _write_journal(folder: Path, entries: list[Journalled]) -> None:
-    """Write the journal of `entries` to `.benchhand/record-txn/journal` in one step, by `write_atomic`. A failure
-    leaves no journal and no target touched."""
+    """Write the journal of `entries` to `.benchhand/record-txn/journal` in one step, by `write_atomic`. A journal
+    past `MAX_JOURNAL_BYTES` refuses with `record.transaction_too_large`, and a failure leaves no journal; either
+    way no target is touched. One published before its folder sync failed is retired, as far as it can be."""
     listed = [
         {
             "destination": entry.path,
@@ -1598,9 +1603,18 @@ def _write_journal(folder: Path, entries: list[Journalled]) -> None:
         for entry in entries
     ]
     data = json.dumps({"format": _JOURNAL_FORMAT, "entries": listed}).encode("utf-8")
+    if len(data) > MAX_JOURNAL_BYTES:
+        message = (
+            f"the save's journal would be {len(data):,} bytes, past the fixed cap of {MAX_JOURNAL_BYTES:,} bytes "
+            "a recovery reads, so nothing is written; save fewer or smaller files at a time"
+        )
+        raise RecordTransactionError(TXN_JOURNAL, message, code=TRANSACTION_TOO_LARGE)
     try:
         write_atomic(folder / _JOURNAL_NAME, data)
     except OSError as failure:
+        if os.path.lexists(folder / _JOURNAL_NAME):  # renamed into place, then the folder sync failed
+            with contextlib.suppress(RecordError):
+                _retire(folder)
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
 
 
@@ -1645,30 +1659,37 @@ def _commit(folder: Path, discard: str) -> None:
 
 def _retire(folder: Path) -> None:
     """Retire the journal once every target is as it was: bump the generation, rename the journal away and sync
-    `folder`, then remove the discard. A sync that fails after the rename is ignored: the targets already hold
-    their earlier bytes, so a journal that comes back finds nothing to restore."""
+    `folder`, then remove the discard. A sync that fails after the rename leaves the discard in place, since a `/1`
+    discard is a folder emptied one file at a time, and the next open syncs before it removes it
+    (`_clear_leftovers`). The targets already hold their earlier bytes, so a journal that comes back finds nothing
+    to restore."""
     _bump_generation(folder)
     discard = _rename_journal_away(folder)
-    with contextlib.suppress(OSError):
+    try:
         sync_folder(folder)
+    except OSError:
+        return
     _remove_flat_folder(folder / discard)
 
 
 def _roll_back(root: Path, folder: Path, entries: list[Journalled]) -> None:
     """Restore every earlier byte of the targets the transaction reached, `entries`, and remove every file it
     created, then retire the journal; when that fails, the journal stays and `record.transaction_unrecoverable`
-    refuses writes until a store open restores it."""
-    _restore_all(root, entries)
+    refuses writes until a store open restores it. A target edited meanwhile stops it with
+    `record.recovery_conflict` (`_restore`)."""
+    _restore_all(root, entries, checked=True)
     try:
         _retire(folder)
     except RecordError as refusal:
         raise _unrecoverable("the rolled-back journal can't be deleted", refusal) from None
 
 
-def _restore_all(root: Path, entries: list[Journalled]) -> None:
+def _restore_all(root: Path, entries: list[Journalled], *, checked: bool) -> None:
     for entry in entries:
         try:
-            _restore(root, entry.path, entry.earlier)
+            _restore(root, entry, checked=checked)
+        except RecordTransactionError:
+            raise
         except RecordError as refusal:
             raise _unrecoverable("a file of the journal can't be restored", refusal) from None
         except OSError as failure:
@@ -1676,22 +1697,29 @@ def _restore_all(root: Path, entries: list[Journalled]) -> None:
             raise _unrecoverable("a file of the journal can't be restored", cause) from None
 
 
-def _restore(root: Path, path: str, earlier: bytes | None) -> None:
-    """Put the target at the resolved destination `path` (`_destination`) back as it was: its earlier bytes,
+def _restore(root: Path, entry: Journalled, *, checked: bool) -> None:
+    """Put the target of `entry`, at its resolved destination (`_destination`), back as it was: its earlier bytes,
     replaced whole unless it holds them already, or, for a target that was absent, no file. Its folder is synced
     even when it was as it was already, since a recovery killed before that sync may have left the change in
-    memory only."""
-    target = _at(root, path)
-    if earlier is None:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(target)
+    memory only. When `checked`, as for an entry with an after-state, the bytes read just before the replace or
+    the removal must be its earlier bytes or its after-state, or it stops with `record.recovery_conflict`: an
+    edit made since the all-target check (`_refuse_conflicts`) is never overwritten."""
+    target = _at(root, entry.path)
+    now = _current(target)
+    if now == entry.earlier:
         with contextlib.suppress(FileNotFoundError):  # no folder left, so no entry to sync
             sync_folder(target.parent)
-    elif _current(target) == earlier:
-        sync_folder(target.parent)
+        return
+    if checked and not _is_journalled_state(entry, now):
+        raise _recovery_conflict([entry.path])
+    if entry.earlier is None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(target)
+        with contextlib.suppress(FileNotFoundError):
+            sync_folder(target.parent)
     else:
         make_dirs(target.parent)
-        write_atomic(target, earlier)
+        write_atomic(target, entry.earlier)
 
 
 def _current(target: Path) -> object:
@@ -1744,7 +1772,7 @@ def _recover(root: Path, folder: Path) -> list[Finding]:
     restorable = _resolved_entries(root, entries)
     if with_after_states:
         _refuse_conflicts(root, restorable)
-    _restore_all(root, restorable)
+    _restore_all(root, restorable, checked=with_after_states)
     try:
         _retire(folder)
     except RecordError as refusal:
@@ -1779,11 +1807,15 @@ def _refuse_conflicts(root: Path, entries: list[Journalled]) -> None:
     transaction was interrupted, and a restore would overwrite that edit."""
     conflicted = [entry.path for entry in entries if not _holds_a_journalled_state(root, entry)]
     if conflicted:
-        message = (
-            f"{', '.join(conflicted)} changed since an interrupted record transaction, so it is not rolled back "
-            f"and writes are refused; keep or revert each edit by hand, then delete {TXN_JOURNAL}"
-        )
-        raise RecordTransactionError(TXN_JOURNAL, message, code=RECOVERY_CONFLICT)
+        raise _recovery_conflict(conflicted)
+
+
+def _recovery_conflict(conflicted: list[str]) -> RecordTransactionError:
+    message = (
+        f"{', '.join(conflicted)} changed since an interrupted record transaction, so it is not rolled back "
+        f"and writes are refused; keep or revert each edit by hand, then delete {TXN_JOURNAL}"
+    )
+    return RecordTransactionError(TXN_JOURNAL, message, code=RECOVERY_CONFLICT)
 
 
 def _holds_a_journalled_state(root: Path, entry: Journalled) -> bool:
@@ -1792,6 +1824,12 @@ def _holds_a_journalled_state(root: Path, entry: Journalled) -> bool:
     except OSError as failure:
         cause = RecordError(entry.path, _read_failure(failure))
         raise _unrecoverable("a file of the journal can't be read", cause) from None
+    return _is_journalled_state(entry, now)
+
+
+def _is_journalled_state(entry: Journalled, now: object) -> bool:
+    """Whether `now`, a target's bytes as `_current` gives them, is the earlier state of `entry` or its
+    after-state, absent counting as a state."""
     if now == entry.earlier:
         return True
     if now is None:
@@ -1801,8 +1839,16 @@ def _holds_a_journalled_state(root: Path, entry: Journalled) -> bool:
 
 def _clear_leftovers(folder: Path) -> None:
     """Remove what an interrupted journal write or retirement left in `record-txn/`: a journal's temporary file
-    (`write_atomic`), a `/1` staging folder, or a journal renamed away."""
+    (`write_atomic`), a `/1` staging folder, or a journal renamed away. `folder` is synced first, so the rename
+    that retired a discard is on disk before the discard is emptied; a sync that fails leaves them all, and the
+    next open tries again."""
     leftovers = [name for name in os.listdir(folder) if name.startswith((_STAGING_PREFIX, _DISCARD_PREFIX))]
+    if not leftovers:
+        return
+    try:
+        sync_folder(folder)
+    except OSError:
+        return
     for name in leftovers:
         _remove_flat_folder(folder / name)
 
@@ -1865,7 +1911,7 @@ def _earlier_copy(size: Any, encoded: Any) -> bytes | None:
         raise _unrecoverable("an entry of the journal is malformed")
     try:
         data = base64.b64decode(encoded, validate=True)
-    except binascii.Error:
+    except ValueError:  # binascii.Error, and the ValueError of text that isn't ASCII
         raise _unrecoverable("an entry of the journal is malformed") from None
     if len(data) != size:
         raise _unrecoverable(_LENGTH_DIFFERS)
@@ -1886,6 +1932,8 @@ def _read_journal_1(journal: Path) -> list[Journalled]:
     except FileOverCapError:
         raise _unrecoverable("the journal is past its fixed read cap") from None
     listed = [_entry_1(entry) for entry in _journal_listing(manifest, _JOURNAL_FORMAT_1)]
+    if sum(size for _, _, size in listed if size is not None) > MAX_JOURNAL_BYTES:  # each size is at least 0
+        raise _unrecoverable("the journal is past its fixed read cap")
     entries = [
         Journalled(path, resolved=resolved, earlier=_entry_bytes(journal, index, size))
         for index, (path, resolved, size) in enumerate(listed)

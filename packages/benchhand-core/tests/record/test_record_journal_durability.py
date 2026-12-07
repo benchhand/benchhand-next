@@ -22,10 +22,12 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.record import documents, store
-from benchhand_core.record.errors import RecordError, RecordTransactionError
+from benchhand_core.record.errors import RecordError, RecordTransactionError, WorkLimit
+from benchhand_core.storage import atomic
 
 from .test_record_transaction import PRODUCT, REQUIREMENTS, WAIT, changed_pair, record_files, tree
 
@@ -202,28 +204,73 @@ def test_a_restore_whose_new_folder_was_removed_finds_the_file_absent_and_retire
     assert settled(lamp_arm)
 
 
-def test_a_journal_write_that_fails_leaves_no_journal_and_touches_no_target(
+def test_a_journal_whose_folder_sync_fails_once_it_is_named_is_retired_and_touches_no_target(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A journal that can't be written (ENOSPC) refuses the save before the first target: no journal, no temporary
-    file, no generation bump and every record file as it was."""
+    """PR #250 review r1, P2 (FR-081): the journal is renamed into place, and the sync of .benchhand/record-txn/
+    that follows fails (EIO). No target was touched, so the save is refused and the published journal retired: no
+    journal or leftover is left, every record file is as it was, and a reader finds no open transaction."""
     _write(lamp_arm, {PRODUCT: (lamp_arm / PRODUCT).read_text() + "\n"})
-    before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-    real = store.write_atomic
+    before = tree(lamp_arm, documents.DESIGN)
+    real = atomic.sync_folder
+    txn = _txn(lamp_arm)
+    failed: list[Path] = []
 
-    def full(path: Path, data: bytes) -> None:
-        if path.name == "journal":
-            raise OSError(errno.ENOSPC, "the disk is full")
-        real(path, data)
+    def failing(folder: Path) -> None:
+        if folder == txn and (txn / "journal").is_file() and not failed:
+            failed.append(folder)
+            raise OSError(errno.EIO, "the sync failed")
+        real(folder)
 
-    monkeypatch.setattr(store, "write_atomic", full)
+    monkeypatch.setattr(atomic, "sync_folder", failing)
 
     with pytest.raises(RecordError) as caught:
         _write(lamp_arm, changed_pair(lamp_arm))
+    monkeypatch.undo()
 
+    assert failed == [txn]
     assert (caught.value.code, caught.value.path) == ("record.error", store.TXN_JOURNAL)
     assert settled(lamp_arm)
+    assert tree(lamp_arm, documents.DESIGN) == before
+    assert "record.transaction_open" not in [error.code for error in store.read_record(lamp_arm).errors]
+
+
+def test_a_save_whose_journal_would_pass_its_fixed_cap_is_refused_before_anything_is_written(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a save whose serialized journal would be past MAX_JOURNAL_BYTES, the cap a
+    recovery reads, is refused with record.transaction_too_large before the journal or any target is written, so
+    a crash can never leave a journal the next store open can't read. The cap is lowered here."""
+    store.recover(lamp_arm)  # makes .benchhand/record-txn/
+    before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
+    monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", 1024)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        _write(lamp_arm, changed_pair(lamp_arm))
+
+    assert (caught.value.code, caught.value.path) == ("record.transaction_too_large", store.TXN_JOURNAL)
+    assert settled(lamp_arm)
     assert tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER) == before
+
+
+def test_a_staged_file_past_the_text_cap_a_recovery_reads_is_refused_when_it_is_staged(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a recovery reads a target within the text cap to recognise its after-state,
+    so `RecordTransaction.write` refuses a text whose UTF-8 bytes pass that cap with record.too_large, and the
+    save writes nothing. The cap is lowered here, and the text, of a new part, is within it in characters but not
+    in bytes."""
+    store.recover(lamp_arm)  # makes .benchhand/record-txn/
+    before = tree(lamp_arm)
+    part = _new_part(lamp_arm)[0]
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
+
+    with pytest.raises(RecordError) as caught:
+        _write(lamp_arm, {part: "é" * 33})
+
+    assert (caught.value.code, caught.value.path) == ("record.too_large", part)
+    assert settled(lamp_arm)
+    assert tree(lamp_arm) == before
 
 
 @pytest.mark.parametrize("prefix", _LEFTOVER)
@@ -300,6 +347,32 @@ def test_an_edit_between_a_kill_and_the_recovery_gives_recovery_conflict_and_cha
     (lamp_arm / store.TXN_JOURNAL).unlink()
     assert store.recover(lamp_arm) == []
     assert tree(lamp_arm) == {path: data for path, data in left.items() if path != store.TXN_JOURNAL}
+
+
+@pytest.mark.parametrize("edited", [PRODUCT, documents.part("LMP-0099").path], ids=["replaced", "created"])
+def test_an_edit_saved_after_the_recovery_check_and_before_its_restore_gives_recovery_conflict_and_stands(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, edited: str
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a writer is killed once every target is written, so each passes the
+    recovery's all-target check. A target, one the writer replaced or one it created, is then edited after that
+    check and just before its own restore. The restore rereads it, finds neither its earlier bytes nor its
+    after-state, and stops with record.recovery_conflict: the journal stays and the edit stands."""
+    crash(lamp_arm, _writes(lamp_arm), ("rename", "generation", "after"))
+    real = store._refuse_conflicts
+
+    def edit_after_check(root: Path, entries: list[store.Journalled]) -> None:
+        real(root, entries)
+        (root / edited).write_bytes(b"# edited after the check\n")
+
+    monkeypatch.setattr(store, "_refuse_conflicts", edit_after_check)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert (caught.value.code, caught.value.path) == ("record.recovery_conflict", store.TXN_JOURNAL)
+    assert edited in caught.value.message
+    assert (lamp_arm / store.TXN_JOURNAL).is_file()
+    assert (lamp_arm / edited).read_bytes() == b"# edited after the check\n"
 
 
 # --- the commit point -------------------------------------------------------------------------------------------
@@ -380,3 +453,117 @@ def test_a_journal_1_whose_earlier_copy_has_another_length_is_unrecoverable_and_
 
     assert caught.value.code == "record.transaction_unrecoverable"
     assert tree(lamp_arm) == left | {".benchhand/lock": b""}  # the recovery took the project lock
+
+
+def _write_journal_1(root: Path, sizes: list[int]) -> None:
+    """A /1 journal of product.yaml and requirements.yaml, whose manifest records `sizes`, with an earlier copy of
+    each, cut to 3,000 bytes."""
+    journal = root / store.TXN_JOURNAL
+    journal.mkdir(parents=True)
+    entries = []
+    for index, (path, size) in enumerate(zip([PRODUCT, REQUIREMENTS], sizes, strict=False)):
+        entries.append({"destination": path, "size": size, "sha256": None})
+        (journal / str(index)).write_bytes(b"x" * min(size, 3000))
+    manifest = {"format": "benchhand.record-txn.journal/1", "entries": entries}
+    (journal / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("sizes", "cap"),
+    [([2**70], store.MAX_JOURNAL_BYTES), ([3000, 3000], 4096)],
+    ids=["one-past-the-platform-range", "total-past-the-cap"],
+)
+def test_a_journal_1_whose_sizes_pass_the_fixed_read_cap_is_unrecoverable_and_changes_nothing(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, sizes: list[int], cap: int
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a /1 manifest records an earlier copy past the journal's fixed read cap,
+    one past the platform's integer range, or copies each within the cap whose total passes it (the cap lowered
+    here). The recovery refuses with record.transaction_unrecoverable before it reads a copy, and changes
+    nothing."""
+    _write_journal_1(lamp_arm, sizes)
+    left = tree(lamp_arm)
+    monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", cap)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert tree(lamp_arm) == left | {".benchhand/lock": b""}
+
+
+def test_a_journal_2_whose_earlier_copy_is_not_ascii_is_unrecoverable_and_changes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a /2 journal's earlier copy is text that isn't ASCII, which base64 decoding
+    refuses with a ValueError. The recovery refuses with record.transaction_unrecoverable and changes nothing."""
+    crash(lamp_arm, _writes(lamp_arm), ("rename", "generation", "after"))
+    journal = lamp_arm / store.TXN_JOURNAL
+    document = json.loads(journal.read_bytes())
+    document["entries"][0]["earlier"] = "éééé"
+    journal.write_text(json.dumps(document), encoding="utf-8")
+    left = tree(lamp_arm)
+
+    with pytest.raises(RecordTransactionError) as caught:
+        store.recover(lamp_arm)
+
+    assert caught.value.code == "record.transaction_unrecoverable"
+    assert tree(lamp_arm) == left
+
+
+def test_a_journal_1_discard_a_killed_writer_left_is_synced_before_its_first_file_is_removed(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #250 review r1, P1 (FR-081), after PR #184 review r4: a /1 journal renamed to a discard, a folder, by a
+    writer killed before it synced that rename. The next store open syncs .benchhand/record-txn/ before it removes
+    the discard's first file, so a power loss can never bring back `journal` naming a folder it half emptied."""
+    store.recover(lamp_arm)  # makes .benchhand/record-txn/
+    txn = _txn(lamp_arm)
+    discard = txn / f"{store._DISCARD_PREFIX}{'0' * 16}"
+    shutil.copytree(JOURNAL_1, discard)
+    events: list[tuple[str, Path]] = []
+    real_sync, real_unlink = store.sync_folder, os.unlink
+
+    def sync(folder: Path) -> None:
+        events.append(("sync", folder))
+        real_sync(folder)
+
+    def unlink(path: Any, *args: Any, **kwargs: Any) -> None:
+        events.append(("unlink", Path(path).parent))
+        real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(store, "sync_folder", sync)
+    monkeypatch.setattr(os, "unlink", unlink)
+
+    assert store.recover(lamp_arm) == []
+    monkeypatch.undo()
+
+    first_removal = events.index(("unlink", discard))
+    assert ("sync", txn) in events[:first_removal]
+    assert settled(lamp_arm)
+
+
+def test_a_journal_1_restored_whose_retiring_sync_fails_keeps_its_discard_until_the_next_open(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #250 review r1, P1 (FR-081): a /1 journal is restored and renamed away, and the sync of
+    .benchhand/record-txn/ that follows fails (EIO). The discard, a folder, stays whole, since emptying it before
+    that rename is on disk could bring back a half-emptied journal; the next store open syncs and removes it."""
+    _with_journal_1(lamp_arm)
+    txn = _txn(lamp_arm)
+    real = store.sync_folder
+
+    def failing(folder: Path) -> None:
+        if folder == txn and any(name.startswith(store._DISCARD_PREFIX) for name in os.listdir(txn)):
+            raise OSError(errno.EIO, "the sync failed")
+        real(folder)
+
+    monkeypatch.setattr(store, "sync_folder", failing)
+
+    assert [finding.code for finding in store.recover(lamp_arm)] == ["record.transaction_recovered"]
+    monkeypatch.undo()
+
+    [discard] = leftovers(lamp_arm)
+    assert discard.startswith(store._DISCARD_PREFIX)
+    assert tree(JOURNAL_1) == tree(txn / discard)
+    assert store.recover(lamp_arm) == []
+    assert settled(lamp_arm)

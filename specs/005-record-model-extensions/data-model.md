@@ -392,11 +392,14 @@ writes it through a temporary file and a rename.
   one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
   `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
-- **Journal size** (FR-081): a transaction's journal has no size bound of its own. `record.max_journal_entries` and
-  `record.max_journal_bytes` are retired (ADR-0024 amendment), so neither a write nor a recovery is refused for a
-  journal's size, and no `record.too_large` or `settings.*` finding applies. Recovery refuses only as FR-081 says:
-  `record.recovery_conflict`, or `record.transaction_unrecoverable` for a journal that doesn't parse or an earlier
-  copy whose length differs.
+- **Journal size** (FR-081): a transaction's journal has one fixed cap, `MAX_JOURNAL_BYTES` (64 MiB), the size a
+  recovery reads. A save whose serialized journal would pass it is refused with `record.transaction_too_large`
+  before the journal is written or any target touched, and a staged file past the 4 MiB text cap with
+  `record.too_large`, so a recovery can always read the journal and recognise each after-state.
+  `record.max_journal_entries` and `record.max_journal_bytes` stay retired (ADR-0024 amendment): no `settings.*`
+  finding applies. Recovery refuses only as FR-081 says: `record.recovery_conflict`, or
+  `record.transaction_unrecoverable` for a journal past the cap, one that doesn't parse, or an earlier copy whose
+  length differs.
 - **Safe text** (FR-082): a finding names a field by its location (a JSON Pointer), with a code and safe labels (a PN, an
   id). It may quote a rejected scalar value, cut to the quote bound, and never quotes a whole object or array. There is
   no credential-name exception and no `record.url_credentials` warning (FR-082, ADR-0026). The URL fields this spec
