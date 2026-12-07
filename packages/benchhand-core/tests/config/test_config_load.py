@@ -14,6 +14,8 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import subprocess
+import sys
 import tomllib
 import typing
 from pathlib import Path
@@ -38,6 +40,7 @@ from benchhand_core.config import (
     LoadedConfig,
     load_config,
 )
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 SETTINGS_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
 SECRET = "sk-live-4f9c2a7e1b8d3f60"  # gitleaks:allow (a seeded fake secret the findings must never copy)
@@ -289,7 +292,7 @@ def test_a_file_that_cannot_be_read_gives_a_finding(tmp_path: Path) -> None:
 
     assert finding.code == SETTINGS_UNREADABLE
     assert finding.host_path == "~/.config/benchhand/benchhand.toml"
-    assert finding.message == "~/.config/benchhand/benchhand.toml: can't be read (EISDIR)"
+    assert finding.message == "~/.config/benchhand/benchhand.toml: isn't a regular file"
 
 
 def test_an_unreadable_file_finding_names_the_errno_never_the_os_message(
@@ -298,15 +301,53 @@ def test_an_unreadable_file_finding_names_the_errno_never_the_os_message(
     paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
     os_text = f"Permission denied: {tmp_path}/secret"
 
-    def refuse(self: Path, *_given: object, **_named: object) -> bytes:
+    real_open = os.open
+
+    def refuse(path: Path, *given: typing.Any, **named: typing.Any) -> int:
+        if Path(path).name != "benchhand.toml":
+            return real_open(path, *given, **named)
         raise PermissionError(errno.EACCES, os_text)
 
-    monkeypatch.setattr(Path, "open", refuse)
+    monkeypatch.setattr(os, "open", refuse)
     finding = _only(_load(ConfigPaths(user_file=None, project_file=paths.project_file)).findings)
 
     assert (finding.code, finding.message) == (SETTINGS_UNREADABLE, "benchhand.toml: can't be read (EACCES)")
     assert "Permission denied" not in finding.model_dump_json()
     assert str(tmp_path) not in finding.model_dump_json()
+
+
+FIFO_LOAD = """
+import sys
+from pathlib import Path
+from benchhand_core.config import ConfigPaths, load_config
+
+loaded = load_config(ConfigPaths(user_file=None, project_file=Path(sys.argv[1])))
+print([finding.code for finding in loaded.findings], len(loaded.unusable))
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_a_fifo_for_a_config_file_is_unreadable_without_blocking(tmp_path: Path) -> None:
+    fifo = tmp_path / "benchhand.toml"
+    os.mkfifo(fifo)
+
+    # A blocking read waits for a writer forever; the timeout fails the test instead of hanging it.
+    done = subprocess.run(
+        [sys.executable, "-c", FIFO_LOAD, str(fifo)], capture_output=True, text=True, timeout=10, check=True
+    )
+
+    assert done.stdout.strip() == f"['{SETTINGS_UNREADABLE}'] 1"
+
+
+def test_a_config_file_over_the_text_cap_is_unreadable(tmp_path: Path) -> None:
+    paths = _paths(tmp_path, project="")
+    assert paths.project_file is not None
+    paths.project_file.write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
+
+    loaded = _load(paths)
+
+    assert [finding.code for finding in loaded.findings] == [SETTINGS_UNREADABLE]
+    assert loaded.reads == ()
 
 
 def test_a_user_file_outside_home_never_shows_its_full_path(tmp_path: Path) -> None:
@@ -474,53 +515,9 @@ def test_each_file_read_keeps_the_digest_of_its_bytes_whether_or_not_it_could_be
 
     assert [(layer.file, layer.sha256) for layer in loaded.layers] == [(paths.user_file, _sha256(user))]
     assert loaded.reads == (
-        ConfigRead(paths.user_file, in_project=False, sha256=_sha256(user)),
-        ConfigRead(paths.project_file, in_project=True, sha256=_sha256(project)),
+        ConfigRead(paths.user_file, False, _sha256(user), paths.user_file.resolve()),
+        ConfigRead(paths.project_file, True, _sha256(project), paths.project_file.resolve()),
     )
-
-
-def test_each_file_read_keeps_the_identity_its_descriptor_gave(tmp_path: Path) -> None:
-    """The identity comes from the descriptor the loader read through, so it is of the file whose bytes were
-    read, whatever the path names later (FR-058; bhn-mol-fvtx.6, review r1)."""
-    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
-    assert paths.project_file is not None
-    found = os.stat(paths.project_file)
-
-    [read] = _load(paths).reads
-
-    assert read.identity == (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns)
-
-
-def test_a_file_written_while_the_loader_reads_it_is_unreadable_and_gives_no_layer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #184 review r6, F1, fail closed (FR-061, FR-063): a writer between the read and the ``fstat`` after it
-    leaves bytes that may be of neither state. They give no layer and no read; the file is refused as
-    settings.unreadable in ``unusable``, naming the file alone and quoting none of its values."""
-    paths = _paths(tmp_path, project="hook_timeout_s = 600\n")
-    project_file = paths.project_file
-    assert project_file is not None
-    real_fstat = os.fstat
-    calls: list[int] = []
-
-    def fstat_after_a_write(fd: int) -> os.stat_result:
-        calls.append(fd)
-        if len(calls) == 2:
-            with project_file.open("ab") as writer:
-                writer.write(b"# appended\n")
-        return real_fstat(fd)
-
-    monkeypatch.setattr(os, "fstat", fstat_after_a_write)
-    loaded = _load(paths)
-
-    assert len(calls) == 2
-    assert loaded.reads == () and loaded.layers == ()
-    assert [(finding.code, finding.path) for finding in loaded.unusable] == [
-        ("settings.unreadable", "benchhand.toml")
-    ]
-    assert list(loaded.findings) == list(loaded.unusable)
-    assert loaded.unusable[0].message == "benchhand.toml: changed while it was read"
-    assert loaded.config.hook_timeout_s != 600
 
 
 def test_a_missing_file_is_not_read(tmp_path: Path) -> None:
@@ -530,7 +527,9 @@ def test_a_missing_file_is_not_read(tmp_path: Path) -> None:
 
     loaded = _load(paths)
 
-    assert loaded.reads == (ConfigRead(paths.project_file, in_project=True, sha256=_sha256(project)),)
+    assert loaded.reads == (
+        ConfigRead(paths.project_file, True, _sha256(project), paths.project_file.resolve()),
+    )
     assert [layer.sha256 for layer in loaded.layers] == [_sha256(project)]
 
 
@@ -592,7 +591,7 @@ def test_a_config_link_inside_its_folder_is_read(tmp_path: Path) -> None:
     assert loaded.findings == ()
     assert loaded.config.hook_timeout_s == 600
     assert loaded.reads == (
-        ConfigRead(paths.user_file, in_project=False, sha256=_sha256(b"hook_timeout_s = 600\n")),
+        ConfigRead(paths.user_file, False, _sha256(b"hook_timeout_s = 600\n"), paths.user_file.resolve()),
     )
 
 

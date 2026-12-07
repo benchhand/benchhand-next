@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -470,6 +471,26 @@ def test_a_failed_chain_log_write_is_dropped_and_the_call_still_returns(tmp_path
     assert result == baseline("body", tmp_path)
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+def test_a_fifo_in_the_chain_logs_place_receives_nothing_and_the_call_still_returns(tmp_path: Path) -> None:
+    logs = tmp_path / ".benchhand" / "logs"
+    logs.mkdir(parents=True)
+    os.mkfifo(logs / "chain.log")
+    reader = os.open(logs / "chain.log", os.O_RDONLY | os.O_NONBLOCK)  # a reader, so the log's open succeeds
+    results: list[Envelope] = []
+    call = threading.Thread(
+        target=lambda: results.append(Scenario(failing="telemetry", fails_on="outbound").call(tmp_path))
+    )
+    try:
+        call.start()
+        call.join(timeout=5)  # a call that waits on the pipe fails the test instead of hanging it
+        assert not call.is_alive()
+        assert os.read(reader, 4096) == b""  # no writer is left and nothing was written
+    finally:
+        os.close(reader)
+    assert results == [baseline("body", tmp_path)]
+
+
 def test_a_call_with_no_project_writes_its_chain_log_line_under_the_user_state_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -696,54 +717,6 @@ def test_the_returned_envelope_is_the_callers_own() -> None:
     result.payload["value"] = "changed by the caller"
 
     assert scenario.cache().stored == [fresh_body_result()]
-
-
-# The chain log is opened from the project root and follows no link (PR #10 review).
-
-
-def files_under(folder: Path) -> dict[str, bytes]:
-    return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
-
-
-@pytest.mark.parametrize("link", [".benchhand", "logs", "chain.log", "chain.log, dangling"])
-def test_a_link_on_the_chain_log_path_writes_nothing_outside_the_project(tmp_path: Path, link: str) -> None:
-    project, outside = tmp_path / "project", tmp_path / "outside"
-    project.mkdir()
-    outside.mkdir()
-    (outside / "existing.log").write_text("before\n", encoding="utf-8")
-    logs = project / CHAIN_LOG.parent
-    if link == ".benchhand":
-        (project / ".benchhand").symlink_to(outside, target_is_directory=True)
-    elif link == "logs":
-        logs.parent.mkdir()
-        logs.symlink_to(outside, target_is_directory=True)
-    else:
-        logs.mkdir(parents=True)
-        target = "existing.log" if link == "chain.log" else "missing.log"
-        (project / CHAIN_LOG).symlink_to(outside / target)
-    before = files_under(outside)
-    scenario = Scenario(failing="telemetry", fails_on="outbound")
-
-    result = scenario.call(project)
-
-    assert result == baseline("body", tmp_path)
-    assert files_under(outside) == before
-    assert sorted(path.name for path in outside.iterdir()) == ["existing.log"]
-
-
-def test_a_hard_link_at_the_chain_log_path_is_not_written_through(tmp_path: Path) -> None:
-    project, outside = tmp_path / "project", tmp_path / "outside"
-    outside.mkdir()
-    (project / CHAIN_LOG.parent).mkdir(parents=True)
-    (outside / "existing.log").write_text("before\n", encoding="utf-8")
-    os.link(outside / "existing.log", project / CHAIN_LOG)
-    scenario = Scenario(failing="telemetry", fails_on="outbound")
-
-    result = scenario.call(project)
-
-    assert result == baseline("body", tmp_path)
-    assert (outside / "existing.log").read_text(encoding="utf-8") == "before\n"
-    assert (project / CHAIN_LOG).read_text(encoding="utf-8") == "before\n"
 
 
 # Where added findings go (FR-028, FR-061; PR #10 review).

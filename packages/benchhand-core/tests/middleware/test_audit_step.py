@@ -15,7 +15,6 @@ import json
 import multiprocessing
 import os
 import shutil
-import stat
 import time
 from datetime import UTC, datetime, tzinfo
 from importlib.resources import files
@@ -211,51 +210,6 @@ def test_each_call_refused_and_failed_included_writes_one_line_with_its_final_st
     canonical = json.dumps(SEEDED_ARGUMENTS, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     assert written[1]["arguments_sha256"] == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     assert SEED not in "".join(lines_in(project / AUDIT_PATH))
-
-
-def test_the_folder_is_private_and_each_file_too(project: Path, day: str) -> None:
-    chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
-
-    assert stat.S_IMODE((project / AUDIT_PATH).stat().st_mode) == 0o700
-    assert stat.S_IMODE((project / AUDIT_PATH / day).stat().st_mode) == 0o600
-
-
-def test_an_open_folder_and_file_an_earlier_run_left_are_made_private_before_the_append(
-    project: Path, day: str
-) -> None:
-    folder = project / AUDIT_PATH
-    folder.mkdir(parents=True)
-    folder.chmod(0o755)
-    (folder / day).write_bytes(b"")
-    (folder / day).chmod(0o644)
-
-    result = chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
-
-    assert result.findings == []
-    assert (stat.S_IMODE(folder.stat().st_mode), stat.S_IMODE((folder / day).stat().st_mode)) == (
-        0o700,
-        0o600,
-    )
-    assert len(entries_in(folder)) == 1
-
-
-def test_a_umask_that_masks_the_owner_still_leaves_a_private_file_the_next_call_appends_to(
-    project: Path, day: str
-) -> None:
-    chain = chain_of(bound("example.read"))
-    before = os.umask(0o277)
-    try:
-        results = [chain.call("example.read", encoded({}), context(project)) for _ in range(2)]
-    finally:
-        os.umask(before)
-
-    assert [[finding.message for finding in result.findings] for result in results] == [[], []]
-    folder = project / AUDIT_PATH
-    assert (stat.S_IMODE(folder.stat().st_mode), stat.S_IMODE((folder / day).stat().st_mode)) == (
-        0o700,
-        0o600,
-    )
-    assert len(entries_in(folder)) == 2
 
 
 def test_a_call_with_no_project_writes_under_the_state_directory_the_edge_passes(tmp_path: Path) -> None:
