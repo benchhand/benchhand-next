@@ -31,7 +31,7 @@ The spec has no open clarification. Each entry records a design decision, the re
   - the managed root moves from the macOS cache folder to the user data folder (R4);
   - Windows, the Intel Mac and the `7z` and `zip` archive kinds go (R5);
   - the probe's own `DoctorFinding` model gives way to `env/doctor`'s fields;
-  - the download bounds read spec 009's registry;
+  - the download bounds are the fixed constants of `benchhand_core.env.limits` (superseded by security cut S24: they once read spec 009's registry);
   - the module list is FR-039's base cases: Part, TechDraw and Assembly, where the prior list had `Import` in place of `Assembly`.
 - **Alternatives**: rewrite from the spec alone. That loses tested security fixes.
 

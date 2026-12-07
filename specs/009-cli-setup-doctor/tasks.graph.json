@@ -657,7 +657,7 @@
         "external_dependency": "spec 28 (bhn-ynwu): managed FreeCAD download with consent and SHA-256 (ledger 009-M11)",
         "execution_agent_type": "worker"
       },
-      "notes": "ADR-0024 (owner, 2026-11-29): the download bounds are registry entries `setup.download_timeout_s` (default 1,800, ceiling 28,800), `setup.download_max_bytes` (2 GiB, ceiling 32 GiB), `setup.extract_max_bytes` (8 GiB, ceiling 128 GiB) and `setup.extract_max_entries` (200,000, ceiling 3,200,000), which bhn-9ljy registers. Read them from the registry (bhn-5gsb) (FR-068, FR-077)."
+      "notes": "Superseded by security cut S24: the download and extraction bounds are the fixed constants of `benchhand_core.env.limits` (DOWNLOAD_TIMEOUT_S, DOWNLOAD_MAX_BYTES, EXTRACT_MAX_BYTES, EXTRACT_MAX_ENTRIES), at the defaults below, and read no registry. History: ADR-0024 (owner, 2026-11-29): the download bounds are registry entries `setup.download_timeout_s` (default 1,800, ceiling 28,800), `setup.download_max_bytes` (2 GiB, ceiling 32 GiB), `setup.extract_max_bytes` (8 GiB, ceiling 128 GiB) and `setup.extract_max_entries` (200,000, ceiling 3,200,000), which bhn-9ljy registers. Read them from the registry (bhn-5gsb) (FR-068, FR-077)."
     },
     {
       "key": "T037",

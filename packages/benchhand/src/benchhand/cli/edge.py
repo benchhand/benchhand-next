@@ -524,7 +524,7 @@ def require_default_limits(edge: Edge, argv: Sequence[str]) -> None:
     ``LIMITLESS_COMMANDS``, such as ``version``, reads no limit and is exempt too."""
     # STUB(bhn-ut5o): each consumer reads its entry's default, not its resolved value, so a run that sets a limit
     # is refused rather than run with a value it would silently ignore. This check goes when the consumers read it.
-    # The reporter runs no consumer today; doctor's own probes must read their resolved doctor.* limits when they land.
+    # The reporter runs no consumer today. Doctor's probes use the fixed bounds of benchhand_core.env.limits.
     if reports_config(argv) or command_word(argv) in LIMITLESS_COMMANDS:
         return
     defaults = {entry.name: entry.default for entry in REGISTRY.entries()}

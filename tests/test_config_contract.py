@@ -32,8 +32,8 @@ def test_an_unknown_top_level_key_is_refused(key: str) -> None:
 
 @pytest.mark.parametrize("table", ["doctor", "setup", "rules"])
 def test_a_table_of_a_retired_spec_009_setting_is_refused(table: str) -> None:
-    """Spec 009's probe, download and walk bounds are fixed constants (security cut S24), so the contract has no
-    table for them."""
+    """Spec 009's probe and download bounds are fixed constants and its walk has no bound (security cut S24), so the
+    contract has no table for them."""
     instance = tomllib.loads(f"[{table}]\nmax_widgets = 1\n")
 
     assert [violation.pointer for violation in violations(CONFIG_ID, instance)] == [""]
