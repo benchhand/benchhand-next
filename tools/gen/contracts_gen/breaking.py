@@ -97,6 +97,8 @@ UNEVALUATED = ("unevaluatedProperties", "unevaluatedItems")
 ROOT = ""
 """The name under which a whole contract, rather than one ``$defs`` entry, is a strict target."""
 MAX_REF_DEPTH = 16
+# How many schemas an alias's equivalence check follows before it stops treating the change as proved.
+MAX_ALIAS_REACH = 256
 
 
 @dataclass(frozen=True)
@@ -845,19 +847,40 @@ def _equivalent(old: Any, new: Any, scope: Scope) -> bool:
 
 
 def _alias_targets_unchanged(ref: str, scope: Scope) -> bool:
-    """Whether each schema that ``ref`` passes through to its target is the same at the base and now,
-    ignoring ``x-version``. An alias to a target that changed is no equivalent change."""
-    rel_path = scope.rel_path
-    for _ in range(MAX_REF_DEPTH):
-        rel_path, fragment = _ref_target(rel_path, ref)
+    """Whether every schema that ``ref`` reaches, through its chain and every ``$ref`` nested inside the
+    schemas it reaches, is the same at the base and now, ignoring ``x-version``. An alias that reaches a
+    schema that changed is no equivalent change; past ``MAX_ALIAS_REACH`` schemas it isn't proved either."""
+    pending = [(scope.rel_path, ref)]
+    seen: set[tuple[str, str]] = set()
+    while pending:
+        target = _ref_target(*pending.pop())
+        if target in seen:
+            continue
+        seen.add(target)
+        if len(seen) > MAX_ALIAS_REACH:
+            return False
+        rel_path, fragment = target
         now = _pointer_target(scope.contracts.get(rel_path), fragment)
         before = _pointer_target(scope.base.get(rel_path), fragment)
         if before is None or not same_json(_without_version(before), _without_version(now)):
             return False
-        if not _is_alias(now):
-            return True
-        ref = now["$ref"]
-    return False
+        pending.extend((rel_path, nested) for nested in _nested_refs(now))
+    return True
+
+
+def _nested_refs(schema: Any) -> list[str]:
+    """Every ``$ref`` string inside ``schema``, at any depth."""
+    found: list[str] = []
+    stack = [schema]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if isinstance(node.get("$ref"), str):
+                found.append(node["$ref"])
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
 
 
 def _without_version(schema: Any) -> Any:

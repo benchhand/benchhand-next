@@ -294,6 +294,27 @@ def test_an_alias_to_a_target_in_another_contract_that_also_changed_needs_a_mino
     assert "at least a minor bump, to 1.1.0" in problem
 
 
+def test_an_alias_whose_target_refers_to_a_schema_that_changed_needs_a_minor_bump(tmp_path: Path) -> None:
+    """``properties.const`` becomes an alias of an identical gadget object, but the gadget's string that
+    the object refers to drops ``minLength``: the property accepts more than it did."""
+    shape: dict[str, Any] = {"type": "object", "properties": {"label": {"$ref": "#/$defs/label"}}}
+    inline = {"type": "object", "properties": {"label": {"$ref": "gadget.schema.json#/$defs/label"}}}
+    repo = _release(tmp_path, {"type": "object", "properties": {"const": inline}}, "1.0.0")
+    _git(repo, "switch", "-q", "main")
+    _write_gadget(repo, {"$defs": {"thing": shape, "label": {"type": "string", "minLength": 1}}}, "1.0.0")
+    _commit(repo, "gadget")
+    _git(repo, "tag", "rc/v0.3.0-rc.3")
+    _git(repo, "switch", "-q", "feature")
+    _git(repo, "merge", "-q", "main")
+    _write_gadget(repo, {"$defs": {"thing": shape, "label": {"type": "string"}}}, "1.1.0")
+    [problem] = _problems(
+        repo,
+        {"type": "object", "properties": {"const": {"$ref": "gadget.schema.json#/$defs/thing"}}},
+        "1.0.0",
+    )
+    assert "at least a minor bump, to 1.1.0" in problem
+
+
 def test_a_property_named_like_a_data_keyword_is_walked_as_a_schema(tmp_path: Path) -> None:
     """A ``required`` reorder under ``properties.const`` is equivalent, not instance data."""
     base: dict[str, Any] = {
