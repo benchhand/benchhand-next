@@ -86,7 +86,8 @@ class ProfileRefused(ValueError):
 def profile_canonical_json(manifest: JsonValue, path: str, max_json_depth: int = MAX_JSON_DEPTH) -> bytes:
     """The RFC 8785 bytes of the environment profile manifest ``manifest``, with no trailing newline. ``path``
     is the manifest's file, which a refusal names. Raises ``ProfileRefused`` for a manifest outside the FR-009
-    subset or nested deeper than ``max_json_depth``."""
+    subset or nested deeper than ``max_json_depth``, and ``ValueError`` for a bound that isn't an int of at least
+    1."""
     _refuse(manifest, path, max_json_depth)
     return canonical_json(manifest)
 
@@ -124,6 +125,8 @@ _TOO_DEEP = _Outside("", "a nesting deeper than its bound")
 
 
 def _refuse(manifest: JsonValue, path: str, max_json_depth: int) -> None:
+    if type(max_json_depth) is not int or max_json_depth < 1:
+        raise ValueError("max_json_depth must be an int of at least 1")
     found = _first_refusal(manifest, max_json_depth)
     if found is None:
         return
@@ -265,8 +268,8 @@ def read_scope_profile(
     order: the manifest's size, its JSON, its FR-009 subset and profile digest, its extensions and options
     against the host's inventory, its contract, and the descriptor set's size and SHA-256. Raises
     ``ScopeRefused`` at the first step that refuses, and ``ValueError`` for a ``scope`` that isn't a scope
-    name."""
-    _check_scope_name(scope)
+    name or a bound that isn't an int of at least 1."""
+    _check_arguments(scope, max_artifact_bytes)
     manifest_file = f"{scope}{PROFILE_SUFFIX}"
     data = _read_bounded(root, manifest_file, scope, max_artifact_bytes)
     document = _parsed(data, scope, manifest_file)
@@ -293,7 +296,7 @@ def read_scope_declaration(
     profiles, as ``read_scope_profile`` reads a manifest: its size, its JSON, its contract, and its name. The
     generator writes it from ``contracts/cel/scopes.yaml``; no caller supplies one. Raises ``ScopeRefused`` at the
     first step that refuses, and ``ValueError`` as ``read_scope_profile`` does."""
-    _check_scope_name(scope)
+    _check_arguments(scope, max_artifact_bytes)
     file = f"{scope}{DECLARATION_SUFFIX}"
     document = _parsed(_read_bounded(root, file, scope, max_artifact_bytes), scope, file, "declaration")
     found = violations(SCOPE_DECLARATION_SCHEMA_ID, document)
@@ -307,9 +310,11 @@ def read_scope_declaration(
     return declaration
 
 
-def _check_scope_name(scope: str) -> None:
+def _check_arguments(scope: str, max_artifact_bytes: int) -> None:
     if not _SCOPE_NAME.fullmatch(scope):
         raise ValueError("not a scope name")
+    if type(max_artifact_bytes) is not int or max_artifact_bytes < 1:
+        raise ValueError("max_artifact_bytes must be an int of at least 1")
 
 
 def manifest_digest(scope: str, data: bytes) -> str:

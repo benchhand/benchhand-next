@@ -26,7 +26,10 @@ from benchhand_core.cel.profile import (
     EXTENSION_INVENTORY,
     MAX_ARTIFACT_BYTES,
     manifest_digest,
+    profile_canonical_json,
     profile_digest,
+    read_scope_declaration,
+    read_scope_profile,
 )
 
 from .conftest import GATE, rewrite_manifest
@@ -283,3 +286,26 @@ def test_refusal_names_the_packaged_file_never_a_host_path(profiles: Path) -> No
 def test_a_name_that_isnt_a_scope_name_never_reaches_the_file_system(profiles: Path) -> None:
     with pytest.raises(ValueError, match="not a scope name"):
         CelHost(SCOPES).load(f"../cel/{GATE}")
+
+
+class _UnreadableRoot:
+    """A packaged-data root that fails the test when anything opens a file through it."""
+
+    def joinpath(self, *descendants: str) -> object:
+        raise AssertionError(f"a file was opened: {descendants}")
+
+
+@pytest.mark.parametrize("bound", [-2, 0, True, 1.5, "8"])
+@pytest.mark.parametrize("read", [read_scope_profile, read_scope_declaration])
+def test_an_artifact_bound_that_isnt_a_positive_int_is_refused_before_any_file_is_opened(
+    read: object, bound: object
+) -> None:
+    with pytest.raises(ValueError, match="max_artifact_bytes"):
+        read(_UnreadableRoot(), GATE, max_artifact_bytes=bound)  # type: ignore[operator]
+
+
+@pytest.mark.parametrize("bound", [-2, 0, True, 1.5])
+@pytest.mark.parametrize("encode", [profile_canonical_json, profile_digest])
+def test_a_json_depth_bound_that_isnt_a_positive_int_is_refused(encode: object, bound: object) -> None:
+    with pytest.raises(ValueError, match="max_json_depth"):
+        encode({"a": 1}, "manifest.json", max_json_depth=bound)  # type: ignore[operator]

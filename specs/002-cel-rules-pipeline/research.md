@@ -197,11 +197,11 @@ decision that rests on a probe made for this plan says so, with the command's re
     calls `compile_rule_list`.
 - **Lookup and codes** (spec 009's research R9, ledger item 009-M9, FR-047): `benchhand_core.cel.compile.find_celcheck()`
   takes the absolute path that the installed `benchhand-celcheck` distribution lists first. Without it, it takes a
-  development build only when one is explicitly selected: the absolute path in `BENCHHAND_CELCHECK`, or else
-  `celcheck_path` in the `cel` table of the user's `benchhand.toml` (FR-052). `just cel-tool` builds the binary
+  development build only when one is explicitly selected: the absolute path in `BENCHHAND_CELCHECK`
+  (FR-052). `just cel-tool` builds the binary
   from `tools/celcheck/`, and the justfile sets `BENCHHAND_CELCHECK` to it for CI and the tests. A selected path
   must be absolute, a regular file and outside the loaded project. Without either, the result is
-  `infra.celcheck.missing`, and the finding names both ways to select a build. The search covers only the
+  `infra.celcheck.missing`, and the finding names `BENCHHAND_CELCHECK`. The search covers only the
   distribution and the selected path, so a source checkout, the loaded project, the working folder and `PATH`
   are out of it, and it settles the binary's origin before it runs `version`. The launch passes a list of
   arguments, the list's bytes on

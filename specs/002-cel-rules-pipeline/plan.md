@@ -245,11 +245,11 @@ provider can ship bundles.* The fields are in [data-model.md](data-model.md).
    - `RuleListCompile`: `file`, `reason`, `bundle` and the bundle's `sha256`, which spec 001's load result and
      spec 009's payload carry.
      `reason` drops `untrusted` (superseded by ADR-0026, with the MAC): a 0.x minor bump of `cel/bundle` under cut 13.
-4. `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`, added at analyze: the compile
-   time of FR-048 (default 10 seconds, ceiling 160) and the optional `celcheck_path` of FR-047. Spec 009 composes it
-   as the `cel` table of the user's `benchhand.toml` (its FR-062). The compile time follows plain precedence within its
-   ceiling, and only the user's file may set `celcheck_path` (FR-052). The I/O and depth caps are fixed constants, not
-   fields (FR-048; ADR-0026, cut 8). *Superseded: the earlier model carried every bound, and a project could only lower them.* Additive, part of B1.
+4. `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSettings`, added at analyze: the optional
+   `celcheck_path` of FR-047. The supported way to select a development build is the environment variable
+   `BENCHHAND_CELCHECK` (FR-047, FR-052), and no `benchhand.toml` composes `CelSettings` (security cut S25). The compile
+   time and the I/O and depth caps are fixed constants in `benchhand_core.cel.limits`, not fields (FR-048; ADR-0026,
+   cut 8). *Superseded: the earlier model carried every bound, and a project could only lower them.* Additive, part of B1.
 
 **Changed** (this spec, doc comments only, no shape change):
 
@@ -356,7 +356,7 @@ Added at analyze (FR-045 to FR-052):
   - the stale-bundle digest checks and the check order before any payload is deserialized (FR-045; superseded by ADR-0026: no trust by origin, MAC or key);
   - the root of each origin, the confined opens and the confined publish folder (FR-046);
   - the trusted tool lookup, with a development build only when explicitly selected, and its launch (FR-047);
-  - the compile timeout from `CelSettings` and the fixed output, size and depth caps (FR-048, FR-052; superseded by ADR-0026: the caps were settings);
+  - the fixed 10 s compile timeout and the fixed output, size and depth caps (FR-048, FR-052; superseded by ADR-0026: the caps were settings);
   - the load report's inputs by spec 011 root, read once through 011's step-interface handle (FR-050).
 
 **Early deliverables other specs block on**:

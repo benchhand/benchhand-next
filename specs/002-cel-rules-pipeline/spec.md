@@ -591,9 +591,8 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   runs the tool's `version`. It MUST look in this order:
   1. the absolute path that the installed `benchhand-celcheck` distribution lists;
   2. a development build, only when one is explicitly selected: the path in the environment variable
-     `BENCHHAND_CELCHECK`, or else the `celcheck_path` setting of FR-052. A selected path MUST be absolute, a
-     regular file and outside the loaded project;
-  3. otherwise none, which gives `infra.celcheck.missing` naming both ways to select a build.
+     `BENCHHAND_CELCHECK`. A selected path MUST be absolute, a regular file and outside the loaded project;
+  3. otherwise none, which gives `infra.celcheck.missing` naming `BENCHHAND_CELCHECK`.
 
   The host MUST NOT find a tool in benchhand's source checkout without that selection, and MUST NOT take one
   from the loaded project, the working folder or `PATH`. It MUST launch the tool with a list of arguments and no
@@ -652,10 +651,11 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   the field path, and MUST NOT evaluate the rule. It MUST NOT round or truncate such a value. (Source: critique
   C10.)
 - **FR-052**: The compile time of FR-048 is a fixed constant, not a setting, and `benchhand.toml` holds no
-  `cel` table (security cut S25). The development build of FR-047 is the `celcheck_path` of
-  `Cel.Settings.CelSettings` from `contracts/cel/settings.tsp`, which no `benchhand.toml` composes yet. A
-  project's `benchhand.toml` MUST NOT set the development build or `celcheck_path`, because a project is data:
-  it can't pick the program that compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup
+  `cel` table (security cut S25). The supported way to select the development build of FR-047 is
+  the environment variable `BENCHHAND_CELCHECK`. `Cel.Settings.CelSettings` from `contracts/cel/settings.tsp`
+  keeps the optional `celcheck_path` field, which no `benchhand.toml` composes and the host's lookup doesn't read.
+  A project's `benchhand.toml` MUST NOT select the development build, because a project is data: it can't pick
+  the program that compiles it. (Source: lead decisions on the analyze check's limits and tool-lookup
   items; lead review rulings, 2026-11-29.)
 
 ### Key Entities
