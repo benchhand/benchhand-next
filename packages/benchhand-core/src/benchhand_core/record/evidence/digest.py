@@ -23,6 +23,7 @@ from typing import Any
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.fingerprints import record_artifacts
+from benchhand_core.record.evidence.names import UNSAFE_PROBLEM
 from benchhand_core.record.evidence.view import RecordView, items, mapping
 from benchhand_core.record.rules.assembly import refuse_too_large
 
@@ -86,7 +87,9 @@ def acceptance_inventory(
     inventory, problems = {}, []
     for path in sorted(inventory_paths(record, bundles, files)):
         state = files.get(path)
-        if state is None or state.sha256 is None:
+        if state is not None and state.problem == UNSAFE_PROBLEM:
+            problems.append(UNSAFE_PROBLEM)  # whole: it names no path, which would carry the bad name
+        elif state is None or state.sha256 is None:
             problems.append(f"{path} {state.problem if state is not None else 'was not read'}")
         else:
             inventory[path] = state.sha256
