@@ -280,6 +280,22 @@ def test_authorized_location_outside_root_refused(tmp_path: Path, escape) -> Non
     _assert_no_location_quoted(loaded, location, str(tmp_path))
 
 
+def test_a_relative_config_path_still_refuses_a_climbing_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_dir = tmp_path / "home" / ".config" / "benchhand"
+    user_dir.mkdir(parents=True)
+    location = _escape_by_dotdot(tmp_path, user_dir)
+    paths = _paths(tmp_path, user=f'[providers]\nmanifests = [{{ path = "{location}", sha256 = "{PIN}" }}]\n')
+    monkeypatch.chdir(user_dir)
+
+    loaded = load_config(replace(paths, user_file=Path("benchhand.toml")))
+
+    assert loaded.providers.authorized == ()
+    (finding,) = loaded.findings
+    assert finding.code == SETTINGS_PROVIDER_OUTSIDE_ROOT
+
+
 def test_a_location_that_cannot_be_resolved_is_refused_with_its_errno(tmp_path: Path) -> None:
     user_dir = tmp_path / "home" / ".config" / "benchhand"
     user_dir.mkdir(parents=True)
