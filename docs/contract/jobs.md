@@ -84,7 +84,7 @@ A step that fails spoils the transaction: every later step raises the same error
 ### Reads, queued writes and pruning
 
 - `JobJournal.read(job_id)` returns `None` for an id that doesn't match `JobId`, before it flushes anything. For any other id it flushes the queue. A job with a queued write then answers that latest queued entry, with no SQL read. Otherwise it reads the row (`jobs/journal.py:648-658`).
-- `JobJournal.write(entry)` writes `running` with its process, or a final status. Contention or a failed write queues the write, in order, for the next call. The queue holds `queue_max` writes, a constructor argument whose default is 256 (`JOURNAL_QUEUE_MAX`). With that many queued, a write raises `JournalBusy` and every queued write stays. An identical repeat of the job's latest queued write is accepted even then, and adds nothing (`jobs/journal.py:101-103,600-612,660-687,795-807`).
+- `JobJournal.write(entry)` writes `running` with its process, or a final status. Contention or a failed write queues the write, in order, for the next call. The queue holds `queue_max` writes, a constructor argument whose default is 256 (`JOURNAL_QUEUE_MAX`). With that many queued, a write first tries to flush the queue. It raises `JournalBusy`, and every queued write stays, only when it still has to be queued and the queue is still full. An identical repeat of the job's latest queued write is accepted even then, and adds nothing (`jobs/journal.py:101-103,600-612,660-687,795-807`).
 - A queued write that a row rule refuses when it is written is reported in `refused_writes` (`jobs/journal.py:185-190,795-807`).
 - `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`, and return the deleted job ids for the caller to delete their files. An unfinished row is never pruned (`jobs/journal.py:467-481,635-641,734-741`).
 - The journal doesn't enforce `journal_max_rows`, doesn't delete files and doesn't prune after a final write.
@@ -104,7 +104,7 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### Fixed values
 
-Two values are fixed and aren't settings: the result cap, 8 MiB (`jobs/limits.py:42-44`), enforced on result reads as above, and the handle's budget (`jobs/limits.py:46-48`; the last section). `JobService.start` takes a `JobSpec` and checks no argument size (`jobs/service.py:59-68`).
+Two values are fixed and aren't settings: the result cap, 8 MiB (`jobs/limits.py:42-44`), enforced on result reads as above, and the handle's budget (`jobs/limits.py:46-48`; the last section). `JobService.start` takes a `JobSpec` and checks no argument size (`jobs/service.py:168-185`).
 
 ## Part 2: The contract the specs require
 
@@ -264,7 +264,7 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 | `max_running_jobs` | `jobs.too_many_running` | `bhn-bfou` |
 | `log_max_bytes` | the log is cut, ending with the line `benchhand: log truncated at <N> bytes` | `bhn-mol-zg6.6` |
 | `writer_wait_ms` | `jobs.journal_busy`, nothing spawned | `bhn-bfou` |
-| `writer_hold_ms` | the start transaction rolls back, nothing is spawned, `jobs.journal_busy`. A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
+| `writer_hold_ms` | the start transaction rolls back, nothing is spawned, `jobs.journal_busy`, but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:775-781`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
 
 Unfinished rows are never pruned. The retired keys `jobs.max_arguments_bytes` and `jobs.result_max_bytes` have no field.
 
