@@ -140,6 +140,17 @@ def test_a_duplicate_key_that_cannot_be_written_as_i_json_is_refused_at_its_obje
     _located(issue, "flow.yaml", "/gates/3", (line + 1, 5))
 
 
+def test_a_duplicate_key_that_cannot_be_written_leaves_the_gate_checked_apart_from_it(
+    flow_folder: Path,
+) -> None:
+    pair = '    "\\uD800": a\n    "\\uD800": b\n'
+    _seed(flow_folder, "flow.yaml", "    stage: release\n", f"    stage: release\n{pair}")
+    _seed(flow_folder, "flow.yaml", "  - id: release\n", "  - id: intent\n")
+    issues = _load(flow_folder).issues
+    assert loader.DUPLICATE_KEY in [issue.code for issue in issues]
+    assert [issue.pointer for issue in issues if issue.code == loader.DUPLICATE_GATE] == ["/gates/3/id"]
+
+
 def test_a_duplicate_key_leaves_the_rest_of_the_file_checked(flow_folder: Path) -> None:
     _seed(flow_folder, "flow.yaml", "    stage: release\n", "    stage: release\n    stage: release\n")
     _seed(flow_folder, "flow.yaml", "guard: record.use_case.present}", "guard: record.use_case.present &&}")

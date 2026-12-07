@@ -53,8 +53,10 @@ class DuplicateKey:
 
     @property
     def pointer(self) -> str:
-        """The raw JSON pointer, which names the key as the file writes it: for the loader's own use only."""
-        return json_pointer(*self.parts)
+        """The exact JSON pointer, which names the key as the file writes it, a lone surrogate too, so no other
+        key shares it: for the loader's own use only. A finding shows `json_pointer(*parts)`, which stops at the
+        object that holds a key it can't write."""
+        return "".join(f"/{str(part).replace('~', '~0').replace('/', '~1')}" for part in self.parts)
 
 
 @dataclass(frozen=True)

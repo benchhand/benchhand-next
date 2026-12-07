@@ -464,6 +464,58 @@ def test_a_refused_url_is_named_by_its_pointer_and_never_quoted() -> None:
             assert violation.schema_path.startswith(f"{CONTRACTS}common/url.schema.json#/$defs/https_url/")
 
 
+def test_a_url_refused_by_two_schemas_is_never_quoted_by_either() -> None:
+    """A STEP's ``verified.url`` fails the shared URL type and ``Common.source``'s older ``url`` pattern."""
+    step = {
+        "origin": "generated",
+        "sha256": "0" * 64,
+        "verified": {"kind": "calculation", "reference": "x", "url": "http://user:example@host.invalid/"},
+    }
+    found = [
+        violation
+        for violation in violations(f"{CONTRACTS}record/part.schema.json#/$defs/bought_step", step)
+        if violation.pointer == "/verified/url"
+    ]
+    roots = {violation.schema_path.split("#", 1)[0] for violation in found}
+    assert roots == {f"{CONTRACTS}common/url.schema.json", f"{CONTRACTS}record/common.schema.json"}
+    assert {violation.quote for violation in found} == {None}
+    assert not any("user:example" in violation.message and violation.quote for violation in found)
+
+
+def test_only_a_built_in_scalar_is_quoted() -> None:
+    class Named(str):
+        pass
+
+    assert [validation.quoted(value) for value in (object(), Named("x"), b"x", {1}, 2**70)] == [
+        None,
+        None,
+        None,
+        None,
+        str(2**70),
+    ]
+    assert [validation.quoted(value) for value in ("é", 1.5, True, None)] == ['"é"', "1.5", "true", "null"]
+
+
+def test_a_property_literally_named_properties_does_not_hide_a_property_names_error() -> None:
+    schema = {"properties": {"properties": {"propertyNames": {"pattern": "^[a-z]+$"}}}}
+    registry = Registry().with_resource(
+        "urn:test:names",
+        Resource.from_contents(
+            {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:test:names", **schema}
+        ),
+    )
+    (found,) = violations("urn:test:names", {"properties": {"Bad Name": 1}}, registry=registry)
+    assert (found.pointer, found.quote) == ("/properties/Bad Name", None)
+
+
+def test_json_pointer_treats_a_str_subclass_key_as_unwritable() -> None:
+    class Shifty(str):
+        def replace(self, *_: object) -> str:
+            return "other"
+
+    assert validation.json_pointer(["a", Shifty("bad"), "c"]) == "/a"
+
+
 def test_a_huge_integer_is_refused_without_a_crash_and_its_quote_is_bounded() -> None:
     (found,) = violations(f"{CONTRACTS}record/common.schema.json#/$defs/record_version", 10**5000)
     assert (found.pointer, found.schema_path.rsplit("/", 1)[-1], found.quote) == ("", "const", None)

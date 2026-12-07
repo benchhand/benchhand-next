@@ -143,7 +143,7 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
     for error in [first, *rest]:  # best_match of a oneOf error and of its own best branch can agree
         violation = _violation(schema_id, error, catalog)
         found.setdefault((violation.pointer, violation.schema_path, violation.message), violation)
-    return list(found.values())
+    return _without_url_quotes(list(found.values()))
 
 
 @dataclass(frozen=True)
@@ -470,27 +470,47 @@ def _violation(schema_id: str, error: ValidationError, catalog: _Catalog) -> Con
         message=error.message,
         missing=_missing_property(error),
     )
-    # A key is named by the pointer, and a URL field's value can hold userinfo: neither is quoted.
-    if not names_a_key and not schema_path.startswith(_URL_SCHEMA):
+    # A key is named by the pointer, so it isn't quoted as well.
+    if not names_a_key:
         violation.quote = quoted(error.instance)
     return violation
 
 
-_URL_SCHEMA = "https://benchhand.github.io/benchhand/contracts/common/url.schema.json#/"
-"""The start of the ``schema_path`` of a violation of the shared URL type (``contracts/common/url.tsp``), which
-refuses userinfo. Every URL field of every contract is a ``$ref`` to it, so this one marker covers them all."""
+_URL_SCHEMAS = (
+    "https://benchhand.github.io/benchhand/contracts/common/url.schema.json#/",
+    "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/url/",
+)
+"""The starts of the ``schema_path`` of a violation of a URL type, which refuses userinfo: the shared type
+(``contracts/common/url.tsp``), which every URL field of every contract but a record's ``Common.source`` refers
+to, and that ``source``'s older ``url``."""
+
+
+def _without_url_quotes(found: list[ContractViolation]) -> list[ContractViolation]:
+    """``found`` with no quote at a place where any violation is of a URL type: a URL's value can hold userinfo,
+    and which keyword refuses it, such as its pattern, its format or its length, doesn't change that."""
+    url_places = {violation.pointer for violation in found if violation.schema_path.startswith(_URL_SCHEMAS)}
+    for violation in found:
+        if violation.pointer in url_places:
+            violation.quote = None
+    return found
+
 
 _USER_NAMED = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas"})
 
 
 def _judges_a_key(error: ValidationError) -> bool:
     """Whether ``error`` is of a ``propertyNames`` schema, which jsonschema runs on each key of an object with no
-    path to the key, so the instance is the key and the path is the object's."""
-    path = list(error.absolute_schema_path)
-    return any(
-        keyword == "propertyNames" and (index == 0 or path[index - 1] not in _USER_NAMED)
-        for index, keyword in enumerate(path)
-    )
+    path to the key, so the instance is the key and the path is the object's. A schema path is keywords, except
+    that the element after ``properties`` and the like is a name the user chose, which may be ``propertyNames``."""
+    names_next = False
+    for element in error.absolute_schema_path:
+        if names_next:
+            names_next = False
+        elif element == "propertyNames":
+            return True
+        else:
+            names_next = element in _USER_NAMED
+    return False
 
 
 def _missing_property(error: ValidationError) -> str | None:
@@ -545,14 +565,14 @@ _SURROGATE = re.compile("[\ud800-\udfff]")
 
 def json_pointer(parts: Iterable[object]) -> str:
     """The JSON pointer (RFC 6901) of ``parts``, the keys and indices from an instance's root; ``""`` for none. A
-    part that can't be written as I-JSON text, a key that holds a lone surrogate or isn't a string, ends the
+    part that can't be written as I-JSON text, a key that holds a lone surrogate or isn't exactly a ``str``, ends the
     pointer before it, at the object that holds the key: the pointer never names a member the instance lacks."""
     text = ""
     for part in parts:
         if type(part) is int:
             text += f"/{part}"
-        elif isinstance(part, str) and not _SURROGATE.search(part):
-            text += "/" + part.replace("~", "~0").replace("/", "~1")
+        elif type(part) is str and not _SURROGATE.search(part):
+            text += "/" + str.replace(str.replace(part, "~", "~0"), "/", "~1")
         else:
             break
     return text
@@ -560,15 +580,20 @@ def json_pointer(parts: Iterable[object]) -> str:
 
 def quoted(value: Any) -> str | None:
     """``value`` as JSON text cut to ``QUOTE_MAX_CHARS``, ending in ``…`` when cut, for a finding to quote; None for
-    an object or an array, which a finding never quotes whole (spec 005, FR-082), and for a value that can't be
-    written, such as an integer too long for Python to print. It never raises and does work in proportion to
-    ``QUOTE_MAX_CHARS``, not to the size of ``value``."""
-    if isinstance(value, dict | list | tuple):
-        return None
-    try:
-        if isinstance(value, str):
-            value = value[: QUOTE_MAX_CHARS + 1]  # Each character is at least one in the JSON text.
-        text = json.dumps(value, ensure_ascii=False, default=str)
-    except (ValueError, OverflowError, RecursionError):
+    anything but exactly a ``str``, ``int``, ``float``, ``bool`` or None: an object or an array, which a finding
+    never quotes whole (spec 005, FR-082), and any other type, whose methods may be anything. None too for an
+    integer that Python won't print. It never raises and does work in proportion to ``QUOTE_MAX_CHARS``, not to
+    the size of ``value``."""
+    kind = type(value)
+    if kind is str:
+        text = json.dumps(value[: QUOTE_MAX_CHARS + 1], ensure_ascii=False)  # A character is at least one.
+    elif kind is int:
+        try:
+            text = str(value)
+        except ValueError:  # More digits than Python's limit on converting an integer to text.
+            return None
+    elif kind is float or kind is bool or value is None:
+        text = json.dumps(value)
+    else:
         return None
     return text if len(text) <= QUOTE_MAX_CHARS else text[: QUOTE_MAX_CHARS - 1] + "…"

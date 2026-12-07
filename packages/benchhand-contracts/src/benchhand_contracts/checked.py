@@ -35,7 +35,11 @@ pydantic's form. The value handed to pydantic is the wire form too, so a nested 
 A stated limit: the schema's timestamp pattern checks the form, not the calendar, so a timestamp such as
 ``2026-02-30T09:14:07Z`` or a leap second ``...T23:59:60Z`` matches the schema and Ajv accepts it, but Python
 has no ``datetime`` for it. The wrapper refuses it with a ``ContractRefusal`` that names the field, pydantic's
-error type and the quoted timestamp."""
+error type and the quoted timestamp.
+
+A stated limit: a refusal from the pydantic side quotes its scalar input without asking whether the field is a URL, whose
+value can hold userinfo. No shipped wrapper narrows a URL field, so a wrapper must not add a constraint, such as
+``max_length``, to one."""
 
 from __future__ import annotations
 
