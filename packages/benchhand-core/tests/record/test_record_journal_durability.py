@@ -105,6 +105,8 @@ def crash(root: Path, writes: dict[str, str] | None, point: tuple[str, str, str]
 
 
 def leftovers(root: Path) -> list[str]:
+    if not _txn(root).exists():  # no write that passed staging ever ran here
+        return []
     return sorted(name for name in os.listdir(_txn(root)) if name.startswith(_LEFTOVER))
 
 
@@ -241,7 +243,6 @@ def test_a_save_whose_journal_would_pass_its_fixed_cap_is_refused_before_anythin
     """PR #250 review r1, P1 (FR-081): a save whose serialized journal would be past MAX_JOURNAL_BYTES, the cap a
     recovery reads, is refused with record.transaction_too_large before the journal or any target is written, so
     a crash can never leave a journal the next store open can't read. The cap is lowered here."""
-    store.recover(lamp_arm)  # makes .benchhand/record-txn/
     before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
     monkeypatch.setattr(store, "MAX_JOURNAL_BYTES", 1024)
 
@@ -260,7 +261,7 @@ def test_a_staged_file_past_the_text_cap_a_recovery_reads_is_refused_when_it_is_
     so `RecordTransaction.write` refuses a text whose UTF-8 bytes pass that cap with record.too_large, and the
     save writes nothing. The cap is lowered here, and the text, of a new part, is within it in characters but not
     in bytes."""
-    store.recover(lamp_arm)  # makes .benchhand/record-txn/
+    store.recover(lamp_arm)  # makes .benchhand/lock, and no journal folder
     before = tree(lamp_arm)
     part = _new_part(lamp_arm)[0]
     monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
@@ -280,7 +281,7 @@ def test_a_leftover_that_links_to_a_folder_outside_is_unlinked_and_the_folder_is
     """PR #242 review r1, P1 (FR-080): the clean-up of what a killed writer left in record-txn/ descends only into a
     real folder. A discard or staging name that is a link to a folder outside the project is unlinked itself, never
     followed, so the folder it leads to and its files stay as they were."""
-    store.recover(lamp_arm)  # makes .benchhand/record-txn/
+    _txn(lamp_arm).mkdir(mode=store.TXN_FOLDER_MODE, parents=True)  # the journal folder an earlier write made
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "0").write_bytes(b"a file outside the project\n")
@@ -531,7 +532,7 @@ def test_a_journal_1_discard_a_killed_writer_left_is_synced_before_its_first_fil
     """PR #250 review r1, P1 (FR-081), after PR #184 review r4: a /1 journal renamed to a discard, a folder, by a
     writer killed before it synced that rename. The next store open syncs .benchhand/record-txn/ before it removes
     the discard's first file, so a power loss can never bring back `journal` naming a folder it half emptied."""
-    store.recover(lamp_arm)  # makes .benchhand/record-txn/
+    _txn(lamp_arm).mkdir(mode=store.TXN_FOLDER_MODE, parents=True)  # the journal folder an earlier write made
     txn = _txn(lamp_arm)
     discard = txn / f"{store._DISCARD_PREFIX}{'0' * 16}"
     shutil.copytree(JOURNAL_1, discard)

@@ -135,7 +135,7 @@ from benchhand_core.record.model import (
     VerificationRow,
     as_json,
 )
-from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic
+from benchhand_core.storage.atomic import make_dirs, sync_folder, write_atomic, write_new
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -1185,6 +1185,18 @@ class Journalled:
     after_sha256: str | None = None
 
 
+class RecordTargetExistsError(RecordError):
+    """A file a record transaction creates (`RecordTransaction.create`) is there already, or landed at its name
+    before the link: the transaction writes nothing, and the file stays as it is."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            path,
+            "a file is at this new record file's name, so nothing is written over it",
+            code="record.path_refused",
+        )
+
+
 class RecordTransaction:
     """Several record file writes as one (spec 005, FR-006, FR-081; data-model.md, Record transaction).
 
@@ -1207,9 +1219,12 @@ class RecordTransaction:
             str, str | None
         ] = {}  # each staged text, None for a removal, by its resolved destination
         self._named: dict[str, str] = {}  # each resolved destination, to the record path that staged it
+        self._created: set[str] = (
+            set()
+        )  # each resolved destination `create` staged, installed without a replace
         self._allocated: set[str] = set()
         self._stack = contextlib.ExitStack()
-        self._folder: Path | None = None
+        self._entered = False
 
     def __enter__(self) -> RecordTransaction:
         stack = contextlib.ExitStack()
@@ -1218,12 +1233,12 @@ class RecordTransaction:
                 stack.enter_context(record_lock(self.root))
             else:
                 self._lock.check(self.root)
-            folder = _transaction_folder(self.root)
-            self.recovered = _recover(self.root, folder)
+            folder = _target(self.root, TXN_FOLDER)  # made only by a write that passed staging (`_apply`)
+            self.recovered = _recover(self.root, folder) if os.path.lexists(folder) else []
         except BaseException:
             stack.close()
             raise
-        self._folder, self._stack = folder, stack
+        self._entered, self._stack = True, stack
         return self
 
     def __exit__(
@@ -1231,12 +1246,12 @@ class RecordTransaction:
     ) -> None:
         with self._stack:
             if kind is None and self._writes:
-                _apply(self.root, self._held(), self._writes)
+                self._held()
+                _apply(self.root, self._writes, self._created)
 
-    def _held(self) -> Path:
-        if self._folder is None:
+    def _held(self) -> None:
+        if not self._entered:
             raise ValueError("a record transaction is used inside its with block")
-        return self._folder
 
     def write(self, path: str, text: str) -> None:
         """Stage `text` as the record file at `path`, written when the transaction exits cleanly. `path` is
@@ -1254,6 +1269,14 @@ class RecordTransaction:
         if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
             raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
         self._writes[destination] = text
+
+    def create(self, path: str, text: str) -> None:
+        """Stage `text` as the new record file at `path`, staged and refused as `write` does, and installed by a
+        link that never replaces a file (`write_new`): a file at its name when the transaction exits, or one
+        that lands there before the link, refuses the transaction with `RecordTargetExistsError`, and nothing
+        is written."""
+        self.write(path, text)
+        self._created.add(_destination(self.root, path))
 
     def remove(self, path: str) -> None:
         """Stage the removal of the record file at `path`, resolved and refused as `write` does. Its journal entry's
@@ -1432,20 +1455,33 @@ def settle_journal(project: Path, lock: ProjectLock) -> list[Finding]:
 # --- writing, committing and rolling back
 
 
-def _apply(root: Path, folder: Path, writes: dict[str, str | None]) -> None:
+def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None:
     """Write every staged file, `writes` by its resolved destination (`_destination`), as one transaction, under
     the project lock: journal every target's earlier bytes and after-state, replace each target, bump the
-    generation, then commit by renaming the journal away (`_commit`). A failure before that rename rolls every
-    target the transaction reached back, then raises."""
+    generation, then commit by renaming the journal away (`_commit`). Each target of `created` is installed
+    without a replace: one that is there already, or lands before its link, refuses with
+    `RecordTargetExistsError`, before `.benchhand/record-txn/` is made when it is there at the snapshot. A failure
+    before that rename rolls every target the transaction reached back, then raises."""
     entries = [_journal_entry(root, path, text) for path, text in writes.items()]
-    _write_journal(folder, entries)
+    taken = [entry.path for entry in entries if entry.path in created and entry.earlier is not None]
+    if taken:
+        raise RecordTargetExistsError(taken[0])
+    data = _journal_data(entries)
+    folder = _transaction_folder(root)
+    _write_journal(folder, data)
     attempted = 0
     try:
         for path, text in writes.items():
             attempted += 1
-            _write_target(root, path, text)
+            if path in created and text is not None:
+                _create_target(root, path, text)
+            else:
+                _write_target(root, path, text)
         _bump_generation(folder)
         discard = _rename_journal_away(folder)
+    except RecordTargetExistsError:  # its link found the name taken: that target was never reached
+        _roll_back(root, folder, entries[: attempted - 1])
+        raise
     except BaseException:
         _roll_back(root, folder, entries[:attempted])
         raise
@@ -1490,10 +1526,23 @@ def _write_target(root: Path, path: str, text: str | None) -> None:
         raise RecordError(path, _write_failure(failure)) from None
 
 
-def _write_journal(folder: Path, entries: list[Journalled]) -> None:
-    """Write the journal of `entries` to `.benchhand/record-txn/journal` in one step, by `write_atomic`. A journal
-    past `MAX_JOURNAL_BYTES` refuses with `record.transaction_too_large`, and a failure leaves no journal; either
-    way no target is touched. One published before its folder sync failed is retired, as far as it can be."""
+def _create_target(root: Path, path: str, text: str) -> None:
+    """Create the target at the resolved destination `path` (`_destination`) by `write_new`, which never replaces
+    a file and syncs its folder; a name already taken refuses with `RecordTargetExistsError`, nothing written."""
+    target = _at(root, path)
+    try:
+        make_dirs(target.parent)
+        try:
+            write_new(target, text.encode("utf-8"))
+        except FileExistsError:
+            raise RecordTargetExistsError(path) from None
+    except OSError as failure:
+        raise RecordError(path, _write_failure(failure)) from None
+
+
+def _journal_data(entries: list[Journalled]) -> bytes:
+    """The journal of `entries` as `.benchhand/record-txn/journal` holds it. One past `MAX_JOURNAL_BYTES` refuses
+    with `record.transaction_too_large`, before anything is made or touched."""
     listed = [
         {
             "destination": entry.path,
@@ -1510,6 +1559,13 @@ def _write_journal(folder: Path, entries: list[Journalled]) -> None:
             "a recovery reads, so nothing is written; save fewer or smaller files at a time"
         )
         raise RecordTransactionError(TXN_JOURNAL, message, code=TRANSACTION_TOO_LARGE)
+    return data
+
+
+def _write_journal(folder: Path, data: bytes) -> None:
+    """Write the journal `data` (`_journal_data`) to `.benchhand/record-txn/journal` in one step, by
+    `write_atomic`. A failure leaves no journal, and no target is touched. One published before its folder sync
+    failed is retired, as far as it can be."""
     try:
         write_atomic(folder / _JOURNAL_NAME, data)
     except OSError as failure:

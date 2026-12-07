@@ -122,7 +122,16 @@ from benchhand_core.record.finding import error, warning
 from benchhand_core.record.formats import ordered_like, render_yaml
 from benchhand_core.record.model import Decision, Product, Record, as_json
 from benchhand_core.record.rules import commitments as commitment_rules
-from benchhand_core.record.store import check_document, decision_from_text, decoded_text, document_from_text
+from benchhand_core.record.store import (
+    READ_PASSES,
+    check_document,
+    decision_from_text,
+    decoded_text,
+    document_from_text,
+    read_inconsistent,
+    settled_transaction_state,
+    transaction_state,
+)
 
 __all__ = [
     "HYBRID",
@@ -274,6 +283,9 @@ class MigrationPreview:
     # The digest of the project the preview judged: its product id and the identity of the folder it read through,
     # so a preview of one copy never authorizes the migration of another (None when no section is shown).
     project: str | None = None
+    # The notices of a legacy flow settle the preview ran first, apart from what it judged: no part of the preview's
+    # comparison or its digest.
+    records: tuple[Finding, ...] = dataclasses.field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -652,26 +664,46 @@ def _record_refusals(at: ProjectAnchor) -> tuple[Finding, ...]:
     return read.findings if read.record is None else ()
 
 
+def _judged_snapshot(at: ProjectAnchor, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
+    """The preview of the record as one committed state (spec 005, FR-081): the whole record's contract read and the
+    bytes the judgment reads, inside one pass of the transaction-state check, read once more when a transaction
+    started or committed during the pass. A journal open at a pass's start refuses with
+    `record.transaction_open`, and a change during the last pass with `record.read_inconsistent`."""
+    for _ in range(READ_PASSES):
+        before = settled_transaction_state(at.path)
+        refusals = _record_refusals(at)
+        files = None if refusals else _read_through(at, _record_paths(at))
+        if transaction_state(at.path) == before:
+            return (
+                _closed(PreviewStatus.refused, refusals) if files is None else _judge(at, files, flow, facts)
+            )
+    return _closed(PreviewStatus.refused, read_inconsistent().findings())
+
+
 def preview(root: Path, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     """The read-only preview of the migration of the project at `root` to `flow`, the loaded hybrid profile. It
     writes nothing and takes no lock, except to settle an earlier release's flow state first
-    (`settle_legacy_state`), whose refusal refuses the preview. The whole record must meet its contracts, and the
-    judgment reads product.yaml and the decisions through the one anchored folder."""
+    (`settle_legacy_state`), whose refusal refuses the preview, and whose notices the preview carries as
+    `records`, whatever it judged. The whole record must meet its contracts, and the judgment reads product.yaml
+    and the decisions through the one anchored folder, as one committed state (`_judged_snapshot`)."""
     try:
-        settle_legacy_state(root)
+        notices = settle_legacy_state(root)
     except RecordError as refusal:
         return _closed(PreviewStatus.refused, tuple(refusal.findings()))
+    return dataclasses.replace(_settled_preview(root, flow, facts), records=notices)
+
+
+def _settled_preview(root: Path, flow: Flow, facts: MigrationFacts) -> MigrationPreview:
     try:
         with project_anchor(root) as at:
-            refusals = _record_refusals(at)
-            if refusals:
-                return _closed(PreviewStatus.refused, refusals)
-            judged = _judge(at, _read_through(at, _record_paths(at)), flow, facts)
+            judged = _judged_snapshot(at, flow, facts)
             if not _names_anchor(at):  # replaced during the judgment, a provider read included
                 return _closed(PreviewStatus.refused, (error(MOVED, documents.DESIGN, _MOVED),))
             return judged
     except (FlowFileError, RecordTooLargeError) as failure:
         return _closed(PreviewStatus.refused, _refusal(failure))
+    except RecordError as failure:  # an open or unreadable record transaction state
+        return _closed(PreviewStatus.refused, tuple(failure.findings()))
 
 
 def _product_text(product: Product, commitments: Sequence[Commitment]) -> str:

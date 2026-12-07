@@ -36,7 +36,7 @@ SAVE = "placeholder hand save\n"
 DECISION_TEXT = f"---\nid: {COMMIT_ID}\nkind: design\ntitle: Placeholder\ndate: '2026-01-01'\nstatus: accepted\n---\nPlaceholder.\n"
 SET_ASIDE = f"{PRODUCT}.flow-prev-{COMMIT_ID}"
 TRIALS_SET_ASIDE = f"{TRIALS}.flow-prev-{COMMIT_ID}"
-_KEPT_OUT = (".benchhand/lock", ".benchhand/record-txn/")  # the lock file and the record journal's folder
+_KEPT_OUT = (".benchhand/lock",)  # lock infrastructure, which any flow read may create
 
 
 def new_project(root: Path) -> Path:
@@ -47,7 +47,7 @@ def new_project(root: Path) -> Path:
 
 
 def tree(root: Path) -> dict[str, bytes]:
-    """Every file under `root` but the lock file and the record journal's folder, by its relative path."""
+    """Every file under `root` but the project lock file, by its relative path."""
     files = (path for path in sorted(root.rglob("*")) if path.is_file())
     found = {path.relative_to(root).as_posix(): path.read_bytes() for path in files}
     return {path: data for path, data in found.items() if not path.startswith(_KEPT_OUT)}

@@ -17,11 +17,14 @@ project lock `.benchhand/lock` (spec 003, FR-069) once and holds it until the se
 3. **Read.** It reads each file the call names with the plain contained read (`read_confined`) and keeps its
    bytes and their sha256, as a `WriteSession`.
 4. **Validate.** The caller judges its step from `session.state.files`.
-5. **Re-check.** `WriteSession.commit` reads each file again; one whose sha256 changed, an editor's save, refuses
-   the call with `flow.write.conflict` and nothing is written.
-6. **Allocate.** It takes the decision id from the project's one allocator, under the lock.
+5. **Allocate.** `WriteSession.commit` takes the decision id from the project's one allocator, under the lock, and
+   renders the decision.
+6. **Re-check.** It then reads each file again, just before the transaction journals its targets; one whose
+   sha256 changed, an editor's save, refuses the call with `flow.write.conflict` and nothing is written.
 7. **Write.** It writes the decision and every effect in one `RecordTransaction`, so after a crash its recovery
-   leaves both or neither, and never overwrites a file edited since (the journal's after-state check).
+   leaves both or neither, and never overwrites a file edited since (the journal's after-state check). The
+   decision file is created by a link that never replaces a file, so one at its new name gives
+   `flow.write.conflict` too.
 
 What steps 1 and 2 did is reported apart from the call's own outcome, as `records`: an info for each journal
 restored and for each set-aside file or kept save the legacy settle found.
@@ -47,16 +50,17 @@ from benchhand_core.flow.files import (
     read_confined,
     sha256_hex,
 )
-from benchhand_core.flow.findings import CONFLICT, LEGACY_KEPT_SAVE, LEGACY_SET_ASIDE, MIGRATED_GATE
-from benchhand_core.flow.legacy_settle import SettleResult, settle_legacy_flow
-from benchhand_core.flow.records import safe_path
+from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
+from benchhand_core.flow.legacy_settle import settle_legacy_flow
+from benchhand_core.flow.records import safe_path, settle_legacy_state, settle_notices
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
-from benchhand_core.record.finding import error, info
+from benchhand_core.record.finding import error
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import (
     DECISION_FILE,
     FLOW_EFFECT_DOCUMENTS,
+    RecordTargetExistsError,
     RecordTransaction,
     record_lock,
     settle_journal,
@@ -65,20 +69,22 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import BUSY, ProjectLock
 
 _CHANGED = "this file changed after the call read it"
+_TAKEN = "a file appeared at the decision's new name while the call wrote it"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
-_SET_ASIDE_NOTICE = (
-    "an earlier release's flow write left this copy beside a record file; benchhand no longer reads it, so keep "
-    "or delete it by hand"
-)
-_KEPT_SAVE_NOTICE = (
-    "this decision file holds a save over an earlier release's flow write that never took effect, so it stays"
-)
 # a file the boundary may not read: one outside the project, one that isn't regular, or one past its work bound
 _REFUSED = (FlowFileError, RecordTooLargeError)
 
 
 def _refused(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...]:
     return (failure.finding(),) if isinstance(failure, FlowFileError) else tuple(failure.findings())
+
+
+class _ConflictError(Exception):
+    """The re-check found `paths`, files the call read, changed since: the transaction's body stops."""
+
+    def __init__(self, paths: list[str]) -> None:
+        super().__init__("a file the flow write read changed since")
+        self.paths = paths
 
 
 @dataclass(frozen=True)
@@ -134,14 +140,6 @@ class JournalRefusedError(RecordError):
         return self.refusal.findings()
 
 
-def settle_notices(result: SettleResult) -> tuple[Finding, ...]:
-    """One info for each set-aside file and each kept save a legacy settle found, in fixed text by its code, on
-    the run that settled."""
-    set_asides = (info(LEGACY_SET_ASIDE, safe_path(path), _SET_ASIDE_NOTICE) for path in result.set_asides)
-    kept_saves = (info(LEGACY_KEPT_SAVE, safe_path(path), _KEPT_SAVE_NOTICE) for path in result.kept_saves)
-    return (*set_asides, *kept_saves)
-
-
 def _has_legacy_state(root: Path) -> bool:
     return (ProjectLayout(root).flow / "commits").exists()
 
@@ -154,16 +152,6 @@ def _settle_held(root: Path, lock: ProjectLock) -> tuple[Finding, ...]:
         return (*notices, *settle_journal(root, lock))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
-
-
-def settle_legacy_state(root: Path) -> tuple[Finding, ...]:
-    """For a flow reader, which takes no lock: when `.benchhand/flow/commits/` is there, settle it under the project
-    lock and give its notices; else nothing. A refusal, `storage.busy` or `flow.legacy_state_unresolved`, raises its
-    `RecordError`."""
-    if not _has_legacy_state(root):
-        return ()
-    with record_lock(root, busy_code=BUSY) as lock:
-        return settle_notices(settle_legacy_flow(root, lock=lock))
 
 
 def _hold_lock(stack: contextlib.ExitStack, at: ProjectAnchor) -> ProjectLock:
@@ -209,7 +197,8 @@ class WriteSession:
     def commit(self, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
         """Write `decision`, with the next decision id, and each effect's new text, by `effects`' project path, in
         one record transaction. Each effect is a flow effect document the call read. A file the call read that
-        changed since gives `flow.write.conflict`, and a design decision with a migrated_gate trace, which only
+        changed by the time the decision is rendered, or a file at the decision's new name, gives
+        `flow.write.conflict`, and a design decision with a migrated_gate trace, which only
         record migrate writes, `flow.write.migrated_gate`; then nothing is written."""
         if not self._open:
             raise RuntimeError("a write session commits once, while its lock is held")
@@ -218,12 +207,13 @@ class WriteSession:
         if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
             return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
         try:
-            changed = self._changed()
-            if changed:
-                return WriteOutcome(
-                    None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in changed)
-                )
             return WriteOutcome(self._write(decision, effects))
+        except _ConflictError as conflict:  # raised in the transaction's body: nothing is written
+            return WriteOutcome(
+                None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in conflict.paths)
+            )
+        except RecordTargetExistsError as taken:  # the decision's name was taken: nothing is written
+            return WriteOutcome(None, (error(CONFLICT, safe_path(taken.path), _TAKEN),))
         except _REFUSED as failure:  # before the transaction's writes: nothing is written
             return WriteOutcome(None, _refused(failure))
 
@@ -242,9 +232,16 @@ class WriteSession:
             key = transaction.allocate_decision_id()
             path, text = self._boundary.writer.render(_with_id(decision, key))
             _check_decision_path(path, key)
-            transaction.write(path, text)
+            transaction.create(path, text)
             for target, new_text in effects.items():
                 transaction.write(target, new_text)
+            # The re-check runs last, after the allocation and the rendering, just before the transaction's exit
+            # takes its snapshot of each target's bytes into the journal: a save before this read is refused, and
+            # one after it is in that snapshot. The short window between the two is an accepted gap (security
+            # cut S11: order over more re-checks).
+            changed = self._changed()
+            if changed:
+                raise _ConflictError(changed)
         return key
 
     def close(self) -> None:

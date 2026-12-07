@@ -513,14 +513,18 @@ class PolicyService:
         `record.transaction_open`."""
         declared = _declared(self.flow)
         refused = _override_refusals(self.mode_override, declared)
-        try:
-            with project_anchor(self.boundary.root) as at:
+        with project_anchor(self.boundary.root) as at:
+            try:
                 notices = settle_legacy_state(at.path)
+            except RecordError as failure:  # the settle's own findings, its repair instruction kept
+                return PolicyLoad(None, _capped((*failure.findings(), *refused), self.limits))
+            try:
                 raw = _policy_snapshot(at, self.limits)
-        except _READ_FAILURES as failure:
-            return PolicyLoad(None, _capped((*_read_refusal(failure, self.limits), *refused), self.limits))
-        except RecordError as failure:  # an open, changing or unreadable record transaction state
-            return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits))
+            except _READ_FAILURES as failure:
+                findings = _read_refusal(failure, self.limits)
+                return PolicyLoad(None, _capped((*findings, *refused), self.limits), notices)
+            except RecordError as failure:  # an open, changing or unreadable record transaction state
+                return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits), notices)
         policy, findings = _read(raw, declared, self.limits)
         if findings or refused:
             return PolicyLoad(None, _capped((*findings, *refused), self.limits), notices)

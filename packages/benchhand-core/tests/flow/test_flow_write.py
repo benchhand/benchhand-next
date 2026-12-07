@@ -54,14 +54,14 @@ def crashing(real):
         return found
     return crashed
 
-os.rename, os.replace = crashing(os.rename), crashing(os.replace)
+os.rename, os.replace, os.link = crashing(os.rename), crashing(os.replace), crashing(os.link)
 product = documents.PRODUCT.path
 decision = store.read_decision(root, plan["decision"])
 with WriteBoundary(root, RecordStoreDecisionWriter()).write([product]) as session:
     session.commit(decision, {product: plan["text"]})
 """
 """A flow write of one decision and product.yaml's new text, killed by `os._exit` right after its first
-`os.rename` or `os.replace` onto the name `plan["crash"]` (a name ending in `-` is a prefix)."""
+`os.rename`, `os.replace` or `os.link` onto the name `plan["crash"]` (a name ending in `-` is a prefix)."""
 
 
 def _source(root: Path) -> str:

@@ -6,7 +6,8 @@
 
 `write_atomic` writes a temporary file in the target's folder, syncs it, renames it over the target and syncs
 the folder, so a crash leaves the old bytes or the new ones, never a mix. Any failure before the rename, a full
-disk included, publishes nothing and removes the temporary file. `make_dirs` creates each missing folder of a
+disk included, publishes nothing and removes the temporary file. `write_new` creates a file the same way but links
+the temporary file to its name, so it never replaces one that is there. `make_dirs` creates each missing folder of a
 path and syncs the parent of each one it creates, so a new folder is on disk before anything is written into it.
 
 On macOS a sync is `F_FULLFSYNC`, since `fsync` there doesn't flush the drive's cache; where the file system
@@ -52,16 +53,15 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[os.write(fd, view) :]
 
 
-def write_atomic(path: Path, data: bytes) -> None:
-    """Replace `path` with `data` whole: a temporary file in the same folder, synced, renamed over `path`, then
-    the folder synced. A replaced file keeps its permission bits; a new one gets the user's default. Any failure
-    before the rename leaves `path` as it was and removes the temporary file, then raises."""
-    folder = path.parent
-    temporary = folder / f".{path.name}.{secrets.token_hex(8)}.tmp"
+def _synced_temporary(path: Path, data: bytes, *, keep_mode: bool) -> Path:
+    """A temporary file beside `path` holding `data`, synced; it takes `path`'s permission bits when `keep_mode`
+    and `path` is there. A failure removes it, then raises."""
+    temporary = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     fd = os.open(temporary, _TEMPORARY, _NEW_FILE_MODE)
     try:
-        with contextlib.suppress(FileNotFoundError):
-            os.fchmod(fd, stat.S_IMODE(os.stat(path).st_mode))
+        if keep_mode:
+            with contextlib.suppress(FileNotFoundError):
+                os.fchmod(fd, stat.S_IMODE(os.stat(path).st_mode))
         _write_all(fd, data)
         _sync(fd)
     except BaseException:
@@ -69,12 +69,33 @@ def write_atomic(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
         raise
     os.close(fd)
+    return temporary
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Replace `path` with `data` whole: a temporary file in the same folder, synced, renamed over `path`, then
+    the folder synced. A replaced file keeps its permission bits; a new one gets the user's default. Any failure
+    before the rename leaves `path` as it was and removes the temporary file, then raises."""
+    temporary = _synced_temporary(path, data, keep_mode=True)
     try:
         os.replace(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-    sync_folder(folder)
+    sync_folder(path.parent)
+
+
+def write_new(path: Path, data: bytes) -> None:
+    """Create `path` holding `data` whole, never replacing anything there: a temporary file in the same folder,
+    synced, hard-linked to `path`, then removed, and the folder synced. A name that anything holds already,
+    a link included, raises `FileExistsError` and leaves it as it was; the temporary file is removed either
+    way."""
+    temporary = _synced_temporary(path, data, keep_mode=False)
+    try:
+        os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    sync_folder(path.parent)
 
 
 def make_dirs(path: Path) -> None:
