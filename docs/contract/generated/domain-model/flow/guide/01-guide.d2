@@ -1,0 +1,18 @@
+...@../../classes
+direction: right
+
+"flow_guide": {
+  class: document
+  label: "guide  «document»"
+  shape: sql_table
+  "role": "string"
+  "unit": "string"
+}
+"flow_guide__GuideTool": {
+  class: owned
+  label: "GuideTool  «type»"
+  shape: sql_table
+  "tool": "ToolName" { constraint: "req" }
+  "note": "string" { constraint: "req" }
+}
+
