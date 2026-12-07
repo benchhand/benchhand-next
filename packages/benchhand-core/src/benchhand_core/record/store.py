@@ -67,7 +67,6 @@ import contextlib
 import dataclasses
 import errno
 import hashlib
-import io
 import json
 import os
 import re
@@ -324,9 +323,6 @@ def _pointer(parts: tuple[str | int, ...]) -> str:
 # --- reading -----------------------------------------------------------------------------------------
 
 
-_READ_CHUNK = 1024 * 1024  # the most one os-level read of a bounded file asks for
-
-
 def _read_bytes(root: Path, path: str) -> bytes:
     """The bytes of the record file `path` under `root`, by `read_regular`: past `MAX_DOCUMENT_BYTES` is
     RecordTooLargeError, a file that isn't regular an OSError, and an absent one FileNotFoundError."""
@@ -334,25 +330,6 @@ def _read_bytes(root: Path, path: str) -> bytes:
         return read_regular(root / path, MAX_DOCUMENT_BYTES.value)
     except FileOverCapError:
         raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES) from None
-
-
-def bounded_read(stream: io.FileIO, path: str, limit: WorkLimit | None) -> bytes:
-    """The bytes of the open, unbuffered `stream`, refused past `limit` with RecordTooLargeError: early on the
-    open file's size, then on the read itself. It asks for at most one byte past the limit in all, so a file
-    that grows after the size check, or whose size is reported short, is never read further. With no limit, the
-    whole file."""
-    if limit is None:
-        return stream.readall()
-    if os.fstat(stream.fileno()).st_size > limit.value:
-        raise RecordTooLargeError(path, limit)
-    chunks: list[bytes] = []
-    budget = limit.value + 1
-    while budget > 0 and (chunk := stream.read(min(budget, _READ_CHUNK))):
-        chunks.append(chunk)
-        budget -= len(chunk)
-    if budget <= 0:
-        raise RecordTooLargeError(path, limit)
-    return b"".join(chunks)
 
 
 def _read_failure(failure: OSError) -> str:
