@@ -34,7 +34,7 @@ Types of other contracts, drawn as stubs: [`jobs/job`](../jobs/job.md), [`provid
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `providers` | `settings` | no | The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) |
-| `flow` | `FlowSettings` | no | The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19) |
+| `flow` | `FlowSettings` | no | The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026) |
 | `storage` | `StorageSettings` | no | The storage table, the bounds of project storage (spec 003, research R18) |
 | `jobs` | `JobSettings` | no | The jobs table, spec 004's job settings (spec 004, research R21) |
 | `assembly` | `AssemblySettings` | no | The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) |
@@ -48,12 +48,8 @@ The flow table of benchhand.toml. Each field is a limit in spec 009's limit regi
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `max_file_bytes` | `integer` | no | The largest flow, policy or contribution file, in bytes (spec 001, FR-063) |
-| `max_depth` | `integer` | no | How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063) |
 | `max_issues` | `integer` | no | The most issues one load reports before it counts the rest (spec 001, FR-063) |
-| `max_activation_entries` | `integer` | no | The most entries a list in an evaluation's activation may hold (spec 001, FR-063) |
 | `excerpt_max_chars` | `integer` | no | The most characters of a finding's excerpt (spec 001, FR-064) |
-| `settled_retention_days` | `integer` | no | Days a settled commit is kept (spec 001, FR-061) |
 | `escalate_after_attempts` | `integer` | no | How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070) |
 | `max_view_packets` | `integer` | no | The most packets the issue view holds (spec 001, FR-067) |
 

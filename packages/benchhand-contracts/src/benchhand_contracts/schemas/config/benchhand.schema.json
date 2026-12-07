@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.12.0",
+  "x-version": "0.13.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -13,7 +13,7 @@
       "$ref": "../provider/settings.schema.json"
     },
     "flow": {
-      "description": "The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)",
+      "description": "The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026)",
       "$ref": "#/$defs/FlowSettings"
     },
     "storage": {
@@ -74,41 +74,17 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_file_bytes": {
-          "description": "The largest flow, policy or contribution file, in bytes (spec 001, FR-063)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 1048576
-        },
-        "max_depth": {
-          "description": "How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 64
-        },
         "max_issues": {
           "description": "The most issues one load reports before it counts the rest (spec 001, FR-063)",
           "type": "integer",
           "minimum": 1,
           "default": 100
         },
-        "max_activation_entries": {
-          "description": "The most entries a list in an evaluation's activation may hold (spec 001, FR-063)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 10000
-        },
         "excerpt_max_chars": {
           "description": "The most characters of a finding's excerpt (spec 001, FR-064)",
           "type": "integer",
           "minimum": 1,
           "default": 200
-        },
-        "settled_retention_days": {
-          "description": "Days a settled commit is kept (spec 001, FR-061)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 14
         },
         "escalate_after_attempts": {
           "description": "How many attempts in a row a finding has before it goes to chat for the owner (spec 001, FR-070)",
