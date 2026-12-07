@@ -1705,6 +1705,9 @@ def _restore(root: Path, entry: Journalled, *, checked: bool) -> None:
     the removal must be its earlier bytes or its after-state, or it stops with `record.recovery_conflict`: an
     edit made since the all-target check (`_refuse_conflicts`) is never overwritten."""
     target = _at(root, entry.path)
+    if not checked and entry.earlier is None:  # a /1 entry for a created file: remove it, no read needed
+        _remove(target)
+        return
     now = _current(target)
     if now == entry.earlier:
         with contextlib.suppress(FileNotFoundError):  # no folder left, so no entry to sync
@@ -1713,13 +1716,18 @@ def _restore(root: Path, entry: Journalled, *, checked: bool) -> None:
     if checked and not _is_journalled_state(entry, now):
         raise _recovery_conflict([entry.path])
     if entry.earlier is None:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(target)
-        with contextlib.suppress(FileNotFoundError):
-            sync_folder(target.parent)
+        _remove(target)
     else:
         make_dirs(target.parent)
         write_atomic(target, entry.earlier)
+
+
+def _remove(target: Path) -> None:
+    """Unlink `target` if it is there, then sync its folder if that is there."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(target)
+    with contextlib.suppress(FileNotFoundError):
+        sync_folder(target.parent)
 
 
 def _current(target: Path) -> object:

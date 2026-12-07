@@ -439,6 +439,21 @@ def test_a_journal_1_written_by_the_previous_release_is_restored(lamp_arm: Path)
     assert settled(lamp_arm)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_journal_1_removes_a_created_file_it_cant_read(lamp_arm: Path) -> None:
+    """A /1 entry for a file the save created needs no read: the part is removed even when it is unreadable,
+    since its folder allows the removal."""
+    _with_journal_1(lamp_arm)
+    part = lamp_arm / documents.part("LMP-0099").path
+    part.chmod(0o200)
+
+    recovered = store.recover(lamp_arm)
+
+    assert [finding.code for finding in recovered] == ["record.transaction_recovered"]
+    assert not part.exists()
+    assert (lamp_arm / PRODUCT).read_bytes() == b"earlier product\n"
+
+
 def test_a_journal_1_whose_earlier_copy_has_another_length_is_unrecoverable_and_changes_nothing(
     lamp_arm: Path,
 ) -> None:

@@ -360,7 +360,7 @@ A crash and a power loss together, after a killed writer created a folder and be
 parent, can lose the folder; nothing else is deleted then, so that is an accepted gap (ADR-0026). The next
 transaction or store open that finds a `/2` journal checks every target first: each must hold its earlier bytes or its
 after-state, absent counting as a state. When one holds neither, it leaves everything untouched and refuses writes with
-`record.recovery_conflict`, naming the paths. Otherwise it restores the earlier bytes, bumps the generation and retires
+`record.recovery_conflict`, naming the paths. It checks each target again just before it restores it. An edit saved in the instant between that check and the replace can still be overwritten; recovery runs once at open, in milliseconds, so that is an accepted gap. Otherwise it restores the earlier bytes, bumps the generation and retires
 the journal, and reports `record.transaction_recovered` (info). A journal of the previous release, in format
 `benchhand.record-txn.journal/1`, records no after-state: it is restored as before, without the conflict check and
 without refusing it, for that one upgrade only (FR-081, ADR-0026 cut 15). A journal that doesn't parse, or an earlier copy whose
