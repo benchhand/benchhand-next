@@ -503,3 +503,25 @@ def test_a_project_without_flow_commits_is_left_as_it_is(tmp_path: Path) -> None
     assert settle(root) == SettleResult()
     assert tree(root) == before
     assert (root / ".benchhand" / "flow").is_dir()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"stamp": "20261207T120000Z", "commits": [], "set_asides": [0], "kept_saves": []}\n',
+        "[" * 100_000 + "]" * 100_000,
+    ],
+    ids=["non-string-path", "deeply-nested"],
+)
+def test_a_malformed_marker_refuses_and_retires_nothing(
+    text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S12 review r3: a marker that isn't one the settle wrote refuses as unresolved, and the flow folder stays."""
+    root = built("done", tmp_path / "project", monkeypatch)
+    marker = root / legacy_settle.FLOW_SETTLED_MARKER
+    marker.write_text(text, encoding="utf-8")
+    with pytest.raises(LegacyFlowRefusedError) as caught:
+        settle(root)
+    assert caught.value.code == LEGACY_UNRESOLVED
+    assert (root / ".benchhand" / "flow").is_dir()
+    assert marker.read_text(encoding="utf-8") == text

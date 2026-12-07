@@ -242,8 +242,9 @@ def _settled_marker(root: Path) -> _Marker | None:
             tuple(fields["kept_saves"]),
         )
         valid = _STAMP.fullmatch(marker.stamp) and all(map(_COMMIT.fullmatch, marker.commits))
-        valid = valid and data == marker.text().encode()  # every name a string, and nothing else held
-    except (ValueError, KeyError, TypeError):
+        valid = valid and all(type(name) is str for name in marker.set_asides + marker.kept_saves)
+        valid = valid and data == marker.text().encode()  # nothing else held
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise _UndecidedError((FLOW_SETTLED_MARKER,)) from None
     if not valid:
         raise _UndecidedError((FLOW_SETTLED_MARKER,))
