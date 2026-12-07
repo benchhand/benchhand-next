@@ -22,7 +22,7 @@ import json
 import posixpath
 import subprocess
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -40,6 +40,8 @@ ANNOTATIONS = frozenset(
 DATA_KEYWORDS = ("const", "enum", "required", "dependentRequired")
 """Keywords whose values are instance data or property names, never schemas."""
 SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "dependentSchemas")
+EQUIVALENT_SCHEMA_MAPS = (*SCHEMA_MAPS, "definitions")
+"""The keywords whose values map names to schemas, which ``_equivalent`` walks whatever the names are."""
 
 LOWER_BOUNDS = ("minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties", "minContains")
 UPPER_BOUNDS = ("maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties", "maxContains")
@@ -95,6 +97,8 @@ UNEVALUATED = ("unevaluatedProperties", "unevaluatedItems")
 ROOT = ""
 """The name under which a whole contract, rather than one ``$defs`` entry, is a strict target."""
 MAX_REF_DEPTH = 16
+# How many schemas an alias's equivalence check follows before it stops treating the change as proved.
+MAX_ALIAS_REACH = 256
 
 
 @dataclass(frozen=True)
@@ -111,6 +115,9 @@ class ContractReport:
     old_version: str | None
     new_version: str | None
     changes: tuple[BreakingChange, ...]
+    equivalent: bool = False
+    """The change is proven to accept the same instances: at most annotations, the order of a ``required``
+    list, or an equivalent ``$ref`` alias differ (``_equivalent``)."""
 
     @property
     def allowed(self) -> bool:
@@ -130,6 +137,8 @@ class Scope:
 
     contracts: dict[str, Any]
     rel_path: str
+    base: dict[str, Any] = field(default_factory=dict)
+    """The contracts at the base, to tell whether the target of an alias changed (``_alias_targets_unchanged``)."""
 
     def resolve(self, schema: Any) -> tuple[Any, Scope]:
         """Follow ``$ref``s from ``schema`` to a schema that has none, or that can't be resolved.
@@ -145,7 +154,7 @@ class Scope:
             target = _pointer_target(scope.contracts.get(target_path), fragment)
             if target is None:
                 break
-            schema, scope = target, Scope(scope.contracts, target_path)
+            schema, scope = target, Scope(scope.contracts, target_path, scope.base)
         return schema, scope
 
 
@@ -154,8 +163,8 @@ _NO_SCOPE = Scope({}, "")
 
 def last_release_tag(repo_root: Path) -> str | None:
     """The nearest ``v*`` tag reachable from HEAD, or ``None`` when there is none."""
-    _git(repo_root, "rev-parse", "--verify", "HEAD")  # not a repository is an error, not "no tag"
-    result = _git(
+    git_output(repo_root, "rev-parse", "--verify", "HEAD")  # not a repository is an error, not "no tag"
+    result = git_output(
         repo_root, "describe", "--tags", "--abbrev=0", f"--match={RELEASE_TAG_PATTERN}", check=False
     )
     return result.strip() or None
@@ -164,7 +173,7 @@ def last_release_tag(repo_root: Path) -> str | None:
 def check_against(repo_root: Path, base: str) -> list[ContractReport]:
     """Compare the published contracts in the working tree with those at git revision ``base``."""
     new = {contract.rel_path: contract.schema for contract in load_contracts(repo_root / SCHEMAS_OUT)}
-    return compare_contracts(_contracts_at(repo_root, base), new)
+    return compare_contracts(contracts_at(repo_root, base), new)
 
 
 def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[ContractReport]:
@@ -177,10 +186,13 @@ def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[Contract
             change = BreakingChange("", "schema-removed", f"{rel_path} was removed")
             reports.append(ContractReport(rel_path, old_schema.get("x-version"), None, (change,)))
             continue
-        scope = Scope(new, rel_path)
+        scope = Scope(new, rel_path, old)
         changes = tuple(_compare_contract(old_schema, new_schema, strict.get(rel_path, set()), scope))
+        equivalent = not changes and _equivalent(_semantic(old_schema), _semantic(new_schema), scope)
         reports.append(
-            ContractReport(rel_path, old_schema.get("x-version"), new_schema.get("x-version"), changes)
+            ContractReport(
+                rel_path, old_schema.get("x-version"), new_schema.get("x-version"), changes, equivalent
+            )
         )
     return reports
 
@@ -284,20 +296,20 @@ def _alias_changes(old: Any, new: Any, pointer: str, scope: Scope) -> list[Break
     ``[]`` when ``new`` is such an alias, a ``ref-unresolved`` change when its ``$ref`` resolves to no
     schema, and ``None`` when the rule doesn't apply and the schemas are compared as usual. The
     ``$ref``s inside both schemas are compared by the schema they end at, through aliases, so a target
-    equal in text but pointing at other schemas isn't equal. Values compare by JSON type (``_same``).
+    equal in text but pointing at other schemas isn't equal. Values compare by JSON type (``same_json``).
 
     Limit: the equal-definition exemption covers object schemas only; an alias under ``not`` or to a
     boolean schema is reported as a change, so review it by hand. The error is conservative: it reports
     too much, never too little.
     """
-    if not scope.contracts or not _is_alias(new) or _same(_semantic(old), _semantic(new)):
+    if not scope.contracts or not _is_alias(new) or same_json(_semantic(old), _semantic(new)):
         return None
     target = _alias_target(scope.rel_path, new["$ref"], scope.contracts)
     if target is None:
         return [BreakingChange(f"{pointer}/$ref", "ref-unresolved", f"{new['$ref']} names no schema")]
     target_path, target_schema = target
     old_refs = _absolute_refs(old, scope.rel_path, scope.contracts)
-    if _same(_semantic(old_refs), _semantic(_absolute_refs(target_schema, target_path, scope.contracts))):
+    if same_json(_semantic(old_refs), _semantic(_absolute_refs(target_schema, target_path, scope.contracts))):
         return []
     return None
 
@@ -390,7 +402,7 @@ def _boolean_schema(old: Any, new: Any, pointer: str) -> Iterator[BreakingChange
 
 
 def _must_match(old: Any, new: Any, pointer: str) -> Iterator[BreakingChange]:
-    if not _same(_semantic(old), _semantic(new)):
+    if not same_json(_semantic(old), _semantic(new)):
         yield BreakingChange(
             pointer,
             "unproven-change",
@@ -453,7 +465,7 @@ def _exact_changed(
     old: dict[str, Any], new: dict[str, Any], pointer: str, _scope: Scope
 ) -> Iterator[BreakingChange]:
     for keyword in EXACT_KEYWORDS:
-        if keyword in new and (keyword not in old or not _same(old[keyword], new[keyword])):
+        if keyword in new and (keyword not in old or not same_json(old[keyword], new[keyword])):
             yield BreakingChange(
                 f"{pointer}/{_escape(keyword)}",
                 f"{keyword.lstrip('$')}-changed",
@@ -715,7 +727,7 @@ def _is_strict(keyword: str, value: Any, scope: Scope) -> bool:
     return keyword in STRICT_KEYWORDS
 
 
-def _same(old: Any, new: Any) -> bool:
+def same_json(old: Any, new: Any) -> bool:
     """Whether two JSON values are equal as JSON texts: ``true`` is not ``1``, and ``1`` is not ``1.0``,
     where Python's ``==`` says both are. Object key order doesn't count."""
     return _json_text(old) == _json_text(new)
@@ -818,17 +830,84 @@ def _escape(token: str) -> str:
     return token.replace("~", "~0").replace("/", "~1")
 
 
-def _contracts_at(repo_root: Path, revision: str) -> dict[str, dict[str, Any]]:
-    listing = _git(repo_root, "ls-tree", "-r", "--name-only", revision, "--", f"{SCHEMAS_OUT}/")
+def _equivalent(old: Any, new: Any, scope: Scope) -> bool:
+    """Whether annotation-free ``old`` and ``new`` are equal apart from the order of ``required`` lists and
+    from schemas that the alias rule (``_alias_changes``) proves unchanged, to a target that didn't change."""
+    if same_json(old, new) or (
+        _alias_changes(old, new, "", scope) == [] and _alias_targets_unchanged(new["$ref"], scope)
+    ):
+        return True
+    if isinstance(old, dict) and isinstance(new, dict):
+        return old.keys() == new.keys() and all(
+            _equivalent_entry(key, old[key], new[key], scope) for key in old
+        )
+    if isinstance(old, list) and isinstance(new, list):
+        return len(old) == len(new) and all(_equivalent(o, n, scope) for o, n in zip(old, new, strict=True))
+    return False
+
+
+def _alias_targets_unchanged(ref: str, scope: Scope) -> bool:
+    """Whether every schema that ``ref`` reaches, through its chain and every ``$ref`` nested inside the
+    schemas it reaches, is the same at the base and now, ignoring ``x-version``. An alias that reaches a
+    schema that changed is no equivalent change; past ``MAX_ALIAS_REACH`` schemas it isn't proved either."""
+    pending = [(scope.rel_path, ref)]
+    seen: set[tuple[str, str]] = set()
+    while pending:
+        target = _ref_target(*pending.pop())
+        if target in seen:
+            continue
+        seen.add(target)
+        if len(seen) > MAX_ALIAS_REACH:
+            return False
+        rel_path, fragment = target
+        now = _pointer_target(scope.contracts.get(rel_path), fragment)
+        before = _pointer_target(scope.base.get(rel_path), fragment)
+        if before is None or not same_json(_without_version(before), _without_version(now)):
+            return False
+        pending.extend((rel_path, nested) for nested in _nested_refs(now))
+    return True
+
+
+def _nested_refs(schema: Any) -> list[str]:
+    """Every ``$ref`` string inside ``schema``, at any depth."""
+    found: list[str] = []
+    stack = [schema]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if isinstance(node.get("$ref"), str):
+                found.append(node["$ref"])
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
+
+
+def _without_version(schema: Any) -> Any:
+    if not isinstance(schema, dict):
+        return schema
+    return {key: value for key, value in schema.items() if key != "x-version"}
+
+
+def _equivalent_entry(keyword: str, old: Any, new: Any, scope: Scope) -> bool:
+    if keyword in EQUIVALENT_SCHEMA_MAPS and isinstance(old, dict) and isinstance(new, dict):
+        return old.keys() == new.keys() and all(_equivalent(old[name], new[name], scope) for name in old)
+    if keyword == "required" and isinstance(old, list) and isinstance(new, list):
+        return same_json(sorted(map(str, old)), sorted(map(str, new)))
+    return same_json(old, new) if keyword in DATA_KEYWORDS else _equivalent(old, new, scope)
+
+
+def contracts_at(repo_root: Path, revision: str) -> dict[str, dict[str, Any]]:
+    listing = git_output(repo_root, "ls-tree", "-r", "--name-only", revision, "--", f"{SCHEMAS_OUT}/")
     contracts = {}
     for path in listing.splitlines():
         if path.endswith(SCHEMA_SUFFIX):
             rel_path = path.removeprefix(f"{SCHEMAS_OUT}/")
-            contracts[rel_path] = json.loads(_git(repo_root, "show", f"{revision}:{path}"))
+            contracts[rel_path] = json.loads(git_output(repo_root, "show", f"{revision}:{path}"))
     return contracts
 
 
-def _git(repo_root: Path, *args: str, check: bool = True) -> str:
+def git_output(repo_root: Path, *args: str, check: bool = True) -> str:
     result = subprocess.run(["git", *args], cwd=repo_root, capture_output=True, text=True, check=False)
     if check and result.returncode != 0:
         raise GitError(f"git {' '.join(args)} failed: {result.stderr.strip()}")

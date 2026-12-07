@@ -43,16 +43,6 @@ doc_corrections:
       - specs/009-cli-setup-doctor/spec.md:339
 
 open_questions:
-  - id: cancel-tool
-    blocking: true
-    owner: project-owner
-    decision_needed: 'Whether jobs.cancel joins jobs.start, jobs.status
-      and jobs.result.'
-    origin: existing
-    question: The plan names jobs.start, jobs.status and jobs.result,
-      and no cancel tool, although the job service cancels.
-    pointers:
-      - docs/architecture/data-flow.md:271
   - id: no-phase
     blocking: true
     owner: project-owner
@@ -512,12 +502,11 @@ capabilities:
       - packages/benchhand-core
     contracts:
       - jobs/job.schema.json
+      - jobs/tools.schema.json
     prototype:
       - skills/cad-flow/scripts/process_lifecycle.py
     depends_on:
       - contract-validation
-    open_questions:
-      - cancel-tool
     adrs:
       - 4
       - 18
@@ -959,7 +948,9 @@ capabilities:
       same inputs replays; different inputs are a conflict. After a
       restart jobs.status answers interrupted with the exact re-run
       call, long jobs resume from their checkpoints in facts, and a
-      start removes stale .partial-<PID> staging folders.'
+      start judges and removes leftover staging folders by the rule
+      in docs/contract/jobs.md, section "Staging cleanup and garbage
+      collection".'
     layer: core
     container: containers.md:jobService
     phase: 2
@@ -3857,16 +3848,16 @@ tools:
   - name: jobs.start
     capability: job-service
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: jobs/tools.schema.json#/$defs/JobStartInput
+    output: tool/descriptor.schema.json#/$defs/NoPayload
     envelope: job
     gate: none
     phase: 4
     flag: jobs-start
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:345
+      kind: contract
+      ref: contracts/jobs/tools.tsp:24
     note: The handle is the envelope's `job` field
       (jobs/job.schema.json#/$defs/JobHandle). The bounded-results proposal
       adds an idempotency key; the edit-loop note binds it to the inputs,
@@ -3875,44 +3866,41 @@ tools:
   - name: jobs.status
     capability: job-service
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: jobs/tools.schema.json#/$defs/JobStatusInput
+    output: jobs/job.schema.json#/$defs/JobHandle
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:345
+      kind: contract
+      ref: contracts/jobs/tools.tsp:42
   - name: jobs.result
     capability: job-service
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: jobs/tools.schema.json#/$defs/JobResultInput
+    output: jobs/tools.schema.json#/$defs/JobResult
     envelope: sync
     gate: none
     phase: 3
     status: planned
     source:
-      kind: plan
-      ref: docs/design-plan.md:345
+      kind: contract
+      ref: contracts/jobs/tools.tsp:58
   - name: jobs.cancel
     capability: job-service
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: jobs/tools.schema.json#/$defs/JobCancelInput
+    output: jobs/job.schema.json#/$defs/JobHandle
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: tasks/cancel without its baseline
-    implied_by:
-      - docs/design-plan.md:345
-      - docs/architecture/data-flow.md:271
-    open_questions:
-      - cancel-tool
+      kind: contract
+      ref: contracts/jobs/tools.tsp:74
+    note: Added by the owner's clarify decision of 2026-11-28 (spec 004);
+      the plan's jobs.* for Phase 3 names no cancel tool.
   - name: jobs.strays
     capability: job-service
     access: read

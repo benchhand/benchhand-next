@@ -47,7 +47,14 @@ A variant is kept only if the schema rejects it, so every `invalid` entry is kno
 3. **Drift.** The generator writes every output into a temporary directory, and the check fails if any file there is missing from the tree, differs from it, or is absent while the tree has it. Fix it with `just contracts` and commit the result.
 4. **Breaking changes.** Each published schema is compared with its version at the release tag, which is the nearest `v*` tag reachable from `HEAD`. With no such tag, the check prints that it is skipping and passes. `python -m contracts_gen breaking --base <rev>` compares with another revision.
 
-CI also runs `just contracts-drift`: it regenerates in place and fails if `git status --porcelain` lists a generated file.
+5. **Version bumps.** `python -m contracts_gen bump` compares each published schema with its version at the merge base of the base branch and `HEAD`. The base is `origin/$GITHUB_BASE_REF` in a pull request run and `origin/main` otherwise; `--base <rev>` names another. It uses the classification of the breaking-change check (step 4), and reports each of these by contract, with the bump it needs:
+   - The schema changed, annotations included, but `x-version` did not, and a release tag contains that version. A version that no reachable `v*` or `rc/v*` tag holds is unreleased, so a branch may edit it in place. The gate needs the tags only for such an edit, and with none visible it fails and says to run `git fetch --tags`.
+   - The bump is lower than the change needs, or the version went down. A change that the classifier proves equivalent (a description, the order of a `required` list, or an equivalent `$ref` alias) needs a patch bump, an additive change a minor bump, and a breaking change a major bump from 1.0. While the contract is at 0.x, a breaking change needs a minor bump (semver §4; ADR-0026, cut 13). Superseded by bhn-3muc.3.
+     - History: A description-only change needs a patch bump, an additive change a minor bump, and a breaking change a major bump from 1.0.
+   - A contract on the base is gone, and a release tag contains its version. A rename counts as a removal plus an addition, so it fails the same way. Removing a contract whose version no tag holds passes.
+   - A bumped contract, or a new one, has no history sentence: no paragraph of this file names the contract, with or without `.schema.json`, and its new version.
+
+CI also runs `just contracts-drift`: it regenerates in place and fails if `git status --porcelain` lists a generated file, then runs the version-bump gate. The `check` job runs the gate through `just contracts-check`.
 
 The tools are pinned: TypeSpec (`@typespec/compiler` and `@typespec/json-schema` 1.18.0) and the Sourcemeta JSON Schema CLI (`@sourcemeta/jsonschema` 17.3.3) in `contracts/package.json`, and the Python and UI generators as listed above.
 
@@ -419,7 +426,11 @@ The same version adds the optional `identity` group (spec 005, FR-023 to FR-026)
 
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - A 0.x schema announces a breaking change with a higher minor version, for example `0.2.0` to `0.3.0` (semver §4; ADR-0026, cut 13). No contract moves to `1.0.0` while benchhand is pre-release. The check passes a 0.x schema whose minor version went up, and a patch bump doesn't announce a break.
-- An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
+- An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The version-bump gate (Drift check, step 5) enforces both.
+
+Superseded by bhn-3muc.3 (the last sentence of the bullet above).
+
+History: the bullet used to end "The check doesn't enforce minor and patch bumps."
 
 ## Provisional contracts
 
@@ -517,6 +528,8 @@ Each joins in a later version. Which tool returns the view is still open. Migrat
 The packets variant's `then` narrows each `release_checks` item to the `release` iteration, because a `$ref` takes no sibling constraint. The generated Python model drops that `then` as well. Every new field is required and may be empty. The change is breaking, made while the schema is provisional: the breaking-change check against `main` reports the newly required fields of the two variants. No builder gives the view yet, so no instance of `0.1.0` exists. Migration note: none.
 
 `flow/migration.schema.json` (version `0.1.0`) is provisional. Its root, `MigrationInput`, holds the arguments of `flow.migrate`, a write tool (spec 001, FR-075). The root carries the `flowMigrateTool` descriptor, behind the `flow-migration` flag, and the payload is `MigrationResult`: whether the call made the move, and the `MigrationPreview` it judged. The preview holds the status, a section for each part that FR-075 names, the gate decisions the move leaves as they are, the unscoped acceptances, the findings and `preview_sha256`. Each section holds `available` and, only when it is true, its `value`. An `if`, `then` and `else` on the section require the value when it is available and refuse it when it isn't, so a section the engine can't show is never an empty list. The phase is `flow/flow`'s `FlowPhase`, a commitment is `record/product`'s `commitment`, a state is `flow/activation`'s `CommitmentFacts`, and a finding is `common/finding`'s `Finding`, each by `$ref`. `preview_sha256` binds the whole preview, the project it read included. An `if` and `then` make the input's `preview_sha256` required with `apply: true`. The generated Python model leaves out every `if`, `then` and `else`, so a caller checks the raw value with `benchhand_contracts.violations`. Migration note: none, because the contract is new.
+
+`flow/guide.schema.json` (version `0.1.0`) is provisional. Its root, `GuideRequest`, holds the arguments of `flow.guide` (spec 008, FR-015 and FR-016; lead decision 001-Q2 / 008-Q1). `role` is an agent profile such as `cad-part-designer`, and `unit` is one item of the record, such as a part number. Both are optional and non-empty, and the object is closed. `role` holds no pattern, because the flow's role names are data in `flow.yaml`, and a copy of the `FlowGuides` key pattern would be a second source. The service refuses a role that the flow doesn't name and a unit that the record doesn't hold. `GuideTool` is one tool of the guide payload: `tool`, `tool/descriptor`'s `ToolName`, and `note`, the non-empty note from `guides/tools.md` (FR-032). `GuidePayload` and the `flowGuideTool` descriptor join in later versions. Spec 008 owns the contract. Migration note: none, because the contract is new.
 
 `common/cel.schema.json` (version `0.1.1`) is provisional. It is the one CEL expression type (ADR-0014). Every CEL field refers to it by `$ref`, which is how the flow interpreter finds the expressions, and the generator refuses a string or a list of strings whose description says CEL. The type has no `format`: `jsonschema lint` refuses a format outside the specification, prefixed or not. Version `0.1.1` changed only its description: a rule list compiles into its own bundle, and the host compiles a project's own list when its bundle is missing or stale (spec 002). Migration note: none.
 

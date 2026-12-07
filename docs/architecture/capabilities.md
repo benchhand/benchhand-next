@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **98** | 7 | 6 | 72 | 12 | 1 | 77 | 21 |
 
-MCP tools: 112 (43 planned, 63 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 16. Doc corrections: 2.
+MCP tools: 112 (44 planned, 62 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 15. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -538,10 +538,10 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.record_decision` | [decision-records](#decision-records) | write | `flow/flow.schema.json#/$defs/GateDecisionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
 | `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `contracts/envelope/envelope.tsp:123` | – |
 | `flow.transition` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |
-| `jobs.cancel` | [job-service](#job-service) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `tasks/cancel without its baseline` | – |
-| `jobs.result` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
-| `jobs.start` | [job-service](#job-service) | write | not yet defined | not yet defined | job | none | P4 | planned | plan: `docs/design-plan.md:345` | – |
-| `jobs.status` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:345` | – |
+| `jobs.cancel` | [job-service](#job-service) | write | `jobs/tools.schema.json#/$defs/JobCancelInput` | `jobs/job.schema.json#/$defs/JobHandle` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp:74` | – |
+| `jobs.result` | [job-service](#job-service) | read | `jobs/tools.schema.json#/$defs/JobResultInput` | `jobs/tools.schema.json#/$defs/JobResult` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp:58` | – |
+| `jobs.start` | [job-service](#job-service) | write | `jobs/tools.schema.json#/$defs/JobStartInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | job | none | P4 | planned | contract: `contracts/jobs/tools.tsp:24` | – |
+| `jobs.status` | [job-service](#job-service) | read | `jobs/tools.schema.json#/$defs/JobStatusInput` | `jobs/job.schema.json#/$defs/JobHandle` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp:42` | – |
 | `jobs.strays` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `process_lifecycle.py` | `process_lifecycle.py strays` |
 | `layout.from_concept` | [layout-skeleton](#layout-skeleton) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:380` | `concept.py handoff` |
 | `model.build` | [model-build](#model-build) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:363` | `cad_model.py run` |
@@ -758,7 +758,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (126)
+### Missing interfaces (122)
 
 #### Capabilities with no MCP tool (17)
 
@@ -784,7 +784,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 - [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
 
-#### Tools with no contract (104)
+#### Tools with no contract (100)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -816,10 +816,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `flow.guide`: input and output
 - `flow.impact`: input and output
 - `flow.transition`: input and output
-- `jobs.cancel`: input and output
-- `jobs.result`: input and output
-- `jobs.start`: input and output
-- `jobs.status`: input and output
 - `jobs.strays`: input and output
 - `layout.from_concept`: input and output
 - `model.build`: input and output
@@ -956,7 +952,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (94)
+### Proposals awaiting approval (93)
 
 #### Proposed capabilities (12)
 
@@ -973,7 +969,7 @@ None.
 - [sketch-mode](#sketch-mode) (P4): design: `docs/design/edit-loop-performance.md:288`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
-#### Proposed tools (63)
+#### Proposed tools (62)
 
 - `bom.rollup` ([bom](#bom), catalogue)
 - `checks.form` ([process-checks](#process-checks), catalogue)
@@ -995,7 +991,6 @@ None.
 - `fea.stop_reaction` ([fea-analysis](#fea-analysis), catalogue)
 - `flow.gate_packet` ([gate-packet](#gate-packet), catalogue)
 - `flow.impact` ([change-impact](#change-impact), catalogue)
-- `jobs.cancel` ([job-service](#job-service), catalogue)
 - `jobs.strays` ([job-service](#job-service), catalogue)
 - `model.check` ([check-orchestration](#check-orchestration), catalogue)
 - `model.diff` ([model-diff](#model-diff), study)
@@ -1084,14 +1079,6 @@ None.
 ## Open questions
 
 `existing`: a source already lists it as open. `catalogue`: found while building this catalogue, mostly where two sources disagree; each position quotes one source.
-
-### cancel-tool
-
-The plan names jobs.start, jobs.status and jobs.result, and no cancel tool, although the job service cancels. (existing)
-
-- Pointers: `docs/architecture/data-flow.md:271`
-- Blocking: yes. Owner: project-owner. Decision needed: Whether jobs.cancel joins jobs.start, jobs.status and jobs.result.
-- Cited by: [job-service](#job-service), `jobs.cancel`
 
 ### no-phase
 
@@ -1355,7 +1342,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: core, `containers.md:jobService`
 - Phase and status: P1, built, baseline
 - Owner: `packages/benchhand-core`
-- Contracts: `jobs/job.schema.json`
+- Contracts: `jobs/job.schema.json`, `jobs/tools.schema.json`
 - MCP tools: `jobs.start`, `jobs.status`, `jobs.result`, `jobs.cancel`, `jobs.strays`
 - CLI: –
 - Depends on: [contract-validation](#contract-validation)
@@ -1363,7 +1350,6 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py:120`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`
 - Note: The scoped run claims and the stray-run report of the prototype's process_lifecycle.py are left to Phase 4, with the tools that run those jobs. Jobs end with the session, and a client that disconnects while the server is still up can still fetch a job's result; the owner decided this on 2026-11-27 (Q2, docs/design/edit-loop-performance.md:278). ADR-0023 replaces the per-job JSON store with in-memory jobs and the jobs table of the state database, which job-journal builds.
 - Prototype: `skills/cad-flow/scripts/process_lifecycle.py`
-- Open questions: [cancel-tool](#cancel-tool)
 
 ### flow-engine
 
@@ -1556,7 +1542,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### job-journal
 
-**In-memory jobs with a journal in the state database.** Keep job state in memory while the server runs, and journal each job's start, finish and failure, its arguments, their digest and its idempotency key in the jobs table. The same key with the same inputs replays; different inputs are a conflict. After a restart jobs.status answers interrupted with the exact re-run call, long jobs resume from their checkpoints in facts, and a start removes stale .partial-<PID> staging folders.
+**In-memory jobs with a journal in the state database.** Keep job state in memory while the server runs, and journal each job's start, finish and failure, its arguments, their digest and its idempotency key in the jobs table. The same key with the same inputs replays; different inputs are a conflict. After a restart jobs.status answers interrupted with the exact re-run call, long jobs resume from their checkpoints in facts, and a start judges and removes leftover staging folders by the rule in docs/contract/jobs.md, section "Staging cleanup and garbage collection".
 
 - Layer and container: core, `containers.md:jobService`
 - Phase and status: P2, planned, baseline

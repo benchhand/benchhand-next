@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json",
+  "title": "benchhand guide request, provisional",
+  "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "role": {
+      "description": "An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name",
+      "type": "string",
+      "minLength": 1
+    },
+    "unit": {
+      "description": "One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "examples": [
+    {},
+    {
+      "role": "cad-part-designer",
+      "unit": "PN-0001"
+    }
+  ],
+  "$defs": {
+    "GuideTool": {
+      "description": "A tool relevant now, with its note",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "note"
+      ],
+      "properties": {
+        "tool": {
+          "$ref": "../tool/descriptor.schema.json#/$defs/ToolName"
+        },
+        "note": {
+          "description": "The note from guides/tools.md",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "examples": [
+        {
+          "tool": "env.doctor",
+          "note": "Run it first when a provider or FreeCAD is missing."
+        }
+      ]
+    }
+  }
+}
