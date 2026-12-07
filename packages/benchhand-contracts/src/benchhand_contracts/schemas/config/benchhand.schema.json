@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.8.0",
+  "x-version": "0.9.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -243,30 +243,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_occurrences": {
-          "description": "The most part occurrences one assembly may hold (spec 006, FR-055)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 5000
-        },
-        "max_subassemblies": {
-          "description": "The most subassemblies one assembly may hold (spec 006, FR-055)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 1000
-        },
-        "max_steps": {
-          "description": "The most steps one assembly may hold (spec 006, FR-055)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 2000
-        },
-        "max_retained_by_ids": {
-          "description": "The most retained-by ids one assembly may hold (spec 006, FR-055)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 10000
-        },
         "max_depth": {
           "description": "How many levels of subassemblies one assembly may nest (spec 006, FR-055)",
           "type": "integer",

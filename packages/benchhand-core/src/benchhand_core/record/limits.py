@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The record rules' limits, declared for the limit registry (ADR-0024): spec 006's assembly bounds (FR-055;
-research R21), fields of the ``assembly`` table in ``benchhand.toml``, and spec 007's quote length (FR-040;
+"""The record rules' limits, declared for the limit registry (ADR-0024): spec 006's assembly nesting depth (FR-055;
+research R21), a field of the ``assembly`` table in ``benchhand.toml``, and spec 007's quote length (FR-040;
 research R16), a field of the ``record`` table. The record's read bounds are fixed constants in
 ``record/formats.py`` and ``record/store.py`` (ADR-0026), not settings.
 
@@ -27,14 +27,10 @@ ASSEMBLY_OWNER = "006"
 RECORD_OWNER = "007"
 
 LIMITS: tuple[LimitEntry, ...] = (
-    LimitEntry("assembly.max_occurrences", ASSEMBLY_OWNER, AssemblySettings, LimitUnit.entries),
-    LimitEntry("assembly.max_subassemblies", ASSEMBLY_OWNER, AssemblySettings, LimitUnit.entries),
-    LimitEntry("assembly.max_steps", ASSEMBLY_OWNER, AssemblySettings, LimitUnit.entries),
-    LimitEntry("assembly.max_retained_by_ids", ASSEMBLY_OWNER, AssemblySettings, LimitUnit.entries),
     LimitEntry("assembly.max_depth", ASSEMBLY_OWNER, AssemblySettings, LimitUnit.levels),
     LimitEntry("record.quote_max_chars", RECORD_OWNER, RecordSettings, LimitUnit.chars),
 )
-"""Spec 006's five entries of its research R21, then spec 007's quote length. The registry loads them; this
+"""Spec 006's nesting depth of its research R21, then spec 007's quote length. The registry loads them; this
 module registers nothing."""
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})

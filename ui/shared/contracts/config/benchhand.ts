@@ -236,22 +236,6 @@ export interface JobSettings {
  */
 export interface AssemblySettings {
   /**
-   * The most part occurrences one assembly may hold (spec 006, FR-055)
-   */
-  max_occurrences?: number;
-  /**
-   * The most subassemblies one assembly may hold (spec 006, FR-055)
-   */
-  max_subassemblies?: number;
-  /**
-   * The most steps one assembly may hold (spec 006, FR-055)
-   */
-  max_steps?: number;
-  /**
-   * The most retained-by ids one assembly may hold (spec 006, FR-055)
-   */
-  max_retained_by_ids?: number;
-  /**
    * How many levels of subassemblies one assembly may nest (spec 006, FR-055)
    */
   max_depth?: number;
@@ -400,22 +384,6 @@ export interface StorageSettings1 {
  * The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)
  */
 export interface AssemblySettings1 {
-  /**
-   * The most part occurrences one assembly may hold (spec 006, FR-055)
-   */
-  max_occurrences?: number;
-  /**
-   * The most subassemblies one assembly may hold (spec 006, FR-055)
-   */
-  max_subassemblies?: number;
-  /**
-   * The most steps one assembly may hold (spec 006, FR-055)
-   */
-  max_steps?: number;
-  /**
-   * The most retained-by ids one assembly may hold (spec 006, FR-055)
-   */
-  max_retained_by_ids?: number;
   /**
    * How many levels of subassemblies one assembly may nest (spec 006, FR-055)
    */
