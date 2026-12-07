@@ -51,7 +51,7 @@ from benchhand_core.flow.files import (
     sha256_hex,
 )
 from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
-from benchhand_core.flow.legacy_settle import settle_legacy_flow
+from benchhand_core.flow.legacy_settle import has_legacy_flow_state, settle_legacy_flow
 from benchhand_core.flow.records import safe_path, settle_legacy_state, settle_notices
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
@@ -65,7 +65,6 @@ from benchhand_core.record.store import (
     record_lock,
     settle_journal,
 )
-from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import BUSY, ProjectLock
 
 _CHANGED = "this file changed after the call read it"
@@ -140,15 +139,11 @@ class JournalRefusedError(RecordError):
         return self.refusal.findings()
 
 
-def _has_legacy_state(root: Path) -> bool:
-    return (ProjectLayout(root).flow / "commits").exists()
-
-
 def _settle_held(root: Path, lock: ProjectLock) -> tuple[Finding, ...]:
     """The legacy settle and the record journal's settle under the held lock, and what they found; a refusal raises
     `JournalRefusedError`."""
     try:
-        notices = settle_notices(settle_legacy_flow(root, lock=lock)) if _has_legacy_state(root) else ()
+        notices = settle_notices(settle_legacy_flow(root, lock=lock)) if has_legacy_flow_state(root) else ()
         return (*notices, *settle_journal(root, lock))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None

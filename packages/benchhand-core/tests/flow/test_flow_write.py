@@ -259,6 +259,44 @@ def test_a_hand_save_at_the_allocated_decision_path_is_a_conflict_and_writes_not
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
+@dataclasses.dataclass(frozen=True)
+class _LinkWhileRendering:
+    """A decision writer during whose rendering a dangling link to `referent`, a project path, lands at the
+    allocated decision's path."""
+
+    root: Path
+    referent: str
+
+    def render(self, decision: Decision) -> tuple[str, str]:
+        path, text = RecordStoreDecisionWriter().render(decision)
+        (self.root / path).symlink_to(self.root / self.referent)
+        return path, text
+
+
+def test_a_dangling_link_at_the_allocated_decision_path_is_a_conflict_and_is_left_as_it_was(
+    lamp_arm: Path,
+) -> None:
+    """S13 review r2, P1 (FR-061): a dangling link into the project lands at the allocated decision's path while
+    the decision renders. The link takes the name, so the commit refuses with flow.write.conflict naming that path:
+    the link is left as it was, its referent is not created and product.yaml keeps its bytes."""
+    referent = f"{documents.DECISIONS_DIR}/not-there.md"
+    product = (lamp_arm / PRODUCT).read_bytes()
+    with WriteBoundary(lamp_arm, _LinkWhileRendering(lamp_arm, referent)).write([PRODUCT]) as session:
+        outcome = session.commit(
+            store.read_decision(lamp_arm, _source(lamp_arm)), {PRODUCT: _flow_text(lamp_arm)}
+        )
+
+    [link] = _decisions(lamp_arm, "DR-011")
+    assert outcome.decision_id is None and not outcome.written
+    assert [(finding.code, finding.path) for finding in outcome.findings] == [
+        (CONFLICT, link.relative_to(lamp_arm).as_posix())
+    ]
+    assert link.is_symlink() and link.readlink() == lamp_arm / referent
+    assert not os.path.lexists(lamp_arm / referent)
+    assert (lamp_arm / PRODUCT).read_bytes() == product
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
 def test_a_refused_flow_write_leaves_no_record_journal_folder(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -459,6 +497,32 @@ def test_a_file_at_the_legacy_commits_folder_refuses_the_read_and_the_write_with
 
     assert load.policy is None and {finding.code for finding in load.findings} == {LEGACY_UNRESOLVED}
     assert {finding.code for finding in refused.value.findings()} == {LEGACY_UNRESOLVED}
+    assert tree(lamp_arm) == before
+
+
+def test_a_legacy_commits_probe_that_fails_refuses_the_read_and_the_write_with_a_finding(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S13 review r2, P1: the probe for `.benchhand/flow/commits` raises PermissionError, as on an unsearchable
+    `.benchhand/flow/`. An evaluation read and a flow write each refuse with flow.legacy_state_unresolved, never an
+    uncaught OSError, and nothing is written. The probe is patched rather than the folder's mode."""
+    real = Path.exists
+
+    def probe(self: Path, *, follow_symlinks: bool = True) -> bool:
+        if self.parts[-3:] == (".benchhand", "flow", "commits"):
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, follow_symlinks=follow_symlinks)
+
+    before = tree(lamp_arm)
+    monkeypatch.setattr(Path, "exists", probe)
+
+    read = read_evaluation_record(lamp_arm)
+    with pytest.raises(JournalRefusedError) as refused, _boundary(lamp_arm).write([PRODUCT]):
+        pytest.fail("a session whose settle refuses never starts")
+
+    assert read.record is None and {finding.code for finding in read.findings} == {LEGACY_UNRESOLVED}
+    assert {finding.code for finding in refused.value.findings()} == {LEGACY_UNRESOLVED}
+    monkeypatch.undo()
     assert tree(lamp_arm) == before
 
 

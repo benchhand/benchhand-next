@@ -19,7 +19,7 @@ from pathlib import Path
 from benchhand_contracts import Finding, violations
 
 from benchhand_core.flow.findings import LEGACY_KEPT_SAVE, LEGACY_SET_ASIDE, UNVALIDATED
-from benchhand_core.flow.legacy_settle import SettleResult, settle_legacy_flow
+from benchhand_core.flow.legacy_settle import SettleResult, has_legacy_flow_state, settle_legacy_flow
 from benchhand_core.record import documents
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.errors import (
@@ -34,7 +34,6 @@ from benchhand_core.record.errors import (
 from benchhand_core.record.finding import error, info
 from benchhand_core.record.model import Record
 from benchhand_core.record.store import RECORD_VERSION, read_record, record_lock
-from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import BUSY
 
 _MESSAGES: dict[type[RecordError], str] = {
@@ -108,7 +107,7 @@ def settle_legacy_state(root: Path) -> tuple[Finding, ...]:
     """For a flow reader, which takes no lock: when `.benchhand/flow/commits/` is there, settle it under the project
     lock and give its notices; else nothing. A refusal, `storage.busy` or `flow.legacy_state_unresolved`, raises its
     `RecordError`, whose findings are the settle's own, its repair instruction included."""
-    if not (ProjectLayout(root).flow / "commits").exists():
+    if not has_legacy_flow_state(root):
         return ()
     with record_lock(root, busy_code=BUSY) as lock:
         return settle_notices(settle_legacy_flow(root, lock=lock))

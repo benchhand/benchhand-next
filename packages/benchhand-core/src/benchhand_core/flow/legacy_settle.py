@@ -182,11 +182,22 @@ class _UndecidedError(Exception):
         self.paths = paths
 
 
+def has_legacy_flow_state(project_root: Path) -> bool:
+    """Whether the previous release's `.benchhand/flow/commits` is there in the project at `project_root`. A probe
+    that can't tell, such as on an unsearchable `.benchhand/flow/`, refuses as an unreadable layout does, with
+    `flow.legacy_state_unresolved`."""
+    try:
+        return (ProjectLayout(project_root).flow / "commits").exists()
+    except OSError:
+        refusal = error(LEGACY_UNRESOLVED, _FLOW, _UNREADABLE_LAYOUT)
+        raise LegacyFlowRefusedError(LEGACY_UNRESOLVED, (refusal,)) from None
+
+
 def settle_legacy_flow(project_root: Path, *, lock: ProjectLock) -> SettleResult:
     """Settle the previous release's flow state of the project at `project_root`, whose project lock the caller
     holds as `lock`; a project without `.benchhand/flow/commits/` is left as it is."""
     layout = ProjectLayout(project_root)
-    if not (layout.flow / "commits").exists():
+    if not has_legacy_flow_state(project_root):
         return SettleResult()
     lock.check(project_root)
     try:
@@ -451,4 +462,4 @@ def _retire(layout: ProjectLayout, stamp: str) -> str:
     return f"{layout.machine.name}/{name}"
 
 
-__all__ = ["LegacyFlowRefusedError", "SettleResult", "settle_legacy_flow"]
+__all__ = ["LegacyFlowRefusedError", "SettleResult", "has_legacy_flow_state", "settle_legacy_flow"]

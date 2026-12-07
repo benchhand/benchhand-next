@@ -69,10 +69,11 @@ import errno
 import hashlib
 import json
 import os
+import posixpath
 import re
 import secrets
 import stat
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
@@ -1259,24 +1260,28 @@ class RecordTransaction:
         rolled back. A second record path that resolves to the same file is refused with `record.path_refused`
         before anything is written, and a `text` past the text cap with `record.too_large`, since a recovery reads
         a target within that cap to recognise its after-state."""
+        self._stage(path, text, _destination)
+
+    def _stage(self, path: str, text: str, resolve: Callable[[Path, str], str]) -> str:
         self._held()
         if not (_is_record_path(path) or path == FLOW_SETTLED_MARKER):
             raise ValueError("a record transaction writes record files only")
-        destination = _destination(self.root, path)
+        destination = resolve(self.root, path)
         named = self._named.setdefault(destination, path)
         if named != path:
             raise _path_refused(path, f"resolves to the same file as {named}")
         if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES.value:
             raise RecordTooLargeError(path, MAX_DOCUMENT_BYTES)
         self._writes[destination] = text
+        return destination
 
     def create(self, path: str, text: str) -> None:
         """Stage `text` as the new record file at `path`, staged and refused as `write` does, and installed by a
         link that never replaces a file (`write_new`): a file at its name when the transaction exits, or one
         that lands there before the link, refuses the transaction with `RecordTargetExistsError`, and nothing
-        is written."""
-        self.write(path, text)
-        self._created.add(_destination(self.root, path))
+        is written. Only its folder is resolved (`_new_destination`), so a link at its name, a dangling one
+        included, takes the name."""
+        self._created.add(self._stage(path, text, _new_destination))
 
     def remove(self, path: str) -> None:
         """Stage the removal of the record file at `path`, resolved and refused as `write` does. Its journal entry's
@@ -1332,8 +1337,20 @@ def _destination(root: Path, path: str) -> str:
     lock is opened. A path that resolves into the prototype's sealed trees, `hw/versions/` and `hw/checks/`, is
     refused the same way, so a link from the record can't rewrite a sealed snapshot or check bundle. The one
     exception is `FLOW_SETTLED_MARKER`, named and resolving as itself."""
+    return _contained(root, path, _target(root, path))
+
+
+def _new_destination(root: Path, path: str) -> str:
+    """The project-relative path of the new record file at `path`: its folder resolved and refused as
+    `_destination` does, and its own name kept as named, so a link at that name is the file there."""
+    parent, name = posixpath.split(path)
+    return _contained(root, path, _target(root, parent) / name)
+
+
+def _contained(root: Path, path: str, resolved: Path) -> str:
+    """`resolved`, the record path `path` resolved under `root`, as a project-relative path, refused as
+    `_destination` says."""
     top = root.resolve()
-    resolved = _target(root, path)
     if path == FLOW_SETTLED_MARKER and resolved == top / FLOW_SETTLED_MARKER:
         return path
     state = ProjectLayout(top).machine
@@ -1463,7 +1480,11 @@ def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None
     `RecordTargetExistsError`, before `.benchhand/record-txn/` is made when it is there at the snapshot. A failure
     before that rename rolls every target the transaction reached back, then raises."""
     entries = [_journal_entry(root, path, text) for path, text in writes.items()]
-    taken = [entry.path for entry in entries if entry.path in created and entry.earlier is not None]
+    taken = [
+        entry.path
+        for entry in entries
+        if entry.path in created and (entry.earlier is not None or os.path.lexists(_at(root, entry.path)))
+    ]
     if taken:
         raise RecordTargetExistsError(taken[0])
     data = _journal_data(entries)
@@ -1480,6 +1501,8 @@ def _apply(root: Path, writes: dict[str, str | None], created: set[str]) -> None
         _bump_generation(folder)
         discard = _rename_journal_away(folder)
     except RecordTargetExistsError:  # its link found the name taken: that target was never reached
+        # Accepted gap (S13 r2): losing this race still made the journal folder and bumps the generation in
+        # the roll-back; only `.benchhand/` transaction state changes, and the write is refused.
         _roll_back(root, folder, entries[: attempted - 1])
         raise
     except BaseException:
