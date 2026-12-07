@@ -511,13 +511,13 @@ def _policy_snapshot(at: ProjectAnchor, limits: FlowLimits) -> bytes | None:
     read = _policy_bytes(limits)
     records_changed = False
     for _ in range(READ_PASSES):
-        records, commits = settled_transaction_state(at.fd), commit_states(at)
+        records, commits = settled_transaction_state(at.path), commit_states(at)
         current = read(at, POLICY)
         try:
             raw, manifest_failed = effective_from(at, POLICY, current), False
         except CommitStateReadError:  # a commit's state, not the policy file: an unstable sample
             raw, manifest_failed = None, True
-        records_changed = transaction_state(at.fd) != records
+        records_changed = transaction_state(at.path) != records
         flow_changed = manifest_failed or _flow_changed(at, commits)
         if not (records_changed or flow_changed):
             return raw

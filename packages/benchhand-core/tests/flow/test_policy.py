@@ -1294,14 +1294,14 @@ from pathlib import Path
 from benchhand_core.record import store
 
 root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-real = store._replace_through
+real = store._write_target
 
-def replaced_then_killed(fds, folders, name, at, data):
-    real(fds, folders, name, at, data)
+def replaced_then_killed(root, at, data):
+    real(root, at, data)
     if at == path:
         os._exit(9)  # killed after its first write: the journal stays, and no roll-back runs
 
-store._replace_through = replaced_then_killed
+store._write_target = replaced_then_killed
 with store.RecordTransaction(root) as transaction:
     transaction.write(path, text)
 """
@@ -1348,15 +1348,15 @@ from pathlib import Path
 from benchhand_core.record import store
 
 root, path, text = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-real = store._replace_through
+real = store._write_target
 
-def replaced_then_wait(fds, folders, name, at, data):
-    real(fds, folders, name, at, data)
+def replaced_then_wait(root, at, data):
+    real(root, at, data)
     if at == path:
         print("stopped", flush=True)
         sys.stdin.read()
 
-store._replace_through = replaced_then_wait
+store._write_target = replaced_then_wait
 with store.RecordTransaction(root) as transaction:
     transaction.write(path, text)
 print("committed", flush=True)

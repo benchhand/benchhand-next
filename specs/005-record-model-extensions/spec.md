@@ -791,8 +791,11 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   acceptance cases of that use (plan M18). (Source: security review S1; constitution V.)
 - **FR-080**: The record store and the artifact reader MUST refuse a target that resolves outside the record
   root, with a located finding. They MUST read only regular files, up to the fixed text cap (4 MiB): a folder,
-  a FIFO or a device is refused without blocking. No file outside the root MUST be read or changed. (Source:
-  security review S3; ADR-0026.)
+  a FIFO or a device is refused without blocking. No file outside the root MUST be read or changed. A record
+  transaction MUST resolve each record path once, when it stages it, and back up, write, journal and restore
+  that resolved file. A record path that resolves into `.benchhand/`, the project lock included, or to the
+  same file as another staged record path, MUST be refused with `record.path_refused` before anything is
+  journalled. (Source: security review S3; ADR-0026; PR #242 review r1.)
 - **FR-081**: The store MUST write a record transaction under the project lock (003 FR-069). A second writer
   MUST wait up to the bound of 003 FR-069, then be refused with `record.busy`, the record store's name for that
   wait timeout (003's `storage.busy`), and MUST NOT interleave. A new decision id MUST be allocated under that
