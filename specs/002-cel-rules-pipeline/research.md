@@ -211,8 +211,8 @@ decision that rests on a probe made for this plan says so, with the command's re
   `compile_rule_list` instead of searching.
 - **Bounds** (FR-048, FR-052): the host holds every bound as a fixed constant in `benchhand_core.cel.limits` (FR-048; superseded by ADR-0026 and security cut S25: it once read them from `CelSettings`). The tool's
   output is read up to its bound; past it the host kills the tool, refuses with `cel.limit.exceeded` and
-  evaluates nothing from that compile. The error stream is cut at its bound and dropped. The compile time default is
-  an unvalidated estimate, and the Phase 2 review gate (`bhn-b52q`) measures it.
+  evaluates nothing from that compile. The error stream is cut at its bound and dropped. The fixed 10-second compile
+  time is an unvalidated estimate, and the Phase 2 review gate (`bhn-b52q`) measures it.
 - **Stub**: in Phase 2 no wheel exists, so CI and development select the repository build through
   `BENCHHAND_CELCHECK`. **Swap** (Phase 3, `bhn-mol-s83.4`): distribution (list item 42) ships the wheel, and the
   lookup then finds it first.

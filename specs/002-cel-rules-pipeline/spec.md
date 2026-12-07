@@ -81,7 +81,7 @@ Actors:
   Phase 2 (FR-048, FR-052). The evaluation cost budget is deferred under `cel-evaluation-cost` (FR-048).
   Superseded (ADR-0026): a bundle carries no MAC and no per-user key, and a project's bundle is recompiled when it is
   missing, malformed, stale or bound to another list, and benchhand's or a provider's bundle then refuses the load
-  (FR-040, FR-045). Only the compile time stays a setting (FR-048).
+  (FR-040, FR-045). The compile time was the last bound left as a setting. Security cut S25 fixes it at 10 seconds too (FR-048).
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A rule is typed from the contracts, so a typo fails before it runs (Priority: P1)
