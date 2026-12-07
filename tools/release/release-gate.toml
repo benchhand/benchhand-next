@@ -30,8 +30,8 @@ cut = "bhn-ol7o"
 
 [[candidate]]
 n = 2
-summary = ""
-acceptance = ""
+summary = "docs/phases/phase-2a.md"
+acceptance = "acceptance-rc2"
 cut = "bhn-gqey"
 
 [[candidate]]
@@ -74,3 +74,8 @@ cut = "bhn-2hx1"
 id = "acceptance-rc1"
 title = "rc.1 acceptance: the installed wheels migrate and validate the reference record"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc2"
+title = "rc.2 acceptance: the installed wheels run the record core on a design/ record"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"]
