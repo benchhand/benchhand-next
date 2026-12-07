@@ -24,15 +24,19 @@ record files as they stand, so `settle_legacy_flow` puts in place, once, the tex
 It applies nothing that wasn't in effect: it is recovery, not a transition. Every file is a plain read within the
 record text cap (`read_regular`). It first recovers an interrupted record transaction (`settle_journal`), so it
 plans from the record as it stands, never from a transaction's partial writes. Every change, with the marker
-`.benchhand/flow/legacy-settled` (`FLOW_SETTLED_MARKER`), holding the UTC stamp and the commit ids, is one
-`RecordTransaction`, so a crash during it is rolled back; only then is `.benchhand/flow/` renamed to
-`.benchhand/flow.retired-<UTC stamp>/`. A run that finds the marker only retires, so a stop between the two never
-plans a second time from the settled texts.
+`.benchhand/flow/legacy-settled` (`FLOW_SETTLED_MARKER`), a JSON object holding the UTC stamp, the commit ids,
+the set-aside files and the kept saves, is one `RecordTransaction`, so a crash during it is rolled back; only then
+is `.benchhand/flow/` renamed to `.benchhand/flow.retired-<UTC stamp>/`. A run that finds the marker only
+retires, and returns the commits, set-aside files and kept saves from it, so a stop between the two never plans a
+second time from the settled texts. Before either retire it syncs `.benchhand/record-txn/` itself, as the
+transaction's own sync of it ignores a failure, and a failed sync raises without retiring. A crash, then a failed
+sync, then a power loss is a double fault: the retired folder keeps the old state.
 
 A commit it can't decide, one whose manifest or files are damaged, whose prior bytes don't match its `inputs`, or
 that is conflicted, refuses with `flow.legacy_state_unresolved`, naming the commit and its paths, and changes
-nothing. So does a commit not in force that read an effect target present that is now absent with no set-aside
-file beside it: a lost set-aside and a deletion look the same. A process of the previous release that holds
+nothing beyond completing or rolling back the record's own open journal. So does a commit not in force that read
+an effect target present that is now absent with no set-aside file beside it: a lost set-aside and a deletion look
+the same. A process of the previous release that holds
 `.benchhand/flow/.lock` refuses it with `storage.busy`.
 
 Accepted gaps:
@@ -51,6 +55,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import json
 import os
 import re
 from collections.abc import Iterator
@@ -73,6 +78,7 @@ from benchhand_core.record.store import (
     FLOW_EFFECT_DOCUMENTS,
     FLOW_SETTLED_MARKER,
     MAX_DOCUMENT_BYTES,
+    TXN_FOLDER,
     RecordTransaction,
     settle_journal,
 )
@@ -132,8 +138,8 @@ class SettleResult:
 
 
 class LegacyFlowRefusedError(RecordError):
-    """The settle refused and changed nothing: `flow.legacy_state_unresolved`, one finding per path it names, or
-    `storage.busy`."""
+    """The settle refused and changed nothing beyond completing or rolling back the record's own open journal:
+    `flow.legacy_state_unresolved`, one finding per path it names, or `storage.busy`."""
 
     def __init__(self, code: str, refusals: tuple[Finding, ...]) -> None:
         super().__init__(refusals[0].path or _FLOW, refusals[0].message, code=code)
@@ -141,6 +147,25 @@ class LegacyFlowRefusedError(RecordError):
 
     def findings(self) -> list[Finding]:
         return list(self.refusals)
+
+
+@dataclass(frozen=True)
+class _Marker:
+    """What `.benchhand/flow/legacy-settled` holds."""
+
+    stamp: str
+    commits: tuple[str, ...]
+    set_asides: tuple[str, ...]
+    kept_saves: tuple[str, ...]
+
+    def text(self) -> str:
+        fields = {
+            "stamp": self.stamp,
+            "commits": self.commits,
+            "set_asides": self.set_asides,
+            "kept_saves": self.kept_saves,
+        }
+        return json.dumps(fields) + "\n"
 
 
 class _UndecidedError(Exception):
@@ -169,8 +194,11 @@ def _settle(root: Path, layout: ProjectLayout, lock: ProjectLock) -> SettleResul
     """Retire a settle the marker records, or plan one, write it with the marker, then retire."""
     marker = _settled_marker(root)
     if marker is not None:
-        stamp, commit_ids = marker
-        return SettleResult(commit_ids, retired=_retire(layout, stamp))
+        _sync_journal_folder(root)
+        retired = _retire(layout, marker.stamp)
+        return SettleResult(
+            marker.commits, set_asides=marker.set_asides, kept_saves=marker.kept_saves, retired=retired
+        )
     commits = _read_commits(layout.flow / "commits")
     changes, kept_saves = _changes(root, commits)
     set_asides = _set_asides(root, commits)
@@ -182,23 +210,44 @@ def _settle(root: Path, layout: ProjectLayout, lock: ProjectLock) -> SettleResul
                 transaction.remove(path)
             else:
                 transaction.write(path, data.decode("utf-8"))
-        transaction.write(FLOW_SETTLED_MARKER, " ".join((stamp, *commit_ids)) + "\n")
+        transaction.write(FLOW_SETTLED_MARKER, _Marker(stamp, commit_ids, set_asides, kept_saves).text())
+    _sync_journal_folder(root)
     return SettleResult(commit_ids, tuple(changes), set_asides, kept_saves, _retire(layout, stamp))
 
 
-def _settled_marker(root: Path) -> tuple[str, tuple[str, ...]] | None:
-    """The UTC stamp and commit ids `.benchhand/flow/legacy-settled` holds, None when it is absent."""
+def _sync_journal_folder(root: Path) -> None:
+    """Flush `.benchhand/record-txn/`, so the journal's rename away is on disk before `.benchhand/flow/` is retired;
+    the transaction's own sync of it ignores a failure, and this one raises."""
+    fd = os.open(root / TXN_FOLDER, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _settled_marker(root: Path) -> _Marker | None:
+    """The marker `.benchhand/flow/legacy-settled` holds, None when it is absent."""
     try:
         data = read_regular(root / FLOW_SETTLED_MARKER, _CAP)
     except FileNotFoundError:
         return None
     except OSError:
         raise _UndecidedError((FLOW_SETTLED_MARKER,)) from None
-    text = data.decode("utf-8", errors="replace")
-    stamp, *commit_ids = text.removesuffix("\n").split(" ")
-    if not text.endswith("\n") or not _STAMP.fullmatch(stamp) or not all(map(_COMMIT.fullmatch, commit_ids)):
+    try:
+        fields = json.loads(data)
+        marker = _Marker(
+            fields["stamp"],
+            tuple(fields["commits"]),
+            tuple(fields["set_asides"]),
+            tuple(fields["kept_saves"]),
+        )
+        valid = _STAMP.fullmatch(marker.stamp) and all(map(_COMMIT.fullmatch, marker.commits))
+        valid = valid and data == marker.text().encode()  # every name a string, and nothing else held
+    except (ValueError, KeyError, TypeError):
+        raise _UndecidedError((FLOW_SETTLED_MARKER,)) from None
+    if not valid:
         raise _UndecidedError((FLOW_SETTLED_MARKER,))
-    return stamp, tuple(commit_ids)
+    return marker
 
 
 @contextlib.contextmanager

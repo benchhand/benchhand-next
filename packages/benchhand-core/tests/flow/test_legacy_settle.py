@@ -390,6 +390,79 @@ def test_a_target_absent_with_its_set_aside_lost_refuses_and_changes_nothing(
     assert tree(root) == before
 
 
+def test_a_retry_returns_the_kept_saves_and_set_asides_the_first_run_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S12 review r2: a hand-saved decision of a commit not in force, and a stop before the retire. The retry only
+    retires, and the marker gives it back what the first run found."""
+    root = built("superseded-part-applied", tmp_path / "project", monkeypatch)
+    saved = DECISION_TEXT.replace("Placeholder.\n", "Placeholder, saved by hand.\n")
+    (root / DECISION).write_text(saved, encoding="utf-8")
+    with monkeypatch.context() as patched:
+        patched.setattr(legacy_settle, "_retire", _injected)
+        with pytest.raises(OSError):
+            settle(root)
+
+    result = settle(root)
+
+    assert (result.changed, result.kept_saves, result.set_asides) == ((), (DECISION,), (SET_ASIDE,))
+    assert result.retired is not None and not (root / ".benchhand" / "flow").exists()
+
+
+def test_a_retry_whose_journal_folder_sync_fails_raises_and_does_not_retire(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S12 review r2: the transaction's own sync of `record-txn/` ignores a failure, so the settle syncs it itself
+    before it retires, and a failed sync leaves `.benchhand/flow/` where it is."""
+    root = built("superseded-part-applied", tmp_path / "project", monkeypatch)
+    with monkeypatch.context() as patched:
+        patched.setattr(legacy_settle, "_retire", _injected)
+        with pytest.raises(OSError):
+            settle(root)
+    journal_folder = (root / store.TXN_FOLDER).stat().st_ino
+    fsync = os.fsync
+
+    def failing(fd: int) -> None:
+        if os.fstat(fd).st_ino == journal_folder:
+            _injected()
+        fsync(fd)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "fsync", failing)
+        with pytest.raises(OSError):
+            settle(root)
+    assert (root / ".benchhand" / "flow" / "legacy-settled").is_file()
+
+    assert settle(root).retired is not None
+    assert not (root / ".benchhand" / "flow").exists()
+
+
+def test_a_refusal_after_recovering_an_unrelated_open_journal_changes_no_flow_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S12 review r2: recovering the record's open journal comes first, as for every record operation, so the
+    refusal leaves the unrelated file restored and every flow file as it was."""
+    root = built("unsettled-set-aside", tmp_path / "project", monkeypatch)
+    (root / SET_ASIDE).unlink()
+    other = documents.decision_path("DR-009-unrelated.md")
+    (root / other).write_text("placeholder unrelated v0\n", encoding="utf-8")
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_rename_journal_away", _injected)
+        patched.setattr(store, "_roll_back", lambda *_: None)  # the stop: nothing after the writes runs
+        with ProjectLock.hold(root) as lock, pytest.raises(OSError):
+            with store.RecordTransaction(root, lock=lock) as transaction:
+                transaction.write(other, "placeholder unrelated v1\n")
+    assert (root / store.TXN_JOURNAL).exists() and (root / other).read_text(encoding="utf-8").endswith("v1\n")
+    flow_before = {path: data for path, data in tree(root).items() if "/flow/" in path}
+
+    with pytest.raises(LegacyFlowRefusedError) as caught:
+        settle(root)
+
+    assert caught.value.code == LEGACY_UNRESOLVED
+    assert (root / other).read_text(encoding="utf-8") == "placeholder unrelated v0\n"
+    assert {path: data for path, data in tree(root).items() if "/flow/" in path} == flow_before
+
+
 def test_a_held_old_flow_lock_refuses_with_storage_busy_and_changes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
