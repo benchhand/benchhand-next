@@ -21,6 +21,7 @@ from benchhand_contracts.models.flow.migration_schema import PreviewStatus as Co
 from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow import migration_surface as surface_module
 from benchhand_core.flow.definition import Flow
+from benchhand_core.flow.findings import LEGACY_SET_ASIDE, NOT_REGULAR
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import HYBRID, PREVIEW_CHANGED, SECTION_NOT_AVAILABLE, PreviewStatus
 from benchhand_core.flow.migration_surface import (
@@ -34,9 +35,11 @@ from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
+from .test_legacy_settle import SET_ASIDE, TRIALS_SET_ASIDE, from_fixture
 from .test_migration import (
     LEGACY_GATES,
     TODAY,
+    Facts,
     facts_of,
     files_under,
     killed_record_writer,
@@ -251,3 +254,26 @@ def test_an_apply_that_meets_a_dangling_link_in_its_session_reads_refuses_and_wr
     assert call.refused and not call.result.applied
     assert [finding.code for finding in call.findings] == [PREVIEW_CHANGED]
     assert files_under(legacy) == before
+
+
+def test_an_apply_whose_session_read_refuses_after_the_legacy_settle_keeps_its_notices(
+    tmp_path: Path, hybrid: Flow
+) -> None:
+    """S13 review r2, P1: the previous release left an unsettled flow commit, and a folder named like a decision
+    file that no legacy commit names. The apply's settle succeeds and retires the legacy state, then its session
+    read refuses the folder as not a regular file. The call refuses with that finding and still carries the
+    settle's one-time notices, which no later call can give."""
+    root = from_fixture("unsettled-in-force", tmp_path / "project")
+    (root / documents.decision_path("DR-900-a-folder.md")).mkdir()
+
+    call = run_migration(root, _apply("0" * 64), MigrationTarget(hybrid, Facts(snapshot=None)), today=TODAY)
+
+    assert call.refused and not call.result.applied
+    assert [(finding.code, finding.path) for finding in call.findings] == [
+        (NOT_REGULAR, documents.decision_path("DR-900-a-folder.md"))
+    ]
+    assert [(finding.code, finding.path) for finding in call.records] == [
+        (LEGACY_SET_ASIDE, SET_ASIDE),
+        (LEGACY_SET_ASIDE, TRIALS_SET_ASIDE),
+    ]
+    assert not (root / ".benchhand" / "flow").exists()

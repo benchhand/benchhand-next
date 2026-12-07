@@ -91,6 +91,7 @@ from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import (
     CONFLICT,
     JournalRefusedError,
+    SnapshotReadError,
     WriteBoundary,
     WriteOutcome,
     WriteSession,
@@ -784,15 +785,30 @@ def migrate(
     gives no write and no finding. Every outcome carries what the session's settles found (`records`), and its
     write is the session's own commit, so it says whether the call wrote. A settle that refuses, `storage.busy`,
     `flow.legacy_state_unresolved` or the journal recovery's own refusal, is the call's one result, with a refused preview, before any decision file is listed, any file is read or the preview is judged
-    (PR #184 review r4, P1)."""
+    (PR #184 review r4, P1). A file the session's read refuses, such as a folder named like a decision file, is a
+    refused outcome that still carries the settles' notices (S13 review r2)."""
     check = _same_as(previewed) if isinstance(previewed, MigrationPreview) else previewed
     call = _Apply(flow, facts, check, today)
     with project_anchor(boundary.root) as at:
         bound = dataclasses.replace(boundary, root=at)
         try:
-            with bound.write(_record_paths) as session:
+            with bound.write(_record_paths, read=read_confined) as session:
                 outcome = _apply(at, session, session.state.files, call)
                 return dataclasses.replace(outcome, records=session.state.records)
         except JournalRefusedError as refusal:  # before any listing, read or judgment: the call's one result
             refused = tuple(refusal.findings())
             return MigrationOutcome(_closed(PreviewStatus.refused, refused), None, refused)
+        except (
+            SnapshotReadError
+        ) as refusal:  # after the settles: their notices are kept with the read's refusal
+            return _read_refused(refusal)
+
+
+def _read_refused(refusal: SnapshotReadError) -> MigrationOutcome:
+    """The refused outcome of a session read that failed with a file's own refusal, carrying the settles' notices
+    (`refusal.records`); any other failure of the read raises as it is."""
+    failure = refusal.failure
+    if not isinstance(failure, (FlowFileError, RecordTooLargeError)):
+        raise failure
+    refused = _refusal(failure)
+    return MigrationOutcome(_closed(PreviewStatus.refused, refused), None, refused, records=refusal.records)
