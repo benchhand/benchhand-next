@@ -417,6 +417,46 @@ def test_removing_a_keyword_that_evaluates_is_reported_when_another_contract_ref
     ]
 
 
+@pytest.mark.parametrize("keyword", ["allOf", "anyOf", "oneOf"])
+def test_replacing_a_branch_that_evaluates_with_true_under_an_unevaluated_keyword_is_reported(
+    keyword: str,
+) -> None:
+    old = {**CLOSED, keyword: [{"properties": {"a": True}}]}
+    new = {**CLOSED, keyword: [True]}
+    assert Draft202012Validator(old).is_valid({"a": 1})
+    assert not Draft202012Validator(new).is_valid({"a": 1})
+    assert _changes(old, new) == [("evaluation-dropped", f"/{keyword}/0")]
+
+
+def test_replacing_a_branch_with_true_is_accepted_when_the_unevaluated_keyword_feeds_on_other_members() -> (
+    None
+):
+    old = {**CLOSED, "allOf": [{"items": {"type": "string"}}]}
+    new = {**CLOSED, "allOf": [True]}
+    assert Draft202012Validator(old).is_valid(["a"])
+    assert Draft202012Validator(new).is_valid(["a"])
+    assert _changes(old, new) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "instance"),
+    [
+        ({**CLOSED, "items": {"type": "string"}}, {**CLOSED}, ["a"]),
+        ({**CLOSED, "prefixItems": [{"type": "string"}]}, {**CLOSED}, ["a"]),
+        ({**CLOSED, "contains": {"type": "string"}}, {**CLOSED}, ["a"]),
+        ({**CLOSED_ITEMS, "additionalProperties": {"type": "string"}}, {**CLOSED_ITEMS}, {"a": "x"}),
+        ({**CLOSED_ITEMS, "dependentSchemas": {"a": {}}}, {**CLOSED_ITEMS}, {"a": "x"}),
+    ],
+    ids=["items", "prefixItems", "contains", "additionalProperties", "dependentSchemas"],
+)
+def test_removing_a_keyword_that_evaluates_the_other_kind_of_member_is_accepted(
+    old: dict[str, Any], new: dict[str, Any], instance: Any
+) -> None:
+    assert Draft202012Validator(old).is_valid(instance)
+    assert Draft202012Validator(new).is_valid(instance)
+    assert [change for change in _changes(old, new) if change[0] == "evaluation-dropped"] == []
+
+
 def test_removing_not_never_makes_the_schema_refuse_an_old_valid_instance() -> None:
     old = {**CLOSED, "properties": A_STRING, "not": {"required": ["b"]}}
     new = {**CLOSED, "properties": A_STRING}
