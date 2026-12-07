@@ -893,9 +893,9 @@ def test_a_stage_guide_has_the_gate_recorded_by_the_transition_after_its_inputs(
     text = one_line((SHIPPED / "guides" / guide).read_text(encoding="utf-8"))
     assert "record the confirmation and the approval decision" not in text
     assert "After the decision is recorded" not in text
-    needed = (
-        "Record the selection decision first"
-        if guide == "intent.md"
-        else "export the handoff for layout and check it"
-    )
-    assert text.index(needed) < text.index("`flow.transition`")
+    if guide == "intent.md":
+        # Spec 013: the user chooses the route, so the selection is recorded only after the explicit approval.
+        approves = text.index("Only after the user explicitly approves, record the selection decision")
+        assert text.index("ask the user to choose a route") < approves < text.index("`flow.transition`")
+    else:
+        assert text.index("export the handoff for layout and check it") < text.index("`flow.transition`")
