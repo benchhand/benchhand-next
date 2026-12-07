@@ -95,6 +95,16 @@ class ProvenanceStep:
     def outbound(self, call: CallState) -> None:
         if call.envelope is None or call.cache_outcome is CacheOutcome.hit:
             return  # a cache answer keeps the miss's stamp, marked cached by the cache step (FR-050)
+        if call.report.unstampable is not None:
+            call.envelope = without_stamp(call.envelope)
+            place_refusals(call)
+            message = f"The result carries no provenance stamp: {call.report.unstampable}."
+            call.add_finding(
+                codes.chain_finding(
+                    codes.PROVENANCE_NOT_STAMPED, Severity.warning, codes.PROVENANCE_SUBJECT, message
+                )
+            )
+            return
         stamp = self.stamp(call)
         call.envelope = call.envelope.model_copy(update={"provenance": stamp.root})
         place_refusals(call)

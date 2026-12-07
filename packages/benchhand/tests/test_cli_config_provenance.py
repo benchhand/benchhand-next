@@ -256,7 +256,7 @@ def test_a_config_link_retargeted_after_the_load_is_reported_at_its_original_tar
     assert reads == []
 
 
-def test_a_config_file_deleted_after_the_load_is_left_out_and_the_call_still_runs(
+def test_a_config_file_deleted_after_the_load_leaves_the_result_unstamped_and_the_call_still_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     make_edge: MakeEdge,
@@ -272,7 +272,8 @@ def test_a_config_file_deleted_after_the_load_is_left_out_and_the_call_still_run
     envelope = edge.call(TOOL, b"{}")
     assert envelope.status is EnvelopeStatus.ok, envelope.findings
     assert ran == [True]
-    assert _stamp(envelope) == []
+    assert envelope.provenance is None
+    assert [finding.code for finding in envelope.findings] == ["chain.provenance.not_stamped"]
     assert reads == []
 
 

@@ -204,6 +204,9 @@ class ToolReport:
     """The ``chain.provenance.input_outside_roots`` finding of each refused input, which has no digest."""
     providers: list[str] = field(default_factory=list)
     """The registered name of each provider the body reported, in the order it reported them."""
+    unstampable: str | None = None
+    """Why no honest stamp can be built, set by the edge (a configuration file removed after it was loaded); the
+    provenance step then leaves the stamp out with ``chain.provenance.not_stamped`` (FR-034, FR-058)."""
     _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
 
     @property
