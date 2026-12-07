@@ -75,7 +75,7 @@ The guide with a project open: where the project is, the steps for a role, the t
 | `unit` | `string` | no | The unit asked for |
 | `steps` | `string` | yes | The fragment's Markdown |
 | `tools` | `GuideTool[]` | yes | The tools relevant now, each with its note |
-| `open_gates` | `gate-state[]` | yes | The open gates and what each needs, from spec 001's gate-state reader |
+| `open_gates` | `gate-state[]` | yes | The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) |
 
 ### `GuideNoProjectPayload`
 

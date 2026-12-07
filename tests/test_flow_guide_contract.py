@@ -167,6 +167,20 @@ def test_a_guide_payload_without_a_stage_refuses_the_project_parts(extra: dict[s
         guide_schema.GuidePayload.model_validate(instance)
 
 
+@pytest.mark.parametrize(
+    "instance",
+    [
+        {**PROJECT_PAYLOAD, "unit": None},
+        {**PROJECT_PAYLOAD, "open_gates": [{"gate": "intent", "state": "open", "version": None}]},
+    ],
+    ids=["null-unit", "null-gate-version"],
+)
+def test_the_published_schema_refuses_an_explicit_null_in_a_payload(instance: dict[str, Any]) -> None:
+    # The generated models admit an explicit null for an optional field, but the middleware checks the
+    # published schema first (middleware/validation.py), so null never passes on the wire.
+    assert violations(GUIDE_PAYLOAD_ID, instance) != []
+
+
 def test_a_guide_payload_refuses_a_gate_entry_without_a_state() -> None:
     instance = {**PROJECT_PAYLOAD, "open_gates": [{"gate": "layout_freeze"}]}
 

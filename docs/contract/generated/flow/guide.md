@@ -78,7 +78,7 @@ Type: object
 | `unit` | string | no | The unit asked for `minLength: 1` |
 | `steps` | string | yes | The fragment's Markdown `minLength: 1` |
 | `tools` | array of [`GuideTool`](#guidetool) | yes | The tools relevant now, each with its note |
-| `open_gates` | array of [`gate-state.schema.json`](gate-state.md) | yes | The open gates and what each needs, from spec 001's gate-state reader |
+| `open_gates` | array of [`gate-state.schema.json`](gate-state.md) | yes | The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) |
 
 No other properties are allowed.
 

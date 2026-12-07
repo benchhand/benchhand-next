@@ -78,7 +78,7 @@ export interface GuideProjectPayload {
    */
   tools: GuideTool[];
   /**
-   * The open gates and what each needs, from spec 001's gate-state reader
+   * The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061)
    */
   open_gates: BenchhandGateStateProvisional[];
 }
