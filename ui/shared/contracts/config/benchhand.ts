@@ -10,7 +10,6 @@ export interface BenchhandConfig {
   setup?: SetupSettings;
   rules?: RulesSettings;
   flow?: FlowSettings;
-  cel?: CelLimits;
   storage?: StorageSettings;
   jobs?: JobSettings;
   assembly?: AssemblySettings;
@@ -155,43 +154,6 @@ export interface FlowSettings {
    * The most packets the issue view holds (spec 001, FR-067)
    */
   max_view_packets?: number;
-}
-/**
- * The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown
- */
-export interface CelLimits {
-  /**
-   * The largest rule-list source, in bytes
-   */
-  max_source_bytes?: number;
-  /**
-   * The largest bundle, manifest or descriptor set, in bytes
-   */
-  max_artifact_bytes?: number;
-  /**
-   * The deepest JSON nesting the pipeline reads
-   */
-  max_json_depth?: number;
-  /**
-   * The deepest expression nesting the pipeline checks
-   */
-  max_expression_depth?: number;
-  /**
-   * The longest one compile may run, in seconds
-   */
-  compile_timeout_seconds?: number;
-  /**
-   * The most the compile tool may write to its output, in bytes
-   */
-  max_output_bytes?: number;
-  /**
-   * The most the compile tool may write to its error stream, in bytes
-   */
-  max_error_bytes?: number;
-  /**
-   * The most authored text a finding may show, in bytes: an explanation's result, or a design-parameter rule's message
-   */
-  max_authored_text_bytes?: number;
 }
 /**
  * The storage table, the bounds of project storage (spec 003, research R18)

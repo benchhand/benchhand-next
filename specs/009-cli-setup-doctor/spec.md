@@ -554,7 +554,7 @@ install one whose name matches a core command.
   by spec 002's lookup. The `benchhand-celcheck` wheel carries it: CI builds that wheel in Phase 3 and runs
   `rules compile` from it in an install smoke test, and distribution (list item 42) publishes it in Phase 7.
   Without an installed wheel, spec 002's lookup uses a repository build only when it is selected explicitly,
-  with `BENCHHAND_CELCHECK=<path>` or a dev setting, and otherwise gives `infra.celcheck.missing`. It MUST NOT
+  with `BENCHHAND_CELCHECK=<path>`, and otherwise gives `infra.celcheck.missing`. It MUST NOT
   run a binary from the compiled root, the working directory or `PATH`, download anything, or need Go. (Source:
   ADR-0020, "The tool ships as a platform wheel" and "Consequences"; design plan, Phase 3; spec 002's FR-041,
   Assumptions and the lead's tool-lookup ruling; analyze S5 and analyze check C1.)
@@ -774,7 +774,7 @@ install one whose name matches a core command.
   - the bytes fetched: default 2 GiB (registry entry `setup.download_max_bytes`; ceiling 32 GiB).
 
   The defaults are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source: analyze S4 and S7; ADR-0026; ADR-0024, amendment.)
-- **FR-069**: `rules compile` MUST read and write only paths that resolve under its root. A project's list is the one exception for writes: spec 002's compile writes its bundle under the project's `.benchhand/rules/`, confined by spec 002's FR-046. Spec 002's compile operation bounds each list: its source size, its compile time, default 10 seconds (registry entry `cel.compile_timeout_seconds`), and the tool's output (spec 002, FR-048). Passing one gives spec 002's finding for that list and no bundle for it. The walk has no entry, depth or list-count bound (ADR-0024, amendment). (Source: analyze S5 and S7; ADR-0026.)
+- **FR-069**: `rules compile` MUST read and write only paths that resolve under its root. A project's list is the one exception for writes: spec 002's compile writes its bundle under the project's `.benchhand/rules/`, confined by spec 002's FR-046. Spec 002's compile operation bounds each list: its source size, its compile time, a fixed 10 seconds that is not a setting, and the tool's output (spec 002, FR-048). Passing one gives spec 002's finding for that list and no bundle for it. The walk has no entry, depth or list-count bound (ADR-0024, amendment). (Source: analyze S5 and S7; ADR-0026.)
 - **FR-070**: Each call that a command makes through the chain MUST leave one audit entry when the audit log
   can be written, and spec 011's `chain.audit.not_written` finding when it can't, with the outcome unchanged.
   A command can make more than one call, as `setup` does. Help, a usage error and an edge failure before

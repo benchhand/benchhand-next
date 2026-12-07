@@ -22,7 +22,6 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
-from benchhand_contracts.models.cel.settings_schema import CelLimits
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
@@ -166,25 +165,24 @@ def test_an_unknown_table_of_benchhand_config_gives_its_header_line(tmp_path: Pa
 
 
 @pytest.mark.parametrize("layer", ["project", "user"])
-def test_a_compile_tool_named_in_the_cel_table_is_an_unknown_key(tmp_path: Path, layer: str) -> None:
-    """The cel table holds spec 002's limits only (``CelLimits``), so no benchhand.toml, a cloned project's above
-    all, can point the pipeline at a program of its choosing. The key is refused as an error, and the loaded table
-    has no place to hold it; the file's limits still apply."""
+def test_a_compile_tool_named_in_the_cel_table_is_an_unknown_table(tmp_path: Path, layer: str) -> None:
+    """``benchhand.toml`` holds no cel table, so no file, a cloned project's above all, can point the pipeline at
+    a program of its choosing. The table is refused as an error, and the loaded config has no place to hold it."""
     marker = "celcheck-planted-by-the-file"
-    text = f'[cel]\nmax_json_depth = 32\ncelcheck_path = "/opt/{marker}"\n'
+    text = f'[cel]\ncelcheck_path = "/opt/{marker}"\n'
 
     loaded = load_config(_paths(tmp_path, **{layer: text}))
 
     finding = _only(loaded.findings)
     assert (finding.code, finding.severity) == (SETTINGS_UNKNOWN_KEY, Severity.error)
     if layer == "project":
-        assert (finding.line, finding.pointer) == (3, "/cel/celcheck_path")
+        assert (finding.line, finding.pointer) == (1, "/cel")
     else:
-        assert "line 3" in finding.message
+        assert "line 1" in finding.message
     assert marker not in finding.message and "/opt" not in finding.message
     assert str(tmp_path) not in finding.model_dump_json()
-    assert loaded.config.cel == CelLimits(max_json_depth=32)
-    assert "celcheck_path" not in CelLimits.model_fields
+    assert "cel" not in BenchhandConfig.model_fields
+    assert loaded.config == BenchhandConfig()
 
 
 def test_a_composed_table_brings_no_path_command_or_url_into_benchhand_toml() -> None:

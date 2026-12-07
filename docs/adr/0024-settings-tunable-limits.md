@@ -6,7 +6,7 @@ Status: accepted 2026-11-29, owner-decided. Decisions 2, 3 and 5 were revised th
 
 Specs 001 to 011 set about 100 limits on work, size, time, count and retention. Every value is an estimate that no real workload has checked. Each spec states its limits as module constants or as fields of its own settings table. Raising one takes a code change, and no command shows which value is in force.
 
-Spec 009 already owns `benchhand.toml`, a user file and a project file, each validated on its own against one TypeSpec contract before the merge (009 FR-061 to FR-063). The tables `audit`, `jobs`, `cel` and `providers` hold settings of specs 011, 004, 002 and 010. A project's file is data from a clone, so spec 002 keeps its CEL bounds out of a project's reach (002 FR-052).
+Spec 009 already owns `benchhand.toml`, a user file and a project file, each validated on its own against one TypeSpec contract before the merge (009 FR-061 to FR-063). The tables `audit`, `jobs` and `providers` hold settings of specs 011, 004 and 010. The `cel` table is gone: spec 002's bounds are fixed constants (security cut S25).
 
 The candidate libraries, checked on 2026-11-29 against PyPI and the upstream docs:
 
@@ -85,6 +85,7 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   | `cel.max_artifact_bytes` | 4 MiB |
   | `cel.max_authored_text_bytes` | 1 KiB |
   | `cel.max_json_depth`, `cel.max_expression_depth` | 64 |
+  | `cel.compile_timeout_seconds` | 10 seconds (security cut S25; the constants of `cel.max_artifact_bytes` to `cel.max_authored_text_bytes` are in `benchhand_core.cel.limits`) |
   | `setup.extract_max_bytes`, `setup.extract_max_entries` | 8 GiB expanded, 200,000 entries |
   | `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps`, `assembly.max_retained_by_ids` | 5,000, 1,000, 2,000 and 10,000 (security cut S22) |
 

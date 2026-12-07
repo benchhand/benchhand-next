@@ -21,7 +21,6 @@ Relationships in diagram 1:
 | benchhand | composition via `setup` | SetupSettings | 0..1 |
 | benchhand | composition via `rules` | RulesSettings | 0..1 |
 | benchhand | composition via `flow` | FlowSettings | 0..1 |
-| benchhand | association via `cel` | CelLimits (cel/settings) | 0..1 |
 | benchhand | composition via `storage` | StorageSettings | 0..1 |
 | benchhand | association via `jobs` | JobSettings (jobs/job) | 0..1 |
 | benchhand | composition via `assembly` | AssemblySettings | 0..1 |
@@ -29,7 +28,7 @@ Relationships in diagram 1:
 | benchhand | composition via `chain` | ChainSettings | 0..1 |
 | benchhand | association via `audit` | AuditSettings (tool/audit) | 0..1 |
 
-Types of other contracts, drawn as stubs: [`cel/settings`](../cel/settings.md), [`jobs/job`](../jobs/job.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
+Types of other contracts, drawn as stubs: [`jobs/job`](../jobs/job.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
 
 ## Types
 
@@ -42,7 +41,6 @@ Types of other contracts, drawn as stubs: [`cel/settings`](../cel/settings.md), 
 | `setup` | `SetupSettings` | no | The setup table, the bounds of the managed download and its extraction (spec 009, FR-068) |
 | `rules` | `RulesSettings` | no | The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069) |
 | `flow` | `FlowSettings` | no | The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19) |
-| `cel` | `CelLimits` | no | The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown |
 | `storage` | `StorageSettings` | no | The storage table, the bounds of project storage (spec 003, research R18) |
 | `jobs` | `JobSettings` | no | The jobs table, spec 004's job settings (spec 004, research R21) |
 | `assembly` | `AssemblySettings` | no | The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) |

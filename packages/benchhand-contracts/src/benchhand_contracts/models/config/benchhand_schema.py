@@ -7,7 +7,6 @@ from typing import Annotated
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
 from ..provider import settings_schema
-from ..cel import settings_schema as settings_schema_1
 from ..jobs import job_schema
 from ..tool import audit_schema
 
@@ -216,10 +215,6 @@ class BenchhandConfig(ContractModel):
     flow: FlowSettings | None = None
     """
     The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)
-    """
-    cel: settings_schema_1.CelLimits | None = None
-    """
-    The cel table, spec 002's CEL limits: the bounds the CEL pipeline runs within (spec 002, FR-048 and FR-049; research R20). It holds the limits only, so no benchhand.toml names a compile tool, and a celcheck_path key is refused as unknown
     """
     storage: StorageSettings | None = None
     """
