@@ -26,6 +26,7 @@ from benchhand_core.flow import legacy_settle
 from benchhand_core.flow import swap as swap_module
 from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
 from benchhand_core.flow.commits import CommitState, commit_states
+from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.findings import LEGACY_UNRESOLVED
 from benchhand_core.flow.legacy_settle import LegacyFlowRefusedError, SettleResult, settle_legacy_flow
 from benchhand_core.record import documents
@@ -41,19 +42,10 @@ COMMIT = f".benchhand/flow/commits/{COMMIT_ID}"
 PRODUCT_V0, TRIALS_V0 = "placeholder product v0\n", "placeholder trials v0\n"
 PRODUCT_V1, TRIALS_V1 = "placeholder product v1\n", "placeholder trials v1\n"
 SAVE = "placeholder hand save\n"
-DECISION_TEXT = f"placeholder decision {COMMIT_ID}\n"
+DECISION_TEXT = f"---\nid: {COMMIT_ID}\nkind: design\ntitle: Placeholder\ndate: '2026-01-01'\nstatus: accepted\n---\nPlaceholder.\n"
 SET_ASIDE = f"{PRODUCT}.flow-prev-{COMMIT_ID}"
 TRIALS_SET_ASIDE = f"{TRIALS}.flow-prev-{COMMIT_ID}"
 _KEPT_OUT = (".benchhand/lock", ".benchhand/record-txn/")  # the lock file and the record journal's folder
-
-
-class PlaceholderWriter:
-    """Renders every decision as a placeholder file named with its id."""
-
-    def render(self, decision: Decision) -> tuple[str, str]:
-        return documents.decision_path(
-            f"{decision.id}-placeholder.md"
-        ), f"placeholder decision {decision.id}\n"
 
 
 def new_project(root: Path) -> Path:
@@ -65,8 +57,15 @@ def new_project(root: Path) -> Path:
 
 def flow_write(root: Path) -> WriteOutcome:
     """One write of the old boundary: a decision, then the product and the trials."""
-    decision = Decision("placeholder", DesignDecision.model_construct(id=COMMIT_ID), "")
-    with WriteBoundary(root, PlaceholderWriter()).write([PRODUCT, TRIALS]) as session:
+    front = {
+        "id": COMMIT_ID,
+        "kind": "design",
+        "title": "Placeholder",
+        "date": "2026-01-01",
+        "status": "accepted",
+    }
+    decision = Decision("placeholder", DesignDecision.model_validate(front), "Placeholder.\n")
+    with WriteBoundary(root, RecordStoreDecisionWriter()).write([PRODUCT, TRIALS]) as session:
         return session.commit(decision, {PRODUCT: PRODUCT_V1, TRIALS: TRIALS_V1})
 
 
