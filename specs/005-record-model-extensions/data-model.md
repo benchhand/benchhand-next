@@ -354,10 +354,10 @@ superseded by ADR-0026 and 005 FR-081: the whole transaction runs under the proj
 | commit | bump the generation, rename the journal away and sync its folder, then release the lock. Success is reported only after the sync |
 | fail | before the commit rename: restore every earlier byte, remove every created file, bump the generation, then retire the journal the same way |
 
-The generation is bumped on every journal retirement, after the last write or restore and before the rename. Before
-the first target is written, every transaction syncs the folder that holds the project folder, since a writer killed
-after creating the project folder may have left that entry unsynced. A parent folder the user can't open is not
-synced; that's best effort. The next
+The generation is bumped on every journal retirement, after the last write or restore and before the rename. A
+transaction syncs only `.benchhand/record-txn/`, each target's own folder and the parent of each folder it creates.
+A crash and a power loss together, after a killed writer created a folder and before it synced that folder's
+parent, can lose the folder; nothing else is deleted then, so that is an accepted gap (ADR-0026). The next
 transaction or store open that finds a `/2` journal checks every target first: each must hold its earlier bytes or its
 after-state, absent counting as a state. When one holds neither, it leaves everything untouched and refuses writes with
 `record.recovery_conflict`, naming the paths. Otherwise it restores the earlier bytes, bumps the generation and retires

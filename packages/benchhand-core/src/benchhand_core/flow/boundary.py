@@ -12,7 +12,8 @@ through `.done`, so between benchhand writers the hash check and the replace are
    left (`record.store.settle_journal`, spec 005 FR-081), under the lock it already holds, so a record
    journal's restore never lands over this call's commit. A lock wait that runs out, `storage.busy` (spec 003
    FR-069), or a settle
-   that refuses, `record.transaction_unrecoverable` for a journal that can't be restored, is the call's primary
+   that refuses, `record.transaction_unrecoverable` for a journal that can't be restored or
+   `record.recovery_conflict` for one whose targets changed since, is the call's primary
    result: `write` raises it as `JournalRefusedError` before any snapshot read, any decision-id allocation and
    the flow's own recovery, so no caller judges or publishes anything (PR #184 review r3). It then settles the
    newest commit when it isn't done.
@@ -109,7 +110,6 @@ from benchhand_core.record.model import Decision
 from benchhand_core.record.store import (
     DECISION_FILE,
     FLOW_EFFECT_DOCUMENTS,
-    JournalLimits,
     next_decision_id,
     record_lock,
     settle_journal,
@@ -244,13 +244,11 @@ def _hold_lock(stack: contextlib.ExitStack, at: ProjectAnchor) -> ProjectLock:
         raise JournalRefusedError(refusal) from None
 
 
-def _settle_records(
-    at: ProjectAnchor, lock: ProjectLock, limits: JournalLimits | None
-) -> tuple[Finding, ...]:
+def _settle_records(at: ProjectAnchor, lock: ProjectLock) -> tuple[Finding, ...]:
     """Settle a record journal under the held lock and give what it restored; a refusal raises
     `JournalRefusedError`."""
     try:
-        return tuple(settle_journal(at.path, lock, limits))
+        return tuple(settle_journal(at.path, lock))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
 
@@ -414,13 +412,10 @@ class WriteSession:
 @dataclass(frozen=True)
 class WriteBoundary:
     """The one write boundary of the project at `root`, rendering decisions through `writer`. Inside a
-    transaction `root` is the project's anchor. `journal_limits` are the record journal's bounds in force, which
-    the command or service that builds the boundary resolved; when None, the settle of a record journal takes
-    them from the project's benchhand.toml (`record.store.journal_limits`), and refuses when it can't."""
+    transaction `root` is the project's anchor."""
 
     root: Root
     writer: DecisionWriter
-    journal_limits: JournalLimits | None = None
 
     @contextlib.contextmanager
     def write(
@@ -444,7 +439,7 @@ class WriteBoundary:
         with project_anchor(self.root) as at, contextlib.ExitStack() as stack:
             lock = _hold_lock(stack, at)
             bound = dataclasses.replace(self, root=at)
-            records = _settle_records(at, lock, self.journal_limits)
+            records = _settle_records(at, lock)
             listed = tuple(paths(at) if callable(paths) else paths)
             recovery = bound._recover()
             if read is None:
@@ -467,7 +462,7 @@ class WriteBoundary:
         and report the commit's. A lock wait that runs out raises `storage.busy`, and a record journal that can't
         be restored its `RecordTransactionError`; the commit is then left as it is."""
         with project_anchor(self.root) as at, record_lock(at.path, busy_code=BUSY) as lock:
-            settle_journal(at.path, lock, self.journal_limits)
+            settle_journal(at.path, lock)
             return dataclasses.replace(self, root=at)._recover()
 
     def _write(self, state: ReadState, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
