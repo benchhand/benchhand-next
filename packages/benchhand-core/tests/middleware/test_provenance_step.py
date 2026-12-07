@@ -535,15 +535,13 @@ def test_an_input_read_before_the_call_takes_its_bytes_or_its_digest(
     assert report.inputs == []
 
 
-def test_an_input_read_before_the_call_that_is_missing_is_reported_all_the_same(project: Project) -> None:
-    """The edge read it earlier; its removal since doesn't change the bytes the digest names."""
+def test_an_input_read_before_the_call_that_is_missing_raises_file_not_found(project: Project) -> None:
     report = ToolReport(context(project))
 
-    report.pre_read_input(None, "gone.toml", data=b"x\n")
+    with pytest.raises(FileNotFoundError):
+        report.pre_read_input(None, "gone.toml", data=b"x\n")
 
-    assert [(item.root, item.path, item.sha256) for item in report.inputs] == [
-        (None, "gone.toml", hashlib.sha256(b"x\n").hexdigest())
-    ]
+    assert report.inputs == []
 
 
 # --- an input registered only when its digest matches (FR-049, FR-065, FR-066) --------------------------------

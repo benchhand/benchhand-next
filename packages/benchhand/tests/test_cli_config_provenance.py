@@ -256,7 +256,7 @@ def test_a_config_link_retargeted_after_the_load_is_reported_at_its_original_tar
     assert reads == []
 
 
-def test_a_config_file_deleted_after_the_load_is_reported_from_what_the_loader_read(
+def test_a_config_file_deleted_after_the_load_is_left_out_and_the_call_still_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     make_edge: MakeEdge,
@@ -272,7 +272,7 @@ def test_a_config_file_deleted_after_the_load_is_reported_from_what_the_loader_r
     envelope = edge.call(TOOL, b"{}")
     assert envelope.status is EnvelopeStatus.ok, envelope.findings
     assert ran == [True]
-    assert _stamp(envelope) == [_entry("user-config", USER_SETTINGS)]
+    assert _stamp(envelope) == []
     assert reads == []
 
 

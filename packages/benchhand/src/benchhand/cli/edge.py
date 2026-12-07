@@ -161,11 +161,14 @@ class EdgeInputs:
     def report_config(self, call: CallState) -> None:
         """Report each configuration file the loader read to the call's provenance, under the root and contained
         path that name the path the loader resolved and read, with the digest of the bytes it parsed (FR-058). The
-        path is never resolved again, and a file deleted since the load is reported all the same. One outside the
-        roots raises ``InputOutsideRoots``."""
+        path is never resolved again. A file deleted since the load is left out: provenance names only inputs that
+        are still there to check. One outside the roots raises ``InputOutsideRoots``."""
         for read in self.config_files:
             root, path = _place(call.context, read.resolved)
-            call.report.pre_read_input(root, path, sha256=read.sha256)
+            try:
+                call.report.pre_read_input(root, path, sha256=read.sha256)
+            except FileNotFoundError:
+                continue
 
 
 def _place(context: CallContext, resolved: Path) -> tuple[NamedRoot | None, str]:
