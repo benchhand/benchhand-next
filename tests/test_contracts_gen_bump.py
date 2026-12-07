@@ -177,6 +177,107 @@ def test_at_0x_an_additive_change_with_a_patch_bump_fails(zero_repo: Path) -> No
     assert "needs at least a minor bump" in problem
 
 
+def _release(tmp_path: Path, schema: dict[str, Any], version: str, tag: str = "rc/v0.3.0-rc.2") -> Path:
+    """``main`` holds the widget as ``schema`` at ``version``, tagged ``tag``; HEAD is a branch off it."""
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _write(tmp_path, schema, version, _history(version))
+    _commit(tmp_path, "release")
+    _git(tmp_path, "tag", tag)
+    _git(tmp_path, "switch", "-q", "-c", "feature")
+    return tmp_path
+
+
+def _drop_widget(repo: Path, keep: str = "record/gadget.schema.json") -> None:
+    """Remove the widget and leave one other contract, which carries a history sentence."""
+    (repo / SCHEMAS_OUT / WIDGET).unlink()
+    other = repo / SCHEMAS_OUT / keep
+    other.write_text(json.dumps({"$id": "https://example.invalid/other.schema.json", "x-version": "0.1.0"}))
+    with (repo / "docs/contract/versioning.md").open("a") as doc:
+        doc.write(f"\n`{keep.removesuffix('.schema.json')}` 0.1.0 is provisional.\n")
+
+
+def test_deleting_a_contract_that_an_rc_tag_released_fails_and_names_it(repo: Path) -> None:
+    _drop_widget(repo)
+    [problem] = check_bumps(repo, "main")
+    assert problem.startswith(f"{WIDGET}: removed since main")
+    assert "x-version 1.0.0 is in a release tag" in problem
+
+
+def test_renaming_a_released_contract_fails_as_a_removal(repo: Path) -> None:
+    _drop_widget(repo, keep="record/gizmo.schema.json")
+    [problem] = check_bumps(repo, "main")
+    assert problem.startswith(f"{WIDGET}: removed since main")
+
+
+def test_deleting_a_contract_whose_version_is_unreleased_passes(repo: Path) -> None:
+    """``main`` moves the widget to 1.1.0 after the tag, so a branch may delete it."""
+    _git(repo, "switch", "-q", "main")
+    _write(repo, ADDITIVE, "1.1.0", _history("1.1.0"))
+    _commit(repo, "unreleased 1.1.0")
+    _git(repo, "switch", "-q", "-c", "delete")
+    _drop_widget(repo)
+    assert check_bumps(repo, "main") == []
+
+
+def test_deleting_the_last_contract_is_reported_not_raised_as_a_source_error(repo: Path) -> None:
+    (repo / SCHEMAS_OUT / WIDGET).unlink()
+    with pytest.raises(
+        BumpGateError, match=r"can't read the contracts to compare with main: no \*\.schema\.json"
+    ):
+        check_bumps(repo, "main")
+
+
+def test_a_json_type_change_that_python_calls_equal_is_a_change(tmp_path: Path) -> None:
+    """``1 == True`` in Python, but ``const: 1`` to ``const: true`` is breaking."""
+    flag: dict[str, Any] = {"const": 1}
+    repo = _release(tmp_path, flag, "1.0.0")
+    [problem] = _problems(repo, {"const": True}, "1.0.0")
+    assert "x-version is still 1.0.0" in problem
+    assert "at least a major bump, to 2.0.0" in problem
+
+
+REORDERED: dict[str, Any] = {
+    **ADDITIVE,
+    "required": ["name", "color"],
+}
+REQUIRED_SWAPPED: dict[str, Any] = {**REORDERED, "required": ["color", "name"]}
+ALIAS_BASE: dict[str, Any] = {
+    "type": "object",
+    "properties": {"name": {"$ref": "#/$defs/b"}},
+    "$defs": {"a": {"type": "string"}, "b": {"type": "string"}},
+}
+ALIASED: dict[str, Any] = {**ALIAS_BASE, "$defs": {**ALIAS_BASE["$defs"], "b": {"$ref": "#/$defs/a"}}}
+
+
+@pytest.mark.parametrize(
+    ("base_version", "patched"), [("1.0.0", "1.0.1"), ("0.4.0", "0.4.1")], ids=["1.x", "0.x"]
+)
+@pytest.mark.parametrize(
+    ("base", "changed"),
+    [(REORDERED, REQUIRED_SWAPPED), (ALIAS_BASE, ALIASED)],
+    ids=["required-order", "alias"],
+)
+def test_a_change_the_classifier_proves_equivalent_needs_only_a_patch_bump(
+    tmp_path: Path, base: dict[str, Any], changed: dict[str, Any], base_version: str, patched: str
+) -> None:
+    repo = _release(tmp_path, base, base_version)
+    [problem] = _problems(repo, changed, base_version)
+    assert f"at least a patch bump, to {patched}" in problem
+    assert _problems(repo, changed, patched, _history(patched)) == []
+
+
+def test_a_required_list_with_another_member_still_needs_a_minor_bump(tmp_path: Path) -> None:
+    repo = _release(tmp_path, ADDITIVE, "1.0.0")
+    [problem] = _problems(repo, {**ADDITIVE, "required": []}, "1.0.1", _history("1.0.1"))
+    assert "needs at least a minor bump" in problem
+
+
+def test_any_v_tag_counts_as_a_release(tmp_path: Path) -> None:
+    repo = _release(tmp_path, OBJECT, "1.0.0", tag="vfinal")
+    [problem] = _problems(repo, DESCRIBED, "1.0.0")
+    assert "which a release tag contains" in problem
+
+
 def test_a_version_that_goes_down_fails(repo: Path) -> None:
     [problem] = _problems(repo, DESCRIBED, "0.9.0", _history("0.9.0"))
     assert "x-version went down, 1.0.0 -> 0.9.0" in problem

@@ -111,6 +111,9 @@ class ContractReport:
     old_version: str | None
     new_version: str | None
     changes: tuple[BreakingChange, ...]
+    equivalent: bool = False
+    """The change is proven to accept the same instances: at most annotations, the order of a ``required``
+    list, or an equivalent ``$ref`` alias differ (``_equivalent``)."""
 
     @property
     def allowed(self) -> bool:
@@ -179,8 +182,11 @@ def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[Contract
             continue
         scope = Scope(new, rel_path)
         changes = tuple(_compare_contract(old_schema, new_schema, strict.get(rel_path, set()), scope))
+        equivalent = not changes and _equivalent(_semantic(old_schema), _semantic(new_schema), scope)
         reports.append(
-            ContractReport(rel_path, old_schema.get("x-version"), new_schema.get("x-version"), changes)
+            ContractReport(
+                rel_path, old_schema.get("x-version"), new_schema.get("x-version"), changes, equivalent
+            )
         )
     return reports
 
@@ -284,20 +290,20 @@ def _alias_changes(old: Any, new: Any, pointer: str, scope: Scope) -> list[Break
     ``[]`` when ``new`` is such an alias, a ``ref-unresolved`` change when its ``$ref`` resolves to no
     schema, and ``None`` when the rule doesn't apply and the schemas are compared as usual. The
     ``$ref``s inside both schemas are compared by the schema they end at, through aliases, so a target
-    equal in text but pointing at other schemas isn't equal. Values compare by JSON type (``_same``).
+    equal in text but pointing at other schemas isn't equal. Values compare by JSON type (``same_json``).
 
     Limit: the equal-definition exemption covers object schemas only; an alias under ``not`` or to a
     boolean schema is reported as a change, so review it by hand. The error is conservative: it reports
     too much, never too little.
     """
-    if not scope.contracts or not _is_alias(new) or _same(_semantic(old), _semantic(new)):
+    if not scope.contracts or not _is_alias(new) or same_json(_semantic(old), _semantic(new)):
         return None
     target = _alias_target(scope.rel_path, new["$ref"], scope.contracts)
     if target is None:
         return [BreakingChange(f"{pointer}/$ref", "ref-unresolved", f"{new['$ref']} names no schema")]
     target_path, target_schema = target
     old_refs = _absolute_refs(old, scope.rel_path, scope.contracts)
-    if _same(_semantic(old_refs), _semantic(_absolute_refs(target_schema, target_path, scope.contracts))):
+    if same_json(_semantic(old_refs), _semantic(_absolute_refs(target_schema, target_path, scope.contracts))):
         return []
     return None
 
@@ -390,7 +396,7 @@ def _boolean_schema(old: Any, new: Any, pointer: str) -> Iterator[BreakingChange
 
 
 def _must_match(old: Any, new: Any, pointer: str) -> Iterator[BreakingChange]:
-    if not _same(_semantic(old), _semantic(new)):
+    if not same_json(_semantic(old), _semantic(new)):
         yield BreakingChange(
             pointer,
             "unproven-change",
@@ -453,7 +459,7 @@ def _exact_changed(
     old: dict[str, Any], new: dict[str, Any], pointer: str, _scope: Scope
 ) -> Iterator[BreakingChange]:
     for keyword in EXACT_KEYWORDS:
-        if keyword in new and (keyword not in old or not _same(old[keyword], new[keyword])):
+        if keyword in new and (keyword not in old or not same_json(old[keyword], new[keyword])):
             yield BreakingChange(
                 f"{pointer}/{_escape(keyword)}",
                 f"{keyword.lstrip('$')}-changed",
@@ -715,7 +721,7 @@ def _is_strict(keyword: str, value: Any, scope: Scope) -> bool:
     return keyword in STRICT_KEYWORDS
 
 
-def _same(old: Any, new: Any) -> bool:
+def same_json(old: Any, new: Any) -> bool:
     """Whether two JSON values are equal as JSON texts: ``true`` is not ``1``, and ``1`` is not ``1.0``,
     where Python's ``==`` says both are. Object key order doesn't count."""
     return _json_text(old) == _json_text(new)
@@ -818,9 +824,24 @@ def _escape(token: str) -> str:
     return token.replace("~", "~0").replace("/", "~1")
 
 
-def semantically_equal(old: Any, new: Any) -> bool:
-    """Whether two schemas differ at most in annotations, so that they accept the same instances."""
-    return _same(_semantic(old), _semantic(new))
+def _equivalent(old: Any, new: Any, scope: Scope) -> bool:
+    """Whether annotation-free ``old`` and ``new`` are equal apart from the order of ``required`` lists and
+    from schemas that the alias rule (``_alias_changes``) proves unchanged."""
+    if same_json(old, new) or _alias_changes(old, new, "", scope) == []:
+        return True
+    if isinstance(old, dict) and isinstance(new, dict):
+        return old.keys() == new.keys() and all(
+            _equivalent_entry(key, old[key], new[key], scope) for key in old
+        )
+    if isinstance(old, list) and isinstance(new, list):
+        return len(old) == len(new) and all(_equivalent(o, n, scope) for o, n in zip(old, new, strict=True))
+    return False
+
+
+def _equivalent_entry(keyword: str, old: Any, new: Any, scope: Scope) -> bool:
+    if keyword == "required" and isinstance(old, list) and isinstance(new, list):
+        return same_json(sorted(map(str, old)), sorted(map(str, new)))
+    return same_json(old, new) if keyword in DATA_KEYWORDS else _equivalent(old, new, scope)
 
 
 def contracts_at(repo_root: Path, revision: str) -> dict[str, dict[str, Any]]:

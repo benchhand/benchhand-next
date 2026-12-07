@@ -8,12 +8,15 @@ It fails when a contract's content changed but its ``x-version`` did not, when t
 change needs, when a bump has no history sentence in docs/contract/versioning.md, and when the version went
 down. The change is classified by :mod:`contracts_gen.breaking`, which holds the one classifier:
 
-- an annotation-only change (a description) needs a patch bump;
+- a change that the classifier proves equivalent (a description, the order of a ``required`` list, an
+  equivalent ``$ref`` alias) needs a patch bump;
 - an additive change, one that rejects nothing the old schema accepted, needs a minor bump;
 - a breaking change needs a major bump from 1.0, and a minor bump while the contract is at 0.x
   (semver §4; ADR-0026, cut 13).
 
-A contract that is not on the base is new, and needs a history sentence only. A contract edited in place at
+A contract that is not on the base is new, and needs a history sentence only. A contract that is on the base
+and gone from the working tree is a removal: it fails when its version is released, so renaming a released
+contract fails too (a removal plus an addition). A contract edited in place at
 a version that no release tag contains is allowed: that version is still unreleased (``ReleasedVersions``).
 """
 
@@ -32,11 +35,11 @@ from .breaking import (
     compare_contracts,
     contracts_at,
     git_output,
-    semantically_equal,
+    same_json,
 )
-from .sources import SCHEMA_SUFFIX, SCHEMAS_OUT, load_contracts
+from .sources import SCHEMA_SUFFIX, SCHEMAS_OUT, ContractSourceError, load_contracts
 
-RELEASE_TAG_GLOBS = ("v[0-9]*", "rc/v*")
+RELEASE_TAG_GLOBS = ("v*", "rc/v*")
 """The tags whose contracts count as released: releases and release candidates."""
 VERSIONING_DOC = "docs/contract/versioning.md"
 DEFAULT_BASE_BRANCH = "main"
@@ -69,12 +72,12 @@ def bump_level(old: tuple[int, int, int], new: tuple[int, int, int]) -> Level | 
     return Level.MINOR if new[1] != old[1] else Level.PATCH
 
 
-def required_level(old: dict[str, Any], new: dict[str, Any], report: ContractReport) -> Level:
-    """The bump that the change from ``old`` to ``new`` needs, on ``old``'s version."""
+def required_level(old: dict[str, Any], report: ContractReport) -> Level:
+    """The bump that the change reported from ``old`` needs, on ``old``'s version."""
     if report.changes:
         old_version = parse_version(old.get("x-version"))
         return Level.MAJOR if old_version and old_version[0] >= 1 else Level.MINOR
-    return Level.PATCH if semantically_equal(old, new) else Level.MINOR
+    return Level.PATCH if report.equivalent else Level.MINOR
 
 
 def lowest_version(old: tuple[int, int, int], level: Level) -> str:
@@ -86,7 +89,7 @@ def lowest_version(old: tuple[int, int, int], level: Level) -> str:
 
 class ReleasedVersions:
     """The versions of a contract at the release tags reachable from HEAD. This class holds the one rule
-    for "released": a version is released when some reachable ``v[0-9]*`` or ``rc/v*`` tag has it."""
+    for "released": a version is released when some reachable ``v*`` or ``rc/v*`` tag has it."""
 
     def __init__(self, repo_root: Path) -> None:
         self._repo_root = repo_root
@@ -135,11 +138,18 @@ def check_bumps(repo_root: Path, base: str) -> list[str]:
     what the base gained."""
     point = git_output(repo_root, "merge-base", base, "HEAD").strip()
     old = contracts_at(repo_root, point)
-    new = {contract.rel_path: contract.schema for contract in load_contracts(repo_root / SCHEMAS_OUT)}
+    try:
+        new = {contract.rel_path: contract.schema for contract in load_contracts(repo_root / SCHEMAS_OUT)}
+    except ContractSourceError as error:
+        raise BumpGateError(f"can't read the contracts to compare with {base}: {error}") from error
     reports = {report.rel_path: report for report in compare_contracts(old, new)}
     doc = (repo_root / VERSIONING_DOC).read_text(encoding="utf-8")
     released = ReleasedVersions(repo_root)
-    problems: list[str] = []
+    problems = [
+        problem
+        for rel_path in sorted(old.keys() - new.keys())
+        for problem in _removal_problems(rel_path, old[rel_path], released, base)
+    ]
     for rel_path, schema in sorted(new.items()):
         if rel_path not in old:
             problems += _history_problem(doc, rel_path, schema.get("x-version"))
@@ -150,6 +160,16 @@ def check_bumps(repo_root: Path, base: str) -> list[str]:
     return problems
 
 
+def _removal_problems(rel_path: str, old: dict[str, Any], released: ReleasedVersions, base: str) -> list[str]:
+    version = str(old.get("x-version"))
+    if not released.contains(rel_path, version):
+        return []
+    return [
+        f"{rel_path}: removed since {base}, but its x-version {version} is in a release tag; a released "
+        "contract can't be removed or renamed"
+    ]
+
+
 def _bump_problems(
     rel_path: str,
     old: dict[str, Any],
@@ -158,37 +178,37 @@ def _bump_problems(
     context: tuple[str, ReleasedVersions, str],
 ) -> list[str]:
     doc, released, base = context
-    changed = {**old, "x-version": None} != {**new, "x-version": None}
+    changed = not same_json({**old, "x-version": None}, {**new, "x-version": None})
     old_text, new_text = str(old.get("x-version")), str(new.get("x-version"))
     old_version, new_version = parse_version(old_text), parse_version(new_text)
     if old_version is None or new_version is None:
         return [f"{rel_path}: x-version {old_text!r} -> {new_text!r} is not a MAJOR.MINOR.PATCH version"]
     if new_version == old_version:
         if changed and released.contains(rel_path, old_text):
-            level = required_level(old, new, report)
+            level = required_level(old, report)
             return [
                 f"{rel_path}: changed since {base} but x-version is still {old_text}, which a release "
                 f"tag contains; it needs at least a {level.name.lower()} bump, to {lowest_version(old_version, level)}"
             ]
         return []
     actual = bump_level(old_version, new_version)
-    required = required_level(old, new, report) if changed else Level.PATCH
+    required = required_level(old, report) if changed else Level.PATCH
     if actual is None:
         return [f"{rel_path}: x-version went down, {old_text} -> {new_text}; it must rise"]
     problems = []
     if actual < required:
         problems.append(
             f"{rel_path}: x-version {old_text} -> {new_text} is a {actual.name.lower()} bump, but this "
-            f"{_describe(report, old, new)} change needs at least a {required.name.lower()} bump, "
+            f"{_describe(report)} change needs at least a {required.name.lower()} bump, "
             f"to {lowest_version(old_version, required)}"
         )
     return problems + _history_problem(doc, rel_path, new_text)
 
 
-def _describe(report: ContractReport, old: dict[str, Any], new: dict[str, Any]) -> str:
+def _describe(report: ContractReport) -> str:
     if report.changes:
         return f"breaking ({', '.join(sorted({change.rule for change in report.changes}))})"
-    return "description-only" if semantically_equal(old, new) else "additive"
+    return "equivalent" if report.equivalent else "additive"
 
 
 def _history_problem(doc: str, rel_path: str, version: str | None) -> list[str]:
