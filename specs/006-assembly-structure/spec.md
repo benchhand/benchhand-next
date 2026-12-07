@@ -609,12 +609,13 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 
 - **FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a
   record past this bound:
-  - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256).
+  - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting;
+  - occurrences: at most 5,000; subassemblies: at most 1,000; steps: at most 2,000; `retained_by` ids: at most
+    10,000 in total. These are fixed bounds, not settings (ADR-0026; security cut S22 retired the settings
+    `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and
+    `assembly.max_retained_by_ids`, and kept the numbers as constants).
 
-  The occurrence, subassembly, step and `retained_by` id counts have no limit: the record file's fixed read
-  bound limits them (ADR-0026; security cut S22, which retired `assembly.max_occurrences`,
-  `assembly.max_subassemblies`, `assembly.max_steps` and `assembly.max_retained_by_ids`). The nesting MUST be
-  counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
+  The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
   resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result.
   A build or export MUST run the same check before it dispatches anything to a provider, so a refused record
   reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) The depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.

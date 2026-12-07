@@ -13,7 +13,7 @@ occurrence.
 from __future__ import annotations
 
 import graphlib
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -33,6 +33,13 @@ SUBASSEMBLY_DUPLICATE = "assembly.subassembly_duplicate"
 TOO_LARGE = "assembly.too_large"
 TOO_LARGE_REASON = f"{ASSEMBLY} is past its size budget"
 """Why a check that needs the inventory is skipped for a record past the size budget."""
+
+MAX_OCCURRENCES = 5000
+MAX_SUBASSEMBLIES = 1000
+MAX_STEPS = 2000
+MAX_RETAINED_BY_IDS = 10000
+"""FR-055's fixed bounds on what one assembly holds (ADR-0026). They are not settings: the order walk and the
+inventory build cost more than the record file's own read bound limits, so these counts bound them."""
 
 Joint = assembly_schema.Joints | assembly_schema.Joints1
 Subassembly = assembly_schema.Subassemblies | assembly_schema.Subassemblies1
@@ -116,11 +123,10 @@ def _error(code: str, message: str, *parts: str | int, subject: str | None = Non
 
 @dataclass(frozen=True)
 class SizeLimits:
-    """FR-055's size budget, the nesting depth only, counted from the parsed record before the inventory, the
-    tree paths or the build state are built (research R20, R21). The value is an estimate that a project and the
-    CLI tune, up to its ceiling (ADR-0024). The record file's own read bound limits the counts of occurrences,
-    subassemblies, steps and retained-by ids (ADR-0026), so they have no limit. A field is the limit
-    `assembly.<field>`."""
+    """FR-055's tunable size budget, the nesting depth only, counted from the parsed record before the inventory,
+    the tree paths or the build state are built (research R20, R21). The value is an estimate that a project and
+    the CLI tune, up to its ceiling (ADR-0024). The counts of occurrences, subassemblies, steps and retained-by
+    ids are the fixed `MAX_*` bounds above, not settings. A field is the limit `assembly.<field>`."""
 
     max_depth: int = ENTRIES["assembly.max_depth"].default
 
@@ -138,6 +144,23 @@ class SizeLimits:
 
 def _mappings(items: Any) -> list[Mapping[str, Any]]:
     return [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+
+
+def _length(items: Any) -> int:
+    return len(items) if isinstance(items, list) else 0
+
+
+def _counts(assembly: Mapping[str, Any]) -> Iterator[tuple[str, int, int]]:
+    """Each fixed bound's what-it-counts, its count and its value, from the parsed lists. An occurrence is an
+    explicit one or a PN in a subassembly's parts list."""
+    subassemblies = _mappings(assembly.get("subassemblies"))
+    implicit = sum(_length(subassembly.get("parts")) for subassembly in subassemblies)
+    yield "occurrences", _length(assembly.get("occurrences")) + implicit, MAX_OCCURRENCES
+    yield "subassemblies", _length(assembly.get("subassemblies")), MAX_SUBASSEMBLIES
+    steps = assembly.get("operations")
+    yield "steps", _length(steps), MAX_STEPS
+    retained = sum(_length(step.get("retained_by")) for step in _mappings(steps))
+    yield "retained_by ids in total", retained, MAX_RETAINED_BY_IDS
 
 
 def _parent_links(subassemblies: list[Mapping[str, Any]]) -> dict[str, set[str]]:
@@ -190,9 +213,14 @@ def _nesting_depth(subassemblies: list[Mapping[str, Any]]) -> int:
 
 
 def too_large(assembly: Mapping[str, Any], limits: SizeLimits | None = None) -> Finding | None:
-    """The one `assembly.too_large` of a parsed assembly.yaml whose subassemblies nest past FR-055's depth
-    limit, naming the depth, else None. The finding holds counts and limits, never record values."""
+    """The one `assembly.too_large` of a parsed assembly.yaml past FR-055's budget, naming the first bound it
+    passes and the count, else None. The nesting depth is walked only once the subassembly count is within its
+    bound. The finding holds counts and limits, never record values."""
     limits = limits or SizeLimits()
+    for what, count, bound in _counts(assembly):
+        if count > bound:
+            message = f"{ASSEMBLY} has {count:,} {what}, past the fixed bound of {bound:,}"
+            return error(TOO_LARGE, ASSEMBLY, message)
     depth = _nesting_depth(_mappings(assembly.get("subassemblies")))
     if depth > limits.max_depth:
         message = (
