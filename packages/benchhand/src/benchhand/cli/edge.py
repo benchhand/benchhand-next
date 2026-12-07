@@ -426,10 +426,15 @@ def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
 
 
 def _print_load_findings(findings: Sequence[Finding]) -> None:
-    settings = [finding for finding in findings if finding.action is None]
+    """Print each finding with a fix, then each info notice with its own message (fixed text that names only a
+    key), then one line per setting the loader couldn't use."""
+    notices = [finding for finding in findings if finding.action is None and finding.severity.value == "info"]
+    settings = [finding for finding in findings if finding.action is None and finding not in notices]
     for finding in findings:
         if finding.action is not None:
             _print_with_fix(finding)
+    for finding in notices:
+        typer.echo(f"info {finding.code}: the {_whose(finding)} {CONFIG_FILE}: {finding.message}", err=True)
     for finding in settings:
         typer.echo(
             f"{finding.severity.value} {finding.code}: the {_whose(finding)} {CONFIG_FILE} has a setting benchhand "

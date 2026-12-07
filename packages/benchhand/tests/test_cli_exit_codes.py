@@ -340,6 +340,27 @@ LAYER_LABELS = {"user": "<user-config>/benchhand.toml", "project": "benchhand.to
 """How a finding names each layer's file (FR-065)."""
 
 
+def test_a_pinned_manifest_in_the_users_file_is_reported_as_loading_by_its_path(
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Security cut S20: a pinned entry, whatever its sha256, loads as its path. An ordinary command says so in
+    the notice's own words, and never says the setting takes its default."""
+    manifest = isolated_host.parent / "providers" / "solver" / "benchhand-provider.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('name = "solver"\n', encoding="utf-8")
+    _write_config(
+        isolated_host, user=f'[providers]\nmanifests = [{{ path = "{manifest}", sha256 = "{"f" * 64}" }}]\n'
+    )
+
+    status, _, err = _run_main_split(["version"], capsys)
+
+    assert status == 0, err
+    assert "info settings.provider_pin_ignored: the user's benchhand.toml:" in err, err
+    assert "loads as its path" in err
+    assert "takes its default" not in err
+    assert str(isolated_host.parent) not in err
+
+
 @pytest.mark.parametrize("command", LIMIT_READERS, ids=[" ".join(command) for command in LIMIT_READERS])
 @pytest.mark.parametrize("layer", ["user", "project"])
 @pytest.mark.parametrize("case", BAD_LIMIT_VALUES.values(), ids=BAD_LIMIT_VALUES.keys())
