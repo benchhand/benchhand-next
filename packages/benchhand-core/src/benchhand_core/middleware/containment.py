@@ -13,14 +13,10 @@ on the open descriptor. A link that resolves inside a root is followed.
 A refusal raises ``InputOutsideRoots`` with the finding ``chain.provenance.input_outside_roots``. Its message is
 fixed and quotes no path; the finding names the path as the tool gave it in ``path`` only when that is a safe
 project-relative path, and never names the resolved path. A file missing inside a root raises the
-``FileNotFoundError`` of the open.
-
-The guide reads its files through ``open_beneath`` and ``open_folder_beneath``, which walk a path below a
-folder descriptor the caller holds, every part opened with ``O_NOFOLLOW``."""
+``FileNotFoundError`` of the open."""
 
 from __future__ import annotations
 
-import errno
 import fcntl
 import os
 import stat
@@ -42,19 +38,11 @@ if TYPE_CHECKING:
 
 
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
-_FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
-_FOLDER_FLAGS = _FILE_FLAGS | os.O_DIRECTORY
-_LINK_ERRNOS = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
-"""What an ``O_NOFOLLOW`` open of a link gives: ``ELOOP`` (Linux, macOS), ``EMLINK`` (FreeBSD), and
-``ENOTDIR`` for a folder part that is now a link or a file."""
 
 _OUTSIDE = "lies outside the project and every named root"
 _NOT_REGULAR = "is not a regular file"
 _UNREADABLE_NAME = "is empty or holds a NUL character"
 _NOT_CONTAINED = "is not the contained relative path of its root"
-_NOT_BENEATH = "is not a relative path of plain parts beneath its folder"
-_LINKED = "is a link or lies under one"
-_NO_FOLDER = "is not opened beneath a folder descriptor"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
 _PROJECT_PATH = (
     "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
@@ -124,50 +112,6 @@ def _open_for_read(path: Path) -> int:
     return os.open(path, os.O_RDONLY | os.O_NONBLOCK | _CLOEXEC)
 
 
-def open_beneath(folder_fd: int, relative: str) -> BufferedReader:
-    """Open the regular file ``relative`` read-only beneath the folder ``folder_fd`` holds open, or raise
-    ``InputOutsideRoots``. Each part is opened relative to the one before, from ``folder_fd``, with
-    ``O_NOFOLLOW``, so a part that is a link fails the open; an absolute path or a part that is empty, ``.`` or
-    ``..`` is refused before anything is opened, as is a ``folder_fd`` that is negative, such as ``AT_FDCWD``, or
-    that ``fstat`` does not show to be a folder. As in ``open_contained``, ``O_NONBLOCK`` keeps a FIFO from
-    blocking the open, and ``fstat`` must show a regular file before it is cleared, so any other file is refused.
-    ``folder_fd`` stays the caller's to close. A missing part raises the ``FileNotFoundError`` of the open."""
-    parts = _beneath_folder(folder_fd, relative)
-    fd = _open_beneath(folder_fd, parts, relative, _FILE_FLAGS, _LINKED)
-    return _as_regular(fd, relative)
-
-
-def open_folder_beneath(folder_fd: int, relative: str) -> int:
-    """A descriptor of the folder ``relative`` beneath the folder ``folder_fd`` holds open, every part opened as
-    in ``open_beneath``, so none is a link, and ``folder_fd`` checked as there, or ``InputOutsideRoots``. The
-    caller owns the descriptor returned and keeps ``folder_fd``."""
-    return _open_beneath(folder_fd, _beneath_folder(folder_fd, relative), relative, _FOLDER_FLAGS, _LINKED)
-
-
-def _beneath_folder(folder_fd: int, relative: str) -> tuple[str, ...]:
-    """The plain parts of ``relative``, once ``folder_fd`` is known to hold a folder open, or a refusal that
-    opened nothing. A negative descriptor, ``AT_FDCWD`` among them, would start the walk from the working
-    folder."""
-    parts = _plain_parts(relative)
-    try:
-        is_folder = folder_fd >= 0 and stat.S_ISDIR(os.fstat(folder_fd).st_mode)
-    except OSError as failure:
-        name = errno.errorcode.get(failure.errno or 0, "OSError")
-        raise _refusal(relative, f"{_NO_FOLDER} ({name})") from None
-    if not is_folder:
-        raise _refusal(relative, _NO_FOLDER)
-    return parts
-
-
-def _plain_parts(relative: str) -> tuple[str, ...]:
-    """The parts of ``relative``, each a plain name, or a refusal that opened nothing."""
-    _refuse_unreadable(relative)
-    parts = tuple(relative.split("/"))
-    if any(part in {"", ".", ".."} for part in parts):
-        raise _refusal(relative, _NOT_BENEATH)
-    return parts
-
-
 def _as_regular(fd: int, given: str) -> BufferedReader:
     """Step 3: the handle of ``fd`` in blocking mode once ``fstat`` shows a regular file. ``fd`` is closed when
     anything fails."""
@@ -230,43 +174,6 @@ def _close_quietly(fd: int) -> None:
 def _refuse_unreadable(given: str) -> None:
     if not given or "\0" in given:
         raise _refusal(given, _UNREADABLE_NAME)
-
-
-def _open_beneath(root_fd: int, parts: tuple[str, ...], given: str, last_flags: int, link_reason: str) -> int:
-    """Step 2: open each part relative to the folder before it, from ``root_fd``, following no link. A part that
-    is a link is refused for ``link_reason``."""
-    try:
-        return _walk(root_fd, parts, last_flags)
-    except OSError as failure:
-        if failure.errno in _LINK_ERRNOS:
-            raise _refusal(
-                given, f"{link_reason} ({errno.errorcode.get(failure.errno, 'OSError')})"
-            ) from None
-        raise
-
-
-def _walk(root_fd: int, parts: tuple[str, ...], last_flags: int) -> int:
-    """The descriptor of the last part, opened with ``last_flags``. A folder descriptor the walk opened is closed
-    on every path, and a close that fails never leaves the next descriptor open. ``root_fd`` is never closed."""
-    parent = root_fd
-    file_fd = -1
-    try:
-        for part in parts[:-1]:
-            child = os.open(part, _FOLDER_FLAGS, dir_fd=parent)
-            previous, parent = parent, child
-            if previous != root_fd:
-                os.close(previous)
-        file_fd = os.open(parts[-1], last_flags, dir_fd=parent)
-        last, parent = parent, root_fd
-        if last != root_fd:
-            os.close(last)
-    except BaseException:
-        if parent != root_fd:
-            _close_quietly(parent)
-        if file_fd >= 0:
-            _close_quietly(file_fd)
-        raise
-    return file_fd
 
 
 def _require_regular(fd: int, given: str) -> None:
