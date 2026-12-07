@@ -17,21 +17,33 @@ record files as they stand, so `settle_legacy_flow` puts in place, once, the tex
 - a commit in force keeps the bytes its targets hold;
 - a commit not in force gives each effect target its prior bytes where the target holds the commit's text, or is
   absent with the commit's `.flow-prev-*` or `.flow-new-*` file beside it; bytes no commit proposed are a save,
-  and stand, and a target such a commit read present and that is absent with nothing beside it was deleted since;
-- the decision file of a commit not in force is removed.
+  and stand;
+- the decision file of a commit not in force is removed where it holds the commit's text; other bytes there are a
+  save, and stand, named in `SettleResult.kept_saves`.
 
 It applies nothing that wasn't in effect: it is recovery, not a transition. Every file is a plain read within the
-record text cap (`read_regular`). Every change is one `RecordTransaction`, so a crash during it is recovered and an
-edit made during it isn't overwritten; only then is `.benchhand/flow/` renamed to `.benchhand/flow.retired-<UTC
-stamp>/`. A stop between the two is safe, as a second run finds every file already showing what it would write.
+record text cap (`read_regular`). It first recovers an interrupted record transaction (`settle_journal`), so it
+plans from the record as it stands, never from a transaction's partial writes. Every change, with the marker
+`.benchhand/flow/legacy-settled` (`FLOW_SETTLED_MARKER`), holding the UTC stamp and the commit ids, is one
+`RecordTransaction`, so a crash during it is rolled back; only then is `.benchhand/flow/` renamed to
+`.benchhand/flow.retired-<UTC stamp>/`. A run that finds the marker only retires, so a stop between the two never
+plans a second time from the settled texts.
 
 A commit it can't decide, one whose manifest or files are damaged, whose prior bytes don't match its `inputs`, or
 that is conflicted, refuses with `flow.legacy_state_unresolved`, naming the commit and its paths, and changes
-nothing. A process of the previous release that holds `.benchhand/flow/.lock` refuses it with `storage.busy`.
+nothing. So does a commit not in force that read an effect target present that is now absent with no set-aside
+file beside it: a lost set-aside and a deletion look the same. A process of the previous release that holds
+`.benchhand/flow/.lock` refuses it with `storage.busy`.
 
-Accepted gap: the swap's set-aside files, `<target>.flow-prev-<DR-NNN>` and `<target>.flow-new-<DR-NNN>`, stay
-where they are. They hold the user's bytes, and the old design never removed one; `SettleResult.set_asides` names
-each one found so the caller can tell the user.
+Accepted gaps:
+- The swap's set-aside files, `<target>.flow-prev-<DR-NNN>` and `<target>.flow-new-<DR-NNN>`, stay where they are.
+  They hold the user's bytes, and the old design never removed one; `SettleResult.set_asides` names each one
+  found so the caller can tell the user.
+- An editor save that lands between the plan and the transaction's write of that file is overwritten:
+  `RecordTransaction` has no compare-and-swap form. The settle runs once per project, under the project lock, in
+  milliseconds.
+- A decision file of a commit not in force that was renamed to another slug stays, though the old readers ignored
+  it by id.
 """
 
 from __future__ import annotations
@@ -59,8 +71,10 @@ from benchhand_core.record.finding import error
 from benchhand_core.record.store import (
     DECISION_FILE,
     FLOW_EFFECT_DOCUMENTS,
+    FLOW_SETTLED_MARKER,
     MAX_DOCUMENT_BYTES,
     RecordTransaction,
+    settle_journal,
 )
 from benchhand_core.storage.atomic import sync_folder
 from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError, read_regular
@@ -74,6 +88,7 @@ _PARENT = "parent"
 _PRIOR = "prior/"
 _CAP = MAX_DOCUMENT_BYTES.value
 _COMMIT = re.compile(r"DR-[0-9]{3}")
+_STAMP = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 _UNRESOLVED = (
     "an earlier release's flow write left this undecided, so nothing was settled; restore the named files by hand, "
     "from git or the set-aside file beside each, then delete the commit's folder"
@@ -105,11 +120,14 @@ class _Commit:
 @dataclass(frozen=True)
 class SettleResult:
     """What a settle did: the commits it read, the record paths it wrote or removed, the set-aside files it found
-    and left in place, and the project-relative path `.benchhand/flow/` was retired to (None: nothing to settle)."""
+    and left in place, the decision files it left because they hold a save, and the project-relative path
+    `.benchhand/flow/` was retired to (None: nothing to settle). A run that only retires an earlier settle names
+    its commits and the retired path."""
 
     commits: tuple[str, ...] = ()
     changed: tuple[str, ...] = ()
     set_asides: tuple[str, ...] = ()
+    kept_saves: tuple[str, ...] = ()
     retired: str | None = None
 
 
@@ -139,21 +157,48 @@ def settle_legacy_flow(project_root: Path, *, lock: ProjectLock) -> SettleResult
         return SettleResult()
     lock.check(project_root)
     with _old_flow_lock(layout.flow):
+        settle_journal(project_root, lock)
         try:
-            commits = _read_commits(layout.flow / "commits")
-            changes = _changes(project_root, commits)
+            return _settle(project_root, layout, lock)
         except _UndecidedError as undecided:
             refusals = tuple(error(LEGACY_UNRESOLVED, path, _UNRESOLVED) for path in undecided.paths)
             raise LegacyFlowRefusedError(LEGACY_UNRESOLVED, refusals) from None
-        set_asides = _set_asides(project_root, commits)
-        with RecordTransaction(project_root, lock=lock) as transaction:
-            for path, data in changes.items():
-                if data is None:
-                    transaction.remove(path)
-                else:
-                    transaction.write(path, data.decode("utf-8"))
-        retired = _retire(layout)
-    return SettleResult(tuple(commit.decision_id for commit in commits), tuple(changes), set_asides, retired)
+
+
+def _settle(root: Path, layout: ProjectLayout, lock: ProjectLock) -> SettleResult:
+    """Retire a settle the marker records, or plan one, write it with the marker, then retire."""
+    marker = _settled_marker(root)
+    if marker is not None:
+        stamp, commit_ids = marker
+        return SettleResult(commit_ids, retired=_retire(layout, stamp))
+    commits = _read_commits(layout.flow / "commits")
+    changes, kept_saves = _changes(root, commits)
+    set_asides = _set_asides(root, commits)
+    commit_ids = tuple(commit.decision_id for commit in commits)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    with RecordTransaction(root, lock=lock) as transaction:
+        for path, data in changes.items():
+            if data is None:
+                transaction.remove(path)
+            else:
+                transaction.write(path, data.decode("utf-8"))
+        transaction.write(FLOW_SETTLED_MARKER, " ".join((stamp, *commit_ids)) + "\n")
+    return SettleResult(commit_ids, tuple(changes), set_asides, kept_saves, _retire(layout, stamp))
+
+
+def _settled_marker(root: Path) -> tuple[str, tuple[str, ...]] | None:
+    """The UTC stamp and commit ids `.benchhand/flow/legacy-settled` holds, None when it is absent."""
+    try:
+        data = read_regular(root / FLOW_SETTLED_MARKER, _CAP)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise _UndecidedError((FLOW_SETTLED_MARKER,)) from None
+    text = data.decode("utf-8", errors="replace")
+    stamp, *commit_ids = text.removesuffix("\n").split(" ")
+    if not text.endswith("\n") or not _STAMP.fullmatch(stamp) or not all(map(_COMMIT.fullmatch, commit_ids)):
+        raise _UndecidedError((FLOW_SETTLED_MARKER,))
+    return stamp, tuple(commit_ids)
 
 
 @contextlib.contextmanager
@@ -280,7 +325,8 @@ def _in_force(root: Path, commit: _Commit) -> bool:
 
 def _shown(root: Path, path: str, newest_first: list[tuple[_Commit, bool]]) -> bytes | None:
     """The bytes the old readers showed for the effect target `path`: the walk back from its own bytes through
-    each commit with an effect at `path`, newest first."""
+    each commit with an effect at `path`, newest first. A target absent with nothing beside it, that a commit not
+    in force read present, can't be decided: its set-aside may have been lost."""
     current = _current(root, path)
     live = True  # `current` is still the file's own bytes
     for commit, in_force in newest_first:
@@ -295,20 +341,29 @@ def _shown(root: Path, path: str, newest_first: list[tuple[_Commit, bool]]) -> b
         if proposed:
             current, live = commit.prior[path], False
         elif current is None and commit.prior[path] is not None:
-            return current  # it read the target present after every older commit: a deletion since
+            if live:
+                raise _UndecidedError((f"{_FLOW}/commits/{commit.decision_id}", path))
+            return current  # a newer commit read it absent: a deletion since
     return current
 
 
-def _changes(root: Path, commits: list[_Commit]) -> dict[str, bytes | None]:
-    """Each record path whose bytes aren't what the old readers showed, with those bytes (None: absent)."""
+def _changes(root: Path, commits: list[_Commit]) -> tuple[dict[str, bytes | None], tuple[str, ...]]:
+    """Each record path whose bytes aren't what the old readers showed, with those bytes (None: absent), and each
+    decision file of a commit not in force left because it holds a save."""
     newest_first = [(commit, _in_force(root, commit)) for commit in reversed(commits)]
     shown: dict[str, bytes | None] = {}
+    kept_saves: list[str] = []
     for commit, in_force in reversed(newest_first):
         if not in_force:
-            shown[commit.decision] = None
+            current = _current(root, commit.decision)
+            if current == commit.texts[commit.decision]:
+                shown[commit.decision] = None
+            elif current is not None:
+                kept_saves.append(commit.decision)
         for path in commit.prior:
             shown.setdefault(path, _shown(root, path, newest_first))
-    return {path: data for path, data in shown.items() if _current(root, path) != data}
+    changes = {path: data for path, data in shown.items() if _current(root, path) != data}
+    return changes, tuple(kept_saves)
 
 
 def _set_asides(root: Path, commits: list[_Commit]) -> tuple[str, ...]:
@@ -320,9 +375,10 @@ def _set_asides(root: Path, commits: list[_Commit]) -> tuple[str, ...]:
 # --- retiring -----------------------------------------------------------------------------------------------
 
 
-def _retire(layout: ProjectLayout) -> str:
-    """Rename `.benchhand/flow/` to `.benchhand/flow.retired-<UTC stamp>/` and sync `.benchhand/`."""
-    name = f"flow.retired-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
+def _retire(layout: ProjectLayout, stamp: str) -> str:
+    """Rename `.benchhand/flow/` to `.benchhand/flow.retired-<stamp>/`, `stamp` the settle's UTC stamp, and sync
+    `.benchhand/`."""
+    name = f"flow.retired-{stamp}"
     os.rename(layout.flow, layout.machine / name)
     sync_folder(layout.machine)
     return f"{layout.machine.name}/{name}"

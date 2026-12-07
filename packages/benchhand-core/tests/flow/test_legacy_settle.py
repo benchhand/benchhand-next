@@ -29,7 +29,7 @@ from benchhand_core.flow.commits import CommitState, commit_states
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.findings import LEGACY_UNRESOLVED
 from benchhand_core.flow.legacy_settle import LegacyFlowRefusedError, SettleResult, settle_legacy_flow
-from benchhand_core.record import documents
+from benchhand_core.record import documents, store
 from benchhand_core.record.model import Decision
 from benchhand_core.storage.lock import BUSY, ProjectLock
 
@@ -42,6 +42,7 @@ COMMIT = f".benchhand/flow/commits/{COMMIT_ID}"
 PRODUCT_V0, TRIALS_V0 = "placeholder product v0\n", "placeholder trials v0\n"
 PRODUCT_V1, TRIALS_V1 = "placeholder product v1\n", "placeholder trials v1\n"
 SAVE = "placeholder hand save\n"
+SAVE_2 = "placeholder second hand save\n"
 DECISION_TEXT = f"---\nid: {COMMIT_ID}\nkind: design\ntitle: Placeholder\ndate: '2026-01-01'\nstatus: accepted\n---\nPlaceholder.\n"
 SET_ASIDE = f"{PRODUCT}.flow-prev-{COMMIT_ID}"
 TRIALS_SET_ASIDE = f"{TRIALS}.flow-prev-{COMMIT_ID}"
@@ -55,8 +56,9 @@ def new_project(root: Path) -> Path:
     return root
 
 
-def flow_write(root: Path) -> WriteOutcome:
-    """One write of the old boundary: a decision, then the product and the trials."""
+def flow_write(root: Path, effects: dict[str, str] | None = None) -> WriteOutcome:
+    """One write of the old boundary: a decision, then `effects`, by default the product and the trials."""
+    effects = {PRODUCT: PRODUCT_V1, TRIALS: TRIALS_V1} if effects is None else effects
     front = {
         "id": COMMIT_ID,
         "kind": "design",
@@ -65,8 +67,8 @@ def flow_write(root: Path) -> WriteOutcome:
         "status": "accepted",
     }
     decision = Decision("placeholder", DesignDecision.model_validate(front), "Placeholder.\n")
-    with WriteBoundary(root, RecordStoreDecisionWriter()).write([PRODUCT, TRIALS]) as session:
-        return session.commit(decision, {PRODUCT: PRODUCT_V1, TRIALS: TRIALS_V1})
+    with WriteBoundary(root, RecordStoreDecisionWriter()).write(list(effects)) as session:
+        return session.commit(decision, effects)
 
 
 def tree(root: Path) -> dict[str, bytes]:
@@ -112,16 +114,21 @@ def _when_marking_done(
 def superseded_part_applied(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A save lands on the trials after the publish and before their swap: the decision and the product are in
     place, the trials' swap conflicts, and the commit is superseded."""
-    real = boundary_module.settle
-
-    def save_first(at: Any, commit: Any, path: str) -> Any:
-        if path == TRIALS:
-            (root / TRIALS).write_text(SAVE, encoding="utf-8")
-        return real(at, commit, path)
-
-    monkeypatch.setattr(boundary_module, "settle", save_first)
+    _save_before_swap(monkeypatch, root, TRIALS, SAVE)
     assert not flow_write(root).written
     assert commit_states(root) == {COMMIT_ID: CommitState.superseded}
+
+
+def _save_before_swap(monkeypatch: pytest.MonkeyPatch, root: Path, at: str, text: str) -> None:
+    """Save `text` at the target `at` just before the old boundary swaps it."""
+    real = boundary_module.settle
+
+    def save_first(where: Any, commit: Any, path: str) -> Any:
+        if path == at:
+            (root / at).write_text(text, encoding="utf-8")
+        return real(where, commit, path)
+
+    monkeypatch.setattr(boundary_module, "settle", save_first)
 
 
 def unsettled_set_aside(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,7 +267,7 @@ def assert_settles(name: str, root: Path) -> None:
     retired = {path for path in tree(root) if path.startswith(f"{result.retired}/")}
     assert retired == {
         path.replace(".benchhand/flow/", f"{result.retired}/", 1) for path in before if "/flow/" in path
-    }
+    } | {f"{result.retired}/legacy-settled"}
 
 
 @pytest.mark.parametrize("name", list(BUILT))
@@ -299,6 +306,88 @@ def test_a_second_settle_after_a_stop_before_the_retire_changes_nothing_more(
 
     assert result.changed == ()
     assert design(root) == SETTLED["superseded-part-applied"]
+
+
+def test_a_settle_stopped_with_its_record_journal_open_settles_on_the_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S12 review r1: a stop after the transaction's writes and before its journal is renamed away leaves the
+    journal open. The retry rolls it back before it plans, so it plans from the old state, not the partial one."""
+    root = built("superseded-part-applied", tmp_path / "project", monkeypatch)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_rename_journal_away", _injected)
+        patched.setattr(store, "_roll_back", lambda *_: None)  # the stop: nothing after the writes runs
+        with pytest.raises(OSError):
+            settle(root)
+    assert (root / store.TXN_JOURNAL).exists()
+
+    result = settle(root)
+
+    assert design(root) == SETTLED["superseded-part-applied"]
+    assert result.changed == CHANGED["superseded-part-applied"]
+    assert result.retired is not None and not (root / ".benchhand" / "flow").exists()
+
+
+def test_a_retry_after_a_stop_before_the_retire_only_retires(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S12 review r1: two superseded commits. The first proposes v0 -> v1 and installs v1 before the trials
+    conflict; the second reads a hand save, proposes it -> v0, and conflicts when a save puts v1 back. The settle
+    walks the product back to v0, where the second commit's text now stands, so a retry that planned again would
+    write the hand save. It finds the marker instead and only retires."""
+    root = built("superseded-part-applied", tmp_path / "project", monkeypatch)
+    (root / PRODUCT).write_text(SAVE_2, encoding="utf-8")
+    with monkeypatch.context() as patched:
+        _save_before_swap(patched, root, PRODUCT, PRODUCT_V1)
+        assert not flow_write(root, {PRODUCT: PRODUCT_V0}).written
+    assert commit_states(root) == {COMMIT_ID: CommitState.superseded, "DR-002": CommitState.superseded}
+    with monkeypatch.context() as patched:
+        patched.setattr(legacy_settle, "_retire", _injected)
+        with pytest.raises(OSError):
+            settle(root)
+    settled = design(root)
+    assert settled == {PRODUCT: PRODUCT_V0, SET_ASIDE: PRODUCT_V0, TRIALS: SAVE}
+
+    result = settle(root)
+
+    assert design(root) == settled
+    assert (result.commits, result.changed) == ((COMMIT_ID, "DR-002"), ())
+    assert result.retired is not None and (root / result.retired / "legacy-settled").is_file()
+    assert not (root / ".benchhand" / "flow").exists()
+
+
+def test_a_hand_saved_decision_of_a_commit_not_in_force_stands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S12 review r1: the decision file of a superseded commit holds other bytes than it proposed: a save. It
+    stands, and the settle names it."""
+    root = built("superseded-part-applied", tmp_path / "project", monkeypatch)
+    saved = DECISION_TEXT.replace("Placeholder.\n", "Placeholder, saved by hand.\n")
+    (root / DECISION).write_text(saved, encoding="utf-8")
+
+    result = settle(root)
+
+    assert design(root) == {**SETTLED["superseded-part-applied"], DECISION: saved}
+    assert (result.changed, result.kept_saves) == ((PRODUCT,), (DECISION,))
+
+
+def test_a_target_absent_with_its_set_aside_lost_refuses_and_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S12 review r1: the unsettled-set-aside state with its set-aside file removed. The product's absence reads
+    as a lost set-aside as well as a deletion, so the settle refuses, naming the commit and the product."""
+    root = built("unsettled-set-aside", tmp_path / "project", monkeypatch)
+    (root / SET_ASIDE).unlink()
+    before = tree(root)
+
+    with pytest.raises(LegacyFlowRefusedError) as caught:
+        settle(root)
+
+    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
+        (LEGACY_UNRESOLVED, COMMIT),
+        (LEGACY_UNRESOLVED, PRODUCT),
+    ]
+    assert tree(root) == before
 
 
 def test_a_held_old_flow_lock_refuses_with_storage_busy_and_changes_nothing(

@@ -1236,6 +1236,34 @@ def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_lef
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 
+@pytest.mark.parametrize("path", [LOCK_PATH, ".benchhand/flow/legacy-settled.x", ".benchhand/flow/settled/x"])
+def test_a_state_folder_path_other_than_the_settle_marker_is_still_refused(lamp_arm: Path, path: str) -> None:
+    """S12 review r1: `FLOW_SETTLED_MARKER` is the one path under `.benchhand/` a transaction writes; any other
+    is refused before anything is written."""
+    before = project_files(lamp_arm)
+
+    with pytest.raises(ValueError), store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(path, "replaced\n")
+
+    assert project_files(lamp_arm) == before
+    assert path == LOCK_PATH or not (lamp_arm / path).exists()
+
+
+def test_a_record_path_linked_to_the_settle_marker_is_refused(lamp_arm: Path) -> None:
+    """S12 review r1: the marker is matched as it is named and as it resolves, so design/x linked to it is
+    refused with `record.path_refused`, as a link into `.benchhand/` is; the marker itself is written."""
+    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / store.FLOW_SETTLED_MARKER)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
+    with store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(store.FLOW_SETTLED_MARKER, "marker\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
+    assert (lamp_arm / store.FLOW_SETTLED_MARKER).read_text(encoding="utf-8") == "marker\n"
+
+
 @pytest.mark.parametrize("sealed", ["versions", "checks"])
 def test_a_record_path_linked_into_a_sealed_folder_is_refused_and_the_sealed_file_is_unchanged(
     lamp_arm: Path, sealed: str
