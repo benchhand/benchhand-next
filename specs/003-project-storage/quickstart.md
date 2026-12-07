@@ -178,7 +178,7 @@ Expected:
 ## 9. The main line and collisions (B7; US8; FR-023 to FR-025)
 
 ```sh
-uv run pytest packages/benchhand-core/tests/storage/test_mainline.py \
+uv run pytest packages/benchhand-core/tests/storage/test_git_main_line.py \
   packages/benchhand-core/tests/storage/test_labels.py
 ```
 

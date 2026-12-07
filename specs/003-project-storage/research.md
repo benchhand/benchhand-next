@@ -640,7 +640,6 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-064. The 
   | `storage.max_walk_depth` | 64 | 256 | no | FR-064, R17 |
   | `storage.max_walk_entries` | 200,000 | 3,200,000 | no | FR-064, R17 |
   | `storage.max_path_bytes` | 4,096 | 4,096: Linux's `PATH_MAX`, the longest path that opens | no | R17 |
-  | `storage.max_git_file_bytes` | 65,536 (64 KiB) | 1,048,576 (1 MiB) | no | FR-066, R8 |
   | `storage.lease_heartbeat_s` | 5, minimum 1 | 10, so that the expiry stays at least 3 heartbeats | no | R12 |
   | `storage.lease_stale_s` | 30, minimum 30 | 480 | no | R12 |
 
