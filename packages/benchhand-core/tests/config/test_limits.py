@@ -431,9 +431,7 @@ MOVED_LIMITS = {
     "chain.max_arguments_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes),
     "chain.max_arguments_depth": (64, 1, 256, LimitUnit.levels),
     "audit.retention_days": (30, 1, 480, LimitUnit.days),
-    "audit.budget_bytes": (67_108_864, 1, 1_073_741_824, LimitUnit.bytes),
     "audit.rotate_bytes": (8_388_608, 1, 134_217_728, LimitUnit.bytes),
-    "audit.lock_wait_ms": (1000, 1, 16_000, LimitUnit.milliseconds),
 }
 """The limits moved into the registry from the constants marked before it existed (bead bhn-ektj): each one's
 default, minimum, ceiling and unit, from its owner's limits table. The minimum is
@@ -459,11 +457,11 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
                 "flow.escalate_after_attempts",
                 "record.quote_max_chars",
                 "storage.max_path_bytes",
-                "audit.lock_wait_ms",
+                "audit.rotate_bytes",
             )
         )
     )
-    user = "[audit]\nlock_wait_ms = 2000\n"
+    user = "[audit]\nrotate_bytes = 2000\n"
     project = (
         "[flow]\nexcerpt_max_chars = 400\nescalate_after_attempts = 5\n\n"
         "[record]\nquote_max_chars = 10\n\n[storage]\nmax_path_bytes = 4097\n"
@@ -482,8 +480,8 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
     assert values["flow.escalate_after_attempts"].value == 5
     assert values["record.quote_max_chars"].value == 10
     assert values["storage.max_path_bytes"] == LimitValue("storage.max_path_bytes", 4096, LimitSource.default)
-    assert values["audit.lock_wait_ms"] == LimitValue(
-        "audit.lock_wait_ms", 2000, LimitSource.user, USER_DISPLAY
+    assert values["audit.rotate_bytes"] == LimitValue(
+        "audit.rotate_bytes", 2000, LimitSource.user, USER_DISPLAY
     )
 
 

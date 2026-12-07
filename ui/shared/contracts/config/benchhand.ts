@@ -271,17 +271,9 @@ export interface AuditSettings {
    */
   retention_days?: number;
   /**
-   * Bytes all audit files may hold together. The oldest files are removed to meet it; when it can't be met, the audit stops writing and adds chain.audit.not_written
-   */
-  budget_bytes?: number;
-  /**
    * Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day
    */
   rotate_bytes?: number;
-  /**
-   * Milliseconds an append waits for the file's lock. Past it the entry isn't written, and the audit adds chain.audit.not_written
-   */
-  lock_wait_ms?: number;
 }
 /**
  * The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077)

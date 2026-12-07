@@ -316,11 +316,8 @@ class CallState:
 
     descriptor: ToolDescriptor | None
     """The tool's descriptor; None only on the ``chain.dispatch.unknown_tool`` refusal, on which no inbound step
-    and no body runs (FR-064)."""
-    unknown_tool_digest: str | None = None
-    """On the ``chain.dispatch.unknown_tool`` refusal only, the sha256 of the UTF-8 name the caller sent, which the
-    audit entry and the stamp carry in its place (FR-043, FR-049). The raw name never enters the call's state, so no
-    step can copy it (FR-066)."""
+    and no body runs (FR-064). The audit entry and the stamp then carry ``unknown_tool: true`` and no name
+    (FR-043, FR-066)."""
     context: CallContext
     facts: CallFacts = field(default_factory=CallFacts)
     """The chain's facts of the call, which no step changes."""

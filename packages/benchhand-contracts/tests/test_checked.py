@@ -343,6 +343,6 @@ def test_a_built_stamp_is_a_valid_nested_provenance() -> None:
     ):
         assert built.to_wire() == entry
     broken = ProvenanceStamp(entry["provenance"]).model_copy()
-    broken.root.tool_sha256 = "0" * 64  # both identities: the stamp's oneOf refuses it inside the entry
+    broken.root.unknown_tool = True  # both identities: the stamp's oneOf refuses it inside the entry
     with pytest.raises(ContractRefusal, match="oneOf"):
         AuditEntry.model_validate(entry | {"provenance": broken})

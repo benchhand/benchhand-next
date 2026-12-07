@@ -218,31 +218,30 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R9. The audit
 
-*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-043, FR-066, FR-068 and FR-071. The 1 s lock wait and its skipped write, the 0700 and 0600 modes, the 64 MiB byte budget and the SHA-256 of an unknown tool name are gone: an unknown name is recorded as `unknown_tool: true`, with no name and no hash. Current rule (FR-068): the step takes the lock with `LOCK_EX | LOCK_NB`, so it never waits. On contention it writes no entry and adds `chain.audit.not_written`. The rest of this section stays as history.*
+*Superseded in part by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-043, FR-066, FR-068 and FR-071. The 1 s lock wait and its skipped write, the 0700 and 0600 modes, the 64 MiB byte budget and the SHA-256 of an unknown tool name are gone: an unknown name is recorded as `unknown_tool: true`, with no name and no hash. Current rule (FR-068): the step takes the lock with `LOCK_EX | LOCK_NB`, so it never waits. On contention it writes no entry and adds `chain.audit.not_written`. The bullets below state the current rule.*
 
 - **Decision**:
   - The audit is JSON Lines, one file per UTC day, under `.benchhand/logs/audit/`, with one `AuditEntry` per call.
   - Each entry is the generated `AuditEntry` model's JSON, one line with control characters escaped, written with
-    one `write()` on a file opened with `O_APPEND`, then flushed. A failed or partial write adds
+    one `write()` on a file opened with `O_APPEND`. A failed or partial write adds
     `chain.audit.not_written` (FR-068).
   - A short write leaves a partial line, and the next append can come from another process or after a restart.
-    So no process keeps a memory of it. Before each append, the step takes `fcntl.flock(fd, LOCK_EX)` on the
-    file, waiting at most 1 s, and reads the file's last byte with `os.pread`. When the file is not empty and
+    So no process keeps a memory of it. Before each append, the step takes `fcntl.flock(fd, LOCK_EX | LOCK_NB)` on the
+    file, without waiting, and reads the file's last byte with `os.pread`. When the file is not empty and
     doesn't end in `\n`, the append writes `\n` first. The partial line then stays one unreadable line and the
     next entry is whole. The lock is released after the one write, and a process that dies releases it. A lock
-    not taken within 1 s skips the write and adds `chain.audit.not_written`. A reader such as `tail` or a
+    that another process holds skips the write and adds `chain.audit.not_written`. A reader such as `tail` or a
     person skips a line that doesn't parse. Tests run two processes appending at once, and check that every
     line that parses is a whole entry. They leave a torn tail from one process and append from a fresh one, and
     check that the new entry is whole and on its own line.
-  - The folder is created mode 0700 and each file 0600 on POSIX.
-  - At chain start, files older than the retention setting are removed. The default is 30 days, the same
-    estimate as spec 004's journal (spec 004, A-4).
-  - A byte budget holds the folder under 64 MiB, with a file rotated at 8 MiB or the UTC day. The oldest files go
-    first, at chain start and at each rotation. When the budget can't be met, the step stops writing and adds
-    `chain.audit.not_written` (FR-071, analyze S8).
+  - The folder and files are made with the process's own umask and no mode is set (ADR-0026).
+  - At chain start and at each rotation, files older than the retention setting are removed. The default is 30
+    days, the same estimate as spec 004's journal (spec 004, A-4). A file that can't be removed is left for the
+    next time.
+  - A file is rotated at 8 MiB or the UTC day. There is no byte budget (FR-071, ADR-0026).
   - The day's first file is `<YYYY-MM-DD>.jsonl`, and each rotation by size starts `<YYYY-MM-DD>.<n>.jsonl`,
-    where n is 1, 2 and so on. Under the write lock, a writer picks n as the day's highest n plus 1. The oldest
-    file goes first by the parsed date and then n as a number, never by the name's text (lead, PR 141).
+    where n is 1, 2 and so on. A writer picks n as the day's highest n plus 1, with n as a number, never as the
+    name's text (lead, PR 141).
   - The entry's fields come from an allowlist: codes and digests, and a `reason_code` in place of the free-text
     reason (FR-066, analyze S3).
 - **What the audit is** (owner, 2026-11-28, analyze S5): best-effort local history that isn't tamper-evident.
@@ -494,9 +493,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   | `chain.max_arguments_bytes` | 1 MiB | 16 MiB | no | FR-069 |
   | `chain.max_arguments_depth` | 64 | 256 | no | FR-069 |
   | `audit.retention_days` | 30 | 480 | yes | FR-047 |
-  | `audit.budget_bytes` | 64 MiB | 1 GiB | no | FR-071 |
-  | `audit.rotate_bytes` | 8 MiB | 128 MiB, and at most `audit.budget_bytes` | no | FR-071 |
-  | `audit.lock_wait_ms` | 1,000 | 16,000 | no | R9 |
+  | `audit.rotate_bytes` | 8 MiB | 128 MiB | no | FR-071 |
 
 - **Not tunable**:
   - `CHAIN_RESERVE_BYTES`, `FALLBACK_BYTES` and `FALLBACK_REASON_BYTES` (R17), which a test computes from the

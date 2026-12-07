@@ -67,11 +67,11 @@ def context(surface: Surface, project_root: Path | None = None) -> CallContext:
 
 @dataclass
 class Record:
-    """What one recording audit or provenance step would write: the name digest or the tool, never the raw name
-    of an unknown tool, and the final codes."""
+    """What one recording audit or provenance step would write: the tool, or ``unknown_tool`` for an unknown
+    tool name, never its raw name, and the final codes."""
 
     tool: str | None
-    tool_sha256: str | None
+    unknown_tool: bool
     status: str
     codes: list[str]
 
@@ -89,7 +89,7 @@ class Recorder:
         assert call.envelope is not None
         return Record(
             tool=None if call.descriptor is None else call.descriptor.name,
-            tool_sha256=call.unknown_tool_digest,
+            unknown_tool=call.descriptor is None,
             status=call.envelope.status.value,
             codes=[finding.code for finding in call.envelope.findings],
         )
@@ -286,9 +286,7 @@ def test_arguments_that_fail_to_parse_never_hide_an_unknown_name(registry: ToolR
     result = chain(registry, recorder).call("no.such_tool", raw, context(Surface.mcp))
 
     assert_refused(result, recorder, findings.DISPATCH_UNKNOWN_TOOL)
-    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [
-        (None, hashlib.sha256(b"no.such_tool").hexdigest())
-    ]
+    assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(None, True)]
 
 
 @pytest.mark.parametrize("raw", [b'{"a": 1, "a": 2}', b"[", b'{"a": NaN}', b"x" * (MAX_ARGUMENTS_BYTES + 1)])
@@ -298,7 +296,7 @@ def test_arguments_that_fail_to_parse_never_hide_an_admin_refusal(registry: Tool
     result = chain(registry, recorder).call(ADMIN, raw, context(Surface.mcp))
 
     assert_refused(result, recorder, findings.DISPATCH_ADMIN_REFUSED)
-    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [(ADMIN, None)]
+    assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(ADMIN, False)]
 
 
 @dataclass
@@ -334,7 +332,7 @@ class Spy:
             raise RuntimeError("telemetry is down")
 
 
-def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegistry, tmp_path: Path) -> None:
+def test_an_unknown_name_never_reaches_the_steps(registry: ToolRegistry, tmp_path: Path) -> None:
     # Every position holds the real step but telemetry, whose commit fails so the chain log gets a line.
     name = f"secret.{SEED.replace('-', '_')}"
     seen: list[str] = []
@@ -350,23 +348,23 @@ def test_an_unknown_name_reaches_the_steps_only_as_its_digest(registry: ToolRegi
 
     digest = hashlib.sha256(name.encode()).hexdigest()
     assert len(seen) == 3 * len(OUTBOUND_AND_COMMIT)
-    assert all(name not in state for state in seen)
-    assert any(digest in state for state in seen)
+    assert all(name not in state and digest not in state for state in seen)
     assert codes_of(result) == [findings.DISPATCH_UNKNOWN_TOOL]
     assert name not in result.model_dump_json()
     assert result.provenance is not None
-    assert result.provenance.tool_sha256 == digest
+    assert result.provenance.unknown_tool is True
     assert result.provenance.tool is None
+    assert digest not in result.model_dump_json()
     [line] = (tmp_path / ".benchhand" / "logs" / "chain.log").read_text().splitlines()
     assert "tool" not in json.loads(line)
     assert name not in line
     [audit_file] = (tmp_path / ".benchhand" / "logs" / "audit").iterdir()
     [entry] = audit_file.read_text().splitlines()
-    assert name not in entry
-    assert (json.loads(entry)["tool_sha256"], json.loads(entry).get("tool")) == (digest, None)
+    assert name not in entry and digest not in entry
+    assert (json.loads(entry)["unknown_tool"], json.loads(entry).get("tool")) == (True, None)
 
 
-def test_an_unknown_name_is_digested_in_the_audit_and_the_stamp_and_never_copied(
+def test_an_unknown_name_is_marked_unknown_in_the_audit_and_the_stamp_and_never_copied(
     registry: ToolRegistry,
 ) -> None:
     recorder = Recorder()
@@ -374,9 +372,8 @@ def test_an_unknown_name_is_digested_in_the_audit_and_the_stamp_and_never_copied
 
     result = chain(registry, recorder).call(name, encoded({}), context(Surface.mcp))
 
-    digest = hashlib.sha256(name.encode()).hexdigest()
-    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [(None, digest)]
-    assert [(stamp.tool, stamp.tool_sha256) for stamp in recorder.stamps] == [(None, digest)]
+    assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(None, True)]
+    assert [(stamp.tool, stamp.unknown_tool) for stamp in recorder.stamps] == [(None, True)]
     assert name not in result.model_dump_json()
 
 
@@ -389,7 +386,7 @@ def test_arguments_one_byte_over_the_bound_are_refused_before_validation(registr
     result = chain(registry, recorder).call(READ, raw, context(Surface.mcp))
 
     assert_refused(result, recorder, findings.VALIDATION_ARGUMENTS_TOO_LARGE)
-    assert [(entry.tool, entry.tool_sha256) for entry in recorder.audit] == [(READ, None)]
+    assert [(entry.tool, entry.unknown_tool) for entry in recorder.audit] == [(READ, False)]
 
 
 def test_arguments_one_level_over_the_bound_are_refused_before_validation(registry: ToolRegistry) -> None:
