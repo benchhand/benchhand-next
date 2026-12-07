@@ -34,6 +34,7 @@ import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
     REGISTRY,
     SETTINGS_LIMIT_NOT_APPLIED,
@@ -425,16 +426,27 @@ def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
     _print_limit_findings(edge.limits.findings)
 
 
+_NOTICES = {
+    SETTINGS_PROVIDER_PIN_IGNORED: (
+        "pins a provider manifest, but the pin is no longer checked, so the entry loads as its path"
+    ),
+}
+"""The fixed text of each info notice of the loader, by its code, which the edge prints in place of the generic
+line: a pinned manifest isn't a setting that takes its default (security cut S20)."""
+
+
 def _print_load_findings(findings: Sequence[Finding]) -> None:
-    """Print each finding with a fix, then each info notice with its own message (fixed text that names only a
-    key), then one line per setting the loader couldn't use."""
-    notices = [finding for finding in findings if finding.action is None and finding.severity.value == "info"]
+    """Print each finding with a fix, then each info notice the edge knows (``_NOTICES``) in its fixed text, then
+    one line per other setting the loader couldn't use. Every line is fixed text (FR-065)."""
+    notices = [finding for finding in findings if finding.action is None and finding.code in _NOTICES]
     settings = [finding for finding in findings if finding.action is None and finding not in notices]
     for finding in findings:
         if finding.action is not None:
             _print_with_fix(finding)
     for finding in notices:
-        typer.echo(f"info {finding.code}: the {_whose(finding)} {CONFIG_FILE}: {finding.message}", err=True)
+        typer.echo(
+            f"info {finding.code}: the {_whose(finding)} {CONFIG_FILE} {_NOTICES[finding.code]}", err=True
+        )
     for finding in settings:
         typer.echo(
             f"{finding.severity.value} {finding.code}: the {_whose(finding)} {CONFIG_FILE} has a setting benchhand "

@@ -355,8 +355,11 @@ def test_a_pinned_manifest_in_the_users_file_is_reported_as_loading_by_its_path(
     status, _, err = _run_main_split(["version"], capsys)
 
     assert status == 0, err
-    assert "info settings.provider_pin_ignored: the user's benchhand.toml:" in err, err
-    assert "loads as its path" in err
+    [line] = [line for line in err.splitlines() if "settings.provider_pin_ignored" in line]
+    assert line == (
+        "info settings.provider_pin_ignored: the user's benchhand.toml pins a provider manifest, but the pin is no "
+        "longer checked, so the entry loads as its path"
+    )
     assert "takes its default" not in err
     assert str(isolated_host.parent) not in err
 
