@@ -557,7 +557,8 @@ seal the same label, merge them, and validate.
   schema change never drops it. Deleting the file at any point MUST lose no sealed bundle, record file,
   decision or log, and the next call of any operation that doesn't need the job journal MUST succeed. A keyed
   job start needs the journal and is refused while it is unavailable (spec 004, FR-025). Deleting the file
-  costs the jobs it held. Only storage resets the file (FR-041); no other service deletes or recreates it.
+  costs the jobs it held. Sidecars left without their file are moved aside before the next open, never applied
+  to the fresh file. Only storage resets the file (FR-041); no other service deletes or recreates it.
   (Source: ADR-0023 Decision 5, as ADR-0026 amends it; constitution VI.)
 - **FR-041**: A table's version is the statements its owner registers, compared in the form SQLite stores them,
   and a table is named without regard to case, as SQLite names it, so a `Jobs` table is the `jobs` table. A
@@ -568,7 +569,10 @@ seal the same label, merge them, and validate.
   `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) MUST be moved aside with its `-wal` and `-shm`,
   under the project lock and only when no other connection holds it (`BEGIN EXCLUSIVE` succeeds, or the file
   isn't a database), held until the move is done. `BEGIN EXCLUSIVE` doesn't detect a WAL-mode reader: the file
-  is then moved aside under it, and nothing is lost. A version difference never resets the file. A fresh file
+  is then moved aside under it, and nothing is lost. The file moves before its sidecars. Sidecars found without
+  their file mean a move cut short: the next open, under the open gate held exclusively, moves each one after
+  the newest kept copy that lacks it, or to a fresh kept name, before it connects. A version difference never
+  resets the file. A fresh file
   is then started, with `state.reset` naming the kept copy. A probe that stops at the first row of the old
   file's `jobs` table decides `jobs.journal_reset`, with the kept copy's name: a file that held jobs reports
   them once; one whose jobs couldn't be checked, because an error or corruption stopped the probe or the

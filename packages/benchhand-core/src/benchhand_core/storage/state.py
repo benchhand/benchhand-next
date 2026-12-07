@@ -34,7 +34,7 @@ import sqlite3
 import stat
 import time
 from collections.abc import Iterable, Iterator
-from contextlib import ExitStack, contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -645,10 +645,10 @@ def open_gate(folder: Path, operation: int, wait_s: float) -> Iterator[None]:
     """The open gate of the database in `folder`: `fcntl.flock` on a handle of the folder, waited for up to
     `wait_s`, then released.
 
-    Every opener holds it shared (`fcntl.LOCK_SH`) from its checks to its open, and a reset holds it
-    exclusively (`fcntl.LOCK_EX`) from its second diagnosis to the open of the fresh file, so no opener checks
-    or opens a name while a reset is moving it. Raises `OpenGateBusyError` past the wait, and `OSError` when the
-    folder can't be opened or locked.
+    Every opener holds it shared (`fcntl.LOCK_SH`) from its checks to its open, and a reset, or an opener that
+    finishes one cut short, holds it exclusively (`fcntl.LOCK_EX`) while it moves names and opens the fresh
+    file, so no opener checks or opens a name while a reset is moving it. Raises `OpenGateBusyError` past the
+    wait, and `OSError` when the folder can't be opened or locked.
     """
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
@@ -787,10 +787,24 @@ def _checked_connect(
     location: _Location, folder: Path, limits: StateLimits, *, gate_held: bool = False
 ) -> sqlite3.Connection:
     """Under the open gate, shared, unless the caller holds it: the file checks, then the open, so no reset
-    moves a file between them. The registry and the job journal both open through it."""
-    with nullcontext() if gate_held else _gate(location, folder, fcntl.LOCK_SH, limits):
+    moves a file between them. Sidecars left without their database are first moved aside under the gate,
+    exclusive, as finishing that move renames names another opener could be checking. The registry and the job
+    journal both open through it."""
+    if gate_held:
+        return _finished_connect(location, folder, limits)
+    with _gate(location, folder, fcntl.LOCK_SH, limits):
         _check_files(location, folder)
-        return _connected(location, folder / location.name, limits)
+        if not _orphaned_sidecars(location, folder):
+            return _connected(location, folder / location.name, limits)
+    with _gate(location, folder, fcntl.LOCK_EX, limits):
+        return _finished_connect(location, folder, limits)
+
+
+def _finished_connect(location: _Location, folder: Path, limits: StateLimits) -> sqlite3.Connection:
+    """The file checks, any move-aside cut short finished, then the open; the caller holds the gate, exclusive."""
+    _check_files(location, folder)
+    _finish_move_aside(location, folder)
+    return _connected(location, folder / location.name, limits)
 
 
 class StateConnectRefusedError(Exception):
@@ -1085,11 +1099,12 @@ def _jobs_present(connection: sqlite3.Connection) -> bool | None:
 
 def _move_aside(location: _Location, folder: Path) -> str:
     """Rename the database and each sidecar in the checked `folder` to `state.sqlite.corrupt-<UTC stamp>`, each
-    sidecar with its own suffix, and return that name. The sidecars go first, so a fresh file never meets a
-    stale one. Nothing is deleted, and a name already taken leaves the database unavailable. The caller holds
-    the project lock and the open gate, exclusive."""
+    sidecar with its own suffix, and return that name. The database goes first, so a move cut short leaves
+    sidecars without their file, which the next open moves after it (`_finish_move_aside`), and never a live
+    file without its WAL. Nothing is deleted, and a name already taken leaves the database unavailable. The
+    caller holds the project lock and the open gate, exclusive."""
     kept = f"{location.name}.corrupt-{datetime.now(UTC).strftime(_KEPT_STAMP)}"
-    suffixes = (*_SIDECAR_SUFFIXES, "")
+    suffixes = ("", *_SIDECAR_SUFFIXES)
     shown_main = location.shown(location.name)
     with _guard(location, shown_main):
         # Every destination is checked before the first rename, so a taken name moves nothing.
@@ -1100,3 +1115,35 @@ def _move_aside(location: _Location, folder: Path) -> str:
         with _guard(location, shown), suppress(FileNotFoundError):
             os.rename(folder / (location.name + suffix), folder / (kept + suffix))
     return kept
+
+
+def _orphaned_sidecars(location: _Location, folder: Path) -> tuple[str, ...]:
+    """The suffixes of the sidecars in `folder` when the database itself is absent: a move-aside cut short, or
+    a database deleted by hand (FR-040, FR-041)."""
+    if os.path.lexists(folder / location.name):
+        return ()
+    return tuple(suffix for suffix in _SIDECAR_SUFFIXES if os.path.lexists(folder / (location.name + suffix)))
+
+
+def _finish_move_aside(location: _Location, folder: Path) -> None:
+    """Move each sidecar left without its database after the newest kept copy that lacks it, so that copy is
+    whole again, or to a fresh kept name when none does. The fresh file never meets a stale sidecar, and
+    nothing is deleted. The caller has checked the entries and holds the open gate, exclusive."""
+    orphaned = _orphaned_sidecars(location, folder)
+    if not orphaned:
+        return
+    shown_main = location.shown(location.name)
+    stamped = re.compile(re.escape(location.name) + r"\.corrupt-\d{8}T\d{6}Z")
+    with _guard(location, shown_main):
+        copies = sorted((name for name in os.listdir(folder) if stamped.fullmatch(name)), reverse=True)
+    fresh = f"{location.name}.corrupt-{datetime.now(UTC).strftime(_KEPT_STAMP)}"
+    targets = {
+        suffix: next((name for name in copies if not os.path.lexists(folder / (name + suffix))), fresh)
+        for suffix in orphaned
+    }
+    # Every destination is checked before the first rename, so a taken name moves nothing.
+    if any(os.path.lexists(folder / (kept + suffix)) for suffix, kept in targets.items()):
+        raise _unavailable(location, StateUnavailableReason.io_error, shown_main)
+    for suffix, kept in targets.items():
+        with _guard(location, location.shown(location.name + suffix)), suppress(FileNotFoundError):
+            os.rename(folder / (location.name + suffix), folder / (kept + suffix))

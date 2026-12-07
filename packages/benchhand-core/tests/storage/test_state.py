@@ -325,6 +325,91 @@ def test_a_deleted_database_costs_nothing_but_a_fresh_file(project: Path, opened
     assert _database(second).connection.execute("SELECT count(*) FROM object_uses").fetchone() == (0,)
 
 
+def _wal_only_keyed_job(opened: list[StateOpening], project: Path, tmp_path: Path) -> Path:
+    """The project's database with a keyed job committed to its WAL alone: the connection closes without the
+    checkpoint that would copy it into the file."""
+    database = _database(_open(opened, project, registry=_journal_registry()))
+    database.connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+    database.connection.execute("INSERT INTO jobs VALUES ('job000000001', ?, 'queued', NULL, '{}')", (_KEY,))
+    database.close()
+    alone = tmp_path / "alone.sqlite"
+    alone.write_bytes(database.path.read_bytes())
+    connection = sqlite3.connect(alone)
+    try:
+        tables = {name for (name,) in connection.execute("SELECT name FROM sqlite_schema")}
+        assert "jobs" not in tables or connection.execute("SELECT count(*) FROM jobs").fetchone() == (0,)
+    finally:
+        connection.close()
+    return database.path
+
+
+def _open_registry(opened: list[StateOpening], project: Path) -> None:
+    opening = _open(opened, project, registry=_journal_registry())
+    assert opening.findings == ()
+    assert _database(opening).connection.execute("SELECT count(*) FROM jobs").fetchone() == (0,)
+
+
+def _open_job_journal(opened: list[StateOpening], project: Path) -> None:
+    state.connect_project_database(project, 0.2).close()
+
+
+@pytest.mark.parametrize("opener", [_open_registry, _open_job_journal], ids=["registry", "job-journal"])
+def test_the_next_open_finishes_a_move_aside_cut_short_after_the_file(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    opened: list[StateOpening],
+    opener: Callable[[list[StateOpening], Path], None],
+) -> None:
+    """PR #237 review r2, FR-041: a reset that stops after renaming the file leaves its sidecars without it. The
+    next open, by either opener, moves them after the kept file before it connects, so the kept copy is whole:
+    read with its WAL it still holds the keyed job committed only there."""
+    path = _wal_only_keyed_job(opened, project, tmp_path)
+    folder = path.parent
+    location = state._Location(project, project, (".benchhand",), "state.sqlite", None, b"")
+    real_rename = os.rename
+    renamed: list[str] = []
+
+    def cut_short(source: Path, target: Path, *args: object, **kwargs: object) -> None:
+        if renamed:
+            raise OSError(errno.EIO, "the process stopped here")
+        renamed.append(Path(source).name)
+        real_rename(source, target, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(state.os, "rename", cut_short)
+    with pytest.raises(state._Refusal):
+        state._move_aside(location, folder)
+    monkeypatch.undo()
+    assert renamed == ["state.sqlite"]
+    assert (folder / "state.sqlite-wal").exists()
+    opener(opened, project)
+    (kept,) = {name for name in _kept_copies(folder) if name.endswith("Z")}
+    assert _kept_copies(folder) == {kept, kept + "-wal", kept + "-shm"}
+    connection = sqlite3.connect(f"file:{folder / kept}?mode=ro", uri=True)
+    try:
+        assert connection.execute("SELECT claim_key FROM jobs").fetchall() == [(_KEY,)]
+    finally:
+        connection.close()
+
+
+def test_a_database_deleted_by_hand_opens_fresh_and_keeps_its_stale_sidecars(
+    project: Path, opened: list[StateOpening]
+) -> None:
+    """FR-040, FR-041: the sidecars of a database the user deleted are never applied to the fresh file. The next
+    open moves them aside under one kept name, with their bytes, and opens fresh with no finding."""
+    folder = ProjectLayout(project).machine
+    folder.mkdir()
+    for name in _SIDECARS:
+        (folder / name).write_bytes(b"stale sidecar " * 64)
+    opening = _open(opened, project)
+    assert opening.findings == ()
+    assert "object_uses" in _tables(_database(opening))
+    kept = _kept_copies(folder)
+    (stem,) = {name.removesuffix("-wal") for name in kept if name.endswith("-wal")}
+    assert kept == {stem + suffix for suffix in ("-wal", "-shm", "-journal")}
+    assert all((folder / name).read_bytes() == b"stale sidecar " * 64 for name in kept)
+
+
 # Kept and disposable tables, and a reset on confirmed corruption only (FR-040, FR-041).
 
 _KEY = "sweep:LMP-0003:7f1c"
@@ -1070,7 +1155,7 @@ def test_a_reset_holds_the_project_lock_and_the_open_gate_exclusively(
     project: Path, monkeypatch: pytest.MonkeyPatch, opened: list[StateOpening]
 ) -> None:
     """While a reset moves names aside it holds the project lock, no opener can take even the shared gate, and
-    the sidecars go before the file. Each is renamed, never unlinked, so the kept copy holds the old bytes."""
+    the file goes before its sidecars. Each is renamed, never unlinked, so the kept copy holds the old bytes."""
     path = ProjectLayout(project).state_database
     path.parent.mkdir()
     _torn(path)
@@ -1097,8 +1182,8 @@ def test_a_reset_holds_the_project_lock_and_the_open_gate_exclusively(
     assert _codes(opening) == _TORN_RESET
     assert lock_free == [False] * 4
     assert shared_refused == [True] * 4
-    # The sidecars go first, so no moment has a sidecar without the file it belongs to.
-    assert moved == [*_SIDECARS, "state.sqlite"]
+    # The file goes first, so a move cut short leaves sidecars without a file, never a live file without its WAL.
+    assert moved == ["state.sqlite", *_SIDECARS]
     assert _project_lock_free(project) and not _gate_shared_refused(project)
     (kept,) = {name for name in _kept_copies(path.parent) if name.endswith("Z")}
     assert (path.parent / kept).read_bytes() == b"not a database, torn mid-write " * 64
