@@ -144,6 +144,8 @@ Expected:
   call succeeds (SC-006).
 - A disposable table whose version differs is dropped and recreated on its own; the `jobs` rows and the other
   tables stay (FR-041). The registry has no `leases` table (FR-043).
+- A `jobs` table whose statements differ is never dropped: the open refuses with `state.kept_table_changed`,
+  and the file stays in place (FR-041).
 - A file with confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails
   twice) is moved aside with its `-wal` and `-shm`, only under the project lock and when no other connection
   holds it. A fresh file starts, `state.reset` names the kept copy as info, and the jobs held only in the old

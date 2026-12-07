@@ -13,8 +13,9 @@ never changes, so the old entry keeps the key it was started with (critique C1).
 entry, and every read validates it again. A row that fails a read rule, its bytes undecodable included, is
 unverifiable: it is reported by its rule and left as written (FR-016).
 
-The journal is disposable (FR-007). A durable failure (a folder that can't be created, a read-only, torn or
-unsafe file, a schema mismatch) turns it off for the session, with the reason. Contention, the writer busy or
+The journal can be lost (FR-007), though its table is kept: a schema change never drops it (spec 003 FR-040). A
+durable failure (a folder that can't be created, a read-only, torn or unsafe file, a schema mismatch) turns it
+off for the session, with the reason. Contention, the writer busy or
 locked past `writer_wait_ms`, and any other failed write keep it on: a failed `write` waits in a first-in,
 first-out queue, and every later call writes the queue first, in order (FR-008, critique C5). A call that would
 write while the queue can't be written raises `JournalBusy` instead of overtaking it.
@@ -62,7 +63,9 @@ JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.
 _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
 _JOB_ID_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobId"
 
-# The table as spec 003's registry takes it (its FR-043), so the swap registers this definition unchanged.
+# The table as spec 003's registry takes it (its FR-043), so the swap registers this definition unchanged. It is
+# kept: a schema change never drops it, and a reset of a file that held jobs reports them as `jobs.journal_reset`
+# (FR-010).
 JOBS_TABLE = TableSchema(
     "jobs",
     (
@@ -70,6 +73,7 @@ JOBS_TABLE = TableSchema(
         " status TEXT NOT NULL, finished_at TEXT, entry TEXT NOT NULL) STRICT",
         "CREATE INDEX jobs_finished ON jobs (status, finished_at)",
     ),
+    kept=True,
 )
 # A STRICT table refuses a value of another storage type, such as a BLOB claim beside a TEXT one, which UNIQUE
 # and every lookup would treat as a different key. SQLite has it since 3.37.0.
