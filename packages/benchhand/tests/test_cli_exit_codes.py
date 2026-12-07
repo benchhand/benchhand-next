@@ -612,7 +612,7 @@ def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
             "project", "[flow]\nmax_issues = 37\n", "flow.max_issues", id="project lowers a moved limit"
         ),
         pytest.param(
-            "user", "[doctor]\nprobe_timeout_s = 3\n", "doctor.probe_timeout_s", id="user lowers a 009 limit"
+            "user", "[audit]\nretention_days = 3\n", "audit.retention_days", id="user lowers an audit limit"
         ),
     ],
 )

@@ -18,11 +18,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitGetInput",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "input_schema": "config.get.input.schema.json",
       "output_schema": "config.get.output.schema.json"
@@ -45,11 +45,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitListInput",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "input_schema": "config.list.input.schema.json",
       "output_schema": "config.list.output.schema.json"
@@ -72,11 +72,11 @@
       },
       "input": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitSetInput",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "input_schema": "config.set.input.schema.json",
       "output_schema": "config.set.output.schema.json"

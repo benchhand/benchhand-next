@@ -383,17 +383,15 @@ imports change when `cli.py` becomes a package.
   | `setup.download_timeout_s` | 1,800 (30 minutes) | 28,800 (8 hours) | FR-068 |
   | `setup.download_max_bytes` | 2 GiB | 32 GiB | FR-068 |
 
-  Superseded by ADR-0026; see FR-077: `doctor.probe_max_output_bytes` (64 KiB), `setup.extract_max_bytes`
-  (8 GiB) and `setup.extract_max_entries` (200,000) are fixed constants, and `rules.max_walk_entries`,
-  `rules.max_walk_depth` and `rules.max_lists` are removed. Each of those keys is retired and gives
-  `settings.retired_key`. The earlier table listed all nine entries, each with "Project may raise: no", and
-  is kept in the history of this file.
+  Superseded by ADR-0026 and security cut S24; see FR-077: all nine keys of this spec, `doctor.probe_timeout_s`,
+  `doctor.probe_max_output_bytes`, `setup.download_timeout_s`, `setup.download_max_bytes`,
+  `setup.extract_max_bytes`, `setup.extract_max_entries`, `rules.max_walk_entries`, `rules.max_walk_depth` and
+  `rules.max_lists`, are retired keys that give `settings.retired_key`. The six `doctor.*` and `setup.*` bounds are
+  fixed constants in `benchhand_core.env.limits`, each at its old default, and the `rules.*` walk has no bound
+  (FR-069). The registry holds none of them, so the table above and its ceilings are
+  kept as history. An earlier table listed all nine entries, each with "Project may raise: no".
 
-  A check that declares a smaller probe limit keeps it, under FR-066. Precedence is plain within the ceiling
-  (FR-074).
-
-  Each of the three has a minimum of 1, held by the config contract. The registry
-  holds the ceilings. A lower value only refuses sooner.
+  A check that declares a smaller probe limit keeps it, under FR-066.
 - **Rationale**: FR-071 to FR-077. The resolution keeps each layer's findings apart, so `doctor` can name the
   file and the line of a refused value.
 - **Alternatives**: pydantic-settings' sources, rejected in ADR-0024; a `[limits]` table of its own, which

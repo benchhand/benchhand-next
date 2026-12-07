@@ -31,7 +31,7 @@ class LimitGetInput(ContractModel):
     )
     name: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$")]
     """
-    A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s
+    A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
     """
 
 
@@ -55,7 +55,7 @@ class LimitSetInput(ContractModel):
     )
     name: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$")]
     """
-    A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s
+    A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
     """
     value: int
     """
@@ -104,7 +104,7 @@ class LimitReport(ContractModel):
     )
     name: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$")]
     """
-    A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s
+    A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s
     """
     owner: Annotated[str, Field(min_length=1)]
     """

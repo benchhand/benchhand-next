@@ -32,7 +32,7 @@ One registered limit and its value in force (FR-071 to FR-075). minimum is at mo
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s |
+| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s |
 | `owner` | `string` | yes | The spec that registered the limit, such as 009 |
 | `value` | `integer` | yes | The value in force |
 | `default` | `integer` | yes | The entry's default, from its owner's settings model |
@@ -48,7 +48,7 @@ The arguments of config.get, which benchhand config get runs
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s |
+| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s |
 
 ### `LimitSetInput`
 
@@ -56,7 +56,7 @@ The arguments of config.set, which benchhand config set runs. The body checks va
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as doctor.probe_timeout_s |
+| `name` | `string` | yes | A limit's name, `<table>.<field>` in benchhand.toml, such as providers.hook_timeout_s |
 | `value` | `integer` | yes | The value to write |
 | `target` | `enum user\|project` | yes | The file to write: the user's benchhand.toml, or with --project DIR that project's |
 

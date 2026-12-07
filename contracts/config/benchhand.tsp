@@ -19,20 +19,11 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.11.0")
+@extension("x-version", "0.12.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
   providers?: Provider.Settings.ProviderSettings;
-
-  /** The doctor table, the bounds of each probe a doctor check runs (spec 009, FR-066) */
-  doctor?: DoctorSettings;
-
-  /** The setup table, the bounds of the managed download and its extraction (spec 009, FR-068) */
-  setup?: SetupSettings;
-
-  /** The rules table, the bounds of the walk that rules compile makes for rule lists (spec 009, FR-069) */
-  rules?: RulesSettings;
 
   /** The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19) */
   flow?: FlowSettings;
@@ -54,51 +45,6 @@ model BenchhandConfig {
 
   /** The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) */
   audit?: Tool.Audit.AuditSettings;
-}
-
-/** The doctor table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077) */
-model DoctorSettings {
-  /** How long one probe a doctor check runs may take, in seconds. A check that declares a smaller value keeps it (FR-066) */
-  @minValue(1)
-  probe_timeout_s?: integer = 5;
-
-  /** The most output one probe may give, in bytes. A check that declares a smaller value keeps it (FR-066) */
-  @minValue(1)
-  probe_max_output_bytes?: integer = 65536;
-}
-
-/** The setup table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077) */
-model SetupSettings {
-  /** How long the managed download may take, in seconds (FR-068) */
-  @minValue(1)
-  download_timeout_s?: integer = 1800;
-
-  /** The most bytes the managed download may fetch (FR-068) */
-  @minValue(1)
-  download_max_bytes?: integer = 2147483648;
-
-  /** The most bytes the extraction of a download may write (FR-068) */
-  @minValue(1)
-  extract_max_bytes?: integer = 8589934592;
-
-  /** The most archive entries the extraction of a download may write (FR-068) */
-  @minValue(1)
-  extract_max_entries?: integer = 200000;
-}
-
-/** The rules table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; FR-077) */
-model RulesSettings {
-  /** The most directory entries the walk of rules compile may visit under its root (FR-069) */
-  @minValue(1)
-  max_walk_entries?: integer = 10000;
-
-  /** How many levels below its root the walk of rules compile may descend (FR-069) */
-  @minValue(1)
-  max_walk_depth?: integer = 32;
-
-  /** The most rule lists one run of rules compile may compile (FR-069) */
-  @minValue(1)
-  max_lists?: integer = 256;
 }
 
 /** The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19) */
@@ -182,9 +128,6 @@ model ChainSettings {
       ],
       timeouts: #{ `solver/solve`: 1800 },
     },
-    doctor: #{ probe_timeout_s: 10 },
-    setup: #{ download_timeout_s: 3600, extract_max_entries: 100000 },
-    rules: #{ max_walk_depth: 16 },
     flow: #{ max_issues: 50, excerpt_max_chars: 400 },
     record: #{ quote_max_chars: 200 },
     audit: #{ retention_days: 60 },

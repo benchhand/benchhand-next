@@ -150,6 +150,12 @@ ignore_names = [
   "MAX_OUTPUT_BYTES",
   "MAX_ERROR_BYTES",
   "MAX_AUTHORED_TEXT_BYTES",
+  # Spec 009's download and extraction bounds (benchhand_core/env/limits.py, FR-068); the managed download reads
+  # them once it is built, and ADR-0024 records their fixed values.
+  "DOWNLOAD_TIMEOUT_S",
+  "DOWNLOAD_MAX_BYTES",
+  "EXTRACT_MAX_BYTES",
+  "EXTRACT_MAX_ENTRIES",
 ]
 
 [tool.coverage.run]
