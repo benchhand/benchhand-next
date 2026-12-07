@@ -1538,33 +1538,46 @@ SOURCES = "design/manufacturing/sources"
 
 @pytest.fixture
 def surrogate_listing(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """A listing seam for a name that is no strict UTF-8: a POSIX file system decodes such a name to a lone
-    surrogate, and macOS refuses to create one. Returns the setter of what the sources walk lists extra."""
+    """A listing seam for names a file system will not hold: a POSIX file system decodes a name that is no
+    strict UTF-8 to a lone surrogate, and macOS refuses to create that, or a U+FDD0 name. Returns what the
+    sources walk lists extra: `names` and `folders` in the folder `parent` names (the sources folder itself
+    when it is empty; else a folder of that name below it, which the real folder does not hold)."""
     real_walk = os.walk
-    extra: dict[str, list[str]] = {"names": [], "folders": []}
+    extra: dict[str, Any] = {"names": [], "folders": [], "parent": ""}
 
     def walk(top: Any, *args: Any, **kwargs: Any) -> Any:
         for directory, folders, names in real_walk(top, *args, **kwargs):
-            if Path(directory).as_posix().endswith(SOURCES):
-                folders += extra["folders"]
-                names = [*names, *extra["names"]]
-            yield directory, folders, names
+            if not Path(directory).as_posix().endswith(SOURCES):
+                yield directory, folders, names
+            elif not extra["parent"]:
+                yield directory, [*folders, *extra["folders"]], [*names, *extra["names"]]
+            else:
+                listed = [*folders, extra["parent"]]
+                yield directory, listed, names
+                if extra["parent"] in listed:
+                    yield f"{directory}/{extra['parent']}", list(extra["folders"]), list(extra["names"])
 
     monkeypatch.setattr(os, "walk", walk)
     return extra
 
 
+UNSAFE_NAME_REASON = "A source file or folder has a name that is not valid UTF-8; rename it."
+
+
+@pytest.mark.parametrize("parent", ["", "folder-\ufdd0"])
 @pytest.mark.parametrize("kind", ["names", "folders"])
 def test_a_source_name_that_is_no_strict_utf8_refuses_the_acceptance_digest_on_both_paths(
-    built: tuple[Path, str], surrogate_listing: dict[str, list[str]], kind: str
+    built: tuple[Path, str], surrogate_listing: dict[str, Any], kind: str, parent: str
 ) -> None:
     """bhn-xot0: assess() refuses the acceptance, and version_digest refuses, instead of assess() raising
-    while version_digest refuses; the refusal names no part of the file name."""
+    while version_digest refuses; the refusal is the one fixed text, with no part of the file name or of the
+    parent folder (a U+FDD0 folder name is no I-JSON either)."""
     root, _ = built
     (root / SOURCES).mkdir(parents=True, exist_ok=True)
     (root / SOURCES / "datasheet.pdf").write_bytes(b"datasheet")
+    surrogate_listing["parent"] = parent
     surrogate_listing[kind].append("secret-\udcff.pdf")
     acceptance = run(root)["acceptance"]
     assert acceptance["status"] == "refused"
-    assert "secret" not in acceptance["reason"]
+    assert acceptance["reason"] == UNSAFE_NAME_REASON
     assert version_digest(root, load_record(root), "v1").refusal is DigestRefusal.UNFORMED

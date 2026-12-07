@@ -5,16 +5,16 @@
 """The one rule for a file or folder name the evidence reader reads from a directory listing (bhn-xot0).
 
 A name is safe when it encodes as strict UTF-8. A POSIX name that is not UTF-8 decodes to a lone surrogate,
-which no finding, refusal reason or digest can carry (I-JSON). A refusal shows `UNSAFE_NAME` in its place,
-never part of the name.
+which no finding, refusal reason or digest can carry (I-JSON). A refusal gives the fixed `UNSAFE_PROBLEM`,
+never part of the name or its parent path.
 
 PR #218 (bhn-5pc7) defines its own `safe_name` for check bundle folders. When it is shrunk, it should import
 `safe_name` from here, so there is one rule."""
 
 from __future__ import annotations
 
-UNSAFE_NAME = "<a name that is no project path>"
-"""What a refusal shows for a name `safe_name` refuses."""
+UNSAFE_PROBLEM = "A source file or folder has a name that is not valid UTF-8; rename it."
+"""The whole refusal reason for a name `safe_name` refuses."""
 
 
 def safe_name(name: str) -> bool:
