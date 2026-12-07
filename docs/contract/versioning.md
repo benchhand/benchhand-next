@@ -47,7 +47,12 @@ A variant is kept only if the schema rejects it, so every `invalid` entry is kno
 3. **Drift.** The generator writes every output into a temporary directory, and the check fails if any file there is missing from the tree, differs from it, or is absent while the tree has it. Fix it with `just contracts` and commit the result.
 4. **Breaking changes.** Each published schema is compared with its version at the release tag, which is the nearest `v*` tag reachable from `HEAD`. With no such tag, the check prints that it is skipping and passes. `python -m contracts_gen breaking --base <rev>` compares with another revision.
 
-CI also runs `just contracts-drift`: it regenerates in place and fails if `git status --porcelain` lists a generated file.
+5. **Version bumps.** `python -m contracts_gen bump` compares each published schema with its version at the merge base of the base branch and `HEAD`. The base is `origin/$GITHUB_BASE_REF` in a pull request run and `origin/main` otherwise; `--base <rev>` names another. It uses the classification of the breaking-change check (step 4), and reports each of these by contract, with the bump it needs:
+   - The schema changed, annotations included, but `x-version` did not, and a release tag contains that version. A version that no reachable `v[0-9]*` or `rc/v*` tag holds is unreleased, so a branch may edit it in place. The gate needs the tags only for such an edit, and with none visible it fails and says to run `git fetch --tags`.
+   - The bump is lower than the change needs, or the version went down. A description-only change needs a patch bump, an additive change a minor bump, and a breaking change a major bump from 1.0. While the contract is at 0.x, a breaking change needs a minor bump (semver §4; ADR-0026, cut 13).
+   - A bumped contract, or a new one, has no history sentence: no paragraph of this file names the contract, with or without `.schema.json`, and its new version.
+
+CI also runs `just contracts-drift`: it regenerates in place and fails if `git status --porcelain` lists a generated file, then runs the version-bump gate. The `check` job runs the gate through `just contracts-check`.
 
 The tools are pinned: TypeSpec (`@typespec/compiler` and `@typespec/json-schema` 1.18.0) and the Sourcemeta JSON Schema CLI (`@sourcemeta/jsonschema` 17.3.3) in `contracts/package.json`, and the Python and UI generators as listed above.
 
@@ -419,7 +424,11 @@ The same version adds the optional `identity` group (spec 005, FR-023 to FR-026)
 
 - A breaking change needs a higher major `x-version` than the schema had at the release tag, for example `1.4.0` to `2.0.0`. The check passes a schema whose major version went up, whatever else changed.
 - A 0.x schema announces a breaking change with a higher minor version, for example `0.2.0` to `0.3.0` (semver §4; ADR-0026, cut 13). No contract moves to `1.0.0` while benchhand is pre-release. The check passes a 0.x schema whose minor version went up, and a patch bump doesn't announce a break.
-- An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The check doesn't enforce minor and patch bumps.
+- An additive change raises the minor version. A fix that changes no accepted instance, for example a description, raises the patch version. The version-bump gate (Drift check, step 5) enforces both.
+
+Superseded by bhn-3muc.3 (the last sentence of the bullet above).
+
+History: the bullet used to end "The check doesn't enforce minor and patch bumps."
 
 ## Provisional contracts
 

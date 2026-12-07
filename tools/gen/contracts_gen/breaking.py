@@ -154,8 +154,8 @@ _NO_SCOPE = Scope({}, "")
 
 def last_release_tag(repo_root: Path) -> str | None:
     """The nearest ``v*`` tag reachable from HEAD, or ``None`` when there is none."""
-    _git(repo_root, "rev-parse", "--verify", "HEAD")  # not a repository is an error, not "no tag"
-    result = _git(
+    git_output(repo_root, "rev-parse", "--verify", "HEAD")  # not a repository is an error, not "no tag"
+    result = git_output(
         repo_root, "describe", "--tags", "--abbrev=0", f"--match={RELEASE_TAG_PATTERN}", check=False
     )
     return result.strip() or None
@@ -164,7 +164,7 @@ def last_release_tag(repo_root: Path) -> str | None:
 def check_against(repo_root: Path, base: str) -> list[ContractReport]:
     """Compare the published contracts in the working tree with those at git revision ``base``."""
     new = {contract.rel_path: contract.schema for contract in load_contracts(repo_root / SCHEMAS_OUT)}
-    return compare_contracts(_contracts_at(repo_root, base), new)
+    return compare_contracts(contracts_at(repo_root, base), new)
 
 
 def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[ContractReport]:
@@ -818,17 +818,22 @@ def _escape(token: str) -> str:
     return token.replace("~", "~0").replace("/", "~1")
 
 
-def _contracts_at(repo_root: Path, revision: str) -> dict[str, dict[str, Any]]:
-    listing = _git(repo_root, "ls-tree", "-r", "--name-only", revision, "--", f"{SCHEMAS_OUT}/")
+def semantically_equal(old: Any, new: Any) -> bool:
+    """Whether two schemas differ at most in annotations, so that they accept the same instances."""
+    return _same(_semantic(old), _semantic(new))
+
+
+def contracts_at(repo_root: Path, revision: str) -> dict[str, dict[str, Any]]:
+    listing = git_output(repo_root, "ls-tree", "-r", "--name-only", revision, "--", f"{SCHEMAS_OUT}/")
     contracts = {}
     for path in listing.splitlines():
         if path.endswith(SCHEMA_SUFFIX):
             rel_path = path.removeprefix(f"{SCHEMAS_OUT}/")
-            contracts[rel_path] = json.loads(_git(repo_root, "show", f"{revision}:{path}"))
+            contracts[rel_path] = json.loads(git_output(repo_root, "show", f"{revision}:{path}"))
     return contracts
 
 
-def _git(repo_root: Path, *args: str, check: bool = True) -> str:
+def git_output(repo_root: Path, *args: str, check: bool = True) -> str:
     result = subprocess.run(["git", *args], cwd=repo_root, capture_output=True, text=True, check=False)
     if check and result.returncode != 0:
         raise GitError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
