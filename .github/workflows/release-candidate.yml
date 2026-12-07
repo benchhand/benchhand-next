@@ -345,7 +345,9 @@ jobs:
           fi
           existing="$(sed '/^<!-- benchhand:install-notes -->$/,/^<!-- \/benchhand:install-notes -->$/d' <<< "${existing}")"
           { printf '%s\n\n' "${existing}"; cat notes.md; } > body.md
-          adopted="$(gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -F body=@body.md --jq '"\(.tag_name) \(.draft)"')"
+          # tag_name goes with the body: a PATCH of a draft without it detaches the draft from its tag
+          # (tag_name comes back as untagged-<hash>), as rc.2's first run found (run 47766328059).
+          adopted="$(gh api -X PATCH "repos/${GH_REPO}/releases/${id}" -f tag_name="${TAG}" -F body=@body.md --jq '"\(.tag_name) \(.draft)"')"
           if [ "${adopted}" != "${TAG} true" ]; then
             echo "::error::adding the notes to release ${id} returned ${adopted}"
             exit 1

@@ -614,6 +614,7 @@ def test_the_draft_step_adopts_release_pleases_draft_and_appends_the_install_poi
     assert output(tmp_path) == f"id={RUN_ID}\n"
     [patch] = writes(calls)
     assert BY_RUN_ID in patch and "PATCH" in patch and "body=@body.md" in patch
+    assert f"tag_name={RUN_TAG}" in patch  # a PATCH of a draft without its tag name loses the tag
     assert (tmp_path / "body.md").read_text(encoding="utf-8") == f"{CHANGELOG}\n\n{NOTES}"
     assert not (bin_dir / "sleeps").exists()
 
