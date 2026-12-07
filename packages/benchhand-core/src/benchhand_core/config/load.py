@@ -663,10 +663,9 @@ def _problems(violation: ContractViolation, data: dict[str, Any]) -> list[_Probl
     parts = _key_path(violation.pointer, data)
     location, _, keyword = violation.schema_path.rpartition("/")
     owner = _value_at(data, parts)
-    if location.endswith("/propertyNames") and isinstance(owner, dict):
-        bad = [key for key in owner if violations(location, key)]
+    if location.endswith("/propertyNames"):  # The pointer is the key's own, not the table's.
         expected = "is not a valid key here: a key " + _expected(keyword, _schema_node(location))
-        return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), expected) for key in bad]
+        return [_Problem(SETTINGS_UNKNOWN_KEY, parts, expected)]
     if keyword == "additionalProperties" and isinstance(owner, dict):
         unknown = [key for key in owner if _is_additional(location, key, owner[key])]
         if unknown:

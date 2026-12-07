@@ -461,15 +461,36 @@ def _schema_files(directory: Traversable) -> Iterable[Traversable]:
 
 
 def _violation(schema_id: str, error: ValidationError, catalog: _Catalog) -> ContractViolation:
+    schema_path = _keyword_location(error, catalog)
+    names_a_key = _judges_a_key(error)
     violation = ContractViolation(
         schema_id=schema_id,
-        pointer=json_pointer(error.absolute_path),
-        schema_path=_keyword_location(error, catalog),
+        pointer=json_pointer([*error.absolute_path, error.instance] if names_a_key else error.absolute_path),
+        schema_path=schema_path,
         message=error.message,
         missing=_missing_property(error),
     )
-    violation.quote = quoted(error.instance)
+    # A key is named by the pointer, and a URL field's value can hold userinfo: neither is quoted.
+    if not names_a_key and not schema_path.startswith(_URL_SCHEMA):
+        violation.quote = quoted(error.instance)
     return violation
+
+
+_URL_SCHEMA = "https://benchhand.github.io/benchhand/contracts/common/url.schema.json#/"
+"""The start of the ``schema_path`` of a violation of the shared URL type (``contracts/common/url.tsp``), which
+refuses userinfo. Every URL field of every contract is a ``$ref`` to it, so this one marker covers them all."""
+
+_USER_NAMED = frozenset({"properties", "patternProperties", "$defs", "dependentSchemas"})
+
+
+def _judges_a_key(error: ValidationError) -> bool:
+    """Whether ``error`` is of a ``propertyNames`` schema, which jsonschema runs on each key of an object with no
+    path to the key, so the instance is the key and the path is the object's."""
+    path = list(error.absolute_schema_path)
+    return any(
+        keyword == "propertyNames" and (index == 0 or path[index - 1] not in _USER_NAMED)
+        for index, keyword in enumerate(path)
+    )
 
 
 def _missing_property(error: ValidationError) -> str | None:
@@ -522,17 +543,32 @@ def _index_schema(node: Any, location: str, locations: dict[int, str]) -> None:
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
 
-def json_pointer(parts: Iterable[str | int]) -> str:
+def json_pointer(parts: Iterable[object]) -> str:
     """The JSON pointer (RFC 6901) of ``parts``, the keys and indices from an instance's root; ``""`` for none. A
-    lone surrogate in a key is written as U+FFFD, so the pointer is I-JSON text that a finding can carry."""
-    text = "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
-    return _SURROGATE.sub("\ufffd", text)
+    part that can't be written as I-JSON text, a key that holds a lone surrogate or isn't a string, ends the
+    pointer before it, at the object that holds the key: the pointer never names a member the instance lacks."""
+    text = ""
+    for part in parts:
+        if type(part) is int:
+            text += f"/{part}"
+        elif isinstance(part, str) and not _SURROGATE.search(part):
+            text += "/" + part.replace("~", "~0").replace("/", "~1")
+        else:
+            break
+    return text
 
 
 def quoted(value: Any) -> str | None:
     """``value`` as JSON text cut to ``QUOTE_MAX_CHARS``, ending in ``…`` when cut, for a finding to quote; None for
-    an object or an array, which a finding never quotes whole (spec 005, FR-082)."""
+    an object or an array, which a finding never quotes whole (spec 005, FR-082), and for a value that can't be
+    written, such as an integer too long for Python to print. It never raises and does work in proportion to
+    ``QUOTE_MAX_CHARS``, not to the size of ``value``."""
     if isinstance(value, dict | list | tuple):
         return None
-    text = json.dumps(value, ensure_ascii=False, default=str)
+    try:
+        if isinstance(value, str):
+            value = value[: QUOTE_MAX_CHARS + 1]  # Each character is at least one in the JSON text.
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    except (ValueError, OverflowError, RecursionError):
+        return None
     return text if len(text) <= QUOTE_MAX_CHARS else text[: QUOTE_MAX_CHARS - 1] + "…"

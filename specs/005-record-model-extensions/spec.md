@@ -833,7 +833,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 
   (Source: security review S2; ADR-0026.)
 - **FR-082**: A finding MUST name a field by its location. It MAY quote a rejected scalar value, cut to the
-  quote bound. It MUST NOT quote a whole object or array. There is no credential-name exception and no `record.url_credentials` warning (owner, item 62:
+  quote bound. It MUST NOT quote a whole object or array, or a value in a URL field, whose refusal names the
+  field by its pointer and the rule by its location. There is no credential-name exception and no `record.url_credentials` warning (owner, item 62:
   gitleaks covers secrets in git). A refused recording MUST persist nothing of its input (FR-006). Every answer
   of the profile input is typed by its field, as an enum, a boolean or a number, and the decision id has its
   pattern, so the input holds no free text. A string where a field takes none MUST refuse the recording at

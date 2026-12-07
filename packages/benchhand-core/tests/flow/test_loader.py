@@ -132,6 +132,14 @@ def test_a_duplicate_key_is_refused_with_its_location(flow_folder: Path) -> None
     _located(issue, "flow.yaml", "/gates/3/stage", (line + 1, 5))
 
 
+def test_a_duplicate_key_that_cannot_be_written_as_i_json_is_refused_at_its_object(flow_folder: Path) -> None:
+    pair = '    "\\uD800": a\n    "\\uD800": b\n'
+    text = _seed(flow_folder, "flow.yaml", "    stage: release\n", f"    stage: release\n{pair}")
+    issue = next(found for found in _load(flow_folder).issues if found.code == loader.DUPLICATE_KEY)
+    line, _ = _where(text, pair)
+    _located(issue, "flow.yaml", "/gates/3", (line + 1, 5))
+
+
 def test_a_duplicate_key_leaves_the_rest_of_the_file_checked(flow_folder: Path) -> None:
     _seed(flow_folder, "flow.yaml", "    stage: release\n", "    stage: release\n    stage: release\n")
     _seed(flow_folder, "flow.yaml", "guard: record.use_case.present}", "guard: record.use_case.present &&}")

@@ -101,13 +101,24 @@ def test_every_wrapper_is_checked_hides_its_input_and_revalidates() -> None:
 
 def test_a_schema_refusal_names_the_real_pointer_and_quotes_a_rejected_scalar() -> None:
     manifest: dict[str, Any] = _manifest() | {"timeouts": {"example-key": -1}}
-    manifest["environment"]["addons"][0]["url"] = PLACEHOLDER
     with pytest.raises(ContractRefusal) as refused:
         ProviderManifest.model_validate(manifest)
     assert [(error["pointer"], error["rule"], error["quote"]) for error in refused.value.errors()] == [
-        ("/environment/addons/0/url", f'pattern: "{PLACEHOLDER}"', f'"{PLACEHOLDER}"'),
         ("/timeouts/example-key", "minimum: -1", "-1"),
     ]
+
+
+def test_a_url_field_is_refused_at_its_pointer_without_quoting_the_value() -> None:
+    """The shared URL type refuses userinfo, so a refused URL is never quoted, whatever it holds."""
+    manifest: dict[str, Any] = _manifest()
+    manifest["environment"]["addons"][0]["url"] = "https://user:example@host.invalid/"
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(manifest)
+    assert [(error["pointer"], error["rule"], error["quote"]) for error in refused.value.errors()] == [
+        ("/environment/addons/0/url", "pattern", None)
+    ]
+    shown = (str(refused.value), repr(refused.value.errors()), refused.value.json())
+    assert not any("user:example" in text or "host.invalid" in text for text in shown)
 
 
 def test_a_schema_refusal_never_quotes_a_rejected_object_or_array() -> None:
@@ -137,11 +148,10 @@ def test_a_refusal_raised_while_the_caller_handles_an_exception_shows_none_of_it
 
 
 def test_a_schema_refusal_from_json_text_or_keywords_quotes_the_rejected_scalar() -> None:
-    manifest = _manifest()
-    manifest["environment"]["addons"][0]["url"] = PLACEHOLDER
+    manifest = _manifest() | {"timeouts": {"example-key": -1}}
     with pytest.raises(ContractRefusal) as from_json:
         ProviderManifest.model_validate_json(json.dumps(manifest))
-    assert [error["quote"] for error in from_json.value.errors()] == [f'"{PLACEHOLDER}"']
+    assert [error["quote"] for error in from_json.value.errors()] == ["-1"]
     with pytest.raises(ContractRefusal) as from_keywords:
         Finding(code="record.schema", severity=Severity.error, message="bad", path=f"../{PLACEHOLDER}")
     assert [(error["pointer"], error["quote"]) for error in from_keywords.value.errors()] == [

@@ -102,10 +102,10 @@ def profile_digest(manifest: JsonValue, path: str, max_json_depth: int = MAX_JSO
 @dataclass(frozen=True)
 class _Member:
     """A value met on the scan: its path, whether it is an object member and under which key, and its nesting
-    level, counted in containers. A key that isn't an ASCII string is ``*`` in ``parts``: a pointer would read
-    an integer key as an array index, and the finding keeps to the subset it refuses."""
+    level, counted in containers. A key that isn't a string is None in ``parts``, which ends the pointer at its
+    object: a pointer would read an integer key as an array index."""
 
-    parts: tuple[str | int, ...]
+    parts: tuple[str | int | None, ...]
     has_key: bool
     key: object
     value: object
@@ -174,9 +174,10 @@ def _children(member: _Member) -> list[_Member]:
     return []
 
 
-def _segment(key: object) -> str:
-    """``key`` as a pointer segment; a key outside the subset, which the finding refuses, is ``*``."""
-    return key if type(key) is str and key.isascii() else "*"
+def _segment(key: object) -> str | None:
+    """``key`` as a pointer segment, exactly as the manifest spells it. A key that isn't a string is None, which
+    ends the pointer at the object that holds it (``json_pointer``); no member name is made up."""
+    return key if type(key) is str else None
 
 
 def _key_outside_subset(member: _Member) -> _Outside | None:

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
 from pathlib import Path
@@ -31,7 +31,6 @@ from benchhand_contracts.models.envelope.envelope_schema import (
 )
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildParams
 from benchhand_contracts.models.tool.descriptor_schema import BenchhandToolDescriptorProvisional
-from benchhand_contracts.validation import json_pointer
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -68,6 +67,13 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 from .conftest import CONTRACTS, assert_findings_match_contract, encoded, no_argument_schemas, tool_descriptor
+
+
+def json_pointer(parts: Sequence[str | int]) -> str:
+    """The expected pointer of ``parts``, written out here so a test asserts the pointer and not the helper that
+    builds it. Every key these tests use is plain text."""
+    return "".join(f"/{part}" for part in parts)
+
 
 ENVELOPE_TOOL = "stand_in.envelope"
 DESCRIPTOR_TOOL = "stand_in.descriptor"

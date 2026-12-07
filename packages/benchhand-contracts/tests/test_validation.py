@@ -440,6 +440,39 @@ def test_a_pointer_names_every_key_as_the_instance_holds_it() -> None:
     assert (found.pointer, found.quote) == ("/example~0key~1x/n", '"example-value"')
 
 
-def test_json_pointer_writes_a_lone_surrogate_in_a_key_as_the_replacement_character() -> None:
+def test_a_lone_surrogate_in_a_key_is_refused_at_the_object_that_holds_it() -> None:
     (found,) = violations(f"{CONTRACTS}record/common.schema.json", {"k\ud800": 1})
-    assert (found.pointer, found.message) == ("/k\ufffd", validation.I_JSON_RULE)
+    assert (found.pointer, found.message) == ("", validation.I_JSON_RULE)
+    (nested,) = violations(f"{CONTRACTS}record/common.schema.json", {"a": [{"k\ud800": 1}]})
+    assert nested.pointer == "/a/0"
+
+
+def test_json_pointer_keeps_every_key_that_can_be_written_and_stops_before_one_that_can_not() -> None:
+    assert validation.json_pointer(["café", "a~b/c", 3]) == "/café/a~0b~1c/3"
+    assert validation.json_pointer(["a", "k\ud800", "b"]) == "/a"
+    assert validation.json_pointer(["a", None, "b"]) == "/a"
+
+
+def test_a_refused_url_is_named_by_its_pointer_and_never_quoted() -> None:
+    """The shared URL type refuses userinfo, so no value of that type is quoted, a refused URL or any other."""
+    url_field = f"{CONTRACTS}record/common.schema.json#/$defs/public_url"
+    for rejected in ("https://user:example@host.invalid/", "example-value", 7):
+        found = violations(url_field, rejected)
+        assert found
+        for violation in found:
+            assert (violation.pointer, violation.quote) == ("", None)
+            assert violation.schema_path.startswith(f"{CONTRACTS}common/url.schema.json#/$defs/https_url/")
+
+
+def test_a_huge_integer_is_refused_without_a_crash_and_its_quote_is_bounded() -> None:
+    (found,) = violations(f"{CONTRACTS}record/common.schema.json#/$defs/record_version", 10**5000)
+    assert (found.pointer, found.schema_path.rsplit("/", 1)[-1], found.quote) == ("", "const", None)
+    assert validation.quoted("x" * 10**6) == '"' + "x" * (validation.QUOTE_MAX_CHARS - 2) + "…"
+    assert validation.quoted(10**5000) is None
+
+
+def test_a_rejected_property_name_is_refused_at_the_member_without_quoting_the_key() -> None:
+    profiles = f"{CONTRACTS}record/assembly.schema.json"
+    found = violations(profiles, {"profiles": {"Bad Name": {}}})
+    named = [violation for violation in found if violation.schema_path.endswith("/propertyNames/pattern")]
+    assert [(violation.pointer, violation.quote) for violation in named] == [("/profiles/Bad Name", None)]
