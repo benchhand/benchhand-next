@@ -31,6 +31,7 @@ from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import split_front_matter
 from benchhand_core.record.model import Decision
+from benchhand_core.storage.lock import ProjectLock
 
 from .test_legacy_settle import SET_ASIDE, SETTLED, TRIALS_SET_ASIDE, design, from_fixture, settle, tree
 from .test_policy import TODAY, _flow
@@ -256,7 +257,8 @@ def test_a_refused_flow_write_leaves_no_record_journal_folder(
     """S13 review r1, P1: on a project whose lock file is there but that never had a record journal, a flow write
     whose effect is past the record text bound is refused with record.too_large before it journals anything, and it
     leaves no `.benchhand/record-txn/` folder behind. The bound is lowered here."""
-    store.recover(lamp_arm)  # makes .benchhand/lock
+    with ProjectLock.hold(lamp_arm):  # makes .benchhand/lock
+        pass
     assert (lamp_arm / ".benchhand" / "lock").exists() and not (lamp_arm / store.TXN_FOLDER).exists()
     before = tree(lamp_arm)
     decision = store.read_decision(lamp_arm, _source(lamp_arm))
