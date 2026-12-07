@@ -274,10 +274,19 @@ def test_a_day_rotates_to_the_next_part_when_a_line_would_pass_the_rotation_size
     assert len(entries_in(folder)) == 5
 
 
-def test_a_rotation_removes_the_files_past_retention(project: Path, day: str) -> None:
+def _one_line_bytes(tmp_path: Path, day: str) -> int:
+    """The size of one audit line, newline included, as a call of these tests writes it."""
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    chain_of(bound("example.read")).call("example.read", encoded({}), context(probe))
+    return (probe / AUDIT_PATH / day).stat().st_size
+
+
+def test_a_rotation_removes_the_files_past_retention(project: Path, tmp_path: Path, day: str) -> None:
     folder = project / AUDIT_PATH
     folder.mkdir(parents=True)
-    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=1)))
+    rotate_bytes = _one_line_bytes(tmp_path, day) + 10  # each file holds one line
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=rotate_bytes)))
     chain.call("example.read", encoded({}), context(project))  # the chain's first visit prunes
     aged_later = _aged(folder, "2020-01-02.jsonl", days=40)
 
@@ -285,6 +294,101 @@ def test_a_rotation_removes_the_files_past_retention(project: Path, day: str) ->
 
     assert not aged_later.exists()
     assert sorted(path.name for path in folder.iterdir()) == ["2026-11-29.1.jsonl", "2026-11-29.jsonl"]
+
+
+def test_a_line_that_passes_the_rotation_size_alone_is_dropped_with_the_warning(
+    project: Path, day: str
+) -> None:
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=1)))
+
+    result = chain.call("example.read", encoded({}), context(project))
+
+    [warning] = result.findings
+    assert warning.code == findings.AUDIT_NOT_WRITTEN
+    assert "larger than the audit rotation size" in warning.message
+    assert not (project / AUDIT_PATH).exists()
+
+
+def test_a_line_that_fits_a_file_only_without_the_torn_tail_newline_starts_the_next_part(
+    project: Path, tmp_path: Path, day: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    chain_of(bound("example.read")).call("example.read", encoded({}), context(probe))
+    fixed = AuditEntry.model_validate(entries_in(probe / AUDIT_PATH)[0])
+    monkeypatch.setattr(audit_module, "audit_entry", lambda call, ended: fixed)
+    line_bytes = len(fixed.to_wire_json().encode("utf-8")) + 1
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    torn = b'{"cut sh'
+    (folder / day).write_bytes(torn)
+    # The line alone would fit the first file; the newline that ends the torn tail makes it one byte too many.
+    rotate_bytes = len(torn) + line_bytes
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=rotate_bytes)))
+
+    result = chain.call("example.read", encoded({}), context(project))
+
+    assert result.findings == []
+    assert (folder / day).read_bytes() == torn
+    AuditEntry.model_validate_json((folder / "2026-11-29.1.jsonl").read_text("utf-8"))
+    assert all(path.stat().st_size <= rotate_bytes for path in folder.iterdir())
+
+
+def test_a_day_at_the_part_cap_drops_the_line_with_the_warning(
+    project: Path, tmp_path: Path, day: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit_module, "MAX_PARTS_PER_DAY", 3)
+    rotate_bytes = _one_line_bytes(tmp_path, day) + 10  # each file holds one line
+    chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=rotate_bytes)))
+
+    results = [chain.call("example.read", encoded({}), context(project)) for _ in range(5)]
+
+    folder = project / AUDIT_PATH
+    assert len(list(folder.iterdir())) == 3
+    assert len(entries_in(folder)) == 3
+    assert [[finding.code for finding in result.findings] for result in results] == [
+        [],
+        [],
+        [],
+        [findings.AUDIT_NOT_WRITTEN],
+        [findings.AUDIT_NOT_WRITTEN],
+    ]
+    assert "most audit files" in results[3].findings[0].message
+
+
+def test_a_file_that_cannot_be_pruned_warns_and_the_line_is_still_appended(project: Path, day: str) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root removes files through folder modes")
+    folder = project / AUDIT_PATH
+    chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
+    old = _aged(folder, "2020-01-01.jsonl", days=40)
+    folder.chmod(0o500)  # today's file exists and can be appended to; nothing can be removed or made
+    try:
+        result = chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
+    finally:
+        folder.chmod(0o700)
+
+    [warning] = result.findings
+    assert warning.code == findings.AUDIT_NOT_WRITTEN
+    assert "EACCES" in warning.message
+    assert old.exists()
+    assert len((folder / day).read_text("utf-8").splitlines()) == 2
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_fifo_in_the_place_of_a_new_part_is_not_used_and_the_line_is_dropped_with_the_warning(
+    project: Path, day: str
+) -> None:
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    os.mkfifo(folder / day)
+
+    result = chain_of(bound("example.read")).call("example.read", encoded({}), context(project))
+
+    [warning] = result.findings
+    assert warning.code == findings.AUDIT_NOT_WRITTEN
+    assert "already taken" in warning.message
+    assert [path.name for path in folder.iterdir()] == [day]
 
 
 def test_a_call_with_no_project_writes_under_the_state_directory_the_edge_passes(tmp_path: Path) -> None:

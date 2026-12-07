@@ -10,19 +10,25 @@ digests only, and the final envelope's status. An unknown tool name is recorded 
 name and no hash (FR-066). The step writes the generated model's JSON, one line, to
 ``<logs zone>/audit/<YYYY-MM-DD>.jsonl`` by the UTC day: in the project, or under the user state directory for a
 call with no project (``logs_zone``). A line that would take the day's latest file past the rotation size starts
-``<YYYY-MM-DD>.<n>.jsonl``, with ``n`` the day's highest part plus one.
+``<YYYY-MM-DD>.<n>.jsonl``, with ``n`` the day's highest part plus one. A day holds at most ``MAX_PARTS_PER_DAY``
+parts: once it has that many, a line that needs a new one is dropped with the warning below.
 
 Each append opens the file, takes ``fcntl.flock(LOCK_EX | LOCK_NB)`` on it and never waits: a file another process
 holds locked gives the warning below and no line, so the best-effort audit never stalls a tool (FR-068). Under
 the lock the step reads the file's last byte with ``os.pread`` and writes a newline first when the file doesn't
 end in one, so a torn tail from any process or an earlier run stays one unreadable line and never joins the entry.
-The line goes out in one ``os.write`` on the file opened ``O_APPEND``. A lock not taken, a write that fails or
-writes part of the line adds the warning ``chain.audit.not_written`` and keeps the call's status and payload
-(FR-034). Its message is fixed text and the errno name, never a path or the OS's text.
+It then computes the size the file would have, that newline included: a size past the rotation size means the
+file is full and the line goes to the next part, and a line that passes the rotation size alone is dropped. A new
+part is created with ``O_CREAT | O_EXCL``, so a name something else already holds (a FIFO, say) is never used.
+The line goes out in one ``os.write`` on the file opened ``O_APPEND``. A lock not taken, a name taken, a line too
+large or a day with too many parts, a write that fails or writes part of the line adds the warning
+``chain.audit.not_written`` and keeps the call's status and payload (FR-034). Its message is fixed text and the
+errno name, never a path or the OS's text.
 
 The chain's first append in each audit folder, and each rotation, first removes the folder's files last changed
-more than the retention setting ago (FR-047). A file that can't be removed is left for the next time. The audit is
-best-effort local history that isn't tamper-evident, and nothing reads it (FR-046)."""
+more than the retention setting ago (FR-047). A file that can't be removed is left for the next time, and the
+same warning says so while the append goes ahead. The audit is best-effort local history that isn't
+tamper-evident, and nothing reads it (FR-046)."""
 
 from __future__ import annotations
 
@@ -43,7 +49,7 @@ from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.limits import ENTRIES
 from benchhand_core.middleware.logs_zone import AUDIT_LOGS, PROJECT_LOGS, make_dirs
-from benchhand_core.middleware.step import CallContext, CallState, Envelope, JsonObject
+from benchhand_core.middleware.step import CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Severity
 
 AUDIT_FOLDER = AUDIT_LOGS.relative_to(PROJECT_LOGS).as_posix()
@@ -60,8 +66,14 @@ ROTATE_BYTES_CEILING = ENTRIES["audit.rotate_bytes"].ceiling
 _AUDIT_FILE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})(?:\.(?P<part>[1-9][0-9]*))?\.jsonl\Z")
 _SECONDS_PER_DAY = 86_400
 
+MAX_PARTS_PER_DAY = 1000
+"""The most files one UTC day may hold. It bounds the audit folder whatever ``rotate_bytes`` says."""
+
 _LOCKED = "another process holds the audit file's lock"
 _PARTIAL = "the append wrote only part of the line"
+_TOO_LARGE = "the entry is larger than the audit rotation size"
+_TOO_MANY_PARTS = "the day already holds the most audit files"
+_NAME_TAKEN = "the name of the next audit file is already taken"
 
 
 def audit_defaults() -> AuditSettings:
@@ -97,28 +109,40 @@ class AuditStep:
         ended = datetime.now(UTC)
         line = audit_entry(call, ended).to_wire_json().encode("utf-8") + b"\n"
         try:
-            self._append(call.context, f"{ended:%Y-%m-%d}", line)
+            self._append(call, f"{ended:%Y-%m-%d}", line)
         except _NotWritten as failed:
             call.add_finding(_not_written(failed.why))
         except OSError as failed:
-            name = errno.errorcode.get(failed.errno or 0, "no errno")
-            call.add_finding(_not_written(f"the audit folder or file refused the write ({name})"))
+            call.add_finding(
+                _not_written(f"the audit folder or file refused the write ({_errno_name(failed)})")
+            )
 
-    def _append(self, context: CallContext, day: str, line: bytes) -> None:
+    def _append(self, call: CallState, day: str, line: bytes) -> None:
         """Append ``line`` to the audit file of the UTC ``day``: the day's latest file while the line fits the
         rotation size, else the day's next file, after removing the files past retention."""
-        folder = make_dirs(context, AUDIT_FOLDER)
-        if folder not in self._pruned:
+        if len(line) > self._rotate_bytes:
+            raise _NotWritten(_TOO_LARGE)
+        folder = make_dirs(call.context, AUDIT_FOLDER)
+        first_visit = folder not in self._pruned
+        if first_visit:
             self._pruned.add(folder)
-            prune(folder, self._retention_days)
+            self._prune(call, folder)
         files = [file for file in _audit_files(folder) if file.day == day]
-        latest = files[-1] if files else None
-        if latest is not None and (latest.size == 0 or latest.size + len(line) <= self._rotate_bytes):
-            _append_line(folder / latest.name, line)
+        if files and _append_line(folder / files[-1].name, line, self._rotate_bytes, new=False):
             return
-        prune(folder, self._retention_days)
-        name = f"{day}.jsonl" if latest is None else f"{day}.{latest.part + 1}.jsonl"
-        _append_line(folder / name, line)
+        if len(files) >= MAX_PARTS_PER_DAY:
+            raise _NotWritten(_TOO_MANY_PARTS)
+        if not first_visit:
+            self._prune(call, folder)
+        name = f"{day}.jsonl" if not files else f"{day}.{files[-1].part + 1}.jsonl"
+        _append_line(folder / name, line, self._rotate_bytes, new=True)
+
+    def _prune(self, call: CallState, folder: Path) -> None:
+        """Remove the files past retention; a failure adds the warning, and the append goes ahead."""
+        try:
+            prune(folder, self._retention_days)
+        except OSError as failed:
+            call.add_finding(_not_written(f"old audit files could not be removed ({_errno_name(failed)})"))
 
 
 @dataclass(frozen=True)
@@ -152,25 +176,32 @@ def _audit_files(folder: Path) -> list[_AuditFile]:
 
 def prune(folder: Path, retention_days: int) -> None:
     """Remove each audit file in ``folder`` last changed more than ``retention_days`` ago. Only regular files
-    named by a UTC day are removed; one that can't be is left for the next time."""
+    named by a UTC day are removed. Raises the first ``OSError`` from reading the folder or removing a file,
+    after trying the other files."""
     cutoff = time.time() - retention_days * _SECONDS_PER_DAY
-    try:
-        files = _audit_files(folder)
-    except OSError:
-        return
-    for file in files:
+    failure: OSError | None = None
+    for file in _audit_files(folder):
         if file.changed < cutoff:
             try:
                 (folder / file.name).unlink()
-            except OSError:
+            except FileNotFoundError:
                 continue
+            except OSError as failed:
+                failure = failure or failed
+    if failure is not None:
+        raise failure
 
 
-def _append_line(path: Path, line: bytes) -> None:
-    """Append ``line`` to ``path``, made when missing, under an exclusive lock taken without waiting. The file is
-    opened ``O_NONBLOCK``, so a FIFO in its place fails to open. Starts a new line first when the file's last byte
-    isn't one, and writes the line in one call. Closing the descriptor lets go of the lock."""
-    log = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK | os.O_CLOEXEC, 0o666)
+def _append_line(path: Path, line: bytes, rotate_bytes: int, *, new: bool) -> bool:
+    """Append ``line`` to ``path`` under an exclusive lock taken without waiting; False, with nothing written,
+    when the file would then be larger than ``rotate_bytes``. A ``new`` part is created exclusively, and an
+    existing file is not created again. Starts a new line first when the file's last byte isn't one, and counts
+    that byte, and writes the line in one call. Closing the descriptor lets go of the lock."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        log = os.open(path, flags | os.O_CREAT | os.O_EXCL if new else flags, 0o666)
+    except FileExistsError:
+        raise _NotWritten(_NAME_TAKEN) from None
     try:
         try:
             fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -179,8 +210,11 @@ def _append_line(path: Path, line: bytes) -> None:
         size = os.fstat(log).st_size
         if size and os.pread(log, 1, size - 1) != b"\n":
             line = b"\n" + line
+        if size + len(line) > rotate_bytes:
+            return False
         if os.write(log, line) != len(line):
             raise _NotWritten(_PARTIAL)
+        return True
     finally:
         os.close(log)
 
@@ -232,6 +266,10 @@ def _job_id(call: CallState, envelope: Envelope) -> str | None:
     return call.facts.finalised_job_id
 
 
+def _errno_name(failed: OSError) -> str:
+    return errno.errorcode.get(failed.errno or 0, "no errno")
+
+
 def _not_written(why: str) -> codes.Finding:
-    message = f"This call's audit entry was not written: {why}."
+    message = f"The audit did not complete for this call: {why}."
     return codes.chain_finding(codes.AUDIT_NOT_WRITTEN, Severity.warning, "chain.audit", message)
