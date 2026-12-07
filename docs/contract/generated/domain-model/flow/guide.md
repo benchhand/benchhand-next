@@ -6,7 +6,7 @@ Provisional: the arguments of flow.guide. The object is closed. role holds no pa
 
 ## Diagrams
 
-2 types in 1 diagrams.
+5 types in 2 diagrams.
 
 ### 1. `guide`
 
@@ -14,9 +14,27 @@ Provisional: the arguments of flow.guide. The object is closed. role holds no pa
 
 Diagram 1 has no relationships.
 
+### 2. `GuidePayload`
+
+![Diagram 2 of flow/guide, GuidePayload: the table below lists its relationships](guide/02-guidepayload.svg)
+
+Relationships in diagram 2:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| GuideProjectPayload | composition via `tools` | GuideTool | 0..* |
+| GuideProjectPayload | association via `open_gates` | gate-state (flow/gate-state) | 0..* |
+| GuidePayload | inheritance (the source is the parent) | GuideProjectPayload | — |
+| GuideNoProjectPayload | composition via `tools` | GuideTool | 0..* |
+| GuidePayload | inheritance (the source is the parent) | GuideNoProjectPayload | — |
+
+Types of other contracts, drawn as stubs: [`flow/gate-state`](gate-state.md).
+
 ## Types
 
 ### `guide`
+
+In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -25,9 +43,50 @@ Diagram 1 has no relationships.
 
 ### `GuideTool`
 
+In diagram 2.
+
 A tool relevant now, with its note
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `tool` | `ToolName` | yes |  |
 | `note` | `string` | yes | The note from guides/tools.md |
+
+### `GuidePayload` «union»
+
+In diagram 2.
+
+The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
+
+No fields of its own.
+
+### `GuideProjectPayload`
+
+In diagram 2.
+
+The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `stage` | yes | The current stage |
+| `goal` | `string` | yes | The stage's goal: the first paragraph of the lead fragment |
+| `role` | `string` | yes | The role asked for, or lead |
+| `fragment` | `FlowGuideFragment` | yes | The fragment rendered, which shows when the lead's fragment stood in |
+| `unit` | `string` | no | The unit asked for |
+| `steps` | `string` | yes | The fragment's Markdown |
+| `tools` | `GuideTool[]` | yes | The tools relevant now, each with its note |
+| `open_gates` | `gate-state[]` | yes | The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) |
+
+### `GuideNoProjectPayload`
+
+In diagram 2.
+
+The guide with no open project: the steps to open or start one (FR-020). It holds no stage, unit or open gates. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `goal` | `string` | yes | The first paragraph of the fragment |
+| `role` | `string` | yes | The role asked for, or lead |
+| `fragment` | `FlowGuideFragment` | yes | The fragment rendered, such as guides/open-project.md |
+| `steps` | `string` | yes | The fragment's Markdown |
+| `tools` | `GuideTool[]` | yes | The tools relevant now, each with its note |

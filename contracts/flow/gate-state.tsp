@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The state of one flow gate (spec 001, FR-053; data-model.md, "Transition tool contracts"; lead decision
-// 001-Q7). Spec 001 owns the contract. flow/transition's TransitionPayload.gates and flow/guide's
-// GuidePayload.open_gates, neither defined yet, will reference GateState and not redefine it. No tool
-// registers it yet.
+// 001-Q7). Spec 001 owns the contract. flow/guide's GuidePayload.open_gates references GateState and doesn't
+// redefine it. flow/transition's TransitionPayload.gates, not defined yet, will do the same. No tool registers
+// it yet.
 
 import "@typespec/json-schema";
 import "../record/common.tsp";

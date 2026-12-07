@@ -85,6 +85,158 @@
           }
         }
       ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json#/$defs/GuideProjectPayload",
+      "valid": [
+        {
+          "stage": "layout",
+          "goal": "Fix the layout of the parts.",
+          "role": "cad-part-designer",
+          "fragment": "guides/layout.md#part-designer",
+          "unit": "PN-0001",
+          "steps": "1. Place the part.",
+          "tools": [
+            {
+              "tool": "env.doctor",
+              "note": "Run it first when a provider or FreeCAD is missing."
+            }
+          ],
+          "open_gates": [
+            {
+              "gate": "layout_freeze",
+              "state": "open"
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "goal": "Fix the layout of the parts.",
+            "role": "cad-part-designer",
+            "fragment": "guides/layout.md#part-designer",
+            "unit": "PN-0001",
+            "steps": "1. Place the part.",
+            "tools": [
+              {
+                "tool": "env.doctor",
+                "note": "Run it first when a provider or FreeCAD is missing."
+              }
+            ],
+            "open_gates": [
+              {
+                "gate": "layout_freeze",
+                "state": "open"
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": "layout",
+            "goal": "Fix the layout of the parts.",
+            "role": "cad-part-designer",
+            "fragment": "guides/layout.md#part-designer",
+            "unit": "PN-0001",
+            "steps": "1. Place the part.",
+            "tools": [
+              {
+                "tool": "env.doctor",
+                "note": "Run it first when a provider or FreeCAD is missing."
+              }
+            ],
+            "open_gates": [
+              {
+                "gate": "layout_freeze",
+                "state": "open"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": 12345,
+            "goal": "Fix the layout of the parts.",
+            "role": "cad-part-designer",
+            "fragment": "guides/layout.md#part-designer",
+            "unit": "PN-0001",
+            "steps": "1. Place the part.",
+            "tools": [
+              {
+                "tool": "env.doctor",
+                "note": "Run it first when a provider or FreeCAD is missing."
+              }
+            ],
+            "open_gates": [
+              {
+                "gate": "layout_freeze",
+                "state": "open"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json#/$defs/GuideNoProjectPayload",
+      "valid": [
+        {
+          "goal": "Open or start a project.",
+          "role": "lead",
+          "fragment": "guides/open-project.md",
+          "steps": "1. Open the project.",
+          "tools": []
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/goal",
+          "instance": {
+            "role": "lead",
+            "fragment": "guides/open-project.md",
+            "steps": "1. Open the project.",
+            "tools": []
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "goal": "Open or start a project.",
+            "role": "lead",
+            "fragment": "guides/open-project.md",
+            "steps": "1. Open the project.",
+            "tools": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/goal",
+          "instance": {
+            "goal": 12345,
+            "role": "lead",
+            "fragment": "guides/open-project.md",
+            "steps": "1. Open the project.",
+            "tools": []
+          }
+        }
+      ]
     }
   ]
 }

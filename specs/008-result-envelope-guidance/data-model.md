@@ -181,6 +181,11 @@ The request is a closed object. It holds no pattern for `role`, because the flow
 | `tools` | the tools relevant now, each with its note | list of `GuideTool` | FR-014, FR-018, FR-032 |
 | `open_gates` | the open gates and what each needs | spec 001's `GateState`, by reference, read through its gate-state reader | FR-014, FR-017 |
 
+Lead decision (bhn-c1dt): `GuidePayload` is a `oneOf` of two closed objects. `GuideProjectPayload`, with a
+project open, holds every field in the table. `GuideNoProjectPayload`, with no open project (FR-020), holds
+`goal`, `role`, `fragment` (such as `guides/open-project.md`), `steps` and `tools`, and no `stage`, `unit` or
+`open_gates`. A payload with no stage is valid only as the no-project object.
+
 `GuideTool`: `tool`, a `Tool.Descriptor.ToolName`, and `note`, the non-empty note from `guides/tools.md`.
 
 The payload holds no next action. The guide's next action is the first entry of the envelope's `next_actions`
