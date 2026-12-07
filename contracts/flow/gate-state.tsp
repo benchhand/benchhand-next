@@ -32,4 +32,7 @@ model GateState {
 }
 
 @@example(GateState, #{ gate: "intent", state: "open" });
-@@example(GateState, #{ gate: "layout_freeze", state: "approved", version: "v3" });
+@@example(
+  GateState,
+  #{ gate: "layout_freeze", state: "approved", version: "v3" }
+);
