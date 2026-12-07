@@ -50,7 +50,10 @@ class RecordReadError(RecordError):
 class RecordTransactionError(RecordError):
     """The record transaction state stops a read or a write (spec 005, FR-081): a transaction that is open or was
     interrupted (`record.transaction_open`), a record that changed twice during a read (`record.read_inconsistent`),
-    or a journal that can't be restored (`record.transaction_unrecoverable`). A read that meets one reports it alone
+    a journal that can't be restored (`record.transaction_unrecoverable`), a journal whose targets were edited since
+    it was interrupted (`record.recovery_conflict`), a save whose commit sync failed
+    (`record.commit_unconfirmed`), or a save whose journal would pass its fixed cap
+    (`record.transaction_too_large`). A read that meets one reports it alone
     and no validity. `cause`, when given, is the located error behind it, such as a refused restore target; its
     findings follow this one's."""
 

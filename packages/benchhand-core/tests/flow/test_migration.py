@@ -970,7 +970,7 @@ def killed_record_writer(root: Path, path: str, text: str) -> None:
         finally:
             process.kill()
             process.wait(60)
-    assert (root / ".benchhand" / "record-txn" / "journal").is_dir()
+    assert (root / ".benchhand" / "record-txn" / "journal").is_file()
 
 
 def listings(monkeypatch: pytest.MonkeyPatch, module: Any) -> list[str]:

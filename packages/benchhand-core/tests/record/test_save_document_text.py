@@ -241,7 +241,7 @@ def test_a_failure_with_no_errno_gives_a_fixed_message(root: Path, monkeypatch: 
     write = store.write_atomic
 
     def refused(path: Path, data: bytes) -> None:
-        if path.name != "product.yaml":  # the generation's write, before and after
+        if path.name != "product.yaml":  # the journal and the generation
             write(path, data)
             return
         raise OSError(f"the disk at {root} said no")
@@ -307,7 +307,7 @@ def test_a_temporary_name_already_taken_is_refused_and_left_alone(
     assert files_under(root) == {
         f"design/{taken.name}": b"another writer's bytes\n",
         LOCK: b"",
-        store.TXN_GENERATION: b"2\n",  # the journal was written, then rolled back
+        store.TXN_GENERATION: b"1\n",  # the journal was written, then rolled back and retired
     }
 
 
@@ -341,5 +341,5 @@ def test_a_temporary_file_that_cannot_be_flushed_is_removed_and_the_old_target_i
     assert files_under(root) == {
         documents.PRODUCT.path: b"record_version: 3\n",
         LOCK: b"",
-        store.TXN_GENERATION: b"2\n",
+        store.TXN_GENERATION: b"1\n",
     }  # the temporary is removed
