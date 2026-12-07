@@ -127,13 +127,17 @@ Source: `contracts/jobs/tools.tsp`. Each is a TypeSpec `const` typed by `Tool.De
 | `execution_mode` | `job` | `sync` | `sync` | `sync` |
 | `idempotency_key` | `idempotency_key` | absent | absent | absent |
 | `phase` | 4, when the first registered kind ships (lead decision LD2) | 3 | 3 | 3 |
-| `flag` | absent | absent | absent | absent |
+| `flag` | `jobs-start` | absent | absent | absent |
 | input contract | `JobStartInput` | `JobStatusInput` | `JobResultInput` | `JobCancelInput` |
 | payload contract | `NoPayload` | `JobHandle` | `JobResult` | `JobHandle` |
 | `read_only` | false | true | true | false |
 | `destructive` | false | false | false | true |
 | `idempotent` | false | true | true | true |
 | `open_world` | false | false | false | false |
+
+`jobs.start` carries the flag `jobs-start`, off by default until Phase 4 registers the first job kind (spec 014, FR-035; bead `bhn-1i5p`). The other three tools carry no flag.
+
+History: the `flag` row of the `jobs.start` column read `absent`. Superseded by spec 014 FR-035 (bhn-1i5p).
 
 `jobs.start` isn't idempotent as a hint, because the key is optional: without one, a second call starts a second job. `jobs.cancel` is destructive, because it ends work, and idempotent, because a second call returns the same status (US4 scenario 4).
 

@@ -65,7 +65,33 @@ STRICT_KEYWORDS = ("oneOf", "not", "if", "contains", "dependentSchemas")
 """Removing one of these drops a constraint, but any other change can make the parent reject more,
 even when the subschema got wider: a wider ``oneOf`` branch can overlap another, ``not`` and ``if``
 invert their subschema, and ``contains`` is bounded by ``maxContains``. A ``oneOf`` whose branches are
-provably disjoint is the exception: it behaves like ``anyOf``."""
+provably disjoint is the exception: it behaves like ``anyOf``. Removing one drops a constraint, which is a
+widening unless an ``unevaluated*`` keyword can refuse what the subschema evaluated (``EVALUATING_KEYWORDS``)."""
+ITEM_EVALUATORS = ("items", "prefixItems", "contains")
+PROPERTY_EVALUATORS = ("properties", "patternProperties", "additionalProperties", "dependentSchemas")
+APPLICATOR_EVALUATORS = (
+    "$ref",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "if",
+    "then",
+    "else",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+)
+"""The keywords whose subschema marks instance members as evaluated. Items and properties each feed only
+their own ``unevaluated*`` keyword. An applicator, or a nested ``unevaluated*``, can pass on either kind."""
+EVALUATING_KEYWORDS = tuple(
+    keyword
+    for keyword in (*ITEM_EVALUATORS, *PROPERTY_EVALUATORS, *APPLICATOR_EVALUATORS)
+    if keyword not in ("properties", "patternProperties", "prefixItems", "allOf")
+)
+"""The evaluators whose removal ``_evaluation_dropped`` checks. ``not`` isn't here: a ``not`` subschema must
+fail, so it never evaluates anything. ``properties``, ``patternProperties`` and ``prefixItems`` have their
+own rules, which report a removal, and ``allOf`` is checked by its branch count."""
+BRANCH_EVALUATORS = frozenset((*ITEM_EVALUATORS, *PROPERTY_EVALUATORS, *APPLICATOR_EVALUATORS))
+UNEVALUATED = ("unevaluatedProperties", "unevaluatedItems")
 ROOT = ""
 """The name under which a whole contract, rather than one ``$defs`` entry, is a strict target."""
 MAX_REF_DEPTH = 16
@@ -463,6 +489,93 @@ def _strict_changed(
             yield from _must_match(old[keyword], new[keyword], f"{pointer}/{keyword}")
 
 
+def _evaluation_dropped(
+    old: dict[str, Any], new: dict[str, Any], pointer: str, scope: Scope
+) -> Iterator[BreakingChange]:
+    """A removed keyword, ``allOf`` branch, or branch replaced by ``true``, that evaluated properties or items.
+
+    On its own, removing it drops a constraint. An ``unevaluated*`` keyword that can refuse, in any new
+    contract or in ``new``, now refuses the properties or items that it evaluated, as it can one that
+    an old instance carries. Items feed only ``unevaluatedItems`` and properties only
+    ``unevaluatedProperties``.
+    """
+    dropped = _dropped_evaluators(old, new)
+    if not dropped:
+        return
+    refusing = _refusing_unevaluated(new, scope)
+    for location, fed in dropped:
+        if refusing & fed:
+            yield BreakingChange(
+                f"{pointer}/{location}",
+                "evaluation-dropped",
+                f"{location} no longer evaluates properties or items that an unevaluated keyword refuses",
+            )
+
+
+def _dropped_evaluators(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, set[str]]]:
+    """``(location, unevaluated keywords it fed)`` for each evaluator ``new`` lost."""
+    dropped = [
+        (keyword, _fed_by(keyword))
+        for keyword in EVALUATING_KEYWORDS
+        if keyword in old and keyword not in new
+    ]
+    if len(new.get("allOf", [])) < len(old.get("allOf", [])):
+        dropped.append(("allOf", set(UNEVALUATED)))
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        dropped.extend(_branches_replaced_by_true(keyword, old.get(keyword), new.get(keyword)))
+    return dropped
+
+
+def _branches_replaced_by_true(keyword: str, old: Any, new: Any) -> Iterator[tuple[str, set[str]]]:
+    """A branch that evaluated something and is now ``true`` at the same index: ``compare`` accepts the
+    widening, but the branch's annotations are gone."""
+    if not isinstance(old, list) or not isinstance(new, list):
+        return
+    for index, (before, after) in enumerate(zip(old, new, strict=False)):
+        if after is True and isinstance(before, dict):
+            fed = set().union(*(_fed_by(name) for name in before if name in BRANCH_EVALUATORS))
+            if fed:
+                yield f"{keyword}/{index}", fed
+
+
+def _fed_by(keyword: str) -> set[str]:
+    if keyword in ITEM_EVALUATORS:
+        return {"unevaluatedItems"}
+    if keyword in PROPERTY_EVALUATORS:
+        return {"unevaluatedProperties"}
+    return set(UNEVALUATED)
+
+
+def _refusing_unevaluated(new: dict[str, Any], scope: Scope) -> set[str]:
+    """The ``unevaluated*`` keywords with a subschema other than ``true``, in ``new`` or any new contract."""
+    refusing = _refusing_keywords(new)
+    for contract in scope.contracts.values():
+        refusing |= _refusing_keywords(contract)
+    return refusing
+
+
+def _refusing_keywords(node: Any) -> set[str]:
+    """The ``unevaluated*`` keywords with a subschema other than ``true`` in the schemas in ``node``."""
+    if isinstance(node, list):
+        return set().union(*(_refusing_keywords(item) for item in node))
+    if not isinstance(node, dict):
+        return set()
+    return set().union(
+        *(
+            _keyword_refusing(key, value)
+            for key, value in node.items()
+            if not (key in DATA_KEYWORDS or key in ANNOTATIONS or key.startswith("x-"))
+        )
+    )
+
+
+def _keyword_refusing(keyword: str, value: Any) -> set[str]:
+    refusing = {keyword} if keyword in UNEVALUATED and _semantic(value) not in (True, {}) else set()
+    if keyword in SCHEMA_MAPS and isinstance(value, dict):
+        return refusing.union(*(_refusing_keywords(schema) for schema in value.values()))
+    return refusing | _refusing_keywords(value)
+
+
 def _other_keywords(
     old: dict[str, Any], new: dict[str, Any], pointer: str, _scope: Scope
 ) -> Iterator[BreakingChange]:
@@ -548,6 +661,7 @@ RULES: tuple[Callable[[dict[str, Any], dict[str, Any], str, Scope], Iterator[Bre
     _exact_changed,
     _bounds_tightened,
     _strict_changed,
+    _evaluation_dropped,
     _other_keywords,
     _properties,
     _definitions,
