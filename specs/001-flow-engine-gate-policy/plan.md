@@ -48,7 +48,11 @@ delivers its piece as an early feature, and this plan stubs those pieces and nam
   already refuses a duplicate key with its line (`formats.py:43`).
 - Spec 002's CEL host adapter (`load`, `check`, `program`, `eval`, `identity`) on `cel-expr-python`, its rules
   bundles and its scope files. `cel-expr-python` is a dev dependency on `main` at `bb817137`, and spec 002 makes it a runtime one.
-  Spec 002 sets no CEL cost budget (002, Assumptions), so FR-063 bounds the activation lists instead.
+  Spec 002 sets no CEL cost budget (002, Assumptions), and FR-063 sets no activation-list bound, so
+  `cel-expr-python`'s own iteration budget stops a long comprehension.
+
+  Superseded by security cut S23 (bead `bhn-5wqf.23`). History: "Spec 002 sets no CEL cost budget (002,
+  Assumptions), so FR-063 bounds the activation lists instead."
 - The record service on `main`: `record.store` (read, write, `save_decision`), `record.evidence.assess`, the
   acceptance digest in `record.evidence.digest` and the fingerprints in `record.evidence.fingerprints`.
 - Spec 011's `StageCheck` protocol in `benchhand_core.middleware.policy` (its B4).
