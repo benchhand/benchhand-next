@@ -1005,23 +1005,6 @@ class GitChain:
         if not at_root:
             self.ups += 1
 
-    def ancestors(self) -> frozenset[tuple[int, int]]:
-        """The devices and inodes of the folders above the last one, each its physical parent, up to the file
-        system's root."""
-        above: set[tuple[int, int]] = set()
-        fd = os.dup(self.fd)
-        try:
-            while True:
-                parent = os.open("..", _SEARCH_FLAGS, dir_fd=fd)
-                here, there = _identity(os.fstat(fd)), _identity(os.fstat(parent))
-                _close(fd)
-                fd = parent
-                if here == there:
-                    return frozenset(above)
-                above.add(there)
-        finally:
-            _close(fd)
-
 
 class GitEntry:
     """A `.git` entry `ProjectAnchor.find_git` found: the folder that holds it, held, and its no-follow `stat`.
