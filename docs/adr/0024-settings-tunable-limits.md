@@ -86,12 +86,12 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   | `cel.max_authored_text_bytes` | 1 KiB |
   | `cel.max_json_depth`, `cel.max_expression_depth` | 64 |
   | `setup.extract_max_bytes`, `setup.extract_max_entries` | 8 GiB expanded, 200,000 entries |
+  | `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps`, `assembly.max_retained_by_ids` | 5,000, 1,000, 2,000 and 10,000 (security cut S22) |
 
 - **Keys retired with no constant:**
   - `jobs.max_arguments_bytes`: the chain's argument bound applies (011 FR-069);
   - `storage.max_path_bytes` and `storage.max_git_file_bytes` (the second retired by security cut S8: git reads the repository itself);
   - `record.max_matrix_bytes`, `record.max_matrix_rows`, `record.max_bom_bytes`, `record.max_bom_rows`, `record.max_part_folders`, `record.max_journal_entries` and `record.max_journal_bytes`;
-  - `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and `assembly.max_retained_by_ids`;
   - `flow.max_activation_entries` and `flow.settled_retention_days`;
   - `rules.max_walk_entries`, `rules.max_walk_depth` and `rules.max_lists`;
   - `audit.budget_bytes` and `audit.lock_wait_ms`.

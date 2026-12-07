@@ -421,10 +421,6 @@ MOVED_LIMITS = {
     "jobs.writer_wait_ms": (5000, 1, 80_000, LimitUnit.milliseconds),
     "jobs.writer_hold_ms": (2000, 1, 32_000, LimitUnit.milliseconds),
     # spec 006, research R21
-    "assembly.max_occurrences": (5000, 1, 80_000, LimitUnit.entries),
-    "assembly.max_subassemblies": (1000, 1, 16_000, LimitUnit.entries),
-    "assembly.max_steps": (2000, 1, 32_000, LimitUnit.entries),
-    "assembly.max_retained_by_ids": (10_000, 1, 160_000, LimitUnit.entries),
     "assembly.max_depth": (32, 1, 256, LimitUnit.levels),
     # spec 007, research R16
     "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars),
