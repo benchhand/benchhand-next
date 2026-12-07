@@ -322,7 +322,7 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
 - **Decision.** One setting, a nesting depth of 32, and four fixed count bounds: 5,000 occurrences, 1,000
   subassemblies, 2,000 steps and 10,000 `retained_by` ids (security cut S22; ADR-0026). They are counted from the
   parsed record first. Past any of them, validate gives `assembly.too_large` alone, and the resolver gives no
-  result. The counts are constants, not settings: the 4 MiB read cap alone doesn't bound the order walk's or the
+  result. The counts are fixed constants, because the 4 MiB read cap alone doesn't bound the order walk's or the
   inventory's cost on a shallow record. The nesting walk is iterative, so a deep chain
   can't exhaust the stack. A build or export runs the same check before any provider dispatch, so a refused
   record reaches no kernel; the Build kernel spec (29) tests that half in Phase 4.

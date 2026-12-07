@@ -611,7 +611,7 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   record past this bound:
   - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting;
   - occurrences: at most 5,000; subassemblies: at most 1,000; steps: at most 2,000; `retained_by` ids: at most
-    10,000 in total. These are fixed bounds, not settings (ADR-0026; security cut S22 retired the settings
+    10,000 in total. These are fixed bounds (ADR-0026; security cut S22 retired the settings
     `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and
     `assembly.max_retained_by_ids`, and kept the numbers as constants).
 
