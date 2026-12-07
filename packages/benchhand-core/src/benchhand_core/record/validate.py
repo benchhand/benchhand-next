@@ -30,7 +30,6 @@ from benchhand_core.record.rules import (
     role_checks,
     stage_documents,
     trials,
-    urls,
     verification,
 )
 from benchhand_core.record.rules.assembly import Inventory, inventory, joints
@@ -116,7 +115,6 @@ def validate(root: Path, *, stage_outputs: StageOutputs | None = None) -> list[F
         return [finding for found in unsettled for finding in found.findings()]
     findings = stage_documents.check(read, stage_outputs)
     findings.extend(decisions.check(read))
-    findings.extend(urls.check(read))
     findings.extend(_part_rules(read))
     if read.matrix is not None:
         findings.extend(_verification(root, read.matrix, read.requirements))

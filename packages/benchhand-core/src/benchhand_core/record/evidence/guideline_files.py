@@ -53,7 +53,7 @@ def _contract_problem(violation: ContractViolation) -> str:
     else:  # a boundary rule no schema keyword judges: text or a container outside I-JSON, or a NaN or Infinity
         rule = I_JSON_RULE if violation.message == I_JSON_RULE else "finite number"
     lacks = f": it lacks {violation.missing}" if violation.missing else ""
-    return f"{violation.public_pointer or '/'}: this value breaks {rule}{lacks}"
+    return f"{violation.pointer or '/'}: this value breaks {rule}{lacks}"
 
 
 def _read(path: Path) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]:

@@ -129,8 +129,26 @@ def test_a_duplicate_key_is_refused_with_its_location(flow_folder: Path) -> None
     text = _seed(flow_folder, "flow.yaml", "    stage: release\n", "    stage: release\n    stage: release\n")
     issue = _only(_load(flow_folder), loader.DUPLICATE_KEY)
     line, _ = _where(text, "    stage: release\n    stage: release\n")
-    # A gate is one of two kinds, and only the kinds declare stage, so the pointer masks it.
-    _located(issue, "flow.yaml", "/gates/3/*", (line + 1, 5))
+    _located(issue, "flow.yaml", "/gates/3/stage", (line + 1, 5))
+
+
+def test_a_duplicate_key_that_cannot_be_written_as_i_json_is_refused_at_its_object(flow_folder: Path) -> None:
+    pair = '    "\\uD800": a\n    "\\uD800": b\n'
+    text = _seed(flow_folder, "flow.yaml", "    stage: release\n", f"    stage: release\n{pair}")
+    issue = next(found for found in _load(flow_folder).issues if found.code == loader.DUPLICATE_KEY)
+    line, _ = _where(text, pair)
+    _located(issue, "flow.yaml", "/gates/3", (line + 1, 5))
+
+
+def test_a_duplicate_key_that_cannot_be_written_leaves_the_gate_checked_apart_from_it(
+    flow_folder: Path,
+) -> None:
+    pair = '    "\\uD800": a\n    "\\uD800": b\n'
+    _seed(flow_folder, "flow.yaml", "    stage: release\n", f"    stage: release\n{pair}")
+    _seed(flow_folder, "flow.yaml", "  - id: release\n", "  - id: intent\n")
+    issues = _load(flow_folder).issues
+    assert loader.DUPLICATE_KEY in [issue.code for issue in issues]
+    assert [issue.pointer for issue in issues if issue.code == loader.DUPLICATE_GATE] == ["/gates/3/id"]
 
 
 def test_a_duplicate_key_leaves_the_rest_of_the_file_checked(flow_folder: Path) -> None:
@@ -152,13 +170,12 @@ def test_a_repeated_keys_values_are_left_out_before_validation(flow_folder: Path
     _located(load.issues[1], "flow.yaml", "/edges/0/to", _where(text, "nowhere"))
 
 
-def test_a_repeated_key_the_contract_doesnt_declare_is_not_named(flow_folder: Path) -> None:
-    key = f"note_{SECRET}"
+def test_a_repeated_key_the_contract_doesnt_declare_is_named_by_its_real_pointer(flow_folder: Path) -> None:
+    key = "note_example-key"
     _seed(flow_folder, "flow.yaml", "flow_version: 1\n", f"flow_version: 1\n{key}: 1\n{key}: 2\n")
     load = _load(flow_folder)
     duplicate = next(issue for issue in load.issues if issue.code == loader.DUPLICATE_KEY)
-    assert duplicate.pointer == "/*"
-    assert all(SECRET not in issue.pointer and SECRET not in issue.message for issue in load.issues)
+    assert duplicate.pointer == f"/{key}"
 
 
 def test_two_gates_with_one_id_are_refused_with_the_second_located(flow_folder: Path) -> None:
@@ -1132,9 +1149,8 @@ def test_a_flow_with_phases_refuses_a_human_step_without_asks_user(hybrid_folder
 def test_a_repeated_asks_user_key_is_not_read_as_a_missing_one(hybrid_folder: Path) -> None:
     old = "  - id: intent\n    stage: intent\n    kind: single-human\n    asks_user: false\n"
     _seed(hybrid_folder, "flow.yaml", old, old + "    asks_user: false\n")
-    # Only the gate kinds declare asks_user, so the pointer masks it.
     assert [(issue.code, issue.pointer) for issue in _load(hybrid_folder).issues] == [
-        (loader.DUPLICATE_KEY, "/gates/1/*")
+        (loader.DUPLICATE_KEY, "/gates/1/asks_user")
     ]
 
 
@@ -1297,15 +1313,14 @@ def test_an_invalid_selector_is_only_the_contracts_issue(
     else:
         _seed(hybrid_folder, "flow.yaml", f"  {key}: {old}\n", f"  {key}: {new}\n")
     issue = _only(_load(hybrid_folder), loader.CONTRACT)
-    # The contract finding's pointer doesn't name the key, which is the file's own text.
-    assert issue.pointer.startswith("/check_evidence/*/")
+    assert issue.pointer.startswith(f"/check_evidence/{key}/")
 
 
 def test_a_check_evidence_key_that_is_no_pinned_check_id_is_refused(hybrid_folder: Path) -> None:
     text = _seed(hybrid_folder, "flow.yaml", "  sweep.full:\n", "  sweep.ful:\n")
     issue = _only(_load(hybrid_folder), loader.CHECK_UNKNOWN)
     line, _ = _where(text, "  sweep.ful:\n")
-    _located(issue, "flow.yaml", "/check_evidence/*", (line + 1, 5))
+    _located(issue, "flow.yaml", "/check_evidence/sweep.ful", (line + 1, 5))
     assert "sweep" not in issue.message
 
 
@@ -1583,16 +1598,14 @@ def test_an_unavailable_cel_host_refuses_a_contributed_list(flow_folder: Path) -
     assert [i.code for i in load.issues].count(loader.CEL_UNAVAILABLE) == 1
 
 
-def test_a_contribution_for_an_undeclared_gate_is_refused_in_its_file_without_the_gate_key(
+def test_a_contribution_for_an_undeclared_gate_is_refused_at_the_gate_key(
     flow_folder: Path,
 ) -> None:
     source = _contribution("acme", gates={"zq_undeclared_gate": {"human": ["true"]}})
     issue = _only(_load_contributions(flow_folder, source), loader.CONTRIBUTION_UNDECLARED_GATE)
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*")
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/zq_undeclared_gate")
     assert (issue.line, issue.column) == (3, 5)
-    shown = issue.finding().model_dump_json()
-    assert "zq_undeclared_gate" not in shown
-    assert str(flow_folder) not in shown
+    assert str(flow_folder) not in issue.finding().model_dump_json()
 
 
 def test_a_contribution_for_a_step_its_gate_lacks_is_refused(flow_folder: Path) -> None:
@@ -1600,8 +1613,7 @@ def test_a_contribution_for_a_step_its_gate_lacks_is_refused(flow_folder: Path) 
     issue = _only(
         _load_contributions(flow_folder, _contribution("acme", gates=gates)), loader.CONTRIBUTION_NO_STEP
     )
-    # The gate id is a map key and masked; the step name is declared by the value schema (owner decision A).
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/provisional")
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/intent/provisional")
     assert issue.line is not None
 
 
@@ -1624,7 +1636,7 @@ def test_each_gate_kind_accepts_exactly_its_own_steps(
         assert load.flow is not None, load.issues
     else:
         issue = _only(load, loader.CONTRIBUTION_NO_STEP)
-        assert issue.pointer == f"/gates/*/{step}"
+        assert issue.pointer == f"/gates/{gate}/{step}"
 
 
 def test_an_unavailable_cel_host_keeps_the_providers_other_findings(flow_folder: Path) -> None:
@@ -1772,7 +1784,10 @@ def test_a_contributed_requirement_that_doesnt_check_is_refused_without_its_lite
     body = f"gates:\n  parts:\n    provisional:\n{line}\n"
     load = _load_contributions(flow_folder, _requirements_only("acme", body))
     issue = _only(load, loader.EXPRESSION)
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/provisional/0")
+    assert (issue.file, issue.pointer) == (
+        f"provider/acme/{_CONTRIBUTION_FILE}",
+        "/gates/parts/provisional/0",
+    )
     assert issue.line == 4 and issue.column is not None and issue.column > 9
     assert issue.message == "this contributed gate_requirement expression doesn't check"
     # The excerpt is the expression's line with the literal's content elided, and the caret marks the column.
@@ -1780,7 +1795,7 @@ def test_a_contributed_requirement_that_doesnt_check_is_refused_without_its_lite
     assert issue.excerpt is not None and elided in issue.excerpt
     assert issue.caret.index("^") == issue.column - 1
     shown = issue.finding().model_dump_json()
-    assert SECRET not in shown and "parts" not in shown
+    assert SECRET not in shown
     assert issue.finding().message.endswith("\n" + issue.caret)
 
 
@@ -1814,7 +1829,7 @@ def test_a_contributed_requirement_that_doesnt_give_bool_is_refused(flow_folder:
         contributions=[_contribution("acme", gates={"parts": {"full": [text]}})],
     )
     issue = _only(load, loader.NOT_BOOLEAN)
-    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/*/full/0")
+    assert (issue.file, issue.pointer) == (f"provider/acme/{_CONTRIBUTION_FILE}", "/gates/parts/full/0")
     assert issue.message == "this contributed gate_requirement expression doesn't give bool"
     assert SECRET not in issue.finding().model_dump_json()
 
@@ -1828,7 +1843,7 @@ def test_a_contributed_requirement_the_checker_gives_no_program_for_is_refused(f
         contributions=[_contribution("acme", gates={"parts": {"human": ["record.contributed.present"]}})],
     )
     assert load.flow is None
-    assert _only(load, loader.EXPRESSION).pointer == "/gates/*/human/0"
+    assert _only(load, loader.EXPRESSION).pointer == "/gates/parts/human/0"
 
 
 class _ContributionsUnchecked(SyntaxOnlyCel):

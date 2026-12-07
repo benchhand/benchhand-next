@@ -198,8 +198,8 @@ def test_a_migrated_project_without_a_policy_asks_at_every_gate(tmp_path: Path, 
 @pytest.mark.parametrize(
     ("policy", "pointer"),
     [
-        ({"policy_version": 1, "gates": {"parts": {"mode": "chat"}}}, "/gates/*"),
-        ({"policy_version": 1, "gates": {"parts": {"mode": "auto"}}}, "/gates/*"),
+        ({"policy_version": 1, "gates": {"parts": {"mode": "chat"}}}, "/gates/parts"),
+        ({"policy_version": 1, "gates": {"parts": {"mode": "auto"}}}, "/gates/parts"),
         ({"policy_version": 1, "default": "chat"}, ""),
         ({"policy_version": 1, "default": "auto"}, ""),
     ],
@@ -216,8 +216,8 @@ def test_a_relaxation_without_its_decision_is_refused_at_load(
 
 @pytest.mark.parametrize("gate", COMMITMENT_GATES)
 def test_auto_on_a_commitment_gate_is_refused_at_load(lamp_arm: Path, hybrid: Flow, gate: str) -> None:
-    """record/policy 2.0.0 refuses it; the same entry on another gate loads. The finding's pointer names no
-    gate id, which the contract doesn't declare as a key."""
+    """record/policy 2.0.0 refuses it; the same entry on another gate loads. The finding's pointer names the
+    gate."""
     entry = {"mode": "auto", "decision": "DR-001"}
     _write_policy(lamp_arm, {"policy_version": 1, "gates": {"parts": entry}})
     assert _loaded(lamp_arm, hybrid).mode("parts").mode is Mode.auto
@@ -225,7 +225,7 @@ def test_auto_on_a_commitment_gate_is_refused_at_load(lamp_arm: Path, hybrid: Fl
 
     findings = _refused(_service(lamp_arm, hybrid).load())
 
-    assert {(finding.path, finding.pointer) for finding in findings} == {(POLICY, "/gates/*/mode")}
+    assert {(finding.path, finding.pointer) for finding in findings} == {(POLICY, f"/gates/{gate}/mode")}
 
 
 def test_a_policy_naming_a_gate_the_flow_does_not_declare_is_refused_at_load(

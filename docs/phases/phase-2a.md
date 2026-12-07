@@ -21,6 +21,7 @@ All of it is merged on `main` at `c0fa73da`. Most of it landed before `rc/v0.3.0
 
 - One transaction for every record store write: the project lock, a journal of earlier bytes that the next open restores, and reads of one committed state (`bhn-t442`).
 - `save_document_text` with containment (B9) and `record.url_credentials` for a URL with userinfo (FR-082).
+  - Security cut S19 removed `record.url_credentials`: a finding names the real pointer and may quote a rejected scalar, cut to the quote bound.
 - Contract changes:
   - `x-dimension` on record quantities and calibration conditionals (`bhn-ajhh`, `bhn-o2v1`).
   - `record/part` 1.4.0 `bought_geometry` and `record/common` 1.4.0 `public_url` (B4).

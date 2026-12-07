@@ -401,13 +401,13 @@ writes it through a temporary file and a rename.
   `record.transaction_unrecoverable` for a journal past the cap, one that doesn't parse, or an earlier copy whose
   length differs.
 - **Safe text** (FR-082): a finding names a field by its location (a JSON Pointer), with a code and safe labels (a PN, an
-  id). It may quote a rejected scalar value, cut to the quote bound, and never quotes a whole object or array. There is
+  id). It may quote a rejected scalar value, cut to the quote bound, and never quotes a whole object or array or the value of a URL field. There is
   no credential-name exception and no `record.url_credentials` warning (FR-082, ADR-0026). The URL fields this spec
   adds refuse userinfo by pattern (`Common.public_url`, `HttpsUrl`).
 - **No free text in the profile input** (FR-082): each answer takes its field's enum, boolean or number
   (`contracts/record/product.tsp:225` to `:300`), and the decision id its `DR-###` pattern. A string where a field
   takes none, such as a pasted credential, is refused as `record.schema` at the answer's pointer. The refusal
-  quotes nothing, and the recording writes nothing.
+  may quote the rejected string, cut to the quote bound, and the recording writes nothing.
 
 ### Calibration selection result
 
