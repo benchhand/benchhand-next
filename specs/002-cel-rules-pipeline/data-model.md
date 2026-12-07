@@ -117,7 +117,7 @@ Source: `contracts/cel/settings.tsp`, namespace `Cel.Settings`, root `CelSetting
 
 | Model | Fields | Rules | FR |
 | --- | --- | --- | --- |
-| `CelSettings` | an optional `celcheck_path`. *Superseded by ADR-0026 and S25: `compile_timeout_seconds`, `max_source_bytes`, `max_artifact_bytes`, `max_json_depth`, `max_expression_depth`, `max_output_bytes`, `max_error_bytes` and `max_authored_text_bytes` are fixed constants (FR-048), not fields* | sealed; `celcheck_path` an absolute path, never set by a project's file; the host never reads `celcheck_path`: `BENCHHAND_CELCHECK` is the only supported way to select the compile tool | FR-047, FR-048, FR-052 |
+| `CelSettings` | an optional `celcheck_path`. *Superseded by ADR-0026 and S25: `compile_timeout_seconds`, `max_source_bytes`, `max_artifact_bytes`, `max_json_depth`, `max_expression_depth`, `max_output_bytes`, `max_error_bytes` and `max_authored_text_bytes` are fixed constants (FR-048), not fields* | sealed; `celcheck_path` an absolute path, never set by a project's file; the host never reads `celcheck_path`. When no wheel is installed, `BENCHHAND_CELCHECK` selects a development build (FR-047) | FR-047, FR-048, FR-052 |
 
 
 ## Finding codes

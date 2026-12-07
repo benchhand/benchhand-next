@@ -676,8 +676,9 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   expression when the list has explanations, the list's path relative to its origin's root, its output type and
   its source hash. It is identified by the profile digest, the checker and the payload hashes, and it is a
   contract. A bundle carries no MAC and no key.
-- **CEL settings**: the `cel` table of the user's `benchhand.toml`: the compile time and the development build of
-  the compile tool. Its shape is a contract.
+- **CEL settings**: the `cel/settings` contract, which holds only `celcheck_path`. No `benchhand.toml` composes it,
+  and the host doesn't read it. The compile time is fixed at 10 seconds, and `BENCHHAND_CELCHECK` selects a
+  development build (FR-048, FR-052).
 - **Checker of record**: an engine and version whose bundles or checks the host accepts: the compile tool for
   rule lists, and the host's engine for standalone expressions.
 - **Standalone expression**: a CEL expression in the flow definition or a contribution, checked at load and
