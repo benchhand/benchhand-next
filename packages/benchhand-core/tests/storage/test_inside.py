@@ -7,6 +7,7 @@ that resolves outside its root, a FIFO and a file over its cap are each refused 
 
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 from pathlib import Path
@@ -18,6 +19,7 @@ from benchhand_core.storage.inside import (
     PathOutsideRootError,
     inside,
     read_regular,
+    sha256_regular,
 )
 
 WAIT = 10  # seconds: the most the FIFO read may take before it counts as hung
@@ -98,3 +100,15 @@ def test_a_file_over_its_cap_is_refused_and_one_at_the_cap_reads(root: Path) -> 
 def test_an_absent_file_is_not_found(root: Path) -> None:
     with pytest.raises(FileNotFoundError):
         read_regular(inside(root, "design/absent.yaml"), 64)
+
+
+def test_a_regular_file_is_digested_whatever_its_size_and_a_fifo_or_folder_is_refused(root: Path) -> None:
+    path = root / "design" / "product.yaml"
+    assert sha256_regular(path) == hashlib.sha256(b"record_version: 3\n").hexdigest()
+    os.mkfifo(root / "pipe")
+    with pytest.raises(NotRegularFileError):
+        sha256_regular(root / "pipe")
+    with pytest.raises(NotRegularFileError):
+        sha256_regular(root / "design")
+    with pytest.raises(FileNotFoundError):
+        sha256_regular(root / "absent")

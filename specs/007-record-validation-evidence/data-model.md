@@ -250,8 +250,8 @@ visibility binding's minimum visible fraction defaults to 0.5.
 | a cited path resolves outside its allowed root, or its file isn't regular (superseded by ADR-0026: a link inside the root is no longer refused) | `evidence.not_regular` | FR-039 |
 | Superseded by ADR-0026; see FR-039: the file is read once and its bytes are credited and digested as read, so no size, mtime or inode comparison exists and this finding is not raised | `evidence.read_changed` | FR-039 |
 | the job would open a file that wasn't reported before the start | `evidence.input_unreported` | FR-044 |
-| an assessment bound of FR-041 is exhausted | `evidence.too_large` | FR-041 |
-| git is missing, isn't the session's fixed executable, times out, overruns its output or answers for another top level | `evidence.git_unavailable` | FR-042 |
+| a manifest or packet is past the text cap (FR-041) | the digest or packet refusal that names it | FR-041 |
+| git is missing, times out or fails | the citation is refused as unmanaged, with its reason | FR-042 |
 
 Each is an error and credits nothing. The assessment forms no digest after any of them.
 
@@ -259,7 +259,7 @@ Each is an error and credits nothing. The assessment forms no digest after any o
 
 | Rule | Finding code | FR |
 | --- | --- | --- |
-| a freeze's `evidence_sha256` isn't the frozen version's acceptance digest now, its inventory can't form, or the version isn't built or fails its seal | `record.evidence_anchor`, an error | FR-046 |
+| a freeze's `evidence_sha256` isn't the frozen version's acceptance digest now, its inventory can't form (the finding names each missing cited file), or the version isn't built | `record.evidence_anchor`, an error | FR-046 |
 | a frozen, anchored record has a document that didn't read or that a bound refuses | `record.evidence_anchor_unassessed`, `info` | FR-046 |
 
 Both findings point at `/flow/frozen/evidence_sha256` in `product.yaml`. The rule lives in

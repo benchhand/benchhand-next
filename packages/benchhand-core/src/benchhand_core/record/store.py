@@ -1426,12 +1426,15 @@ def _destination(root: Path, path: str) -> str:
     outside the project folder, onto it, or into its state folder `.benchhand/`, the project lock included, gives
     `record.path_refused`, so a record write never replaces project state. The state folder is refused both where
     it is named and where it resolves to, as through a link to another folder of the project, which is where the
-    lock is opened."""
+    lock is opened. A path that resolves into the prototype's sealed trees, `hw/versions/` and `hw/checks/`, is
+    refused the same way, so a link from the record can't rewrite a sealed snapshot or check bundle."""
     top = root.resolve()
     resolved = _target(root, path)
     state = ProjectLayout(top).machine
     if resolved == top or resolved.is_relative_to(state) or resolved.is_relative_to(state.resolve()):
         raise _path_refused(path, "resolves to the project folder or into its state folder .benchhand/")
+    if any(resolved.is_relative_to(top / documents.LEGACY / sealed) for sealed in ("versions", "checks")):
+        raise _path_refused(path, f"resolves into a sealed folder under {documents.LEGACY}/")
     return resolved.relative_to(top).as_posix()
 
 
