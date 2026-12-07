@@ -51,6 +51,7 @@ import "./env/setup.tsp";
 import "./envelope/envelope.tsp";
 import "./flow/activation.tsp";
 import "./flow/flow.tsp";
+import "./flow/gate-state.tsp";
 import "./flow/guide.tsp";
 import "./flow/migration.tsp";
 import "./flow/rules.tsp";
