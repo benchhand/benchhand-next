@@ -66,6 +66,7 @@ from benchhand_core.record.model import MANUFACTURING_MODELS, Record, as_json
 from benchhand_core.record.rules.assembly import TOO_LARGE, inventory, refuse_too_large, too_large
 from benchhand_core.record.store import check_version, document_from_text, read_text
 from benchhand_core.storage.inside import (
+    FileOverCapError,
     NotRegularFileError,
     PathOutsideRootError,
     inside,
@@ -124,17 +125,22 @@ def _bound(root: Path, bundle: str, version: str, version_sha: str) -> tuple[_Ma
     return manifest, problem
 
 
-def _collected(root: Path, bundle: str) -> tuple[Any, str | None]:
-    """The parsed result.json of a bound check bundle, and why it is not collected at all: it does not
-    parse, or it is no required-check packet (no `expected` and `outcomes`; evidence.py:1185-1196). Only a
-    collected packet enters the acceptance inventory, whatever its contract check says."""
+def _collected(root: Path, bundle: str) -> tuple[Any, str | None, bool]:
+    """The parsed result.json of a bound check bundle, why it is not collected at all, and whether that is because
+    it does not read (an OSError, a file past the text cap included, or a link out of the project). Otherwise it
+    does not parse, or it is no required-check packet (no `expected` and `outcomes`; evidence.py:1185-1196). Only
+    a collected packet enters the acceptance inventory, whatever its contract check says."""
     try:
-        data = json.loads(_read(root, f"{bundle}/result.json").decode("utf-8"))
-    except (OSError, ValueError) as error:
-        return None, f"cannot read result.json: {error}"
+        raw = _read(root, f"{bundle}/result.json")
+    except (OSError, PathOutsideRootError) as error:
+        return None, f"cannot read result.json: {error}", True
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as error:
+        return None, f"cannot read result.json: {error}", False
     if not (isinstance(data, dict) and "expected" in data and "outcomes" in data):
-        return None, "result.json is not a required-check packet: it has no expected and outcomes"
-    return data, None
+        return None, "result.json is not a required-check packet: it has no expected and outcomes", False
+    return data, None, False
 
 
 def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
@@ -160,26 +166,48 @@ def _packet_invalid(bundle: str, message: str, code: str = "packet.invalid") -> 
     return Finding.model_validate({**data, "message": f"{bundle}: {message}"})
 
 
+def _bundle_folders(root: Path, checks: str) -> tuple[list[Path], str | None]:
+    """The bundle folders below the project folder `checks`, listed only once it resolves inside the project, or
+    why it is refused and nothing below it is read."""
+    try:
+        folder = inside(root, checks)
+    except PathOutsideRootError:
+        return [], "resolves outside the project"
+    except OSError as error:
+        return [], f"cannot be resolved: {error}"
+    return (sorted(folder.iterdir()) if folder.is_dir() else []), None
+
+
 def _collect(
     root: Path, version: str, version_sha: str
-) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[DigestRefusal, ...]]:
-    """collect_packets, with one typed refusal per packet finding: UNSEALED for a bundle with no result.json or
-    manifest, a manifest that does not read or a bundle bound to another build; MALFORMED for a result.json that
-    does not parse, is no packet, or breaks its contract."""
+) -> tuple[
+    tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[DigestRefusal, ...], tuple[str, ...]
+]:
+    """collect_packets, with one typed refusal per packet finding: UNSEALED for a checks folder that resolves
+    outside the project, a bundle with no result.json or manifest, a manifest that does not read or a bundle bound
+    to another build; MALFORMED for a result.json that does not read or parse, is no packet, or breaks its
+    contract."""
     checks = f"{SEALED_ROOT}/checks/{version}"
-    folder = root / checks
-    packets, findings, bound, refusals = [], [], [], []
-    for directory in sorted(folder.iterdir()) if folder.is_dir() else []:
+    packets, findings, bound, refusals, unread = [], [], [], [], []
+    folders, refused = _bundle_folders(root, checks)
+    if refused is not None:
+        message = f"{checks}: {refused}; no packet is read from it"
+        found = {"code": "packet.invalid", "severity": "error", "path": checks, "message": message}
+        findings.append(Finding.model_validate(found))
+        refusals.append(DigestRefusal.UNSEALED)
+        unread.append(checks)
+    for directory in folders:
         bundle = f"{checks}/{directory.name}"
         manifest, problem = _bound(root, bundle, version, version_sha)
         data: Any = None
-        kind = DigestRefusal.UNSEALED
+        kind, not_read = DigestRefusal.UNSEALED, manifest is None
         if manifest is not None:
-            data, problem = _collected(root, bundle)
+            data, problem, not_read = _collected(root, bundle)
             kind = DigestRefusal.MALFORMED
         if manifest is None or problem is not None:
             findings.append(_packet_invalid(bundle, str(problem)))
             refusals.append(kind)
+            unread += [f"{bundle}/result.json"] if not_read else []
             continue
         bound.append(bundle)
         data, refusal = _upgraded_packet(bundle, data)
@@ -188,18 +216,19 @@ def _collect(
             refusals.append(DigestRefusal.MALFORMED)
             continue
         packets.append(Packet(bundle, manifest.sha256, data))
-    return tuple(packets), tuple(findings), tuple(bound), tuple(refusals)
+    return tuple(packets), tuple(findings), tuple(bound), tuple(refusals), tuple(unread)
 
 
 def collect_packets(
     root: Path, version: str, version_sha: str
-) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...]]:
+) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[str, ...]]:
     """The packets sealed for `version` under hw/checks/<V>/<S>/result.json, and a packet.invalid finding for
     each bundle that has no result.json or manifest, is unreadable, no packet or bound to another build (evidence.py:1207). The prototype skips a bundle without result.json; here a damaged
     packet cannot disappear that way. Also returns every sealed, bound bundle holding a collected packet,
-    which the inventory holds whether or not the packet meets its contract."""
-    packets, findings, bound, _ = _collect(root, version, version_sha)
-    return packets, findings, bound
+    which the inventory holds whether or not the packet meets its contract, and the paths of the findings for
+    the bundles it did not bind or whose result.json does not read."""
+    packets, findings, bound, _, unread = _collect(root, version, version_sha)
+    return packets, findings, bound, unread
 
 
 def _snapshot_document(
@@ -313,21 +342,36 @@ def _staleness(
 MISSING = "is missing"
 
 
+_TEXT_CAPPED = (MANIFEST, "result.json")
+"""The file names the reader parses as text: wherever they are cited, they are read through the text cap."""
+
+
+def _sha256(target: Path) -> str:
+    """The sha256 of the regular file `target`: a manifest or result.json read once through the text cap, so a
+    file collection refuses never enters the inventory; any other file streamed."""
+    if target.name in _TEXT_CAPPED:
+        return hashlib.sha256(read_regular(target, MAX_TEXT_BYTES)).hexdigest()
+    return sha256_regular(target)
+
+
 def file_state(root: Path, path: str) -> FileState:
     """The sha256 of the regular file at the project path `path`, or why it cannot be read: an unnormalized
-    path, one that resolves outside the project, a file that is not regular, or a missing one (evidence.py:1261).
-    The file is read once, through `inside`; a link that resolves inside the project is followed."""
+    path, one that resolves outside the project, a file that is not regular, a manifest or result.json past the
+    text cap, or a missing one (evidence.py:1261). The file is read once, through `inside`; a link that resolves
+    inside the project is followed."""
     inside_record = path.startswith((f"{documents.DESIGN}/", f"{SEALED_ROOT}/"))
     if not inside_record or "\\" in path or posixpath.normpath(path) != path:
         return FileState(problem=f"is not a normalized path inside {documents.DESIGN}/ or {SEALED_ROOT}/")
     try:
-        return FileState(sha256=sha256_regular(inside(root, path)))
+        return FileState(sha256=_sha256(inside(root, path)))
     except (FileNotFoundError, NotADirectoryError):
         return FileState(problem=MISSING)
     except PathOutsideRootError:
         return FileState(problem="resolves outside the project")
     except NotRegularFileError:
         return FileState(problem="is not a regular file")
+    except FileOverCapError as error:
+        return FileState(problem=f"is larger than {error.cap} bytes")
     except OSError:
         return FileState(problem="does not read")
 
@@ -341,7 +385,12 @@ def _raise_unless_missing(error: OSError) -> None:
 
 def _sources(root: Path, *, strict: bool = False) -> list[str]:
     """Every file below the sources directory (evidence.py:1306-1313). `strict` raises OSError for a folder that
-    does not read, which the default walk skips."""
+    does not read, which the default walk skips. A sources directory that resolves outside the project, or can't
+    be resolved, is not listed: it is itself the one path returned, which the inventory then refuses."""
+    try:
+        inside(root, SOURCES_DIR)
+    except (PathOutsideRootError, OSError):
+        return [SOURCES_DIR]
     onerror = _raise_unless_missing if strict else None
     found = []
     for directory, _, names in os.walk(root / SOURCES_DIR, onerror=onerror, followlinks=False):
@@ -396,18 +445,19 @@ def _checks_refused(root: Path, version: str) -> bool:
 def _version_digest(root: Path, record: RecordView, version: str) -> VersionDigest:
     """Fails closed wherever the assessment's reading drops or skips an input: a check bundle collection refuses,
     a checks folder that is no directory, an unreadable sources folder (OSError) and an inventory path that does
-    not read. A missing file is named in the refusal. Each file is read once; no seal is re-hashed."""
+    not read. A missing cited file is named in the refusal, a check file the ledger cites included: a refused
+    check bundle doesn't stop the other citations being read. Each file is read once; no seal is re-hashed."""
     manifest = _sealed_manifest(root, version)
     if _checks_refused(root, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    _, _, bound, refusals = _collect(root, version, manifest.sha256)
-    if refusals:
-        refused = DigestRefusal.MALFORMED if DigestRefusal.MALFORMED in refusals else DigestRefusal.UNSEALED
-        return VersionDigest(refusal=refused)
+    _, _, bound, refusals, _ = _collect(root, version, manifest.sha256)
     files = _acceptance_files(root, record, bound, strict=True)
     found, _ = acceptance_inventory(record, bound, files)
+    missing = tuple(sorted(path for path, state in files.items() if state.problem == MISSING))
+    if refusals:
+        refused = DigestRefusal.MALFORMED if DigestRefusal.MALFORMED in refusals else DigestRefusal.UNSEALED
+        return VersionDigest(refusal=refused, missing=missing)
     if found is None:
-        missing = tuple(sorted(path for path, state in files.items() if state.problem == MISSING))
         return VersionDigest(refusal=DigestRefusal.UNFORMED, missing=missing)
     return VersionDigest(digest=acceptance_digest(found))
 
@@ -429,13 +479,25 @@ def version_digest(root: Path, record: Record, version: str) -> VersionDigest:
         return VersionDigest(refusal=DigestRefusal.MALFORMED)
 
 
+def _snapshot(root: Path, version: str) -> tuple[Path | None, str]:
+    """The record snapshot folder of built `version`, resolved inside the project; or None, and why, when it
+    resolves outside the project or can't be resolved, so nothing is read from it."""
+    rel = f"{SEALED_ROOT}/versions/{version}/record"
+    try:
+        return inside(root, rel), ""
+    except PathOutsideRootError:
+        return None, f"the record snapshot {rel} resolves outside the project"
+    except OSError as error:
+        return None, f"the record snapshot {rel} cannot be resolved: {error}"
+
+
 def read_built_version(
     root: Path, record: Record, version: str, *, shipped_guidelines: Path | None
 ) -> BuiltVersion:
     """What the evidence of `record` (the current record of the project at `root`) reads about built
     `version`. BuiltVersionError when it is not built or its manifest does not read. AssemblyTooLargeError,
-    before anything is read, when `record` is past the size budget (FR-055); a snapshot past it leaves the
-    staleness not computed, with the refusal as its reason.
+    before anything is read, when `record` is past the size budget (FR-055); a snapshot past it, or one that
+    resolves outside the project, leaves the staleness not computed, with the refusal as its reason.
 
     `shipped_guidelines` is the directory of the shipped guideline sets the project's own sets override;
     None reads the project's sets only, so a build that resolved shipped sets reads as changed (stale, with
@@ -443,31 +505,35 @@ def read_built_version(
     when the guideline catalog is ported (docs/design-plan.md, open items); until then the caller names
     the directory."""
     refuse_too_large(as_json(record.assembly))
-    folder = root / SEALED_ROOT / "versions" / version
     manifest = _sealed_manifest(root, version)
     geometry = current_geometry(root)
-    packets, packet_findings, bound = collect_packets(root, version, manifest.sha256)
+    packets, packet_findings, bound, unread = collect_packets(root, version, manifest.sha256)
     files = _acceptance_files(root, view(record), bound)
     verdicts = judge_all(root, ledger_queries(view(record)))
     layers = [Layer(root / documents.GUIDELINES_DIR, documents.GUIDELINES_DIR)]
     shipped = [Layer(shipped_guidelines, "shipped", shipped=True)] if shipped_guidelines is not None else []
     layers += shipped
     guidelines = discover_guidelines(layers)
-    snapshot_guidelines = folder / "record" / documents.GUIDELINES_DIR.removeprefix(f"{documents.DESIGN}/")
-    sides = _Sides(
-        version_geometry(manifest.data),
-        geometry,
-        discover_guidelines([Layer(snapshot_guidelines, copies=True)]),
-        guidelines,
-    )
-    catalog_missing = holds_shipped_copies(snapshot_guidelines) and not guidelines.has_shipped
-    staleness, affected = _staleness(folder / "record", record, sides, catalog_missing)
+    snapshot, refused = _snapshot(root, version)
+    staleness: ChangedSinceBuild | NotComputed = NotComputed(refused)
+    catalog_missing, affected = False, frozenset[str]()
+    if snapshot is not None:
+        snapshot_guidelines = snapshot / documents.GUIDELINES_DIR.removeprefix(f"{documents.DESIGN}/")
+        sides = _Sides(
+            version_geometry(manifest.data),
+            geometry,
+            discover_guidelines([Layer(snapshot_guidelines, copies=True)]),
+            guidelines,
+        )
+        catalog_missing = holds_shipped_copies(snapshot_guidelines) and not guidelines.has_shipped
+        staleness, affected = _staleness(snapshot, record, sides, catalog_missing)
     return BuiltVersion(
         label=version,
         manifest_sha256=manifest.sha256,
         staleness=staleness,
         packets=packets,
         packet_findings=packet_findings,
+        unread_packets=unread,
         bound_bundles=bound,
         current_geometry=geometry,
         files=files,

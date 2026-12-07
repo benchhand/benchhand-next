@@ -66,6 +66,9 @@ class BuiltVersion:
     staleness: ChangedSinceBuild | NotComputed
     packets: tuple[Packet, ...] = ()
     packet_findings: tuple[Finding, ...] = ()
+    # the paths of the packet_findings for the checks folder or a bundle that collection did not bind or whose
+    # result.json does not read: no acceptance digest is formed beside them, as validate's anchor forms none
+    unread_packets: tuple[str, ...] = ()
     # every check bundle sealed and bound to this build whose result.json is a required-check packet (it has
     # expected and outcomes), valid or not: the inventory holds them all (evidence.py:1207 collects them
     # before packet_problems refuses any)
@@ -101,4 +104,4 @@ class VersionDigest:
 
     digest: str | None = None
     refusal: DigestRefusal | None = None
-    missing: tuple[str, ...] = ()  # the project paths of the files an UNFORMED refusal found missing
+    missing: tuple[str, ...] = ()  # the project paths of the cited files a refusal found missing

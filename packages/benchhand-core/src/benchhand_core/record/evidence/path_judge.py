@@ -138,13 +138,10 @@ class PathJudge:
         cited = query.cited
         if cited.startswith("~"):
             return Verdict(None, HOME)
-        candidates = [cited]
-        if not query.structured and not cited.startswith(("/", "..", ".cad-work", *_RECORD_ROOTS)):
-            candidates.append(f"{documents.DESIGN}/{cited}")
-            if managed(f"{SEALED_ROOT}/{cited}"):
-                candidates.append(f"{SEALED_ROOT}/{cited}")
-        resolved = [(self.root / c).resolve() for c in candidates]
-        full = next((found for found in resolved if found.exists()), (self.root / cited).resolve())
+        try:
+            full = _cited_target(self.root, query)
+        except (RuntimeError, OSError):  # Python 3.12 raises RuntimeError resolving a link loop
+            return Verdict(cited, "cannot be resolved")
         location = project_location(self.root, cited, full)
         if location.problem is not None or location.rel is None:
             return Verdict(location.rel, location.problem)
@@ -161,10 +158,24 @@ class PathJudge:
         try:
             tracked = self._is_tracked(rel)
         except GitUnavailableError as error:
+            self.git = GitView(unavailable=str(error))  # no further git call in this observation
             return Verdict(rel, f"cannot be checked against git ({error}) and is not a record result")
         if not tracked:
             return Verdict(rel, "is not tracked by git and not a record result")
         return Verdict(rel, None, is_managed)
+
+
+def _cited_target(root: Path, query: PathQuery) -> Path:
+    """The path `query` names below `root`, resolved: the first of its spellings that exists, or the cited path
+    itself. RuntimeError or OSError when a spelling can't be resolved."""
+    cited = query.cited
+    candidates = [cited]
+    if not query.structured and not cited.startswith(("/", "..", ".cad-work", *_RECORD_ROOTS)):
+        candidates.append(f"{documents.DESIGN}/{cited}")
+        if managed(f"{SEALED_ROOT}/{cited}"):
+            candidates.append(f"{SEALED_ROOT}/{cited}")
+    resolved = [(root / c).resolve() for c in candidates]
+    return next((found for found in resolved if found.exists()), (root / cited).resolve())
 
 
 def judge_all(root: Path, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:

@@ -403,7 +403,12 @@ def _verification(state: _State, table: Mapping[str, Mapping[str, str]], decisio
 
 
 def _acceptance(state: _State) -> dict[str, Any]:
+    """The acceptance inventory and its digest, or why none is formed: a path refusal, or a check bundle packet
+    collection did not bind or could not read, which validate's anchor refuses too (FR-046). A bundle that reads
+    but holds no packet, or a packet refused for its contract, does not stop it (evidence.py:1326-1334)."""
     refusals = [f for f in state.findings if f.code in PATH_CODES or f.code == "evidence.refused_dependency"]
+    unread = set(state.built.unread_packets)
+    refusals += [f for f in state.built.packet_findings if f.path in unread]
     if refusals:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}
     # every collected sealed and bound packet, including one the assessment refuses (evidence.py:1326-1334)

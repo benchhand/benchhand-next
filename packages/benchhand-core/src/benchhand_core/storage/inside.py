@@ -44,9 +44,13 @@ class FileOverCapError(OSError):
 
 def inside(root: Path, relative: str | Path) -> Path:
     """`relative` under `root`, resolved; `PathOutsideRootError` when it resolves outside `root`, as `..`, an
-    absolute path or a link that leads out does."""
-    top = root.resolve()
-    resolved = (top / relative).resolve()
+    absolute path or a link that leads out does. A path that can't be resolved gives OSError, as an unreadable
+    file does: Python 3.12 raises RuntimeError for a link loop."""
+    try:
+        top = root.resolve()
+        resolved = (top / relative).resolve()
+    except (RuntimeError, OSError) as error:
+        raise OSError(f"{relative}: cannot be resolved: {error}") from error
     if not resolved.is_relative_to(top):
         raise PathOutsideRootError(str(relative))
     return resolved

@@ -92,7 +92,7 @@ def _unassessed() -> Finding:
 
 
 def _refused(refusal: DigestRefusal, missing: tuple[str, ...]) -> Finding:
-    """The finding of a refused digest; an unformed inventory names the cited files that are missing."""
+    """The finding of a refused digest, naming the cited files that are missing."""
     message, action = REFUSALS[refusal]
     if missing:
         message += f"; missing: {', '.join(missing)}"

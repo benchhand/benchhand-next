@@ -57,14 +57,19 @@ class _Found(Enum):
     REGULAR = "is a regular file"
     MISSING = "does not exist"
     OUTSIDE = "resolves outside the project: cite a file inside it"
+    SCRATCH = "resolves to scratch space, not the record: cite the record's own file"
     NOT_REGULAR = "is not a regular file"
     UNCHECKED = "cannot be checked: the file cannot be opened"
 
 
 def _probe(root: Path, rel: str) -> _Found:
-    """What the project path `rel` names: read through `read_regular`, below the project folder `root`."""
+    """What the project path `rel` names: read through `read_regular`, below the project folder `root`. The
+    location rule applies to the resolved target too, so an in-project link can't lead into scratch (FR-013)."""
     try:
-        read_regular(inside(root, rel), MAX_TEXT_BYTES)
+        target = inside(root, rel)
+        if project_location(root, rel, target).problem is not None:
+            return _Found.SCRATCH
+        read_regular(target, MAX_TEXT_BYTES)
     except FileOverCapError:
         return _Found.REGULAR
     except PathOutsideRootError:
@@ -116,6 +121,7 @@ def _placed(root: Path, cell: str) -> Path:
 
 _FOUND_CODES = {
     _Found.OUTSIDE: "verification.evidence_location",
+    _Found.SCRATCH: "verification.evidence_location",
     _Found.NOT_REGULAR: "verification.evidence_not_regular",
     _Found.MISSING: "verification.evidence_missing",
     _Found.UNCHECKED: "verification.evidence_unreadable",

@@ -21,8 +21,12 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record.evidence.assess import assess
+from benchhand_core.record.evidence.built import NotComputed
+from benchhand_core.record.evidence.path_judge import GitView, PathJudge
+from benchhand_core.record.evidence.paths import PathQuery, Verdict
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.finding import Finding
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.rules.evidence_anchor import EVIDENCE_ANCHOR, EVIDENCE_ANCHOR_UNASSESSED
 from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
@@ -47,11 +51,16 @@ def _edit_yaml(path: Path, change: Callable[[Any], object]) -> None:
     write_yaml(path, data)
 
 
-def _assessed_anchor(root: Path) -> str:
-    """The evidence_sha256 the evidence assessment forms for v1: the digest a freeze anchors."""
+def _acceptance(root: Path) -> dict[str, Any]:
+    """The acceptance the evidence assessment forms, or refuses, for v1."""
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None)
-    acceptance = assess(record, built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
+    return assess(record, built, date(2026, 6, 1)).model_dump(mode="json")["acceptance"]
+
+
+def _assessed_anchor(root: Path) -> str:
+    """The evidence_sha256 the evidence assessment forms for v1: the digest a freeze anchors."""
+    acceptance = _acceptance(root)
     assert acceptance["status"] == "formed", acceptance
     return acceptance["evidence_sha256"]
 
@@ -236,6 +245,81 @@ def test_a_checks_parent_that_is_no_directory_is_an_anchor_finding(lamp_arm: Pat
     assert finding.code == EVIDENCE_ANCHOR and UNSEALED in finding.message
 
 
+def test_a_refused_check_file_and_a_missing_cited_file_are_both_named(lamp_arm: Path) -> None:
+    """FR-046: a check file the ledger cites that is gone refuses its bundle, and the other citations are still
+    read: the finding names each missing cited file."""
+    write_case(lamp_arm, built_as=3)
+    result = "hw/checks/v1/cad/result.json"
+    cited = {"path": result, "sha256": sha256(lamp_arm / result)}
+    ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    _edit_yaml(ledger, lambda data: data["entries"][0]["artifacts"].append(cited))
+    _freeze(lamp_arm, _assessed_anchor(lamp_arm))
+    assert _anchor_findings(lamp_arm) == []
+    os.remove(lamp_arm / result)
+    os.remove(lamp_arm / "design" / "docs" / "readback.txt")
+    [finding] = _anchor_findings(lamp_arm)
+    assert UNSEALED in finding.message
+    assert finding.message.endswith("missing: design/docs/readback.txt, hw/checks/v1/cad/result.json")
+
+
+@pytest.mark.parametrize(
+    "file",
+    ["checks/v1/cad/result.json", "checks/v1/cad/manifest.json", "captures/v1/bench/manifest.json"],
+    ids=["packet-result", "packet-manifest", "cited-manifest"],
+)
+def test_a_file_past_the_text_cap_is_refused_by_assess_and_validate_with_no_digest(
+    lamp_arm: Path, file: str
+) -> None:
+    """Every manifest and result.json is read through the one text cap, a ledger-cited one included: past it, the
+    assessment forms no acceptance digest and the anchor finding is the refusal."""
+    root = _frozen(lamp_arm)
+    path = root / "hw" / file
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text + " " * (MAX_TEXT_BYTES + 1 - len(text.encode())), encoding="utf-8")
+    acceptance = _acceptance(root)
+    assert acceptance["status"] == "refused" and "evidence_sha256" not in acceptance, acceptance
+    [finding] = _anchor_findings(root)
+    assert (finding.code, finding.severity.value) == (EVIDENCE_ANCHOR, "error")
+    assert "cannot be checked" in finding.message
+
+
+def test_a_snapshot_that_links_out_of_the_project_is_not_read(lamp_arm: Path, tmp_path: Path) -> None:
+    """A version's record/ resolves outside the project: its staleness is not computed, with the refusal as the
+    reason, and nothing below it is read."""
+    write_case(lamp_arm, built_as=3)
+    snapshot = lamp_arm / "hw" / "versions" / "v1" / "record"
+    outside = tmp_path / "outside-record"
+    shutil.move(snapshot, outside)
+    snapshot.symlink_to(outside, target_is_directory=True)
+    record = load_record(lamp_arm)
+    built = read_built_version(lamp_arm, record, "v1", shipped_guidelines=None)
+    assert built.staleness == NotComputed(
+        "the record snapshot hw/versions/v1/record resolves outside the project"
+    )
+    codes = [f.code for f in assess(record, built, date(2026, 6, 1)).findings]
+    assert "evidence.staleness_not_computed" in codes
+
+
+def test_a_checks_folder_that_links_out_of_the_project_is_refused_and_not_listed(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    root = _frozen(lamp_arm)
+    checks = root / "hw" / "checks" / "v1"
+    outside = tmp_path / "outside-checks"
+    shutil.move(checks, outside)
+    checks.symlink_to(outside, target_is_directory=True)
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None)
+    [finding] = built.packet_findings
+    assert (finding.path, finding.message) == (
+        "hw/checks/v1",
+        "hw/checks/v1: resolves outside the project; no packet is read from it",
+    )
+    assert _acceptance(root)["status"] == "refused"
+    [anchor] = _anchor_findings(root)
+    assert anchor.code == EVIDENCE_ANCHOR and UNSEALED in anchor.message
+
+
 @pytest.mark.parametrize(
     "module",
     [
@@ -287,3 +371,20 @@ def test_a_freeze_without_an_anchor_gives_no_anchor_finding(lamp_arm: Path) -> N
     )
     _append_late_plan(root)
     assert _anchor_findings(root) == []
+
+
+def test_a_link_loop_the_ledger_cites_cannot_be_resolved_and_assess_does_not_crash(lamp_arm: Path) -> None:
+    """Python 3.12 raises RuntimeError resolving a link loop: the path judge refuses the citation as one that
+    cannot be resolved, and the assessment forms no digest over it."""
+    write_case(lamp_arm, built_as=3)
+    docs = lamp_arm / "design" / "docs"
+    (docs / "loop-a.txt").symlink_to("loop-b.txt")
+    (docs / "loop-b.txt").symlink_to("loop-a.txt")
+    cited = "design/docs/loop-a.txt"
+    ledger = lamp_arm / "design" / "manufacturing" / "evidence.yaml"
+    _edit_yaml(
+        ledger, lambda data: data["entries"][0]["artifacts"].append({"path": cited, "sha256": "0" * 64})
+    )
+    judge = PathJudge(lamp_arm, GitView(not_worktree=True))
+    assert judge.judge(PathQuery(cited, True)) == Verdict(cited, "cannot be resolved")
+    assert _acceptance(lamp_arm)["status"] == "refused"

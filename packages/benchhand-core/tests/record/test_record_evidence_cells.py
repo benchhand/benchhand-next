@@ -348,6 +348,31 @@ def test_a_link_inside_the_project_is_followed_and_a_link_out_of_it_is_outside(r
     )
 
 
+def test_an_in_project_link_into_scratch_is_a_location_finding_and_an_alias_elsewhere_is_not(
+    root: Path,
+) -> None:
+    """FR-013: the scratch rule applies to where a link leads as well as to the path the cell writes."""
+    scratch = root / "design/.cad"
+    scratch.mkdir()
+    (scratch / "sweep.json").write_text("{}\n", encoding="utf-8")
+    checks = root / "design/checks"
+    (checks / "to-scratch.json").symlink_to("../.cad/sweep.json")
+    (checks / "alias.json").symlink_to("sweep.json")
+    set_cells(root, {0: ("pass", "design/checks/to-scratch.json"), 1: ("pass", "design/checks/alias.json")})
+    findings = evidence_findings(root)
+    assert shown(findings) == [("verification.evidence_location", "/0/evidence")]
+    assert "resolves to scratch space" in findings[0].message
+
+
+def test_a_link_loop_cited_as_evidence_is_an_unreadable_finding_and_no_exception(root: Path) -> None:
+    """Python 3.12 raises RuntimeError resolving a link loop; the cell reads as one that cannot be opened."""
+    checks = root / "design/checks"
+    (checks / "loop-a.json").symlink_to("loop-b.json")
+    (checks / "loop-b.json").symlink_to("loop-a.json")
+    set_cells(root, {0: ("pass", "design/checks/loop-a.json")})
+    assert shown(evidence_findings(root)) == [("verification.evidence_unreadable", "/0/evidence")]
+
+
 def test_a_file_past_the_text_cap_is_a_regular_file(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("benchhand_core.record.rules.evidence_cells.MAX_TEXT_BYTES", 4)
     (root / "design/checks/big.json").write_text("longer than four bytes\n", encoding="utf-8")
@@ -489,3 +514,25 @@ def test_validate_starts_no_subprocess(root: Path, monkeypatch: pytest.MonkeyPat
     # the assessment's path judge does run git, so the same refusal stops it
     with pytest.raises(NoProcess):
         judge_all(root, [PathQuery(SWEEP, True)])
+
+
+def test_the_path_judge_stops_calling_git_after_its_first_timeout(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One git timeout makes git unavailable for the rest of the observation: each later unmanaged citation is
+    refused without another git call."""
+    (root / "design/checks/other.json").write_text("{}\n", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def timing_out(argv: list[str], **kwargs: Any) -> Any:
+        calls.append(argv)
+        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout") or 0)
+
+    judge = PathJudge(root, GitView())
+    monkeypatch.setattr(subprocess, "run", timing_out)
+    verdicts = [judge.judge(PathQuery(cited, True)) for cited in (SWEEP, "design/checks/other.json")]
+    assert len(calls) == 1 and "ls-files" in calls[0]
+    assert all(
+        verdict.problem is not None and "cannot be checked against git" in verdict.problem
+        for verdict in verdicts
+    )
