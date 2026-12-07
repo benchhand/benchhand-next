@@ -129,7 +129,7 @@ class ProvenanceStep:
     def _tool_fields(self, call: CallState) -> JsonObject:
         descriptor = call.descriptor
         if descriptor is None:
-            return {"tool_sha256": call.unknown_tool_digest}
+            return {"unknown_tool": True}
         fields: JsonObject = {"tool": descriptor.name}
         contracts = self._contracts.get(descriptor.name)
         if contracts is not None:

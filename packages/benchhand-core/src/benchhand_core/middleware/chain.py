@@ -33,7 +33,6 @@ from benchhand_core.middleware import bounding, failures
 from benchhand_core.middleware.audit import AuditStep, audit_defaults
 from benchhand_core.middleware.cache import Cache, CacheStep
 from benchhand_core.middleware.descriptors import ToolDescriptor
-from benchhand_core.middleware.digest import text_sha256
 from benchhand_core.middleware.dispatch import DispatchRefused, dispatch
 from benchhand_core.middleware.failures import ChainPass, StepFailure
 from benchhand_core.middleware.findings import Placement, place_owned
@@ -166,10 +165,8 @@ class Chain:
         facts = CallFacts(started=started, dispatch_refused=isinstance(dispatched, DispatchRefused))
         tool = dispatched.tool
         if tool is None:
-            # The raw name stays here: the call's state holds only its digest (FR-066).
-            call = CallState(
-                descriptor=None, unknown_tool_digest=text_sha256(tool_name), context=context, facts=facts
-            )
+            # The raw name stays here: the call's state holds no name of an unknown tool (FR-066).
+            call = CallState(descriptor=None, context=context, facts=facts)
         else:
             call = CallState(descriptor=tool.descriptor.model_copy(deep=True), context=context, facts=facts)
         run = _Run(call)
@@ -240,7 +237,6 @@ class _Snapshot:
     input: BaseModel | None
     refusal: tuple[RefusedArgument, ...] | None
     descriptor: ToolDescriptor | None
-    unknown_tool_digest: str | None
     facts: CallFacts
     envelope: Envelope | None
     cache_outcome: CacheOutcome | None
@@ -262,7 +258,6 @@ class _Snapshot:
             model,
             call.refusal,
             descriptor,
-            call.unknown_tool_digest,
             call.facts,
             envelope,
             call.cache_outcome,
@@ -279,9 +274,8 @@ class _Snapshot:
             self.refusal,
             self.envelope,
         )
-        call.descriptor, call.unknown_tool_digest, call.facts, call.cache_outcome, call.report = (
+        call.descriptor, call.facts, call.cache_outcome, call.report = (
             self.descriptor,
-            self.unknown_tool_digest,
             self.facts,
             self.cache_outcome,
             self.report,

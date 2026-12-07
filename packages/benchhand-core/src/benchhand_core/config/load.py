@@ -92,6 +92,8 @@ RETIRED_KEYS: dict[KeyPath, str] = {
     ("assembly", "max_subassemblies"): "an assembly holds at most a fixed 1,000 subassemblies",
     ("assembly", "max_steps"): "an assembly holds at most a fixed 2,000 steps",
     ("assembly", "max_retained_by_ids"): "an assembly holds at most a fixed 10,000 retained-by ids",
+    ("audit", "budget_bytes"): "the audit folder is held by its retention in days and its rotation size only",
+    ("audit", "lock_wait_ms"): "the audit never waits for a file's lock",
 }
 """The keys of ``benchhand.toml`` that were settings once and are no longer, each with what replaced it. The
 loader removes each from its file before the contract check and warns with ``settings.retired_key``, so an older

@@ -134,6 +134,28 @@ def test_each_retired_assembly_count_warns_while_the_depth_limit_beside_it_appli
     assert resolved.values["assembly.max_depth"].value == 8
 
 
+@pytest.mark.parametrize("key", ["budget_bytes", "lock_wait_ms"])
+def test_each_retired_audit_key_warns_while_the_audit_limits_beside_it_apply(
+    tmp_path: Path, key: str
+) -> None:
+    project = f"[audit]\n{key} = 5\nrotate_bytes = 4096\nretention_days = 7\n"
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.severity, finding.line, finding.pointer) == (
+        SETTINGS_RETIRED_KEY,
+        Severity.warning,
+        2,
+        f"/audit/{key}",
+    )
+    assert loaded.unusable == ()
+    assert resolved.values["audit.rotate_bytes"].value == 4096
+    assert resolved.values["audit.retention_days"].value == 7
+    assert f"audit.{key}" not in {entry.name for entry in REGISTRY.entries()}
+
+
 def test_an_unknown_key_beside_a_retired_one_is_still_an_error(tmp_path: Path) -> None:
     project = "[jobs]\nresult_max_bytes = 5\nresult_max_byte = 5\n"
 

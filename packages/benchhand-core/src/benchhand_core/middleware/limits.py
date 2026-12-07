@@ -8,7 +8,7 @@ fields of the ``audit`` table.
 
 Each entry's default and minimum come from its generated field (``config/benchhand`` for ``chain``, ``tool/audit``
 for ``audit``). Each ceiling is derived (ADR-0024, decision 7): 16 times the default, or ``DEPTH_CEILING`` for the
-arguments' depth. ``audit.rotate_bytes`` is also at most ``audit.budget_bytes``, which the audit step holds. Each
+arguments' depth. Each
 layer overrides the ones below it within that range (ADR-0026)."""
 
 from __future__ import annotations
@@ -27,11 +27,9 @@ LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("chain.max_arguments_bytes", OWNER, ChainSettings, LimitUnit.bytes),
     LimitEntry("chain.max_arguments_depth", OWNER, ChainSettings, LimitUnit.levels),
     LimitEntry("audit.retention_days", OWNER, AuditSettings, LimitUnit.days),
-    LimitEntry("audit.budget_bytes", OWNER, AuditSettings, LimitUnit.bytes),
     LimitEntry("audit.rotate_bytes", OWNER, AuditSettings, LimitUnit.bytes),
-    LimitEntry("audit.lock_wait_ms", OWNER, AuditSettings, LimitUnit.milliseconds),
 )
-"""The six entries of research R21, in its order. The registry loads them; this module registers nothing."""
+"""The four entries of research R21, in its order. The registry loads them; this module registers nothing."""
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
 """Each entry by its name."""

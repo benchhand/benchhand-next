@@ -53,7 +53,7 @@ TOOL = "example.tool"
 VERSION = "0.3.0"
 KERNEL = RegisteredProvider(name="kernel", version="1.4.2", code_sha256="a" * 64)
 DRC = RegisteredProvider(name="drc", version="2.0.0")
-STAMP_FIELDS = {"tool", "tool_sha256", "benchhand_version", "contracts", "arguments_sha256", "inputs", "providers",
+STAMP_FIELDS = {"tool", "unknown_tool", "benchhand_version", "contracts", "arguments_sha256", "inputs", "providers",
                 "cached"}  # fmt: skip
 
 
@@ -864,14 +864,15 @@ def test_the_handle_gives_no_descriptor(project: Project) -> None:
         handle.fileno()
 
 
-def test_an_unknown_tool_names_only_its_digest_and_no_contracts(project: Project) -> None:
+def test_an_unknown_tool_is_marked_unknown_with_no_name_hash_or_contracts(project: Project) -> None:
     name = "unknown.tool_5a7c"
 
     result = chain(ok).call(name, encoded({}), context(project))
 
     stamp = stamp_of(result)
-    assert stamp["tool_sha256"] == sha256(name.encode())
-    assert "tool" not in stamp
+    assert stamp["unknown_tool"] is True
+    assert "tool" not in stamp and "tool_sha256" not in stamp
+    assert sha256(name.encode()) not in result.model_dump_json()
     assert "contracts" not in stamp
     assert "arguments_sha256" not in stamp
     assert name not in result.model_dump_json()

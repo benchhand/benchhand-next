@@ -123,9 +123,9 @@ export type BenchhandProvenanceStampProvisional = {
    */
   tool?: string;
   /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   * True for an unknown tool name, in place of the name. The stamp holds neither the name nor a hash of it
    */
-  tool_sha256?: string;
+  unknown_tool?: true;
   /**
    * The running benchhand version
    */

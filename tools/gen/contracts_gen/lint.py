@@ -75,8 +75,8 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
         "/allOf/2/then/properties/assessment/required/0": ("decision", CONDITION),
     },
     "tool/audit.schema.json": {
-        # An unknown tool's stamp is held to its hashed identity; ProvenanceStamp declares both properties.
-        "/allOf/4/then/properties/provenance/required/0": ("tool_sha256", CONDITION),
+        # An unknown tool's stamp is held to its unknown_tool flag; ProvenanceStamp declares both properties.
+        "/allOf/4/then/properties/provenance/required/0": ("unknown_tool", CONDITION),
         "/allOf/4/then/properties/provenance/not/required/0": ("arguments_sha256", CONDITION),
     },
 }
