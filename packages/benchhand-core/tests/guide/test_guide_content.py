@@ -632,3 +632,118 @@ def test_the_guide_paths_are_the_files_the_flow_names(shipped_guides: dict[str, 
     paths = [shipped_guides[name]["lead"].partition("#")[0] for name in COVERED]
     assert paths == [f"guides/{name}.md" for name in COVERED]
     assert all((REPOSITORY / path).is_file() for path in GUIDE_PATHS)
+
+
+# --- the tool notes and the no-project guide (FR-020, FR-032, FR-018; research R15) ----------------------------------
+
+GUIDE_FILES = sorted(path for path in (SHIPPED / "guides").glob("*.md") if path.name != "tools.md")
+CATALOGUE = REPOSITORY / "docs" / "architecture" / "capabilities.yaml"
+TOOL_NOTES = SHIPPED / "guides" / "tools.md"
+CHECKS_BY_ITERATION = PROTOTYPE_FLOW / "checks-by-iteration.celpolicy"
+# What a rule's output holds besides check ids: a stage or a role compared with a literal, and a stage list.
+NOT_CHECK_IDS = (
+    re.compile(r'\.entries\["[^"]*"\]'),
+    re.compile(r'==\s*"[^"]*"'),
+    re.compile(r"\bin \[[^\]]*\]"),
+)
+LISTED_TOOL = re.compile(r"^- `([^`]+)`$", re.MULTILINE)
+
+
+@pytest.fixture(scope="module")
+def catalogue_tools() -> set[str]:
+    """The names of the catalogue's tools that are not dropped."""
+    tools = parse_yaml(CATALOGUE.read_text(encoding="utf-8"))["tools"]
+    return {tool["name"] for tool in tools if tool["status"] != "dropped"}
+
+
+def selectable_checks() -> set[str]:
+    """Every check id the checks-by-iteration rule list can select, read from the rule list's outputs."""
+    # STUB(bhn-6dy): the prototype's rule list stands in for spec 002's, as in stage_guides.
+    rule_list = parse_yaml(CHECKS_BY_ITERATION.read_text(encoding="utf-8"))
+    ids: set[str] = set()
+    for rule in rule_list["rule"]["match"]:
+        output = rule["output"]
+        for pattern in NOT_CHECK_IDS:
+            output = pattern.sub("", output)
+        ids.update(re.findall(r'"([^"]+)"', output))
+    return ids
+
+
+def listed_tools(text: str) -> list[str]:
+    """The tools a guide lists: the bullets under its Tools heading."""
+    return LISTED_TOOL.findall(section(text, "tools") or "")
+
+
+def tool_notes(text: str) -> dict[str, str]:
+    """Each note of tools.md by its tool name: the body under a level-two heading."""
+    return {
+        heading.text: (section(text, slug(heading.text)) or "")
+        for heading in headings(text)
+        if heading.level == 2
+    }
+
+
+def tool_problems(
+    text: str, name: str, notes: Mapping[str, str], checks: set[str], known: set[str]
+) -> list[str]:
+    """What is wrong with the tools a guide lists: no note, no catalogue entry, or a check the rule list selects."""
+    problems: list[str] = []
+    for tool in listed_tools(text):
+        if not notes.get(tool, "").strip():
+            problems.append(f"{name}: {tool} has no note in tools.md")
+        if tool not in known:
+            problems.append(f"{name}: {tool} is no tool of the catalogue")
+        if tool in checks:
+            problems.append(f"{name}: {tool} is a check the rule list selects, so the guide does not list it")
+    return problems
+
+
+@pytest.mark.parametrize("path", GUIDE_FILES, ids=lambda path: path.stem)
+def test_every_listed_tool_has_a_note_and_none_is_a_rule_list_check(
+    path: Path, catalogue_tools: set[str]
+) -> None:
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    assert listed_tools(text) != [], "a guide lists the tools it needs"
+    assert tool_problems(text, path.stem, notes, selectable_checks(), catalogue_tools) == []
+
+
+def test_the_tool_notes_are_catalogue_tools_with_text(catalogue_tools: set[str]) -> None:
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    assert notes != {}
+    assert sorted(set(notes) - catalogue_tools) == []
+    assert [name for name, note in notes.items() if not note.strip()] == []
+
+
+def test_the_tool_notes_name_each_tool_once() -> None:
+    names = [
+        heading.text for heading in headings(TOOL_NOTES.read_text(encoding="utf-8")) if heading.level == 2
+    ]
+    assert len(names) == len(set(names))
+
+
+def test_the_rule_list_selects_checks() -> None:
+    assert {"validate", "fits.stackup", "recheck.stamp"} <= selectable_checks()
+    assert "layout" not in selectable_checks()
+    assert "cad-analyst" not in selectable_checks()
+
+
+def test_the_tool_checks_can_fail() -> None:
+    notes = {"record.read": "Use it to read the record."}
+    guide = "# Probe\n\n## Tools\n\n- `record.read`\n- `record.add_part`\n- `fits.stackup`\n"
+    problems = tool_problems(guide, "probe", notes, {"fits.stackup"}, {"record.read", "fits.stackup"})
+    assert problems == [
+        "probe: record.add_part has no note in tools.md",
+        "probe: record.add_part is no tool of the catalogue",
+        "probe: fits.stackup has no note in tools.md",
+        "probe: fits.stackup is a check the rule list selects, so the guide does not list it",
+    ]
+
+
+def test_the_no_project_guide_opens_with_the_project_open_call() -> None:
+    text = (SHIPPED / "guides" / "open-project.md").read_text(encoding="utf-8")
+    assert first_paragraph(text).startswith("Goal: ")
+    steps = numbered(section(text, "steps") or "")
+    assert steps != []
+    assert "`project.open`" in steps[0][1]
+    assert "project.open" in listed_tools(text)
