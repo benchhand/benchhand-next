@@ -36,7 +36,7 @@ from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment
 from pydantic import BaseModel
 
-from benchhand_core.flow.boundary import WriteBoundary
+from benchhand_core.flow.boundary import WriteBoundary, settle_legacy_state
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.files import FlowFileError
@@ -54,7 +54,7 @@ from benchhand_core.flow.migration import (
 )
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordTooLargeError
+from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.model import Record
 
@@ -132,9 +132,9 @@ class MigrationCall:
     findings: tuple[Finding, ...]
     refused: bool = False
     records: tuple[Finding, ...] = ()
-    """What the write session's settle of a record journal found, `record.transaction_recovered` when it restored
-    one (spec 005, FR-081), reported apart from the call's own findings and from the preview, so it never changes
-    the preview's digest (PR #184 review r5, medium)."""
+    """What the call's settles found, `record.transaction_recovered` when it restored a journal (spec 005, FR-081)
+    and the legacy flow settle's notices (security cut S13), reported apart from the call's own findings and from
+    the preview, so it never changes the preview's digest (PR #184 review r5, medium)."""
 
 
 def profile_unavailable() -> Finding:
@@ -230,5 +230,10 @@ def run_migration(
     journal that settle restores never changes it, and a settle that refuses is the call's one result."""
     if arguments.apply:
         return _apply(root, target, arguments.preview_sha256, today)
+    try:
+        notices = settle_legacy_state(root)
+    except RecordError as failure:
+        found = tuple(failure.findings())
+        return MigrationCall(_result(refused_preview(found), applied=False), found)
     judged = preview(root, target.flow, target.facts)
-    return MigrationCall(_result(judged, applied=False), judged.findings)
+    return MigrationCall(_result(judged, applied=False), judged.findings, records=notices)
