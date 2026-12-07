@@ -62,7 +62,7 @@ from benchhand_core.flow.policy import (
 )
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
-from benchhand_core.record.formats import render_yaml, split_front_matter
+from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, render_yaml, split_front_matter
 from benchhand_core.storage import lock as lock_module
 from record_support import convert
 
@@ -243,24 +243,32 @@ def test_a_policy_naming_a_gate_the_flow_does_not_declare_is_refused_at_load(
     assert "brief" not in finding.message
 
 
-def test_a_policy_file_over_its_byte_bound_gives_one_limit_finding(lamp_arm: Path, legacy: Flow) -> None:
-    """FR-063: the bytes pass file_bound before they are parsed."""
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
-
-    [finding] = _refused(_service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64)).load())
-
-    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
-    assert "64 bytes" in finding.message
-
-
-def test_a_policy_file_deeper_than_its_depth_bound_gives_one_limit_finding(
+def test_a_policy_file_over_the_fixed_text_read_cap_gives_one_limit_finding(
     lamp_arm: Path, legacy: Flow
 ) -> None:
-    _write_policy(lamp_arm, "policy_version: 1\ngates:\n  parts:\n    mode: [[[ask]]]\n")
+    """FR-063: the flow's byte bound is the record store's fixed text-read cap, and on those equal bounds an
+    oversized policy reports the flow's, at load and at a change."""
+    _write_policy(lamp_arm, "policy_version: 1\n" + "#" * MAX_TEXT_BYTES + "\n")
+    service = _service(lamp_arm, legacy)
 
-    [finding] = _refused(_service(lamp_arm, legacy, limits=FlowLimits(max_depth=3)).load())
+    [finding] = _refused(service.load())
+    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
 
     assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+    assert f"{MAX_TEXT_BYTES} bytes" in finding.message
+    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+
+
+def test_a_policy_file_deeper_than_the_fixed_yaml_depth_gives_one_limit_finding(
+    lamp_arm: Path, legacy: Flow
+) -> None:
+    nested = "[" * MAX_YAML_DEPTH + "ask" + "]" * MAX_YAML_DEPTH
+    _write_policy(lamp_arm, f"policy_version: 1\ngates:\n  parts:\n    mode: {nested}\n")
+
+    [finding] = _refused(_service(lamp_arm, legacy).load())
+
+    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
+    assert f"{MAX_YAML_DEPTH} levels" in finding.message
 
 
 def test_a_policy_file_that_is_a_link_is_refused_through_the_boundary(
@@ -656,22 +664,7 @@ def test_the_issue_bound_caps_the_contract_findings_too(lamp_arm: Path, legacy: 
     assert findings[-1].code == TOO_MANY_ISSUES
 
 
-def test_a_policy_over_the_record_bound_reports_the_flow_byte_bound(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The flow's byte bound applies at the confined read, before the record store's own bound."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 128, "bytes"))
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 40)
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
-
-    [finding] = _refused(service.load())
-    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-
-    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
-    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
-
-
-# --- round 2: read failures, a failed commit, equal bounds -----------------------------------------------------
+# --- round 2: read failures and a failed commit -------------------------------------------------------------
 
 
 def _fail_transaction_write(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -729,37 +722,7 @@ def test_a_failure_of_the_commits_own_write_is_not_masked_as_unreadable(
         _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
 
 
-def test_on_equal_bounds_the_flow_byte_bound_wins(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-063: with the flow's and the record store's byte bounds equal, an oversized policy reports the flow's."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
-
-    [finding] = _refused(service.load())
-    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-
-    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
-    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
-
-
-# --- round 3: unequal byte bounds ------------------------------------------------------------------------------
-
-
-def test_a_file_past_both_bounds_reports_the_flow_bound_when_it_is_the_larger(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-063: with the flow bound raised above the record store's, a file past both reports the flow bound."""
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=128))
-
-    [finding] = _refused(service.load())
-    outcome = service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-
-    assert (finding.code, finding.path) == (LIMIT_EXCEEDED, POLICY)
-    assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
+# --- round 3: a record bound below the flow's byte bound -----------------------------------------------------
 
 
 def test_a_file_past_the_record_bound_alone_keeps_the_record_refusal(
@@ -768,7 +731,7 @@ def test_a_file_past_the_record_bound_alone_keeps_the_record_refusal(
     monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", WorkLimit("record.text_bytes", 64, "bytes"))
     _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 8)
     assert 64 < (lamp_arm / POLICY).stat().st_size <= 128
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=128))
+    service = _service(lamp_arm, legacy)
 
     [finding] = _refused(service.load())
 
@@ -1040,16 +1003,11 @@ def test_a_policy_change_that_meets_a_live_record_writer_gives_storage_busy_befo
     ran: list[str] = []
     policy_bytes = policy_module._policy_bytes
 
-    def counted_reader(limits: FlowLimits) -> Callable[..., Any]:
-        read = policy_bytes(limits)
+    def counted(*args: Any) -> Any:
+        ran.append("policy read")
+        return policy_bytes(*args)
 
-        def counted(*args: Any) -> Any:
-            ran.append("policy read")
-            return read(*args)
-
-        return counted
-
-    monkeypatch.setattr(policy_module, "_policy_bytes", counted_reader)
+    monkeypatch.setattr(policy_module, "_policy_bytes", counted)
     for module, name in (
         (policy_module, "_change_refusals"),
         (policy_module, "_override_refusals"),

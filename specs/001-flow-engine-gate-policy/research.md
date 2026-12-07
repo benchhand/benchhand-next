@@ -321,14 +321,25 @@ relies on, in the form decision, rationale, alternatives.
 
 ## R18. Bounds and disclosure (added at analyze)
 
-- **Decision**: `limits.py` holds the FR-063 constants: 1 MiB and 64 levels per file, the same bounds spec 011
-  sets on arguments (011, FR-069); 100 issues per load; 10,000 entries per activation list. A CEL evaluation cost
-  budget is deferred as spec 002 defers it (002, FR-048), to the spec that first lets a less-trusted party supply
-  a rule list or an activation, under the open question `cel-evaluation-cost`; until then the list bound caps a
-  comprehension's work. Findings follow FR-064: project-relative or named-root paths, a one-line excerpt of the
-  expression only, with the content of every string and bytes literal elided in the excerpt and in any CEL
-  checker message, and no raw parser text in a log.
-- **Rationale**: security reviews S3 and S4. The shipped flow is about 220 lines, far inside every bound.
+- **Decision**: the file-size and depth bounds of FR-063 are the record store's fixed constants: the 4 MiB
+  text-read cap and the YAML depth of 64 levels (`record/formats.py`, `MAX_TEXT_BYTES` and `MAX_YAML_DEPTH`).
+  `limits.py` checks each flow, policy and contribution file against them before any parse, and holds the issue
+  bound, 100 issues per load, as a registry entry (R19). There is no bound on the size of an activation list, and
+  `flow.eval.limit_exceeded` is gone. A CEL evaluation cost budget is deferred as spec 002 defers it (002,
+  FR-048), to the spec that first lets a less-trusted party supply a rule list or an activation, under the open
+  question `cel-evaluation-cost`. Findings follow FR-064: project-relative or named-root paths, a one-line
+  excerpt of the expression only, with the content of every string and bytes literal elided in the excerpt and in
+  any CEL checker message, and no raw parser text in a log.
+- **Rationale**: security reviews S3 and S4; ADR-0026, which turns the work caps into fixed constants. The shipped
+  flow is about 220 lines, far inside every bound.
+
+  Superseded by security cut S23 (bead `bhn-5wqf.23`). History:
+
+  > **Decision**: `limits.py` holds the FR-063 constants: 1 MiB and 64 levels per file, the same bounds spec 011
+  > sets on arguments (011, FR-069); 100 issues per load; 10,000 entries per activation list. A CEL evaluation cost
+  > budget is deferred as spec 002 defers it (002, FR-048), to the spec that first lets a less-trusted party supply
+  > a rule list or an activation, under the open question `cel-evaluation-cost`; until then the list bound caps a
+  > comprehension's work.
 
 ## R19. Tunable limits (ADR-0024)
 
@@ -350,6 +361,13 @@ relies on, in the form decision, rationale, alternatives.
   | `flow.settled_retention_days` | 14 | 224 | yes | FR-061, R17 |
   | `flow.escalate_after_attempts` | 3 | 48 | no | FR-070 |
   | `flow.max_view_packets` | 200 | 3,200 | no | FR-067, FR-063 |
+
+  Superseded by security cut S23 (bead `bhn-5wqf.23`): `flow.max_file_bytes`, `flow.max_depth`,
+  `flow.max_activation_entries` and `flow.settled_retention_days` are retired keys that give
+  `settings.retired_key`. The file-size and depth bounds are the fixed 4 MiB text-read cap and YAML depth of 64
+  (R18). The activation list has no bound (FR-063), and the settled folder that the retention pruned is gone
+  (FR-061). The registry keeps `flow.max_issues`, `flow.excerpt_max_chars`, `flow.escalate_after_attempts` and
+  `flow.max_view_packets`. The table above stays as history.
 
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead

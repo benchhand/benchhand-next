@@ -22,7 +22,7 @@ from pydantic import ValidationError
 
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import CONTRACT, NOT_YAML
-from benchhand_core.flow.limits import DEFAULT_LIMITS, file_bound
+from benchhand_core.flow.limits import file_bound
 from benchhand_core.flow.loader import FLOW_FILE, FLOW_SCHEMA
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
@@ -78,7 +78,7 @@ def shipped_stage_outputs() -> StageOutputs:
         raw = _packaged_flow_bytes()
     except OSError as failure:
         raise FlowUnreadableError(CONTRACT) from failure
-    over = file_bound(FLOW_FILE, raw, DEFAULT_LIMITS)
+    over = file_bound(FLOW_FILE, raw)
     if over is not None:  # the loader's bounds: an alias to a collection (maybe a cycle), or nesting too deep
         raise FlowUnreadableError(over.code)
     try:

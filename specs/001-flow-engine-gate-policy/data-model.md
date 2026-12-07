@@ -32,7 +32,7 @@ stay: `flow_version`, `stages`, `gates`, `edges`, `rules`, `void_scope` and `rea
 
 | Check | Fails when |
 | --- | --- |
-| Bounds | a flow, policy or contribution file is over 1 MiB or nested deeper than 64 levels (`flow.load.limit_exceeded`) |
+| Bounds | a flow, policy or contribution file is over 4 MiB or nested deeper than 64 levels (`flow.load.limit_exceeded`) |
 | Structure | the file can't be parsed into YAML nodes: one structural finding with its line, and the load stops |
 | Duplicate key | a YAML mapping gives a key twice |
 | Gate ids | two gates share an id |

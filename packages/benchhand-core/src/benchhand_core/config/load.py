@@ -88,6 +88,13 @@ RETIRED_KEYS: dict[KeyPath, str] = {
     ("record", "max_journal_bytes"): "a record transaction's journal has a fixed bound",
     ("evidence", "yaml_aliases"): "a record YAML file may use a fixed 1000 aliases",
     ("storage", "max_git_file_bytes"): "git reads the repository itself; no file bound applies",
+    (
+        "flow",
+        "max_file_bytes",
+    ): "a flow, policy or contribution file is read up to the fixed 4 MiB text-read cap",
+    ("flow", "max_depth"): "a flow, policy or contribution file may nest to a fixed 64 levels",
+    ("flow", "max_activation_entries"): "a list in an evaluation's activation has no entry bound",
+    ("flow", "settled_retention_days"): "the flow engine keeps no settled commits to prune",
     ("assembly", "max_occurrences"): "an assembly holds at most a fixed 5,000 occurrences",
     ("assembly", "max_subassemblies"): "an assembly holds at most a fixed 1,000 subassemblies",
     ("assembly", "max_steps"): "an assembly holds at most a fixed 2,000 steps",

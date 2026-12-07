@@ -20,29 +20,13 @@ class FlowSettings(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    max_file_bytes: Annotated[int, Field(ge=1)] = 1048576
-    """
-    The largest flow, policy or contribution file, in bytes (spec 001, FR-063)
-    """
-    max_depth: Annotated[int, Field(ge=1)] = 64
-    """
-    How many levels of collections a flow, policy or contribution file may nest (spec 001, FR-063)
-    """
     max_issues: Annotated[int, Field(ge=1)] = 100
     """
     The most issues one load reports before it counts the rest (spec 001, FR-063)
     """
-    max_activation_entries: Annotated[int, Field(ge=1)] = 10000
-    """
-    The most entries a list in an evaluation's activation may hold (spec 001, FR-063)
-    """
     excerpt_max_chars: Annotated[int, Field(ge=1)] = 200
     """
     The most characters of a finding's excerpt (spec 001, FR-064)
-    """
-    settled_retention_days: Annotated[int, Field(ge=1)] = 14
-    """
-    Days a settled commit is kept (spec 001, FR-061)
     """
     escalate_after_attempts: Annotated[int, Field(ge=1)] = 3
     """
@@ -133,7 +117,7 @@ class BenchhandConfig(ContractModel):
     """
     flow: FlowSettings | None = None
     """
-    The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19)
+    The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026)
     """
     storage: StorageSettings | None = None
     """

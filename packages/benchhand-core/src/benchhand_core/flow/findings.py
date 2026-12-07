@@ -56,7 +56,6 @@ CONTRIBUTION_NO_STEP = "flow.load.contribution_no_step"
 LIMIT_EXCEEDED = "flow.load.limit_exceeded"
 TOO_MANY_ISSUES = "flow.load.too_many_issues"
 ALIAS_NOT_ALLOWED = "flow.load.alias_not_allowed"
-EVAL_LIMIT_EXCEEDED = "flow.eval.limit_exceeded"
 
 # flow/merge.py
 FIDELITY_OUT_OF_RANGE = "flow.merge.fidelity_out_of_range"
@@ -145,7 +144,6 @@ SUMMARIES: Mapping[str, str] = {
     LIMIT_EXCEEDED: "the file is over a size or depth bound, so it isn't parsed",
     TOO_MANY_ISSUES: "more issues were found than one load reports",
     ALIAS_NOT_ALLOWED: "the file uses an alias to a collection, so it isn't parsed",
-    EVAL_LIMIT_EXCEEDED: "an activation list is over its bound, so the evaluation is refused",
     FIDELITY_OUT_OF_RANGE: "a fidelity list gave a value that isn't a fidelity",
     MERGE_FIDELITY_NONE: "a fidelity list gave the reserved no-match value where a fidelity is needed",
     DISPATCH_NO_HANDLER: "a dispatch list gave a handler id that no handler has",
