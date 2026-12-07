@@ -413,7 +413,6 @@ MOVED_LIMITS = {
     "cel.max_authored_text_bytes": (1024, 1, 16_384, LimitUnit.bytes),
     # spec 003, research R18
     "storage.max_path_bytes": (4096, 1, 4096, LimitUnit.bytes),
-    "storage.max_git_file_bytes": (65_536, 1, 1_048_576, LimitUnit.bytes),
     # spec 004, research R21
     "jobs.journal_retention_days": (30, 1, 480, LimitUnit.days),
     "jobs.journal_max_rows": (20_000, 1, 320_000, LimitUnit.entries),

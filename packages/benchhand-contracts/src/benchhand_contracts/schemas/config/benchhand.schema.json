@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.7.0",
+  "x-version": "0.8.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -235,12 +235,6 @@
           "type": "integer",
           "minimum": 1,
           "default": 4096
-        },
-        "max_git_file_bytes": {
-          "description": "The largest git metadata file, in bytes, that storage reads to find the current branch: the .git file, and its gitdir target's HEAD, commondir and gitdir (spec 003, FR-023, research R8)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 65536
         }
       }
     },

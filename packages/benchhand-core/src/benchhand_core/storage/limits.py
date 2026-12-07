@@ -24,7 +24,6 @@ PATH_MAX = 4096
 
 LIMITS: tuple[LimitEntry, ...] = (
     LimitEntry("storage.max_path_bytes", OWNER, StorageSettings, LimitUnit.bytes, stated_ceiling=PATH_MAX),
-    LimitEntry("storage.max_git_file_bytes", OWNER, StorageSettings, LimitUnit.bytes),
 )
 """Research R18's entries that spec 003's code reads so far. The registry loads them; this module registers
 nothing."""

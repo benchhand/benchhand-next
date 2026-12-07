@@ -157,7 +157,7 @@ packages/benchhand-core/src/benchhand_core/storage/
 ├── staging.py                        # staged builds and results, the order, the take, trust rows (R5)
 ├── seal.py                           # the seal service, its publish order and recovery (R6, R7)
 ├── labels.py                         # the next label, label claims, collisions (R8, R9)
-├── mainline.py                       # reading HEAD, the recorded branch (R8)
+├── git.py                            # the current branch through `git symbolic-ref`, the recorded branch (R8)
 ├── baseline.py                       # freeze and --since-version comparisons, the frozen marker, presence
 ├── ignores.py                        # the managed files (R10)
 ├── setup.py                          # the storage setup entry point (FR-066)
@@ -172,7 +172,7 @@ packages/benchhand-core/src/benchhand_core/record/   # changed
 
 packages/benchhand-core/tests/
 ├── storage/test_layout.py, test_paths.py, test_bounds.py, test_objects.py, test_bundles.py,
-│   test_staging.py, test_seal.py, test_publication.py, test_labels.py, test_mainline.py, test_ignores.py,
+│   test_staging.py, test_seal.py, test_publication.py, test_labels.py, test_git_main_line.py, test_ignores.py,
 │   test_setup.py, test_state.py, test_collect.py, test_privacy.py
 ├── storage/processes.py              # runs a build or a seal in a child process, for SC-007, SC-008, SC-013
 ├── api/test_version_lifecycle.py
@@ -315,7 +315,7 @@ What each block holds:
 - **B6**: `staging.py` (FR-019's build half, FR-022, FR-054, FR-055, FR-061 and FR-062's trust rows), the complete
   mark that spec 004 reads, and the staged-result writer that the check tools call. Beads
   `bhn-l9w`, `bhn-98o` and `bhn-dap` (the build half).
-- **B7**: `seal.py`, `labels.py`, `mainline.py`, `baseline.py`, `setup.py` and `parts.py` (FR-015, FR-016, FR-019's
+- **B7**: `seal.py`, `labels.py`, `git.py`, `baseline.py`, `setup.py` and `parts.py` (FR-015, FR-016, FR-019's
   seal half, FR-020, FR-021, FR-023, FR-024, FR-037, FR-056 to FR-062, FR-066 to FR-068), with the seal's
   assembly folder, its seal intent, its publish order and recovery (research R6). It includes the kill and race
   tests (SC-007, SC-008, SC-013).
