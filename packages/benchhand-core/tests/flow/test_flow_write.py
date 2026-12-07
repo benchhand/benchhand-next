@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -23,7 +24,14 @@ from benchhand_contracts.models.record.policy_schema import Rigor
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.findings import CONFLICT, LEGACY_SET_ASIDE, LEGACY_UNRESOLVED
+from benchhand_core.flow.files import FlowFileError
+from benchhand_core.flow.findings import (
+    CONFLICT,
+    LEGACY_SET_ASIDE,
+    LEGACY_UNRESOLVED,
+    NOT_REGULAR,
+    OUTSIDE_ROOT,
+)
 from benchhand_core.flow.legacy_settle import LegacyFlowRefusedError
 from benchhand_core.flow.policy import PolicyService, RigorChange
 from benchhand_core.flow.records import read_evaluation_record
@@ -273,6 +281,32 @@ def test_a_refused_flow_write_leaves_no_record_journal_folder(
     assert [finding.code for finding in outcome.findings] == ["record.too_large"]
     assert not (lamp_arm / store.TXN_FOLDER).exists()
     assert tree(lamp_arm) == before
+
+
+# --- simple containment ----------------------------------------------------------------------------------
+
+
+def test_a_flow_write_refuses_a_target_outside_the_project_or_not_regular_and_writes_nothing(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """Security cut S13 (ADR-0026, simple containment): the write session reads each file it names with the
+    contained read. product.yaml as a link to a file outside the project gives flow.file.outside_root, and as a
+    FIFO flow.file.not_regular, each before any session starts, and the tree stays as it was."""
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("placeholder outside the project\n", encoding="utf-8")
+    (lamp_arm / PRODUCT).unlink()
+    found: list[str] = []
+    for make in (lambda: (lamp_arm / PRODUCT).symlink_to(outside), lambda: os.mkfifo(lamp_arm / PRODUCT)):
+        (lamp_arm / PRODUCT).unlink(missing_ok=True)
+        make()
+        before = tree(lamp_arm)
+        with pytest.raises(FlowFileError) as refused, _boundary(lamp_arm).write([PRODUCT]):
+            pytest.fail("a session whose read refuses never starts")
+        found.append(refused.value.finding().code)
+        assert tree(lamp_arm) == before
+
+    assert found == [OUTSIDE_ROOT, NOT_REGULAR]
+    assert outside.read_text(encoding="utf-8") == "placeholder outside the project\n"
 
 
 # --- decision id allocation ------------------------------------------------------------------------------
