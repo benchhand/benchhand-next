@@ -299,6 +299,10 @@ def test_a_rotation_removes_the_files_past_retention(project: Path, tmp_path: Pa
 def test_a_line_that_passes_the_rotation_size_alone_is_dropped_with_the_warning(
     project: Path, day: str
 ) -> None:
+    """The first visit still removes the files past retention, so a too-small rotation size can't stop it."""
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    aged = _aged(folder, "2020-01-01.jsonl", days=40)
     chain = chain_of(bound("example.read"), slots=ChainSlots(audit=AuditSettings(rotate_bytes=1)))
 
     result = chain.call("example.read", encoded({}), context(project))
@@ -306,7 +310,8 @@ def test_a_line_that_passes_the_rotation_size_alone_is_dropped_with_the_warning(
     [warning] = result.findings
     assert warning.code == findings.AUDIT_NOT_WRITTEN
     assert "larger than the audit rotation size" in warning.message
-    assert not (project / AUDIT_PATH).exists()
+    assert not aged.exists()
+    assert list(folder.iterdir()) == []
 
 
 def test_a_line_that_fits_a_file_only_without_the_torn_tail_newline_starts_the_next_part(
