@@ -45,8 +45,8 @@ the tasks that carry them. Every high and medium is fixed here, or deferred belo
 | --- | --- |
 | S1, writes across files | Fixed: spec FR-061, SC-012; research R17; tasks `bhn-sbmn` (boundary: `test_boundary_conflict`, `test_boundary_failure_between_writes`), `bhn-v4jn` (consumers: `test_*_failure_then_retry`, `test_overlapping_policy_set_and_transition`) |
 | S2, file boundary | Fixed: spec FR-062; task `bhn-sbmn` (`test_read_escapes_project_root`, `test_read_escapes_provider_package`, `test_read_through_symlinked_parent`, `test_read_non_regular_file`, `test_write_to_symlink_target`) |
-| S3, resource bounds | Fixed: spec FR-063; research R18; task `bhn-jg26` (`test_flow_file_over_size_bound`, `test_flow_file_over_depth_bound`, `test_policy_file_over_size_bound`, `test_diagnostics_cap`, `test_activation_list_over_bound`, `test_shipped_flow_within_bounds`) |
-| S3, CEL cost budget | Deferred with spec 002, which leaves cost budgets out of scope (002, Assumptions), with no phase set. The activation-list bound of FR-063 caps a comprehension's work meanwhile |
+| S3, resource bounds | Superseded by security cut S23 (bead `bhn-5wqf.23`): FR-063 caps files at a fixed 4 MiB and 64 levels, and activation lists have no bound, so `test_activation_list_over_bound` is gone. History: fixed in spec FR-063; research R18; task `bhn-jg26` (`test_flow_file_over_size_bound`, `test_flow_file_over_depth_bound`, `test_policy_file_over_size_bound`, `test_diagnostics_cap`, `test_activation_list_over_bound`, `test_shipped_flow_within_bounds`) |
+| S3, CEL cost budget | Deferred with spec 002, which leaves cost budgets out of scope (002, Assumptions), with no phase set. Superseded by security cut S23 (bead `bhn-5wqf.23`): activation lists have no bound, so nothing caps a comprehension's work until 002 sets a budget. History: the activation-list bound of FR-063 capped a comprehension's work meanwhile |
 | S4, diagnostic disclosure | Fixed: spec FR-064; tasks `bhn-zmw6` (`test_finding_paths_not_host_paths`, `test_excerpt_bounds`, `test_excerpt_omits_sensitive_value`, `test_logs_hold_no_source`), `bhn-8y9r` (reruns them on 008's finding) |
 | S5, evidence consistency | Fixed: spec FR-065; research R16; task `bhn-u6w` (`test_freeze_bytes_changed`, `test_freeze_manifest_changed`) |
 
@@ -293,10 +293,11 @@ Lines for the lead. This pass edits no other spec's files or beads.
   at `.benchhand/flow/commits/<DR-NNN>/`, with an assembly folder beside it. 003 would need to:
   - add `.benchhand/flow/` to FR-063's allowed roots (`bhn-kumu`);
   - keep it out of git through the managed ignores;
-  - keep it out of garbage collection (FR-068, `bhn-xgdg`) and out of 004's staging cleanup. That includes
-    `.benchhand/flow/settled/`, which sits inside 001's flow root and is pruned by 001's retention rule
-    (`flow.settled_retention_days`; superseded by security cut S23 (bead `bhn-5wqf.23`), which retired the key and the
-    pruning. History: the retention rule), never by 003's collection;
+  - keep it out of garbage collection (FR-068, `bhn-xgdg`) and out of 004's staging cleanup. Superseded by security
+    cut S23 (bead `bhn-5wqf.23`) for the settled folder: S13 and S23 removed `.benchhand/flow/settled/` and its
+    pruning, so nothing is left to protect there. History: that included `.benchhand/flow/settled/`, which sits
+    inside 001's flow root and is pruned by 001's retention rule (`flow.settled_retention_days`), never by 003's
+    collection;
   - let the no-replace publish of `bhn-q6ve` target a folder outside `sealed/`, assembled beside its target,
     or expose the no-replace rename on `SafeRoot`.
 
@@ -388,6 +389,6 @@ Recorded from the Plannotator Inbox reply `msg_01M8JM09P9ZTKBQ7B5S5PGW0FB`, 2026
 - Q3 pending VOID shown at once, recorded on the next allowed transition: accepted.
 - Q4 transition out of a hand-edited, unapproved stage refused: accepted.
 - Q5 Phase 3 ships with late-fact gates closed until Phase 4: accepted.
-- Q6 limits, excerpts, conflict reporting and 14-day retention, with the named open-handle limit: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the owner confirmed the registry design in `msg_01M8KDKC7846J17BX5HXGJJ69C` (ADR-0024), and research R19 lists each limit with its registry name, default and ceiling.
+- Q6 limits, excerpts, conflict reporting and 14-day retention, with the named open-handle limit: superseded by security cut S23 (bead `bhn-5wqf.23`): the flow file and depth limits are fixed constants, activation lists are unbounded and the retention is gone. History: Owner: accept for now; make the values tuneable and re-verify them later. Applied through the shared tunable-limits registry (spec 009) and the re-verification bead; the owner confirmed the registry design in `msg_01M8KDKC7846J17BX5HXGJJ69C` (ADR-0024), and research R19 lists each limit with its registry name, default and ceiling.
 - Q7 `GateState` split into its own Phase 2 contract task: chosen.
 - Approval: approved for implementation.
