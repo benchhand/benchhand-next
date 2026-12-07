@@ -22,7 +22,7 @@ import json
 import posixpath
 import subprocess
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -40,6 +40,8 @@ ANNOTATIONS = frozenset(
 DATA_KEYWORDS = ("const", "enum", "required", "dependentRequired")
 """Keywords whose values are instance data or property names, never schemas."""
 SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "dependentSchemas")
+EQUIVALENT_SCHEMA_MAPS = (*SCHEMA_MAPS, "definitions")
+"""The keywords whose values map names to schemas, which ``_equivalent`` walks whatever the names are."""
 
 LOWER_BOUNDS = ("minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties", "minContains")
 UPPER_BOUNDS = ("maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties", "maxContains")
@@ -133,6 +135,8 @@ class Scope:
 
     contracts: dict[str, Any]
     rel_path: str
+    base: dict[str, Any] = field(default_factory=dict)
+    """The contracts at the base, to tell whether the target of an alias changed (``_alias_targets_unchanged``)."""
 
     def resolve(self, schema: Any) -> tuple[Any, Scope]:
         """Follow ``$ref``s from ``schema`` to a schema that has none, or that can't be resolved.
@@ -148,7 +152,7 @@ class Scope:
             target = _pointer_target(scope.contracts.get(target_path), fragment)
             if target is None:
                 break
-            schema, scope = target, Scope(scope.contracts, target_path)
+            schema, scope = target, Scope(scope.contracts, target_path, scope.base)
         return schema, scope
 
 
@@ -180,7 +184,7 @@ def compare_contracts(old: dict[str, Any], new: dict[str, Any]) -> list[Contract
             change = BreakingChange("", "schema-removed", f"{rel_path} was removed")
             reports.append(ContractReport(rel_path, old_schema.get("x-version"), None, (change,)))
             continue
-        scope = Scope(new, rel_path)
+        scope = Scope(new, rel_path, old)
         changes = tuple(_compare_contract(old_schema, new_schema, strict.get(rel_path, set()), scope))
         equivalent = not changes and _equivalent(_semantic(old_schema), _semantic(new_schema), scope)
         reports.append(
@@ -826,8 +830,10 @@ def _escape(token: str) -> str:
 
 def _equivalent(old: Any, new: Any, scope: Scope) -> bool:
     """Whether annotation-free ``old`` and ``new`` are equal apart from the order of ``required`` lists and
-    from schemas that the alias rule (``_alias_changes``) proves unchanged."""
-    if same_json(old, new) or _alias_changes(old, new, "", scope) == []:
+    from schemas that the alias rule (``_alias_changes``) proves unchanged, to a target that didn't change."""
+    if same_json(old, new) or (
+        _alias_changes(old, new, "", scope) == [] and _alias_targets_unchanged(new["$ref"], scope)
+    ):
         return True
     if isinstance(old, dict) and isinstance(new, dict):
         return old.keys() == new.keys() and all(
@@ -838,7 +844,31 @@ def _equivalent(old: Any, new: Any, scope: Scope) -> bool:
     return False
 
 
+def _alias_targets_unchanged(ref: str, scope: Scope) -> bool:
+    """Whether each schema that ``ref`` passes through to its target is the same at the base and now,
+    ignoring ``x-version``. An alias to a target that changed is no equivalent change."""
+    rel_path = scope.rel_path
+    for _ in range(MAX_REF_DEPTH):
+        rel_path, fragment = _ref_target(rel_path, ref)
+        now = _pointer_target(scope.contracts.get(rel_path), fragment)
+        before = _pointer_target(scope.base.get(rel_path), fragment)
+        if before is None or not same_json(_without_version(before), _without_version(now)):
+            return False
+        if not _is_alias(now):
+            return True
+        ref = now["$ref"]
+    return False
+
+
+def _without_version(schema: Any) -> Any:
+    if not isinstance(schema, dict):
+        return schema
+    return {key: value for key, value in schema.items() if key != "x-version"}
+
+
 def _equivalent_entry(keyword: str, old: Any, new: Any, scope: Scope) -> bool:
+    if keyword in EQUIVALENT_SCHEMA_MAPS and isinstance(old, dict) and isinstance(new, dict):
+        return old.keys() == new.keys() and all(_equivalent(old[name], new[name], scope) for name in old)
     if keyword == "required" and isinstance(old, list) and isinstance(new, list):
         return same_json(sorted(map(str, old)), sorted(map(str, new)))
     return same_json(old, new) if keyword in DATA_KEYWORDS else _equivalent(old, new, scope)

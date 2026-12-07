@@ -266,6 +266,49 @@ def test_a_change_the_classifier_proves_equivalent_needs_only_a_patch_bump(
     assert _problems(repo, changed, patched, _history(patched)) == []
 
 
+def _write_gadget(repo: Path, schema: dict[str, Any], version: str) -> None:
+    path = repo / SCHEMAS_OUT / "record" / "gadget.schema.json"
+    path.write_text(
+        json.dumps({"$id": "https://example.invalid/gadget.schema.json", "x-version": version, **schema})
+    )
+    doc = repo / "docs" / "contract" / "versioning.md"
+    doc.write_text(doc.read_text() + f"\n`record/gadget.schema.json` {version} changed the gadget.\n")
+
+
+def test_an_alias_to_a_target_in_another_contract_that_also_changed_needs_a_minor_bump(
+    tmp_path: Path,
+) -> None:
+    """The widget's name becomes an alias of the gadget, which drops ``minLength``: it accepts more than it did."""
+    gadget: dict[str, Any] = {"$defs": {"name": {"type": "string", "minLength": 1}}}
+    repo = _release(tmp_path, {"type": "object", "properties": {"name": {"type": "string"}}}, "1.0.0")
+    _git(repo, "switch", "-q", "main")
+    _write_gadget(repo, gadget, "1.0.0")
+    _commit(repo, "gadget")
+    _git(repo, "tag", "rc/v0.3.0-rc.3")
+    _git(repo, "switch", "-q", "feature")
+    _git(repo, "merge", "-q", "main")
+    _write_gadget(repo, {"$defs": {"name": {"type": "string"}}}, "1.1.0")
+    [problem] = _problems(
+        repo, {"type": "object", "properties": {"name": {"$ref": "gadget.schema.json#/$defs/name"}}}, "1.0.0"
+    )
+    assert "at least a minor bump, to 1.1.0" in problem
+
+
+def test_a_property_named_like_a_data_keyword_is_walked_as_a_schema(tmp_path: Path) -> None:
+    """A ``required`` reorder under ``properties.const`` is equivalent, not instance data."""
+    base: dict[str, Any] = {
+        "type": "object",
+        "properties": {"const": {"type": "object", "required": ["a", "b"]}},
+    }
+    changed: dict[str, Any] = {
+        **base,
+        "properties": {"const": {"type": "object", "required": ["b", "a"]}},
+    }
+    repo = _release(tmp_path, base, "1.0.0")
+    [problem] = _problems(repo, changed, "1.0.0")
+    assert "at least a patch bump, to 1.0.1" in problem
+
+
 def test_a_required_list_with_another_member_still_needs_a_minor_bump(tmp_path: Path) -> None:
     repo = _release(tmp_path, ADDITIVE, "1.0.0")
     [problem] = _problems(repo, {**ADDITIVE, "required": []}, "1.0.1", _history("1.0.1"))
