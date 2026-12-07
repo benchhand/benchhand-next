@@ -58,6 +58,18 @@ approval:
 
 Report the scene path, the number of live and retired variants, whether the gate is pending or passed with the chosen id, and the viewer URL while it runs. After the gate, report the handoff path with its node and joint counts.
 
+## Tools
+
+- `concept.add_variant`
+- `concept.set_primitive`
+- `concept.check`
+- `concept.snapshot`
+- `preview.serve`
+- `preview.stop`
+- `record.write_decision`
+- `flow.gate_packet`
+- `flow.transition`
+
 ## Variant unit
 
 You are a `cad-concept-designer`. You write one variant, and you ask the user nothing. You change no shared workflow state and make no gate decision.
@@ -70,13 +82,8 @@ You are a `cad-concept-designer`. You write one variant, and you ask the user no
 6. Do not model fits, fasteners, fillets or tolerances.
 7. Send your final report: the absolute path of the scene, the nodes and joints it holds, and the open dependencies. Each file path goes on its own line, as an absolute path.
 
-## Tools
+### Tools
 
 - `concept.add_variant`
 - `concept.set_primitive`
 - `concept.check`
-- `concept.snapshot`
-- `layout.from_concept`
-- `record.write_decision`
-- `flow.gate_packet`
-- `flow.transition`

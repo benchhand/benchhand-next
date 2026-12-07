@@ -14,7 +14,7 @@ Call it before you start work, when you join a project, and after every gate or 
 
 ## flow.transition
 
-Use it to move the project to the next stage, or to record a gate, after the gate's conditions hold and the decision is recorded. Read the gate with `flow.gate_packet` first.
+Use it to move the project to the next stage, or to pass a gate. For a gate that asks the user, pass the user's approval: the channel, who approved and their words. The tool records the gate decision itself, so do not write that decision first with `record.write_decision`. Read the gate with `flow.gate_packet` first.
 
 ## flow.gate_packet
 
@@ -22,7 +22,7 @@ Use it before you ask the user to pass a gate, or before you pass one yourself. 
 
 ## project.open
 
-Call it first in a session that has no project. It binds the session to a project folder. Call it with no arguments to use the folder the host started in, or pass the folder to use.
+Call it first in a session that has no project. With no arguments it reports the project the session is bound to. To bind the session, pass the absolute path of a folder that holds a project record. If it refuses because the folder holds no project, follow the create action when the response offers one. When it offers none, tell the user that creating a project is not available yet.
 
 ## project.questions
 
@@ -62,7 +62,7 @@ Use it to record evidence bound to a requirement, a subject and a condition. Rec
 
 ## record.write_decision
 
-Use it when the user approves something, or when you select a variant or a route at a gate that does not ask. Record the decision with the user's words, or with your reason.
+Use it for a design decision, such as the route or the variant you select at a gate that does not ask. Record it with your reason, or with the user's words when the user chose. Do not use it to record a gate approval: `flow.transition` takes the approval and records the gate decision itself.
 
 ## env.doctor
 
@@ -91,3 +91,11 @@ Use it to save an image of a live variant, for the user to compare.
 ## layout.from_concept
 
 Use it once, after the variant gate has passed and the chosen variant is named. It does not work before that.
+
+## preview.serve
+
+Use it to start one viewer for the scene directory, and give the user its URL. Each saved edit reloads the open viewer.
+
+## preview.stop
+
+Use it to stop the viewer when the gate has passed or the session ends. Tell the user first that the URL is going away.

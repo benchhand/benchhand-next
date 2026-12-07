@@ -109,4 +109,3 @@ If the user says only "prototype", ask whether it is for fit and assembly, for a
 - `record.read`
 - `record.add_requirement`
 - `record.write_decision`
-- `record.validate`

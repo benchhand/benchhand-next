@@ -12,10 +12,10 @@ No project is open in this session, so no stage guide applies yet.
 
 ## Steps
 
-1. Call `project.open` with no arguments. It uses the folder the host started in, or the folder a client root names.
+1. Call `project.open` with no arguments. It reports the project this session is bound to. The server looks in the folder the host started in, and in the folders a client root names.
 2. If the answer names a project, call `flow.guide` again. It now gives the guide of the project's stage.
-3. If the folder holds no project, ask the user which folder holds the project. Call `project.open` again with that folder.
-4. If the user wants a new project and no folder holds one, say so, and ask where to start it. The ground stage guide covers the first steps once the project exists.
+3. If no project is bound, ask the user for the absolute path of the folder that holds the project. Call `project.open` again with that path. A folder with no project record is refused.
+4. If the user wants a new project, or no folder holds one, follow the create action when the response offers one. When it offers none, tell the user that creating a project is not available yet.
 5. If the answer says the project is read-only, tell the user. Do not try to write to it.
 
 A session works on one project. To work on another project, ask the user to start a new session in its folder.

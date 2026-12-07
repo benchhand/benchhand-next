@@ -106,4 +106,3 @@ Dispatch the checks from each part's declared operation, process, material state
 - `record.add_interface`
 - `record.add_evidence`
 - `record.write_decision`
-- `record.validate`
