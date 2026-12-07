@@ -399,9 +399,7 @@ def _decision(change: PolicyChange, today: datetime.date) -> Decision:
     return Decision(slug=_SLUG, front=front, body=_body(change))
 
 
-def _read(
-    raw: bytes | None, declared: Mapping[str, bool], limits: FlowLimits
-) -> tuple[Policy | None, tuple[Finding, ...]]:
+def _read(raw: bytes | None, declared: Mapping[str, bool]) -> tuple[Policy | None, tuple[Finding, ...]]:
     """The policy in `raw`, None with no finding when there is no file, or None with the findings that refuse
     it: a bound, the contract, or a gate the flow doesn't declare."""
     if raw is None:
@@ -521,7 +519,7 @@ class PolicyService:
                 return PolicyLoad(None, _capped((*findings, *refused), self.limits), notices)
             except RecordError as failure:  # an open, changing or unreadable record transaction state
                 return PolicyLoad(None, _capped((*error_findings(failure), *refused), self.limits), notices)
-        policy, findings = _read(raw, declared, self.limits)
+        policy, findings = _read(raw, declared)
         if findings or refused:
             return PolicyLoad(None, _capped((*findings, *refused), self.limits), notices)
         return PolicyLoad(_effective(declared, policy, self.mode_override), records=notices)
@@ -573,11 +571,11 @@ class PolicyService:
         """The change's one commit in `session`, made on the policy bytes the session read (FR-061), so the
         commit's text and its conflict check judge the same snapshot."""
         declared = _declared(self.flow)
-        policy, findings = _read(session.state.files[POLICY], declared, self.limits)
+        policy, findings = _read(session.state.files[POLICY], declared)
         if findings:
             return PolicyChangeOutcome(None, None, _capped(findings, self.limits))
         text = render_yaml(_changed(policy, change))
-        changed, findings = _read(text.encode("utf-8"), declared, self.limits)
+        changed, findings = _read(text.encode("utf-8"), declared)
         if findings:  # the contract's own check of the new text, after the change's checks passed
             return PolicyChangeOutcome(None, None, _capped(findings, self.limits))
         written = session.commit(_decision(change, today), {POLICY: text})

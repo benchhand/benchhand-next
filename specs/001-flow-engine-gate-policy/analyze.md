@@ -140,7 +140,7 @@ Source: GPT-6.2-sol's re-check, two blockers, applied by the lead's rulings.
 | Q6 | Updated by lead ruling: recovery never overwrites, so the question covers only the limits, excerpts and conflict reporting |
 | S1/T4, paused recovery overwrites (re-check of `a55a49a0`, blocker) | Fixed by lead ruling. Engine against engine: an advisory `fcntl.flock` on `.benchhand/flow/.lock` from the parent read through `.done`, also taken by the record tools that write flow-effect targets. Against outside saves: the swap renames the target aside, places the new bytes by the no-replace rename, hashes the set-aside file, and restores it and supersedes the commit when it changed. Spec FR-061; research R17, with the race sentence removed. Tests: `bhn-v4jn` `test_paused_recovery_engine_settle`, `test_paused_recovery_external_save`, `test_leftover_set_aside_recovery`; `bhn-sbmn` takes the flock in `record.store`'s saves of flow-effect targets |
 | S1/T4, rollback overwrites a later save (re-check of `cba6814f`) | Fixed by lead ruling: no rename ever overwrites a target, and nothing is deleted on conflict. Rollback renames the target aside to `.flow-new-<DR>` and puts `.flow-prev-<DR>` back only when `.flow-new-<DR>` is the commit's text; otherwise the later save goes back and `.flow-prev-<DR>` stays beside it. An occupied target stops the call with every file left in place. `.flow-*` files are deleted only after `.done` and only when they hold the commit's text or the base hash. FR-061 states that no write by benchhand destroys a save. Spec FR-061; research R17. Tests: `bhn-v4jn` `test_save_after_install_before_rollback`, `test_save_during_rollback` |
-| S1/T4, delete after a check (re-check of `061aca3c`) | Fixed by lead ruling: benchhand never unlinks a sidecar, since a writer holding the old target open can write after any check. After `.done` the `.flow-*` files move by the no-replace rename to `.benchhand/flow/settled/<DR>/`, pruned only after `flow.settled_retention_days` (default 14) while the flow is idle. FR-061's guarantee now covers saves into a moved-aside file. Spec FR-061; research R17. Test: `bhn-sbmn` `test_open_writer_after_cleanup_keeps_bytes`, which replaces `test_flow_files_deleted_only_when_known`. Line for 003 under For other specs |
+| S1/T4, delete after a check (re-check of `061aca3c`) | Superseded by security cut S23 (bead `bhn-5wqf.23`): the settled folder and its pruning are gone, and `flow.settled_retention_days` is retired. History: Fixed by lead ruling: benchhand never unlinks a sidecar, since a writer holding the old target open can write after any check. After `.done` the `.flow-*` files move by the no-replace rename to `.benchhand/flow/settled/<DR>/`, pruned only after `flow.settled_retention_days` (default 14) while the flow is idle. FR-061's guarantee now covers saves into a moved-aside file. Spec FR-061; research R17. Test: `bhn-sbmn` `test_open_writer_after_cleanup_keeps_bytes`, which replaces `test_flow_files_deleted_only_when_known`. Line for 003 under For other specs |
 
 ## Decisions made at analyze
 
@@ -150,7 +150,7 @@ These are technical and ownership calls, recorded here and in research R17 and R
   a pending VOID, in force for every reader as soon as the result exists. The transition service records it at
   the next transition call that the reopened state allows, before that call's step. A refused call writes
   nothing. The producing check writes nothing.
-- **Write boundary (FR-061, revised at the analyze check and its re-check).** One commit per decision id,
+- **Write boundary (FR-061, revised at the analyze check and its re-check).** Superseded by ADR-0026, cuts 3 to 5, and by security cut S23 (bead `bhn-5wqf.23`), which retired `flow.settled_retention_days`. FR-061 holds the current rule. History: One commit per decision id,
   published by spec 003's no-replace rename at `.benchhand/flow/commits/<DR-NNN>/`; the publish is the commit
   point. A commit names its parent, the last settled commit its caller read, and its id is the parent's plus one,
   so a stale caller collides. Then the decision, the effect and a done mark. Recovery settles only the newest
@@ -163,7 +163,7 @@ These are technical and ownership calls, recorded here and in research R17 and R
   `.done` the `.flow-*` files move to `.benchhand/flow/settled/<DR>/`, pruned after `flow.settled_retention_days`
   (default 14) while the flow is idle. The flock is not a lock file of the kind
   003 FR-049 bans, and it goes away when its process exits. No lease.
-- **Bounds (FR-063).** 1 MiB and 64 levels, as spec 011's arguments; 100 issues per load; 10,000 entries per
+- **Bounds (FR-063).** Superseded by security cut S23 (bead `bhn-5wqf.23`): files are capped at 4 MiB and 64 levels as fixed constants, and activation lists are unbounded. History: 1 MiB and 64 levels, as spec 011's arguments; 100 issues per load; 10,000 entries per
   activation list.
 - **Excerpts (FR-064).** One line of the located expression, at most 200 characters, never a non-expression value
   or an approval quote.
@@ -273,7 +273,7 @@ Success criteria, each with its tasks:
 
 These are written against spec 011's current FRs. The lead reconciles them after 011's second fix pass.
 
-1. `bhn-3ki5`'s argument case uses 011 FR-069: 1 MiB, 64 levels, `chain.validation.arguments_too_large`. FR-063
+1. Superseded by security cut S23 (bead `bhn-5wqf.23`): FR-063 now caps files at 4 MiB and no longer matches spec 011's argument bounds. History: `bhn-3ki5`'s argument case uses 011 FR-069: 1 MiB, 64 levels, `chain.validation.arguments_too_large`. FR-063
    reuses the same two numbers for flow and policy files. If 011 changes its wire-size bound, decide whether
    FR-063 follows.
 2. `bhn-3ki5` and `bhn-gxp0` assert one audit entry per call, refusals included (011 FR-043). The flow tools are
@@ -295,7 +295,8 @@ Lines for the lead. This pass edits no other spec's files or beads.
   - keep it out of git through the managed ignores;
   - keep it out of garbage collection (FR-068, `bhn-xgdg`) and out of 004's staging cleanup. That includes
     `.benchhand/flow/settled/`, which sits inside 001's flow root and is pruned by 001's retention rule
-    (`flow.settled_retention_days`), never by 003's collection;
+    (`flow.settled_retention_days`; superseded by security cut S23 (bead `bhn-5wqf.23`), which retired the key and the
+    pruning. History: the retention rule), never by 003's collection;
   - let the no-replace publish of `bhn-q6ve` target a folder outside `sealed/`, assembled beside its target,
     or expose the no-replace rename on `SafeRoot`.
 
@@ -333,7 +334,7 @@ Lines for the lead. This pass edits no other spec's files or beads.
 5. **Phase 3 ships before the late-fact producers.** Until Phase 4, a gate requirement that reads the concept
    handoff, the light reviews or the critique verdicts fails, so those gates stay closed. Recommended: accept.
    An absent fact never passes (RULE-05), and `bhn-e3aj` and `bhn-atn9` hold the swap.
-6. **Limits, excerpts and conflict reporting a user sees.** The limits are 1 MiB and 64 levels per file, 100
+6. **Limits, excerpts and conflict reporting a user sees.** Superseded by security cut S23 (bead `bhn-5wqf.23`): the file cap is 4 MiB, activation lists are unbounded, and no settled copies are kept. History: The limits are 1 MiB and 64 levels per file, 100
    issues per load and 10,000 entries per list. Excerpts are one line of at most 200 characters, with string
    literals elided. Recovery and engine writes never lose a save: a save that races a commit is kept, and the
    commit is superseded and reported as `flow.write.conflict` naming the file. Moved-aside copies are kept under
