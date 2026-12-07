@@ -250,7 +250,10 @@ class SetupPlanner:
         return _Run(plan, arguments.download_freecad).outcome()
 
     def _plan(self, root: Path) -> _Plan:
-        context = SetupContext(_resolved_root(root), self._home)
+        resolved, cause = _resolved_root(root)
+        context = SetupContext(resolved, self._home)
+        if cause is not None:
+            return _Plan(context, (), (_root_failure(cause),), SOURCE_FAILED)
         planned: list[_Planned] = []
         findings: list[Finding] = []
         for source in self._sources:
@@ -419,13 +422,13 @@ def _bound(step: SetupStep) -> dict[str, JsonValue]:
     }
 
 
-def _resolved_root(root: Path) -> Path:
-    """``root`` resolved, which is what the plan digest binds. A root that can't be resolved, such as a symbolic-link
-    loop, stays as given; its sources then fail on it."""
+def _resolved_root(root: Path) -> tuple[Path, str | None]:
+    """``root`` resolved, which is what the plan digest binds, and None; or ``root`` as given and why it can't be
+    resolved, such as a symbolic-link loop. The planner then refuses before any source runs."""
     try:
-        return root.resolve()
-    except (OSError, RuntimeError):  # RuntimeError: a symbolic-link loop, before Python 3.13.
-        return root
+        return root.resolve(strict=True), None
+    except (OSError, RuntimeError) as error:  # RuntimeError: a symbolic-link loop, before Python 3.13.
+        return root, type(error).__name__
 
 
 def _cause(error: BaseException) -> str:
@@ -441,6 +444,13 @@ def _refused(plan: _Plan, code: str, message: str, action: str) -> SetupOutcome:
         {"code": code, "severity": Severity.error, "message": message, "action": action, "subject": _TOOL}
     )
     return SetupOutcome(plan.result(), (finding,), code)
+
+
+def _root_failure(cause: str) -> Finding:
+    message = f"Setup can't resolve the project folder ({cause}), so it made no plan."
+    action = "Check that the project folder exists and is not a broken link, then run benchhand setup again."
+    fields = {"code": SOURCE_FAILED, "severity": Severity.error, "message": message, "action": action}
+    return Finding.model_validate(fields | {"subject": _TOOL})
 
 
 def _source_failure(source: StepSource, cause: str) -> Finding:

@@ -873,3 +873,18 @@ def test_storage_source_refuses_as_not_built(machine: Machine) -> None:
         assert [finding.subject for finding in outcome.findings] == ["record.storage"]
         assert "NotBuilt" in outcome.findings[0].message
     assert snapshot(machine.home.parent) == before
+
+
+def test_a_root_that_cant_be_resolved_is_refused_before_any_source(machine: Machine) -> None:
+    """A symbolic-link loop as the project root gives the incomplete-plan refusal and names the folder, even with a
+    source that never reads the root, so the preview can't report nothing to set up."""
+    loop = machine.home / "loop"
+    loop.symlink_to(loop)
+    planner = SetupPlanner([SystemLibrariesSource(lambda: {}, linux=False)], machine.home)
+
+    outcome = planner.plan(loop)
+
+    assert outcome.refusal == SOURCE_FAILED
+    assert [finding.code for finding in outcome.findings] == [SOURCE_FAILED]
+    assert "resolve the project folder" in outcome.findings[0].message
+    assert outcome.result.steps == []
