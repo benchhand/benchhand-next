@@ -18,7 +18,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -30,10 +29,8 @@ from benchhand_contracts import Finding, schema_at
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow import policy as policy_module
-from benchhand_core.flow import swap as swap_module
-from benchhand_core.flow.boundary import Recovery, WriteBoundary, WriteSession
+from benchhand_core.flow.boundary import WriteBoundary, WriteSession
 from benchhand_core.flow.cel import ScopeSlot
-from benchhand_core.flow.commits import CommitState, commit_states
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import (
@@ -549,7 +546,7 @@ def test_a_rigor_list_that_fails_to_evaluate_never_holds() -> None:
     assert not result.held
 
 
-# --- round 1: the hybrid default, the session snapshot, recovery, read failures and the issue cap -------------
+# --- round 1: the hybrid default, the session snapshot, read failures and the issue cap -----------------------
 
 
 def test_default_auto_leaves_all_four_commitment_gates_at_ask_under_the_hybrid_profile(
@@ -608,33 +605,6 @@ def test_a_save_after_the_session_read_never_persists_a_mode_that_no_decision_re
     else:
         assert yaml.safe_load((lamp_arm / POLICY).read_text()) == {"policy_version": 1, "rigor": "regulated"}
     assert _loaded(lamp_arm, legacy).mode("parts").mode is Mode.ask
-
-
-def test_a_refused_change_after_a_recovery_still_reports_the_recovery(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-061: the call settles the unsettled commit before it judges the request, and reports that apart."""
-    real_mark = boundary_module.mark
-
-    def failing_done(root: object, key: str, state: CommitState) -> object:
-        if state is CommitState.done:
-            raise OSError(5, "injected")
-        return real_mark(root, key, state)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(boundary_module, "mark", failing_done)
-    service = _service(lamp_arm, legacy)
-    with pytest.raises(OSError):
-        service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-    monkeypatch.undo()
-    [pending] = _decision_files(lamp_arm)
-
-    outcome = service.set(GateModeChange("release", Mode.auto, "Release.", decision="DR-003"), today=TODAY)
-
-    assert [finding.code for finding in outcome.findings] == [KEY_GATE_AUTO]
-    assert outcome.recovery is not None
-    assert pending.startswith(f"{outcome.recovery.decision_id}-")
-    assert (outcome.recovery.state, outcome.recovery.findings) == (CommitState.done, ())
-    assert _loaded(lamp_arm, legacy).rigor is Rigor.regulated
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
@@ -701,78 +671,16 @@ def test_a_policy_over_the_record_bound_reports_the_flow_byte_bound(
     assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
 
 
-# --- round 2: one session's recovery through a refused read, read failures, equal bounds ----------------------
+# --- round 2: read failures, a failed commit, equal bounds -----------------------------------------------------
 
 
-def _fail_done_mark(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the boundary's done marker fail, so a commit stays unsettled with its decision and effect written."""
-    real_mark = boundary_module.mark
+def _fail_transaction_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the commit's record transaction fail with EIO at its first write."""
 
-    def failing_done(root: object, key: str, state: CommitState) -> object:
-        if state is CommitState.done:
-            raise OSError(5, "injected")
-        return real_mark(root, key, state)  # type: ignore[arg-type]
+    def failing(self: store.RecordTransaction, path: str, text: str) -> None:
+        raise OSError(errno.EIO, "injected")
 
-    monkeypatch.setattr(boundary_module, "mark", failing_done)
-
-
-def test_a_refused_read_reports_the_recovery_its_own_session_ran(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Another writer leaves a pending commit just before this call's write session. The session recovers it,
-    then its own read of the policy fails, and the refusal reports the recovery that ran (FR-061)."""
-    real_write, real_recover = WriteBoundary.write, WriteBoundary._recover
-    armed: list[bool] = []
-    started: list[bool] = []
-    read_fails: list[bool] = []
-
-    @contextlib.contextmanager
-    def another_writer_first(
-        self: WriteBoundary, paths: Iterable[str], **options: Any
-    ) -> Iterator[WriteSession]:
-        if not started:
-            started.append(True)  # the other writer's own session goes straight through
-            with pytest.MonkeyPatch.context() as inner:
-                _fail_done_mark(inner)
-                with pytest.raises(OSError):
-                    _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-            armed.append(True)
-        with real_write(self, paths, **options) as session:
-            yield session
-
-    def recovering(self: WriteBoundary) -> Recovery | None:
-        recovery = real_recover(self)
-        if armed:
-            read_fails.append(True)  # the session's recovery ran; its own read comes next
-        return recovery
-
-    def failing_after_the_recovery(read: Callable[..., bytes | None]) -> Callable[..., bytes | None]:
-        def confined(root: object, path: str, **options: Any) -> bytes | None:
-            if read_fails and path == POLICY:
-                raise OSError(5, "failed: /a/host/path/design/policy.yaml")
-            return read(root, path, **options)
-
-        return confined
-
-    monkeypatch.setattr(WriteBoundary, "write", another_writer_first)
-    monkeypatch.setattr(WriteBoundary, "_recover", recovering)
-    monkeypatch.setattr(
-        policy_module, "read_confined", failing_after_the_recovery(policy_module.read_confined)
-    )
-    monkeypatch.setattr(
-        boundary_module, "read_confined", failing_after_the_recovery(boundary_module.read_confined)
-    )
-
-    outcome = _service(lamp_arm, legacy).set(DefaultChange(Mode.ask, "Ask."), today=TODAY)
-
-    [pending] = _decision_files(lamp_arm)
-    [finding] = outcome.findings
-    assert (finding.code, finding.path) == (POLICY_UNREADABLE, POLICY)
-    assert "EIO" in finding.message
-    assert "host" not in finding.message
-    assert outcome.recovery is not None
-    assert pending.startswith(f"{outcome.recovery.decision_id}-")
-    assert (outcome.recovery.state, outcome.recovery.findings) == (CommitState.done, ())
+    monkeypatch.setattr(store.RecordTransaction, "write", failing)
 
 
 def test_an_os_error_on_the_sessions_own_read_is_an_unreadable_refusal(
@@ -815,7 +723,7 @@ def test_an_os_error_on_the_sessions_own_read_is_an_unreadable_refusal(
 def test_a_failure_of_the_commits_own_write_is_not_masked_as_unreadable(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fail_done_mark(monkeypatch)
+    _fail_transaction_write(monkeypatch)
 
     with pytest.raises(OSError):
         _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
@@ -836,83 +744,7 @@ def test_on_equal_bounds_the_flow_byte_bound_wins(
     assert [found.code for found in outcome.findings] == [LIMIT_EXCEEDED]
 
 
-# --- round 3: one snapshot for load, recovery conflicts first, unequal byte bounds ----------------------------
-
-
-def test_load_never_returns_a_relaxation_whose_commit_was_superseded(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """FR-061: a relaxation is installed and its commit left unsettled. A reader reads its bytes; then a save
-    lands, recovery supersedes the relaxation's commit, and a newer commit finishes, all before the reader's pass
-    ends. The reader takes no lock, sees the commit state change and reads again (spec 005, FR-081), so it never
-    returns the superseded mode. Every step waits on an event, never a timer."""
-    with pytest.MonkeyPatch.context() as inner:
-        _fail_done_mark(inner)
-        with pytest.raises(OSError):
-            _service(lamp_arm, legacy).set(
-                GateModeChange("parts", Mode.auto, "Close parts.", decision="DR-003"), today=TODAY
-            )
-    assert yaml.safe_load((lamp_arm / POLICY).read_text())["gates"]["parts"]["mode"] == "auto"
-
-    read_done, resume = threading.Event(), threading.Event()
-    real_read = policy_module.read_confined
-    reads: list[str] = []
-
-    def pausing_read(root: object, path: str, **options: Any) -> bytes | None:
-        data = real_read(root, path, **options)  # type: ignore[arg-type]
-        if threading.current_thread().name == "reader" and path == POLICY:
-            reads.append(path)
-            if len(reads) == 1:
-                read_done.set()
-                assert resume.wait(60)
-        return data
-
-    monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    service = _service(lamp_arm, legacy)
-    loads: list[PolicyLoad] = []
-    changes: list[object] = []
-
-    reader = threading.Thread(target=lambda: loads.append(service.load()), name="reader")
-    reader.start()
-    assert read_done.wait(60)
-    _write_policy(lamp_arm, {"policy_version": 1})  # a save: the relaxation's commit is then superseded
-    changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY))
-    changes.append(service.set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY))
-    resume.set()
-    reader.join(60)
-
-    [load] = loads
-    assert load.policy is not None, load.findings
-    assert load.policy.mode("parts").mode is not Mode.auto
-    assert load.policy.rigor is Rigor.regulated
-    assert reads == [POLICY, POLICY]  # the pass the writes landed in, and one more
-    superseded, written = changes
-    assert [finding.code for finding in superseded.findings] == [CONFLICT]  # type: ignore[attr-defined]
-    assert written.decision_id is not None  # type: ignore[attr-defined]
-    monkeypatch.undo()
-    final = _loaded(lamp_arm, legacy)
-    assert (final.mode("parts").mode, final.rigor) == (Mode.ask, Rigor.regulated)
-
-
-def test_a_recovery_conflict_is_the_primary_result_over_a_bound_refusal(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The recovery finds the policy saved after its commit, a save over the flow bound and under the record
-    store's: the call reports flow.write.conflict, not the bound."""
-    with pytest.MonkeyPatch.context() as inner:
-        _fail_done_mark(inner)
-        with pytest.raises(OSError):
-            _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-    _write_policy(lamp_arm, "policy_version: 1\n" + "# padding\n" * 20)
-    service = _service(lamp_arm, legacy, limits=FlowLimits(max_file_bytes=64))
-
-    outcome = service.set(DefaultChange(Mode.ask, "Ask."), today=TODAY)
-
-    assert outcome.findings
-    assert {finding.code for finding in outcome.findings} == {CONFLICT}
-    assert outcome.recovery is not None
-    assert outcome.recovery.state is CommitState.superseded
-    assert outcome.decision_id is None
+# --- round 3: unequal byte bounds ------------------------------------------------------------------------------
 
 
 def test_a_file_past_both_bounds_reports_the_flow_bound_when_it_is_the_larger(
@@ -1020,13 +852,11 @@ def _paused_load(
     return load, reads
 
 
-def test_a_first_flow_commit_between_the_readers_reads_is_read_again(
+def test_a_flow_write_between_the_readers_reads_is_read_again(
     lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FR-061 with spec 005 FR-081: a project with no flow state yet. A whole flow write, its first commit, lands
-    after the load read the policy and before it checks the commit state again: the load reads once more and
-    gives the new policy."""
-    shutil.rmtree(lamp_arm / ".benchhand" / "flow", ignore_errors=True)
+    """FR-061 with spec 005 FR-081: a whole flow write, one record transaction, lands after the load read the
+    policy and before it samples the generation again: the load reads once more and gives the new policy."""
     _write_policy(lamp_arm, {"policy_version": 1})
     service = _service(lamp_arm, legacy)
     changes: list[PolicyChangeOutcome] = []
@@ -1091,152 +921,6 @@ def test_a_record_transaction_during_each_of_the_readers_passes_refuses_the_read
     ]
 
 
-def test_a_load_during_a_policy_swap_never_reads_the_set_aside_policy_as_absent(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #226 review r1, P0 (FR-061 with spec 005 FR-081): a policy change sets design/policy.yaml aside and
-    stops; a load reads the policy then, absent. The change installs its policy and stops again before `.done`,
-    and the load's pass ends with equal commit markers. Its sample saw the commit unsettled, so it reads once more,
-    finds the commit still unsettled and refuses with flow.write.conflict, never the defaults of an absent file.
-    Every step waits on an event, never a timer."""
-    _write_policy(lamp_arm, {"policy_version": 1, "rigor": "regulated"})
-    set_aside, install, read_absent, resume_read, before_done, finish = (threading.Event() for _ in range(6))
-    real_put, real_mark, real_read = (
-        swap_module.put_new_bytes,
-        boundary_module.mark,
-        policy_module.read_confined,
-    )
-    reads: list[bytes | None] = []
-
-    def pausing_put(target: Any) -> None:
-        if threading.current_thread().name == "writer" and target.path == POLICY:
-            set_aside.set()
-            assert install.wait(60)
-        real_put(target)
-
-    def pausing_mark(root: object, key: str, state: CommitState) -> object:
-        if threading.current_thread().name == "writer" and state is CommitState.done:
-            before_done.set()
-            assert finish.wait(60)
-        return real_mark(root, key, state)  # type: ignore[arg-type]
-
-    def pausing_read(root: object, path: str, **options: Any) -> bytes | None:
-        data = real_read(root, path, **options)  # type: ignore[arg-type]
-        if threading.current_thread().name == "reader" and path == POLICY:
-            reads.append(data)
-            if len(reads) == 1:
-                read_absent.set()
-                assert resume_read.wait(60)
-        return data
-
-    monkeypatch.setattr(swap_module, "put_new_bytes", pausing_put)
-    monkeypatch.setattr(boundary_module, "mark", pausing_mark)
-    monkeypatch.setattr(policy_module, "read_confined", pausing_read)
-    service = _service(lamp_arm, legacy)
-    loads: list[PolicyLoad] = []
-    changes: list[PolicyChangeOutcome] = []
-    change = GateModeChange("parts", Mode.auto, "Close parts.", decision="DR-003")
-    writer = threading.Thread(target=lambda: changes.append(service.set(change, today=TODAY)), name="writer")
-    reader = threading.Thread(target=lambda: loads.append(service.load()), name="reader")
-
-    writer.start()
-    assert set_aside.wait(60)
-    reader.start()
-    assert read_absent.wait(60)
-    install.set()
-    assert before_done.wait(60)
-    resume_read.set()
-    reader.join(60)
-    finish.set()
-    writer.join(60)
-
-    [load] = loads
-    assert reads[0] is None and len(reads) == 2  # the set-aside policy, then the installed one
-    assert load.policy is None
-    assert [(finding.code, finding.path) for finding in load.findings] == [(CONFLICT, POLICY)]
-    [written] = changes
-    assert written.decision_id is not None, written.findings
-    monkeypatch.undo()
-    final = _loaded(lamp_arm, legacy)
-    assert (final.mode("parts").mode, final.rigor) == (Mode.auto, Rigor.regulated)
-
-
-def test_an_io_error_reading_an_unsettled_commits_manifest_is_retried_once(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #226 review r2, P1: a commit of product.yaml stays unsettled, and the first read of a commit manifest
-    fails with EIO. That is an unstable sample, not an unreadable policy: the load reads once more and gives the
-    policy. A manifest that fails on every read refuses with flow.write.conflict, as any unstable sample does."""
-    _write_policy(lamp_arm, {"policy_version": 1, "rigor": "regulated"})
-    product = documents.PRODUCT.path
-    text = (lamp_arm / product).read_text(encoding="utf-8") + "# flow\n"
-    decision = store.read_decision(lamp_arm, sorted((lamp_arm / documents.DECISIONS_DIR).iterdir())[0].name)
-    with pytest.MonkeyPatch.context() as inner:
-        _fail_done_mark(inner)
-        with (
-            pytest.raises(OSError),
-            WriteBoundary(lamp_arm, RecordStoreDecisionWriter()).write([product]) as session,
-        ):
-            session.commit(decision, {product: text})
-    assert list(commit_states(lamp_arm).values())[-1] is CommitState.unsettled
-    real_read_commit = boundary_module.read_commit
-    calls: list[str] = []
-
-    def failing_first(root: object, key: str) -> object:
-        calls.append(key)
-        if len(calls) == 1:
-            raise OSError(errno.EIO, "injected")
-        return real_read_commit(root, key)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(boundary_module, "read_commit", failing_first)
-    service = _service(lamp_arm, legacy)
-
-    load = service.load()
-
-    assert load.policy is not None, load.findings
-    assert load.policy.rigor is Rigor.regulated
-    assert len(calls) > 1
-
-    def always_failing(root: object, key: str) -> object:
-        raise OSError(errno.EIO, "injected")
-
-    monkeypatch.setattr(boundary_module, "read_commit", always_failing)
-    refused = service.load()
-    assert refused.policy is None
-    assert [(finding.code, finding.path) for finding in refused.findings] == [(CONFLICT, POLICY)]
-
-
-def test_an_io_error_in_the_verification_read_of_the_policy_file_gives_flow_policy_unreadable(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #226 review r3, P1: a commit of policy.yaml stays unsettled, so the effective-text walk reads the policy
-    file again to check it against the commit. An EIO on that read is the policy file failing, not an unstable
-    commit state: it isn't retried and gives flow.policy.unreadable."""
-    with pytest.MonkeyPatch.context() as inner:
-        _fail_done_mark(inner)
-        with pytest.raises(OSError):
-            _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-    assert list(commit_states(lamp_arm).values())[-1] is CommitState.unsettled
-    real_read = boundary_module.read_confined
-    verifying: list[str] = []
-
-    def failing_policy_read(root: object, path: str, **options: Any) -> bytes | None:
-        if path == POLICY:
-            verifying.append(path)
-            raise OSError(errno.EIO, "injected")
-        return real_read(root, path, **options)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(boundary_module, "read_confined", failing_policy_read)
-
-    load = _service(lamp_arm, legacy).load()
-
-    assert load.policy is None
-    [finding] = load.findings
-    assert (finding.code, finding.path) == (POLICY_UNREADABLE, POLICY)
-    assert "EIO" in finding.message
-    assert len(verifying) == 1  # not retried
-
-
 def test_a_policy_change_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused(
     lamp_arm: Path, legacy: Flow, tmp_path: Path
 ) -> None:
@@ -1258,31 +942,6 @@ def test_a_policy_change_where_the_state_folder_resolves_outside_the_project_giv
     assert [finding.code for finding in outcome.records] == ["storage.path_refused"]
     assert list(outside.iterdir()) == []
     assert _tree(lamp_arm) == before
-
-
-def test_a_crash_left_commit_to_another_file_does_not_block_the_load(
-    lamp_arm: Path, legacy: Flow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A flow write of product.yaml stops before `.done`, so its commit stays unsettled. Its swap can't touch the
-    policy, so a load reads the policy as it stands, in one pass."""
-    _write_policy(lamp_arm, {"policy_version": 1, "rigor": "regulated"})
-    product = documents.PRODUCT.path
-    text = (lamp_arm / product).read_text(encoding="utf-8") + "# flow\n"
-    decision = store.read_decision(lamp_arm, sorted((lamp_arm / documents.DECISIONS_DIR).iterdir())[0].name)
-    with pytest.MonkeyPatch.context() as inner:
-        _fail_done_mark(inner)
-        with (
-            pytest.raises(OSError),
-            WriteBoundary(lamp_arm, RecordStoreDecisionWriter()).write([product]) as session,
-        ):
-            session.commit(decision, {product: text})
-    assert list(commit_states(lamp_arm).values())[-1] is CommitState.unsettled
-
-    load, reads = _paused_load(_service(lamp_arm, legacy), monkeypatch, lambda _: None, pauses=0)
-
-    assert reads == [POLICY]
-    assert load.policy is not None, load.findings
-    assert load.policy.rigor is Rigor.regulated
 
 
 # --- PR #184 round 2: the record journal's recovery reaches the policy outcome ------------------------------
@@ -1313,8 +972,7 @@ def test_a_policy_change_after_a_killed_record_writer_reports_the_record_recover
 ) -> None:
     """PR #184 review r2, P2 (spec 005 FR-081 with spec 001 FR-061): a record writer is killed after it replaced
     product.yaml, leaving its journal. A policy change then restores the journal in its write session and
-    succeeds; its outcome carries the record recovery apart from its own result, and the flow's own recovery
-    stays None."""
+    succeeds; its outcome carries the record recovery apart from its own result."""
     product = documents.PRODUCT.path
     earlier = (lamp_arm / product).read_bytes()
     command = [
@@ -1334,7 +992,6 @@ def test_a_policy_change_after_a_killed_record_writer_reports_the_record_recover
     assert [(finding.code, finding.path) for finding in outcome.records] == [
         ("record.transaction_recovered", store.TXN_JOURNAL)
     ]
-    assert outcome.recovery is None
     assert (lamp_arm / product).read_bytes() == earlier
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
@@ -1371,8 +1028,8 @@ def test_a_policy_change_that_meets_a_live_record_writer_gives_storage_busy_befo
     """PR #184 review r3, medium (spec 001 FR-061): the project's decision ids are exhausted, and a child holds a
     record transaction of assembly.yaml mid-way, with the project lock. A policy change waits out the lock's
     bound, here shortened, and gives exactly one storage.busy, not decision.ids_exhausted: its write session's lock
-    refuses first, and no policy read, snapshot read, decision-id allocation or check of the change runs. Every
-    file is byte-identical."""
+    refuses first, and no journal settle, policy read, snapshot read or check of the change runs. Every file is
+    byte-identical."""
     monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.2)
     source = store.read_decision(
         lamp_arm, next(iter(sorted((lamp_arm / documents.DECISIONS_DIR).iterdir()))).name
@@ -1396,9 +1053,8 @@ def test_a_policy_change_that_meets_a_live_record_writer_gives_storage_busy_befo
     for module, name in (
         (policy_module, "_change_refusals"),
         (policy_module, "_override_refusals"),
+        (boundary_module, "settle_journal"),
         (boundary_module, "read_confined"),
-        (boundary_module, "commit_states"),
-        (boundary_module, "next_decision_id"),
     ):
         real = getattr(module, name)
 

@@ -229,13 +229,13 @@ def test_an_apply_over_an_interrupted_record_journal_restores_it_and_moves_on_th
 
 
 @pytest.mark.parametrize("at", [documents.DECISIONS_DIR, documents.PRODUCT.path])
-def test_an_apply_that_meets_a_dangling_link_in_its_session_reads_refuses_never_reads_it_as_absent(
+def test_an_apply_that_meets_a_dangling_link_in_its_session_reads_refuses_and_writes_nothing(
     legacy: Path, hybrid: Flow, at: str
 ) -> None:
-    """PR #184 review r4, sweep (b): the session lists the decision files and reads product.yaml without following
-    a link, and a missing folder lists no decision and a missing file reads as None. A dangling link at the
-    decision folder or at product.yaml is refused with flow.file.outside_root, never taken for no decisions or no
-    product, and nothing is written."""
+    """PR #184 review r4, sweep (b), on the plain read path (security cut S13): a link inside the project is
+    followed, so a dangling link at the decision folder or at product.yaml reads as absent. The record then no
+    longer gives the preview the call names, so the apply refuses with flow.migration.preview_changed and nothing
+    is written."""
     target = _target(legacy, hybrid)
     digest = run_migration(legacy, PREVIEW, target, today=TODAY).result.preview.preview_sha256
     link = legacy / at
@@ -249,5 +249,5 @@ def test_an_apply_that_meets_a_dangling_link_in_its_session_reads_refuses_never_
     call = run_migration(legacy, _apply(digest), target, today=TODAY)
 
     assert call.refused and not call.result.applied
-    assert [finding.code for finding in call.findings] == ["flow.file.outside_root"]
+    assert [finding.code for finding in call.findings] == [PREVIEW_CHANGED]
     assert files_under(legacy) == before

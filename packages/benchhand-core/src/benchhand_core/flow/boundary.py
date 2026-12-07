@@ -66,15 +66,13 @@ from benchhand_core.storage.lock import BUSY, ProjectLock
 
 _CHANGED = "this file changed after the call read it"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
-_SETTLE_NOTICES = {
-    LEGACY_SET_ASIDE: (
-        "an earlier release's flow write left this copy beside a record file; benchhand no longer reads it, "
-        "so keep or delete it by hand"
-    ),
-    LEGACY_KEPT_SAVE: (
-        "this decision file holds a save over an earlier release's flow write that never took effect, so it stays"
-    ),
-}
+_SET_ASIDE_NOTICE = (
+    "an earlier release's flow write left this copy beside a record file; benchhand no longer reads it, so keep "
+    "or delete it by hand"
+)
+_KEPT_SAVE_NOTICE = (
+    "this decision file holds a save over an earlier release's flow write that never took effect, so it stays"
+)
 # a file the boundary may not read: one outside the project, one that isn't regular, or one past its work bound
 _REFUSED = (FlowFileError, RecordTooLargeError)
 
@@ -139,9 +137,9 @@ class JournalRefusedError(RecordError):
 def settle_notices(result: SettleResult) -> tuple[Finding, ...]:
     """One info for each set-aside file and each kept save a legacy settle found, in fixed text by its code, on
     the run that settled."""
-    found = [(LEGACY_SET_ASIDE, path) for path in result.set_asides]
-    found += [(LEGACY_KEPT_SAVE, path) for path in result.kept_saves]
-    return tuple(info(code, safe_path(path), _SETTLE_NOTICES[code]) for code, path in found)
+    set_asides = (info(LEGACY_SET_ASIDE, safe_path(path), _SET_ASIDE_NOTICE) for path in result.set_asides)
+    kept_saves = (info(LEGACY_KEPT_SAVE, safe_path(path), _KEPT_SAVE_NOTICE) for path in result.kept_saves)
+    return (*set_asides, *kept_saves)
 
 
 def _has_legacy_state(root: Path) -> bool:
