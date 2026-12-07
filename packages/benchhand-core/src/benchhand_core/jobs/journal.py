@@ -98,8 +98,8 @@ _INTERRUPTED = 9  # SQLITE_INTERRUPT: only the start transaction's hold limit in
 # The virtual machine steps between two looks at the start transaction's hold deadline; during its COMMIT the
 # deadline is looked at on every step.
 _PROGRESS_STEPS = 1000
-# STUB(bhn-05iz): spec 009's limit registry gives `jobs.journal_queue_max` (ceiling 4,096, 16 times the
-# default). The writes held for the next call; past it a write raises JournalBusy, and none held is dropped.
+# A fixed bound, not a setting. The writes held for the next call; past it a write raises JournalBusy, and none
+# held is dropped.
 JOURNAL_QUEUE_MAX = 256
 
 

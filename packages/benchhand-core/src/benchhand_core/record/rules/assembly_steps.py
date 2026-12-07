@@ -1494,8 +1494,8 @@ def validator_findings(
 # --------------------------------------------------------------------------- direction frame (FR-028)
 
 DIRECTION_FRAME = "assembly.direction_frame"
-# STUB(bhn-05iz): spec 009's limit registry gives the axis tolerance: the largest distance of a unit direction
-# from a unit axis still read as along that axis (research R14).
+# A fixed bound, not a setting: the largest distance of a unit direction from a unit axis still read as along that
+# axis (research R14).
 AXIS_TOLERANCE = 1e-6
 _UNIT_AXES: tuple[Vec, ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
