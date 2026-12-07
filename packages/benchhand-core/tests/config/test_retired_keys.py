@@ -101,6 +101,22 @@ def test_a_retired_key_leaves_every_limit_readable(tmp_path: Path) -> None:
     assert not {"jobs.result_max_bytes", "jobs.max_arguments_bytes"} & set(names)
 
 
+def test_a_retired_storage_key_warns_while_the_storage_limit_beside_it_applies(tmp_path: Path) -> None:
+    project = "[storage]\nmax_git_file_bytes = 1\nmax_path_bytes = 1000\n"
+
+    loaded = load_config(_paths(tmp_path, project=project), limit_paths=REGISTRY.key_paths())
+    resolved = resolve_limits(loaded.layers)
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.severity, finding.pointer) == (
+        SETTINGS_RETIRED_KEY,
+        Severity.warning,
+        "/storage/max_git_file_bytes",
+    )
+    assert loaded.unusable == ()
+    assert resolved.values["storage.max_path_bytes"].value == 1000
+
+
 def test_an_unknown_key_beside_a_retired_one_is_still_an_error(tmp_path: Path) -> None:
     project = "[jobs]\nresult_max_bytes = 5\nresult_max_byte = 5\n"
 

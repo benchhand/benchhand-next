@@ -8,8 +8,10 @@
 Git is the authority on the current branch, so this module asks it and reads none of its files. A project is
 a confirmed non-repository when no `.git` entry, file or folder, exists in its folder or any ancestor and neither
 `GIT_DIR` nor `GIT_WORK_TREE` is set; it counts as on the main line. Otherwise `git symbolic-ref -q HEAD` runs
-as an argument list with no shell, a bounded wait and the environment passed through, and the branch is its full
-ref without `refs/heads/`. Reading the full ref keeps a branch named `heads/x`, or one that shares its name with
+as an argument list with no shell, through the probe runner (a bounded wait and bounded output) with the
+environment passed through, in the project folder resolved once. The branch is git's full ref without
+`refs/heads/`, decoded strictly as UTF-8 with one terminating newline removed; any other answer is
+`version.git_unavailable`. Reading the full ref keeps a branch named `heads/x`, or one that shares its name with
 a tag, from being mistaken for another. A detached `HEAD` is on no branch. A git that is missing, fails or times
 out is `version.git_unavailable`, and the project is never treated as outside git then.
 
@@ -22,13 +24,14 @@ from __future__ import annotations
 
 import enum
 import os
-import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
+
+from benchhand_core.env.probe import ProbeLimits, ProbeOutcome, ProbeResult, run_probe
 
 __all__ = [
     "GIT_UNAVAILABLE",
@@ -46,6 +49,8 @@ MAIN_LINE_UNSET = "version.main_line_unset"
 GIT_UNAVAILABLE = "version.git_unavailable"
 
 GIT_TIMEOUT_SECONDS = 5
+_MAX_OUTPUT_BYTES = 4096
+"""A branch ref is one path; git writes nothing longer to stdout and stderr together."""
 _SUBJECT = "main line"
 _BRANCH_PREFIX = "refs/heads/"
 _NOT_REPOSITORY_ENVIRONMENT = ("GIT_DIR", "GIT_WORK_TREE")
@@ -82,29 +87,49 @@ class MainLineCheck:
 
 def current_branch(root: Path, *, environ: Mapping[str, str] = os.environ) -> str | None | _NotARepository:
     """The branch checked out in the project at `root`, None for a detached `HEAD`, or `NOT_A_REPOSITORY`.
-    Raises `GitUnavailable` when git can't answer."""
-    if _is_confirmed_non_repository(root, environ):
-        return NOT_A_REPOSITORY
+    Raises `GitUnavailable` when git can't answer. `root` is resolved once, so a project opened through a
+    link is judged by the repository it lives in."""
     try:
-        completed = subprocess.run(  # noqa: S603 - fixed argument list, no shell
-            ["git", "-C", str(root), "symbolic-ref", "-q", "HEAD"],  # noqa: S607 - git comes from PATH
-            capture_output=True,
-            timeout=GIT_TIMEOUT_SECONDS,
-            env=dict(environ),
-            check=False,
-        )
+        resolved = root.resolve()
+    except (OSError, RuntimeError):
+        raise GitUnavailable("the project folder can't be resolved") from None
+    if _is_confirmed_non_repository(resolved, environ):
+        return NOT_A_REPOSITORY
+    return _branch_of(_run_git(resolved, environ))
+
+
+def _run_git(root: Path, environ: Mapping[str, str]) -> ProbeResult:
+    """`git symbolic-ref -q HEAD` in `root` through the probe runner: bounded time, bounded output, and its
+    process group ended afterwards."""
+    command = ["git", "-C", str(root), "symbolic-ref", "-q", "HEAD"]
+    limits = ProbeLimits(GIT_TIMEOUT_SECONDS, _MAX_OUTPUT_BYTES)
+    try:
+        return run_probe(command, limits, dict(environ))
     except FileNotFoundError:
         raise GitUnavailable("git is not installed") from None
-    except subprocess.TimeoutExpired:
-        raise GitUnavailable(f"git did not answer within {GIT_TIMEOUT_SECONDS} seconds") from None
     except OSError:
         raise GitUnavailable("git could not be run") from None
-    output = completed.stdout.decode("utf-8", errors="replace").strip()
-    if completed.returncode == _DETACHED_HEAD_STATUS and not output:
+
+
+def _branch_of(result: ProbeResult) -> str | None:
+    """The branch in git's answer, None for a detached `HEAD`. Only git's one terminating newline is removed,
+    so a branch name that ends in other whitespace stays distinct."""
+    if result.outcome is ProbeOutcome.timeout:
+        raise GitUnavailable(f"git did not answer within {GIT_TIMEOUT_SECONDS} seconds")
+    if result.outcome is ProbeOutcome.output:
+        raise GitUnavailable("git answered with more than a branch name")
+    if result.returncode == _DETACHED_HEAD_STATUS and not result.output:
         return None
-    if completed.returncode != 0 or not output:
-        raise GitUnavailable(f"git exited with status {completed.returncode}")
-    return output.removeprefix(_BRANCH_PREFIX)
+    if result.returncode != 0:
+        raise GitUnavailable(f"git exited with status {result.returncode}")
+    try:
+        reference = result.output.decode("utf-8").removesuffix("\n")
+    except UnicodeDecodeError:
+        raise GitUnavailable("git answered with text that isn't UTF-8") from None
+    branch = reference.removeprefix(_BRANCH_PREFIX)
+    if branch == reference or not branch:
+        raise GitUnavailable("git answered with something other than a branch")
+    return branch
 
 
 def _is_confirmed_non_repository(root: Path, environ: Mapping[str, str]) -> bool:
@@ -112,9 +137,8 @@ def _is_confirmed_non_repository(root: Path, environ: Mapping[str, str]) -> bool
     can't be searched is not a confirmation."""
     if any(name in environ for name in _NOT_REPOSITORY_ENVIRONMENT):
         return False
-    folder = root.absolute()
     try:
-        return not any((candidate / ".git").exists() for candidate in (folder, *folder.parents))
+        return not any((candidate / ".git").exists() for candidate in (root, *root.parents))
     except OSError:
         raise GitUnavailable("a folder above the project can't be searched") from None
 
