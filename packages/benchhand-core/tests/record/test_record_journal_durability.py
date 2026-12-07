@@ -449,6 +449,27 @@ def test_a_discard_a_killed_writer_left_unflushed_is_flushed_before_its_first_fi
     assert sorted(tree(lamp_arm, store.TXN_FOLDER)) == [store.TXN_GENERATION]
 
 
+@pytest.mark.parametrize("prefix", _LEFTOVER)
+def test_a_leftover_that_links_to_a_folder_outside_is_unlinked_and_the_folder_is_left_alone(
+    lamp_arm: Path, tmp_path: Path, prefix: str
+) -> None:
+    """PR #242 review r1, P1 (FR-080): the clean-up of what a killed writer left in record-txn/ descends only into a
+    real folder. A discard or staging name that is a link to a folder outside the project is unlinked itself, never
+    followed, so the folder it leads to and its files stay as they were."""
+    store.recover(lamp_arm)  # makes .benchhand/record-txn/
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "0").write_bytes(b"a file outside the project\n")
+    (outside / "manifest.json").write_bytes(b"{}")
+    link = _txn(lamp_arm) / f"{prefix}{'0' * 16}"
+    link.symlink_to(outside, target_is_directory=True)
+
+    assert store.recover(lamp_arm) == []
+
+    assert tree(outside) == {"0": b"a file outside the project\n", "manifest.json": b"{}"}
+    assert not os.path.lexists(link) and leftovers(lamp_arm) == []
+
+
 def test_a_restore_flushes_the_journals_folder_chain_before_its_first_rename_when_the_journal_was_never_flushed(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -541,3 +562,63 @@ def test_a_save_whose_new_project_folder_cant_be_flushed_into_its_parent_is_refu
 
     assert "(EIO)" in str(caught.value) and str(tmp_path) not in str(caught.value)
     assert os.listdir(root) == []
+
+
+def _parent_flushed_before_first_publish(log: NamespaceLog, parent: Ident, root: Path) -> bool:
+    """Whether `parent`, the folder that holds the project folder `root`, was flushed before the transaction's
+    first publish: the first rename outside `.benchhand/record-txn/`, of which there is one."""
+    txn = _ident(_txn(root))
+    first = next(index for index, event in enumerate(log.events) if event[0] == "rename" and event[1] != txn)
+    return ("fsync", parent) in log.events[:first]
+
+
+@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
+def test_a_save_retried_after_its_project_folder_s_flush_failed_flushes_that_folder_into_its_parent_first(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
+) -> None:
+    """PR #242 review r1, P1 (ported from PR #184 review r6, F3): the first save makes the project folder and the
+    flush of the folder it is made in fails, so the save is refused and the folder stays, its entry not on disk.
+    The retry finds it there and makes nothing at its level, yet it flushes the folder above it before its first
+    publish."""
+    saves = _new_root_saves(lamp_arm)
+    root = tmp_path / "project"
+    parent = _ident(tmp_path)
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        if _folder_of(fd, None) == parent:
+            raise OSError(errno.EIO, "the flush failed")
+        real_fsync(fd)
+
+    with monkeypatch.context() as patched:
+        patched.delattr(
+            fcntl, "F_FULLFSYNC", raising=False
+        )  # macOS: the storage primitives flush by os.fsync
+        patched.setattr(os, "fsync", fsync)
+        with pytest.raises(RecordError):
+            saves[save](root)
+    assert os.listdir(root) == []
+    log = namespace_log(monkeypatch)
+
+    saves[save](root)
+
+    assert _parent_flushed_before_first_publish(log, parent, root)
+    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()
+
+
+@pytest.mark.parametrize("save", ["save_record", "save_document", "save_decision"])
+def test_a_save_that_finds_a_project_folder_another_writer_made_and_hasnt_flushed_flushes_it_into_its_parent_first(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save: str
+) -> None:
+    """PR #242 review r1, P1 (ported from PR #184 review r6, F3): another writer has made the project folder and
+    not yet flushed the folder above it (an mkdir with no flush). The save finds the folder there, yet it flushes
+    the folder above it before its first publish."""
+    saves = _new_root_saves(lamp_arm)
+    root = tmp_path / "project"
+    os.mkdir(root)
+    log = namespace_log(monkeypatch)
+
+    saves[save](root)
+
+    assert _parent_flushed_before_first_publish(log, _ident(tmp_path), root)
+    assert (root / documents.DESIGN).is_dir() and not (root / store.TXN_JOURNAL).exists()

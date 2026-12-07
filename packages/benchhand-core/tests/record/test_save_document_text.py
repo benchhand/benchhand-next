@@ -14,6 +14,7 @@ import json
 import os
 import re
 import signal
+import stat
 from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
@@ -286,3 +287,59 @@ def test_a_folder_that_cannot_be_flushed_after_the_rename_is_reported_and_rolled
     assert caught.value.message == "cannot be written: the system refused it (EIO)"
     assert "/Users/someone" not in str(caught.value)
     assert sorted(os.listdir(root / documents.DESIGN)) == []  # the file it created is removed (FR-006)
+
+
+# --- PR #242 review r1, P2: failures before the rename, ported --------------------------------------------------
+
+
+def test_a_temporary_name_already_taken_is_refused_and_left_alone(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store.secrets, "token_hex", lambda _size: "0" * 16)
+    taken = root / documents.DESIGN / f".product.yaml.{'0' * 16}.tmp"
+    taken.write_bytes(b"another writer's bytes\n")
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    [finding] = caught.value.findings()
+    assert finding.message == "cannot be written: the system refused it (EEXIST)"
+    assert files_under(root) == {
+        f"design/{taken.name}": b"another writer's bytes\n",
+        LOCK: b"",
+        store.TXN_GENERATION: b"2\n",  # the journal was written, then rolled back
+    }
+
+
+def test_a_temporary_file_that_cannot_be_flushed_is_removed_and_the_old_target_is_kept(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = root / documents.PRODUCT.path
+    target.write_bytes(b"record_version: 3\n")
+    design = root / documents.DESIGN
+    sync = os.fsync
+    failed: list[bool] = []
+
+    def failing(fd: int) -> None:
+        status = os.fstat(fd)
+        temporary = any(name.endswith(".tmp") for name in os.listdir(design))
+        if not failed and stat.S_ISREG(status.st_mode) and temporary:
+            failed.append(True)
+            raise OSError(errno.EIO, "the disk at /Users/someone failed")
+        sync(fd)
+
+    monkeypatch.delattr(
+        fcntl, "F_FULLFSYNC", raising=False
+    )  # macOS: the storage primitives flush by os.fsync
+    monkeypatch.setattr(os, "fsync", failing)
+
+    with pytest.raises(RecordError) as caught:
+        store.save_document_text(root, documents.PRODUCT, flow_style_text())
+
+    assert failed and caught.value.message == "cannot be written: the system refused it (EIO)"
+    assert "/Users/someone" not in str(caught.value)
+    assert files_under(root) == {
+        documents.PRODUCT.path: b"record_version: 3\n",
+        LOCK: b"",
+        store.TXN_GENERATION: b"2\n",
+    }  # the temporary is removed

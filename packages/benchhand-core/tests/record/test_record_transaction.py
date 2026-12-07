@@ -1222,7 +1222,30 @@ def _product_target(root: Path) -> tuple[dict[str, str], str, str]:
     return changed_pair(root), PRODUCT, "replace"
 
 
-@pytest.mark.parametrize("target", [_product_target, _part_target], ids=["earlier-bytes", "absent-before"])
+_LINKED = f"{documents.DESIGN}/linked.yaml"
+_LINKED_FILE = "notes/linked.yaml"
+
+
+def _linked_target(root: Path) -> tuple[dict[str, str], str, str]:
+    """PR #242 review r1, P1: a record path that is a link to a file in another folder of the project,
+    notes/linked.yaml, whose earlier bytes a roll-back puts back there by `os.replace`. Its record path's folder
+    chain, design/, isn't the folder that holds it."""
+    (root / "notes").mkdir()
+    (root / _LINKED_FILE).write_text("earlier\n", encoding="utf-8")
+    (root / _LINKED).symlink_to(Path("..") / _LINKED_FILE)
+    return {_LINKED: "changed\n"}, _LINKED_FILE, "replace"
+
+
+def project_files(root: Path) -> dict[str, bytes]:
+    """Every file of the project outside `.benchhand/`, with its bytes."""
+    return {path: data for path, data in tree(root).items() if not path.startswith(".benchhand/")}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [_product_target, _part_target, _linked_target],
+    ids=["earlier-bytes", "absent-before", "linked-elsewhere"],
+)
 def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journal_is_deleted(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, target: Callable[[Path], tuple[dict[str, str], str, str]]
 ) -> None:
@@ -1230,11 +1253,12 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
     that follows puts the target back, by a rename of its earlier bytes or an unlink of a file it created, then
     fails before it flushes that change. The target is as it was in memory only, and the journal stays. The next
     recovery finds it so and changes nothing, yet flushes every folder of the target's chain before it deletes
-    the journal, so no power loss brings the uncommitted target back with no journal left to undo it."""
-    before = record_files(lamp_arm)
+    the journal, so no power loss brings the uncommitted target back with no journal left to undo it. The chain is
+    that of the file the record path resolves to (PR #242 review r1, P1)."""
     writes, path, change = target(lamp_arm)
+    before = project_files(lamp_arm)
     interrupted(lamp_arm, writes, path)
-    assert record_files(lamp_arm) != before
+    assert project_files(lamp_arm) != before
 
     with monkeypatch.context() as patched:
         failed = fsync_fails_after(patched, change, Path(path).name)
@@ -1242,7 +1266,7 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
             store.recover(lamp_arm)
     assert failed == [Path(path).name]
     assert caught.value.code == "record.transaction_unrecoverable"
-    assert record_files(lamp_arm) == before  # put back, but not yet flushed
+    assert project_files(lamp_arm) == before  # put back, but not yet flushed
     assert (lamp_arm / store.TXN_JOURNAL).is_dir()
 
     events = flush_and_rename_events(monkeypatch)
@@ -1260,7 +1284,49 @@ def test_a_restore_a_killed_recovery_left_unflushed_is_flushed_before_the_journa
     for folder in chain:
         status = folder.stat()
         assert (status.st_dev, status.st_ino) in flushed, folder.relative_to(lamp_arm.parent).as_posix()
-    assert record_files(lamp_arm) == before
+    assert project_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- PR #242 review r1: one resolved destination for each staged record path --------------------------------
+
+
+def test_two_record_paths_that_resolve_to_one_file_are_refused_before_anything_is_written(
+    lamp_arm: Path,
+) -> None:
+    """P1 (FR-080): design/alias.yaml is a link to product.yaml. A transaction that stages both is refused with
+    `record.path_refused` at the second, and no file changes, rather than two writes collapsing into one."""
+    alias = f"{documents.DESIGN}/alias.yaml"
+    (lamp_arm / alias).symlink_to(Path(PRODUCT).name)
+    texts = changed_pair(lamp_arm)
+    before = project_files(lamp_arm)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(PRODUCT, texts[PRODUCT])
+        transaction.write(alias, "# another text\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", alias)
+    assert project_files(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_left_alone(
+    lamp_arm: Path,
+) -> None:
+    """P1 (FR-080): design/x is a link to .benchhand/lock. A write to it is refused with `record.path_refused`
+    before anything is journalled, so a record write never replaces the lock another writer holds."""
+    store.recover(lamp_arm)  # makes the lock file
+    lock = lamp_arm / LOCK_PATH
+    held = (lock.stat().st_ino, lock.read_bytes())
+    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / LOCK_PATH)
+
+    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
+        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
+
+    [finding] = caught.value.findings()
+    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
+    assert (lock.stat().st_ino, lock.read_bytes()) == held
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
 
 

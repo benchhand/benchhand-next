@@ -348,13 +348,16 @@ superseded by ADR-0026 and 005 FR-081: the whole transaction runs under the proj
 | --- | --- |
 | lock | take the project lock; a second writer waits up to its bound, then is refused with `record.busy` (003's `storage.busy`) |
 | allocate | a new decision id is chosen under the lock, the next free `DR-###` |
-| resolve | each target resolves under the record root and is a regular file or absent, else `record.path_refused` and nothing is written |
+| resolve | each target resolves under the record root, once, when it is staged, and is a regular file or absent, else `record.path_refused` and nothing is written. A target that resolves into `.benchhand/`, the lock included, or to the same file as another target, is refused the same way. The resolved file is the one journalled, written and restored |
 | journal | write the journal, format `benchhand.record-txn.journal/2`, atomically to `.benchhand/record-txn/journal`: for each target its earlier bytes (or absent) and length, and the sha256 of its after-state (or absent) |
 | write | replace each target whole, through a temporary file and a rename in its folder, or unlink it |
 | commit | bump the generation, rename the journal away and sync its folder, then release the lock. Success is reported only after the sync |
 | fail | before the commit rename: restore every earlier byte, remove every created file, bump the generation, then retire the journal the same way |
 
-The generation is bumped on every journal retirement, after the last write or restore and before the rename. The next
+The generation is bumped on every journal retirement, after the last write or restore and before the rename. Before
+the first target is written, every transaction syncs the folder that holds the project folder, since a writer killed
+after creating the project folder may have left that entry unsynced. A parent folder the user can't open is not
+synced; that's best effort. The next
 transaction or store open that finds a `/2` journal checks every target first: each must hold its earlier bytes or its
 after-state, absent counting as a state. When one holds neither, it leaves everything untouched and refuses writes with
 `record.recovery_conflict`, naming the paths. Otherwise it restores the earlier bytes, bumps the generation and retires

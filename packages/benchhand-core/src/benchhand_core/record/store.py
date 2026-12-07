@@ -70,6 +70,7 @@ import json
 import os
 import re
 import secrets
+import stat
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1291,9 +1292,9 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _DECISION_ONLY = re.compile(r"DR-[0-9]{3}")
 _LAST_DECISION = 999
 
-Earlier = tuple[
-    str, bytes | None
-]  # a target's record path, and its bytes before the transaction (None: absent)
+# A target's resolved project-relative path (a journal of an earlier build holds its record path), and its bytes
+# before the transaction (None: absent).
+Earlier = tuple[str, bytes | None]
 
 
 @dataclass(frozen=True)
@@ -1315,11 +1316,11 @@ class RecordTransaction:
     Entering takes the project lock (`record_lock`), waiting up to its bound, or `record.busy`; a caller that holds
     it already passes it as `lock`, and the transaction takes none of its own. It then settles what an earlier
     transaction left, into `recovered`. The body reads what it needs and stages each
-    file with `write`. A body that raises writes nothing. On a clean exit every staged target is resolved under
-    the root by `inside` and found a regular file or absent (`record.path_refused` otherwise), its
-    earlier bytes or absence are journalled and flushed, within `limits` (`JournalLimits`; when not given, the
-    fixed bounds), the generation is bumped, each target is replaced whole
-    by `write_atomic`, and then the generation is bumped, the journal deleted and the lock
+    file with `write`, which resolves its name once, by `inside` (`_destination`). A body that raises writes
+    nothing. On a clean exit every resolved target is found a regular file or absent (`record.path_refused`
+    otherwise), its earlier bytes or absence are journalled under its resolved path and flushed, within `limits`
+    (`JournalLimits`; when not given, the fixed bounds), the generation is bumped, each resolved target is
+    replaced whole by `write_atomic`, and then the generation is bumped, the journal deleted and the lock
     released, when it took it. A failure in a write restores every earlier byte, removes every created file and
     deletes the journal before it is raised."""
 
@@ -1334,7 +1335,8 @@ class RecordTransaction:
         self.limits = limits if limits is not None else JournalLimits.default()
         self.recovered: list[Finding] = []
         self._lock = lock
-        self._writes: dict[str, str] = {}
+        self._writes: dict[str, str] = {}  # each staged text, by its resolved destination
+        self._named: dict[str, str] = {}  # each resolved destination, to the record path that staged it
         self._allocated: set[str] = set()
         self._stack = contextlib.ExitStack()
         self._folder: Path | None = None
@@ -1367,11 +1369,18 @@ class RecordTransaction:
         return self._folder
 
     def write(self, path: str, text: str) -> None:
-        """Stage `text` as the record file at `path`, written when the transaction exits cleanly."""
+        """Stage `text` as the record file at `path`, written when the transaction exits cleanly. `path` is
+        resolved now, once (`_destination`), and that destination is the one backed up, written, journalled and
+        rolled back. A second record path that resolves to the same file is refused with `record.path_refused`
+        before anything is written."""
         self._held()
         if not _is_record_path(path):
             raise ValueError("a record transaction writes record files only")
-        self._writes[path] = text
+        destination = _destination(self.root, path)
+        named = self._named.setdefault(destination, path)
+        if named != path:
+            raise _path_refused(path, f"resolves to the same file as {named}")
+        self._writes[destination] = text
 
     def allocate_decision_id(self) -> str:
         """The next free `DR-###`, chosen under the lock by the project's one allocator (`next_decision_id`),
@@ -1395,11 +1404,31 @@ class RecordTransaction:
 
 
 def _is_record_path(path: str) -> bool:
+    return _is_plain_path(path) and path.startswith(f"{documents.DESIGN}/")
+
+
+def _is_plain_path(path: str) -> bool:
     try:
         _plain_parts(path)
     except ValueError:
         return False
-    return path.startswith(f"{documents.DESIGN}/")
+    return True
+
+
+def _destination(root: Path, path: str) -> str:
+    """The project-relative path the record path `path` resolves to, by `inside` (FR-080). One that resolves
+    outside the project folder, onto it, or into its state folder `.benchhand/`, the project lock included, gives
+    `record.path_refused`, so a record write never replaces project state."""
+    top = root.resolve()
+    resolved = _target(root, path)
+    if resolved == top or resolved.is_relative_to(ProjectLayout(top).machine):
+        raise _path_refused(path, "resolves to the project folder or into its state folder .benchhand/")
+    return resolved.relative_to(top).as_posix()
+
+
+def _at(root: Path, destination: str) -> Path:
+    """The file at the resolved project-relative `destination` (`_destination`), not resolved again."""
+    return root.resolve() / destination
 
 
 def next_decision_id(root: Path, also_taken: Iterable[str] = ()) -> str:
@@ -1509,7 +1538,8 @@ def settle_journal(project: Path, lock: ProjectLock, limits: JournalLimits | Non
 
 
 def _apply(root: Path, folder: Path, writes: dict[str, str], limits: JournalLimits) -> None:
-    """Write every staged file as one transaction, under the project lock. Every target's earlier bytes are read
+    """Write every staged file, `writes` by its resolved destination (`_destination`), as one transaction, under
+    the project lock. Every target's earlier bytes are read
     and journalled in `folder` before the first write, within `limits`: the entry bound is checked before any
     earlier bytes are read, and the bytes left of the byte bound before each read; a failure from then on rolls
     every target back before it is raised. A failure to settle after the last write keeps the journal, so the next
@@ -1537,11 +1567,11 @@ def _apply(root: Path, folder: Path, writes: dict[str, str], limits: JournalLimi
 
 
 def _earlier(root: Path, path: str, remaining: int, limit: WorkLimit) -> bytes | None:
-    """The bytes of the target at `path` before the transaction, None when it is absent. It is resolved under the
-    root by `inside` and read by `read_regular`; one that isn't a regular file is refused with
+    """The bytes of the target at the resolved destination `path` (`_destination`) before the transaction, None
+    when it is absent. It is read by `read_regular`; one that isn't a regular file is refused with
     `record.path_refused` (FR-080). A file larger than the `remaining` bytes of the journal's bound `limit` is
     refused with `record.too_large` before it is read."""
-    target = _target(root, path)
+    target = _at(root, path)
     try:
         if os.stat(target).st_size > remaining:
             raise RecordTooLargeError(TXN_JOURNAL, limit)
@@ -1560,9 +1590,10 @@ def _earlier(root: Path, path: str, remaining: int, limit: WorkLimit) -> bytes |
 
 
 def _write_target(root: Path, path: str, text: str | bytes) -> None:
-    """Replace the target at `path` whole by `write_atomic`, its folders made when missing, then flush its folder
-    chain (`_flush_chain`), before the journal that lists it can be deleted."""
-    target = _target(root, path)
+    """Replace the target at the resolved destination `path` (`_destination`) whole by `write_atomic`, its
+    folders made when missing, then flush its folder chain (`_flush_chain`), before the journal that lists it can
+    be deleted."""
+    target = _at(root, path)
     try:
         make_dirs(target.parent)
         write_atomic(target, text.encode("utf-8") if isinstance(text, str) else text)
@@ -1587,13 +1618,27 @@ def _flush_chain(root: Path, path: str) -> None:
 
 
 def _flush_journal_chain(root: Path) -> None:
-    """Flush the journal's folder chain, the project folder, `.benchhand/` and `record-txn/`, once the journal is
-    named and before the first target is replaced, so no power loss keeps a replaced target and loses the
-    journal that restores it."""
+    """Flush the folder that holds the project folder (`_sync_project_parent`) and the journal's folder chain, the
+    project folder, `.benchhand/` and `record-txn/`, once the journal is named and before the first target is
+    replaced, so no power loss keeps a replaced target and loses the journal that restores it, or loses the
+    project folder a save made, or found made by a writer that never flushed it."""
     try:
+        _sync_project_parent(root)
         _flush_chain(root, TXN_JOURNAL)
     except OSError as failure:
         raise RecordError(TXN_JOURNAL, _write_failure(failure)) from None
+
+
+def _sync_project_parent(root: Path) -> None:
+    """Flush the folder that holds the project folder `root`, on every transaction: `make_dirs` skips a folder
+    that exists, so a writer killed between the project folder's mkdir and its parent's flush, or another writer
+    that hasn't flushed it yet, leaves an entry only this flush makes durable. A parent the user can't open
+    (EACCES or EPERM: one they can search but not read) is not flushed; that is best effort. A flush never gives
+    either errno, so every flush error refuses."""
+    try:
+        sync_folder(root.resolve().parent)
+    except PermissionError:
+        return
 
 
 def _write_journal(folder: Path, entries: list[Earlier], limits: JournalLimits) -> None:
@@ -1697,15 +1742,14 @@ def _restore_all(root: Path, entries: list[Earlier]) -> None:
 
 
 def _restore(root: Path, path: str, earlier: bytes | None) -> None:
-    """Put the target at `path` back as it was: its earlier bytes, replaced whole unless it holds them already,
-    or, for a target that was absent, no file. It is resolved again under the root by `inside`, and one that
-    resolves outside it is refused with `record.path_refused` (FR-080).
+    """Put the target at the resolved destination `path` (`_destination`) back as it was: its earlier bytes,
+    replaced whole unless it holds them already, or, for a target that was absent, no file.
 
-    Every path flushes the target's folder chain before it returns, a target found already as it was included:
-    a recovery killed after its rename or unlink and before that flush leaves the change in memory only, and the
-    retry that finds it done must make it durable before the journal that undoes it can be deleted (PR #184
-    review r3, P1)."""
-    target = _target(root, path)
+    Every path flushes the resolved target's folder chain, up from the project folder, before it returns, a
+    target found already as it was included: a recovery killed after its rename or unlink and before that flush
+    leaves the change in memory only, and the retry that finds it done must make it durable before the journal
+    that undoes it can be deleted (PR #184 review r3, P1)."""
+    target = _at(root, path)
     if earlier is None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(target)
@@ -1729,9 +1773,13 @@ def _unrecoverable(message: str, cause: RecordError | None = None) -> RecordTran
 
 
 def _remove_flat_folder(folder: Path) -> None:
-    """Remove the folder `folder` and the files in it; a journal holds only files. A folder that can't be removed
-    stays, and the next writer tries again."""
+    """Remove the scratch entry `folder`: a real folder and the files in it, as a journal holds only files; a link
+    or a file at that name is unlinked itself, never followed, so a removal never reaches outside
+    `record-txn/`. A folder that can't be removed stays, and the next writer tries again."""
     try:
+        if not stat.S_ISDIR(os.lstat(folder).st_mode):
+            os.unlink(folder)
+            return
         for entry in os.listdir(folder):
             os.unlink(folder / entry)
         os.rmdir(folder)
@@ -1753,7 +1801,7 @@ def _recover(root: Path, folder: Path, limits: JournalLimits) -> list[Finding]:
         entries = _read_journal(folder, limits)
     except OSError as failure:
         raise _unrecoverable(f"the journal {_read_failure(failure)}") from None
-    _restore_all(root, entries)
+    _restore_all(root, _resolved_entries(root, entries))
     try:
         _settle(folder)
     except RecordError as refusal:
@@ -1762,6 +1810,16 @@ def _recover(root: Path, folder: Path, limits: JournalLimits) -> list[Finding]:
         f"an interrupted record transaction was rolled back: {len(entries)} files are as they were before it"
     )
     return [info(TRANSACTION_RECOVERED, TXN_JOURNAL, message)]
+
+
+def _resolved_entries(root: Path, entries: list[Earlier]) -> list[Earlier]:
+    """The journal's `entries` by their resolved destinations (`_destination`): one of this build is resolved
+    already, and one of an earlier build, which holds its record path, resolves as it did when it was written. One
+    that resolves outside the project folder or into `.benchhand/` can't be restored."""
+    try:
+        return [(_destination(root, path), earlier) for path, earlier in entries]
+    except RecordError as refusal:
+        raise _unrecoverable("a file of the journal can't be restored", refusal) from None
 
 
 def _clear_leftovers(root: Path, folder: Path) -> None:
@@ -1797,8 +1855,8 @@ def _read_journal(folder: Path, limits: JournalLimits) -> list[Earlier]:
 
 
 def _manifest_entries(data: bytes | None, limits: JournalLimits) -> list[tuple[str, int | None, str | None]]:
-    """The entries of the manifest `data`: a target path under the record root, and its earlier bytes' size and
-    sha256, both None for a target that was absent. A manifest past the journal's bounds is refused."""
+    """The entries of the manifest `data`: a target path under the project folder, and its earlier bytes' size
+    and sha256, both None for a target that was absent. A manifest past the journal's bounds is refused."""
     try:
         manifest = json.loads(b"" if data is None else data)
     except (UnicodeDecodeError, ValueError):
@@ -1835,7 +1893,7 @@ def _manifest_entry(entry: Any) -> tuple[str, int | None, str | None]:
         and isinstance(digest, str)
         and _SHA256_HEX.fullmatch(digest) is not None
     )
-    if not (isinstance(path, str) and _is_record_path(path)) or not (absent or held):
+    if not (isinstance(path, str) and _is_plain_path(path)) or not (absent or held):
         raise _unrecoverable("an entry of the journal's manifest is malformed")
     return path, size, digest
 
