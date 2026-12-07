@@ -431,12 +431,6 @@ Their descriptions (FR-057), each provisional; owner review bhn-xb05:
 - `config.set`: "Writes one limit's value into the user's benchhand.toml, or into the project's. Keeps the
   file's comments, order and layout, and changes no other key. Creates a missing file. Before it writes, it
   refuses a name that no entry has and a value outside the entry's range."
-- `provider.trust`: "Reads the provider manifest at one location and reports its name and the SHA-256 of its
-  bytes. With consent and the SHA-256 the user saw, pins that location and digest in the user's benchhand.toml.
-  A new pin replaces a stale one. Refuses, writing nothing, when the manifest's bytes differ from the digest the
-  user saw. Needs a terminal. Starts, builds, installs and downloads nothing."
-  The contract carries this text until the code slice removes it. ADR-0026 removes provider trust (FR-078): there
-  is no descriptor and no description after that slice.
 
 `policy get` and `policy set` run spec 001's `policy.get` and `policy.set`. `install` will run spec 41's
 descriptor, and provider subcommands spec 010's mount descriptors. This spec declares none of them.
