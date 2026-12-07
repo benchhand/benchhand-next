@@ -184,7 +184,7 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | A `cli` entry's access matches the descriptor it runs under | the mount's tool body | FR-053 |
 | An `admin` entry doesn't run on a shared or prebuilt environment | the mount's tool body | FR-039 |
 | A manifest appears once by resolved path, a provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
-| A manifest location is authorized by the user's file and resolves under its root at launch | discovery | FR-074 |
+| A manifest location is authorized by the user's file and its path stays under its root at launch | discovery | FR-074 |
 | A location on spec 009's unauthorized list is never read, built or started | discovery | FR-074 |
 | A lock path is relative, resolves inside the provider's package and is a regular file, and its bytes match its sha256 | the builder | FR-076 |
 | A provider's waiting requests stay within `providers.request_queue_length`, and the pool's queue holds one entry per key, at most `providers.build_queue_keys` keys | the host | FR-075 |
