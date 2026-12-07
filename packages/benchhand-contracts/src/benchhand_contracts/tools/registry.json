@@ -219,33 +219,6 @@
     },
     {
       "descriptor": {
-        "name": "provider.trust",
-        "title": "Trust a provider manifest",
-        "description": "Reads the provider manifest at one location and reports its name and the SHA-256 of its bytes. With consent and the SHA-256 the user saw, pins that location and digest in the user's benchhand.toml. A new pin replaces a stale one. Refuses, writing nothing, when the manifest's bytes differ from the digest the user saw. Needs a terminal. Starts, builds, installs and downloads nothing.",
-        "access": "admin",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 4,
-        "annotations": {
-          "read_only": false,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/trust.schema.json",
-        "version": "0.1.0"
-      },
-      "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/trust.schema.json#/$defs/ProviderTrustResult",
-        "version": "0.1.0"
-      },
-      "input_schema": "provider.trust.input.schema.json",
-      "output_schema": "provider.trust.output.schema.json"
-    },
-    {
-      "descriptor": {
         "name": "rules.compile",
         "title": "Compile rule lists",
         "description": "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its list, or under `.benchhand/rules/` for a project's own list. Needs that tool installed. Downloads nothing.",

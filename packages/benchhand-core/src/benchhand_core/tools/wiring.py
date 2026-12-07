@@ -63,7 +63,6 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "flow.migrate": _flow_migrate,
         "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
         "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
-        "provider.trust": _not_built("provider.trust"),  # STUB(bhn-kfd6)
         "rules.compile": _not_built("rules.compile"),  # STUB(bhn-iby0)
     }
 )

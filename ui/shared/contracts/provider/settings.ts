@@ -2,7 +2,7 @@
 // Source: contracts/provider/settings.tsp
 
 /**
- * A manifest file a settings file lists: its relative path alone, or pinned to the bytes the user reviewed
+ * A manifest file a settings file lists: its path alone, or a PinnedManifest
  */
 export type ProviderManifestEntry = string | PinnedManifest;
 
@@ -11,7 +11,7 @@ export type ProviderManifestEntry = string | PinnedManifest;
  */
 export interface BenchhandProviderSettingsProvisional {
   /**
-   * The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest that also holds the sha256 of the reviewed manifest bytes. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
+   * The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest, which loads as its path. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
    */
   manifests?: ProviderManifestEntry[];
   /**
@@ -36,7 +36,7 @@ export interface BenchhandProviderSettingsProvisional {
   long_hook_timeout_s?: number;
 }
 /**
- * A manifest the user reviewed, with the sha256 of its bytes. spec 009's provider trust writes it into the user's benchhand.toml. A pin grants authority only in the user's own file, as a plain path there does. A manifest whose bytes differ from its pin is refused
+ * A manifest entry with a sha256, kept so files written before the pin was dropped still parse. The entry is read as its path and the sha256 is ignored: benchhand doesn't compare it with the manifest's bytes. It authorizes only in the user's own file, as a plain path there does
  */
 export interface PinnedManifest {
   /**
@@ -44,7 +44,7 @@ export interface PinnedManifest {
    */
   path: string;
   /**
-   * The SHA-256 of the manifest bytes the user reviewed
+   * The SHA-256 of the manifest bytes, ignored
    */
   sha256: string;
 }
