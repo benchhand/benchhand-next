@@ -71,7 +71,7 @@ class FlowLimits:
     def __post_init__(self) -> None:
         for name in (item.name for item in fields(self)):
             value, ceiling = getattr(self, name), self.ceiling(name)
-            if not 1 <= value <= ceiling:
+            if type(value) is not int or not 1 <= value <= ceiling:
                 raise ValueError(f"flow.{name} must be from 1 to {ceiling}")
 
     @classmethod
