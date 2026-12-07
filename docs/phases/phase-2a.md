@@ -1,8 +1,8 @@
 # Phase 2a: record core and storage, release candidate 2
 
-Status: awaiting the owner's sign-off. Written 2026-12-06 against `main` at `c0fa73da` (security cut S10, #242). The first rc.2 tag, built from `3b138e9c`, failed the release gate because this summary and the `rc2` acceptance did not exist. The tag is deleted and rc.2 is cut again from a commit that carries both.
+Status: Approved by the owner 2026-12-07, for `rc/v0.3.0-rc.2` at `b97bd49a`. Written 2026-12-06 against `main` at `c0fa73da` (security cut S10, #242). The first rc.2 tag, built from `3b138e9c`, failed the release gate because this summary and the `rc2` acceptance did not exist. The tag is deleted and rc.2 is cut again from a commit that carries both.
 
-Verdict: the record core of specs 003, 005, 006 and 007 is on `main`, and `rc2` proves the part of it that the installed wheels expose. The security cut is half done, and the seal service, the object store and the version commands are not built. Owner verification against a copy of `benchhand-test-project` has not run yet.
+Verdict: the record core of specs 003, 005, 006 and 007 is on `main`, and `rc2` proves the part of it that the installed wheels expose. The security cut is half done, and the seal service, the object store and the version commands are not built. Against a copy of `benchhand-test-project`, the storage half passes and the record half could not run, because that project's record doesn't convert to the rc.2 contracts. The results are under [Owner verification](#owner-verification-against-a-copy-of-benchhand-test-project).
 
 ## What was built
 
@@ -94,7 +94,24 @@ Results (2026-12-06, on the branch that holds this file):
 
 ### Owner verification against a copy of benchhand-test-project
 
-Not run yet. The owner runs the commands below with the candidate's wheels and the results are recorded at sign-off, as the design plan's Steps require (`docs/design-plan.md`). The install command is the one in [Install a candidate](../release/candidates.md#install-a-candidate), with `rc/v0.3.0-rc.2` and `0.3.0rc2` in place of rc.1's names:
+Run 2026-12-07 on a copy of the test project, with the installed `0.3.0rc2` wheels (`benchhand version` reports `0.3.0rc2`) and the tag's `record_support`. The owner signed off the same day.
+
+Passed:
+
+- **Record transaction:** a commit lands, a body that raises rolls back, and the restoring write lands. Only the `generation` file stays in `.benchhand/record-txn/`, so no journal is left behind.
+- **Project lock:** it is held exclusively, and a second file descriptor can't take it.
+- **State database:** `.benchhand/state.sqlite` is created with `objects_index`, `object_uses` and `staged_results`, and with no findings.
+
+Could not run: converting the record. The migrate dry run refuses with 13 findings, with 67 changes otherwise ready:
+
+- `DR-049` has status `deprecated`, which record version 3 doesn't have.
+- `interfaces.yaml` has 6 `record.schema` findings. Some fit limits, such as `press_fit` and `locating_fit`, carry properties the drawing contract doesn't declare.
+- `assembly.yaml` has 1 `record.schema` finding.
+- `verification.csv` has 6 `verification.criteria_drift` findings, for REQ-001 and REQ-003 to REQ-007.
+
+With those left in, `validate()` gives 15 findings (7 schema, 6 criteria drift, 2 checks skipped), and `load_record()` stops on the schema error. These findings come from the test project's own record, and the candidate has no defect behind them: the lamp-arm reference converts and validates cleanly in the `rc2` acceptance, and `record migrate` stays deprecated (`bhn-k9lv`). Fixing that record, or widening the contracts to accept those fit properties, is a later product decision.
+
+The verification followed this plan, from the design plan's Steps: run the commands below with the candidate's wheels and record the results at sign-off (`docs/design-plan.md`). The install command is the one in [Install a candidate](../release/candidates.md#install-a-candidate), with `rc/v0.3.0-rc.2` and `0.3.0rc2` in place of rc.1's names:
 
 ```sh
 gh release download rc/v0.3.0-rc.2 -R benchhand/benchhand-next -p '*.whl' -D bh-rc2
