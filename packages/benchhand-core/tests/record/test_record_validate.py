@@ -497,15 +497,7 @@ GENERATED_STEP = {
 
 @pytest.mark.parametrize(
     ("part_number", "change", "pointer"),
-    [
-        pytest.param(
-            "LMP-0005",
-            lambda part: part.update(bought_geometry={"step": GENERATED_STEP}),
-            "/bought_geometry/step/verified/url",
-            id="verified-url",
-        ),
-        pytest.param("LMP-0003", lambda part: part.update(rev=REJECTED), "/rev", id="legacy-revision"),
-    ],
+    [pytest.param("LMP-0003", lambda part: part.update(rev=REJECTED), "/rev", id="legacy-revision")],
 )
 def test_a_record_schema_refusal_names_the_pointer_and_quotes_the_rejected_scalar(
     lamp_arm: Path, part_number: str, change: Callable[[Any], None], pointer: str
@@ -521,6 +513,23 @@ def test_a_record_schema_refusal_names_the_pointer_and_quotes_the_rejected_scala
     assert pointer in str(raised.value)
     for text in (findings[0].message, str(raised.value)):
         assert f"the value doesn't match the field's rule: \"{REJECTED}\" (record/" in text, text
+
+
+def test_a_record_url_refusal_names_the_pointer_and_quotes_nothing(lamp_arm: Path) -> None:
+    """A URL's value can hold userinfo, so no finding of a URL field quotes it, whichever rule refuses it."""
+    path = "design/parts/LMP-0005/part.yaml"
+    pointer = "/bought_geometry/step/verified/url"
+    edit(
+        lamp_arm,
+        "parts/LMP-0005/part.yaml",
+        lambda part: part.update(bought_geometry={"step": GENERATED_STEP}),
+    )
+    findings = [finding for finding in validate(lamp_arm) if finding.path == path]
+    assert {(finding.code, finding.pointer) for finding in findings} == {("record.schema", pointer)}
+    with pytest.raises(RecordError) as raised:
+        load_record(lamp_arm)
+    assert pointer in str(raised.value)
+    assert REJECTED not in str(raised.value) + "".join(finding.message for finding in findings)
 
 
 # --- BOM ------------------------------------------------------------------------------------------------
