@@ -27,6 +27,7 @@ from benchhand_contracts import Envelope
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus, Verdict
 from benchhand_contracts.models.jobs.job_schema import JobHandle
+from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
 from benchhand_contracts.models.provider.protocol_schema import Artifact
 
 from benchhand_core.envelope.order import order_findings
@@ -42,10 +43,6 @@ ITEMS_LEFT_OUT = "envelope.items_left_out"
 
 JOB_FOLLOW_UP_TOOL = "jobs.status"
 """The job follow-up call a ``pending`` result lists (FR-006)."""
-
-JOB_ID_ARGUMENT = "jobId"
-"""The argument of the job follow-up call that holds the job id, as ``JobHandle`` names it.
-STUB(bhn-kr3j): take the name from spec 004's generated input model of ``jobs.status`` once it lands."""
 
 NOTHING_BLOCKS = "Nothing blocks: no finding is an error."
 FIRST_FINDING = {
@@ -170,7 +167,7 @@ def _next_actions(parts: ResultParts) -> list[EnvelopeNextAction]:
     actions = list(parts.next_actions)
     if parts.status is not EnvelopeStatus.pending or parts.job is None:
         return actions
-    arguments = {JOB_ID_ARGUMENT: parts.job.job_id}
+    arguments = JobStatusInput(job_id=parts.job.job_id).model_dump(mode="json")
     kept = [action for action in actions if not (_polls(action, arguments) and action.needs_user)]
     if any(_polls(action, arguments) for action in kept):
         return kept
@@ -180,7 +177,7 @@ def _next_actions(parts: ResultParts) -> list[EnvelopeNextAction]:
     return [follow_up, *kept]
 
 
-def _polls(action: EnvelopeNextAction, arguments: dict[str, str]) -> bool:
+def _polls(action: EnvelopeNextAction, arguments: dict[str, Any]) -> bool:
     """Whether ``action`` is the job follow-up call with ``arguments``."""
     return action.tool == JOB_FOLLOW_UP_TOOL and action.arguments == arguments
 
