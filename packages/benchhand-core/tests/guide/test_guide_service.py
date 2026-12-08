@@ -43,8 +43,6 @@ TOOL_NOTES = (SHIPPED / "guides" / "tools.md").read_text(encoding="utf-8")
 STAGE_GUIDES: dict[str, dict[str, str]] = {name: stage["guides"] for name, stage in FLOW["stages"].items()}
 ROLES = sorted({role for guides in STAGE_GUIDES.values() for role in guides})
 """Every role the shipped flow names, the lead among them."""
-# STUB(bhn-ihej): the layout, parts, detail and bom guides land with PR #277; until then their stages are skipped.
-PENDING_GUIDES = {"layout", "parts", "detail", "bom"}
 
 # The gate each stage's fixture state has open: the stage's own, else the next one the flow reaches.
 OPEN_GATE = {
@@ -172,14 +170,7 @@ def first_paragraph(path: str) -> str:
     return " ".join(line.strip() for line in body.split("\n\n", 1)[0].splitlines())
 
 
-def stage_param(stage: Stage) -> Any:
-    marks = (
-        [pytest.mark.skip(reason="bhn-ihej: guide not shipped yet")] if stage.value in PENDING_GUIDES else []
-    )
-    return pytest.param(stage, id=stage.value, marks=marks)
-
-
-STAGES = [stage_param(stage) for stage in Stage]
+STAGES = [pytest.param(stage, id=stage.value) for stage in Stage]
 
 
 # --- every stage and role --------------------------------------------------------------------------------------------
