@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
+import socket
 import sqlite3
 import threading
 from pathlib import Path
@@ -16,13 +18,24 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import ContractRefusal
-from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
-from benchhand_core.jobs import JobError, JobNotSucceeded, JobService, JobSpec, UnknownJob
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ReRunCall
+from benchhand_core.jobs import (
+    JobError,
+    JobNotSucceeded,
+    JobService,
+    JobSpec,
+    JobStart,
+    LegacyRunFolder,
+    UnknownJob,
+)
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.errors import JobResultTooLarge
+from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.journal import RowRefused, RowRule
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
+from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.middleware.digest import arguments_digest, canonical_sha256
 from conftest import Pids
 from job_support import FAMILY, LEAVER, LINGERER, python, rows, running, unkeyed, wait_until
 
@@ -549,3 +562,170 @@ def test_the_job_package_never_reaches_the_storage_log_writer() -> None:
     for source in package.glob("*.py"):
         assert "StorageLog" not in source.read_text(), source.name
         assert "storage.log" not in source.read_text(), source.name
+
+
+# -- the journal row of each job (bhn-5qa: FR-001 to FR-006, FR-050, SC-001) ---------------------------------
+
+
+def test_a_run_of_jobs_writes_no_run_folder_and_one_row_per_job(service: JobService, project: Path) -> None:
+    """SC-001, for jobs started while the journal is available."""
+    assert service.start_report.journal_available
+    handles = [service.start(unkeyed(JobSpec("kernel/build", python(f"print({n})")))) for n in range(3)]
+    handles.append(service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)")))))
+    for handle in handles[:3]:
+        finished(service, handle.job_id)
+    service.cancel(handles[3].job_id)
+    assert not (project / ".benchhand" / "runs").exists()
+    database = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    try:
+        ids = [job_id for (job_id,) in database.execute("SELECT job_id FROM jobs")]
+    finally:
+        database.close()
+    assert sorted(ids) == sorted(h.job_id for h in handles)
+
+
+def test_the_start_row_is_committed_whole_by_the_time_start_returns(
+    service: JobService, project: Path, pids: Pids
+) -> None:
+    """FR-003 to FR-006: the committed row, field by field, when `start` returns."""
+    marker = project / "pids"
+    arguments = {"kind": "kernel/build", "arguments": {"version": "LMP-0003"}, "idempotency_key": "build:1"}
+    recovery = ReRunCall(tool="version.seal", arguments={"version": "LMP-0003"})
+    start = JobStart("jobs.start", arguments, JobSpec("kernel/build", python(FAMILY, str(marker))), recovery)
+    handle = service.start(start)
+    row = rows(project)[handle.job_id]
+    pids.family(marker)
+    supervisor = row["process"]["pid"]
+    assert row == {
+        "jobId": handle.job_id,
+        "tool": "jobs.start",
+        "kind": "kernel/build",
+        "arguments": arguments,
+        "idempotencyKey": "build:1",
+        "inputsDigest": arguments_digest(arguments, "idempotency_key"),
+        "status": "running",
+        "host": socket.gethostname(),
+        "owner": {"pid": os.getpid(), "identity": process_identity(os.getpid())},
+        "process": {"pid": supervisor, "identity": process_identity(supervisor)},
+        "logPath": str(project.resolve() / ".benchhand" / "logs" / "jobs" / f"{handle.job_id}.log"),
+        "resultPath": None,
+        "resultSha256": None,
+        "recoveryAction": {"tool": "version.seal", "arguments": {"version": "LMP-0003"}},
+        "exitCode": None,
+        "error": None,
+        "createdAt": handle.created_at,
+        "startedAt": handle.started_at,
+        "finishedAt": None,
+    }
+    assert handle.started_at is not None
+    assert (handle.idempotency_key, handle.inputs_digest) == ("build:1", row["inputsDigest"])
+
+
+def test_a_start_without_a_recovery_action_journals_null(service: JobService, project: Path) -> None:
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
+    row = rows(project)[handle.job_id]
+    assert (row["recoveryAction"], row["idempotencyKey"], row["arguments"]) == (None, None, {})
+
+
+def test_the_row_is_committed_queued_before_the_worker_is_spawned(
+    service: JobService, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-050: the spawn sees the committed `queued` row, read by another connection."""
+    seen: list[dict[str, Any]] = []
+    real = service_module.SupervisedProcess
+
+    def spawn_after_reading(*args: Any, **kwargs: Any) -> SupervisedProcess:
+        [row] = rows(project).values()
+        seen.append(row)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service_module, "SupervisedProcess", spawn_after_reading)
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
+    [row] = seen
+    assert (row["jobId"], row["status"], row["process"], row["startedAt"]) == (
+        handle.job_id,
+        "queued",
+        None,
+        None,
+    )
+    assert row["owner"]["pid"] == os.getpid()
+
+
+def test_the_final_row_adds_the_outcome(service: JobService, project: Path) -> None:
+    """The final row adds status, exit code, error and finish time. resultPath and resultSha256 stay null until
+    the result finaliser (B5, bhn-mol-zg6.3), while the handle still names the worker's result file."""
+    code = "import os, sys; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{}'); sys.exit(0)"
+    succeeded = finished(service, service.start(unkeyed(JobSpec("kernel/build", python(code)))).job_id)
+    failed = finished(
+        service, service.start(unkeyed(JobSpec("kernel/build", python("raise SystemExit(3)")))).job_id
+    )
+    journaled = rows(project)
+    for handle in (succeeded, failed):
+        row = journaled[handle.job_id]
+        ended = (row["status"], row["exitCode"], row["error"], row["finishedAt"])
+        assert ended == (handle.status.value, handle.exit_code, handle.error, handle.finished_at)
+        assert (row["resultPath"], row["resultSha256"]) == (None, None)
+    assert journaled[failed.job_id]["error"] == "the job exited with status 3"
+    assert succeeded.result_path == str(
+        project.resolve() / ".benchhand" / "logs" / "jobs" / f"{succeeded.job_id}.output.json"
+    )
+
+
+def test_the_row_holds_the_log_path_and_no_log_content(service: JobService, project: Path) -> None:
+    """FR-006."""
+    done = finished(
+        service, service.start(unkeyed(JobSpec("kernel/build", python("print('worker-said-this')")))).job_id
+    )
+    assert Path(done.log_path).read_text() == "worker-said-this\n"
+    database = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    try:
+        [(entry,)] = database.execute("SELECT entry FROM jobs").fetchall()
+    finally:
+        database.close()
+    assert json.loads(entry)["logPath"] == done.log_path
+    assert "worker-said-this" not in entry
+
+
+def test_the_inputs_digest_is_the_arguments_digest_without_the_key(
+    service: JobService, project: Path
+) -> None:
+    """Lead decision 004-Q5: the value spec 011 puts in the audit's arguments_sha256 (middleware.digest)."""
+    keyed = {"idempotency_key": "sweep-2026-01", "version": "LMP-0003", "nested": {"idempotency_key": "kept"}}
+    other_key = {**keyed, "idempotency_key": "sweep-2026-02"}
+    first = service.start(JobStart("jobs.start", keyed, JobSpec("kernel/build", python("pass"))))
+    second = service.start(JobStart("jobs.start", other_key, JobSpec("kernel/build", python("pass"))))
+    journaled = rows(project)
+    expected = canonical_sha256({"version": "LMP-0003", "nested": {"idempotency_key": "kept"}})
+    assert journaled[first.job_id]["inputsDigest"] == expected == arguments_digest(keyed, "idempotency_key")
+    assert journaled[second.job_id]["inputsDigest"] == expected
+    assert journaled[first.job_id]["arguments"] == keyed  # the key stays in the arguments
+
+
+def test_a_leftover_run_folder_is_named_in_the_start_report_and_left_untouched(project: Path) -> None:
+    """Lead decision 004-Q1, research R17."""
+    runs = project / ".benchhand" / "runs"
+    runs.mkdir(parents=True)
+    (runs / "3f9c1a7b02de.json").write_text('{"jobId": "3f9c1a7b02de"}')
+    (runs / "3f9c1a7b02de.log").write_text("old output")
+    before = {path: path.read_bytes() for path in runs.iterdir()}
+    with JobService(project, grace_seconds=0.5) as service:
+        report = service.start_report
+        finished(service, service.start(unkeyed(JobSpec("kernel/build", python("pass")))).job_id)
+        with pytest.raises(UnknownJob):
+            service.status("3f9c1a7b02de")  # never read
+    assert report.legacy_run_folder == LegacyRunFolder(runs.resolve())
+    assert "delete .benchhand/runs/" in report.legacy_run_folder.action  # pyright: ignore[reportOptionalMemberAccess]
+    assert {path: path.read_bytes() for path in runs.iterdir()} == before
+    with JobService(project) as clean_project_service:
+        assert (
+            clean_project_service.start_report.legacy_run_folder is not None
+        )  # named at every start it exists
+    shutil.rmtree(runs)
+    with JobService(project) as cleaned:
+        assert cleaned.start_report.legacy_run_folder is None
+
+
+def test_a_log_file_has_the_default_mode(service: JobService) -> None:
+    """Lead ruling 2026-12-08: job files use default modes (ADR-0026), not 0600."""
+    done = finished(service, service.start(unkeyed(JobSpec("kernel/build", python("print(1)")))).job_id)
+    assert Path(done.log_path).stat().st_mode & 0o777 == 0o666 & ~_current_umask()
