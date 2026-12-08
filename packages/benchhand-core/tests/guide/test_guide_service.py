@@ -32,6 +32,7 @@ from benchhand_core.guide.service import (
     FlowState,
     GateConcern,
     NoProject,
+    RecordItem,
     guide,
     render_fragment,
 )
@@ -76,7 +77,7 @@ class GateRecord:
     gate: str
     state: Literal["open", "provisional", "full_passed", "approved", "void"]
     version: str | None = None
-    items: tuple[str | None, ...] = (None,)
+    items: tuple[RecordItem | None, ...] = (None,)
     pending: Literal["void", "decision"] | None = None
 
 
@@ -257,25 +258,12 @@ def test_unknown_role_refused() -> None:
     assert result.engine.reads == 0
 
 
-def test_unit_refused_until_units_resolve() -> None:
-    """STUB(bhn-78ka): until the record service resolves units, every unit is refused, and the guide shows nothing
-    un-narrowed under it."""
-    result = call(stage_state(Stage.parts), role="cad-part-designer", unit="PN-0001")
-    envelope = result.envelope
-    assert envelope.status is EnvelopeStatus.refused
-    assert [finding.code for finding in envelope.findings] == ["guide.unit_unknown"]
-    assert [(item.tool, item.arguments) for item in envelope.next_actions] == [
-        ("flow.guide", {"role": "cad-part-designer"})
-    ]
-    assert result.engine.reads == 0
-
-
 def test_open_gates_equal_engine_state() -> None:
     records = [
         GateRecord("intent", "approved"),
         GateRecord("variant", "approved", pending="void"),
         GateRecord("layout_freeze", "provisional", version="v2", pending="decision"),
-        GateRecord("parts", "open", items=("PN-0001", "PN-0002")),
+        GateRecord("parts", "open", items=(RecordItem("part", "PN-0001"), RecordItem("part", "PN-0002"))),
         GateRecord("analysis", "full_passed", version="v3"),
     ]
     payload = call(stage_state(Stage.analysis, gates=read_gate_states(records))).payload
