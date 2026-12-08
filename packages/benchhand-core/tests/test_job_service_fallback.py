@@ -30,9 +30,9 @@ from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.journal import (
     JobJournal,
+    JobsStateDatabase,
     JournalOffReason,
     JournalWrite,
-    LocalStateDatabase,
     OutcomesUnwritten,
 )
 from conftest import Pids
@@ -101,12 +101,12 @@ def test_a_write_the_database_refuses_as_read_only_turns_the_journal_off_and_job
     """A durable failure (C5): a real SQLITE_READONLY at a final write turns the journal off for the session."""
     connections: list[sqlite3.Connection] = []
 
-    class RecordingStateDatabase(LocalStateDatabase):
+    class RecordingStateDatabase(JobsStateDatabase):
         def connect(self, wait_ms: int) -> sqlite3.Connection:
             connections.append(super().connect(wait_ms))
             return connections[-1]
 
-    monkeypatch.setattr(service_module, "LocalStateDatabase", RecordingStateDatabase)
+    monkeypatch.setattr(service_module, "JobsStateDatabase", RecordingStateDatabase)
     service = JobService(project, grace_seconds=0.2)
     earlier = service.start(unkeyed(SLEEP))
     connections[-1].execute("PRAGMA query_only = ON")  # every write now fails with SQLITE_READONLY
@@ -181,7 +181,7 @@ def committed(project: Path, pids: Pids, job_id: str, finished_days_ago: int | N
     running = journal_row(project, pids, job_id, createdAt=created, host=socket.gethostname())
     if finished_days_ago is not None:
         entry = running | {"status": "succeeded", "exitCode": 0, "finishedAt": created}
-        with closing(JobJournal(LocalStateDatabase(project))) as journal:
+        with closing(JobJournal(JobsStateDatabase(project))) as journal:
             assert journal.write(JobJournalEntry.model_validate(entry)) is JournalWrite.written
     for path in job_files(project, job_id):
         path.parent.mkdir(parents=True, exist_ok=True)

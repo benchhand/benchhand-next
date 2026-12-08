@@ -27,9 +27,9 @@ from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_runs
 from benchhand_core.jobs.journal import (
     JobJournal,
+    JobsStateDatabase,
     JournalBusy,
     JournalWriteFailed,
-    LocalStateDatabase,
     RowRefused,
     StartUndetermined,
 )
@@ -103,7 +103,7 @@ class FaultyConnection:
         return getattr(self._connection, name)
 
 
-class FaultyStateDatabase(LocalStateDatabase):
+class FaultyStateDatabase(JobsStateDatabase):
     def __init__(self, project_root: Path, faults: Faults) -> None:
         super().__init__(project_root)
         self._faults = faults
@@ -129,7 +129,7 @@ class Hold:
             self.released.wait(STARTUP_SECONDS)
 
 
-class HoldingStateDatabase(LocalStateDatabase):
+class HoldingStateDatabase(JobsStateDatabase):
     def __init__(self, project_root: Path, hold: Hold) -> None:
         super().__init__(project_root)
         self._hold = hold
@@ -187,9 +187,9 @@ def open_service(
     holds its first start transaction as `hold` says."""
     with monkeypatch.context() as patch:
         if faults is not None:
-            patch.setattr(service_module, "LocalStateDatabase", partial(FaultyStateDatabase, faults=faults))
+            patch.setattr(service_module, "JobsStateDatabase", partial(FaultyStateDatabase, faults=faults))
         if hold is not None:
-            patch.setattr(service_module, "LocalStateDatabase", partial(HoldingStateDatabase, hold=hold))
+            patch.setattr(service_module, "JobsStateDatabase", partial(HoldingStateDatabase, hold=hold))
         service = JobService(project, grace_seconds=0.5)
     return services.enter_context(service)
 

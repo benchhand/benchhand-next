@@ -114,9 +114,9 @@ A step that fails spoils the transaction: every later step raises the same error
 - The service's start deletes each pruned row's files by job id under `.benchhand/logs/jobs/`: `<jobId>.log`, `<jobId>.output.json` and `<jobId>.result.json`. A result path that the caller chose isn't touched (`jobs/service.py:274-294`).
 - The journal doesn't prune after a final write.
 
-### The database stand-in
+### The state database
 
-`JobsDatabase` is the protocol through which the journal opens its connection (`jobs/journal.py:212-221`). `LocalStateDatabase` implements it: it opens `.benchhand/state.sqlite` through spec 003's `connect_project_database` with only the `jobs` table, no schema version and no reset (`jobs/journal.py:223-248`). Spec 003's registry holds spec 003's own tables only, and `jobs` isn't registered with it (`storage/state.py:258-288`). `STUB(bhn-3hdo)` marks the swap.
+`JobsDatabase` is the protocol through which the journal opens its connection (`jobs/journal.py:227-235`). `JobsStateDatabase` implements it (`jobs/journal.py:237-259`): each `connect` registers `JOBS_TABLE` with a `TableRegistry` of its own and opens spec 003's state database, so the journal owns the connection it gets and shares none with another owner. Spec 003 checks the entries, settles the kept `jobs` table and resets a file with confirmed damage, moving it aside and starting a fresh one (spec 003 FR-041). The unavailable reasons map to the journal's: `locked` is `JournalBusy`, and the journal stays on; `read_only` is `read_only`; `path_refused` is `unsafe_file`; `kept_table_changed` is `schema_mismatch`; every other reason is `cannot_open` (`jobs/journal.py:262-275`). The open's findings, `state.reset` and `jobs.journal_reset` among them, aren't reported to the service.
 
 ### The inputs digest function
 
@@ -154,7 +154,6 @@ Nothing below is true of the running code. Each item names the bead that builds 
 | The cut reserves `JOB_HANDLE_MAX_BYTES` | spec 011 FR-063 | `bhn-ozek` |
 | Findings, per code | the findings table below | the beads named there |
 | Settings behaviour: running jobs, log, retained rows | FR-049, FR-055 | `bhn-bfou`, `bhn-mol-zg6.6` |
-| `LocalStateDatabase` swapped for spec 003's database | spec 003 FR-010, FR-043 | `bhn-3hdo` |
 
 ### The key table (`bhn-55v`)
 

@@ -52,12 +52,13 @@ from benchhand_contracts.models.jobs.job_schema import (
 
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
+from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.state import (
-    StateConnectRefusedError,
-    StateDamagedError,
+    StateLimits,
+    StateUnavailable,
     StateUnavailableReason,
+    TableRegistry,
     TableSchema,
-    connect_project_database,
 )
 
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
@@ -107,7 +108,6 @@ JOURNAL_QUEUE_MAX = 256
 class JournalOffReason(StrEnum):
     """Why the journal is off for the session: a durable failure (FR-007, research R14)."""
 
-    folder_unavailable = "folder_unavailable"  # the database's folder can't be created, or isn't a folder
     read_only = "read_only"
     torn = "torn"  # the file isn't a database, or SQLite reports it damaged
     unsafe_file = "unsafe_file"  # spec 003 FR-063: `.benchhand` is a link, or an entry leads out of it
@@ -225,8 +225,7 @@ class JournalWrite(StrEnum):
 
 
 class JobsDatabase(Protocol):
-    """The state database as the journal uses it (FR-010). Spec 003's database replaces `LocalStateDatabase`
-    through this protocol (bhn-3hdo)."""
+    """The state database as the journal uses it (FR-010)."""
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
         """A new autocommit connection, which the journal owns and closes, to a WAL database whose `jobs` table is
@@ -235,72 +234,46 @@ class JobsDatabase(Protocol):
         ...
 
 
-# STUB(bhn-3hdo): spec 003's state database (storage.state.TableRegistry, with JOBS_TABLE registered) replaces
-# this stand-in, and test_job_journal.py reruns against it.
-class LocalStateDatabase:
-    """`.benchhand/state.sqlite` in WAL with only the `jobs` table: no schema version, no reset, and no
-    state-directory move, which are spec 003's (FR-010). It opens through spec 003's
-    `connect_project_database`, the registry's own checks, shared open gate and `connect` (spec 003 FR-063),
-    which creates `.benchhand/` and the file with the default modes. It never resets, moves or deletes the
-    file."""
+class JobsStateDatabase:
+    """Spec 003's state database, opened for the `jobs` table alone (FR-010). Each `connect` registers
+    `JOBS_TABLE` with a registry of its own and opens it, so the journal gets a connection that it owns, never
+    one shared with another owner. The open is spec 003's: it checks the entries, settles the table, never
+    drops a kept one, and moves a file with confirmed damage aside and starts a fresh one (FR-041)."""
 
     def __init__(self, project_root: Path) -> None:
-        self._root = Path(os.path.abspath(project_root))
+        self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
+        if sqlite3.sqlite_version_info < _STRICT_SINCE:
+            raise JournalUnavailable(JournalOffReason.sqlite_too_old)
+        registry = TableRegistry((JOBS_TABLE,))
+        registry.open(self._layout, limits=StateLimits(busy_timeout_s=wait_ms / 1000))
+        state = registry.available(JOBS_TABLE.name)
+        if isinstance(state, StateUnavailable):
+            raise _refused(state.reason)
         try:
-            connection = connect_project_database(self._root, wait_ms / 1000)
-        except StateConnectRefusedError as refused:
-            raise _refused(refused) from None
-        except StateDamagedError:
-            raise JournalUnavailable(JournalOffReason.torn) from None
-        try:
-            _prepare(connection)
-        except BaseException:
-            connection.close()
-            raise
-        return connection
+            # A committed start must survive a power cut too (FR-004).
+            state.connection.execute("PRAGMA synchronous=FULL")
+        except sqlite3.Error as error:
+            state.close()
+            raise _failure(error, opening=True) from None
+        return state.connection
 
 
-def _refused(refused: StateConnectRefusedError) -> JournalError:
-    """The journal's error for an open spec 003 refused: contention, or the reason the journal is off."""
-    if refused.reason is StateUnavailableReason.locked:
+# Why spec 003 left the database unavailable, as the reason the journal is off. Every other reason is
+# `cannot_open`; contention (`locked`) leaves the journal on.
+_OFF_REASONS = {
+    StateUnavailableReason.read_only: JournalOffReason.read_only,
+    StateUnavailableReason.path_refused: JournalOffReason.unsafe_file,
+    StateUnavailableReason.kept_table_changed: JournalOffReason.schema_mismatch,
+}
+
+
+def _refused(reason: StateUnavailableReason) -> JournalError:
+    """The journal's error for a database spec 003 left unavailable: contention, or the reason it is off."""
+    if reason is StateUnavailableReason.locked:
         return JournalBusy()
-    if refused.reason is StateUnavailableReason.path_refused:
-        return JournalUnavailable(JournalOffReason.unsafe_file)
-    if refused.reason is StateUnavailableReason.read_only:
-        return JournalUnavailable(JournalOffReason.read_only)
-    if refused.folder:
-        return JournalUnavailable(JournalOffReason.folder_unavailable)
-    return JournalUnavailable(JournalOffReason.cannot_open)
-
-
-def _prepare(connection: sqlite3.Connection) -> None:
-    if sqlite3.sqlite_version_info < _STRICT_SINCE:
-        raise JournalUnavailable(JournalOffReason.sqlite_too_old)
-    try:
-        # A committed start must survive a power cut too (FR-004).
-        connection.execute("PRAGMA synchronous=FULL")
-        if _jobs_statements(connection) is None:
-            with _immediate(connection):
-                if _jobs_statements(connection) is None:
-                    # JOBS_TABLE's statements, as literals; the check below refuses a table they don't match.
-                    connection.execute(
-                        "CREATE TABLE jobs (job_id TEXT PRIMARY KEY NOT NULL, claim_key TEXT UNIQUE,"
-                        " status TEXT NOT NULL, finished_at TEXT, entry TEXT NOT NULL) STRICT"
-                    )
-                    connection.execute("CREATE INDEX jobs_finished ON jobs (status, finished_at)")
-        if _jobs_statements(connection) != sorted(JOBS_TABLE.statements):
-            raise JournalUnavailable(JournalOffReason.schema_mismatch)
-    except sqlite3.Error as error:
-        raise _failure(error, opening=True) from None
-
-
-def _jobs_statements(connection: sqlite3.Connection) -> list[str] | None:
-    """The statements that created the `jobs` table and its indexes, or None when there is no such table."""
-    rows = connection.execute("SELECT sql FROM sqlite_master WHERE tbl_name = 'jobs' AND sql IS NOT NULL")
-    statements = sorted(sql for (sql,) in rows)
-    return statements or None
+    return JournalUnavailable(_OFF_REASONS.get(reason, JournalOffReason.cannot_open))
 
 
 def _primary_code(error: sqlite3.Error) -> int:
