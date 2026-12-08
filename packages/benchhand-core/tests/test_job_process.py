@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 import pytest
-from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
 from conftest import Pids
 from job_support import FAMILY, LEAVER, LINGERER, STARTUP_SECONDS, python, running, wait_until
 
@@ -27,7 +27,9 @@ from job_support import FAMILY, LEAVER, LINGERER, STARTUP_SECONDS, python, runni
 def spawn(argv: list[str], tmp_path: Path, grace_seconds: float = 0.5) -> SupervisedProcess:
     log = open(tmp_path / "out.log", "ab")  # noqa: SIM115 - the child holds its own copy
     try:
-        return SupervisedProcess(argv, cwd=tmp_path, env=os.environ, output=log, grace_seconds=grace_seconds)
+        return SupervisedProcess(
+            argv, cwd=tmp_path, env=os.environ, output=BoundedLog(log), grace_seconds=grace_seconds
+        )
     finally:
         log.close()
 
@@ -87,10 +89,10 @@ def test_the_group_dies_when_its_parent_is_killed_outright(tmp_path: Path, pids:
     parent_code = textwrap.dedent(f"""
         import os, sys, time
         from pathlib import Path
-        from benchhand_core.jobs.process import SupervisedProcess
+        from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
         log = open({str(tmp_path / "parent.log")!r}, "ab")
         process = SupervisedProcess([sys.executable, "-c", {FAMILY!r}, {str(marker)!r}],
-                                    cwd=Path({str(tmp_path)!r}), env=os.environ, output=log)
+                                    cwd=Path({str(tmp_path)!r}), env=os.environ, output=BoundedLog(log))
         print(process.pid, flush=True)
         time.sleep(600)
     """)
@@ -153,7 +155,7 @@ def test_a_program_is_found_through_a_relative_path_entry_of_the_jobs_cwd(tmp_pa
     log = open(tmp_path / "out.log", "ab")  # noqa: SIM115 - the child holds its own copy
     try:
         process = SupervisedProcess(
-            ["tool"], cwd=cwd, env={**os.environ, "PATH": "bin"}, output=log, grace_seconds=0.5
+            ["tool"], cwd=cwd, env={**os.environ, "PATH": "bin"}, output=BoundedLog(log), grace_seconds=0.5
         )
     finally:
         log.close()

@@ -96,7 +96,7 @@ A replayed start returns the handle of the job that ran: the same `jobId`, with 
 | `journal_retention_days` | 30, at least 1 | pruned at start and after each final write |
 | `journal_max_rows` | 20,000 finished rows | the oldest finished rows, and their files, are pruned at start and after each final write |
 | `max_running_jobs` | 8 per service | `jobs.too_many_running` |
-| `log_max_bytes` | 16 MiB | the log keeps the first `<N>` bytes of the worker's output, as written, then one line, `benchhand: log truncated at <N> bytes`. The service cuts it when the job ends, and nothing in it is masked |
+| `log_max_bytes` | 16 MiB | the log keeps the first `<N>` bytes of the worker's output, as written, then one line, `benchhand: log truncated at <N> bytes`. The supervisor stops writing at the bound while the job runs, and the job runs on. Nothing in it is masked |
 | fixed 8 MiB result cap, not a setting (ADR-0024 amendment) | a worker output over it isn't read: a job that would have succeeded ends `failed`, and is finalised with no output. A finalised result over it isn't kept: `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart |
 | `writer_wait_ms` | 5,000 | `jobs.journal_busy`, nothing spawned |
 | `writer_hold_ms` | 2,000 for the start transaction, which holds no spawn | the transaction rolls back, nothing is spawned, `jobs.journal_busy` |

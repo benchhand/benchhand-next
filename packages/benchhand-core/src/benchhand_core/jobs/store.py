@@ -25,8 +25,6 @@ from benchhand_contracts.models.jobs.job_schema import JobRecord
 
 from benchhand_core.jobs.errors import RecordError, UnknownJob
 
-LOG_TRUNCATED_LINE = "benchhand: log truncated at {} bytes"
-
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
 
 
@@ -96,23 +94,6 @@ class RecordStore:
             return self.read_path(self.record_path(job_id))
         except FileNotFoundError:
             raise UnknownJob(f"no job {job_id!r}") from None
-
-    def cap_log(self, job_id: str, max_bytes: int) -> None:
-        """Cut a log over `max_bytes` to its first `max_bytes` bytes, then one fixed line (FR-055). The worker's
-        text is kept as written: nothing is masked or scanned. `max_bytes` is at least 1 (the contract's
-        minimum). Call it once the worker has ended, so nothing appends after the cut. A log that is gone is
-        left alone."""
-        try:
-            with open(self.log_path(job_id), "r+b") as log:
-                if os.fstat(log.fileno()).st_size <= max_bytes:
-                    return
-                log.seek(max_bytes - 1)
-                separator = b"" if log.read(1) == b"\n" else b"\n"
-                log.truncate(max_bytes)
-                log.seek(max_bytes)
-                log.write(separator + f"{LOG_TRUNCATED_LINE.format(max_bytes)}\n".encode())
-        except FileNotFoundError:
-            return
 
     def delete(self, job_id: str, *, with_log: bool = False) -> None:
         self.record_path(job_id).unlink(missing_ok=True)

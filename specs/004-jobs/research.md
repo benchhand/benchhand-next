@@ -114,6 +114,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
   - Superseded by security cut (owner item 62). History: the log, the output and the kept result were written through spec 003's log writer with default modes (spec 003 FR-065), and the log was to record counts of the worker's output, such as lines and bytes, until a whole-output redaction landed (`bhn-mol-zg6.9`, `bhn-mol-zg6.10`).
 - **Rationale**: FR-006 puts logs under `.benchhand/logs/`. `.benchhand/runs/` goes, and spec 003 FR-003 lists no other place for machine data. Results are disposable: a missing result file names the re-run call (FR-032).
 - **Mismatch**: spec 003 FR-003 lists `logs/` but no place for job results. See plan M5.
+- **Current layout (legacy)**: the code in `jobs/store.py` still keeps the run record, the log and the default result under `.benchhand/runs/`, as `<jobId>.json`, `<jobId>.log` and `<jobId>.result`. That layout predates this decision and is legacy. The move to `.benchhand/logs/jobs/` with `.output.json` and `.result.json` is deferred: `bhn-mol-zg6.9` and `bhn-mol-zg6.10` move no file, and the paths in their criteria describe the planned layout.
 
 ## R10. Finalising a job's result
 

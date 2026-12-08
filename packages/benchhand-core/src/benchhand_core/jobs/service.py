@@ -45,7 +45,7 @@ from benchhand_contracts.models.jobs.job_schema import (
 from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobResultTooLarge, RecordError
 from benchhand_core.jobs.identity import Unsupported, process_identity, process_runs, require_posix
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
-from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, SupervisedProcess
+from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, BoundedLog, SupervisedProcess
 from benchhand_core.jobs.store import RecordStore
 
 TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled})
@@ -156,8 +156,11 @@ class JobService:
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         log_max_bytes: int = DEFAULT_LOG_MAX_BYTES,
     ) -> None:
-        """`log_max_bytes` is `jobs.log_max_bytes` (FR-055): when a job ends, its log is cut to that many bytes of
-        the worker's output, as written, then one fixed line. A larger log is kept only until then."""
+        """`log_max_bytes` is `jobs.log_max_bytes` (FR-055): a job's log holds at most that many bytes of the
+        worker's output, as written, then one fixed line. The supervisor stops writing at the bound while the
+        job runs on. Raises ValueError, before any I/O, unless it is an int of at least 1 (the contract's minimum)."""
+        if type(log_max_bytes) is not int or log_max_bytes < 1:
+            raise ValueError(f"log_max_bytes must be an int of at least 1, not {log_max_bytes!r}")
         require_posix()
         self.project_root = Path(project_root).resolve()
         self.grace_seconds = grace_seconds
@@ -239,7 +242,11 @@ class JobService:
         }
         with open(record.log_path, "ab") as log:
             return SupervisedProcess(
-                spec.argv, cwd=cwd, env=env, output=log, grace_seconds=self.grace_seconds
+                spec.argv,
+                cwd=cwd,
+                env=env,
+                output=BoundedLog(log, self._log_max_bytes),
+                grace_seconds=self.grace_seconds,
             )
 
     def _mark_running(self, record: JobRecord, process: SupervisedProcess) -> JobRecord:
@@ -356,9 +363,6 @@ class JobService:
         outcome = self._pending.get(job_id)
         if outcome is None:
             outcome = self._pending[job_id] = _outcome_of(process.terminate(), cancelled=cancelled)
-            self._store.cap_log(
-                job_id, self._log_max_bytes
-            )  # the worker has ended: nothing appends after the cut
         handle = self._write_final(self._store.read(job_id), outcome)
         del self._live[job_id], self._pending[job_id]
         return handle
