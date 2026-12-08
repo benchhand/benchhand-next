@@ -21,13 +21,21 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ReRunCall
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobSettings, JobStatus, ReRunCall
 from benchhand_core.jobs import JobService, JobSpec, JobStart
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.identity import process_runs
-from benchhand_core.jobs.journal import JournalWriteFailed, LocalStateDatabase, StartUndetermined
+from benchhand_core.jobs.journal import (
+    JobJournal,
+    JournalBusy,
+    JournalWriteFailed,
+    LocalStateDatabase,
+    RowRefused,
+    StartUndetermined,
+)
 from benchhand_core.jobs.process import SupervisedProcess
 from job_support import STARTUP_SECONDS, python, rows, wait_until
+from pydantic import JsonValue
 
 KEY = "build:LMP-0003"
 SLEEP = python("import time; time.sleep(600)")
@@ -103,6 +111,34 @@ class FaultyStateDatabase(LocalStateDatabase):
         return cast(sqlite3.Connection, FaultyConnection(super().connect(wait_ms), self._faults))
 
 
+class Hold:
+    """A start transaction held open after its INSERT, at its COMMIT, the writer with it, until the test releases
+    it. SQLite's trace callback runs on the journal's real connection as each statement starts."""
+
+    def __init__(self) -> None:
+        self.inserted = threading.Event()
+        self.released = threading.Event()
+        self._inserting = False
+
+    def traced(self, sql: str) -> None:
+        if sql.startswith("INSERT INTO jobs"):
+            self._inserting = True
+        elif sql == "COMMIT" and self._inserting and not self.inserted.is_set():
+            self.inserted.set()
+            self.released.wait(STARTUP_SECONDS)
+
+
+class HoldingStateDatabase(LocalStateDatabase):
+    def __init__(self, project_root: Path, hold: Hold) -> None:
+        super().__init__(project_root)
+        self._hold = hold
+
+    def connect(self, wait_ms: int) -> sqlite3.Connection:
+        connection = super().connect(wait_ms)
+        connection.set_trace_callback(self._hold.traced)
+        return connection
+
+
 class Spawns:
     """Every worker the services spawned, each checked at its spawn: its row is committed and `queued`, with no
     process, and no worker spawned before it still runs. With `journaled` False, the journal is off and the job
@@ -140,12 +176,19 @@ def services() -> Iterator[ExitStack]:
 
 
 def open_service(
-    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, faults: Faults | None = None
+    project: Path,
+    services: ExitStack,
+    monkeypatch: pytest.MonkeyPatch,
+    faults: Faults | None = None,
+    hold: Hold | None = None,
 ) -> JobService:
-    """A service of `project`, closed at the end of the test, whose journal connection fails as `faults` say."""
+    """A service of `project`, closed at the end of the test, whose journal connection fails as `faults` say, or
+    holds its first start transaction as `hold` says."""
     with monkeypatch.context() as patch:
         if faults is not None:
             patch.setattr(service_module, "LocalStateDatabase", partial(FaultyStateDatabase, faults=faults))
+        if hold is not None:
+            patch.setattr(service_module, "LocalStateDatabase", partial(HoldingStateDatabase, hold=hold))
         service = JobService(project, grace_seconds=0.5)
     return services.enter_context(service)
 
@@ -190,6 +233,54 @@ def test_the_worker_is_spawned_only_once_its_row_is_committed_with_the_claim_and
     assert len(spawns.workers) == 1  # the spawn hook saw the committed queued row
     assert claims(project) == {handle.job_id: KEY}
     assert handle.status is JobStatus.running
+
+
+def test_a_keyed_start_that_waits_past_writer_wait_behind_another_start_raises_busy_and_spawns_nothing(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
+) -> None:
+    """FR-055: the first start holds the writer with its queued row inserted, past the second's writer wait. The
+    second answers jobs.journal_busy rather than run from memory without the claim, and the first, released,
+    commits, confirms and spawns the key's one worker."""
+    settings = JobSettings(writer_wait_ms=100, writer_hold_ms=60_000)
+    monkeypatch.setattr(service_module, "JobJournal", partial(JobJournal, settings=settings))
+    hold = Hold()
+    first = open_service(project, services, monkeypatch, hold=hold)
+    second = open_service(project, services, monkeypatch)
+    handles: dict[str, JobHandle] = {}
+    thread = threading.Thread(target=lambda: handles.update(first=first.start(keyed())))
+    thread.start()
+    try:
+        assert hold.inserted.wait(STARTUP_SECONDS)
+        with pytest.raises(JournalBusy):
+            second.start(keyed())
+        assert (spawns.workers, second.list_jobs()) == ([], [])
+    finally:
+        hold.released.set()
+        thread.join()
+    assert handles["first"].status is JobStatus.running
+    assert claims(project) == {handles["first"].job_id: KEY}
+    assert len(spawns.workers) == 1
+
+
+def test_a_keyed_start_whose_arguments_differ_only_as_true_and_1_is_not_a_retry_of_the_unconfirmed_one(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
+) -> None:
+    """The retry match compares canonical digests, as the claim does, so the second call reaches the claim
+    check, which refuses it: another request holds the key."""
+    faults = Faults()
+    service = open_service(project, services, monkeypatch, faults)
+
+    def flagged(clean: JsonValue) -> JobStart:
+        arguments = {"kind": "kernel/build", "arguments": {"clean": clean}, "idempotency_key": KEY}
+        return JobStart("jobs.start", arguments, JobSpec("kernel/build", SLEEP))
+
+    faults.arm(COMMIT, "after")
+    undetermined(service, flagged(True))
+    [job_id] = rows(project)
+    with pytest.raises(RowRefused):
+        service.start(flagged(1))
+    assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # the first, spawned by the reread
+    assert len(spawns.workers) == 1
 
 
 def test_a_failure_before_the_commit_leaves_no_row_no_worker_and_the_key_unclaimed(
@@ -299,6 +390,20 @@ def test_an_unkeyed_start_whose_reread_failed_is_spawned_once_by_its_retry(
     undetermined(service, start)
     [job_id] = rows(project)
     assert service.start(start).job_id == job_id
+    assert len(spawns.workers) == 1
+
+
+def test_an_unkeyed_retry_after_another_call_spawned_its_start_answers_that_job(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
+) -> None:
+    faults = Faults()
+    service = open_service(project, services, monkeypatch, faults)
+    start = JobStart("jobs.start", {"kind": "kernel/build", "arguments": {}}, JobSpec("kernel/build", SLEEP))
+    faults.arm(REREAD)
+    undetermined(service, start)
+    [job_id] = rows(project)
+    assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # this call's reread spawned it
+    assert service.start(start).job_id == job_id  # the advertised retry, not a second worker
     assert len(spawns.workers) == 1
 
 

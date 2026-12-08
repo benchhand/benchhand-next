@@ -25,7 +25,7 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
   - `host` and `owner` are this host and this process;
   - `logPath` is `.benchhand/logs/jobs/<jobId>.log`;
   - `resultPath` and `resultSha256` are null.
-- The start commits that entry in one `JobJournal.start()` transaction and reads it back with `confirm_queued` before the spawn. It takes no job fence (`jobs/service.py:381-400`). A journal that is off or busy leaves the job in memory only.
+- The start commits that entry in one `JobJournal.start()` transaction and reads it back with `confirm_queued` before the spawn. It takes no job fence (`jobs/service.py:381-400`). A journal that is off leaves the job in memory only. A busy journal does the same for an unkeyed start, and a keyed start raises `JournalBusy` and spawns nothing.
 - A keyed start looks up the row that holds its key's claim inside that transaction (`jobs/service.py:402-422`). This is a subset of Part 2's key table, and it applies only when the row is of the same request, the same tool and inputs digest (`same_request`, `jobs/journal.py:509-511`):
   - with no claim row, it inserts the entry with the claim;
   - a `queued`, `running` or `succeeded` row is replayed. The start returns that job's handle, from memory when this session holds it, commits nothing and spawns nothing;
@@ -38,7 +38,7 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
   - a read that fails again keeps the start unconfirmed;
   - a journal that is off drops it.
 
-  A retry of the same call (the same tool and arguments, the key included) answers the spawned job's handle, raises `StartUndetermined` again while the start is unconfirmed, and starts fresh once the start is dropped (`jobs/service.py:322-347`). `close` drops unconfirmed starts without spawning them, and a committed row of one stays `queued`.
+  A retry of the same call (the same tool and the same canonical arguments digest, the key included) answers the spawned job's handle, whichever call spawned it, raises `StartUndetermined` again while the start is unconfirmed, and starts fresh once the start is dropped (`jobs/service.py:322-347`). `close` drops unconfirmed starts without spawning them, and a committed row of one stays `queued`.
 - After the spawn, the start records `running` with the process identity (`jobs/service.py:323-349`). A spawn that fails records the row `failed` with the error `jobs.launch_failed: ...` and raises what `subprocess` raised. A refused path or kind leaves no row.
 - The worker writes its result to `JobSpec.result_path`. The default is `.benchhand/logs/jobs/<jobId>.output.json`, which the start doesn't create. The log, the folder and the output keep the default modes. The service writes nothing under `.benchhand/runs/`.
 - Construction opens and prunes the journal and returns a `StartReport` (`jobs/service.py:106-127,245-253`). The report holds the journal's off reason, the pruned job ids, and a leftover `.benchhand/runs/` named with the action to delete it. The service never reads or deletes that folder, and it judges no row at start.
