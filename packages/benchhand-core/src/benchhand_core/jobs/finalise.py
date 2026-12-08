@@ -49,8 +49,9 @@ class ResultFinaliser(Protocol):
     def finalise(self, finished: FinishedJob) -> bytes: ...
 
 
+# STUB(bhn-3rzy)
 class KeepOutput:
-    """# STUB(bhn-3rzy): keeps the output as it is. Returns the RFC 8785 JSON of an object holding the final status and
+    """Keeps the output as it is. Returns the RFC 8785 JSON of an object holding the final status and
     the output parsed as JSON, null when there is none. It isn't an envelope; bhn-3rzy swaps in spec 011's finalised
     envelope. Output that isn't JSON raises ValueError."""
 
