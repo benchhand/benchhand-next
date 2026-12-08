@@ -307,12 +307,15 @@ def body_with_empty_guidance(call: CallState) -> Envelope:
 
 @pytest.mark.parametrize("surface", [Surface.mcp, Surface.cli])
 @pytest.mark.parametrize("body", [body_with_no_finding_but_none, body_with_empty_guidance])
-@pytest.mark.parametrize("added", [None, WARNING], ids=["nothing-added", "a-step-warning"])
+@pytest.mark.parametrize(
+    "added", [None, WARNING, ERROR], ids=["nothing-added", "a-step-warning", "a-step-error"]
+)
 def test_an_invalid_body_result_is_left_for_outbound_validation(
     tmp_path: Path, surface: Surface, body: ToolBody, added: Finding | None
 ) -> None:
     """The cut call site refreshes only a result that meets the contract, so it neither crashes on a malformed
-    one nor repairs it: outbound validation reports it (spec 011 FR-037)."""
+    one nor repairs it: outbound validation reports it first (spec 011 FR-028, FR-037), and a finding a step
+    added while the findings were malformed follows its error."""
     registry = contract_registry_of(tmp_path, body)
     replaced = {} if added is None else {"cache": AddsOnTheWay(added, [])}
     steps = steps_of(registry, (ENVELOPE_TOOL,), **replaced)
@@ -321,6 +324,47 @@ def test_an_invalid_body_result_is_left_for_outbound_validation(
 
     assert result.status is EnvelopeStatus.error
     assert result.findings[0].code == findings.VALIDATION_RESULT_INVALID
+    if added is not None:
+        assert added.code in [item.code for item in result.findings[1:]]
+    assert_valid(result)
+
+
+WIRE_ERROR = ERROR.model_copy(update={"severity": "error"})
+"""``ERROR`` with its severity the wire string, not the enum member: it meets the contract but skipped the model's
+validation."""
+
+
+def body_with_an_info_and_a_wire_error(call: CallState) -> Envelope:
+    return build(ResultParts(status=EnvelopeStatus.ok, findings=[INFO])).model_copy(
+        update={"findings": [INFO, WIRE_ERROR]}
+    )
+
+
+@pytest.mark.parametrize("surface", [Surface.mcp, Surface.cli])
+@pytest.mark.parametrize("source", ["body", "step"])
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings")  # the wire string where the enum belongs
+def test_a_finding_that_skipped_validation_is_ordered_and_keeps_its_owner(
+    tmp_path: Path, surface: Surface, source: str
+) -> None:
+    """A wire-valid finding whose severity is a string is rebuilt before the refresh sorts it, so it goes first
+    as the error it is and keeps the owner it had."""
+    seen: list[list[str | None]] = []
+    if source == "body":
+        registry = registry_of(tmp_path, body_with_an_info_and_a_wire_error)
+        steps = steps_of(registry, audit=SeesOwners(seen))
+        owners: list[str | None] = [None, None]
+    else:
+        registry = registry_of(tmp_path, body_with_an_info)
+        steps = steps_of(registry, cache=AddsOnTheWay(WIRE_ERROR, []), audit=SeesOwners(seen))
+        owners = ["cache", None]
+
+    result = chain_over(registry, steps).call(READ, ARGUMENTS, context(surface))
+
+    assert [item.code for item in result.findings] == [ERROR.code, INFO.code]
+    assert result.findings[0].severity is Severity.error
+    assert result.guidance is not None
+    assert result.guidance.startswith(f"The first finding blocks: {ERROR.code} ")
+    assert seen == [owners]
     assert_valid(result)
 
 

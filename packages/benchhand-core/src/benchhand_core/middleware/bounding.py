@@ -61,12 +61,28 @@ def cut(call: CallState, *, refresh: bool) -> None:
     before = call.envelope
     if before is None:
         return
-    after = _refreshed(before) if refresh else before
+    rebuilt = _rebuilt(before) if refresh else None
+    after = before if rebuilt is None else _refreshed(rebuilt)
     if cuts(call.context):
         after = bound(after, call.context)
     if after is not before:
-        call.finding_owners = _owners_after(before.findings, call.owners_of_findings(), after.findings)
+        origin = before if rebuilt is None else rebuilt
+        call.finding_owners = _owners_after(origin.findings, call.owners_of_findings(), after.findings)
     call.envelope = after
+
+
+def _rebuilt(envelope: Envelope) -> Envelope | None:
+    """``envelope`` with each finding rebuilt through its model's validation, so a wire-valid finding that skipped
+    it, with a string where the enum belongs, sorts like any other. None when a finding fails the rebuild, so the
+    result is left for outbound validation."""
+    try:
+        rebuilt = [
+            type(finding).model_validate(finding.model_dump(mode="json", exclude_unset=True, warnings=False))
+            for finding in envelope.findings
+        ]
+    except ValueError:  # a finding its model refuses
+        return None
+    return envelope.model_copy(update={"findings": rebuilt})
 
 
 def _refreshed(envelope: Envelope) -> Envelope:

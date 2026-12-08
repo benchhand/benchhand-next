@@ -202,11 +202,12 @@ class Chain:
         refresh = bounding.refreshes(run.call)
         _place_added(run.call, Placement.after_cut if refresh else Placement.before_cut)
         bounding.cut(run.call, refresh=refresh)
-        for name in ("audit", "policy", "validation"):
+        for name in ("audit", "policy"):
             _attempt(run, name, ChainPass.outbound, _outbound_of(getattr(steps, name)))
-            _place_added(
-                run.call, Placement.validation_first if name == "validation" else Placement.after_cut
-            )
+            _place_added(run.call, Placement.after_cut)
+        held = len(run.call.added)
+        _attempt(run, "validation", ChainPass.outbound, _outbound_of(steps.validation))
+        _place_validated(run.call, held)
 
     def _commit(self, run: _Run) -> None:
         steps = self._steps
@@ -361,6 +362,18 @@ def _place_committed(call: CallState) -> bool:
     if bounding.cuts(call.context):
         call.added[:] = [finding.model_copy(update={"after_cut": True}) for finding in call.added]
     return _place_added(call, Placement.after_cut)
+
+
+def _place_validated(call: CallState, held: int) -> None:
+    """Place the findings outbound validation added first (FR-028), then append the first ``held`` findings of
+    ``call.added``, which waited before validation ran because the envelope's findings were malformed, behind its
+    error. Each finding keeps its owner."""
+    waiting, waiting_owners = call.added[:held], call.added_owners[:held]
+    del call.added[:held], call.added_owners[:held]
+    _place_added(call, Placement.validation_first)
+    call.added[:0] = waiting
+    call.added_owners[:0] = waiting_owners
+    _place_added(call, Placement.after_cut)
 
 
 def _place_added(call: CallState, placement: Placement) -> bool:
