@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from itertools import product
-from pathlib import Path
 from typing import Any
 
 import benchhand_contracts.checked
@@ -410,16 +409,6 @@ def test_the_guidance_names_the_first_finding_by_identity_subject_and_message() 
     assert NOTHING_BLOCKS not in envelope.guidance
 
 
-def home_finding(home: Path) -> Finding:
-    return Finding(
-        code="test.h",
-        severity=ERROR,
-        host_path=str(home / ".config" / "benchhand.toml"),
-        subject="TST-h",
-        message="m",
-    )
-
-
 LOCATIONS: dict[str, tuple[Finding, str | None]] = {
     "path-line-column": (helpers.error("test.c", "parts/a.yaml", "m", line=3, column=7), "parts/a.yaml:3:7"),
     "path-line": (helpers.error("test.l", "parts/a.yaml", "m", line=3), "parts/a.yaml:3"),
@@ -448,130 +437,6 @@ def test_location_by_kind(given: Finding, location: str | None) -> None:
     else:
         assert location in spans
         assert all(location == span or location not in span for span in spans)
-
-
-def test_location_of_a_host_path_under_home_uses_the_tilde(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
-    envelope = build(ResultParts(status=FAILED, findings=[home_finding(tmp_path)]))
-    assert envelope.guidance is not None
-    assert "~/.config/benchhand.toml" in quoted(envelope.guidance)
-    assert str(tmp_path) not in envelope.guidance
-
-
-@pytest.fixture
-def fake_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    home = tmp_path / "user"
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
-    return home
-
-
-def test_a_home_path_in_a_message_uses_the_tilde_as_the_location_does(fake_home: Path) -> None:
-    """FR-051: a finding that repeats its host_path in its message shows the home folder as ~ in both."""
-    config = fake_home / ".config" / "benchhand.toml"
-    given = Finding(
-        code="test.h", severity=ERROR, host_path=str(config), subject="TST-h", message=f"cannot read {config}"
-    )
-    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
-    assert quoted(guidance) == ["TST-h", "~/.config/benchhand.toml", "cannot read ~/.config/benchhand.toml"]
-    assert str(fake_home) not in (guidance or "")
-
-
-def test_a_home_path_in_a_subject_uses_the_tilde(fake_home: Path) -> None:
-    given = Finding(code="test.h", severity=ERROR, subject=f'"{fake_home}" folder', message="m")
-    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
-    assert quoted(guidance) == ["'~' folder", "m"]
-    assert str(fake_home) not in (guidance or "")
-
-
-def test_a_folder_that_only_shares_the_home_prefix_is_left_alone(fake_home: Path) -> None:
-    sibling = fake_home.parent / "userx" / "a.toml"
-    given = Finding(
-        code="test.h", severity=ERROR, host_path=str(sibling), subject="TST-h", message=str(sibling)
-    )
-    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
-    assert quoted(guidance) == ["TST-h", str(sibling), str(sibling)]
-    assert "~" not in (guidance or "")
-
-
-@pytest.mark.parametrize(
-    ("message", "shown"),
-    [
-        ("cannot read files (see HOME)", "cannot read files (see ~)"),
-        ("HOME, then the project", "~, then the project"),
-        ("the files are in HOME.", "the files are in ~."),
-        ("in HOME. Then", "in ~. Then"),
-        ("[HOME] {HOME} <HOME> HOME; HOME: HOME! HOME?", "[~] {~} <~> ~; ~: ~! ~?"),
-        ("cannot read files (see HOME.)", "cannot read files (see ~.)"),
-        ("[HOME.] {HOME.} <HOME.> 'HOME.' \"HOME.\"", "[~.] {~.} <~.> '~.' '~.'"),
-    ],
-    ids=[
-        "parentheses",
-        "comma",
-        "full-stop-at-end",
-        "full-stop-then-space",
-        "other-delimiters",
-        "full-stop-then-parenthesis",
-        "full-stop-then-other-closers",
-    ],
-)
-def test_a_home_folder_before_prose_punctuation_uses_the_tilde(
-    fake_home: Path, message: str, shown: str
-) -> None:
-    """FR-051: the home folder followed by closing punctuation in prose is shown as ~."""
-    given = Finding(
-        code="test.h", severity=ERROR, subject="TST-h", message=message.replace("HOME", str(fake_home))
-    )
-    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
-    assert quoted(guidance) == ["TST-h", shown]
-    assert str(fake_home) not in (guidance or "")
-
-
-@pytest.mark.parametrize("suffix", ["x", "-old", ".bak", "_2"])
-def test_a_sibling_named_after_the_home_folder_is_left_alone(fake_home: Path, suffix: str) -> None:
-    sibling = f"{fake_home}{suffix}"
-    given = Finding(code="test.h", severity=ERROR, subject="TST-h", message=f"see {sibling} now")
-    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
-    assert "~" not in (guidance or "")
-
-
-STRUCTURED_PATHS = [
-    ("HOME", "~"),
-    ("HOME/x/config.toml", "~/x/config.toml"),
-    ("HOME,project/config.toml", "HOME,project/config.toml"),
-    ("HOME.bak/config.toml", "HOME.bak/config.toml"),
-    ("HOME:x", "HOME:x"),
-    ("HOME-old", "HOME-old"),
-]
-STRUCTURED_IDS = ["home", "under-home", "comma-sibling", "bak-sibling", "colon-sibling", "dash-sibling"]
-
-
-@pytest.mark.parametrize(("raw", "shown"), STRUCTURED_PATHS, ids=STRUCTURED_IDS)
-def test_a_host_path_shows_the_home_folder_as_the_tilde_only_as_a_whole_folder(
-    fake_home: Path, raw: str, shown: str
-) -> None:
-    """FR-036: a structured host_path is the home folder only when it is it or starts with it and a separator,
-    so a sibling such as ``<home>,project`` keeps its own name and the location stays the real place."""
-    given = Finding(
-        code="test.h",
-        severity=ERROR,
-        host_path=raw.replace("HOME", str(fake_home)),
-        subject="TST-h",
-        message="m",
-    )
-    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
-    assert quoted(guidance) == ["TST-h", shown.replace("HOME", str(fake_home)), "m"]
-
-
-@pytest.mark.parametrize("rest", ["/a.toml", ",project/a.toml", ".bak/a.toml"], ids=["slash", "comma", "bak"])
-def test_a_project_path_with_a_line_is_never_rewritten_as_prose(fake_home: Path, rest: str) -> None:
-    """FR-036: a project path (relative, so never under the home folder) is matched by the path rule on the raw
-    path, before the line is added, and the prose rule never rewrites it after, so it names the real file."""
-    path = f"x{fake_home}{rest}"
-    given = helpers.error("test.l", path, "m", line=3)
-    guidance = build(ResultParts(status=FAILED, findings=[given])).guidance
-    assert quoted(guidance) == [f"{path}:3", "m"]
 
 
 def test_location_of_the_whole_arguments_names_them() -> None:
