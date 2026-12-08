@@ -80,6 +80,17 @@ def test_a_yaml_error_in_decision_front_matter_names_the_line_in_the_file() -> N
     assert str(raised.value).startswith("line 4:")
 
 
+def test_front_matter_that_starts_with_a_byte_order_mark_parses_and_keeps_its_file_lines() -> None:
+    # The parser drops a mark at the start of its text; an offset must not push the mark off the start.
+    front, body = split_front_matter("---\n\ufeffid: DR-001\n---\nbody\n")
+    assert front == {"id": "DR-001"}
+    assert body == "body\n"
+    with pytest.raises(FormatError) as raised:
+        split_front_matter("---\n\ufeffid: DR-001\nid: DR-002\n---\nbody\n")
+    assert (raised.value.line, raised.value.column) == (3, 1)
+    assert str(raised.value).startswith("line 3:")
+
+
 def test_a_yaml_error_keeps_the_parsers_line_but_never_quotes_the_text() -> None:
     with pytest.raises(FormatError) as raised:
         parse_yaml("a: 1\nb: [token-looking-text\n")
