@@ -105,6 +105,18 @@ def test_a_list_that_holds_itself_is_refused_with_the_i_json_rule_not_recursion(
     assert {error["rule"] for error in refused.value.errors()} == {"i-json"}
 
 
+def test_the_cycle_refusal_points_at_the_back_edge_not_at_a_value_the_copy_fixed() -> None:
+    """A tuple beside the back-edge becomes a list in the copy. The refusal names the back-edge, not the raw
+    tuple that the copy has already made valid."""
+    loop: dict[str, Any] = {"ok": (1,)}
+    loop["again"] = loop
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts(loop))
+    errors = refused.value.errors()
+    assert [(error["rule"], error["quote"]) for error in errors] == [("i-json", None)]
+    assert errors[0]["pointer"].endswith("/again"), errors
+
+
 def test_a_cycle_through_a_tuple_is_refused_not_recursed() -> None:
     loop: list[Any] = []
     loop.append((loop,))
