@@ -1468,6 +1468,18 @@ def test_a_human_gate_guide_takes_the_transition_inputs_from_the_offered_action(
             "keep the gate open and stop",
         ),
     )
+    if stage_name == "layout":
+        # spec 001 FR-068, FR-069, FR-034: the approach is a commitment, which counts only under the project owner's
+        # explicit approval, channel `chat`.
+        assert_in_order(
+            text[text.index("Present the packet") :],
+            (
+                "only the project owner's explicit approval in chat counts",
+                "Approval by an app, or by anyone but the project owner, does not count",
+                "Only after the user explicitly approves, call `flow.transition` with the gate action that the engine offers",
+                "For this gate the channel is `chat` and who approved is the project owner",
+            ),
+        )
     void = text[text.index("For a change the user names") :]
     void = void[: void.index("Rebuild a fixed version")]
     assert_in_order(
@@ -1513,6 +1525,16 @@ def test_the_bom_guide_counts_quantities_the_way_the_validator_does(
             "a part with quantity 2 under a subassembly with quantity 3 totals 6",
         ),
     )
+    # rules/bom.py `_quantities` compares only a PN that has a BOM row and at least one explicit occurrence, so a
+    # level-0 assembly row with no occurrence is valid (test_record_validate.py).
+    assert_in_order(
+        text,
+        (
+            "For a part number that has a row and at least one explicit occurrence, the total over the rows must equal its count of occurrences",
+            "A part number with a row and no explicit occurrence, such as a level-0 assembly row, has no count to match",
+        ),
+    )
+    assert "The total of a part number over the rows must equal its count of occurrences" not in text
     assert "counts the instances of the part in the assembly" not in text
 
 
