@@ -157,7 +157,7 @@ Security cut S13 adds two info codes, `flow.legacy_settled.set_aside` and `flow.
 - `JobJournalEntry`, one row's entry, outside the root union
 - the handle's optional `idempotencyKey` and `inputsDigest`
 
-`JobRecord` stays, because the job service still writes it. 2.0.0 bounds every field of the handle (spec 004 FR-058). 3.0.0 removes two settings from `JobSettings` (see below). 4.0.0 is planned to remove `JobRecord`, make the root union `JobJournalEntry` or `JobHandle`, and require the handle's two new fields. The per-job files under `.benchhand/runs/` aren't migrated, because jobs end with the session.
+`JobRecord` stayed, because the job service still wrote it. 2.0.0 bounds every field of the handle (spec 004 FR-058). 3.0.0 removes two settings from `JobSettings`, and 4.0.0 removes `JobRecord` (both below). The per-job files under `.benchhand/runs/` aren't migrated, because jobs end with the session.
 
 `provider/protocol.schema.json` 1.1.1 adds a `not` to `Sha256` that refuses a control character. Python's `re.search`, which the stock `jsonschema` library uses for `pattern`, lets the pattern's `$` match before a final newline, so a stock validator accepted a digest with a trailing newline. Ajv, the generated models and `benchhand_contracts.validate` refused it already. The change refuses no instance that they accepted, so it raises the patch version. Migration note: none.
 
@@ -260,7 +260,7 @@ Migration note: none. Every 1.1.0 manifest validates unchanged, and a `cli` entr
 - `JobId` and `JobKind` state `maxLength` 64, and `IdempotencyKey` states 128, the lengths their patterns already allowed.
 - `ProcessIdentity` takes a `pid` of at most 2^31 - 1, the largest `pid_t`. Its `identity` keeps no upper bound, because the handle doesn't carry it.
 
-The largest handle the schema accepts, and the budget `JOB_HANDLE_MAX_BYTES` that it fits, are in [the job contract](jobs.md#the-handles-budget). `JobRecord` keeps its own unbounded strings, because 4.0.0 is planned to remove it. The envelope's `job` refers to `JobHandle`, and the envelope stays provisional at `0.2.0`.
+The largest handle the schema accepts, and the budget `JOB_HANDLE_MAX_BYTES` that it fits, are in [the job contract](jobs.md#the-handles-budget). `JobRecord` kept its own unbounded strings until 4.0.0 removed it. The envelope's `job` refers to `JobHandle`, and the envelope stays provisional at `0.2.0`.
 
 The change refuses instances that 1.1.0 accepted. Before the first release a narrowing may keep its version, but spec 004's plan announces this one with a major version. The breaking-change check against `main` reports these changes, and accepts each with the major bump:
 
@@ -274,6 +274,8 @@ It finds no unannounced breaking change. With no release tag reachable, `just co
 Migration note: the job service writes its times as whole-second UTC strings ending in `Z`. Its paths are absolute, and it refuses a start whose log or result path `JobFilePath` refuses, before it records or spawns anything. The refusal is a `benchhand_contracts.ContractRefusal` that names the field and the rule, never the path. In `benchhand_contracts.models.jobs.job_schema`, `created_at`, `started_at` and `finished_at` change from `AwareDatetime` to `str` with the pattern. No code in this repository read them as a `datetime`. The generated models carry the path, text, time and exit-code bounds.
 
 `jobs/job.schema.json` 3.0.0 removes `max_arguments_bytes` and `result_max_bytes` from `JobSettings` (ADR-0024 amendment; ADR-0026, cut 8). A start's argument size is the chain's bound (spec 011 FR-069), and a job's result has a fixed cap of 8 MiB, so neither is a setting. Both are retired keys of `benchhand.toml`: the loader removes each before the contract check and warns with `settings.retired_key`. The change refuses a `JobSettings` that 2.0.0 accepted, so it takes a major version. Migration note: remove both keys from any `benchhand.toml`; until then each one warns and is ignored.
+
+`jobs/job.schema.json` 4.0.0 is the last of spec 004's three steps (bhn-5qa). It removes `JobRecord`, makes the root union `JobJournalEntry` or `JobHandle`, and makes the handle's `idempotencyKey` and `inputsDigest` required; a handle without either is refused. The job service now journals each job in the `jobs` table of `.benchhand/state.sqlite` and writes no file under `.benchhand/runs/`. The change refuses documents that 3.0.0 accepted, so it takes a major version. Migration note: nothing reads `.benchhand/runs/`. The service's start report names a leftover folder with the action to delete it by hand. A handle producer sets `idempotencyKey`, null for an unkeyed job, and `inputsDigest`.
 
 `record/common.schema.json` 1.3.0 adds `nonblank_text`, text with at least one character that isn't whitespace. It has the pattern and description of `flow/flow`'s `NonblankText`, which is now a bare `$ref` to it, and `record/assembly`'s `instructions` refer to it (spec 006, FR-027). A new definition is additive, so the minor version goes up. Migration note: none.
 
