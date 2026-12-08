@@ -20,15 +20,23 @@ envelope builder quotes as data in the guidance (FR-051).
 A role that the flow doesn't name is refused with ``guide.role_unknown`` and a next action that calls the guide as
 the lead (FR-015). A role with no fragment at the stage gets the lead's. With no open project the guide renders
 ``guides/open-project.md`` with status ``ok`` and the engine's next actions (FR-020).
+
+A unit names one item of the record (FR-016; research R15). The guide then lists only the open gates and next
+actions that the engine's state says concern that item, and the findings whose subject is the unit; a value in a
+next action's arguments that equals the unit doesn't count. A unit that names no item is refused with
+``guide.unit_unknown``, and one that names more than one with ``guide.unit_ambiguous``, each with a next action that
+calls the guide without the unit. With nothing open for the item, an info finding ``guide.unit_nothing_open`` says
+so, and no other item's next action is listed.
 """
 
 from __future__ import annotations
 
 import errno
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import pydantic
 from benchhand_contracts import Envelope
@@ -53,11 +61,15 @@ __all__ = [
     "LEAD",
     "OPEN_PROJECT",
     "ROLE_UNKNOWN",
+    "UNIT_AMBIGUOUS",
+    "UNIT_NOTHING_OPEN",
     "UNIT_UNKNOWN",
+    "ActionConcern",
     "FlowState",
     "FlowStateSource",
     "GateConcern",
     "NoProject",
+    "RecordItem",
     "guide",
     "render_fragment",
 ]
@@ -71,6 +83,10 @@ ROLE_UNKNOWN = "guide.role_unknown"
 """A role that the flow doesn't name (FR-015)."""
 UNIT_UNKNOWN = "guide.unit_unknown"
 """A unit that the record doesn't hold (FR-016)."""
+UNIT_AMBIGUOUS = "guide.unit_ambiguous"
+"""A unit that names more than one item of the record (FR-016)."""
+UNIT_NOTHING_OPEN = "guide.unit_nothing_open"
+"""No open gate and no next action concerns the unit's item (FR-016)."""
 
 _GOAL = "Goal: "
 _REUSE_HEADER = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
@@ -82,11 +98,15 @@ _NO_GOAL = "A lead guide fragment holds no paragraph after its opening heading t
 _ROLE_MESSAGE = "The flow names no such role."
 _ROLE_REASON = "The flow names no such role; call the guide as the lead."
 _ROLE_AGAIN = "call the guide as the lead"
-# STUB(bhn-78ka): the unit is resolved through the record service and narrows the result. Until then every unit is
-# refused, so the guide never shows un-narrowed state under a unit.
-_UNIT_MESSAGE = "The guide does not resolve a unit yet."
-_UNIT_REASON = "The guide does not resolve a unit yet; call it without the unit."
+_UNIT_UNKNOWN_MESSAGE = "The record holds no item of this name."
+_UNIT_UNKNOWN_REASON = "The record holds no item named {unit}; call the guide without the unit."
+_UNIT_AMBIGUOUS_MESSAGE = "The unit names more than one item of the record."
+_UNIT_AMBIGUOUS_REASON = (
+    "The unit {unit} names more than one item of the record: {items}; call the guide without the unit."
+)
 _UNIT_AGAIN = "call the guide without the unit"
+_UNIT_NOTHING_OPEN_MESSAGE = "No open gate or next action concerns this unit."
+_KIND_NAMES = {"part": "part", "concept_variant": "concept variant"}
 _JOB_FOLLOW_UP = "a job runs; follow it until it finishes"
 
 
@@ -103,7 +123,14 @@ class _Refusal:
 
 
 _ROLE_REFUSAL = _Refusal(ROLE_UNKNOWN, _ROLE_MESSAGE, _ROLE_REASON, "role", _ROLE_AGAIN)
-_UNIT_REFUSAL = _Refusal(UNIT_UNKNOWN, _UNIT_MESSAGE, _UNIT_REASON, "unit", _UNIT_AGAIN)
+
+
+@dataclass(frozen=True)
+class RecordItem:
+    """One item of the record that a unit can name: a part by its part number, or a concept variant by its name."""
+
+    kind: Literal["part", "concept_variant"]
+    name: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -112,17 +139,30 @@ class GateConcern:
     project as a whole. A gate that concerns two items comes once for each."""
 
     gate: GateState
-    item: str | None = None
+    item: RecordItem | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ActionConcern:
+    """One of the engine's next actions and the record item it concerns. An action that concerns two items comes
+    once for each."""
+
+    action: EnvelopeNextAction
+    item: RecordItem
 
 
 @dataclass(frozen=True, kw_only=True)
 class FlowState:
-    """The flow's state for an open project, as spec 001's engine gives it (FR-017, FR-018).
+    """The flow's state for an open project, as spec 001's engine gives it (FR-016 to FR-018).
 
     ``next_actions`` are the engine's, most useful first: the ones a transition result in this state carries.
     ``checks`` are the check tools that the checks-by-iteration rule list selects now, and ``checks_off`` the check
     tools that the approved profile or the policy turns off. ``findings`` are the open findings, and ``jobs`` the
-    jobs that run."""
+    jobs that run. ``items`` are the record's items, as the engine reads them through the record service, and
+    ``item_actions`` the engine's next actions for each item, most useful first for each.
+
+    STUB(bhn-zpzs): ``items`` and ``item_actions`` arrive with spec 001's engine reader; until then a test fixture
+    fills them."""
 
     stage: Stage
     gates: Sequence[GateConcern] = ()
@@ -131,6 +171,18 @@ class FlowState:
     checks_off: frozenset[str] = field(default_factory=frozenset)
     findings: Sequence[Finding] = ()
     jobs: Sequence[JobHandle] = ()
+    items: Sequence[RecordItem] = ()
+    item_actions: Sequence[ActionConcern] = ()
+
+
+@dataclass(frozen=True)
+class _View:
+    """What one call lists of the state: the whole project's, or one unit's."""
+
+    open_gates: list[GateState]
+    next_actions: list[EnvelopeNextAction]
+    findings: list[Finding]
+    unit: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -158,8 +210,8 @@ def render_fragment(stage: Stage | None, role: str, *, reader: GuideReader | Non
 
 def guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) -> Envelope:
     """The result of one ``flow.guide`` call: ``ok`` with the guide payload, ``refused`` for a role the flow
-    doesn't name or a unit, or ``error`` with ``guide.fragment_invalid`` for a guide file that can't be read.
-    ``source`` is read once, and only for a call it isn't refused before."""
+    doesn't name or a unit that names no item or more than one, or ``error`` with ``guide.fragment_invalid`` for a
+    guide file that can't be read. ``source`` is read once, and only for a call it isn't refused before."""
     try:
         return _guide(request, source, reader)
     except FragmentInvalid as invalid:
@@ -171,33 +223,73 @@ def _guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) 
     role = request.role or LEAD
     if role not in _roles(stages):
         return _refused(request, _ROLE_REFUSAL, role)
-    if request.unit is not None:
-        return _refused(request, _UNIT_REFUSAL, request.unit)
     state = source.read()
+    unit = request.unit
     if isinstance(state, NoProject):
+        if unit is not None:
+            return _refused(request, _unit_refusal(unit, ()), unit)
         return _no_project(reader, stages, role, state)
-    return _project(reader, stages, role, state)
+    if unit is None:
+        return _project(reader, stages, role, state, _whole(state))
+    named = [item for item in state.items if item.name == unit]
+    if len(named) != 1:
+        return _refused(request, _unit_refusal(unit, named), unit)
+    return _project(reader, stages, role, state, _narrowed(state, unit, named[0]))
 
 
-def _project(reader: GuideReader, stages: FlowStages, role: str, state: FlowState) -> Envelope:
+def _project(reader: GuideReader, stages: FlowStages, role: str, state: FlowState, view: _View) -> Envelope:
     fragment = _reference(stages, state.stage, role)
     steps = _render(reader, fragment)
     goal = _goal(_render(reader, _reference(stages, state.stage, LEAD)))
-    engine = [action for action in state.next_actions if action.tool not in state.checks_off]
-    next_actions = engine + _follow_ups(state.jobs, engine)
     tools = relevant_tools(
-        reader, checks=state.checks, fragment=steps, next_actions=next_actions, checks_off=state.checks_off
+        reader,
+        checks=state.checks,
+        fragment=steps,
+        next_actions=view.next_actions,
+        checks_off=state.checks_off,
     )
     payload = GuideProjectPayload(
         stage=state.stage,
         goal=goal,
         role=role,
         fragment=fragment,
+        unit=view.unit,
         steps=steps,
         tools=tools,
-        open_gates=_open_gates(state.gates),
+        open_gates=view.open_gates,
     )
-    return _ok(payload, state.findings, next_actions)
+    return _ok(payload, view.findings, view.next_actions)
+
+
+def _whole(state: FlowState) -> _View:
+    """The whole project's view: every open gate, the transition result's next actions with each running job's
+    follow-up, and every finding (FR-017)."""
+    engine = _turned_on(state.next_actions, state.checks_off)
+    return _View(_open_gates(state.gates), engine + _follow_ups(state.jobs, engine), list(state.findings))
+
+
+def _narrowed(state: FlowState, unit: str, item: RecordItem) -> _View:
+    """``item``'s view, which ``unit`` names: the open gates and the engine's next actions that concern it, and
+    the findings whose subject is the unit, with ``guide.unit_nothing_open`` when no gate or action is open for it
+    (FR-016). Project-wide gates and job follow-ups concern no one item, so neither is listed."""
+    gates = _open_gates([concern for concern in state.gates if concern.item == item])
+    concerning = [concern.action for concern in state.item_actions if concern.item == item]
+    actions = _turned_on(concerning, state.checks_off)
+    findings = [finding for finding in state.findings if finding.subject == unit]
+    if not gates and not actions:
+        findings.append(
+            Finding(
+                code=UNIT_NOTHING_OPEN,
+                severity=Severity.info,
+                subject=unit,
+                message=_UNIT_NOTHING_OPEN_MESSAGE,
+            )
+        )
+    return _View(gates, actions, findings, unit)
+
+
+def _turned_on(actions: Sequence[EnvelopeNextAction], checks_off: frozenset[str]) -> list[EnvelopeNextAction]:
+    return [action for action in actions if action.tool not in checks_off]
 
 
 def _no_project(reader: GuideReader, stages: FlowStages, role: str, state: NoProject) -> Envelope:
@@ -229,6 +321,22 @@ def _refused(request: GuideRequest, refusal: _Refusal, subject: str) -> Envelope
         status=EnvelopeStatus.refused, findings=[finding], reason=refusal.reason, next_actions=[action]
     )
     return build(parts)
+
+
+def _unit_refusal(unit: str, named: Sequence[RecordItem]) -> _Refusal:
+    """The refusal of ``unit``, which names the items ``named``: none, or more than one. Its reason names the unit,
+    or each item it names with its kind (FR-016)."""
+    if not named:
+        reason = _UNIT_UNKNOWN_REASON.format(unit=_quoted(unit))
+        return _Refusal(UNIT_UNKNOWN, _UNIT_UNKNOWN_MESSAGE, reason, "unit", _UNIT_AGAIN)
+    items = " and ".join(f"{_KIND_NAMES[item.kind]} {_quoted(item.name)}" for item in named)
+    reason = _UNIT_AMBIGUOUS_REASON.format(unit=_quoted(unit), items=items)
+    return _Refusal(UNIT_AMBIGUOUS, _UNIT_AMBIGUOUS_MESSAGE, reason, "unit", _UNIT_AGAIN)
+
+
+def _quoted(value: str) -> str:
+    """``value`` as one quoted line, its own quotes and control characters escaped."""
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _stages(reader: GuideReader) -> FlowStages:
