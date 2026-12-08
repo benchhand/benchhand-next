@@ -105,6 +105,8 @@ def test_a_stale_job_whose_cancel_the_journal_only_queued_is_not_reported_cancel
         writer.execute("BEGIN IMMEDIATE")
         with pytest.raises(JournalBusy):
             service.cancel("stale0000001")
+        with pytest.raises(JournalBusy):  # a retry reads the queued cancellation, which is not yet the row's
+            service.cancel("stale0000001")
         assert rows(project)["stale0000001"]["status"] == "running"
         writer.execute("COMMIT")
     assert service.status("stale0000001").status is JobStatus.cancelled

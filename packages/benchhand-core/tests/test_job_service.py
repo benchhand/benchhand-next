@@ -241,6 +241,28 @@ def test_closing_names_a_job_whose_final_write_turned_the_journal_off(
     assert rows(project)[handle.job_id]["status"] == "running"
 
 
+def test_closing_names_a_queued_final_write_that_turning_the_journal_off_dropped(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-007: a final write queued behind a writer, then dropped when the close's flush finds the database
+    read-only, is named by the close too."""
+    monkeypatch.setattr(
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
+    )
+    service = JobService(project, grace_seconds=0.2)
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
+    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        assert service.cancel(handle.job_id).status is JobStatus.cancelled  # its final write is queued
+        writer.execute("COMMIT")
+    monkeypatch.setattr(journal_module, "_write", read_only_write)
+    with pytest.raises(ExceptionGroup) as raised:
+        service.close()
+    [unwritten] = raised.value.exceptions
+    assert isinstance(unwritten, OutcomesUnwritten) and unwritten.job_ids == (handle.job_id,)
+    assert rows(project)[handle.job_id]["status"] == "running"
+
+
 def test_list_jobs_and_unknown_ids(service: JobService) -> None:
     first = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))
     second = service.start(unkeyed(JobSpec("kernel/build", python("pass"))))

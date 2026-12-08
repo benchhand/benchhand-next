@@ -624,6 +624,7 @@ class JobJournal:
         self._off: JournalOffReason | None = None
         self._pending: deque[_Columns] = deque()
         self._refused: list[RefusedWrite] = []
+        self._dropped: list[str] = []
 
     @property
     def available(self) -> bool:
@@ -641,6 +642,15 @@ class JobJournal:
     @property
     def refused_writes(self) -> tuple[RefusedWrite, ...]:
         return tuple(self._refused)
+
+    @property
+    def dropped_writes(self) -> tuple[str, ...]:
+        """The job ids of queued writes that turning the journal off dropped; their outcome lives in the service's
+        memory only (FR-007)."""
+        return tuple(dict.fromkeys(self._dropped))
+
+    def has_queued(self, job_id: str) -> bool:
+        return self._latest_pending(job_id) is not None
 
     def open(self) -> Pruning:
         """Connect and prune, at the service's start (FR-009). Contention leaves the journal on and the pruning
@@ -802,6 +812,7 @@ class JobJournal:
 
     def _turn_off(self, reason: JournalOffReason) -> None:
         self._off = reason
+        self._dropped.extend(columns.job_id for columns in self._pending)
         self._pending.clear()  # the service holds each outcome in memory (FR-007)
         if self._connection is not None:
             with suppress(sqlite3.Error):

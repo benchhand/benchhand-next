@@ -512,6 +512,8 @@ class JobService:
 
     def _cancel_unowned(self, entry: JobJournalEntry) -> JobHandle:
         if entry.status in TERMINAL:
+            if self._journal.has_queued(entry.job_id):
+                raise JournalBusy()  # the outcome is a queued write, not yet the row's
             return _handle(entry)
         state = _judge(entry)
         if state == "owned":
@@ -549,7 +551,14 @@ class JobService:
                     errors.append(error)
             self._catch_up()
             unwritten = tuple(
-                dict.fromkeys((*self._journal.queued_writes, *self._unwritten, *sorted(self._off_outcomes)))
+                dict.fromkeys(
+                    (
+                        *self._journal.queued_writes,
+                        *self._unwritten,
+                        *sorted(self._off_outcomes),
+                        *self._journal.dropped_writes,
+                    )
+                )
             )
             self._journal.close()
         if unwritten:
