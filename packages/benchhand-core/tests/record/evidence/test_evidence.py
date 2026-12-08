@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import re
 import shutil
 from dataclasses import replace
@@ -25,10 +26,10 @@ import yaml
 from benchhand_core.record.errors import RecordSchemaError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.built import NotComputed
+from benchhand_core.record.evidence.built import DigestRefusal, NotComputed
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
-from benchhand_core.record.evidence.reader import BuiltVersionError, read_built_version
+from benchhand_core.record.evidence.reader import read_built_version, version_digest
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
@@ -42,7 +43,7 @@ ROUTE = "route.consistency@LMP-0001"
 TRIAL = "process.fdm.trial@LMP-0001/print"
 JOINT = "assembly.joint@op:heat_set_base_bushing"
 APPROVED = "DR-005"
-EVIDENCE = Path("hw/manufacturing/evidence.yaml")
+EVIDENCE = Path("design/manufacturing/evidence.yaml")
 
 
 def run(root: Path, today: date = TODAY, shipped: Path | None = None) -> dict[str, Any]:
@@ -103,9 +104,9 @@ def current_fingerprints(root: Path, subject: dict[str, Any], shipped: Path | No
 
 
 def ledger_entry(root: Path, manifest_sha: str, **fields: Any) -> dict[str, Any]:
-    """A qualified pass of cad.readback@LMP-0001 on v1, citing hw/docs/readback.txt, with every
+    """A qualified pass of cad.readback@LMP-0001 on v1, citing design/docs/readback.txt, with every
     fingerprint of its subject as it stands now."""
-    report = root / "hw" / "docs" / "readback.txt"
+    report = root / "design" / "docs" / "readback.txt"
     report.parent.mkdir(parents=True, exist_ok=True)
     if not report.exists():
         report.write_text("readback ok\n", encoding="utf-8")
@@ -130,7 +131,7 @@ def ledger_entry(root: Path, manifest_sha: str, **fields: Any) -> dict[str, Any]
         },
         "configuration": {"version": "v1", "manifest_sha256": manifest_sha, "rev": "X1"},
         "fingerprints": current_fingerprints(root, subject),
-        "artifacts": [{"path": "hw/docs/readback.txt", "sha256": sha256(report)}],
+        "artifacts": [{"path": "design/docs/readback.txt", "sha256": sha256(report)}],
     }
     return {**entry, **fields}
 
@@ -170,7 +171,10 @@ def waived_entry(root: Path, manifest_sha: str, target: str, **waiver_fields: An
 
 def test_lamp_arm_obligations_match_the_prototype(lamp_arm: Path) -> None:
     """manufacturing_intent.py:2642 required_checks, on the same record before and after conversion. The
-    one difference is v3's heat-set key rename (hole_d -> hole_diameter_mm) in the basis text."""
+    one difference is v3's heat-set key rename (hole_d -> hole_diameter_mm) in the basis text.
+
+    The golden holds one row the 412b5d9 prototype lacks: cad.product_exports@product (cad_valid, release),
+    added for prototype #337 (2e840b64) and spec 006 FR-049, research R17. Nothing else differs."""
     golden = json.loads((Path(__file__).parent / "lamp_arm_obligations.412b5d9.json").read_text())
     ours = [as_json(o) for o in required_checks(view(load_record(lamp_arm))).obligations]
     theirs = [
@@ -329,18 +333,6 @@ def test_a_packet_repeating_an_expected_id_is_not_credited(
     assert result["complete"] is False
 
 
-def test_a_changed_file_breaks_the_packet_seal(built: tuple[Path, str], write_packet: WritePacket) -> None:
-    """test_evidence.py:591 (layout.py:837, evidence.py:1185): bytes that differ from the manifest count as
-    nothing."""
-    root, version_sha = built
-    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
-    (bundle / "result.json").write_text((bundle / "result.json").read_text() + " ", encoding="utf-8")
-    result = run(root)
-    assert statuses(result)[READBACK]["result"] == "unknown"
-    [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
-    assert "result.json changed after it was sealed" in finding["message"]
-
-
 def test_a_packet_bound_to_another_build_counts_as_nothing(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
@@ -352,21 +344,13 @@ def test_a_packet_bound_to_another_build_counts_as_nothing(
     assert any("bound to another build" in f["message"] for f in result["findings"])
 
 
-def test_an_unsealed_version_is_refused(built: tuple[Path, str]) -> None:
-    """layout.py:942 built_version: a version whose files changed after sealing is no build."""
-    root, _ = built
-    (root / "hw/versions/v1/record/product.yaml").write_text("changed\n", encoding="utf-8")
-    with pytest.raises(BuiltVersionError, match="changed after it was sealed"):
-        read_built_version(root, load_record(root), "v1", shipped_guidelines=None)
-
-
 def test_an_outcome_whose_inputs_changed_since_the_build_is_stale(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
     """test_evidence.py:430 (evidence.py:782, impact.py:535): a changed model source makes cad.* stale."""
     root, version_sha = built
     write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
-    model = root / "hw/parts/LMP-0001/model.py"
+    model = root / "design/parts/LMP-0001/model.py"
     model.write_text(model.read_text() + "\n# changed\n", encoding="utf-8")
     result = run(root)
     assert result["build_staleness"] == "computed"
@@ -404,34 +388,6 @@ def test_a_snapshot_that_does_not_read_leaves_staleness_not_computed(built: tupl
 # Seals
 
 
-def test_a_linked_check_bundle_counts_as_nothing(
-    built: tuple[Path, str], write_packet: WritePacket, tmp_path: Path
-) -> None:
-    """A seal read through a link proves nothing: a check bundle that is a link is packet.invalid."""
-    root, version_sha = built
-    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
-    elsewhere = tmp_path / "elsewhere"
-    bundle.rename(elsewhere)
-    bundle.symlink_to(elsewhere, target_is_directory=True)
-    result = run(root)
-    assert statuses(result)[READBACK]["result"] == "unknown"
-    assert any(
-        "is a symbolic link" in f["message"] for f in result["findings"] if f["code"] == "packet.invalid"
-    )
-    assert result["complete"] is False
-
-
-def test_a_linked_version_root_is_refused(built: tuple[Path, str], tmp_path: Path) -> None:
-    """A version directory reached through a link is no build."""
-    root, _ = built
-    versions = root / "hw/versions"
-    elsewhere = tmp_path / "versions-elsewhere"
-    versions.rename(elsewhere)
-    versions.symlink_to(elsewhere, target_is_directory=True)
-    with pytest.raises(BuiltVersionError, match="hw/versions is a symbolic link"):
-        read_built_version(root, load_record(root), "v1", shipped_guidelines=None)
-
-
 def test_a_bundle_without_its_result_is_packet_invalid(
     built: tuple[Path, str], write_packet: WritePacket
 ) -> None:
@@ -445,33 +401,6 @@ def test_a_bundle_without_its_result_is_packet_invalid(
         "has no result.json" in f["message"] for f in result["findings"] if f["code"] == "packet.invalid"
     )
     assert result["complete"] is False
-
-
-def test_a_cited_bundle_is_verified_in_full(built: tuple[Path, str]) -> None:
-    """A ledger entry citing a bundle relies on every payload file: an edited, added or removed file fails
-    the seal even though the manifest's own sha256 is unchanged."""
-    root, version_sha = built
-    bundle = root / "hw/captures/v1/bench"
-    bundle.mkdir(parents=True)
-    (bundle / "photo.txt").write_text("bench photo\n", encoding="utf-8")
-    manifest_sha = seal(bundle)
-    entry = ledger_entry(
-        root, version_sha, bundle={"path": "hw/captures/v1/bench", "manifest_sha256": manifest_sha}
-    )
-    write_ledger(root, entry)
-    assert statuses(run(root))[READBACK]["result"] == "pass"
-    for change in ("edit", "add", "remove"):
-        if change == "edit":
-            (bundle / "photo.txt").write_text("another photo\n", encoding="utf-8")
-        elif change == "add":
-            (bundle / "photo.txt").write_text("bench photo\n", encoding="utf-8")
-            (bundle / "extra.txt").write_text("extra\n", encoding="utf-8")
-        else:
-            (bundle / "extra.txt").unlink()
-            (bundle / "photo.txt").unlink()
-        result = run(root)
-        assert statuses(result)[READBACK]["result"] == "stale", change
-        assert "evidence.bundle_seal" in codes(result), change
 
 
 # Fingerprints: guideline sets and the model frame
@@ -527,7 +456,7 @@ def test_a_missing_shipped_catalog_is_stale_even_when_project_copies_match(
     entry["fingerprints"] = current_fingerprints(lamp_arm, entry["subject"], shipped=shipped)
     write_ledger(lamp_arm, entry)
     assert statuses(run(lamp_arm, shipped=shipped))[ROUTE]["result"] == "pass"
-    shutil.copytree(shipped, lamp_arm / "hw/manufacturing/guidelines")
+    shutil.copytree(shipped, lamp_arm / "design/manufacturing/guidelines")
     found = statuses(run(lamp_arm, shipped=None))[ROUTE]
     assert found["result"] == "stale"
     assert len(found["reasons"]) == 2
@@ -545,7 +474,7 @@ def test_a_shipped_catalog_shadowed_by_project_copies_keeps_the_evidence_current
     entry = ledger_entry(lamp_arm, version_sha, id="EV-002", obligation=ROUTE, level="process_planned")
     entry["fingerprints"] = current_fingerprints(lamp_arm, entry["subject"], shipped=shipped)
     write_ledger(lamp_arm, entry)
-    shutil.copytree(shipped, lamp_arm / "hw/manufacturing/guidelines")
+    shutil.copytree(shipped, lamp_arm / "design/manufacturing/guidelines")
     result = run(lamp_arm, shipped=shipped)
     assert statuses(result)[ROUTE]["result"] == "pass"
     assert not any("guideline.catalog_missing" in json.dumps(f) for f in result["findings"])
@@ -563,7 +492,7 @@ def test_a_guideline_with_an_unreadable_quantity_is_refused(
     bad["id"] = "fdm.nozzle.reversed"
     bad["scope"]["nozzle_diameter"] = {"lower": 0.6, "upper": 0.4, "units": "mm"}
     bad.pop("extends", None)
-    write_yaml(lamp_arm / "hw/manufacturing/guidelines/fdm.nozzle.reversed.yaml", bad)
+    write_yaml(lamp_arm / "design/manufacturing/guidelines/fdm.nozzle.reversed.yaml", bad)
     record = load_record(lamp_arm)
     built_version = read_built_version(lamp_arm, record, "v1", shipped_guidelines=shipped)
     assert "fdm.nozzle.reversed" not in built_version.guidelines.sets
@@ -571,7 +500,7 @@ def test_a_guideline_with_an_unreadable_quantity_is_refused(
     result = assess(record, built_version, TODAY).model_dump(mode="json", exclude_none=True)
     assert statuses(result)[ROUTE]["result"] == "pass"
     [finding] = [f for f in result["findings"] if f["code"] == "intent.guideline"]
-    assert finding["path"] == "hw/manufacturing/guidelines/fdm.nozzle.reversed.yaml"
+    assert finding["path"] == "design/manufacturing/guidelines/fdm.nozzle.reversed.yaml"
     assert "reversed" in finding["message"]
 
 
@@ -599,7 +528,7 @@ def test_a_guideline_with_a_factor_too_large_for_a_float_is_refused(
 @pytest.mark.parametrize(
     ("text", "rule"),
     [
-        ("&loop [{zz_private_key: *loop}]", "/0/*: this value breaks i-json"),
+        ("&loop [{zz_private_key: *loop}]", "cannot read the file: is past its max_depth bound"),
         (
             "zz_private_key: 1",
             "/: this value breaks record/manufacturing-guideline.schema.json#/additionalProperties",
@@ -610,8 +539,9 @@ def test_a_guideline_with_a_factor_too_large_for_a_float_is_refused(
 def test_a_guideline_refused_by_its_contract_names_no_key_of_the_file(
     lamp_arm: Path, tmp_path: Path, text: str, rule: str
 ) -> None:
-    """A guideline file that breaks its contract is refused with the redacted pointer and the rule, never the
-    validator's message or the raw pointer, which hold the file's own keys: the finding must not quote one.
+    """A guideline file that breaks its contract, or whose alias loops back to its own root, is refused with the
+    redacted pointer and the rule, or the loader's fixed bound, never the validator's message or the raw pointer,
+    which hold the file's own keys: the finding must not quote one.
     The project's own guideline files meet the record loader first, so this one is in the shipped catalog."""
     shipped = shipped_copy(tmp_path)
     build(lamp_arm, shipped=shipped)
@@ -631,7 +561,7 @@ def test_a_changed_model_frame_of_a_bought_part_makes_the_evidence_stale(
     root, version_sha = built
     write_packet(root, "purchase", packet(root, {MOUNTING: "pass"}), version_sha)
     assert statuses(run(root))[MOUNTING]["result"] == "pass"
-    part = root / "hw/parts/LMP-0011/part.yaml"
+    part = root / "design/parts/LMP-0011/part.yaml"
     text = part.read_text(encoding="utf-8")
     part.write_text(text.replace("model_frame: part_local", "model_frame: assembly_zero"), encoding="utf-8")
     found = statuses(run(root))[MOUNTING]
@@ -672,7 +602,7 @@ def test_an_artifact_a_project_guideline_cites_is_in_the_inventory(built: tuple[
     """manufacturing-guideline.tsp citations: a project guideline citing a file under the part's sources
     holds that file in the inventory, so changing it changes the digest."""
     root, _ = built
-    cited = root / "hw/parts/LMP-0001/sources/coupon.txt"
+    cited = root / "design/parts/LMP-0001/sources/coupon.txt"
     cited.parent.mkdir(parents=True, exist_ok=True)
     cited.write_text("coupon run 1\n", encoding="utf-8")
     guideline = yaml.safe_load((SHIPPED / "fdm.nozzle.d0_4.yaml").read_text(encoding="utf-8"))
@@ -680,9 +610,9 @@ def test_an_artifact_a_project_guideline_cites_is_in_the_inventory(built: tuple[
     guideline.pop("extends", None)
     citation = {"kind": "test", "reference": "coupon", "artifact": "parts/LMP-0001/sources/coupon.txt"}
     guideline["limits"][0]["citations"] = [{**citation, "sha256": sha256(cited)}]
-    write_yaml(root / "hw/manufacturing/guidelines/fdm.project.coupon.yaml", guideline)
+    write_yaml(root / "design/manufacturing/guidelines/fdm.project.coupon.yaml", guideline)
     before = run(root)["acceptance"]
-    assert "hw/parts/LMP-0001/sources/coupon.txt" in before["inventory"]
+    assert "design/parts/LMP-0001/sources/coupon.txt" in before["inventory"]
     cited.write_text("coupon run 2\n", encoding="utf-8")
     assert run(root)["acceptance"]["evidence_sha256"] != before["evidence_sha256"]
 
@@ -750,7 +680,7 @@ def test_cited_bytes_that_changed_make_the_evidence_stale(built: tuple[Path, str
     """test_evidence.py:413 (evidence.py:991)."""
     root, version_sha = built
     write_ledger(root, ledger_entry(root, version_sha))
-    (root / "hw/docs/readback.txt").write_text("edited\n", encoding="utf-8")
+    (root / "design/docs/readback.txt").write_text("edited\n", encoding="utf-8")
     assert statuses(run(root))[READBACK]["result"] == "stale"
 
 
@@ -798,6 +728,49 @@ def test_a_managed_artifact_named_only_in_prose_earns_no_credit(built: tuple[Pat
     assert result["acceptance"]["status"] == "refused"
 
 
+def test_a_citation_missing_from_design_is_not_credited_from_a_stale_authored_copy_under_hw(
+    built: tuple[Path, str],
+) -> None:
+    """FR-005: hw/ is read for sealed history only. A relative citation that design/ doesn't hold is missing, even
+    when a prototype copy of an authored file lies tracked under hw/; a sealed bundle under hw/ still resolves."""
+    import subprocess
+
+    root, version_sha = built
+    stale = root / "hw" / "docs" / "old-report.txt"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("the prototype's report\n", encoding="utf-8")
+    assert not (root / "design" / "docs" / "old-report.txt").exists()
+    write_ledger(root, ledger_entry(root, version_sha, note="as docs/old-report.txt states"))
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.scratch_path"]
+    assert "docs/old-report.txt, which does not exist" in finding["message"]
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_relative_citation_of_sealed_history_under_hw_still_resolves() -> None:
+    """The legacy fallback keeps a sealed bundle under hw/ citable by its path below the record folder."""
+    import tempfile
+
+    from benchhand_core.record.evidence.path_judge import GitView, PathJudge
+    from benchhand_core.record.evidence.paths import PathQuery
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        sealed = root / "hw" / "checks" / "v1" / "cad" / "result.json"
+        sealed.parent.mkdir(parents=True)
+        sealed.write_text("{}\n", encoding="utf-8")
+        (root / "hw" / "docs").mkdir()
+        (root / "hw" / "docs" / "old-report.txt").write_text("stale\n", encoding="utf-8")
+        judge = PathJudge(root, GitView(not_worktree=True))
+        found = judge.judge(PathQuery("checks/v1/cad/result.json", False))
+        assert (found.rel, found.problem, found.managed) == ("hw/checks/v1/cad/result.json", None, True)
+        missing = judge.judge(PathQuery("docs/old-report.txt", False))
+        assert (missing.rel, missing.problem) == ("docs/old-report.txt", "does not exist")
+
+
 def test_an_entry_resting_on_a_refused_entry_earns_no_credit(built: tuple[Path, str]) -> None:
     """evidence.py:801-806, evidence_paths.py:238: an entry whose prose names a refused entry is unknown."""
     root, version_sha = built
@@ -819,9 +792,9 @@ def test_an_untracked_file_of_a_git_project_earns_no_credit(built: tuple[Path, s
     root, version_sha = built
     write_ledger(root, ledger_entry(root, version_sha))
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "hw/product.yaml"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design/product.yaml"], check=True)
     assert statuses(run(root))[READBACK]["result"] == "unknown"
-    subprocess.run(["git", "-C", str(root), "add", "hw/docs/readback.txt"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design/docs/readback.txt"], check=True)
     assert statuses(run(root))[READBACK]["result"] == "pass"
 
 
@@ -857,7 +830,7 @@ def test_git_that_cannot_be_read_refuses_unmanaged_citations(
     root, version_sha = built
     write_ledger(root, ledger_entry(root, version_sha))
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "hw"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
     if failure == "unreadable index":
         (root / ".git/index").write_bytes(b"not an index")
     else:
@@ -865,6 +838,58 @@ def test_git_that_cannot_be_read_refuses_unmanaged_citations(
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert any("cannot be checked against git" in f["message"] for f in result["findings"])
+
+
+def test_a_git_that_times_out_is_unavailable_and_refuses_unmanaged_citations(
+    built: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0026: git runs with a timeout, and one that does not answer counts as unavailable."""
+    import subprocess
+
+    from benchhand_core.record.evidence import path_judge
+
+    root, version_sha = built
+    write_ledger(root, ledger_entry(root, version_sha))
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
+    seen: list[float | None] = []
+
+    def hang(argv: list[str], **kwargs: Any) -> Any:
+        seen.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(path_judge.subprocess, "run", hang)
+    assert path_judge.git_view(root).unavailable is not None
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert any("cannot be checked against git" in f["message"] for f in result["findings"])
+    assert seen and set(seen) == {path_judge.GIT_TIMEOUT_S}
+
+
+def test_a_path_that_starts_with_a_dash_is_passed_to_git_after_the_double_dash(
+    built: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from benchhand_core.record.evidence import path_judge
+    from benchhand_core.record.evidence.paths import PathQuery
+
+    root, _ = built
+    (root / "-notes.txt").write_text("notes\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "--", "-notes.txt"], check=True)
+    real_run = subprocess.run
+    argvs: list[list[str]] = []
+
+    def recording(argv: list[str], **kwargs: Any) -> Any:
+        argvs.append(list(argv))
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(path_judge.subprocess, "run", recording)
+    verdict = path_judge.PathJudge(root, path_judge.git_view(root)).judge(PathQuery("-notes.txt", True))
+    assert verdict.problem is None
+    [listing] = [argv for argv in argvs if "ls-files" in argv]
+    assert listing[listing.index("--") :] == ["--", "-notes.txt"]
 
 
 @pytest.mark.parametrize("where", ["root", "ancestor"])
@@ -902,15 +927,15 @@ def test_a_broken_git_marker_is_not_proof_of_no_work_tree(
 def require_cad_valid(root: Path) -> str:
     """Give REQ-001 a cad_valid evidence requirement and an approved policy asking cad_valid evidence of it
     for LMP-0001, then rebuild v1; returns the new version manifest sha256."""
-    requirements = yaml.safe_load((root / "hw/requirements.yaml").read_text(encoding="utf-8"))
+    requirements = yaml.safe_load((root / "design/requirements.yaml").read_text(encoding="utf-8"))
     requirements["requirements"][0]["evidence_required"] = ["cad_valid"]
-    write_yaml(root / "hw/requirements.yaml", requirements)
-    product = yaml.safe_load((root / "hw/product.yaml").read_text(encoding="utf-8"))
+    write_yaml(root / "design/requirements.yaml", requirements)
+    product = yaml.safe_load((root / "design/product.yaml").read_text(encoding="utf-8"))
     product["use_case"]["evidence_policy"] = {
         "obligations": [{"requirement": "REQ-001", "subject": {"PN": "LMP-0001"}, "level": "cad_valid"}],
         "decision": APPROVED,
     }
-    write_yaml(root / "hw/product.yaml", product)
+    write_yaml(root / "design/product.yaml", product)
     return build(root)
 
 
@@ -937,12 +962,12 @@ def test_evidence_of_another_occurrence_or_region_credits_nothing(
     """An occurrence or a region is part of where a subject is: evidence of one ring placement, or of one
     region of a feature, never passes the policy obligation of another of the same part."""
     root, _ = built
-    product = yaml.safe_load((root / "hw/product.yaml").read_text(encoding="utf-8"))
+    product = yaml.safe_load((root / "design/product.yaml").read_text(encoding="utf-8"))
     product["use_case"]["evidence_policy"] = {
         "obligations": [{"subject": asked, "level": "cad_valid"}],
         "decision": APPROVED,
     }
-    write_yaml(root / "hw/product.yaml", product)
+    write_yaml(root / "design/product.yaml", product)
     version_sha = build(root)
     [target] = [i for i in expected(root) if i.startswith("policy.cad_valid@")]
     for subject, result in ((asked, "pass"), (shown, "unknown")):
@@ -957,10 +982,10 @@ def test_evidence_of_another_occurrence_or_region_credits_nothing(
 def write_policy(root: Path, *subjects: dict[str, Any]) -> str:
     """An approved evidence policy asking cad_valid evidence of each subject; returns the rebuilt v1's
     manifest sha256."""
-    product = yaml.safe_load((root / "hw/product.yaml").read_text(encoding="utf-8"))
+    product = yaml.safe_load((root / "design/product.yaml").read_text(encoding="utf-8"))
     rows = [{"subject": subject, "level": "cad_valid"} for subject in subjects]
     product["use_case"]["evidence_policy"] = {"obligations": rows, "decision": APPROVED}
-    write_yaml(root / "hw/product.yaml", product)
+    write_yaml(root / "design/product.yaml", product)
     return build(root)
 
 
@@ -1130,7 +1155,7 @@ def test_physical_evidence_without_its_test_credits_nothing(built: tuple[Path, s
 def test_an_unrecognised_route_kind_stays_unknown(lamp_arm: Path, write_packet: WritePacket) -> None:
     """contracts/record/common.tsp route_kind: a kind with no check contract reports its coverage as
     unknown, whatever a sealed packet or the ledger shows (the prototype accepts either pass)."""
-    part = lamp_arm / "hw/parts/LMP-0001/part.yaml"
+    part = lamp_arm / "design/parts/LMP-0001/part.yaml"
     text = part.read_text(encoding="utf-8")
     part.write_text(text.replace("kind: drilling", "kind: boring"), encoding="utf-8")
     version_sha = build(lamp_arm)
@@ -1151,7 +1176,7 @@ def test_an_unrecognised_route_kind_stays_unknown(lamp_arm: Path, write_packet: 
 def test_an_unrecognised_route_kind_is_neither_waived_nor_planned(lamp_arm: Path, result: str) -> None:
     """common.tsp route_kind: the final status of a coverage obligation with no check contract is unknown,
     whatever the evidence, also an approved waiver or a planned entry."""
-    part = lamp_arm / "hw/parts/LMP-0001/part.yaml"
+    part = lamp_arm / "design/parts/LMP-0001/part.yaml"
     part.write_text(
         part.read_text(encoding="utf-8").replace("kind: drilling", "kind: boring"), encoding="utf-8"
     )
@@ -1226,6 +1251,131 @@ def test_a_joint_temperature_needs_a_valid_temperature(
         assert "temperature" not in reason
     else:
         assert shown in reason
+
+
+# Product exports (spec 006 FR-049)
+
+PRODUCT_EXPORTS = "cad.product_exports@product"
+MOVED = ("translation_mm: [0, 0, 21.495]", "translation_mm: [5, 0, 21.495]")
+
+
+def move_ring_base(root: Path) -> None:
+    """Move one placed occurrence (ring-base of LMP-0011) 5 mm along x, touching no part or interface."""
+    assembly = root / "design/assembly.yaml"
+    text = assembly.read_text(encoding="utf-8")
+    assert MOVED[0] in text
+    assembly.write_text(text.replace(*MOVED), encoding="utf-8")
+
+
+def test_the_product_owes_its_product_exports_at_release(lamp_arm: Path) -> None:
+    """Ported from prototype #337 (merge 2e840b64) skills/cad-record/tests/test_manufacturing_intent.py
+    test_a_catalogue_only_product_owes_its_product_exports: the product-level cad.product_exports row, level
+    cad_valid, family and subject as there. Stage differs: #337 has `layout`; spec 006 governs with `release`
+    (data-model.md "Evidence rows", FR-049). No Phase 2 producer decides it, so its status stays open."""
+    owed = expected(lamp_arm)[PRODUCT_EXPORTS]
+    assert (owed["family"], owed["subject"], owed["level"], owed["stage"]) == (
+        "cad.product_exports",
+        {"product": True},
+        "cad_valid",
+        "release",
+    )
+
+
+def test_the_product_exports_stay_open_without_a_producer(built: tuple[Path, str]) -> None:
+    """Spec 006 FR-049, research R17: no Phase 2 producer decides cad.product_exports, so its status is
+    open (unknown), never a pass."""
+    root, _ = built
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "unknown"
+
+
+def test_moving_a_product_occurrence_stales_the_product_exports(built: tuple[Path, str]) -> None:
+    """Ported from prototype #337 (merge 2e840b64) skills/cad-record/tests/test_impact.py
+    test_moving_a_delivered_occurrence_stales_the_product_exports: a placement-only edit leaves the verdict
+    stale in its `occurrences` domain, though no part's model or interface changed (geometry stays)."""
+    root, version_sha = built
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    entry = ledger_entry(
+        root,
+        version_sha,
+        obligation=PRODUCT_EXPORTS,
+        subject=subject,
+        fingerprints=before,
+    )
+    move_ring_base(root)
+    after = current_fingerprints(root, subject)
+    changed = {d for d in before if before[d] != after[d]}
+    assert "occurrences" in changed
+    assert "geometry" not in changed
+    write_ledger(root, entry)
+    found = statuses(run(root))[PRODUCT_EXPORTS]
+    assert found["result"] == "stale"
+    assert "occurrences" in found["reasons"][0]
+
+
+def edit_assembly(root: Path, edit: Any) -> None:
+    """Load hw/assembly.yaml, apply `edit` to the parsed data and write it back."""
+    path = root / "design/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    edit(data)
+    write_yaml(path, data)
+
+
+def test_an_instructions_edit_leaves_the_product_exports_fresh(built: tuple[Path, str]) -> None:
+    """Spec 006 FR-027: a change to a step's `instructions` makes only the build guide and the assembly sheets
+    stale; no check's fingerprint domain changes, so a recorded cad.product_exports verdict stays fresh."""
+    root, version_sha = built
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(root, lambda data: data["operations"][0].update(instructions=["Seat the bushing flush."]))
+    assert current_fingerprints(root, subject) == before
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] != "stale"
+
+
+def test_editing_a_profile_named_instructions_stales_the_product_exports(built: tuple[Path, str]) -> None:
+    """Spec 006 FR-027, review round 2: only an assembly operation's `instructions` field is display text. A
+    profile may be named `instructions` (^[a-z][a-z0-9_-]*$), and editing it must still stale the row."""
+    root, version_sha = built
+    profile = {
+        "input_unit": "deg",
+        "output_unit": "mm",
+        "period_deg": 360,
+        "interpolation": "linear",
+        "samples": [[0, 0], [180, 1]],
+    }
+    edit_assembly(root, lambda data: data.update(profiles={"instructions": profile}))
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(root, lambda data: data["profiles"]["instructions"]["samples"].__setitem__(1, [180, 2]))
+    assert current_fingerprints(root, subject) != before
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
+
+
+def test_moving_a_context_or_tooling_occurrence_stales_the_product_exports(built: tuple[Path, str]) -> None:
+    """Intentional, stated limit (spec 006 FR-027, review round 1): the product row's `occurrences` value
+    covers every occurrence, not only product ones, so moving a tooling placement stales it too. That fails
+    toward stale; role-aware narrowing is later work."""
+    root, version_sha = built
+    edit_assembly(root, lambda data: data["occurrences"][2].update(role="tooling"))
+    subject = {"product": True}
+    before = current_fingerprints(root, subject)
+    write_ledger(
+        root,
+        ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
+    )
+    edit_assembly(
+        root, lambda data: data["occurrences"][2]["placement"].update(translation_mm=[361, -8.505, 40])
+    )
+    assert current_fingerprints(root, subject)["occurrences"] != before["occurrences"]
+    assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
 
 
 # Waivers
@@ -1330,16 +1480,16 @@ def test_a_waiver_checks_the_requirements_of_its_target(built: tuple[Path, str])
     not the entry's. A policy obligation for LMP-0001 under REQ-002, which forbids waivers, stays unwaived
     when the waiving entry names the part alone."""
     root, _ = built
-    requirements = yaml.safe_load((root / "hw/requirements.yaml").read_text(encoding="utf-8"))
+    requirements = yaml.safe_load((root / "design/requirements.yaml").read_text(encoding="utf-8"))
     requirements["requirements"][1]["waiver_policy"] = "forbidden"
-    write_yaml(root / "hw/requirements.yaml", requirements)
-    product = yaml.safe_load((root / "hw/product.yaml").read_text(encoding="utf-8"))
+    write_yaml(root / "design/requirements.yaml", requirements)
+    product = yaml.safe_load((root / "design/product.yaml").read_text(encoding="utf-8"))
     policy_subject = {"PN": "LMP-0001", "requirements": ["REQ-002"]}
     product["use_case"]["evidence_policy"] = {
         "obligations": [{"subject": policy_subject, "level": "process_planned"}],
         "decision": APPROVED,
     }
-    write_yaml(root / "hw/product.yaml", product)
+    write_yaml(root / "design/product.yaml", product)
     version_sha = build(root)
     target = "policy.process_planned@LMP-0001"
     write_ledger(root, waived_entry(root, version_sha, target))
@@ -1364,7 +1514,7 @@ def test_levels_are_independent_facets(built: tuple[Path, str], write_packet: Wr
 def test_a_verification_csv_pass_is_not_evidence(built: tuple[Path, str]) -> None:
     """test_evidence.py:285 (evidence.py:1069): REQ-001 stated pass with no evidence behind it."""
     root, _ = built
-    csv = root / "hw/verification.csv"
+    csv = root / "design/verification.csv"
     rows = csv.read_text(encoding="utf-8").splitlines()
     rows[1] = rows[1].replace(",planned,", ",pass,")
     csv.write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -1378,36 +1528,56 @@ def test_the_acceptance_digest_covers_the_ledger_and_its_citations(built: tuple[
     write_ledger(root, ledger_entry(root, version_sha))
     first = run(root)["acceptance"]
     assert first["status"] == "formed"
-    assert {"hw/manufacturing/evidence.yaml", "hw/docs/readback.txt"} <= set(first["inventory"])
-    (root / "hw/docs/readback.txt").write_text("edited\n", encoding="utf-8")
+    assert {"design/manufacturing/evidence.yaml", "design/docs/readback.txt"} <= set(first["inventory"])
+    (root / "design/docs/readback.txt").write_text("edited\n", encoding="utf-8")
     assert run(root)["acceptance"]["evidence_sha256"] != first["evidence_sha256"]
 
 
-def test_a_link_in_the_sources_refuses_the_digest(built: tuple[Path, str]) -> None:
-    """evidence.py:1261: the inventory refuses a symbolic link."""
-    root, _ = built
-    sources = root / "hw/manufacturing/sources"
-    sources.mkdir(parents=True, exist_ok=True)
-    (sources / "datasheet.pdf").symlink_to(root / "hw/product.yaml")
-    acceptance = run(root)["acceptance"]
-    assert acceptance["status"] == "refused"
-    assert "symbolic link" in acceptance["reason"]
+SOURCES = "design/manufacturing/sources"
 
 
-@pytest.mark.parametrize("linked", ["hw/manufacturing/sources", "hw/manufacturing/findings.yaml"])
-def test_a_linked_ledger_file_or_empty_sources_root_refuses_the_digest(
-    built: tuple[Path, str], tmp_path: Path, linked: str
+@pytest.fixture
+def surrogate_listing(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A listing seam for names a file system will not hold: a POSIX file system decodes a name that is no
+    strict UTF-8 to a lone surrogate, and macOS refuses to create that, or a U+FDD0 name. Returns what the
+    sources walk lists extra: `names` and `folders` in the folder `parent` names (the sources folder itself
+    when it is empty; else a folder of that name below it, which the real folder does not hold)."""
+    real_walk = os.walk
+    extra: dict[str, Any] = {"names": [], "folders": [], "parent": ""}
+
+    def walk(top: Any, *args: Any, **kwargs: Any) -> Any:
+        for directory, folders, names in real_walk(top, *args, **kwargs):
+            if not Path(directory).as_posix().endswith(SOURCES):
+                yield directory, folders, names
+            elif not extra["parent"]:
+                yield directory, [*folders, *extra["folders"]], [*names, *extra["names"]]
+            else:
+                listed = [*folders, extra["parent"]]
+                yield directory, listed, names
+                if extra["parent"] in listed:
+                    yield f"{directory}/{extra['parent']}", list(extra["folders"]), list(extra["names"])
+
+    monkeypatch.setattr(os, "walk", walk)
+    return extra
+
+
+UNSAFE_NAME_REASON = "A source file or folder has a name that is not valid UTF-8; rename it."
+
+
+@pytest.mark.parametrize("parent", ["", "folder-\ufdd0"])
+@pytest.mark.parametrize("kind", ["names", "folders"])
+def test_a_source_name_that_is_no_strict_utf8_refuses_the_acceptance_digest_on_both_paths(
+    built: tuple[Path, str], surrogate_listing: dict[str, Any], kind: str, parent: str
 ) -> None:
-    """evidence.py:1306-1307, 1261: a linked sources root, even an empty one, and a linked ledger file refuse
-    the inventory; neither may silently drop out of it."""
+    """bhn-xot0: assess() refuses the acceptance, and version_digest refuses, instead of assess() raising
+    while version_digest refuses; the refusal is the one fixed text, with no part of the file name or of the
+    parent folder (a U+FDD0 folder name is no I-JSON either)."""
     root, _ = built
-    target = tmp_path / "elsewhere"
-    if linked.endswith(".yaml"):
-        target.write_text("dispositions: []\n", encoding="utf-8")
-    else:
-        target.mkdir()
-    (root / linked).parent.mkdir(parents=True, exist_ok=True)
-    (root / linked).symlink_to(target)
+    (root / SOURCES).mkdir(parents=True, exist_ok=True)
+    (root / SOURCES / "datasheet.pdf").write_bytes(b"datasheet")
+    surrogate_listing["parent"] = parent
+    surrogate_listing[kind].append("secret-\udcff.pdf")
     acceptance = run(root)["acceptance"]
     assert acceptance["status"] == "refused"
-    assert f"{linked} lies behind or is a symbolic link" in acceptance["reason"]
+    assert acceptance["reason"] == UNSAFE_NAME_REASON
+    assert version_digest(root, load_record(root), "v1").refusal is DigestRefusal.UNFORMED

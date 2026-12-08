@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import os
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -29,7 +28,6 @@ from pydantic import BaseModel
 from benchhand_core.envelope.warm import (
     NO_PROVIDER_RAN as NO_PROVIDER_RAN,  # spec 008 owns it; steps import it here
 )
-from benchhand_core.files import FileIdentity, file_identity
 from benchhand_core.middleware.containment import (
     ContainedFile,
     InputOutsideRoots,
@@ -50,7 +48,6 @@ INPUT_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceInput"
 """The stamp's input entry in the contract, whose ``sha256`` rule an input's digest must meet."""
 _DIGEST_REFUSED = "A reported input's sha256 is not 64 lowercase hex digits."
 _DIGEST_MISMATCH = "A reported input's bytes don't match the sha256 expected of them."
-_IDENTITY_CHANGED = "A reported input is no longer the file read before the call."
 
 
 class InputDigestMismatch(Exception):
@@ -60,15 +57,6 @@ class InputDigestMismatch(Exception):
 
     def __init__(self) -> None:
         super().__init__(_DIGEST_MISMATCH)
-
-
-class InputIdentityChanged(Exception):
-    """The file ``ToolReport.pre_read_unchanged`` opened isn't the identity the caller's own read saw, so nothing
-    was registered: the caller reads the bytes again to vouch for them. Core gives it no finding code. Its message
-    is fixed and names no path (FR-066)."""
-
-    def __init__(self) -> None:
-        super().__init__(_IDENTITY_CHANGED)
 
 
 class CacheOutcome(StrEnum):
@@ -216,6 +204,9 @@ class ToolReport:
     """The ``chain.provenance.input_outside_roots`` finding of each refused input, which has no digest."""
     providers: list[str] = field(default_factory=list)
     """The registered name of each provider the body reported, in the order it reported them."""
+    unstampable: str | None = None
+    """Why no honest stamp can be built, set by the edge (a configuration file removed after it was loaded); the
+    provenance step then leaves the stamp out with ``chain.provenance.not_stamped`` (FR-034, FR-058)."""
     _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
 
     @property
@@ -293,26 +284,6 @@ class ToolReport:
             raise
         self._opened.append(ReportedInput(root=root, path=str(path), sha256=digest))
 
-    def pre_read_unchanged(self, path: str | PathLike[str], sha256: str, identity: FileIdentity) -> None:
-        """Report an input the edge read before the call at ``path``, as ``open_input`` takes it, with the
-        ``sha256`` of the bytes it read, when the file is still the one that read went through. The file is opened
-        once, inside an allowed root, and closed unread. The ``fstat`` of that descriptor must give ``identity``,
-        what ``file_identity`` gave of the descriptor of the edge's own read, and the input is registered under
-        the root and contained path that same open names, so a link is reported at its target and, where roots
-        nest, under the first that holds the file.
-
-        A different identity raises ``InputIdentityChanged`` and registers nothing: the caller reads the bytes
-        again to vouch for them. A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``; a
-        missing one raises ``FileNotFoundError``. A ``sha256`` that breaks the contract's pattern raises
-        ``ValueError`` with a fixed message before the file is opened."""
-        digest = _given_digest(None, sha256)
-        contained = self._open_contained(path)
-        with contained.handle as handle:
-            found = file_identity(os.fstat(handle.fileno()))
-        if found != identity:
-            raise InputIdentityChanged
-        self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
-
     def freeze(self) -> None:
         """Fix each opened input's digest at the bytes read through its handle so far."""
         self._opened = list(self.inputs)
@@ -345,11 +316,8 @@ class CallState:
 
     descriptor: ToolDescriptor | None
     """The tool's descriptor; None only on the ``chain.dispatch.unknown_tool`` refusal, on which no inbound step
-    and no body runs (FR-064)."""
-    unknown_tool_digest: str | None = None
-    """On the ``chain.dispatch.unknown_tool`` refusal only, the sha256 of the UTF-8 name the caller sent, which the
-    audit entry and the stamp carry in its place (FR-043, FR-049). The raw name never enters the call's state, so no
-    step can copy it (FR-066)."""
+    and no body runs (FR-064). The audit entry and the stamp then carry ``unknown_tool: true`` and no name
+    (FR-043, FR-066)."""
     context: CallContext
     facts: CallFacts = field(default_factory=CallFacts)
     """The chain's facts of the call, which no step changes."""

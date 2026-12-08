@@ -46,9 +46,9 @@ and `rfc8785` through `middleware.digest`, all already in core. No new dependenc
 `git -C` subprocess pattern of `record/evidence/path_judge.py` (research R11).
 
 **Storage**: the refresh writes `assessment` and `status` in `manufacturing/selection.yaml` through
-`record.store` (FR-004), holding 001's flow lock (see [Refresh cost and the write
+`record.store` (FR-004), holding the project lock (`.benchhand/lock`, 003 FR-069; the earlier flow lock `.benchhand/flow/.lock` is superseded by ADR-0026) (see [Refresh cost and the write
 boundary](#refresh-cost-and-the-write-boundary)). The recheck stamp is tool state at `.benchhand/recheck.json`,
-written under the same lock and atomic publish as `.benchhand/flow/` (D2). Nothing goes in
+written under the same project lock, with an atomic write (D2). Nothing goes in
 `state.sqlite`, and no cache is added: every result is recomputed from the record (constitution VI).
 
 **Testing**: pytest, with the kinds in `docs/testing.md`:
@@ -164,8 +164,9 @@ it, but its code doesn't depend on the engine (research R1).
 
 ## Contracts (TypeSpec under `contracts/`)
 
-Each new contract starts provisional at `0.1.0`, as spec 011's do, and goes to `1.0.0` when list item 24 binds the
-tools in Phase 3. The fields are in [data-model.md](data-model.md).
+Each new contract starts provisional at `0.1.0`, as spec 011's do, and stays at 0.x while benchhand is pre-release
+(ADR-0026, cut 13: a break bumps the minor version). *Superseded: the earlier plan promoted it to `1.0.0` when list
+item 24 bound the tools in Phase 3.* The fields are in [data-model.md](data-model.md).
 
 **New** (this spec):
 
@@ -204,7 +205,7 @@ edges between those tasks carry the order. A block that waits on another spec li
 | --- | --- | --- | --- |
 | **B1. Selection digest and currency fact** (first deliverable) | 2 | nothing: the canonical form is `fingerprints.digest`, on `main` (D4) | none. B1 lands on its own. Spec 001's contract task generates `SelectionFacts.current`, and 001's activation wiring waits on both B1 and that task (task-edge candidates from clarify Q5). |
 | **B2. Selection assessment and the occurrence resolver** | 2 | B1; spec 008's finding (on `main`) | none |
-| **B3. The refresh and the confirmation** | 2 | B2; `bhn-zu8y` (001 FR-061's lock span covers `manufacturing/selection.yaml`); `bhn-qnui` (the design-decision tool) for `confirm()`'s caller | Standalone, the refresh writes through `record.store` under the flow lock. **Swap**: bead `bhn-58gb` replaces 001's stub hook with this service. `confirm()` is tested directly, and its call from the tool is `STUB(bhn-qnui)` until that task lands. |
+| **B3. The refresh and the confirmation** | 2 | B2; `bhn-zu8y` (001 FR-061's lock span covers `manufacturing/selection.yaml`); `bhn-qnui` (the design-decision tool) for `confirm()`'s caller | Standalone, the refresh writes through `record.store` under the project lock. **Swap**: bead `bhn-58gb` replaces 001's stub hook with this service. `confirm()` is tested directly, and its call from the tool is `STUB(bhn-qnui)` until that task lands. |
 | **B4. Change impact** | 2 | B1; spec 003's sealed-version reader | The two sides read the legacy version folder through `read_snapshot` (`record/evidence/reader.py:268`). **Swap**: spec 003's snapshot reader, once it lands. |
 | **B5. What a change reopens** | 2 | B4; spec 001's `recheck_domains` field (D1) | B5 reads `recheck_domains` from a test flow until spec 001's contract task ships the field. **Swap**: the shipped `flow.yaml`. List item 16's affected-items rule reads the change set; it needs no stub here. |
 | **B6. Recheck stamp and verify** | 2 | B4; list item 16's transition field; spec 003 listing `recheck.json` in FR-003 (requested on `bhn-zmoz`) | Until the transition field lands, the stamp binds to the gate decision's id, gate and stage, which already identify the transition. **Swap**: add the transition when AP-2 lands. |
@@ -233,8 +234,9 @@ What each block holds:
   - a confirmed choice whose inputs changed gives `reopened` and no write (FR-002 to FR-004);
   - `confirm(decision, reviewed_sha256)`, which validates a confirmation made in chat as a design decision (D3;
     spec FR-046, FR-049 to FR-051). A matching digest confirms. A changed input gives `selection.confirm_stale`,
-    and an ineligible chosen candidate gives `selection.confirm_ineligible`. It validates under the flow lock
-    and gives the selection write. The decision and that write publish as one commit of 001's write boundary.
+    and an ineligible chosen candidate gives `selection.confirm_ineligible`. It validates under the project lock
+    (passed down when 001's boundary already holds it) and gives the selection write. The decision and that write publish
+    in one record transaction of 001's write boundary (001 FR-061; superseded by ADR-0026: the flow lock and the flow commit).
     Tests: a refusal leaves neither the decision nor the selection write behind; `report_sha256` from
     `selection.assess` equals the one `confirm()` recomputes (FR-050);
   - ported: `test_impact.py` `a_changed_selection_input_reopens_the_confirmed_choice`,
@@ -267,7 +269,7 @@ What each block holds:
 
 **Later phases, done by other specs over this one**:
 
-- **Phase 3, list item 24** registers the four tools from `registry.json`; the contracts go to `1.0.0`.
+- **Phase 3, list item 24** registers the four tools from `registry.json`, gated on the compatible contract version and not on `1.0.0` (ADR-0026, cut 13; the earlier promotion to `1.0.0` is superseded).
 - **Phase 3, the typed record operations spec (epic `bhn-32ac`)** owns the design-decision tool, task
   `bhn-qnui`, which calls `confirm()` (D3).
 - **Phase 4, release packaging** reads the carry-forward candidates and an approved disposition (IR-053).
@@ -277,7 +279,7 @@ What each block holds:
 | With | Interface | Direction |
 | --- | --- | --- |
 | Spec 001 | `FactReader.selection_current()` gives `SelectionFacts.current`; `layout_freeze` requires it | 013 produces, 001 owns the field and the requirement |
-| Spec 001 | `SelectionRefresh.plan()` and `apply()`, which the engine calls after the transition's commit is done, under the flow lock | 001 calls 013 |
+| Spec 001 | `SelectionRefresh.plan()` and `apply()`, which the engine calls after the transition's record transaction is done, under the project lock | 001 calls 013 |
 | Spec 001 | each stage's `recheck_domains` in `flow.yaml` (D1) | 013 reads 001 |
 | Spec 001 | `ChangeImpact.proposed_recheck_from`, which the engine applies at the next transition, lowering only, with a decision record | 001 reads 013 |
 | List item 16 | the change set, with each changed subject's domains and the additions | 16 reads 013 |
@@ -307,8 +309,8 @@ the digest to be written inside the transition's commit, so the plan keeps the t
 - **Measured, not assumed.** Both figures are estimates. The closing test measures the transition with and
   without a changed selection, and the phase doc reports them. If the refresh after a change crosses the host's
   synchronous budget, the plan returns to the owner. It doesn't turn the refresh into a job on its own.
-- **Inside the lock span.** The refresh writes only while it holds 001's advisory flock on
-  `.benchhand/flow/.lock`. It takes the lock for its own read-check-write, from reading `selection.yaml` through
+- **Inside the lock span.** The refresh writes only while it holds the project lock (`.benchhand/lock`; superseded by ADR-0026: it was 001's advisory flock on
+  `.benchhand/flow/.lock`). It takes the lock for its own read-check-write, from reading `selection.yaml` through
   the write, as 001 FR-061 ("One writer at a time") requires of in-process record tools that write a flow file.
   It never writes while it doesn't hold the lock, and it never writes into another call's commit. FR-061 lists
   `product.yaml`, `policy.yaml` and `decisions/` as the files those tools write. The plan asks spec 001 to add
@@ -320,7 +322,7 @@ No result changes. Two points were checked again:
 
 - **IV.** The domain-to-stage table is flow data in `flow.yaml`, each stage's `recheck_domains` (D1), and holds
   no condition, so ADR-0014's CEL rule doesn't apply to it.
-- **VI.** The refresh writes the record after a stage advance, under the flow lock. Its write holds only the
+- **VI.** The refresh writes the record after a stage advance, under the project lock. Its write holds only the
   `assessment` and `status` it computed from the record. It never creates `selection.yaml`.
 
 ## Rulings on the plan's decisions
@@ -335,7 +337,7 @@ All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the ow
     `.benchhand/`" (`specs/003-project-storage/spec.md:349`). FR-003 lists the places explicitly, and
     `recheck.json` isn't among them. A second cross-epic note on `bhn-zmoz` asks for a `docs(spec):` addition,
     and replaces the earlier `design/` request.
-  - The stamp is written under spec 001's advisory flock on `.benchhand/flow/.lock` (001 FR-061). A new stamp
+  - The stamp is written under the project lock (`.benchhand/lock`, 001 FR-061; superseded by ADR-0026: it was 001's advisory flock on `.benchhand/flow/.lock`). A new stamp
     goes to a temporary file and is renamed over `recheck.json` in one step (spec FR-045; review round 1).
   - Spec 003 FR-027 ignores everything under `.benchhand/` by default, so the stamp isn't in git. Verify reads
     the decision and the profile from the index or HEAD, and compares the stamp's `record_sha256` with the
@@ -346,7 +348,7 @@ All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the ow
   msg_01M8XRHT2A8SRRCYAV9NHSZ6HY; the plan's recommendation).
   - The user confirms in chat. The design-decision tool, task `bhn-qnui` under epic `bhn-32ac` (the typed record
     operations spec), passes the reviewed digest to this spec's `confirm()`. `confirm()` validates it under
-    the flow lock before anything is published. The decision and the selection write then publish together
+    the project lock before anything is written. The decision and the selection write then publish together
     through 001's write boundary, or neither does (spec FR-051). A cross-epic note on `bhn-qnui` asks for this.
   - Once confirmed, `SelectionFacts.current` is true, so `layout_freeze` isn't blocked by the selection. The gate
     packet still lists the change, which list item 16 owns.
@@ -359,7 +361,7 @@ All four were settled on 2026-12-03: D1, D2 and D4 by the lead, and D3 by the ow
   under spec 007's implement step and related to this spec. B1 doesn't wait on that merge.
 
 The lead also filed `bhn-zu8y`, "FR-061 lock span covers manufacturing/selection.yaml (013 refresh)", under spec
-001's implement step. B3 blocks on it, because the refresh writes `selection.yaml` under the flow lock. The edge
+001's implement step. B3 blocks on it, because the refresh writes `selection.yaml` under the project lock. The edge
 is filed at the tasks step.
 
 ## Review round 1

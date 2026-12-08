@@ -13,10 +13,16 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.models.record import assembly_schema
-from benchhand_core.record.finding import Severity
+from benchhand_core.record import documents
+from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Assembly
 from benchhand_core.record.rules import nesting
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError, Inventory, inventory
+from benchhand_core.record.rules.assembly import (
+    SUBASSEMBLY_DUPLICATE,
+    AssemblyTooLargeError,
+    Inventory,
+    inventory,
+)
 from benchhand_core.record.rules.nesting import CYCLE, FINAL_ASSEMBLY_REPEATED, PARENT_UNKNOWN, Nesting
 from benchhand_core.record.rules.pose import net_pose
 from benchhand_core.record.validate import validate
@@ -198,7 +204,7 @@ def test_a_record_past_the_size_budget_gets_no_nesting_and_no_nesting_finding() 
 
 
 def test_validate_reports_each_nesting_finding(lamp_arm: Path) -> None:
-    path = lamp_arm / "hw" / "assembly.yaml"
+    path = lamp_arm / "design" / "assembly.yaml"
     record = yaml.safe_load(path.read_text(encoding="utf-8"))
     record["subassemblies"][0]["parent"] = record["subassemblies"][0]["id"]
     record["subassemblies"][0]["final_assembly"] = True
@@ -229,7 +235,7 @@ def test_the_nesting_order_walks_roots_and_siblings_in_record_order_each_after_i
 
 def test_a_repeated_id_is_read_from_its_first_definition_for_placement_and_cycles() -> None:
     """`a` is a root; a second `a` names `b` as its parent. The first definition holds, so there's no cycle and
-    every member is placed, the second definition's too (bhn-6u25 owns refusing the repeat)."""
+    every member is placed, the second definition's too (the inventory refuses the repeat, bhn-6u25)."""
     record = {
         "subassemblies": [
             {"id": "a", "title": "a", "parts": ["LMP-0001"]},
@@ -252,6 +258,51 @@ def test_a_repeated_id_never_hides_a_second_cycle() -> None:
         ]
     }
     assert codes(record) == [(CYCLE, "/subassemblies/0/parent"), (CYCLE, "/subassemblies/1/parent")]
+
+
+def duplicates(record: dict[str, Any]) -> tuple[list[Finding], Inventory]:
+    assembly = Assembly.model_validate({"joints": [], **record})
+    built, findings = inventory(assembly, {})
+    return [finding for finding in findings if finding.code == SUBASSEMBLY_DUPLICATE], built
+
+
+def test_a_repeated_subassembly_id_is_one_error_at_the_repeat_and_refuses_the_inventory() -> None:
+    found, built = duplicates({"subassemblies": [subassembly("a"), subassembly("a")]})
+    assert [(f.pointer, f.severity) for f in found] == [("/subassemblies/1/id", Severity.error)]
+    assert built.refused
+
+
+def test_three_definitions_of_one_id_give_a_finding_at_the_second_and_third() -> None:
+    found, built = duplicates({"subassemblies": [subassembly("a"), subassembly("a"), subassembly("a")]})
+    assert [f.pointer for f in found] == ["/subassemblies/1/id", "/subassemblies/2/id"]
+    assert built.refused
+
+
+def test_distinct_subassembly_ids_pass() -> None:
+    found, built = duplicates({"subassemblies": [subassembly("a"), subassembly("b")]})
+    assert found == []
+    assert not built.refused
+
+
+def test_the_duplicate_message_quotes_no_id() -> None:
+    found, _ = duplicates({"subassemblies": [subassembly("zq-secret-id"), subassembly("zq-secret-id")]})
+    assert len(found) == 1
+    assert "zq-secret-id" not in found[0].message
+    assert found[0].subject is None
+
+
+def test_a_repeat_with_an_unknown_parent_gets_only_the_duplicate_finding_from_nesting() -> None:
+    record = {"subassemblies": [subassembly("a"), subassembly("a", parent="missing")]}
+    assert codes(record) == []
+
+
+def test_validate_reports_a_repeated_subassembly_id(lamp_arm: Path) -> None:
+    path = lamp_arm / documents.ASSEMBLY.path
+    record = yaml.safe_load(path.read_text(encoding="utf-8"))
+    record["subassemblies"].append(dict(record["subassemblies"][0]))
+    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
+    found = [f for f in validate(lamp_arm) if f.code == SUBASSEMBLY_DUPLICATE]
+    assert [f.pointer for f in found] == [f"/subassemblies/{len(record['subassemblies']) - 1}/id"]
 
 
 # --------------------------------------------------------------------------- net pose
@@ -319,7 +370,7 @@ def frame_findings(root: Path, carrier: dict[str, Any], base: dict[str, Any]) ->
     """Each `assembly.model_frame` finding's subject and message, once the lamp arm's base_sub (whose parts are
     modelled assembly_zero) nests in a new `carrier` that holds one part_local ring and takes `carrier`'s
     placement, and base_sub takes `base`."""
-    path = root / "hw" / "assembly.yaml"
+    path = root / "design" / "assembly.yaml"
     record = yaml.safe_load(path.read_text(encoding="utf-8"))
     base_sub, arm_sub = record["subassemblies"]
     arm_sub["occurrences"].remove("@ring-base")
@@ -373,7 +424,7 @@ def test_a_placement_with_no_rotation_axis_fails_the_check_closed(lamp_arm: Path
 def test_an_assembly_zero_part_in_a_self_loop_gets_only_the_cycle_finding(lamp_arm: Path) -> None:
     """base_sub nests in itself, so its assembly_zero parts have no composed placement; the cycle is the one
     fault, reported once (FR-026), and the inventory is still refused."""
-    path = lamp_arm / "hw" / "assembly.yaml"
+    path = lamp_arm / "design" / "assembly.yaml"
     record = yaml.safe_load(path.read_text(encoding="utf-8"))
     record["subassemblies"][0]["parent"] = record["subassemblies"][0]["id"]
     path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")

@@ -260,8 +260,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   `reference/skills/cad-record/tests/test_flow_profile_gate.py`. The cases that test a stage (`Gate`: "from specify
   on", "a build checks at layout") become spec 001 cases and are recorded so here. The `exits_2` case becomes a
   named-finding case (RULE-08). SC-001 counts both.
-- **Analyze (2026-11-28)**: `RecordTransaction` gains the writer lock, the journal and recovery of FR-081, and the
-  storage question asks spec 003's three-value choice (FR-087). A multi-file read checks a generation counter before
+- **Analyze (2026-11-28)**: `RecordTransaction` gains the journal and recovery of FR-081, under the project lock (003 FR-069; ADR-0026 replaced the writer lock), and the
+  storage question asks spec 003's three-value choice (FR-087). A multi-file read checks for an open journal and then a generation counter, which every journal retirement bumps, before
   and after, so it sees one committed state (FR-081; data-model.md, Consistent reads).
 
 ## R13. The annotation set
@@ -338,6 +338,8 @@ choices the spec leaves to the plan. Four of them wait on the owner (plan, Quest
   it lands.
 
 ## R18. Tunable limits (ADR-0024)
+
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-083. The file-read bounds are the fixed 4 MiB text cap, YAML depth 64 and 1,000 alias expansions, and the two count bounds are constants. The registry entries, the ceilings and the `project_may_raise` column below are history._
 
 - **Decision** (owner, 2026-11-29, Plannotator Inbox `msg_01M8KDKC7846J17BX5HXGJJ69C`): each limit below is a
   named entry in spec 009's limit registry (009 FR-071), a field of the `record` table in `benchhand.toml`. Its

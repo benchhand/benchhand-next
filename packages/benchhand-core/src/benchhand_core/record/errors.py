@@ -47,6 +47,24 @@ class RecordReadError(RecordError):
     code = "record.unreadable"
 
 
+class RecordTransactionError(RecordError):
+    """The record transaction state stops a read or a write (spec 005, FR-081): a transaction that is open or was
+    interrupted (`record.transaction_open`), a record that changed twice during a read (`record.read_inconsistent`),
+    a journal that can't be restored (`record.transaction_unrecoverable`), a journal whose targets were edited since
+    it was interrupted (`record.recovery_conflict`), a save whose commit sync failed
+    (`record.commit_unconfirmed`), or a save whose journal would pass its fixed cap
+    (`record.transaction_too_large`). A read that meets one reports it alone
+    and no validity. `cause`, when given, is the located error behind it, such as a refused restore target; its
+    findings follow this one's."""
+
+    def __init__(self, path: str, message: str, *, code: str, cause: RecordError | None = None) -> None:
+        super().__init__(path, message, code=code)
+        self.cause = cause
+
+    def findings(self) -> list[Finding]:
+        return [*super().findings(), *(self.cause.findings() if self.cause is not None else [])]
+
+
 @dataclass(frozen=True)
 class WorkLimit:
     """One of FR-041's work bounds: its registry entry (research R16), its value and what it counts, as its
@@ -148,34 +166,28 @@ class RecordRowWidthError(RecordError):
         ]
 
 
-# The keywords whose jsonschema message names only what the schema asks for, never a value from the instance:
-# `'x' is a required property` and `'b' is a dependency of 'a'`. Every other keyword's message quotes the
-# instance (`'…' does not match '^…'`, `'…' is not of type 'integer'`, `Additional properties are not allowed
-# ('…' was unexpected)`), so it is replaced by a fixed text (spec 005, FR-082). A violation without a schema
-# location carries one of benchhand_contracts' own fixed messages, such as the NaN refusal.
+# The keywords whose jsonschema message names only what the schema asks for: `'x' is a required property` and
+# `'b' is a dependency of 'a'`. Every other keyword's message can quote a whole object or array from the instance
+# (`{…} is not of type 'string'`), so it is replaced by a fixed text and the violation's capped scalar quote
+# (spec 005, FR-082). A violation without a schema location carries one of benchhand_contracts' own fixed
+# messages, such as the NaN refusal.
 _SCHEMA_ONLY_KEYWORDS = frozenset({"required", "dependentRequired"})
 _UNDECLARED_KEYWORDS = frozenset({"additionalProperties", "unevaluatedProperties"})
 
 
-class ValueFreeViolation(ContractViolation):
-    """A violation whose message the record service wrote, naming a column or a rule and quoting no value, so
-    `described` keeps it."""
-
-
 def described(violation: ContractViolation) -> str:
-    """`violation` as text that quotes no value of the instance, followed by the failing rule's location in the
-    contracts. A refusal or finding that leaves the process uses this, never `violation.message`."""
+    """`violation` as text, followed by the failing rule's location in the contracts: the rule, and the rejected
+    value when it is a scalar, cut to the quote bound (`ContractViolation.quote`). A refusal or finding that leaves
+    the process uses this, never `violation.message`."""
     keyword = violation.schema_path.rsplit("/", 1)[-1]
-    if (
-        isinstance(violation, ValueFreeViolation)
-        or not violation.schema_path
-        or keyword in _SCHEMA_ONLY_KEYWORDS
-    ):
+    if not violation.schema_path or keyword in _SCHEMA_ONLY_KEYWORDS:
         message = violation.message
     elif keyword in _UNDECLARED_KEYWORDS:
         message = "the object holds a property its contract doesn't declare"
     else:
         message = "the value doesn't match the field's rule"
+    if violation.quote is not None:
+        message = f"{message}: {violation.quote}"
     if len(message) > MESSAGE_LIMIT:
         message = message[: MESSAGE_LIMIT - 1] + "…"
     where = f" ({shown_location(violation.schema_path)})" if violation.schema_path else ""

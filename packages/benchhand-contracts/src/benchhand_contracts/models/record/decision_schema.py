@@ -19,7 +19,7 @@ class Channel(Enum):
 
 class Approval(ContractModel):
     """
-    Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words
+    Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030)
     """
 
     model_config = ConfigDict(
@@ -29,6 +29,10 @@ class Approval(ContractModel):
     channel: Channel
     by: Annotated[str | None, Field(min_length=1)] = None
     quote: Annotated[str | None, Field(min_length=1)] = None
+    manifest_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the sealed version manifest the approver saw
+    """
 
 
 class Status(Enum):
@@ -117,7 +121,7 @@ class MigratedGate(ContractModel):
 
 class GateDecision(ContractModel):
     """
-    A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
+    A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against design/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule
     """
 
     model_config = ConfigDict(
@@ -126,17 +130,17 @@ class GateDecision(ContractModel):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["gate"]
     title: Annotated[
         str,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ]
     """
-    One line of text
+    One line of text: at least one character that isn't whitespace, and no line break of any kind
     """
     date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
     status: Status
@@ -153,7 +157,7 @@ class GateDecision(ContractModel):
     The built version the gate decided on
     """
     evidence: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^hw/[^\\]+$")]] | None, Field(min_length=1)
+        list[Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]] | None, Field(min_length=1)
     ] = None
     """
     The result files the gate decided on
@@ -179,17 +183,17 @@ class DesignDecision(ContractModel):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["design"]
     title: Annotated[
         str,
         Field(
-            pattern="^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
         ),
     ]
     """
-    One line of text
+    One line of text: at least one character that isn't whitespace, and no line break of any kind
     """
     date: Annotated[str, Field(pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")]
     status: Status1
@@ -201,7 +205,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]
@@ -213,7 +217,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]
@@ -225,7 +229,7 @@ class DesignDecision(ContractModel):
             Annotated[
                 str,
                 StringConstraints(
-                    pattern=r"^[^\n]*[^\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][^\n]*$"
+                    pattern=r"^[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*[^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff][^\n\v\f\r\u001c-\u001e\u0085\u2028\u2029]*$"
                 ),
             ]
         ]
@@ -248,7 +252,7 @@ class DesignDecision(ContractModel):
     """
 
 
-class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1(GateDecision):
+class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1(GateDecision):
     """
     The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
     """
@@ -258,12 +262,12 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1(GateDecision):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["gate"]
 
 
-class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2(DesignDecision):
+class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2(DesignDecision):
     """
     The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
     """
@@ -273,20 +277,20 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2(DesignDecision):
     )
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     kind: Literal["design"]
 
 
-class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
+class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
     RootModel[
-        BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1
-        | BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2
+        BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1
+        | BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2
     ]
 ):
     root: Annotated[
-        BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd1
-        | BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd2,
+        BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1
+        | BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2,
         Field(
             discriminator="kind",
             examples=[
@@ -328,6 +332,22 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
                         "kind": "approach",
                         "version": "v3",
                         "basis": "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6",
+                    },
+                },
+                {
+                    "id": "DR-015",
+                    "kind": "gate",
+                    "title": "Design freeze of v3, on the manifest the owner saw",
+                    "date": "2026-11-27",
+                    "status": "approved",
+                    "gate": "design_freeze",
+                    "stage": "design_freeze",
+                    "version": "v3",
+                    "approval": {
+                        "channel": "app",
+                        "by": "A. Owner",
+                        "quote": "Freeze v3.",
+                        "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c",
                     },
                 },
                 {
@@ -380,7 +400,7 @@ class BenchhandDecisionRecordFrontMatterHwDecisionsDrSlugMd(
                     "decision_makers": ["the user"],
                 },
             ],
-            title="benchhand decision record front matter (hw/decisions/DR-###-<slug>.md)",
+            title="benchhand decision record front matter (design/decisions/DR-###-<slug>.md)",
         ),
     ]
     """

@@ -17,14 +17,25 @@ import signal
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
+from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES
 from benchhand_core.jobs.supervisor import SUPERVISOR_SCRIPT
 
 DEFAULT_GRACE_SECONDS = 2.0  # TERM to KILL
 _STOP_MARGIN_SECONDS = 5.0  # beyond the grace, for a stuck supervisor to end before it is killed
+
+
+@dataclass(frozen=True)
+class BoundedLog:
+    """Where a command's stdout and stderr go: `file`, which receives at most `max_bytes` bytes of it, then
+    the truncation line (FR-055). The command runs on past the bound."""
+
+    file: IO[bytes]
+    max_bytes: int = DEFAULT_LOG_MAX_BYTES
 
 
 class SupervisedProcess:
@@ -36,10 +47,10 @@ class SupervisedProcess:
         *,
         cwd: Path,
         env: Mapping[str, str],
-        output: IO[bytes],
+        output: BoundedLog,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
     ) -> None:
-        """Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`,
+        """The command's stdout and stderr go to `output` through the supervisor. Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`,
         for example FileNotFoundError or PermissionError."""
         require_posix()
         if not command:
@@ -58,12 +69,13 @@ class SupervisedProcess:
                     str(os.getpid()),
                     str(grace_seconds),
                     str(write_fd),
+                    str(output.max_bytes),
                     *command,
                 ],
                 cwd=cwd,
                 env=dict(env),
                 stdin=subprocess.DEVNULL,
-                stdout=output,
+                stdout=output.file,
                 stderr=subprocess.STDOUT,
                 pass_fds=(write_fd,),
                 start_new_session=True,

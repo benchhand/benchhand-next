@@ -111,11 +111,11 @@ This file already holds the lead's dispositions of producer findings, each bound
 
 - `disposition.status` gains `accepted_not_verified`. With it, `requirement`, `version`, the result `bundle`, `obligation` and `decision` are required, by a validation rule, and the named row's outcome must be `unknown`. A disposition with that status on a `pass` or a `fail` is refused (FR-071).
 - No failure ledger. The failed check result is the record of the failure, and a rerun publishes beside it (FR-017).
-- **Open.** The file name and its `hw/manufacturing/findings.yaml` path are narrower than their use, since access, motion and CAD findings go here too. Renaming either is a major bump, so it waits for a release boundary.
+- **Open.** The file name and its `design/manufacturing/findings.yaml` path are narrower than their use, since access, motion and CAD findings go here too. Renaming either is a major bump, so it waits for a release boundary.
 
 ### `contracts/record/trial.tsp`: new, 0.1.0, provisional
 
-- `hw/trials.yaml` holds `trials`, a list. Each trial has:
+- `design/trials.yaml` holds `trials`, a list. Each trial has:
   - `id`, `revision`, `version`, `specimen`, `requirement`;
   - `conditions`, `observed`;
   - `result`, which is `pass`, `fail` or `inconclusive`;
@@ -165,4 +165,4 @@ This file already holds the lead's dispositions of producer findings, each bound
 | `record/policy.tsp` | `auto` refused on all four commitment gates; `asks_user: true` per gate | planned 2.0.0 → 2.1.0, minor |
 | `record/decision.tsp` | commitment kind, scoped acceptance, confirmation | 1.0.0 → 1.1.0, minor |
 
-No change is major, and only `record/trial.tsp` adds a document to `hw/`.
+No change is major, and only `record/trial.tsp` adds a document to `design/`.

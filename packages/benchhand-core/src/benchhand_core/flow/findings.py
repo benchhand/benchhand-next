@@ -56,7 +56,6 @@ CONTRIBUTION_NO_STEP = "flow.load.contribution_no_step"
 LIMIT_EXCEEDED = "flow.load.limit_exceeded"
 TOO_MANY_ISSUES = "flow.load.too_many_issues"
 ALIAS_NOT_ALLOWED = "flow.load.alias_not_allowed"
-EVAL_LIMIT_EXCEEDED = "flow.eval.limit_exceeded"
 
 # flow/merge.py
 FIDELITY_OUT_OF_RANGE = "flow.merge.fidelity_out_of_range"
@@ -70,7 +69,6 @@ NO_VALUE = "flow.merge.no_value"
 SECTION_NOT_AVAILABLE = "flow.migration.not_available"
 PREVIEW_CHANGED = "flow.migration.preview_changed"
 OTHER_PROFILE = "flow.migration.other_profile"
-UNSETTLED = "flow.migration.unsettled"
 OTHER_PROJECT = "flow.migration.other_project"
 MOVED = "flow.migration.moved"
 TRACE_UNGATED = "flow.migration.trace_ungated"
@@ -81,6 +79,9 @@ NO_PROJECT = "flow.migration.no_project"
 # flow/boundary.py
 CONFLICT = "flow.write.conflict"
 MIGRATED_GATE = "flow.write.migrated_gate"
+LEGACY_UNRESOLVED = "flow.legacy_state_unresolved"
+LEGACY_SET_ASIDE = "flow.legacy_settled.set_aside"
+LEGACY_KEPT_SAVE = "flow.legacy_settled.kept_save"
 
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
@@ -143,7 +144,6 @@ SUMMARIES: Mapping[str, str] = {
     LIMIT_EXCEEDED: "the file is over a size or depth bound, so it isn't parsed",
     TOO_MANY_ISSUES: "more issues were found than one load reports",
     ALIAS_NOT_ALLOWED: "the file uses an alias to a collection, so it isn't parsed",
-    EVAL_LIMIT_EXCEEDED: "an activation list is over its bound, so the evaluation is refused",
     FIDELITY_OUT_OF_RANGE: "a fidelity list gave a value that isn't a fidelity",
     MERGE_FIDELITY_NONE: "a fidelity list gave the reserved no-match value where a fidelity is needed",
     DISPATCH_NO_HANDLER: "a dispatch list gave a handler id that no handler has",
@@ -153,7 +153,6 @@ SUMMARIES: Mapping[str, str] = {
     SECTION_NOT_AVAILABLE: "a section of the migration preview isn't available yet",
     PREVIEW_CHANGED: "the record changed after the preview",
     OTHER_PROFILE: "the record runs under a flow profile the migration doesn't move from",
-    UNSETTLED: "an earlier flow write isn't settled",
     OTHER_PROJECT: "the preview is of another project",
     MOVED: "the project folder was replaced while the call read it",
     TRACE_UNGATED: "a decision's prototype gate is on an edge the hybrid profile puts no gate on",
@@ -162,6 +161,9 @@ SUMMARIES: Mapping[str, str] = {
     NO_PROJECT: "the call names no project",
     CONFLICT: "a file changed or conflicts with the flow write",
     MIGRATED_GATE: "only record migrate writes a migrated_gate trace",
+    LEGACY_UNRESOLVED: "an earlier release's flow write can't be settled, so flow reads and writes are refused",
+    LEGACY_SET_ASIDE: "an earlier release's flow write left a set-aside copy that benchhand no longer reads",
+    LEGACY_KEPT_SAVE: "a save over an earlier release's flow write that never took effect stays",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",

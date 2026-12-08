@@ -62,13 +62,13 @@ class ObligationsView(ContractModel):
     """
     The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
-    requirements: requirements_schema.BenchhandRequirementsRecordHwRequirementsYaml | None = None
+    requirements: requirements_schema.BenchhandRequirementsRecordDesignRequirementsYaml | None = None
     """
-    hw/requirements.yaml, each requirement with its verification method. Absent until the document exists
+    design/requirements.yaml, each requirement with its verification method. Absent until the document exists
     """
-    verification: list[verification_row_schema.BenchhandVerificationMatrixRowHwVerificationCsv]
+    verification: list[verification_row_schema.BenchhandVerificationMatrixRowDesignVerificationCsv]
     """
-    The rows of hw/verification.csv. Empty until the document exists
+    The rows of design/verification.csv. Empty until the document exists
     """
 
 
@@ -142,7 +142,7 @@ class PacketsView(ContractModel):
     """
     packets: Annotated[
         list[
-            manufacturing_check_result_schema.BenchhandManufacturingIntentCheckResultResultJsonOfAHwChecksVSBundle
+            manufacturing_check_result_schema.BenchhandManufacturingIntentCheckResultResultJsonOfABenchhandSealedChecksVSBundle
         ],
         Field(max_length=3200),
     ]
@@ -198,7 +198,7 @@ class TrialsView(ContractModel):
     """
     trials: list[trial_schema.Trial]
     """
-    The trials of hw/trials.yaml, as the document holds them. Empty until the document exists
+    The trials of design/trials.yaml, as the document holds them. Empty until the document exists
     """
 
 
@@ -231,12 +231,12 @@ class RisksAndOptionsView(ContractModel):
     """
     The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
-    requirements: requirements_schema.BenchhandRequirementsRecordHwRequirementsYaml | None = None
+    requirements: requirements_schema.BenchhandRequirementsRecordDesignRequirementsYaml | None = None
     """
-    hw/requirements.yaml, each requirement with its risk. Absent until the document exists
+    design/requirements.yaml, each requirement with its risk. Absent until the document exists
     """
     selection: (
-        manufacturing_selection_schema.BenchhandMaterialProcessAndArchitectureSelectionHwManufacturingSelectionYaml
+        manufacturing_selection_schema.BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml
         | None
     ) = None
     """

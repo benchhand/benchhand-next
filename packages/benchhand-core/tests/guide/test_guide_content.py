@@ -6,8 +6,8 @@
 
 The guides sit beside the shipped flow, in flow/data/guides/, and flow.yaml names each by a path relative to itself.
 Each test reads the stages and roles from a loaded flow, never from flow.yaml by hand, and reads the guides as
-files. This unit covers four stages. The others skip through COVERED, and the later units add their files and
-extend that list.
+files. This unit covers nine stages. The others skip through COVERED, and the later unit adds its files and
+extends that list.
 """
 
 from __future__ import annotations
@@ -35,9 +35,26 @@ FIXTURE_FLOW = PROTOTYPE_FLOW / "flow.yaml"
 SHIPPED_FLOW = SHIPPED / "flow.yaml"
 
 STAGES = [stage.value for stage in Stage]
-COVERED = ("ground", "intent", "specify", "concept")
+COVERED = (
+    "ground",
+    "intent",
+    "specify",
+    "concept",
+    "analysis",
+    "critique",
+    "reconcile",
+    "design_freeze",
+    "release",
+)
+
+
+def guide_file(stage_name: str) -> str:
+    """The guide file of a stage: its id with hyphens, as design_freeze has design-freeze.md."""
+    return f"guides/{stage_name.replace('_', '-')}.md"
+
+
 GUIDE_PATHS = tuple(
-    f"packages/benchhand-core/src/benchhand_core/flow/data/guides/{stage}.md" for stage in COVERED
+    f"packages/benchhand-core/src/benchhand_core/flow/data/{guide_file(stage)}" for stage in COVERED
 )
 
 REQUIREMENTS = "https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json"
@@ -589,7 +606,8 @@ def test_a_guide_that_waits_for_approval_gives_the_path_for_a_gate_that_does_not
 
 
 @pytest.mark.parametrize(
-    ("stage_name", "anchor"), [("intent", "the-intent-gate"), ("concept", "the-variant-gate")]
+    ("stage_name", "anchor"),
+    [("intent", "the-intent-gate"), ("concept", "the-variant-gate"), ("analysis", "the-analysis-gate")],
 )
 def test_the_gate_section_gives_both_paths(
     stage_name: str, anchor: str, shipped_guides: dict[str, dict[str, str]]
@@ -630,5 +648,517 @@ def test_the_guides_name_no_removed_profile_field(
 
 def test_the_guide_paths_are_the_files_the_flow_names(shipped_guides: dict[str, dict[str, str]]) -> None:
     paths = [shipped_guides[name]["lead"].partition("#")[0] for name in COVERED]
-    assert paths == [f"guides/{name}.md" for name in COVERED]
+    assert paths == [guide_file(name) for name in COVERED]
     assert all((REPOSITORY / path).is_file() for path in GUIDE_PATHS)
+
+
+def test_all_stages_have_guides(shipped_guides: dict[str, dict[str, str]]) -> None:
+    """SC-005, content part: the shipped flow names a lead guide for each of the 13 stages, and a file exists for each
+    covered stage. A later unit adds the other stages' files and names them in COVERED; until then those files are
+    the only ones missing."""
+    assert len(STAGES) == 13
+    assert set(shipped_guides) == set(STAGES)
+    missing = [
+        name for name in STAGES if not (SHIPPED / shipped_guides[name]["lead"].partition("#")[0]).is_file()
+    ]
+    assert missing == [name for name in STAGES if name not in COVERED]
+
+
+def test_every_role_the_flow_names_has_a_fragment(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    fragments = rendered_fragments(SHIPPED, shipped_guides, COVERED)
+    assert {"analysis/cad-analyst", "critique/cad-mech-reviewer", "critique/cad-dfm-reviewer"} <= set(
+        fragments
+    )
+    assert [name for name, text in fragments.items() if not text.strip()] == []
+
+
+# --- the tool notes and the no-project guide (FR-020, FR-032, FR-018; research R15) ----------------------------------
+
+OPEN_PROJECT = SHIPPED / "guides" / "open-project.md"
+CATALOGUE = REPOSITORY / "docs" / "architecture" / "capabilities.yaml"
+TOOL_NOTES = SHIPPED / "guides" / "tools.md"
+CHECKS_BY_ITERATION = PROTOTYPE_FLOW / "checks-by-iteration.celpolicy"
+# What a rule's output holds besides check ids: a stage or a role compared with a literal, and a stage list.
+NOT_CHECK_IDS = (
+    re.compile(r'\.entries\["[^"]*"\]'),
+    re.compile(r'==\s*"[^"]*"'),
+    re.compile(r"\bin \[[^\]]*\]"),
+)
+# The prototype's check ids the stub rule list selects, by the catalogue tool that replaces each (capabilities.yaml,
+# `replaces`). An id that is no key is its own catalogue name, as fits.stackup and recheck.stamp are.
+# STUB(bhn-6dy): spec 002's rule list names catalogue tools itself.
+CATALOGUE_NAME_OF_CHECK = {
+    "validate": "record.validate",
+    "validate.result": "record.validate",
+    "build": "model.build",
+    "scratch.build": "work.build",
+    "evidence.check": "evidence.assess",
+    "evidence.check_scratch": "evidence.assess",
+    "evidence.check_stage": "evidence.assess",
+    "evidence.check_stage_after_advance": "evidence.assess",
+    "form_check.unit": "checks.form",
+    "form_check.changed": "checks.form",
+    "form_check.due": "checks.form",
+    "form_check.result": "checks.form",
+    "sweep.full": "motion.sweep",
+    "sweep.smoke_changed": "motion.sweep",
+    "sweep.smoke_result": "motion.sweep",
+    "motion.default_render": "motion.render",
+    "motion.default_render_result": "motion.render",
+    "fea.all_cases": "fea.static",
+    "fea.smoke_coarse": "fea.static",
+    "fea.stale_cases": "fea.static",
+    "render.views": "render.product",
+    "render.visibility": "render.product",
+    "render.visibility_result": "render.product",
+    "build_guide": "docset.build",
+    "release.seal": "release.package",
+}
+LISTED_TOOL = re.compile(r"^- `([^`]+)`$", re.MULTILINE)
+
+
+@pytest.fixture(scope="module")
+def catalogue_tools() -> set[str]:
+    """The names of the catalogue's tools that are not dropped."""
+    tools = parse_yaml(CATALOGUE.read_text(encoding="utf-8"))["tools"]
+    return {tool["name"] for tool in tools if tool["status"] != "dropped"}
+
+
+def selectable_checks() -> set[str]:
+    """The catalogue name of every check the checks-by-iteration rule list can select, read from the rule list's
+    outputs."""
+    # STUB(bhn-6dy): the prototype's rule list stands in for spec 002's, as in stage_guides.
+    rule_list = parse_yaml(CHECKS_BY_ITERATION.read_text(encoding="utf-8"))
+    ids: set[str] = set()
+    for rule in rule_list["rule"]["match"]:
+        output = rule["output"]
+        for pattern in NOT_CHECK_IDS:
+            output = pattern.sub("", output)
+        ids.update(re.findall(r'"([^"]+)"', output))
+    return {CATALOGUE_NAME_OF_CHECK.get(check, check) for check in ids}
+
+
+def listed_tools(text: str) -> list[str]:
+    """The tools a guide lists: the bullets under its Tools heading."""
+    return LISTED_TOOL.findall(section(text, "tools") or "")
+
+
+def tool_notes(text: str) -> dict[str, str]:
+    """Each note of tools.md by its tool name: the body under a level-two heading."""
+    return {
+        heading.text: (section(text, slug(heading.text)) or "")
+        for heading in headings(text)
+        if heading.level == 2
+    }
+
+
+def tool_problems(
+    text: str, name: str, notes: Mapping[str, str], checks: set[str], known: set[str]
+) -> list[str]:
+    """What is wrong with the tools a guide lists: no note, no catalogue entry, or a check the rule list selects."""
+    problems: list[str] = []
+    for tool in listed_tools(text):
+        if not notes.get(tool, "").strip():
+            problems.append(f"{name}: {tool} has no note in tools.md")
+        if tool not in known:
+            problems.append(f"{name}: {tool} is no tool of the catalogue")
+        if tool in checks:
+            problems.append(f"{name}: {tool} is a check the rule list selects, so the guide does not list it")
+    return problems
+
+
+def rendered_fragments(
+    root: Path, guides: Mapping[str, Mapping[str, str]], stage_names: tuple[str, ...]
+) -> dict[str, str]:
+    """The text each guide reference of the given stages renders, by `stage/role`: the section under its anchor, ending
+    at the next heading of the same or a higher level, or the whole file without an anchor (research R15)."""
+    fragments: dict[str, str] = {}
+    for name in stage_names:
+        for role, reference in guides[name].items():
+            path, _, anchor = reference.partition("#")
+            text = (root / path).read_text(encoding="utf-8")
+            fragments[f"{name}/{role}"] = (section(text, anchor) or "") if anchor else text
+    return fragments
+
+
+def fragment_tool_problems(
+    fragments: Mapping[str, str], notes: Mapping[str, str], checks: set[str], known: set[str]
+) -> list[str]:
+    """What is wrong with the tools each fragment lists: it lists none, or `tool_problems`."""
+    problems: list[str] = []
+    for name, text in fragments.items():
+        if not listed_tools(text):
+            problems.append(f"{name}: the fragment lists no tools")
+        problems += tool_problems(text, name, notes, checks, known)
+    return problems
+
+
+def test_every_rendered_fragment_lists_tools_with_notes_and_none_is_a_rule_list_check(
+    shipped_guides: dict[str, dict[str, str]], catalogue_tools: set[str]
+) -> None:
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    fragments = rendered_fragments(SHIPPED, shipped_guides, COVERED)
+    assert "concept/cad-concept-designer" in fragments
+    problems = fragment_tool_problems(fragments, notes, selectable_checks(), catalogue_tools)
+    assert problems == []
+
+
+def test_the_open_project_guide_lists_tools_with_notes(catalogue_tools: set[str]) -> None:
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    text = OPEN_PROJECT.read_text(encoding="utf-8")
+    assert listed_tools(text) != []
+    assert tool_problems(text, "open-project", notes, selectable_checks(), catalogue_tools) == []
+
+
+def test_the_variant_unit_lists_its_own_scene_tools_only(shipped_guides: dict[str, dict[str, str]]) -> None:
+    unit = rendered_fragments(SHIPPED, shipped_guides, ("concept",))["concept/cad-concept-designer"]
+    tools = listed_tools(unit)
+    assert tools != []
+    assert all(tool.startswith("concept.") for tool in tools), tools
+    lead = rendered_fragments(SHIPPED, shipped_guides, ("concept",))["concept/lead"]
+    assert {"flow.transition", "flow.gate_packet", "record.write_decision"} <= set(listed_tools(lead))
+    assert "layout.from_concept" not in listed_tools(lead)
+    assert {"preview.serve", "preview.stop"} <= set(listed_tools(lead))
+
+
+def test_a_fragment_without_its_own_tools_list_fails(
+    tmp_path: Path, shipped_guides: dict[str, dict[str, str]], catalogue_tools: set[str]
+) -> None:
+    """A file-wide read finds the trailing list for the variant unit too; the fragment read does not."""
+    copy = tmp_path / "flow"
+    shutil.copytree(SHIPPED / "guides", copy / "guides")
+    concept = copy / "guides" / "concept.md"
+    text = concept.read_text(encoding="utf-8")
+    unit_tools = "### Tools\n\n- `concept.add_variant`\n- `concept.set_primitive`\n- `concept.check`\n"
+    assert unit_tools in text
+    concept.write_text(text.replace(unit_tools, ""), encoding="utf-8")
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    fragments = rendered_fragments(copy, shipped_guides, ("concept",))
+    problems = fragment_tool_problems(fragments, notes, selectable_checks(), catalogue_tools)
+    assert problems == ["concept/cad-concept-designer: the fragment lists no tools"]
+
+
+def test_the_tool_notes_are_catalogue_tools_with_text(catalogue_tools: set[str]) -> None:
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    assert notes != {}
+    assert sorted(set(notes) - catalogue_tools) == []
+    assert [name for name, note in notes.items() if not note.strip()] == []
+
+
+def test_the_tool_notes_name_each_tool_once() -> None:
+    names = [
+        heading.text for heading in headings(TOOL_NOTES.read_text(encoding="utf-8")) if heading.level == 2
+    ]
+    assert len(names) == len(set(names))
+
+
+def test_the_rule_list_selects_checks_by_their_catalogue_names(catalogue_tools: set[str]) -> None:
+    assert {"record.validate", "fits.stackup", "recheck.stamp"} <= selectable_checks()
+    assert "validate" not in selectable_checks()
+    assert set(CATALOGUE_NAME_OF_CHECK.values()) <= catalogue_tools
+    assert "layout" not in selectable_checks()
+    assert "cad-analyst" not in selectable_checks()
+
+
+def test_a_guide_that_lists_the_validate_check_under_its_catalogue_name_fails(
+    catalogue_tools: set[str],
+) -> None:
+    guide = "# Probe\n\n## Tools\n\n- `record.validate`\n"
+    notes = {"record.validate": "Use it after you change the record."}
+    assert tool_problems(guide, "probe", notes, selectable_checks(), catalogue_tools) == [
+        "probe: record.validate is a check the rule list selects, so the guide does not list it"
+    ]
+
+
+def test_the_tool_checks_can_fail() -> None:
+    notes = {"record.read": "Use it to read the record."}
+    guide = "# Probe\n\n## Tools\n\n- `record.read`\n- `record.add_part`\n- `fits.stackup`\n"
+    problems = tool_problems(guide, "probe", notes, {"fits.stackup"}, {"record.read", "fits.stackup"})
+    assert problems == [
+        "probe: record.add_part has no note in tools.md",
+        "probe: record.add_part is no tool of the catalogue",
+        "probe: fits.stackup has no note in tools.md",
+        "probe: fits.stackup is a check the rule list selects, so the guide does not list it",
+    ]
+
+
+def test_the_no_project_guide_opens_with_the_project_open_call() -> None:
+    text = OPEN_PROJECT.read_text(encoding="utf-8")
+    assert first_paragraph(text).startswith("Goal: ")
+    steps = numbered(section(text, "steps") or "")
+    assert steps != []
+    assert "`project.open`" in steps[0][1]
+    assert "project.open" in listed_tools(text)
+
+
+def test_the_no_project_guide_gives_the_bind_and_create_steps() -> None:
+    """Spec 014 FR-027 and FR-028: an empty call reports the binding, an explicit bind needs an absolute folder, and
+    a folder with no project gets the create action or the statement that creating is not available."""
+    text = one_line(OPEN_PROJECT.read_text(encoding="utf-8"))
+    assert re.search(r"no arguments\. It reports the project", text)
+    steps = [
+        one_line(step)
+        for _, step in numbered(section(OPEN_PROJECT.read_text(encoding="utf-8"), "steps") or "")
+    ]
+    bind = next(index for index, step in enumerate(steps) if "the folder for a new one" in step)
+    assert "Call `project.open` again with that path" in steps[bind]
+    # The create fallback comes only after an explicit bind of the intended folder was refused.
+    create = next(
+        index for index, step in enumerate(steps) if "creating a project is not available yet" in step
+    )
+    assert create > bind
+    assert re.search(
+        r"Follow the create action when that refusal offers one\. Only when it offers none", steps[create]
+    )
+    assert "no arguments. It reports the project" in text
+
+
+def test_the_gate_decision_is_recorded_by_the_transition_not_by_write_decision() -> None:
+    """Flow contract, "Gate decisions": flow.transition takes the approval and writes the gate decision itself."""
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    transition = one_line(notes["flow.transition"])
+    assert "pass the user's approval" in transition
+    assert "records the gate decision itself" in transition
+    assert "and the decision is recorded" not in transition
+    write_decision = one_line(notes["record.write_decision"])
+    assert "design decision" in write_decision
+    assert "Do not use it to record a gate approval" in write_decision
+
+
+@pytest.mark.parametrize("guide", ["intent.md", "concept.md"])
+def test_a_stage_guide_has_the_gate_recorded_by_the_transition_after_its_inputs(guide: str) -> None:
+    """Flow contract, "Gate decisions", and flow.yaml's gate requirements: a stage guide doesn't tell the agent to
+    record the gate decision itself, and it calls flow.transition only after the inputs the gate needs (the
+    selection decision in INTENT, the checked handoff in CONCEPT)."""
+    text = one_line((SHIPPED / "guides" / guide).read_text(encoding="utf-8"))
+    assert "record the confirmation and the approval decision" not in text
+    assert "After the decision is recorded" not in text
+    if guide == "intent.md":
+        # Spec 013: the user chooses the route, so the selection is recorded only after the explicit approval.
+        approves = text.index("Only after the user explicitly approves, record the selection decision")
+        assert text.index("ask the user to choose a route") < approves < text.index("`flow.transition`")
+    else:
+        assert text.index("export the handoff for layout and check it") < text.index("`flow.transition`")
+
+
+# --- the gate order of the analysis, critique, reconcile, design-freeze and release guides ---------------------------
+
+# Flow contract, "Gate decisions": flow.transition records the gate decision itself, and flow.yaml's requirements need
+# the gate's inputs before it: the full check and the user's answer for the analysis gate, the dispositions for the
+# edge out of reconcile, the evidence digest and the sealed version for the design freeze, the frozen version and the
+# user's answer for the release gate.
+NEW_GUIDES = ("analysis", "critique", "reconcile", "design_freeze", "release")
+
+
+def lead_prose(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
+    """One line of the prose of the stage's `lead` fragment, as the loaded flow resolves it and without its Tools
+    list, so that a tool named in a step is the first mention."""
+    fragment = rendered_fragments(SHIPPED, guides, (stage_name,))[f"{stage_name}/lead"]
+    return one_line(fragment).partition(" Tools - ")[0]
+
+
+@pytest.mark.parametrize("stage_name", NEW_GUIDES)
+def test_a_new_guide_leaves_the_gate_decision_to_the_transition(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    text = lead_prose(shipped_guides, stage_name)
+    assert "record the confirmation and the approval decision" not in text
+    assert "After the decision is recorded" not in text
+    assert "record the gate decision yourself" not in text
+
+
+def test_the_analysis_guide_passes_the_provisional_gate_after_the_fast_checks_and_asks_before_the_human_step(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "analysis")
+    fast = text.index("Run the fast checks of the version with `checks.run`")
+    provisional = text.index("call `flow.transition` with the version")
+    full = text.index("Run the full check on the same version")
+    asks = text.index("ask the user to approve the analysis")
+    human = text.index("Call `flow.transition` with the approval")
+    assert fast < provisional < full < asks < human
+
+
+def test_the_analysis_guide_needs_the_interval_acceptance_in_every_approval_mode(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """flow.yaml: the human step needs a same-version decision that accepts the unproved intervals, whatever the
+    policy mode is (`policy.mode == "auto" || ...` covers the approval only). The gate stays pending until a finer
+    sweep clears them or the user accepts them, and the decision is recorded after the user answers. The engine
+    supplies its citation (docs/contract/flow.md, "Gate decisions"), so the approval does not carry it."""
+    text = lead_prose(shipped_guides, "analysis")
+    assert (
+        "the gate stays pending until a finer sweep clears them or the user explicitly accepts them" in text
+    )
+    assert "This holds in every approval mode, also when the gate does not ask the user to approve" in text
+    # The old text asked about the intervals only "if the gate asks you to check with the user".
+    assert "If the gate asks you to check with the user, ask which" not in text
+    asks = text.index("Ask the user which")
+    answered = text.index("Only after the user has answered")
+    records = text.index("record a design decision on the same version that accepts the unproved intervals")
+    assert asks < answered < records < text.index("The flow finds that decision in the record")
+    assert "cite it in the approval" not in text
+    assert "so do not put it in the approval" in text
+    # The no-ask transition follows flow.yaml's either/or: no unproved interval, or a same-version acceptance.
+    no_ask = text[text.index("If the gate does not ask, make the transition yourself") :]
+    assert "no interval is left unproved or unaccepted" not in no_ask
+    assert re.search(
+        r"either no interval is left unproved or the user accepted the unproved intervals in a design decision on the"
+        r" same version",
+        no_ask,
+    )
+
+
+def test_the_release_guide_lists_the_check_runner_it_calls(shipped_guides: dict[str, dict[str, str]]) -> None:
+    """Research R15: the structured tool list comes from the Tools section, not the step prose, so a tool the
+    release steps call is listed there."""
+    fragment = rendered_fragments(SHIPPED, shipped_guides, ("release",))["release/lead"]
+    assert "checks.run" in listed_tools(fragment)
+
+
+def test_the_critique_guide_moves_on_only_when_both_verdicts_are_in(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "critique")
+    assert text.index("When both verdicts are in, call `flow.transition`") > text.index(
+        "Keep the verdict of each reviewer"
+    )
+
+
+def test_the_reconcile_guide_writes_and_stages_the_dispositions_before_it_stamps_and_verifies(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """Spec 013 FR-032 to FR-035: the stamp binds the staged record tree and verify judges that same tree, so a
+    disposition written after the check is not covered by it."""
+    text = lead_prose(shipped_guides, "reconcile")
+    dispositions = text.index("Record a disposition for each finding")
+    staged = text.index("Finish and stage every record write first: the dispositions and their decisions")
+    stamp = text.index("stamp the record with the recheck stamp through `checks.run`")
+    verify = text.index("`recheck.verify`")
+    transition = text.index("Call `flow.transition` to move to the design freeze")
+    assert dispositions < staged < stamp < verify < transition
+    assert "Before you commit a change to the record, run `recheck.verify`" not in text
+    assert text.index("ask the user first, and record the decision with the user's words only after") > 0
+
+
+def test_the_reconcile_guide_gives_the_waiver_and_the_unknown_acceptance_their_own_inputs(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """common.tsp `waiver`: an expiry or the change that ends it. Spec 001 FR-071: accepted_not_verified applies to
+    one unknown result row, not to a finding, and needs an owner decision scoped to the row."""
+    text = lead_prose(shipped_guides, "reconcile")
+    assert (
+        "`accepted_waiver` needs a decision and the waiver's subject, criterion, operating envelope" in text
+    )
+    assert "It also needs an expiry or the change that ends it" in text
+    unknown = text[text.index("Accept an unknown result as it stands") : text.index("When both reviews")]
+    assert "is no finding disposition" in unknown
+    assert "one result row whose outcome is unknown" in unknown
+    assert (
+        "scope names the same requirement, version, obligation and bundle, "
+        "and the identity of the bundle's current result" in unknown
+    )
+    assert "`accepted_not_verified` accepts one unknown result as it stands" not in text
+
+
+def test_the_reconcile_guide_has_an_empty_findings_list_recorded_when_both_reviews_are_clean(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """flow.yaml, edge reconcile -> design_freeze: `has(critique.findings)` fails for a missing wrapper."""
+    text = lead_prose(shipped_guides, "reconcile")
+    assert "When both reviews returned no findings, record an explicit empty findings list" in text
+    assert text.index("record an explicit empty findings list") < text.index(
+        "Call `flow.transition` to move to the design freeze"
+    )
+
+
+def test_the_design_freeze_guide_seals_binds_the_evidence_and_digests_before_it_asks(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """Spec 007 FR-044: the digest refuses an unsealed version and, without a version, takes the latest seal. So the
+    freeze seals first, binds the required evidence to that seal, digests it by version, and only then asks."""
+    text = lead_prose(shipped_guides, "design_freeze")
+    seal = text.index("`version.seal`")
+    bound = text.index("Bind the required evidence to that exact seal")
+    digest = text.index("`evidence.digest`")
+    packet = text.index("`flow.gate_packet`")
+    asks = text.index("Ask the user to approve the freeze")
+    transition = text.index("`flow.transition`")
+    assert seal < bound < digest < packet < asks < transition
+    assert "naming the sealed version" in text[bound:digest]
+    # FR-044: without a named version the digest takes the latest seal, so the digest step itself names it.
+    assert "naming the same sealed version" in text[digest:packet]
+    assert "Only after the user explicitly approves" in text
+
+
+def test_the_release_guide_asks_before_the_transition_and_runs_the_release_checks_after_it(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "release")
+    packet = text.index("`flow.gate_packet`")
+    asks = text.index("Ask the user to approve the release")
+    transition = text.index("`flow.transition`")
+    after = text.index("After the approval, run `checks.run` for the frozen version")
+    assert packet < asks < transition < after
+    assert "Only after the user explicitly approves" in text
+
+
+def test_the_release_guide_names_the_inputs_of_the_release_step_and_shows_the_blockers_first(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """Spec 001 FR-057: the release step names the frozen version and carries the approval. Specs 001 FR-057 and
+    012 FR-001 disagree on the request's decision field, so the guide takes the call's inputs from the engine's
+    release next action instead of building them; the gate refuses a release whose freeze or evidence is not
+    current."""
+    text = lead_prose(shipped_guides, "release")
+    packet = text.index("`flow.gate_packet`")
+    blockers = text.index("It shows the release blockers before you ask")
+    asks = text.index("Ask the user to approve the release")
+    call = text.index("call `flow.transition` with the release action that the engine offers")
+    assert packet < blockers < asks < call
+    step = text[call : text.index("After the approval")]
+    assert "the frozen `version` from the design freeze" in step
+    assert "Take the rest of the call's inputs from it and do not build them yourself" in step
+    # FR-057 promises the release action on the stage-check refusal, not in the gate packet: no packet source, and
+    # a stop when the engine offers none.
+    assert "next action of the gate packet" not in text
+    assert "If the engine offers no release action" in step and "keep the gate open and stop" in step
+    assert "gate `release`, status `approved`" not in text
+    assert (
+        "the current freeze of the version and the evidence that the profile requires" in text[blockers:asks]
+    )
+
+
+def test_the_release_guide_lists_no_tool_the_rule_list_selects(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """The release iteration selects build_guide and release.seal (checks-by-iteration.celpolicy), the catalogue's
+    docset.build and release.package, once the release gate is approved. `checks.run` runs them."""
+    release = rendered_fragments(SHIPPED, shipped_guides, ("release",))["release/lead"]
+    assert {"docset.build", "release.package"} <= selectable_checks()
+    assert set(listed_tools(release)) & {"docset.build", "release.package"} == set()
+
+
+def test_the_simulate_note_states_both_modes_and_keeps_driven_values_out_of_the_evidence() -> None:
+    """prototype-inventory.md, freecad_assembly.py: limit mode refuses a coupled assembly; cross-check mode checks the
+    plan frames."""
+    note = one_line(tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))["motion.simulate"])
+    assert "In limit mode it refuses an assembly with coupled joints" in note
+    assert (
+        "In cross-check mode it checks the coupled joints against the frames of the plan that you supply"
+        in note
+    )
+    assert "are not independent evidence" in note
+    assert "Use it to solve a mechanism with coupled joints" not in note
+
+
+@pytest.mark.parametrize("stage_name", ("design_freeze", "release"))
+def test_a_key_gate_guide_has_no_path_for_a_gate_that_does_not_ask(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """The design freeze and the release always ask the user (flow.yaml: policy.mode != "auto")."""
+    text = lead_prose(shipped_guides, stage_name)
+    assert not NON_ASKING_PATH.search(text)
+    assert "does not ask" not in text

@@ -8,14 +8,16 @@ Quickstart scenario 2's resolution cases, research R4's nesting and R5's categor
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Mapping
 from typing import Any
 
 import pytest
 from benchhand_contracts.models.record.assembly_schema import ContextGroup, Role
 from benchhand_contracts.models.record.part_schema import MakeBuy, PurchasedClass
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import Assembly, Part
-from benchhand_core.record.rules import nesting
+from benchhand_core.record.rules import nesting, role_checks
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, ComposedPlacement, inventory
 from benchhand_core.record.rules.nesting import CYCLE
 from benchhand_core.record.rules.roles import (
@@ -25,10 +27,12 @@ from benchhand_core.record.rules.roles import (
     PRODUCT_GROUP,
     PURCHASED_GROUP,
     TOOLING_GROUP,
+    CategoryRow,
     FilterCategory,
     ResolvedOccurrence,
     TreeNode,
     TreePath,
+    categories,
     product_tree_groups,
     resolve_occurrences,
 )
@@ -654,3 +658,185 @@ def test_tree_path_keys_and_paths_are_stable_when_the_record_is_reordered() -> N
     assert set(first_groups) == set(second_groups)
     # base, final and arm each hold [Made] and [Purchased]; final adds [Other], the kit [Inserts].
     assert len(first_groups) == len(second_groups) == 14
+
+
+# --------------------------------------------------------------------------- role rules (FR-003, FR-042, FR-051)
+
+
+def checked(record: dict[str, Any], parts: dict[str, Part] = PARTS) -> list[Finding]:
+    """The role rules' findings on a record, from the one resolution."""
+    assembly = Assembly.model_validate({"joints": [], **record})
+    placed, _ = inventory(assembly, parts)
+    return role_checks.check(assembly, resolve_occurrences(assembly, parts, placed))
+
+
+def checked_one(pn: str, **fields: object) -> list[Finding]:
+    record = {"occurrences": [occurrence("a", pn, **fields)], "subassemblies": [subassembly("base", "a")]}
+    return checked(record)
+
+
+def codes(findings: list[Finding]) -> list[str]:
+    return [finding.code for finding in findings]
+
+
+@pytest.mark.parametrize("role", ["product", "kit"])
+def test_an_existing_part_with_role_product_or_kit_is_a_role_conflict(role: str) -> None:
+    findings = [f for f in checked_one(EXISTING, role=role) if f.code == "assembly.role_conflict"]
+    assert [(f.severity.value, f.pointer, f.subject) for f in findings] == [
+        ("error", "/occurrences/0/role", f"{EXISTING}@a")
+    ]
+    assert EXISTING not in findings[0].message
+    assert findings[0].message == "an existing part has no role product or kit"
+
+
+@pytest.mark.parametrize("role", ["context", "tooling"])
+def test_an_existing_part_with_role_context_or_tooling_is_no_role_conflict(role: str) -> None:
+    assert "assembly.role_conflict" not in codes(checked_one(EXISTING, role=role))
+
+
+def test_an_existing_part_whose_role_a_subassembly_makes_product_is_a_role_conflict() -> None:
+    record = {
+        "occurrences": [occurrence("a", EXISTING)],
+        "subassemblies": [subassembly("base", "a", role="product")],
+    }
+    assert [(f.code, f.pointer) for f in checked(record) if f.code == "assembly.role_conflict"] == [
+        ("assembly.role_conflict", "/occurrences/0/role")
+    ]
+
+
+def test_a_made_part_with_role_product_or_kit_is_no_role_conflict() -> None:
+    assert checked_one(MADE, role="kit") == []
+    assert checked_one(MADE) == []
+
+
+@pytest.mark.parametrize("role", ["product", "kit", "tooling"])
+def test_a_context_group_on_an_occurrence_that_isnt_context_is_a_finding(role: str) -> None:
+    findings = checked_one(MADE, role=role, context_group="mounting")
+    assert [(f.code, f.pointer, f.subject) for f in findings] == [
+        ("assembly.context_group_without_context", "/occurrences/0/context_group", f"{MADE}@a")
+    ]
+    assert "mounting" not in findings[0].message
+
+
+def test_a_context_group_on_a_defaulted_product_occurrence_is_a_finding() -> None:
+    assert codes(checked_one(MADE, context_group="reference")) == ["assembly.context_group_without_context"]
+
+
+def test_a_context_group_on_a_context_occurrence_is_none() -> None:
+    assert checked_one(MADE, role="context", context_group="neighbours") == []
+    assert checked_one(EXISTING, context_group="existing") == []
+
+
+def test_a_subassemblys_context_group_is_no_finding_on_a_product_it_holds() -> None:
+    record = {
+        "occurrences": [occurrence("a", MADE), occurrence("b", EXISTING)],
+        "subassemblies": [subassembly("base", "a", "b", context_group="reference")],
+    }
+    assert checked(record) == []
+
+
+@pytest.mark.parametrize("group", ["mounting", "neighbours"])
+def test_an_existing_part_grouped_in_a_scene_group_on_its_occurrence_is_a_customer_group(group: str) -> None:
+    findings = checked_one(EXISTING, context_group=group)
+    assert [(f.code, f.subject) for f in findings] == [("assembly.customer_group", f"{EXISTING}@a")]
+    assert group not in findings[0].message
+
+
+@pytest.mark.parametrize("group", ["mounting", "neighbours"])
+def test_an_existing_part_grouped_in_a_scene_group_by_its_subassembly_is_a_customer_group(group: str) -> None:
+    record = {
+        "occurrences": [occurrence("a", EXISTING)],
+        "subassemblies": [subassembly("base", "a", context_group=group)],
+    }
+    assert codes(checked(record)) == ["assembly.customer_group"]
+
+
+@pytest.mark.parametrize("group", ["existing", "reference"])
+def test_an_existing_part_in_existing_or_reference_is_no_customer_group(group: str) -> None:
+    assert checked_one(EXISTING, context_group=group) == []
+
+
+@pytest.mark.parametrize("group", ["mounting", "neighbours"])
+def test_a_made_part_in_a_scene_group_is_no_customer_group(group: str) -> None:
+    assert checked_one(MADE, role="context", context_group=group) == []
+
+
+@pytest.mark.parametrize(
+    "pn, fields",
+    [
+        (MADE, {}),
+        (BOUGHT, {}),
+        (MADE, {"role": "kit"}),
+        (MADE, {"role": "tooling"}),
+        (EXISTING, {}),
+        (MADE, {"role": "context"}),
+        (MADE, {"role": "context", "context_group": "mounting"}),
+        (MADE, {"role": "context", "context_group": "neighbours"}),
+    ],
+)
+def test_every_row_of_the_category_table_maps_to_exactly_one_category(
+    pn: str, fields: dict[str, Any]
+) -> None:
+    assert checked_one(pn, **fields) == []
+
+
+def resolved_one(pn: str, **fields: object) -> dict[str, ResolvedOccurrence]:
+    record = {"occurrences": [occurrence("a", pn, **fields)], "subassemblies": [subassembly("base", "a")]}
+    return resolve(record)
+
+
+def ambiguous(found: Mapping[str, ResolvedOccurrence], **kwargs: Any) -> list[Finding]:
+    assembly = Assembly.model_validate(
+        {"joints": [], "occurrences": [occurrence("a", MADE)], "subassemblies": [subassembly("base", "a")]}
+    )
+    return role_checks.category_findings(assembly, found, **kwargs)
+
+
+def test_a_resolution_with_no_category_is_ambiguous() -> None:
+    # a product whose part is existing has no row of the table
+    found = resolved_one(EXISTING, role="product")
+    assert found["a"].category is None
+    findings = ambiguous(found)
+    assert [(f.code, f.severity.value, f.pointer, f.subject) for f in findings] == [
+        ("assembly.category_ambiguous", "error", "/occurrences/0", f"{EXISTING}@a")
+    ]
+    assert EXISTING not in findings[0].message
+
+
+def test_a_context_resolution_with_no_group_is_ambiguous() -> None:
+    found = resolved_one(MADE, role="context")
+    unset = {"a": dataclasses.replace(found["a"], context_group=None)}
+    assert codes(ambiguous(unset)) == ["assembly.category_ambiguous"]
+
+
+def test_a_resolution_that_two_rows_match_is_ambiguous() -> None:
+    found = resolved_one(MADE)
+    overlapping = (
+        CategoryRow(Role.product, FilterCategory.made_parts),
+        CategoryRow(Role.product, FilterCategory.bought_components, sourcing=MakeBuy.make),
+    )
+    findings = ambiguous(found, rows=overlapping)
+    assert [f.code for f in findings] == ["assembly.category_ambiguous"]
+    assert [f.subject for f in findings] == [f"{MADE}@a"]
+    assert MADE not in findings[0].message
+    assert ambiguous(found) == []
+
+
+def test_an_occurrence_of_a_part_with_no_record_is_not_judged_for_its_category() -> None:
+    found = resolved_one(FILLER)
+    assert found["a"].category is None
+    assert ambiguous(found) == []
+    assert ambiguous(found, unread={FILLER}) == []
+
+
+def test_an_occurrence_of_an_unread_part_is_not_judged_for_its_category_either() -> None:
+    """Its part record exists but didn't read: no default sourcing stands in for it, and the reader's finding blocks."""
+    found = resolved_one(MADE)
+    unset = {"a": dataclasses.replace(found["a"], sourcing=None)}
+    assert ambiguous(unset, unread={MADE}) == []
+
+
+def test_the_resolvers_category_is_the_sole_row_the_table_gives() -> None:
+    for found in resolved_one(MADE, role="context", context_group="mounting").values():
+        assert categories(found.role, found.context_group, found.sourcing) == (FilterCategory.mounting,)
+        assert found.category is FilterCategory.mounting

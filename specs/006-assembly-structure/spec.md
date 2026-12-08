@@ -366,7 +366,9 @@ and compute staleness. Validate a step whose receiver is rotated and whose direc
 **Subassemblies**
 
 - **FR-011**: The record MUST be able to nest a subassembly in another. Validate MUST refuse a nesting that
-  names an unknown subassembly or makes a cycle. (Source: owner decision 2026-11-28, product tree item 1.)
+  names an unknown subassembly or makes a cycle. Validate MUST also refuse a subassembly id defined twice: each
+  repeat gets `assembly.subassembly_duplicate` and the inventory is refused. (Source: owner decision
+  2026-11-28, product tree item 1.)
 - **FR-012**: A subassembly MUST accept its own placement, applied to every member by the pose and the
   static checks. (Source: IR-029, deferred to this capability by `docs/specs/record-validation.md`.)
 - **FR-013**: The product tree's subassemblies MUST be the record's subassemblies. At most one subassembly MAY
@@ -572,7 +574,10 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   `[Envelopes]`, `[Findings]` and `[Construction]` are categories of scene items, which aren't occurrences. The
   mapping MUST come from the resolved role, `make_buy` and the group fields, by the same rules as the trees of
   FR-036 to FR-042. Validate MUST give `assembly.category_ambiguous` for an occurrence that maps to no category or
-  to two. (Source: owner requirement 2026-11-28, viewer filters; lead decision 006-Q2.)
+  to two. An occurrence whose part number has no part record yet isn't categorised: an explicit one gives
+  `assembly.unknown_part`, and the template's implicit placeholder is covered by `record.no_parts` from the parts
+  stage on. A part record that doesn't read isn't categorised either; the reader's finding on it blocks. (Source:
+  owner requirement 2026-11-28, viewer filters; lead decision 006-Q2.)
 - **FR-052**: Each part definition and each occurrence MUST carry a stable identity in the product file, the
   scene file and the GLB files: the part number for a definition, and `PN@occurrence` for an occurrence. Each
   item of `[Joints]`, `[Poses]`, `[Envelopes]` and `[Findings]` MUST carry its own stable id. An identity MUST
@@ -603,18 +608,17 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 **Limits and authored text**
 
 - **FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a
-  record over any of these bounds:
-  - occurrences: default 5,000 (registry entry `assembly.max_occurrences`; ceiling 80,000);
-  - subassemblies: default 1,000 (registry entry `assembly.max_subassemblies`; ceiling 16,000);
-  - steps: default 2,000 (registry entry `assembly.max_steps`; ceiling 32,000);
-  - `retained_by` ids in total: default 10,000 (registry entry `assembly.max_retained_by_ids`; ceiling 160,000);
-  - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256).
+  record past this bound:
+  - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting;
+  - occurrences: at most 5,000; subassemblies: at most 1,000; steps: at most 2,000; `retained_by` ids: at most
+    10,000 in total. These are fixed bounds (ADR-0026; security cut S22 retired the settings
+    `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and
+    `assembly.max_retained_by_ids`, and kept the numbers as constants).
 
-  The counts MUST be taken before the inventory, the
-  tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
+  The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
   resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result.
   A build or export MUST run the same check before it dispatches anything to a provider, so a refused record
-  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise a value up to its ceiling, and a project's file may lower it and raise only an entry marked `project_may_raise` (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entries.
+  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) The depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.
 - **FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39)
   MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source
   references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw

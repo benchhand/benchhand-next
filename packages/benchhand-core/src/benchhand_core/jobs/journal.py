@@ -13,8 +13,9 @@ never changes, so the old entry keeps the key it was started with (critique C1).
 entry, and every read validates it again. A row that fails a read rule, its bytes undecodable included, is
 unverifiable: it is reported by its rule and left as written (FR-016).
 
-The journal is disposable (FR-007). A durable failure (a folder that can't be created, a read-only, torn or
-unsafe file, a schema mismatch) turns it off for the session, with the reason. Contention, the writer busy or
+The journal can be lost (FR-007), though its table is kept: a schema change never drops it (spec 003 FR-040). A
+durable failure (a folder that can't be created, a read-only, torn or unsafe file, a schema mismatch) turns it
+off for the session, with the reason. Contention, the writer busy or
 locked past `writer_wait_ms`, and any other failed write keep it on: a failed `write` waits in a first-in,
 first-out queue, and every later call writes the queue first, in order (FR-008, critique C5). A call that would
 write while the queue can't be written raises `JournalBusy` instead of overtaking it.
@@ -50,26 +51,21 @@ from benchhand_contracts.models.jobs.job_schema import (
 
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
-from benchhand_core.storage.layout import ProjectLayout
-
-# STUB(bhn-3hdo): the private names are spec 003's open path, reused by the stand-in for its no-link walk and its
-# private-file checks (FR-063, FR-065). The swap opens through spec 003's TableRegistry instead, and they go.
 from benchhand_core.storage.state import (
-    StateLimits,
+    StateConnectRefusedError,
+    StateDamagedError,
     StateUnavailableReason,
     TableSchema,
-    _location,
-    _Refusal,
-    _Reset,
-    _shared_open,
-    _walk,
+    connect_project_database,
 )
 
 JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
 _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
 _JOB_ID_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobId"
 
-# The table as spec 003's registry takes it (its FR-043), so the swap registers this definition unchanged.
+# The table as spec 003's registry takes it (its FR-043), so the swap registers this definition unchanged. It is
+# kept: a schema change never drops it, and a reset of a file that held jobs reports them as `jobs.journal_reset`
+# (FR-010).
 JOBS_TABLE = TableSchema(
     "jobs",
     (
@@ -77,6 +73,7 @@ JOBS_TABLE = TableSchema(
         " status TEXT NOT NULL, finished_at TEXT, entry TEXT NOT NULL) STRICT",
         "CREATE INDEX jobs_finished ON jobs (status, finished_at)",
     ),
+    kept=True,
 )
 # A STRICT table refuses a value of another storage type, such as a BLOB claim beside a TEXT one, which UNIQUE
 # and every lookup would treat as a different key. SQLite has it since 3.37.0.
@@ -101,9 +98,8 @@ _INTERRUPTED = 9  # SQLITE_INTERRUPT: only the start transaction's hold limit in
 # The virtual machine steps between two looks at the start transaction's hold deadline; during its COMMIT the
 # deadline is looked at on every step.
 _PROGRESS_STEPS = 1000
-_PRIVATE_FOLDER = 0o700
-# STUB(bhn-05iz): spec 009's limit registry gives `jobs.journal_queue_max` (ceiling 4,096, 16 times the
-# default). The writes held for the next call; past it a write raises JournalBusy, and none held is dropped.
+# A fixed bound, not a setting. The writes held for the next call; past it a write raises JournalBusy, and none
+# held is dropped.
 JOURNAL_QUEUE_MAX = 256
 
 
@@ -113,7 +109,7 @@ class JournalOffReason(StrEnum):
     folder_unavailable = "folder_unavailable"  # the database's folder can't be created, or isn't a folder
     read_only = "read_only"
     torn = "torn"  # the file isn't a database, or SQLite reports it damaged
-    unsafe_file = "unsafe_file"  # spec 003 FR-063, FR-065: a link, a hard link, another user's, or swapped
+    unsafe_file = "unsafe_file"  # spec 003 FR-063: `.benchhand` is a link, or an entry leads out of it
     schema_mismatch = "schema_mismatch"  # the file holds a jobs table with other statements
     sqlite_too_old = "sqlite_too_old"  # the SQLite library predates STRICT tables (3.37.0)
     cannot_open = "cannot_open"
@@ -228,31 +224,21 @@ class JobsDatabase(Protocol):
 # this stand-in, and test_job_journal.py reruns against it.
 class LocalStateDatabase:
     """`.benchhand/state.sqlite` in WAL with only the `jobs` table: no schema version, no reset, and no
-    state-directory move, which are spec 003's (FR-010). Spec 003's open path walks to the folder without
-    following a link, creates the file 0600 with `O_EXCL`, narrows an existing database or sidecar wider than
-    0600 through a handle, refuses a link, a hard link or another user's file, and checks the file again after
-    SQLite opens it (spec 003 FR-063, FR-065). A `.benchhand/` the stand-in creates is set to exactly 0700 through
-    the handle of the folder it made, whatever the umask, before the walk uses it (security review S3); one that
-    exists keeps its mode, as spec 003 keeps it."""
+    state-directory move, which are spec 003's (FR-010). It opens through spec 003's
+    `connect_project_database`, the registry's own checks, shared open gate and `connect` (spec 003 FR-063),
+    which creates `.benchhand/` and the file with the default modes. It never resets, moves or deletes the
+    file."""
 
     def __init__(self, project_root: Path) -> None:
-        self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
+        self._root = Path(os.path.abspath(project_root))
 
     def connect(self, wait_ms: int) -> sqlite3.Connection:
-        location = _location(self._layout, None)
-        _make_private_folder(self._layout.machine)
         try:
-            folder_fd = _walk(location)
-        except _Refusal:
-            raise JournalUnavailable(JournalOffReason.folder_unavailable) from None
-        try:
-            connection, _ = _shared_open(location, folder_fd, StateLimits(busy_timeout_s=wait_ms / 1000))
-        except _Refusal as refusal:
-            raise _refused_open(refusal.reason) from None
-        except _Reset:
+            connection = connect_project_database(self._root, wait_ms / 1000)
+        except StateConnectRefusedError as refused:
+            raise _refused(refused) from None
+        except StateDamagedError:
             raise JournalUnavailable(JournalOffReason.torn) from None
-        finally:
-            os.close(folder_fd)
         try:
             _prepare(connection)
         except BaseException:
@@ -261,40 +247,23 @@ class LocalStateDatabase:
         return connection
 
 
-def _make_private_folder(folder: Path) -> None:
-    """Create `folder` and set it to exactly 0700 through its handle, as `mkdir`'s mode passes through the umask.
-    A folder that exists keeps its mode; one that can't be made or opened is the walk's to name."""
-    try:
-        os.mkdir(folder, _PRIVATE_FOLDER)
-    except OSError:
-        return
-    with suppress(OSError):
-        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            os.fchmod(descriptor, _PRIVATE_FOLDER)
-        finally:
-            os.close(descriptor)
-
-
-def _refused_open(reason: StateUnavailableReason) -> JournalError:
-    """The journal's error for spec 003's refusal of the file: a lock is contention (critique C5)."""
-    match reason:
-        case StateUnavailableReason.locked:
-            return JournalBusy()
-        case StateUnavailableReason.read_only:
-            return JournalUnavailable(JournalOffReason.read_only)
-        case StateUnavailableReason.path_refused | StateUnavailableReason.state_unsafe:
-            return JournalUnavailable(JournalOffReason.unsafe_file)
-        case _:
-            return JournalUnavailable(JournalOffReason.cannot_open)
+def _refused(refused: StateConnectRefusedError) -> JournalError:
+    """The journal's error for an open spec 003 refused: contention, or the reason the journal is off."""
+    if refused.reason is StateUnavailableReason.locked:
+        return JournalBusy()
+    if refused.reason is StateUnavailableReason.path_refused:
+        return JournalUnavailable(JournalOffReason.unsafe_file)
+    if refused.reason is StateUnavailableReason.read_only:
+        return JournalUnavailable(JournalOffReason.read_only)
+    if refused.folder:
+        return JournalUnavailable(JournalOffReason.folder_unavailable)
+    return JournalUnavailable(JournalOffReason.cannot_open)
 
 
 def _prepare(connection: sqlite3.Connection) -> None:
     if sqlite3.sqlite_version_info < _STRICT_SINCE:
         raise JournalUnavailable(JournalOffReason.sqlite_too_old)
     try:
-        if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
-            raise JournalUnavailable(JournalOffReason.cannot_open)
         # A committed start must survive a power cut too (FR-004).
         connection.execute("PRAGMA synchronous=FULL")
         if _jobs_statements(connection) is None:

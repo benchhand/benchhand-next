@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json",
-  "title": "benchhand decision record front matter (hw/decisions/DR-###-<slug>.md)",
+  "title": "benchhand decision record front matter (design/decisions/DR-###-<slug>.md)",
   "description": "The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted",
-  "x-version": "1.2.0",
+  "x-version": "2.0.0",
   "type": "object",
   "required": [
     "id",
@@ -84,6 +84,22 @@
       }
     },
     {
+      "id": "DR-015",
+      "kind": "gate",
+      "title": "Design freeze of v3, on the manifest the owner saw",
+      "date": "2026-11-27",
+      "status": "approved",
+      "gate": "design_freeze",
+      "stage": "design_freeze",
+      "version": "v3",
+      "approval": {
+        "channel": "app",
+        "by": "A. Owner",
+        "quote": "Freeze v3.",
+        "manifest_sha256": "0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c"
+      }
+    },
+    {
       "id": "DR-020",
       "kind": "design",
       "title": "Access of op-1 accepted, not verified",
@@ -150,9 +166,12 @@
   ],
   "$defs": {
     "title": {
-      "description": "One line of text",
+      "description": "One line of text: at least one character that isn't whitespace, and no line break of any kind",
       "type": "string",
-      "pattern": "^[^\\n]*[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff][^\\n]*$"
+      "pattern": "^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\t \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$",
+      "not": {
+        "pattern": "[\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]"
+      }
     },
     "decisions": {
       "type": "array",
@@ -170,7 +189,7 @@
       }
     },
     "approval": {
-      "description": "Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words",
+      "description": "Who approved a gate and through which channel: app (an MCP App), form (a form elicitation), chat (the user's words in the conversation) or auto (the policy mode auto, without a human). Every channel but auto names who approved and quotes their words. manifest_sha256 is the sha256 of the sealed version manifest the approver saw, the bytes of the file a freeze records the same hash of (spec 005, FR-028); a gate decision whose approval carries it names its version. That the hash matches the sealed manifest of that version is a validation rule, not a schema rule (FR-029, FR-030)",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -190,6 +209,10 @@
         },
         "quote": {
           "$ref": "common.schema.json#/$defs/text"
+        },
+        "manifest_sha256": {
+          "description": "The sha256 of the sealed version manifest the approver saw",
+          "$ref": "common.schema.json#/$defs/sha256"
         }
       },
       "if": {
@@ -214,7 +237,7 @@
       }
     },
     "gate_decision": {
-      "description": "A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against hw/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule",
+      "description": "A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against design/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void gate carries no approval. A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -327,6 +350,26 @@
                   "channel": {
                     "const": "auto"
                   }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "required": [
+                "version"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "approval": {
+                "not": {
+                  "required": [
+                    "manifest_sha256"
+                  ]
                 }
               }
             }

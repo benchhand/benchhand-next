@@ -16,6 +16,24 @@ start: the base, which with an inventory is the first such occurrence the sequen
 `check_order` judges this declared sequence only; whether a part and its tools can travel to their places is
 `assembly.access`, a geometric check this module only plans (`access_plan`).
 
+Builds (spec 006 FR-021 to FR-023, data-model.md "Build" and "State over a step list"; prototype #334 at merge
+95999a32). A step with a `sub_build` key belongs to that bench sub-build; every other step is the main build's. Each
+build has its own base, steps, occurrences in place and closed set, and each step is judged against its own build's
+state. A `bench` step opens a sub-build and names its base as `part`; a #334 sub-build with no `bench` keeps #334's
+inferred base. The main build keeps the pin's inferred base over its own steps, so a record without sub-builds is
+judged exactly as at the pin. A sub-build owns its subassembly's occurrences and every occurrence its steps name; the
+main build owns only what it installs, and an occurrence two builds own fails `assembly.sub_build_shared`. A `place`
+or joining step whose `part` is a sub-build id installs that unit.
+
+Fail closed (spec 006, data-model.md "Rules that the validator states"). Validate gives findings, not outcome rows, so
+a step left `unknown` must still meet an error that blocks the record. Each path that leaves one: a step whose
+reference names no single occurrence of a usable inventory gives `assembly.step_reference`, and a bench step whose
+base does gives `assembly.bench_misplaced`; a refused inventory (with a sub-build, every step is unknown) has its
+own `assembly.occurrence`, `assembly.model_frame` or `assembly.subassembly_cycle` error, and one past the size
+budget its `assembly.too_large`, given before any step state; a bench step with no role facts is unknown only when
+`check_order` is called without them, and validate gives them for every inventory it doesn't refuse, with a role
+for each occurrence. Every validate message here is fixed text: an id goes in the finding's `subject` only.
+
 One check here is spec 006's, not the pin's: `direction_frame_findings` (FR-028, research R14). A step's
 `direction` is in the receiving part's model frame; it warns when the receiver's composed placement rotates it
 and the direction is an axis of the assembly frame but of none of the receiver's axes. Stated limit: a rotation
@@ -27,26 +45,32 @@ frame against its joint axis, is the access check's (IR-220, Phase 4).
 from __future__ import annotations
 
 import math
+import re
 import types
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from benchhand_contracts.models.record.assembly_schema import Role
+
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error, pointer, warning
-from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.model import Assembly, Part, Record, as_json
 from benchhand_core.record.rules.assembly import TOO_LARGE, Inventory, Occurrence, too_large
 from benchhand_core.record.rules.nesting import PARENT_UNKNOWN
 from benchhand_core.record.rules.pose import Quaternion, net_pose, rotate
+from benchhand_core.record.rules.roles import resolve_occurrences
+from benchhand_core.record.rules.step_fields import RULES as STEP_RULES
 
 ASSEMBLY = documents.ASSEMBLY.path
 
 Vec = tuple[float, float, float]
 JsonDict = dict[str, Any]
 
-# The kinds and their required fields, as the prototype states them; SchemaParity in
-# tests/record/test_assembly_order.py holds them to the published record/assembly schema.
+# The kinds and their required fields: the prototype's 10, then record/assembly 1.2.0's `place` and `bench` (spec 006
+# FR-015); SchemaParity in tests/record/test_assembly_order.py holds them to the published record/assembly schema.
+# STUB(bhn-b120): `hold`, the 13th kind, is taught with the hold rules.
 KINDS = (
     "press_fit",
     "heat_set",
@@ -58,9 +82,23 @@ KINDS = (
     "adjust",
     "inspect",
     "disassemble",
+    "place",
+    "bench",
 )
-INSTALLING = frozenset(("press_fit", "heat_set", "retaining_ring", "insert", "fasten", "join", "close"))
+# The installing and joining kinds (FR-015) and the acceptance kinds' feature counts are the pin's semantics, kept
+# local: record/assembly 1.2.0 (contracts/record/assembly.tsp) names no such set and states no per-kind feature count.
+# Its schema agrees with them where it touches them: a path only on an installing kind, edge_distance only on a
+# joining one, one or two acceptance features.
+INSTALLING = frozenset(
+    ("press_fit", "heat_set", "retaining_ring", "insert", "fasten", "join", "close", "place")
+)
 JOINING = frozenset(("press_fit", "heat_set", "retaining_ring", "insert", "fasten", "join"))
+# The kinds whose `part` may be a sub-build id, which installs that unit (FR-024). Kept local: record/assembly 1.2.0
+# (contracts/record/assembly.tsp) lets any kind's `part` match a subassembly id, and validate states the rule.
+UNIT_INSTALLING = JOINING | {"place"}
+# record/assembly's sub-build key, which a sub-build key and a unit's `part` match (FR-023); a PN and an
+# occurrence reference never do.
+SUB_BUILD_ID = re.compile(STEP_RULES.sub_build_pattern)
 ACCEPTANCE = {
     "seated": 2,
     "standoff": 2,
@@ -73,18 +111,7 @@ ACCEPTANCE = {
 GEOMETRIC_ACCEPTANCE = frozenset(
     ("seated", "standoff", "flush", "engaged")
 )  # measurable on the assembled model
-REQUIRED = {
-    "press_fit": ("into", "interface", "direction", "acceptance"),
-    "heat_set": ("into", "interface", "direction", "acceptance"),
-    "retaining_ring": ("into", "interface", "direction", "acceptance"),
-    "insert": ("into", "direction", "acceptance"),
-    "fasten": ("into", "direction", "acceptance"),
-    "join": ("into", "direction", "acceptance"),
-    "close": ("into", "closes"),
-    "adjust": ("acceptance",),
-    "inspect": ("acceptance",),
-    "disassemble": ("into", "direction"),
-}
+REQUIRED = {kind: STEP_RULES.required[kind] for kind in KINDS if kind in STEP_RULES.required}
 PATH_ALIGNMENT = 1e-6  # sine of the largest angle between a path's last leg and `direction`
 RULE_SOURCE = types.MappingProxyType(
     {
@@ -111,9 +138,10 @@ PRODUCT_ORDER = "assembly.order@product"
 class OperationsError(ValueError):
     """Operations that cannot be normalized; `code` is intent.dual_authority (drawing.operations) or intent.schema."""
 
-    def __init__(self, message: str, code: str = "intent.schema") -> None:
+    def __init__(self, message: str, code: str = "intent.schema", subject: str | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.subject = subject  # the step id the message leaves out, when one step is at fault
 
 
 @dataclass(frozen=True)
@@ -134,7 +162,7 @@ class Tool:
 
     @property
     def envelope_artifact(self) -> tuple[str, str] | None:
-        """(path below hw/, sha256) of the solid a known envelope cites, else None: a name has no geometry."""
+        """(path below design/, sha256) of the solid a known envelope cites, else None: a name has no geometry."""
         if not isinstance(self.envelope, Mapping) or self.envelope.get("status") != "known":
             return None
         for source in self.envelope.get("sources") or ():
@@ -168,10 +196,16 @@ class AssemblyOperation:
     path: tuple[Vec, ...] | None = (
         None  # declared insertion path: start, then via, mm offsets (receiver frame)
     )
+    sub_build: str | None = None  # the key of the sub-build the step belongs to; None for the main build
 
     @property
     def installs(self) -> bool:
         return self.kind in INSTALLING
+
+    @property
+    def installs_unit(self) -> bool:
+        """Whether the step installs a sub-build's unit: a place or joining step whose part is a sub-build id."""
+        return self.kind in UNIT_INSTALLING and SUB_BUILD_ID.fullmatch(self.part) is not None
 
     @property
     def removes(self) -> bool:
@@ -257,7 +291,7 @@ def _items(data: Any, where: str) -> tuple[AssemblyOperation, ...]:
     counts = Counter(item.id for item in items)
     duplicates = sorted(ident for ident, count in counts.items() if count > 1)
     if duplicates:
-        raise OperationsError(f"{where}: operation ids repeat: {', '.join(duplicates)}")
+        raise OperationsError(f"{where}: an operation id repeats", subject=duplicates[0])
     return items
 
 
@@ -382,22 +416,47 @@ def _kind(raw: Any, where: str) -> str:
     kind = raw.get("kind")
     if kind not in KINDS:
         raise OperationsError(f"{where}/kind must be one of {', '.join(KINDS)}")
-    missing = [key for key in REQUIRED[kind] if key not in raw]
+    missing = [key for key in REQUIRED.get(kind, ()) if key not in raw]
     if missing:
         raise OperationsError(f"{where}: a {kind} operation needs {', '.join(missing)}")
     return kind
 
 
+def _sub_build(raw: Mapping[str, Any], where: str) -> str | None:
+    """The step's sub-build key, `^[a-z][a-z0-9_-]*$` (FR-023), or None for a step of the main build."""
+    if "sub_build" not in raw:
+        return None
+    value = raw["sub_build"]
+    if not isinstance(value, str) or SUB_BUILD_ID.fullmatch(value) is None:
+        raise OperationsError(f"{where}/sub_build must be a sub-build id: lower case letters, digits, - or _")
+    return value
+
+
+def _kind_fields(raw: Mapping[str, Any], kind: str, where: str) -> str | None:
+    """The step's sub-build key, once the step carries only fields record/assembly's schema allows its kind
+    (step_fields.RULES): a bench step its own few (FR-021), no place step a joint fact or `closes` (FR-016), and a
+    field that only some kinds carry (`retained_by`, `fixture`, `orientation`, the hold fields) on one of those."""
+    only = STEP_RULES.only.get(kind)
+    if only is not None and not set(raw) <= only:
+        raise OperationsError(f"{where}: a {kind} step carries only {', '.join(sorted(only))}")
+    forbidden = [key for key in STEP_RULES.forbids.get(kind, ()) if key in raw]
+    forbidden += [key for key, kinds in STEP_RULES.gated.items() if key in raw and kind not in kinds]
+    if forbidden:
+        raise OperationsError(f"{where}/{forbidden[0]}: a {kind} step has no {forbidden[0]}")
+    return _sub_build(raw, where)
+
+
 def _operation(entry: Any, index: int, where: str) -> AssemblyOperation:
     """One step (assembly_operations.py:288). `raw` is a shallow copy of `entry` behind a read-only proxy, as
     at the pin (:334), so any Mapping is read as it is. The fields are read in the prototype's order, so a step
-    with several faults names the same one first."""
+    with several faults names the same one first; the fields 1.2.0 added are read after the pin's."""
     kind = _kind(entry, where)
     raw: dict[str, Any] = dict(entry)
     acceptance, features = _acceptance(raw, where)
     tools = _tools(raw, where)
     if "edge_distance" in raw and kind not in JOINING:
         raise OperationsError(f"{where}/edge_distance: a {kind} operation makes no joint")
+    sub_build = _kind_fields(raw, kind, where)
     direction = None if raw.get("direction") is None else _vector(raw["direction"], f"{where}/direction")
     return AssemblyOperation(
         id=_text(raw.get("id"), f"{where}/id"),
@@ -417,6 +476,7 @@ def _operation(entry: Any, index: int, where: str) -> AssemblyOperation:
         inspection=_optional_text(raw, "inspection", where),
         raw=types.MappingProxyType(raw),
         path=_path(raw, kind, direction, where),
+        sub_build=sub_build,
     )
 
 
@@ -435,19 +495,59 @@ class StepState:
     closes: tuple[str, ...]
     present: frozenset[str]
     closed: Mapping[str, str]
+    build: str | None = None  # the key of the step's build: its sub_build, None for the main build
+
+
+@dataclass(frozen=True)
+class Build:
+    """The main build or one sub-build: #334's per-build order state (spec 006 data-model.md, Build). The
+    per-step state is each StepState's `present` and `closed`; this is the build's whole.
+
+    Hooks for the rules still to come: bhn-jv5p's unit installation moves a unit's `present` and `closed` into the
+    receiving build at each of `unit_installs` (`_advance`), and judges `assembly.never_installed` per build over
+    `starting` less `base`; bhn-02o2's `retained_by` reads `steps` for the later joining steps of the same build."""
+
+    key: str | None  # None for the main build
+    # The main build: the pin's inferred base over its own steps (FR-022). A sub-build: its first bench step's part
+    # (FR-021), else #334's inferred one. None without an inventory for the main build, as at the pin.
+    base: str | None
+    steps: tuple[AssemblyOperation, ...]  # in record order
+    # A sub-build's own occurrences: its subassembly's, and every one its steps name. Empty for the main build.
+    members: frozenset[str]
+    starting: frozenset[
+        str
+    ]  # in place at its start: every occurrence it owns that none of its steps installs
+    installed: frozenset[str]  # every occurrence its steps install
+    present: frozenset[str]  # in place after its last step
+    closed: Mapping[
+        str, str
+    ]  # after its last step: each enclosed occurrence -> the close step that encloses it
+    unit_installs: tuple[str, ...] = ()  # the steps that install its unit, in record order
+    benches: tuple[AssemblyOperation, ...] = ()  # its bench steps, in record order
+
+    @property
+    def unit_installed(self) -> bool:
+        return bool(self.unit_installs)
 
 
 @dataclass(frozen=True)
 class AssemblyState:
     steps: tuple[StepState, ...]
-    base: frozenset[str]  # present from the start: every occurrence no step installs
+    base: frozenset[str]  # present from the start of the main build: every occurrence of it no step installs
     unresolved: Mapping[str, str] = field(
         default_factory=dict
     )  # step id -> why its references do not resolve
     ground: str | None = (
-        None  # with an inventory: the one base, the first uninstalled occurrence the sequence names
+        None  # with an inventory: the main build's one base, the first uninstalled occurrence it names
     )
-    floating: frozenset[str] = frozenset()  # with an inventory: the other occurrences no step installs
+    floating: frozenset[str] = (
+        frozenset()
+    )  # with an inventory: the main build's other occurrences no step installs
+    # The main build (key None), then each sub-build in the order its first step comes.
+    builds: Mapping[str | None, Build] = field(default_factory=dict)
+    # Each occurrence -> the builds that own it, in claim order (#334): a sub-build claims its subassembly's
+    # occurrences, then what its steps name; the main build claims what it installs.
+    claims: Mapping[str, tuple[str | None, ...]] = field(default_factory=dict)
 
 
 Resolved = tuple[AssemblyOperation, str, str | None, tuple[str, ...]]
@@ -488,7 +588,7 @@ def _resolved(
     return [
         (
             op,
-            resolve(op.part, op),
+            op.part if op.installs_unit else resolve(op.part, op),
             None if op.into is None else resolve(op.into, op),
             tuple(resolve(ref, op) for ref in op.closes),
         )
@@ -496,49 +596,245 @@ def _resolved(
     ]
 
 
-def _states(resolved: list[Resolved], base: frozenset[str]) -> tuple[StepState, ...]:
-    present = set(base)
-    closed: dict[str, str] = {}
-    steps = []
+def _refs(op: AssemblyOperation, part: str, into: str | None, closes: tuple[str, ...]) -> tuple[str, ...]:
+    """The occurrence references a step names: its part (not a unit's id), its receiver and what it closes."""
+    head = () if op.installs_unit else (part,)
+    return tuple(ref for ref in (*head, into, *closes) if ref is not None)
+
+
+def _claimed(op: AssemblyOperation, part: str, into: str | None, closes: tuple[str, ...]) -> tuple[str, ...]:
+    """What a step claims for its build (#334 `_claimed`): every occurrence it names in a sub-build, the part it
+    installs in the main build."""
+    if op.sub_build is not None:
+        return _refs(op, part, into, closes)
+    return (part,) if op.installs and not op.installs_unit else ()
+
+
+def _groups(inventory: Inventory | None, keys: Sequence[str]) -> dict[str, list[str]]:
+    """Each sub-build key that is a subassembly id -> that subassembly's occurrences, in inventory order."""
+    wanted = set(keys)
+    groups: dict[str, list[str]] = {}
+    for ident, subassembly in (inventory.subassembly_of if inventory is not None else {}).items():
+        if subassembly in wanted:
+            groups.setdefault(subassembly, []).append(ident)
+    return groups
+
+
+def _claims(
+    resolved: list[Resolved], groups: Mapping[str, list[str]], inventory: Inventory | None
+) -> dict[str, tuple[str | None, ...]]:
+    """Each occurrence -> the builds that claim it, in claim order (#334 `_claims`). With an inventory, a
+    reference that names no occurrence claims nothing: its step stays unknown, and validate refuses it."""
+    claims: dict[str, dict[str | None, None]] = {}
+
+    def claim(ref: str, key: str | None) -> None:
+        # An insertion-ordered set: a repeat claim keeps its first place.
+        claims.setdefault(ref, {})[key] = None
+
+    for key, occurrences in groups.items():
+        for ident in occurrences:
+            claim(ident, key)
     for op, part, into, closes in resolved:
-        steps.append(
-            StepState(op, part, into, closes, frozenset(present), types.MappingProxyType(dict(closed)))
+        for ref in _claimed(op, part, into, closes):
+            claim(ref, op.sub_build)
+    known = inventory.occurrences if inventory is not None else None
+    return {ref: tuple(owners) for ref, owners in claims.items() if known is None or ref in known}
+
+
+def _members(
+    claims: Mapping[str, tuple[str | None, ...]], keys: Sequence[str]
+) -> dict[str | None, frozenset[str]]:
+    """Each sub-build -> the occurrences it owns, in one pass over the claims."""
+    owned: dict[str, set[str]] = {key: set() for key in keys}
+    for ref, owners in claims.items():
+        for key in owners:
+            if key is not None:
+                owned[key].add(ref)
+    return {key: frozenset(refs) for key, refs in owned.items()}
+
+
+@dataclass
+class _Owned:
+    """One build's own steps, its bench steps, the occurrences they name in order, and those they install; filled
+    by `_by_build` in one pass over the steps."""
+
+    steps: list[Resolved] = field(default_factory=list)
+    benches: list[Resolved] = field(default_factory=list)
+    named: list[str] = field(default_factory=list)
+    installed: set[str] = field(default_factory=set)
+
+
+def _by_build(resolved: list[Resolved]) -> dict[str | None, _Owned]:
+    """The main build (None), then each sub-build in the order its first step comes, with its own steps."""
+    owned: dict[str | None, _Owned] = {None: _Owned()}
+    for item in resolved:
+        op, part, into, closes = item
+        mine = owned.setdefault(op.sub_build, _Owned())
+        mine.steps.append(item)
+        if op.kind == "bench":
+            mine.benches.append(item)
+        mine.named.extend(_refs(op, part, into, closes))
+        if op.installs and not op.installs_unit:
+            mine.installed.add(part)
+    for mine in owned.values():
+        mine.named[:] = dict.fromkeys(mine.named)
+    return owned
+
+
+def _main_base(
+    owned: Mapping[str | None, _Owned], members: frozenset[str], inventory: Inventory | None
+) -> tuple[frozenset[str], str | None, frozenset[str]]:
+    """The main build's starting occurrences, its base and the rest that float: the pin's rule over its own steps
+    (assembly_operations.py:400 at 412b5d9, FR-022). With an inventory every occurrence no sub-build owns counts;
+    without one, every reference no sub-build claims."""
+    main = owned[None]
+    if inventory is not None:
+        everyone = set(inventory.occurrences)
+    else:
+        everyone = {ref for mine in owned.values() for ref in mine.named}
+    base = frozenset(everyone - members - main.installed)
+    if inventory is None:
+        return base, None, frozenset()
+    # The record names no base. The first uninstalled occurrence the build names is the base, or the first
+    # occurrence of the inventory when it names none (an empty known sequence). The rest float.
+    ground = next((ref for ref in (*main.named, *inventory.occurrences) if ref in base), None)
+    return base, ground, frozenset(base - {ground})
+
+
+def _sub_base(mine: _Owned, members: frozenset[str], group: Sequence[str]) -> str | None:
+    """A sub-build's base: its first bench step's part (FR-021), else #334's inference, the first uninstalled
+    occurrence it names, then its subassembly's, then its other members. A bench part that names no occurrence
+    stands for itself, and the bench step fails `assembly.bench_misplaced`."""
+    if mine.benches:
+        return mine.benches[0][1]
+    starting = members - mine.installed
+    return next((ref for ref in (*mine.named, *group, *sorted(members)) if ref in starting), None)
+
+
+def _advance(
+    resolved: Resolved, present: set[str], closed: dict[str, str], units: dict[str, list[str]]
+) -> None:
+    """One step's change to its own build's state."""
+    op, part, _into, closes = resolved
+    if op.installs_unit:
+        # STUB(bhn-jv5p): installing a unit moves its present members and its closures into this build. Until it
+        # does, a later main-build step into a unit member fails `assembly.into_absent` on a valid record (User
+        # Story 4 scenario 1), as test_us4_a_fasten_that_retains_a_placed_unit_is_into_absent_until_bhn_jv5p pins.
+        units.setdefault(part, []).append(op.id)
+        return
+    if op.installs:
+        present.add(part)
+    if op.removes:
+        present.discard(part)
+    if op.kind == "close":
+        for ref in closes:
+            closed.setdefault(ref, op.id)
+
+
+@dataclass(frozen=True)
+class _Walked:
+    steps: tuple[StepState, ...]
+    present: Mapping[str | None, set[str]]
+    closed: Mapping[str | None, dict[str, str]]
+    units: Mapping[str, list[str]]
+
+
+def _walk(resolved: list[Resolved], starting: Mapping[str | None, frozenset[str]]) -> _Walked:
+    """Each step with its own build's state just before it, in record order, and each build's final state."""
+    present = {key: set(parts) for key, parts in starting.items()}
+    closed: dict[str | None, dict[str, str]] = {key: {} for key in starting}
+    units: dict[str, list[str]] = {}
+    steps = []
+    for item in resolved:
+        op, part, into, closes = item
+        key = op.sub_build
+        state = StepState(
+            op, part, into, closes, frozenset(present[key]), types.MappingProxyType(dict(closed[key])), key
         )
-        if op.installs:
-            present.add(part)
-        if op.removes:
-            present.discard(part)
-        if op.kind == "close":
-            for ref in closes:
-                closed.setdefault(ref, op.id)
-    return tuple(steps)
+        steps.append(state)
+        _advance(item, present[key], closed[key], units)
+    return _Walked(tuple(steps), present, closed, units)
+
+
+@dataclass(frozen=True)
+class _Starts:
+    """Each build's members, base and starting occurrences, by key."""
+
+    members: Mapping[str | None, frozenset[str]]
+    bases: Mapping[str | None, str | None]
+    starting: Mapping[str | None, frozenset[str]]
+
+
+def _builds(owned: Mapping[str | None, _Owned], starts: _Starts, walked: _Walked) -> dict[str | None, Build]:
+    return {
+        key: Build(
+            key,
+            starts.bases[key],
+            tuple(op for op, _part, _into, _closes in mine.steps),
+            starts.members[key],
+            starts.starting[key],
+            frozenset(mine.installed),
+            frozenset(walked.present[key]),
+            types.MappingProxyType(dict(walked.closed[key])),
+            tuple(walked.units.get(key, ())) if key is not None else (),
+            tuple(op for op, _part, _into, _closes in mine.benches),
+        )
+        for key, mine in owned.items()
+    }
 
 
 def sequence(operations: Operations, inventory: Inventory | None = None) -> AssemblyState:
-    """The assembly state before each step, in record order (assembly_operations.py:400). With an inventory,
-    references resolve to occurrence ids and every occurrence counts; without one, the raw references stand
-    for themselves and the base is every referenced part no step installs. OperationsError
-    `assembly.too_large` for an inventory past the size budget, before any step state is made."""
+    """The state of each step's build before it, in record order (assembly_operations.py:400; #334's per-build
+    `sequence`). With an inventory, references resolve to occurrence ids and every occurrence counts; without one,
+    the raw references stand for themselves and a build's starting set is every reference it owns that none of its
+    steps installs. A record without sub-builds is the pin's one build. OperationsError `assembly.too_large` for an
+    inventory past the size budget, before any step state is made."""
     _inventory_within_budget(inventory)
     unresolved: dict[str, str] = {}
     resolved = _resolved(operations, inventory, unresolved)
-    installed = {part for op, part, _into, _closes in resolved if op.installs}
-    named = list(
-        dict.fromkeys(
-            ref for _op, part, into, closes in resolved for ref in (part, into, *closes) if ref is not None
-        )
+    owned = _by_build(resolved)
+    keys = [key for key in owned if key is not None]
+    groups = _groups(inventory, keys)
+    claims = _claims(resolved, groups, inventory)
+    members = _members(claims, keys)
+    base, ground, floating = _main_base(owned, frozenset().union(*members.values()), inventory)
+    members[None] = frozenset()
+    starting: dict[str | None, frozenset[str]] = {
+        key: frozenset(members[key] - owned[key].installed) for key in keys
+    }
+    starting[None] = base
+    bases: dict[str | None, str | None] = {
+        key: _sub_base(owned[key], members[key], groups.get(key, ())) for key in keys
+    }
+    bases[None] = ground
+    walked = _walk(resolved, starting)
+    builds = _builds(owned, _Starts(members, bases, starting), walked)
+    return AssemblyState(
+        walked.steps,
+        base,
+        types.MappingProxyType(unresolved),
+        ground,
+        floating,
+        types.MappingProxyType(builds),
+        types.MappingProxyType(claims),
     )
-    everyone = set(inventory.occurrences) if inventory is not None else set(named)
-    base = frozenset(everyone - installed)
-    # The record names no base. The first uninstalled occurrence the sequence names is the base, or the first
-    # occurrence of the inventory when the sequence names none (an empty known sequence). The rest float.
-    ground = None
-    floating: frozenset[str] = frozenset()
-    if inventory is not None:
-        ground = next((ref for ref in (*named, *inventory.occurrences) if ref in base), None)
-        floating = frozenset(base - {ground})
-    steps = _states(resolved, base)
-    return AssemblyState(steps, base, types.MappingProxyType(unresolved), ground, floating)
+
+
+@dataclass(frozen=True)
+class BuildFacts:
+    """What the bench rules read from the rest of the record: its subassembly ids, and each occurrence's role as
+    `roles.resolve_occurrences` resolves it (FR-021)."""
+
+    subassemblies: frozenset[str]
+    roles: Mapping[str, Role]
+
+
+def build_facts(assembly: Assembly, parts: Mapping[str, Part], placed: Inventory) -> BuildFacts:
+    """The BuildFacts of a record whose inventory isn't refused. AssemblyTooLargeError past the size budget."""
+    resolved = resolve_occurrences(assembly, parts, placed)
+    roles = {ident: found.role for ident, found in resolved.items()}
+    subassemblies = frozenset(item.id for item in assembly.subassemblies)
+    return BuildFacts(subassemblies, types.MappingProxyType(roles))
 
 
 # --------------------------------------------------------------------------- findings
@@ -593,10 +889,13 @@ def _slug(text: str) -> str:
 @dataclass(frozen=True)
 class OrderReport:
     """The obligation outcomes (record/common obligation_outcome) and producer findings (record/common
-    finding) of check_order; the prototype's Report (assembly_operations.py:446)."""
+    finding) of check_order; the prototype's Report (assembly_operations.py:446). `unresolved` names, in record
+    order, the steps of a usable inventory whose references name no single occurrence: their outcome is
+    unknown, as at the pin, and validate refuses each with `assembly.step_reference`."""
 
     outcomes: tuple[JsonDict, ...]
     findings: tuple[JsonDict, ...]
+    unresolved: tuple[str, ...] = ()
 
     def outcome(self, obligation: str) -> JsonDict:
         for row in self.outcomes:
@@ -605,7 +904,7 @@ class OrderReport:
         raise KeyError(obligation)
 
 
-Installers = Mapping[str, list[AssemblyOperation]]
+Installers = Mapping[tuple[str | None, str], list[AssemblyOperation]]  # (build, occurrence) -> its installers
 
 
 def _predecessor_problems(op: AssemblyOperation, position: Mapping[str, int]) -> list[Problem]:
@@ -634,11 +933,13 @@ def _predecessor_problems(op: AssemblyOperation, position: Mapping[str, int]) ->
 
 
 def _enclosed(step: StepState) -> list[str]:
-    """The step's part or receiver that an earlier close encloses; a close may close into its own receiver."""
+    """The step's part or receiver that an earlier close encloses; a close may close into its own receiver. A
+    unit's id is no occurrence, even when an occurrence has the same id."""
     op = step.operation
+    part = None if op.installs_unit else step.part
     return [
         ref
-        for ref in (step.part, step.into)
+        for ref in (part, step.into)
         if ref is not None and ref in step.closed and not (op.kind == "close" and ref == step.into)
     ]
 
@@ -667,15 +968,17 @@ def _closed_problems(step: StepState, enclosed: list[str]) -> list[Problem]:
     return problems
 
 
-def _later(installers: Installers, ref: str, op: AssemblyOperation) -> list[str]:
-    return [other.id for other in installers.get(ref, []) if other.index > op.index]
+def _later(installers: Installers, ref: str, step: StepState) -> list[str]:
+    """The steps of `step`'s own build that install `ref` after it."""
+    op = step.operation
+    return [other.id for other in installers.get((step.build, ref), []) if other.index > op.index]
 
 
 def _into_problems(step: StepState, enclosed: list[str], installers: Installers) -> list[Problem]:
     op = step.operation
     if step.into is None or step.into in step.present or enclosed:
         return []
-    later = _later(installers, step.into, op)
+    later = _later(installers, step.into, step)
     when = f" (installed later by {', '.join(later)})" if later else " (removed earlier)"
     return [
         Problem(
@@ -689,6 +992,8 @@ def _into_problems(step: StepState, enclosed: list[str], installers: Installers)
 
 def _presence_problems(step: StepState, enclosed: list[str]) -> list[Problem]:
     op = step.operation
+    if op.installs_unit:  # STUB(bhn-jv5p): a unit installed twice is a unit installation rule
+        return []
     if op.installs and step.part in step.present:
         return [
             Problem(
@@ -724,8 +1029,235 @@ def _closes_problems(step: StepState, installers: Installers) -> list[Problem]:
             f"install {ref} before {op.id}",
         )
         for ref in step.closes
-        if ref not in step.present and ref != step.part and not _later(installers, ref, op)
+        if ref not in step.present and ref != step.part and not _later(installers, ref, step)
     ]
+
+
+# --------------------------------------------------------------------------- build rules (FR-021, FR-023)
+
+# Each rule's text names no record value: the step is the finding's subject and its pointer.
+BENCH_MISPLACED = "assembly.bench_misplaced"
+BENCH_SUBASSEMBLY_UNKNOWN = "assembly.bench_subassembly_unknown"
+SUB_BUILD_UNKNOWN = "assembly.sub_build_unknown"
+SUB_BUILD_UNFINISHED = "assembly.sub_build_unfinished"
+SUB_BUILD_SHARED = "assembly.sub_build_shared"
+STEP_REFERENCE = "assembly.step_reference"
+UNDECIDED_BENCH = (
+    "the record's subassemblies and resolved roles weren't given, so whether the bench step's base is a product "
+    "occurrence of a record subassembly is unknown"
+)
+REFUSED_BUILDS = (
+    "the assembly inventory is refused, so no build state is made and the step's order is unknown"
+)
+
+
+@dataclass(frozen=True)
+class _Context:
+    """What the order rules of one record read beside a step."""
+
+    state: AssemblyState
+    position: Mapping[str, int]
+    installers: Installers
+    first_claims: Mapping[tuple[str | None, str], int]  # (build, occurrence) -> the index of its first claim
+    pending: Mapping[int, int]  # a unit-installing step's index -> its unit's own steps still to come
+    facts: BuildFacts | None
+
+    def build(self, step: StepState) -> Build:
+        return self.state.builds[step.build]
+
+
+def _context(operations: Operations, state: AssemblyState, facts: BuildFacts | None) -> _Context:
+    installers: dict[tuple[str | None, str], list[AssemblyOperation]] = {}
+    first: dict[tuple[str | None, str], int] = {}
+    for step in state.steps:
+        op = step.operation
+        if op.installs and not op.installs_unit:
+            installers.setdefault((step.build, step.part), []).append(op)
+        for ref in _claimed(op, step.part, step.into, step.closes):
+            first.setdefault((step.build, ref), op.index)
+    position = {op.id: op.index for op in operations.items}
+    return _Context(state, position, installers, first, _pending(state), facts)
+
+
+def _pending(state: AssemblyState) -> dict[int, int]:
+    """Each unit-installing step's index -> how many of its unit's own steps come after it, in one ordered pass:
+    the unit's step count less those already passed."""
+    passed: Counter[str | None] = Counter()
+    pending: dict[int, int] = {}
+    for step in state.steps:
+        passed[step.build] += 1
+        unit = state.builds.get(step.part) if step.operation.installs_unit else None
+        if unit is not None:
+            pending[step.operation.index] = len(unit.steps) - passed[step.part]
+    return pending
+
+
+def _bench_repeated(step: StepState, context: _Context) -> list[Problem]:
+    if context.build(step).benches[0] is step.operation:
+        return []
+    return [
+        Problem(
+            BENCH_MISPLACED,
+            "a second bench step for its sub-build: a sub-build has at most one",
+            "the unit's base is named twice, so its bench setup is ambiguous",
+            "keep one bench step for the sub-build and remove the others",
+        )
+    ]
+
+
+def _bench_not_first(step: StepState, context: _Context) -> list[Problem]:
+    if context.build(step).steps[0] is step.operation:
+        return []
+    return [
+        Problem(
+            BENCH_MISPLACED,
+            "the bench step isn't the first step of its sub-build in record order",
+            "steps of the unit come before its base is on the bench",
+            "move the bench step before every other step of its sub-build",
+        )
+    ]
+
+
+def _bench_base_unresolved(step: StepState, context: _Context) -> list[Problem]:
+    if step.operation.id not in context.state.unresolved:
+        return []
+    return [
+        Problem(
+            BENCH_MISPLACED,
+            "the bench step's base names no single occurrence of the assembly",
+            "the unit has no base, so its bench setup can't be followed",
+            "name as the base one occurrence of the record subassembly the unit builds",
+        )
+    ]
+
+
+def _bench_base_installed(step: StepState, context: _Context) -> list[Problem]:
+    if step.part not in context.build(step).installed:
+        return []
+    return [
+        Problem(
+            BENCH_MISPLACED,
+            "a step of its sub-build installs the occurrence the bench step names as the base",
+            "the unit's base is installed into its own unit, so the unit has no base",
+            "name as the base an occurrence that no step of the sub-build installs",
+        )
+    ]
+
+
+def _bench_not_product(step: StepState, context: _Context) -> list[Problem]:
+    role = None if context.facts is None else context.facts.roles.get(step.part)
+    if role is None or role is Role.product:
+        return []
+    return [
+        Problem(
+            BENCH_MISPLACED,
+            "the bench step's base doesn't resolve to the product role",
+            "a unit of the product is built on a base that isn't delivered",
+            "name a product occurrence as the base, or correct the occurrence's role",
+        )
+    ]
+
+
+def _bench_subassembly_unknown(step: StepState, context: _Context) -> list[Problem]:
+    facts = context.facts
+    if facts is None or step.operation.sub_build in facts.subassemblies:
+        return []
+    return [
+        Problem(
+            BENCH_SUBASSEMBLY_UNKNOWN,
+            "the bench step's sub_build names no subassembly of the record",
+            "the unit builds no subassembly, so its members and its place in the product tree are unknown",
+            "set sub_build to the id of the subassembly the unit builds, or add that subassembly",
+        )
+    ]
+
+
+def _bench_problems(step: StepState, context: _Context) -> list[Problem]:
+    """FR-021: one bench per sub-build, first in it, its base one occurrence, not installed in it and a product
+    occurrence, its sub_build a record subassembly."""
+    return [
+        *_bench_repeated(step, context),
+        *_bench_not_first(step, context),
+        *_bench_base_unresolved(step, context),
+        *_bench_base_installed(step, context),
+        *_bench_not_product(step, context),
+        *_bench_subassembly_unknown(step, context),
+    ]
+
+
+def _unit_unknown(step: StepState, context: _Context) -> list[Problem]:
+    """#334: a step installs a sub-build that no step belongs to."""
+    if not step.operation.installs_unit or step.part in context.state.builds:
+        return []
+    return [
+        Problem(
+            SUB_BUILD_UNKNOWN,
+            "the step installs a sub-build that no step belongs to",
+            "nothing builds the unit this step puts in place",
+            "give the unit's steps its sub_build key, or name an existing sub-build",
+        )
+    ]
+
+
+def _unit_unfinished(step: StepState, context: _Context) -> list[Problem]:
+    """#334: a step installs a sub-build before the unit's own last step."""
+    pending = context.pending.get(step.operation.index, 0)
+    if not pending:
+        return []
+    return [
+        Problem(
+            SUB_BUILD_UNFINISHED,
+            f"the step installs its sub-build before {pending} of the unit's own steps",
+            "the unit goes into the assembly unfinished: its later bench steps can't be done in place",
+            "move the step after the last step of the sub-build it installs",
+        )
+    ]
+
+
+def _build_name(key: str | None, own: bool) -> str:
+    if key is None:
+        return "the main build"
+    return "its sub-build" if own else "another sub-build"
+
+
+def _shared(step: StepState, context: _Context) -> list[Problem]:
+    """#334: an occurrence two builds own fails at the first step of each later claimant that claims it."""
+    op = step.operation
+    problems = []
+    for ref in _claimed(op, step.part, step.into, step.closes):
+        owners = context.state.claims.get(ref, ())
+        if len(owners) < 2 or owners[0] == step.build:
+            continue
+        if context.first_claims.get((step.build, ref)) != op.index:
+            continue
+        here, first = _build_name(step.build, own=True), _build_name(owners[0], own=False)
+        problems.append(
+            Problem(
+                SUB_BUILD_SHARED,
+                f"the step uses an occurrence in {here} that {first} also uses",
+                f"one physical part can't be built into {len(owners)} builds",
+                "keep the occurrence in one build, or add an occurrence for the other",
+            )
+        )
+    return problems
+
+
+def _problems(step: StepState, context: _Context) -> list[Problem]:
+    """Every order rule on one step against its own build's state: a bench step's rules, else the pin's, then
+    #334's unit rules; then whether it shares an occurrence with another build.
+
+    STUB(bhn-jv5p): the unit installation rules (sub_build_not_installed, a unit installed twice or into an open
+    sub-build, closed_before_install of a unit's members, sub_build_part_kind, sub_build_joint_end, existing
+    equipment) join here. STUB(bhn-02o2): the retained_by rules join here, over the step's build's `steps`."""
+    if step.operation.kind == "bench":
+        own = _bench_problems(step, context)
+    else:
+        own = [
+            *_step_problems(step, context.position, context.installers),
+            *_unit_unknown(step, context),
+            *_unit_unfinished(step, context),
+        ]
+    return [*own, *_shared(step, context)]
 
 
 def _step_problems(step: StepState, position: Mapping[str, int], installers: Installers) -> list[Problem]:
@@ -765,11 +1297,49 @@ def _outcome(obligation: str, mine: list[JsonDict]) -> JsonDict:
     return row
 
 
-def check_order(operations: Operations, inventory: Inventory | None = None) -> OrderReport:
+def _unknown_row(obligation: str, uncertainty: str) -> JsonDict:
+    return {**_outcome(obligation, []), "outcome": "unknown", "uncertainty": uncertainty}
+
+
+def _doubt(step: StepState, context: _Context) -> str | None:
+    """Why a step with no finding still can't pass: a bench step whose role and subassembly facts are missing."""
+    if step.operation.kind != "bench":
+        return None
+    facts = context.facts
+    return UNDECIDED_BENCH if facts is None or step.part not in facts.roles else None
+
+
+def _step_row(step: StepState, context: _Context) -> tuple[JsonDict, list[JsonDict]]:
+    """One step's order outcome and its findings."""
+    op = step.operation
+    obligation = f"assembly.order@op:{op.id}"
+    if op.id in context.state.unresolved and op.kind != "bench":
+        return _unknown_row(obligation, f"{op.id}: {context.state.unresolved[op.id]}"), []
+    mine = _step_findings(op, _problems(step, context), obligation)
+    doubt = None if mine else _doubt(step, context)
+    return (_outcome(obligation, mine) if doubt is None else _unknown_row(obligation, doubt)), mine
+
+
+def _refused_builds(operations: Operations, inventory: Inventory | None) -> OrderReport | None:
+    """Every step and the product unknown when a refused inventory would carry a sub-build: it may resolve a
+    reference to a guess, so no build state is made from it. A record without sub-builds keeps the pin's check."""
+    if inventory is None or not inventory.refused:
+        return None
+    if not any(op.sub_build is not None for op in operations.items):
+        return None
+    rows = [_unknown_row(f"assembly.order@op:{op.id}", REFUSED_BUILDS) for op in operations.items]
+    rows.append(_unknown_row(PRODUCT_ORDER, REFUSED_BUILDS))
+    return OrderReport(tuple(rows), ())
+
+
+def check_order(
+    operations: Operations, inventory: Inventory | None = None, facts: BuildFacts | None = None
+) -> OrderReport:
     """`assembly.order@op:<id>` for every step, and `assembly.order@product` with an inventory (or
     `intent.assembly_operations@product` unknown when the steps are unknown): pass when the declared sequence
-    is possible, else fail with its findings (assembly_operations.py:460). OperationsError
-    `assembly.too_large` for an inventory past the size budget (FR-055)."""
+    is possible, else fail with its findings (assembly_operations.py:460), each step judged in its own build.
+    `facts` decides a bench step's role and subassembly rules; without it a bench step with no other finding is
+    unknown. OperationsError `assembly.too_large` for an inventory past the size budget (FR-055)."""
     _inventory_within_budget(inventory)
     if operations.unknown is not None:
         row = {
@@ -781,29 +1351,32 @@ def check_order(operations: Operations, inventory: Inventory | None = None) -> O
             "uncertainty": operations.unknown,
         }
         return OrderReport((row,), ())
+    refused = _refused_builds(operations, inventory)
+    if refused is not None:
+        return refused
     state = sequence(operations, inventory)
-    position = {op.id: op.index for op in operations.items}
-    installers: dict[str, list[AssemblyOperation]] = {}
-    for step in state.steps:
-        if step.operation.installs:
-            installers.setdefault(step.part, []).append(step.operation)
+    context = _context(operations, state, facts)
     outcomes: list[JsonDict] = []
     findings: list[JsonDict] = []
     for step in state.steps:
-        op = step.operation
-        obligation = f"assembly.order@op:{op.id}"
-        if op.id in state.unresolved:
-            uncertainty = f"{op.id}: {state.unresolved[op.id]}"
-            outcomes.append({**_outcome(obligation, []), "outcome": "unknown", "uncertainty": uncertainty})
-            continue
-        mine = _step_findings(op, _step_problems(step, position, installers), obligation)
+        row, mine = _step_row(step, context)
+        outcomes.append(row)
         findings.extend(mine)
-        outcomes.append(_outcome(obligation, mine))
     if inventory is not None:
         never = _never_installed(state, inventory)
         outcomes.append(_outcome(PRODUCT_ORDER, never))
         findings.extend(never)
-    return OrderReport(tuple(outcomes), tuple(findings))
+    return OrderReport(tuple(outcomes), tuple(findings), _unresolved_steps(operations, state, inventory))
+
+
+def _unresolved_steps(
+    operations: Operations, state: AssemblyState, inventory: Inventory | None
+) -> tuple[str, ...]:
+    """The non-bench steps whose references a usable inventory can't resolve; a refused inventory's own finding
+    blocks, and a bench step's unresolved base is `assembly.bench_misplaced`."""
+    if inventory is None or inventory.refused:
+        return ()
+    return tuple(op.id for op in operations.items if op.id in state.unresolved and op.kind != "bench")
 
 
 def _never_installed(state: AssemblyState, inventory: Inventory) -> list[JsonDict]:
@@ -835,35 +1408,94 @@ def _never_installed(state: AssemblyState, inventory: Inventory) -> list[JsonDic
 
 # --------------------------------------------------------------------------- validate
 
+# The validate message and action of each pin rule: fixed text, as the OrderReport's text quotes step ids and
+# parts. The step is the finding's subject and its pointer.
+VALIDATE_TEXT = types.MappingProxyType(
+    {
+        "assembly.predecessor_unknown": (
+            "a predecessor of the step names no operation",
+            "name an existing operation as the predecessor, or remove it",
+        ),
+        "assembly.order_impossible": (
+            "the step comes before one of its predecessors in the sequence",
+            "move the step after its predecessors, or correct its predecessors",
+        ),
+        "assembly.closed_before_install": (
+            "the step reaches a part that an earlier close step encloses",
+            "install the part before the close step, or give it an access path the close step doesn't close",
+        ),
+        "assembly.into_absent": (
+            "the step's receiving part isn't in place at this step",
+            "install the receiving part before the step",
+        ),
+        "assembly.installed_twice": (
+            "the step installs an occurrence that is already in place",
+            "remove the duplicate step, or disassemble the occurrence first",
+        ),
+        "assembly.part_absent": (
+            "the step needs a part that isn't in place at this step",
+            "install the part before the step",
+        ),
+        STEP_REFERENCE: (
+            "the step names a part, a receiver or a closed part that resolves to no single occurrence of the assembly",
+            "name an occurrence by its @id, or a PN the assembly places exactly once",
+        ),
+    }
+)
+# The build rules, whose OrderReport text already names no record value.
+VALUE_FREE = frozenset(
+    (BENCH_MISPLACED, BENCH_SUBASSEMBLY_UNKNOWN, SUB_BUILD_UNKNOWN, SUB_BUILD_UNFINISHED, SUB_BUILD_SHARED)
+)
+UNLISTED_TEXT = ("the step breaks an assembly order rule", "correct the step against the declared sequence")
 
-def validator_findings(assembly: Mapping[str, Any], inventory: Inventory | None) -> list[Finding]:
-    """The order findings validate gives: one error per producer finding about a step, at assembly.yaml and
-    that step's pointer, or one error when the steps cannot be normalized. The product-level
+
+def _validate_text(item: Mapping[str, Any]) -> tuple[str, str]:
+    """The message and action validate gives a producer finding: fixed text, never a record value."""
+    code = item["code"]
+    if code in VALUE_FREE:
+        return item["measured"]["text"], item["remedy"]
+    return VALIDATE_TEXT.get(code, UNLISTED_TEXT)
+
+
+def validator_findings(
+    assembly: Mapping[str, Any], inventory: Inventory | None, facts: BuildFacts | None = None
+) -> list[Finding]:
+    """The order findings validate gives: one error per producer finding about a step, and one
+    `assembly.step_reference` per step whose references a usable inventory can't resolve, each at assembly.yaml
+    and that step's pointer with fixed text; or one error when the steps cannot be normalized. The product-level
     `assembly.never_installed` findings stay in the OrderReport: as at the pin, they reach the user through a
-    producer packet and the evidence assessment (NeverInstalledPacketTests)."""
+    producer packet and the evidence assessment (NeverInstalledPacketTests). `facts` decides the bench rules."""
     try:
         operations = normalize(assembly)
     except OperationsError as problem:
-        return [error(problem.code, ASSEMBLY, str(problem))]
+        return [error(problem.code, ASSEMBLY, str(problem), subject=problem.subject)]
     position = {op.id: op.index for op in operations.items}
-    findings = []
-    for item in check_order(operations, inventory).findings:
-        step = item["subject"].get("assembly_operation")
-        if step not in position:
-            continue
-        at = pointer("operations", position[step])
-        message = item["measured"]["text"]
-        findings.append(
-            error(item["code"], ASSEMBLY, message, pointer=at, subject=step, action=item["remedy"])
+    report = check_order(operations, inventory, facts)
+    found = [
+        (item["subject"].get("assembly_operation"), item["code"], *_validate_text(item))
+        for item in report.findings
+    ]
+    found += [(step, STEP_REFERENCE, *VALIDATE_TEXT[STEP_REFERENCE]) for step in report.unresolved]
+    found.sort(key=lambda row: position.get(row[0], len(position)))
+    return [
+        error(
+            code,
+            ASSEMBLY,
+            message,
+            pointer=pointer("operations", position[step]),
+            subject=step,
+            action=action,
         )
-    return findings
+        for step, code, message, action in found
+        if step in position
+    ]
 
 
 # --------------------------------------------------------------------------- direction frame (FR-028)
 
 DIRECTION_FRAME = "assembly.direction_frame"
-# STUB(bhn-05iz): spec 009's limit registry gives the axis tolerance: the largest distance of a unit direction
-# from a unit axis still read as along that axis (research R14).
+# A fixed bound, not a setting: the largest distance of a unit direction from a unit axis still read as along that
+# axis (research R14).
 AXIS_TOLERANCE = 1e-6
 _UNIT_AXES: tuple[Vec, ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
@@ -900,12 +1532,11 @@ def _direction_frame(op: AssemblyOperation, inventory: Inventory) -> Finding | N
     found = _receiver_rotation(op, inventory)
     if op.direction is None or found is None or not _looks_assembly_frame(op.direction, found[1]):
         return None
-    receiver = found[0].ref
     message = (
-        f"step {op.id}'s direction is an axis of the assembly frame but not of {receiver}'s model frame, which "
-        f"its composed placement rotates; direction is read in the receiving part's model frame"
+        "the step's direction is an axis of the assembly frame but of none of its receiving part's model axes, "
+        "which the receiver's composed placement rotates; direction is read in the receiving part's model frame"
     )
-    action = f"state direction in {receiver}'s model frame"
+    action = "state direction in the receiving part's model frame"
     at = pointer("operations", op.index, "direction")
     return warning(DIRECTION_FRAME, ASSEMBLY, message, pointer=at, subject=op.id, action=action)
 
@@ -964,8 +1595,8 @@ class AccessRequest:
 
 
 def travels(op: AssemblyOperation) -> bool:
-    """Whether the step moves its part along a path: a joining step, a close or a disassemble."""
-    return op.kind in JOINING or op.kind in ("close", "disassemble")
+    """Whether the step moves its part along a path: a joining step, a place, a close or a disassemble."""
+    return op.kind in JOINING or op.kind in ("place", "close", "disassemble")
 
 
 def _tool_unknowns(tool: Tool) -> list[str]:

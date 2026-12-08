@@ -29,7 +29,8 @@ from benchhand_core.record.evidence.guidelines import (
     Refusal,
     guideline_problems,
 )
-from benchhand_core.record.formats import FormatError, parse_yaml
+from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
+from benchhand_core.storage.inside import read_regular
 
 
 @dataclass(frozen=True)
@@ -52,13 +53,16 @@ def _contract_problem(violation: ContractViolation) -> str:
     else:  # a boundary rule no schema keyword judges: text or a container outside I-JSON, or a NaN or Infinity
         rule = I_JSON_RULE if violation.message == I_JSON_RULE else "finite number"
     lacks = f": it lacks {violation.missing}" if violation.missing else ""
-    return f"{violation.public_pointer or '/'}: this value breaks {rule}{lacks}"
+    return f"{violation.pointer or '/'}: this value breaks {rule}{lacks}"
 
 
 def _read(path: Path) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]]:
     """The set in one file, or None, the id it declares (when it declares one) and why it is refused
     (guidelines.py:251)."""
-    raw = path.read_bytes()
+    try:
+        raw = read_regular(path, MAX_TEXT_BYTES)
+    except OSError:  # past the byte cap, not a regular file, or unreadable
+        return None, None, ("cannot read the file: it is not a regular file within the size cap",)
     try:
         data = parse_yaml(raw.decode("utf-8"))
     except (UnicodeDecodeError, FormatError) as error:

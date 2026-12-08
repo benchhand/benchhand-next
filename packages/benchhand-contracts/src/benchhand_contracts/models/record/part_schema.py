@@ -204,7 +204,7 @@ class Rationale(ContractModel):
     )
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     selection: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
     alternatives: Annotated[list[common_schema.Text] | None, Field(min_length=1)] = None
@@ -368,7 +368,7 @@ class Orientation(ContractModel):
     rotation: Rotation | Rotation2
     decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
     """
-    A decision record id; hw/decisions/DR-###-<slug>.md holds it
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
     selection: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
     note: Annotated[str | None, Field(min_length=1)] = None
@@ -974,9 +974,9 @@ class Intent(ContractModel):
     rationale: Rationale | None = None
 
 
-class BenchhandPartRecordHwPartsPnPartYaml(ContractModel):
+class BenchhandPartRecordDesignPartsPnPartYaml(ContractModel):
     """
-    One part's record, hw/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.
+    One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.
     """
 
     model_config = ConfigDict(

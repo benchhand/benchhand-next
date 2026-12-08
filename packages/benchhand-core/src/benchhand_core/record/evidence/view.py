@@ -55,7 +55,7 @@ class RecordView:
     verification: tuple[JsonMap, ...]
     approved: frozenset[str]
     selection: JsonMap = field(default_factory=dict)
-    # the project's own guideline sets (hw/manufacturing/guidelines/), by file stem order
+    # the project's own guideline sets (design/manufacturing/guidelines/), by file stem order
     guidelines: tuple[JsonMap, ...] = ()
     # capability profile id -> material profile name -> id@revision -> sha256 of every guideline set it
     # resolves through (guidelines.record_digests); empty until `with_guideline_digests`

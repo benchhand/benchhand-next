@@ -23,7 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
-from benchhand_core.env.limits import ENTRIES
+from benchhand_core.env.limits import PROBE_MAX_OUTPUT_BYTES, PROBE_TIMEOUT_S
 
 __all__ = [
     "DEFAULT_PROBE_LIMITS",
@@ -37,11 +37,6 @@ __all__ = [
     "resolve_program",
     "run_probe",
 ]
-
-PROBE_TIMEOUT_S = float(ENTRIES["doctor.probe_timeout_s"].default)
-"""A probe's time limit, in seconds: the default of the registry's entry ``doctor.probe_timeout_s``."""
-PROBE_MAX_OUTPUT_BYTES = ENTRIES["doctor.probe_max_output_bytes"].default
-"""A probe's output cap, in bytes: the default of the registry's entry ``doctor.probe_max_output_bytes``."""
 
 _READ_CHUNK = 8192
 _REAP_S = 1.0
@@ -141,8 +136,8 @@ def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[
         args=(process.stdout.fileno(), process.stderr.fileno(), limits.max_output_bytes + 1, output),
         daemon=True,
     )
-    reader.start()
     try:
+        reader.start()  # inside the try: a thread that can't start still ends the child
         reader.join(limits.timeout_s)
         if reader.is_alive():
             return ProbeResult(ProbeOutcome.timeout)
@@ -198,7 +193,8 @@ def _end(process: subprocess.Popen[bytes], reader: threading.Thread) -> None:
         process.wait(_REAP_S)
     except subprocess.TimeoutExpired:
         process.kill()
-    reader.join(_REAP_S)
+    if reader.ident is not None:  # a reader that never started has nothing to join
+        reader.join(_REAP_S)
     if not reader.is_alive():
         for pipe in (process.stdout, process.stderr):
             if pipe is not None:

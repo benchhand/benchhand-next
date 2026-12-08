@@ -83,12 +83,8 @@ NOT_CODES: dict[str, str] = {
     **{
         name: "a limit's name in the limit registry, its key in benchhand.toml's flow table (flow/limits.py)"
         for name in (
-            "flow.max_file_bytes",
-            "flow.max_depth",
             "flow.max_issues",
-            "flow.max_activation_entries",
             "flow.excerpt_max_chars",
-            "flow.settled_retention_days",
             "flow.escalate_after_attempts",
             "flow.max_view_packets",
         )
@@ -110,9 +106,9 @@ _LIST = "a message helper of this module, whose every return this test checks at
 _KIND = "a commitment kind of COMMITMENT_GATES or COMMITMENT_BINDINGS, or a rule-list kind"
 _RULE_LIST_KIND = "a RuleListKind member"
 SITE_ALLOWED: dict[str, dict[str, str]] = {
-    "flow/limits.py:_depth_issue": {"max_depth": "a count, the depth bound"},
+    "flow/limits.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
-    "flow/limits.py:over_byte_bound": {"limits.max_file_bytes": "a count, the byte bound"},
+    "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
     "flow/loader.py:_Expressions._check": {"slot.value": "a ScopeSlot member"},
     "flow/loader.py:_commitment_gates": {
         "kind": _KIND,
@@ -173,11 +169,11 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/invariant.py:_check_refusals": {
         "code": "the first item of each pair of `faults`, each a catalogue constant"
     },
+    "flow/legacy_settle.py:_old_flow_lock": {
+        "BUSY": "the storage layer's `storage.busy`, for the previous release's flow lock held by its process; no flow code"
+    },
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
-    },
-    "record/rules/assembly_steps.py:validator_findings": {
-        "item['code']": "the code the assembly-order validator gives each finding of its own; a `verification.*` code"
     },
     "record/rules/evidence_cells.py:_cell": {
         "_FOUND_CODES[found]": "a lookup in a module table whose values are `verification.*` code literals"

@@ -12,19 +12,19 @@ Each item states the plan's decision, why, and the options it sets aside. Items 
 ## R1. Where the writer sits
 
 **Decision**: The writer implements spec 001's `DecisionWriter` protocol (`flow/decisions.py`). It renders the
-decision file, and spec 001's write boundary (`flow/boundary.py`) assigns the id, holds the flock, checks the hashes
-and publishes. The writer ends stub `STUB(bhn-6en6)`, which spec 001's task T012 swaps.
+decision file, and spec 001's write boundary (`flow/boundary.py`) assigns the id, holds the project lock (`.benchhand/lock`, 003 FR-069), checks the hashes
+and writes the decision and its effects in one record transaction (001 FR-061; the earlier flock and commit publish are superseded by ADR-0026). The writer ends stub `STUB(bhn-6en6)`, which spec 001's task T012 swaps.
 
-**Why**: The boundary is on `main` and already does the crash-safe publish and recovery that FR-007 needs. A second
+**Why**: The boundary is on `main` and already does the crash-safe publish and recovery that FR-007 needs (superseded by ADR-0026: the record transaction does it now). A second
 publisher would race it. The writer reuses the store's checks and rendering (`render_new_decision`) but never calls
-`save_decision`, which takes the same flock through its own open and would block inside the boundary (review
+`save_decision`, which takes the project lock through its own open and would block inside the boundary, because the held `ProjectLock` is passed down instead of taken again (review
 round 1).
 
 **Set aside**: a writer that saves through `store.save_decision` directly. It bypasses the boundary, which spec 001's
 FR-018 and FR-061 forbid.
 
 **Ruled (D1)**: spec 001 extends its boundary to own the index, the update, the rename and the link rewrites,
-inside FR-061's lock span (task `bhn-mol-g7o.7`). This spec renders the files; the boundary commits them.
+inside FR-061's project-lock span (task `bhn-mol-g7o.7`). This spec renders the files; the boundary commits them.
 
 ## R2. Numbering
 

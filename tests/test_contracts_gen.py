@@ -440,8 +440,8 @@ def test_docs_keep_every_placeholder_in_a_path_visible(tmp_path: Path) -> None:
         for line in _unescaped_tags(page.read_text())
     ] == []
     part = (tmp_path / "record" / "part.md").read_text()
-    assert part.startswith(r"# benchhand part record (hw/parts/\<PN>/part.yaml)")
-    assert r"hw/parts/\<PN>/part.yaml" in (tmp_path / "domain-model" / "record" / "part.md").read_text()
+    assert part.startswith(r"# benchhand part record (design/parts/\<PN>/part.yaml)")
+    assert r"design/parts/\<PN>/part.yaml" in (tmp_path / "domain-model" / "record" / "part.md").read_text()
 
 
 def test_docs_say_which_branch_requires_a_property(tmp_path: Path) -> None:
@@ -685,7 +685,7 @@ LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
 
 
 @needs_node
-def test_both_validators_refuse_a_lone_surrogate_at_the_same_pointer(tmp_path: Path) -> None:
+def test_both_validators_refuse_a_lone_surrogate_at_the_same_place(tmp_path: Path) -> None:
     cases = []
     for stem, fragment, instance, _ in LONE_SURROGATE_CASES:
         name = "validate" + fragment.removeprefix("#/$defs/")
@@ -702,9 +702,14 @@ def test_both_validators_refuse_a_lone_surrogate_at_the_same_pointer(tmp_path: P
     )
     output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
     assert json.loads(output) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
+    # Python ends the pointer at the object that holds a key with a lone surrogate, so the pointer is text a
+    # finding can carry and names no member the instance lacks.
     for stem, fragment, instance, pointer in LONE_SURROGATE_CASES:
         found = violations(f"{CONTRACTS_BASE}{stem}.schema.json{fragment}", instance)
-        assert [(violation.pointer, violation.message) for violation in found] == [(pointer, "i-json")]
+        written = (
+            pointer[: pointer.rindex("/", 0, pointer.index("\ud800"))] if "\ud800" in pointer else pointer
+        )
+        assert [(violation.pointer, violation.message) for violation in found] == [(written, "i-json")]
 
 
 def test_a_lone_surrogate_in_a_patterned_field_is_a_violation_not_a_crash() -> None:
@@ -788,10 +793,10 @@ def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Pa
 
 def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> None:
     """jobs/job 1.1.0 (spec 004 B1) is additive: JobRecord stays in the root union, the entry stays outside it.
-    2.0.0 bounds the fields (FR-058) and keeps both."""
+    2.0.0 bounds the fields (FR-058) and keeps both, and 3.0.0 drops the two retired settings."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "2.0.0"
+    assert schema["x-version"] == "3.0.0"
     assert schema["oneOf"] == [{"$ref": "#/$defs/JobRecord"}, {"$ref": "#/$defs/JobHandle"}]
     assert "interrupted" in defs["JobStatus"]["enum"]
     tool_name = "../tool/descriptor.schema.json#/$defs/ToolName"
@@ -804,18 +809,16 @@ def test_jobs_job_1_1_0_adds_the_journal_entry_and_keeps_the_run_record() -> Non
     assert all(handle["finishedAt"] is not None for handle in interrupted)
     entries = _job_examples("JobJournalEntry")
     assert {entry["recoveryAction"] is None for entry in entries} == {True, False}
-    assert len(JobSettings.model_fields) == 8
+    assert len(JobSettings.model_fields) == 6
 
 
 def test_jobs_job_settings_have_the_data_model_defaults() -> None:
-    """The eight JobSettings fields and their defaults, from spec 004 data-model.md, Job settings."""
+    """The six JobSettings fields and their defaults, from spec 004 data-model.md, Job settings."""
     assert JobSettings().model_dump() == {
         "journal_retention_days": 30,
         "journal_max_rows": 20_000,
         "max_running_jobs": 8,
-        "max_arguments_bytes": 65_536,
         "log_max_bytes": 16 * 1024 * 1024,
-        "result_max_bytes": 8 * 1024 * 1024,
         "writer_wait_ms": 5_000,
         "writer_hold_ms": 2_000,
     }

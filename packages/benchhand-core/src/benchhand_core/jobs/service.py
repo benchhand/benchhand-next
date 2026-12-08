@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import socket
+import stat
 import threading
 import uuid
 from collections.abc import Mapping, Sequence
@@ -41,9 +42,10 @@ from benchhand_contracts.models.jobs.job_schema import (
     ProcessIdentity,
 )
 
-from benchhand_core.jobs.errors import JobError, JobNotSucceeded, RecordError
+from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobResultTooLarge, RecordError
 from benchhand_core.jobs.identity import Unsupported, process_identity, process_runs, require_posix
-from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, SupervisedProcess
+from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
+from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, BoundedLog, SupervisedProcess
 from benchhand_core.jobs.store import RecordStore
 
 TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled})
@@ -97,6 +99,10 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _too_large(job_id: str) -> JobResultTooLarge:
+    return JobResultTooLarge(f"job {job_id}'s result is over {RESULT_MAX_BYTES} bytes, so it isn't read")
+
+
 def _check_job_file_paths(**paths: str) -> None:
     """Refuse, before anything is recorded or spawned, a log or result path that the handle's JobFilePath
     would refuse: over 512 characters, with a control character, or not I-JSON. The ContractRefusal names the
@@ -143,10 +149,22 @@ def _describe_exit(code: int) -> str:
 
 
 class JobService:
-    def __init__(self, project_root: Path, *, grace_seconds: float = DEFAULT_GRACE_SECONDS) -> None:
+    def __init__(
+        self,
+        project_root: Path,
+        *,
+        grace_seconds: float = DEFAULT_GRACE_SECONDS,
+        log_max_bytes: int = DEFAULT_LOG_MAX_BYTES,
+    ) -> None:
+        """`log_max_bytes` is `jobs.log_max_bytes` (FR-055): a job's log holds at most that many bytes of the
+        worker's output, as written, then one fixed line. The supervisor stops writing at the bound while the
+        job runs on. Raises ValueError, before any I/O, unless it is an int of at least 1 (the contract's minimum)."""
+        if type(log_max_bytes) is not int or log_max_bytes < 1:
+            raise ValueError(f"log_max_bytes must be an int of at least 1, not {log_max_bytes!r}")
         require_posix()
         self.project_root = Path(project_root).resolve()
         self.grace_seconds = grace_seconds
+        self._log_max_bytes = log_max_bytes
         self._store = RecordStore(self.project_root)
         self._live: dict[str, SupervisedProcess] = {}
         self._pending: dict[str, _Outcome] = {}  # ended jobs whose final record is not yet written
@@ -224,7 +242,11 @@ class JobService:
         }
         with open(record.log_path, "ab") as log:
             return SupervisedProcess(
-                spec.argv, cwd=cwd, env=env, output=log, grace_seconds=self.grace_seconds
+                spec.argv,
+                cwd=cwd,
+                env=env,
+                output=BoundedLog(log, self._log_max_bytes),
+                grace_seconds=self.grace_seconds,
             )
 
     def _mark_running(self, record: JobRecord, process: SupervisedProcess) -> JobRecord:
@@ -261,7 +283,38 @@ class JobService:
             return handles
 
     def result(self, job_id: str) -> Path:
-        """The result file of a job that succeeded and wrote it."""
+        """The result file of a job that succeeded and wrote it. A file over ``RESULT_MAX_BYTES`` is refused with
+        ``JobResultTooLarge`` (FR-055). Read the content with ``read_result``, which bounds the read itself."""
+        result = self._delivered_result(job_id)
+        if result.stat().st_size > RESULT_MAX_BYTES:
+            raise _too_large(job_id)
+        return result
+
+    def read_result(self, job_id: str) -> bytes:
+        """The content of the result of a job that succeeded and wrote it. The file is opened once: its size, as
+        the open handle reports it, is checked against ``RESULT_MAX_BYTES`` before anything is read, and the read
+        takes at most one byte more than the cap, so a file that grew or was replaced after the check is
+        refused with ``JobResultTooLarge`` too (FR-055). The open doesn't block, so a path that isn't a regular
+        file, such as a FIFO, is refused with ``JobNotSucceeded`` rather than waited on (FR-051)."""
+        fd = os.open(self._delivered_result(job_id), os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise JobNotSucceeded(f"job {job_id}'s result isn't a regular file")
+            if info.st_size > RESULT_MAX_BYTES:
+                raise _too_large(job_id)
+            os.set_blocking(fd, True)
+            stream = open(fd, "rb", closefd=True)
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            content = stream.read(RESULT_MAX_BYTES + 1)
+        if len(content) > RESULT_MAX_BYTES:
+            raise _too_large(job_id)
+        return content
+
+    def _delivered_result(self, job_id: str) -> Path:
         handle = self.status(job_id)
         if handle.status is not JobStatus.succeeded:
             raise JobNotSucceeded(f"job {job_id} is {handle.status.value}, not succeeded")
