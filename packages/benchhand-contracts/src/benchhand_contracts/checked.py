@@ -108,20 +108,31 @@ def _stated(violation: ContractViolation) -> ContractViolation:
     return stated
 
 
-def _wire(value: Any) -> Any:
+def _wire(value: Any, ancestors: set[int] | None = None) -> Any:
     """``value`` as JSON would carry it: a model by ``to_wire``'s rules, an enum by its value, a tuple as a
-    list. A plain string stays a string, and a dict keeps its keys, so the schema sees what the caller gave."""
+    list. A plain string stays a string, and a dict keeps its keys, so the schema sees what the caller gave.
+
+    A container that holds itself is not copied again: it stays in the result as the container it is, so the
+    schema check refuses it with the i-json rule instead of the copy recursing forever. A container reached twice
+    without holding itself is copied at each place."""
     if isinstance(value, SchemaCheckedModel):
         return value.to_wire()
     if isinstance(value, BaseModel):
         return value.model_dump(mode="json", by_alias=True, exclude_unset=True, warnings=False)
-    if isinstance(value, dict):
-        return {key: _wire(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_wire(item) for item in value]
     if isinstance(value, Enum):
-        return _wire(value.value)
-    return to_jsonable_python(value)
+        return _wire(value.value, ancestors)
+    if not isinstance(value, (dict, list, tuple)):
+        return to_jsonable_python(value)
+    ancestors = set() if ancestors is None else ancestors
+    if id(value) in ancestors:
+        return value
+    ancestors.add(id(value))
+    try:
+        if isinstance(value, dict):
+            return {key: _wire(item, ancestors) for key, item in value.items()}
+        return [_wire(item, ancestors) for item in value]
+    finally:
+        ancestors.discard(id(value))
 
 
 class SchemaCheckedModel(BaseModel):
