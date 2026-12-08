@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -161,3 +162,28 @@ def test_a_program_is_found_through_a_relative_path_entry_of_the_jobs_cwd(tmp_pa
         log.close()
     assert wait_until(process.exited, 30)
     assert process.terminate() == 7
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_reader_that_fails_closes_the_pipe_so_the_writer_is_not_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review r2 of #274: if the bounded copy raises, the reader still closes the pipe's read end, so a worker
+    writing to it gets a broken pipe instead of blocking on a full one."""
+    from benchhand_core.jobs import supervisor
+
+    def fails(source_fd: int, log_fd: int, max_bytes: int) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(supervisor, "_copy_bounded", fails)
+    read_fd, write_fd = os.pipe()
+    source = os.fdopen(read_fd, "rb")
+    reader = threading.Thread(target=supervisor._copy_then_close, args=(source, 1, 10))
+    reader.start()
+    reader.join(5)
+    assert not reader.is_alive()
+    assert source.closed
+    with pytest.raises(BrokenPipeError):
+        for _ in range(64):
+            os.write(write_fd, b"x" * 65536)
+    os.close(write_fd)

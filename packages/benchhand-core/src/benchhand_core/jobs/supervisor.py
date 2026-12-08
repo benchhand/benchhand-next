@@ -38,6 +38,7 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import IO
 
 SUPERVISOR_SCRIPT = Path(__file__).resolve()
 POLL_SECONDS = 0.1  # how often the supervisor checks its owner and the stop request
@@ -144,10 +145,19 @@ def _copy_bounded(source_fd: int, log_fd: int, max_bytes: int) -> None:
         done = bool(notice)
 
 
+def _copy_then_close(source: IO[bytes], log_fd: int, max_bytes: int) -> None:
+    """Run the bounded copy, and close the source however it ends. A reader that fails gives the worker a broken
+    pipe, never a full one that blocks it."""
+    try:
+        _copy_bounded(source.fileno(), log_fd, max_bytes)
+    finally:
+        source.close()
+
+
 def _start_copy(child: subprocess.Popen[bytes], max_bytes: int) -> threading.Thread:
     assert child.stdout is not None
     reader = threading.Thread(
-        target=_copy_bounded, args=(child.stdout.fileno(), sys.stdout.fileno(), max_bytes), daemon=True
+        target=_copy_then_close, args=(child.stdout, sys.stdout.fileno(), max_bytes), daemon=True
     )
     reader.start()
     return reader
