@@ -167,8 +167,12 @@ class Call:
     reads: list[Any] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        if self.envelope.payload is not None:
+        # An ok result carries the guide payload; a refusal or an error carries none (spec 008, flow.guide).
+        if self.envelope.status is EnvelopeStatus.ok:
+            assert self.envelope.payload is not None
             assert_payload_valid(self.envelope.payload)
+        else:
+            assert self.envelope.payload is None
 
     @property
     def payload(self) -> dict[str, Any]:
