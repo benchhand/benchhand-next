@@ -98,6 +98,8 @@ INVALID: dict[str, dict[str, Any]] = {
     "a path with a .. segment": FILE_FINDING | {"path": "hw/../x.yaml"},
     "an absolute path": FILE_FINDING | {"path": "/hw/x.yaml"},
     "an explicit null optional field": FILE_FINDING | {"subject": None},
+    "a null host_path with a line": SUBJECT_FINDING | {"host_path": None, "line": 2},
+    "a null line with a column": FILE_FINDING | {"line": None, "column": 4},
     "a Windows drive path": FILE_FINDING | {"path": "C:/hw/x.yaml"},
     "a drive-relative path": FILE_FINDING | {"path": "c:hw/x.yaml"},
     "a measured quantity in a unit outside the fixed list": QUANTITY_FINDING

@@ -61,7 +61,7 @@ model Finding {
   @minValue(1)
   column?: integer;
 
-  /** A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path */
+  /** A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path */
   @minLength(1)
   host_path?: string;
 

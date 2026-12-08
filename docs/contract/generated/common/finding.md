@@ -22,7 +22,7 @@ Constraints: `not: {"anyOf": [{"required": ["path", "argument"]}, {"required": [
 | `pointer` | string | no | A JSON Pointer (RFC 6901) into the document at path; for a CSV file /\<row index>/\<column> `pattern: "^(/([^~/]\|~[01])*)*$"` |
 | `line` | integer | no | The 1-based line in the file at path or at host_path `minimum: 1` |
 | `column` | integer | no | The 1-based column on line `minimum: 1` |
-| `host_path` | string | no | A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path `minLength: 1` |
+| `host_path` | string | no | A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path `minLength: 1` |
 | `message` | string | yes | `minLength: 1` |
 | `action` | string | no | What fixes it `minLength: 1` |
 | `subject` | string | no | What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about `minLength: 1` |
