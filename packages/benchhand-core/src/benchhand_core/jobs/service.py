@@ -51,6 +51,7 @@ from benchhand_contracts.models.jobs.job_schema import (
 from pydantic import JsonValue
 
 from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobResultTooLarge, RecordError, UnknownJob
+from benchhand_core.jobs.finalise import KeepOutput, ResultFinaliser
 from benchhand_core.jobs.identity import Unsupported, process_identity, process_runs, require_posix
 from benchhand_core.jobs.journal import (
     JobJournal,
@@ -103,6 +104,7 @@ class JobStart:
     arguments: Mapping[str, JsonValue]
     spec: JobSpec
     recovery_action: ReRunCall | None = None
+    finaliser: ResultFinaliser = field(default_factory=KeepOutput)
 
 
 @dataclass(frozen=True)
