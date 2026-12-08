@@ -12,6 +12,7 @@ from benchhand_contracts import ContractViolation
 
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import Finding, Severity, error
+from benchhand_core.record.formats import FormatError
 
 RECORD_VERSION = 3
 SOURCE_VERSIONS = (1, 2)  # the prototype's record_version 2, and PR #319's record version 1 (the same format)
@@ -42,9 +43,31 @@ class RecordMissingError(RecordError):
 
 
 class RecordReadError(RecordError):
-    """A file that is not readable as its format: YAML, CSV columns, decision front matter or file name."""
+    """A file that is not readable as its format: YAML, CSV columns, decision front matter or file name. `line`
+    and `column` (both 1-based) say where, when the reader knows; the finding carries them beside the path."""
 
     code = "record.unreadable"
+
+    def __init__(
+        self,
+        path: str,
+        message: str,
+        *,
+        code: str | None = None,
+        line: int | None = None,
+        column: int | None = None,
+    ) -> None:
+        super().__init__(path, message, code=code)
+        self.line = line
+        self.column = column
+
+    @classmethod
+    def from_format(cls, path: str, failure: FormatError) -> RecordReadError:
+        """The read error of `failure`, at the line and column it names."""
+        return cls(path, str(failure), line=failure.line, column=failure.column)
+
+    def findings(self) -> list[Finding]:
+        return [error(self.code, self.path, self.message, line=self.line, column=self.column)]
 
 
 class RecordTransactionError(RecordError):
