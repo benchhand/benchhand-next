@@ -17,16 +17,23 @@ from pathlib import Path
 from typing import Any, Literal
 
 import benchhand_core
+import pydantic
 import pytest
 import yaml
-from benchhand_contracts import Envelope
+from benchhand_contracts import Envelope, violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.gate_state_schema import BenchhandGateStateProvisional as GateState
 from benchhand_contracts.models.flow.guide_schema import BenchhandGuideRequestProvisional as GuideRequest
+from benchhand_contracts.models.flow.guide_schema import (
+    GuideNoProjectPayload,
+    GuidePayload,
+    GuideProjectPayload,
+)
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.product_schema import Profile as ProductProfile
 from benchhand_core.envelope.builder import QUOTE_MAX_CHARS
+from benchhand_core.guide import service
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
 from benchhand_core.guide.service import (
     FlowState,
@@ -139,11 +146,33 @@ def stage_state(stage: Stage, **changes: Any) -> FlowState:
     return FlowState(**(fields | changes))
 
 
+GUIDE_PAYLOAD_SCHEMA = (
+    "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json#/$defs/GuidePayload"
+)
+
+
+def assert_payload_valid(payload: dict[str, Any]) -> None:
+    """``payload`` satisfies flow/guide's ``GuidePayload`` schema, which the contract's JSON Schema judges, not
+    the service's own model."""
+    assert violations(GUIDE_PAYLOAD_SCHEMA, payload) == []
+
+
 @dataclass
 class Call:
+    """One guide call's result. Every payload it returns is checked against the contract's ``GuidePayload`` schema
+    on creation, so each test that calls the guide covers the contract."""
+
     envelope: Envelope
     engine: FixtureEngine
     reads: list[Any] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        # An ok result carries the guide payload; a refusal or an error carries none (spec 008, flow.guide).
+        if self.envelope.status is EnvelopeStatus.ok:
+            assert self.envelope.payload is not None
+            assert_payload_valid(self.envelope.payload)
+        else:
+            assert self.envelope.payload is None
 
     @property
     def payload(self) -> dict[str, Any]:
@@ -317,6 +346,42 @@ def test_no_project() -> None:
     assert envelope.next_actions[0] == open_call
     assert envelope.next_actions[0].arguments == {}
     assert {tool["tool"] for tool in payload["tools"]} == {"project.open", "flow.guide"}
+
+
+def test_no_project_payload_is_the_no_project_variant() -> None:
+    payload = call(NoProject(next_actions=[action("project.open", {})])).payload
+    assert GuidePayload.model_validate(payload).root.__class__ is GuideNoProjectPayload
+
+
+def test_project_payload_is_the_project_variant_with_gate_states() -> None:
+    payload = call(stage_state(Stage.analysis), role="cad-part-designer").payload
+    root = GuidePayload.model_validate(payload).root
+    assert isinstance(root, GuideProjectPayload)
+    assert all(isinstance(gate, GateState) for gate in root.open_gates)
+    assert [gate.gate for gate in root.open_gates] == ["analysis"]
+
+
+def test_payload_schema_check_refuses_a_broken_payload() -> None:
+    payload = dict(call(stage_state(Stage.layout)).payload)
+    del payload["open_gates"]
+    with pytest.raises(AssertionError):
+        assert_payload_valid(payload)
+    with pytest.raises(AssertionError):
+        assert_payload_valid(payload | {"open_gates": [], "extra": 1})
+
+
+def test_service_defines_no_payload_class() -> None:
+    """The payload is the contract's generated model: the service module holds no pydantic model of its own."""
+    own = [
+        value
+        for value in vars(service).values()
+        if isinstance(value, type)
+        and value.__module__ == service.__name__
+        and issubclass(value, pydantic.BaseModel)
+    ]
+    assert own == []
+    assert service.GuideProjectPayload.__module__ == "benchhand_contracts.models.flow.guide_schema"
+    assert service.GuideNoProjectPayload.__module__ == "benchhand_contracts.models.flow.guide_schema"
 
 
 def job_handle(job_id: str) -> JobHandle:
