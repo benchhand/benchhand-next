@@ -85,6 +85,53 @@ def test_a_lone_surrogate_is_refused_by_the_i_json_rule_without_its_value() -> N
     _assert_unquoted(refused.value)
 
 
+def _cyclic_timeouts(cycle: Any) -> dict[str, Any]:
+    return _manifest() | {"timeouts": cycle}
+
+
+def test_a_dict_that_holds_itself_is_refused_with_the_i_json_rule_not_recursion() -> None:
+    loop: dict[str, Any] = {}
+    loop["again"] = loop
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts(loop))
+    assert {error["rule"] for error in refused.value.errors()} == {"i-json"}
+
+
+def test_a_list_that_holds_itself_is_refused_with_the_i_json_rule_not_recursion() -> None:
+    loop: list[Any] = []
+    loop.append(loop)
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts([loop]))
+    assert {error["rule"] for error in refused.value.errors()} == {"i-json"}
+
+
+def test_the_cycle_refusal_points_at_the_back_edge_not_at_a_value_the_copy_fixed() -> None:
+    """A tuple beside the back-edge becomes a list in the copy. The refusal names the back-edge, not the raw
+    tuple that the copy has already made valid."""
+    loop: dict[str, Any] = {"ok": (1,)}
+    loop["again"] = loop
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts(loop))
+    errors = refused.value.errors()
+    assert [(error["rule"], error["quote"]) for error in errors] == [("i-json", None)]
+    pointer = errors[0]["pointer"]
+    assert isinstance(pointer, str) and pointer.endswith("/again"), errors
+
+
+def test_a_cycle_through_a_tuple_is_refused_not_recursed() -> None:
+    loop: list[Any] = []
+    loop.append((loop,))
+    with pytest.raises(ContractRefusal) as refused:
+        ProviderManifest.model_validate(_cyclic_timeouts({"k": loop}))
+    assert "i-json" in {error["rule"] for error in refused.value.errors()}
+
+
+def test_a_container_reached_twice_without_a_cycle_still_validates() -> None:
+    quantity = {"value": 3, "units": "mm"}
+    built = Finding.model_validate(FINDING | {"measured": quantity, "limit": quantity})
+    assert built.to_wire() == FINDING | {"measured": quantity, "limit": quantity}
+
+
 def test_every_wrapper_is_checked_hides_its_input_and_revalidates() -> None:
     assert {wrapper.__name__ for wrapper in WRAPPERS} >= {
         "Envelope",
