@@ -165,6 +165,16 @@ class StartUndetermined(JournalError):
         super().__init__("the start's commit could not be confirmed; nothing was spawned")
 
 
+class OutcomesUnwritten(JournalError):
+    """A service closed with writes the journal hasn't taken, listed in `job_ids`. They stay queued in that
+    service's memory, and closing it again writes them (FR-008). A write the journal turned off before taking
+    is listed too; its outcome lives in that service's memory only (FR-007)."""
+
+    def __init__(self, job_ids: tuple[str, ...]) -> None:
+        super().__init__(f"the job journal hasn't taken the outcome of jobs {', '.join(job_ids)}")
+        self.job_ids = job_ids
+
+
 class RowRefused(JournalError):
     """A write broke a row rule; nothing was written."""
 
@@ -614,6 +624,7 @@ class JobJournal:
         self._off: JournalOffReason | None = None
         self._pending: deque[_Columns] = deque()
         self._refused: list[RefusedWrite] = []
+        self._dropped: list[str] = []
 
     @property
     def available(self) -> bool:
@@ -632,6 +643,15 @@ class JobJournal:
     def refused_writes(self) -> tuple[RefusedWrite, ...]:
         return tuple(self._refused)
 
+    @property
+    def dropped_writes(self) -> tuple[str, ...]:
+        """The job ids of queued writes that turning the journal off dropped; their outcome lives in the service's
+        memory only (FR-007)."""
+        return tuple(dict.fromkeys(self._dropped))
+
+    def has_queued(self, job_id: str) -> bool:
+        return self._latest_pending(job_id) is not None
+
     def open(self) -> Pruning:
         """Connect and prune, at the service's start (FR-009). Contention leaves the journal on and the pruning
         skipped; a durable failure turns the journal off and skips it too."""
@@ -644,6 +664,15 @@ class JobJournal:
         if self._connection is not None:
             self._connection.close()
             self._connection = None
+
+    def flush(self) -> bool:
+        """Write the queued writes, first in first out, as every other call does first (FR-008). False when
+        contention or a failed write stopped it, with the rest still queued; True once the queue is empty, which
+        turning the journal off also makes it."""
+        try:
+            return self._flush()
+        except JournalUnavailable:
+            return True
 
     def read(self, job_id: str) -> JobJournalEntry | UnverifiableEntry | None:
         """The entry of `job_id`, the rule its row fails, or None when it has no row. A job with a queued write
@@ -783,6 +812,7 @@ class JobJournal:
 
     def _turn_off(self, reason: JournalOffReason) -> None:
         self._off = reason
+        self._dropped.extend(columns.job_id for columns in self._pending)
         self._pending.clear()  # the service holds each outcome in memory (FR-007)
         if self._connection is not None:
             with suppress(sqlite3.Error):

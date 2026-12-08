@@ -15,17 +15,26 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
 
 ## Part 1: What the code does
 
-`JobService` doesn't use the journal at this commit. It keeps one JSON file per job through `RecordStore`. `JobJournal` is a standalone module that has tests of its own and no caller in the service. Part 2 lists what joins the two.
+`JobService` keeps each job of its session in memory and journals it through `JobJournal` (`jobs/service.py:215-243`). Every answer about a job of this session comes from memory. A job of another service is answered from its row.
 
 ### The service
 
-- `JobService.start(spec: JobSpec)` writes a `queued` run record to `.benchhand/runs/<jobId>.json`, spawns the worker with no job fence, and records `running` (`jobs/service.py:168-185,193-248`; `jobs/store.py:39-56,71-75`). When the spawn or the `running` write fails, it deletes the record and its log and raises (`jobs/service.py:181-183`). It writes no `failed` row and takes no key.
-- Startup recovery scans `.benchhand/runs/*.json` and judges each record `owned`, `orphaned`, `stale` or `unverifiable` (`jobs/service.py:413-448`; `jobs/store.py:58-59`). It deletes a `stale` record. It doesn't scan `.benchhand/staging/`.
-- Reaping writes the final status, exit code and error text (`jobs/service.py:333-363,451-458`). It doesn't read the worker's output.
-- `result` and `read_result` serve the worker's own result file, only for a `succeeded` job. The fixed 8 MiB cap (`RESULT_MAX_BYTES`, `jobs/limits.py:42-44`) is checked when the result is read, and a file over it raises `JobResultTooLarge` (`jobs/service.py:269-307`). A worker output over the cap doesn't change a successful exit to `failed`.
-- A failure is a Python exception: `UnknownJob`, `JobNotSucceeded`, `RecordError`, `JobResultTooLarge` (`jobs/errors.py:10-29`; `jobs/store.py:92-96`; `jobs/service.py:277-307,365-387`). Only `JobResultTooLarge` has a stable code, `jobs.result_too_large` (`jobs/errors.py:26-29`). Part 2's finding codes are not raised.
+- `JobService.start(start: JobStart)` takes the tool, the call's arguments with the key included, a `JobSpec` and a recovery action (`jobs/service.py:93-104,256-272`). It builds a `queued` `JobJournalEntry` (`jobs/service.py:280-310`):
+  - the key is the arguments' `idempotency_key`;
+  - `inputsDigest` is `arguments_digest(arguments, "idempotency_key")`;
+  - `host` and `owner` are this host and this process;
+  - `logPath` is `.benchhand/logs/jobs/<jobId>.log`;
+  - `resultPath` and `resultSha256` are null.
+- The start commits that entry in one `JobJournal.start()` transaction and reads it back with `confirm_queued` before the spawn. It takes no job fence (`jobs/service.py:312-321`). A journal that is off or busy leaves the job in memory only. A failed commit or read-back raises `StartUndetermined` and spawns nothing.
+- After the spawn, the start records `running` with the process identity (`jobs/service.py:323-349`). A spawn that fails records the row `failed` with the error `jobs.launch_failed: ...` and raises what `subprocess` raised. A refused path or kind leaves no row.
+- The worker writes its result to `JobSpec.result_path`. The default is `.benchhand/logs/jobs/<jobId>.output.json`, which the start doesn't create. The log, the folder and the output keep the default modes. The service writes nothing under `.benchhand/runs/`.
+- Construction opens and prunes the journal and returns a `StartReport` (`jobs/service.py:106-127,245-253`). The report holds the journal's off reason, the pruned job ids, and a leftover `.benchhand/runs/` named with the action to delete it. The service never reads or deletes that folder, and it judges no row at start.
+- Reaping records the final status, exit code and error text (`jobs/service.py:466-485,199-212`). The outcome is the job's state at once. A write the journal can't take waits in the journal's queue, or in the service when that queue is full. Each later call writes it first (`jobs/service.py:352-372`). The service doesn't read the worker's output.
+- Progress is held in memory only. A row has no progress (`jobs/service.py:441-463`). `list_jobs` lists this session's jobs (`jobs/service.py:395-399`).
+- `cancel` of a job of another service judges its row's owner and supervisor, `owned`, `orphaned`, `stale` or `unverifiable`, and signals nothing. Only a `stale` row is written `cancelled` (`jobs/service.py:487-513,542-554`).
+- `result` and `read_result` serve the worker's own result file, only for a `succeeded` job of this session. The fixed 8 MiB cap (`RESULT_MAX_BYTES`, `jobs/limits.py:42-44`) is checked when the result is read, and a file over it raises `JobResultTooLarge` (`jobs/service.py:401-439`). A worker output over the cap doesn't change a successful exit to `failed`.
+- A failure is a Python exception: `UnknownJob`, `JobNotSucceeded`, `RecordError` for a row that fails a read rule, `JobResultTooLarge`, and the journal's `JournalError` subclasses (`jobs/errors.py:10-29`; `jobs/service.py:374-386`). Only `JobResultTooLarge` has a stable code, `jobs.result_too_large` (`jobs/errors.py:26-29`). Part 2's finding codes are not raised.
 - The service enforces no kind or provider admission and no running-job limit. It bounds a job's log while the job runs: the supervisor copies the worker's stdout and stderr through one pipe into the log, writes the first `log_max_bytes` bytes (`JobService(log_max_bytes=...)`, default 16 MiB, an int of at least 1 or `ValueError`), then one line `benchhand: log truncated at <N> bytes`, and reads and discards the rest so the job runs to completion (`jobs/supervisor.py`, `_copy_bounded`). Nothing is masked.
-- The run record and the log live under `.benchhand/runs/`, a legacy layout. Spec 004's `.benchhand/logs/jobs/` (research R9) is the planned one. The move is deferred and no file moves in `bhn-mol-zg6.9`.
 
 ### The journal row
 
@@ -54,7 +63,7 @@ The entry's `idempotencyKey` is the request key: the key the job was started wit
 
 A start inserts only a `queued` entry (`not_queued`). A change to a row needs a row that passes the read rules (`no_row`, `row_unverifiable`), and an insert needs a job id that has no row yet (`duplicate_job`) (`jobs/journal.py:430-439,547-557,577-585`).
 
-A row that fails a read rule is unverifiable. `JobJournal.read` returns an `UnverifiableEntry`, which names the rule and gives the job id only when it matches `JobId`, and leaves the row as written (`jobs/journal.py:177-182,404-419,648-658`; FR-016). Pruning keeps such a row and reports it too (`jobs/journal.py:467-481`).
+A row that fails a read rule is unverifiable. `JobJournal.read` returns an `UnverifiableEntry`, which names the rule and gives the job id only when it matches `JobId`, and leaves the row as written (`jobs/journal.py:177-182,404-419,657-667`; FR-016). Pruning keeps such a row and reports it too (`jobs/journal.py:467-481`).
 
 ### Claim lookup
 
@@ -73,21 +82,22 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### Commit and confirmation
 
-`JobJournal.start()` flushes the queued writes, takes the writer, runs the block, and commits under `writer_hold_ms` (`jobs/journal.py:689-714,767-782`):
+`JobJournal.start()` flushes the queued writes, takes the writer, runs the block, and commits under `writer_hold_ms` (`jobs/journal.py:698-723,776-791`):
 
 - A block that raises, or whose step failed, rolls back, and the claim is where it was.
 - A hold that passed before the commit rolls back, and the journal raises `JournalBusy`.
 - A `COMMIT` that the deadline interrupted, whose rollback is confirmed, raises `JournalBusy`. Any other `COMMIT` failure raises `StartUndetermined`: the row may or may not exist.
 - The hold is cooperative once the commit's I/O starts: SQLite writes and syncs the WAL to its end, so a commit begun just before the deadline may end after it (`jobs/journal.py:497-502`). Spec 004 FR-055 words the hold as a rollback deadline, and the code can't keep that wording for such a commit.
 
-`JobJournal.confirm_queued(job_id, owner)` reads the committed row back directly from the file, outside any transaction and never from the queue. The row must be `queued`, of `job_id`, with `owner` as its owner. Anything else, a failed read included, raises `StartUndetermined` (`jobs/journal.py:716-732`). Nothing in the journal spawns: the caller spawns only after a confirmation.
+`JobJournal.confirm_queued(job_id, owner)` reads the committed row back directly from the file, outside any transaction and never from the queue. The row must be `queued`, of `job_id`, with `owner` as its owner. Anything else, a failed read included, raises `StartUndetermined` (`jobs/journal.py:725-741`). Nothing in the journal spawns: the caller spawns only after a confirmation.
 
 ### Reads, queued writes and pruning
 
-- `JobJournal.read(job_id)` returns `None` for an id that doesn't match `JobId`, before it flushes anything. For any other id it flushes the queue. A job with a queued write then answers that latest queued entry, with no SQL read. Otherwise it reads the row (`jobs/journal.py:648-658`).
-- `JobJournal.write(entry)` writes `running` with its process, or a final status. Contention or a failed write queues the write, in order, for the next call. The queue holds `queue_max` writes, a constructor argument whose default is 256 (`JOURNAL_QUEUE_MAX`). With that many queued, a write first tries to flush the queue. It raises `JournalBusy`, and every queued write stays, only when it still has to be queued and the queue is still full. An identical repeat of the job's latest queued write is accepted even then, and adds nothing (`jobs/journal.py:101-103,600-612,660-687,795-807`).
-- A queued write that a row rule refuses when it is written is reported in `refused_writes` (`jobs/journal.py:185-190,795-807`).
-- `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`, and return the deleted job ids for the caller to delete their files. An unfinished row is never pruned (`jobs/journal.py:467-481,635-641,734-741`).
+- `JobJournal.read(job_id)` returns `None` for an id that doesn't match `JobId`, before it flushes anything. For any other id it flushes the queue. A job with a queued write then answers that latest queued entry, with no SQL read. Otherwise it reads the row (`jobs/journal.py:657-667`).
+- `JobJournal.write(entry)` writes `running` with its process, or a final status. Contention or a failed write queues the write, in order, for the next call. The queue holds `queue_max` writes, a constructor argument whose default is 256 (`JOURNAL_QUEUE_MAX`). With that many queued, a write first tries to flush the queue. It raises `JournalBusy`, and every queued write stays, only when it still has to be queued and the queue is still full. An identical repeat of the job's latest queued write is accepted even then, and adds nothing (`jobs/journal.py:101-103,600-612,669-696,804-816`).
+- `JobJournal.flush()` writes the queued writes, first in first out, and returns False when contention stopped it (`jobs/journal.py:648-656`). The service calls it at the start of each call.
+- A queued write that a row rule refuses when it is written is reported in `refused_writes` (`jobs/journal.py:185-190,804-816`).
+- `JobJournal.open()` and `JobJournal.prune()` delete the final rows whose `finishedAt` is older than `journal_retention_days`, and return the deleted job ids for the caller to delete their files. An unfinished row is never pruned (`jobs/journal.py:467-481,635-641,743-750`).
 - The journal doesn't enforce `journal_max_rows`, doesn't delete files and doesn't prune after a final write.
 
 ### The database stand-in
@@ -96,7 +106,7 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### The inputs digest function
 
-`arguments_digest(arguments, idempotency_key_field)` in `middleware/digest.py:37-42` is the sha256 of the arguments in RFC 8785 (JCS) canonical JSON, less one top-level field. It leaves out only a top-level field of that name, and a nested field of the same name stays in. The audit and provenance middleware already call it (`middleware/audit.py:258`; `middleware/provenance.py:138`). The journal doesn't call it yet.
+`arguments_digest(arguments, idempotency_key_field)` in `middleware/digest.py:37-42` is the sha256 of the arguments in RFC 8785 (JCS) canonical JSON, less one top-level field. It leaves out only a top-level field of that name, and a nested field of the same name stays in. The audit and provenance middleware call it (`middleware/audit.py:258`; `middleware/provenance.py:138`), and so does the job service's start (`jobs/service.py:280-310`).
 
 ### Storage the code supplies
 
@@ -105,7 +115,7 @@ A step that fails spoils the transaction: every later step raises the same error
 
 ### Fixed values
 
-Two values are fixed and aren't settings: the result cap, 8 MiB (`jobs/limits.py:42-44`), enforced on result reads as above, and the handle's budget (`jobs/limits.py:46-48`; the last section). `JobService.start` takes a `JobSpec` and checks no argument size (`jobs/service.py:168-185`).
+Two values are fixed and aren't settings: the result cap, 8 MiB (`jobs/limits.py:42-44`), enforced on result reads as above, and the handle's budget (`jobs/limits.py:46-48`; the last section). `JobService.start` takes a `JobStart` and checks no argument size (`jobs/service.py:256-272`).
 
 ## Part 2: The contract the specs require
 
@@ -175,7 +185,7 @@ The journal gives steps 1 and 2 (Part 1). The service has to run all of them, in
 The failure rules:
 
 - A transaction that fails before its commit rolls back both writes, and the start answers an error. The claim is back on the old row, and the old row's kept result stays retrievable (FR-024).
-- The commit outcomes exclude each other (`jobs/journal.py:767-782`):
+- The commit outcomes exclude each other (`jobs/journal.py:776-791`):
   - a `COMMIT` that the `writer_hold_ms` deadline interrupted, whose rollback is confirmed, answers `jobs.journal_busy` and spawns nothing (FR-055);
   - any other commit that raised, and a reread that failed, answers `jobs.start_undetermined` and spawns nothing. The service keeps the job id as an unconfirmed start. The owning service resolves it on a retry of the same call, or at its next journal access. It spawns a confirmed `queued` row that it owns, once, through steps 3 and 4. With no row, it drops the start, and a retry starts fresh.
 - A fence that the start can't take means another service judged the row. The start spawns nothing and answers `jobs.start_undetermined` (FR-050).
@@ -265,7 +275,7 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 | `max_running_jobs` | `jobs.too_many_running` | `bhn-bfou` |
 | `log_max_bytes` | the log keeps the first `<N>` bytes of the worker's output, as written, then the line `benchhand: log truncated at <N> bytes`. The log never grows past that while the job runs, and the job isn't stopped (`jobs/supervisor.py`, `_copy_bounded`) | `bhn-mol-zg6.9` |
 | `writer_wait_ms` | `jobs.journal_busy`, nothing spawned | `bhn-bfou` |
-| `writer_hold_ms` | the start transaction rolls back, nothing is spawned, `jobs.journal_busy`, but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:775-781`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
+| `writer_hold_ms` | the start transaction rolls back, nothing is spawned, `jobs.journal_busy`, but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:784-790`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
 
 Unfinished rows are never pruned. The retired keys `jobs.max_arguments_bytes` and `jobs.result_max_bytes` have no field.
 

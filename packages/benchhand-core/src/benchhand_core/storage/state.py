@@ -546,7 +546,11 @@ def connect(path: Path, busy_timeout_s: float) -> sqlite3.Connection:
     """
     os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | os.O_CLOEXEC, _NEW_FILE_MODE))
     connection = sqlite3.connect(
-        f"file:{quote(os.fsdecode(path))}?mode=rw", uri=True, timeout=busy_timeout_s, isolation_level=None
+        f"file:{quote(os.fsdecode(path))}?mode=rw",
+        uri=True,
+        timeout=busy_timeout_s,
+        isolation_level=None,
+        check_same_thread=False,  # the job service calls its journal from any thread, under its own lock
     )
     try:
         if connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":

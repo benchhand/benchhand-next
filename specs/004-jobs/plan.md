@@ -175,7 +175,8 @@ The fields are in [data-model.md](data-model.md). This section lists the models 
 
 - **1.1.0**, the first deliverable (`bhn-vtvb`): the additive rows below, with the handle's two new fields optional.
 - **2.0.0** (`bhn-mol-zg6.2`): the bounds of FR-058, and the handle's budget `JOB_HANDLE_MAX_BYTES` in `benchhand_core.jobs.limits`, which spec 011's cut imports. A narrower timestamp refuses instances 1.0.0 accepts, so it is a major step. The service already writes whole-second UTC timestamps (`service.py:92`), so no producer changes.
-- **3.0.0**, with the service cutover (`bhn-5qa`): `JobRecord` removed, the root union narrowed, and the handle's two fields required.
+- **4.0.0**, with the service cutover (`bhn-5qa`): `JobRecord` removed, the root union narrowed, and the handle's two fields required. Superseded by bhn-5qa: 3.0.0 went to the removal of two `JobSettings` fields (ADR-0026, cut 8), so the cutover is 4.0.0, as `docs/contract/versioning.md` records. The table and the migration notes below follow it.
+  History: "**3.0.0**, with the service cutover (`bhn-5qa`): `JobRecord` removed, the root union narrowed, and the handle's two fields required." The table rows for `JobRecord`, `Job` and `JobHandle` and the migration notes named 3.0.0 as well.
 
 | Model | Change | Kind of change |
 | --- | --- | --- |
@@ -186,12 +187,12 @@ The fields are in [data-model.md](data-model.md). This section lists the models 
 | `JobJournalEntry` | new model: `jobId`, `tool` (`Tool.Descriptor.ToolName`), `kind`, `arguments`, `idempotencyKey`, `inputsDigest` (`Provider.Protocol.Sha256`), `status`, `host`, `owner`, `process`, `logPath`, `resultPath`, `resultSha256`, `recoveryAction`, `exitCode`, `error`, `createdAt`, `startedAt`, `finishedAt` | additive (1.1.0) |
 | `ReRunCall` | new model: `tool` and `arguments`, the entry's `recoveryAction` (FR-032) | additive (1.1.0) |
 | `Timestamp`, `OptionalTimestamp`, `ExitCode`, path, error and message strings | bounded (FR-058) | breaking (2.0.0) |
-| `JobRecord` | removed | breaking (3.0.0) |
-| `Job` (the root union) | becomes `JobJournalEntry \| JobHandle` | breaking (3.0.0) |
-| `JobHandle` | gains `idempotencyKey` (key or null) and `inputsDigest`, optional in 1.1.0 and required in 3.0.0 | breaking: an old handle lacks them |
+| `JobRecord` | removed | breaking (4.0.0) |
+| `Job` (the root union) | becomes `JobJournalEntry \| JobHandle` | breaking (4.0.0) |
+| `JobHandle` | gains `idempotencyKey` (key or null) and `inputsDigest`, optional in 1.1.0 and required in 4.0.0 | breaking: an old handle lacks them |
 | examples | rewritten for the entry and the handle; one `interrupted` handle added | none |
 
-**Migration notes**, for `docs/contract/versioning.md`, one per step. 3.0.0 replaces the run record with the journal entry (ADR-0023 §7, bead `bhn-5qa`). Nothing reads a `JobRecord` after this change. The per-job files under `.benchhand/runs/` aren't migrated: jobs end with the session, so none of them describes a job that can still run (A-11). The start report names a leftover folder so that the user can delete it (research R17, owner question Q1). A handle gains its key and inputs digest. A consumer that switches on `status` must handle `interrupted`. No release tag reachable from `HEAD` holds the schema, so the breaking-change check skips. The major bump records the removal anyway.
+**Migration notes**, for `docs/contract/versioning.md`, one per step. 4.0.0 replaces the run record with the journal entry (ADR-0023 §7, bead `bhn-5qa`). Nothing reads a `JobRecord` after this change. The per-job files under `.benchhand/runs/` aren't migrated: jobs end with the session, so none of them describes a job that can still run (A-11). The start report names a leftover folder so that the user can delete it (research R17, owner question Q1). A handle gains its key and inputs digest. A consumer that switches on `status` must handle `interrupted`. No release tag reachable from `HEAD` holds the schema, so the breaking-change check skips. The major bump records the removal anyway.
 
 **Ripples**, regenerated rather than edited: the pydantic models, `ui/shared/contracts/jobs/job.ts` and its validator, the reference docs under `docs/contract/generated/`, and the envelope's `job` field, which references `JobHandle`. The envelope itself stays `0.1.0`, provisional.
 
