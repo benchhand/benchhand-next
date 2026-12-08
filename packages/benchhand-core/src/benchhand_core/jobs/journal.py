@@ -165,6 +165,15 @@ class StartUndetermined(JournalError):
         super().__init__("the start's commit could not be confirmed; nothing was spawned")
 
 
+class OutcomesUnwritten(JournalError):
+    """A service closed with writes the journal hasn't taken, listed in `job_ids`. They stay queued in that
+    service's memory, and closing it again writes them (FR-008)."""
+
+    def __init__(self, job_ids: tuple[str, ...]) -> None:
+        super().__init__(f"the job journal hasn't taken the outcome of jobs {', '.join(job_ids)}")
+        self.job_ids = job_ids
+
+
 class RowRefused(JournalError):
     """A write broke a row rule; nothing was written."""
 

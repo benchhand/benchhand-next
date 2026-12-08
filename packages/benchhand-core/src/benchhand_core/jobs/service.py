@@ -57,7 +57,9 @@ from benchhand_core.jobs.journal import (
     JournalBusy,
     JournalOffReason,
     JournalUnavailable,
+    JournalWrite,
     LocalStateDatabase,
+    OutcomesUnwritten,
     UnverifiableEntry,
 )
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, RESULT_MAX_BYTES
@@ -243,10 +245,12 @@ class JobService:
         self.start_report = self._open()
 
     def _open(self) -> StartReport:
-        pruning = self._journal.open()
+        with self._lock:
+            pruning = self._journal.open()
+            off_reason = self._journal.off_reason
         runs = self._layout.machine / "runs"
         return StartReport(
-            journal_off_reason=self._journal.off_reason,
+            journal_off_reason=off_reason,
             pruned=pruning.pruned,
             legacy_run_folder=LegacyRunFolder(runs) if runs.exists() else None,
         )
@@ -486,7 +490,9 @@ class JobService:
 
     def cancel(self, job_id: str) -> JobHandle:
         """Stop a job: SIGTERM to its process group, the grace period, then SIGKILL. A job that
-        already ended keeps its status. Raises JobError for a job another process owns."""
+        already ended keeps its status. Raises JobError for a job another process owns. A stale job of another
+        service is cancelled by its row alone, so a journal that went off before that write took it raises
+        JournalUnavailable and the job stays as its row holds it."""
         with self._lock:
             self._catch_up()
             job = self._jobs.get(job_id)
@@ -509,13 +515,17 @@ class JobService:
         if state == "unverifiable":
             raise JobError(f"job {entry.job_id} cannot be checked from this host")
         cancelled = _ended(entry, None, cancelled=True)
-        self._journal.write(cancelled)
+        if self._journal.write(cancelled) is JournalWrite.unavailable:
+            assert self._journal.off_reason is not None  # an unavailable write means the journal is off
+            raise JournalUnavailable(self._journal.off_reason)
         return _handle(cancelled)
 
     def close(self) -> None:
         """Stop every running job of this service. Each is stopped whatever its row holds, and one that fails does
         not spare the others. The errors are raised together afterwards; each outcome stays in memory. Then the
-        queued journal writes are written and the journal's connection is closed; a later call opens it again."""
+        queued journal writes are written and the journal's connection is closed; a later call opens it again.
+        Writes the journal still can't take are raised among those errors as OutcomesUnwritten, naming their
+        jobs; they stay queued, and closing again writes them (FR-008)."""
         errors: list[Exception] = []
         with self._lock:
             for job in list(self._jobs.values()):
@@ -526,7 +536,10 @@ class JobService:
                 except Exception as error:  # noqa: BLE001 - every job gets its turn
                     errors.append(error)
             self._catch_up()
+            unwritten = tuple(dict.fromkeys((*self._journal.queued_writes, *self._unwritten)))
             self._journal.close()
+        if unwritten:
+            errors.append(OutcomesUnwritten(unwritten))
         if errors:
             raise ExceptionGroup("jobs that could not be closed", errors)
 

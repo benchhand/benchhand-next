@@ -13,15 +13,19 @@ from __future__ import annotations
 
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_core.jobs import JobError, JobService, JobSpec
+from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs.identity import process_identity
+from benchhand_core.jobs.journal import JournalOffReason, JournalUnavailable
 from conftest import Pids
 from job_support import FAMILY, journal_row, python, rows, running, unkeyed, wait_until
 
@@ -69,6 +73,26 @@ def test_a_job_whose_processes_ended_after_startup_is_cancelled_without_signals(
     journal_row(project, pids)
     cancelled = service.cancel("stale0000001")
     assert (cancelled.status, cancelled.exit_code) == (JobStatus.cancelled, None)
+
+
+def test_a_stale_job_whose_cancel_the_journal_cannot_take_is_not_reported_cancelled(
+    project: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale job of another service is cancelled by its row alone. A write that turns the journal off saves
+    no cancellation, so the caller is told and the row stays as it was."""
+    journal_row(project, pids)
+    service = JobService(project)
+
+    def read_only(connection: sqlite3.Connection, columns: Any) -> None:
+        error = sqlite3.OperationalError("attempt to write a readonly database")
+        error.sqlite_errorcode = sqlite3.SQLITE_READONLY  # type: ignore[attr-defined]
+        raise error
+
+    monkeypatch.setattr(journal_module, "_write", read_only)
+    with pytest.raises(JournalUnavailable) as raised:
+        service.cancel("stale0000001")
+    assert raised.value.reason is JournalOffReason.read_only
+    assert rows(project)["stale0000001"]["status"] == "running"
 
 
 def test_a_job_whose_owner_runs_is_left_alone(project: Path, pids: Pids) -> None:

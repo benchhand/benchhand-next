@@ -49,11 +49,15 @@ sequenceDiagram
 
   H->>S: a tool whose work can run past about 30 s
   S->>J: start(JobStart: tool, arguments, JobSpec, recovery action)
-  J->>St: commit the row, status queued, and read it back
+  alt the journal is available
+    J->>St: commit the row, status queued, and read it back
+  else the journal is off, or its writer is busy
+    J->>J: the job lives in memory only, and no row is written for it
+  end
   J->>Sup: SupervisedProcess(argv)
   Sup->>C: start in a process group of its own, with BENCHHAND_JOB_ID and BENCHHAND_JOB_RESULT
   Sup-->>J: started, on the status fd
-  J->>St: status running, with the process identity
+  J->>St: status running, with the process identity, when the job has a row
   J-->>S: JobHandle: job_id, status running
   S-->>H: job handle
   opt progress

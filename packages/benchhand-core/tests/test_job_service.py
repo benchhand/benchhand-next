@@ -13,12 +13,14 @@ import signal
 import socket
 import sqlite3
 import threading
+from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import ContractRefusal
-from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ReRunCall
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobSettings, JobStatus, ReRunCall
 from benchhand_core.jobs import (
     JobError,
     JobNotSucceeded,
@@ -32,7 +34,7 @@ from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.errors import JobResultTooLarge
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.journal import RowRefused, RowRule
+from benchhand_core.jobs.journal import JobJournal, OutcomesUnwritten, RowRefused, RowRule
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.digest import arguments_digest, canonical_sha256
@@ -198,6 +200,29 @@ def test_closing_stops_every_job_even_when_one_row_is_lost(project: Path, pids: 
     pids.assert_gone(*family[0], *family[1])  # the lost row spared neither job
     assert [service.status(h.job_id).status for h in handles] == [JobStatus.cancelled] * 2  # kept in memory
     assert rows(project)[handles[1].job_id]["status"] == "cancelled"
+
+
+def test_closing_names_the_jobs_whose_final_write_the_journal_has_not_taken(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-008: a writer that holds the database through a job's final write and the close leaves that outcome
+    unwritten. The close says so, naming the job, and closing again writes it."""
+    monkeypatch.setattr(
+        service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
+    )
+    service = JobService(project, grace_seconds=0.2)
+    handle = service.start(unkeyed(JobSpec("kernel/build", python("import time; time.sleep(600)"))))
+    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        assert service.cancel(handle.job_id).status is JobStatus.cancelled
+        with pytest.raises(ExceptionGroup) as raised:
+            service.close()
+        writer.execute("COMMIT")
+    [unwritten] = raised.value.exceptions
+    assert isinstance(unwritten, OutcomesUnwritten) and unwritten.job_ids == (handle.job_id,)
+    assert rows(project)[handle.job_id]["status"] == "running"
+    service.close()
+    assert rows(project)[handle.job_id]["status"] == "cancelled"
 
 
 def test_list_jobs_and_unknown_ids(service: JobService) -> None:
