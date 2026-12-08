@@ -22,7 +22,7 @@ Type: object
 | `idempotency_key` | string | no | The input field that carries the idempotency key. The field must exist in the input contract `minLength: 1` |
 | `phase` | integer | yes | The design-plan phase that delivers the tool `minimum: 0`, `maximum: 7` |
 | `flag` | string | no | The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.yaml, whose keys are lowercase words joined by hyphens, such as record-migration `pattern: "^[a-z][a-z0-9-]*$"` |
-| `cli_command` | string | no | The command line of an admin tool whose form is not `benchhand` and the words of its name, such as `benchhand <provider> <admin-cmd>` for provider.cli_admin. A word in angle brackets is one the user fills in. The refusal of the admin tool on another surface names it `pattern: "^benchhand [^\\s]+( [^\\s]+)*$"` |
+| `cli_command` | string | no | The command line of an admin tool whose form is not `benchhand` and the words of its name, such as `benchhand <provider> <admin-cmd>` for provider.cli_admin. A word in angle brackets is one the user fills in. The refusal of the admin tool on another surface names it `pattern: "^benchhand [^ \\t\\n\\v\\f\\r]+( [^ \\t\\n\\v\\f\\r]+)*$"` |
 | `annotations` | [`ToolAnnotations`](#toolannotations) | yes |  |
 
 No other properties are allowed.

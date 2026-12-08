@@ -58,7 +58,7 @@ model ToolDescriptor {
   flag?: string;
 
   /** The command line of an admin tool whose form is not `benchhand` and the words of its name, such as `benchhand <provider> <admin-cmd>` for provider.cli_admin. A word in angle brackets is one the user fills in. The refusal of the admin tool on another surface names it */
-  @pattern("^benchhand [^\\s]+( [^\\s]+)*$")
+  @pattern("^benchhand [^ \\t\\n\\v\\f\\r]+( [^ \\t\\n\\v\\f\\r]+)*$")
   cli_command?: string;
 
   annotations: ToolAnnotations;
