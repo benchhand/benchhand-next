@@ -15,7 +15,15 @@ from benchhand_core.jobs.checkpoints import (
 )
 from benchhand_core.jobs.errors import JobError, JobNotSucceeded, RecordError, UnknownJob
 from benchhand_core.jobs.identity import Unsupported, process_identity
-from benchhand_core.jobs.service import JobService, JobSpec, JobStart, LegacyRunFolder, StartReport
+from benchhand_core.jobs.service import (
+    JobService,
+    JobSpec,
+    JobStart,
+    LegacyRunFolder,
+    StartReport,
+    WorkSpec,
+)
+from benchhand_core.jobs.work import JobWork, WorkLaunch, WorkLauncher
 
 __all__ = [
     "CheckpointScope",
@@ -27,11 +35,15 @@ __all__ = [
     "JobService",
     "JobSpec",
     "JobStart",
+    "JobWork",
     "LegacyRunFolder",
     "MemoryCheckpointStore",
     "RecordError",
     "StartReport",
     "UnknownJob",
     "Unsupported",
+    "WorkLaunch",
+    "WorkLauncher",
+    "WorkSpec",
     "process_identity",
 ]
