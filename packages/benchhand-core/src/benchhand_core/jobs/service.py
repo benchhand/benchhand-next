@@ -27,6 +27,7 @@ is cancelled only once its owner and its supervisor are both gone.
 
 from __future__ import annotations
 
+import copy
 import os
 import socket
 import stat
@@ -174,8 +175,9 @@ def _call_of(start: JobStart) -> _StartCall:
 
 
 def _retry_call(start: JobStart) -> ReRunCall:
-    """The next action of an undetermined start: the same call, its key included (FR-050)."""
-    return ReRunCall(tool=start.tool, arguments=dict(start.arguments))
+    """The next action of an undetermined start: the same call, its key included (FR-050). A deep copy, so a
+    caller that edits its own nested arguments after the start can't change the call the action repeats."""
+    return ReRunCall(tool=start.tool, arguments=copy.deepcopy(dict(start.arguments)))
 
 
 def _now() -> str:

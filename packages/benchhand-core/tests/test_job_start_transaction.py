@@ -407,6 +407,28 @@ def test_an_unkeyed_retry_after_another_call_spawned_its_start_answers_that_job(
     assert len(spawns.workers) == 1
 
 
+def test_following_the_saved_retry_after_the_caller_edits_its_nested_arguments_repeats_the_call_as_made(
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
+) -> None:
+    """The advertised retry is a deep copy. A caller that keeps the action, edits its own nested options for
+    another call, then follows the action, repeats the original call: one worker, the same job."""
+    faults = Faults()
+    service = open_service(project, services, monkeypatch, faults)
+    options: dict[str, JsonValue] = {"clean": True}
+    start = JobStart(
+        "jobs.start", {"kind": "kernel/build", "arguments": options}, JobSpec("kernel/build", SLEEP)
+    )
+    faults.arm(REREAD)
+    retry = undetermined(service, start).retry
+    assert retry is not None
+    [job_id] = rows(project)
+    assert [handle.job_id for handle in service.list_jobs()] == [job_id]  # the reread spawned it
+    options["clean"] = False  # the caller reuses its options for another call
+    again = JobStart(retry.tool, dict(retry.arguments), JobSpec("kernel/build", SLEEP))
+    assert service.start(again).job_id == job_id
+    assert len(spawns.workers) == 1
+
+
 def test_a_keyed_retry_after_its_start_was_confirmed_late_matches_the_call_as_made_not_the_callers_changed_mapping(
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
 ) -> None:
