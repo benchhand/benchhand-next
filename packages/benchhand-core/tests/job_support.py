@@ -2,19 +2,25 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Helpers for the job service tests: real processes that ignore SIGTERM, and contract examples."""
+"""Helpers for the job service tests: real processes that ignore SIGTERM, starts, and journal rows."""
 
 from __future__ import annotations
 
-import copy
 import json
+import socket
+import sqlite3
 import subprocess
 import sys
 import textwrap
 import time
 from collections.abc import Callable
 from importlib.resources import files
+from pathlib import Path
 from typing import Any
+
+from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
+from benchhand_core.jobs import JobSpec, JobStart
+from benchhand_core.jobs.journal import JobJournal, LocalStateDatabase
 
 CONTRACT = files("benchhand_contracts") / "schemas" / "jobs" / "job.schema.json"
 
@@ -89,11 +95,63 @@ def wait_until(predicate: Callable[[], Any], timeout: float = 10.0) -> bool:
     return bool(predicate())
 
 
-def example_record(**overrides: Any) -> dict[str, Any]:
-    """The contract's first example (a running JobRecord) with `overrides`."""
-    record = copy.deepcopy(json.loads(CONTRACT.read_text())["examples"][0])
-    record.update(overrides)
-    return record
+def unkeyed(spec: JobSpec, tool: str = "jobs.start") -> JobStart:
+    """A start of `spec` by a call of `tool` with no arguments and no idempotency key."""
+    return JobStart(tool=tool, arguments={}, spec=spec)
+
+
+def rows(project: Path) -> dict[str, dict[str, Any]]:
+    """Every committed row of the project's `jobs` table, read straight from the file: job id to its entry."""
+    connection = sqlite3.connect(project / ".benchhand" / "state.sqlite")
+    try:
+        found = connection.execute("SELECT job_id, entry FROM jobs").fetchall()
+    finally:
+        connection.close()
+    return {job_id: json.loads(entry) for job_id, entry in found}
+
+
+def journal_row(project: Path, pids: Any, job_id: str = "stale0000001", **overrides: Any) -> dict[str, Any]:
+    """Commit a `running` row of another service, one whose owner and supervisor ended unless `overrides` say
+    otherwise, through the journal itself. Returns the entry."""
+    ended = pids.ended_pid()
+    leader = {"pid": ended, "identity": "ended"}
+    fields = {
+        **json.loads(CONTRACT.read_text())["$defs"]["JobJournalEntry"]["examples"][0],
+        "jobId": job_id,
+        "idempotencyKey": None,
+        "arguments": {},
+        "status": "queued",
+        "resultPath": None,
+        "resultSha256": None,
+        "exitCode": None,
+        "finishedAt": None,
+        "host": socket.gethostname(),
+        "owner": leader,
+        "process": None,
+        "startedAt": None,
+        "logPath": str(project / ".benchhand" / "logs" / "jobs" / f"{job_id}.log"),
+    }
+    queued = JobJournalEntry.model_validate(fields | {k: v for k, v in overrides.items() if k != "process"})
+    journal = JobJournal(LocalStateDatabase(project))
+    try:
+        with journal.start() as transaction:
+            transaction.insert_queued(queued)
+        running = queued.model_dump(by_alias=True) | {
+            "status": "running",
+            "process": overrides.get("process", leader),
+            "startedAt": queued.created_at,
+        }
+        journal.write(JobJournalEntry.model_validate(running))
+    finally:
+        journal.close()
+    return running
+
+
+def read_only_write(connection: sqlite3.Connection, columns: Any) -> None:
+    """A stand-in for the journal's `_write` that fails as a read-only database does, which turns it off."""
+    error = sqlite3.OperationalError("attempt to write a readonly database")
+    error.sqlite_errorcode = sqlite3.SQLITE_READONLY  # type: ignore[attr-defined]
+    raise error
 
 
 def python(code: str, *args: str) -> list[str]:

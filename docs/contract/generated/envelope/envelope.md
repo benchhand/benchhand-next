@@ -219,13 +219,15 @@ Example:
   "job": {
     "jobId": "3f9c1a7b02de",
     "kind": "collision/sweep",
+    "idempotencyKey": null,
+    "inputsDigest": "d007b8aba1d6c8265d215195734f1b6e07cb7f64dbad97fb305530b94b67edc5",
     "status": "running",
     "progress": {
       "fraction": 0.4,
       "message": "pair 12 of 30"
     },
     "resultPath": null,
-    "logPath": "/home/user/lamp/.benchhand/runs/3f9c1a7b02de.log",
+    "logPath": "/home/user/lamp/.benchhand/logs/jobs/3f9c1a7b02de.log",
     "exitCode": null,
     "error": null,
     "createdAt": "2026-11-25T05:08:13Z",

@@ -325,6 +325,8 @@ def job_handle(job_id: str) -> JobHandle:
             "jobId": job_id,
             "kind": "collision/sweep",
             "status": "running",
+            "idempotencyKey": None,
+            "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",  # sha256 of {}
             "progress": {"fraction": None, "message": None},
             "resultPath": None,
             "logPath": f"/work/lamp/.benchhand/runs/{job_id}.log",
