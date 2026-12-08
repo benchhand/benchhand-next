@@ -20,7 +20,13 @@ import yaml
 
 
 class FormatError(ValueError):
-    """Text that is not valid in its record format."""
+    """Text that is not valid in its record format. `line` (1-based) and `column` (1-based) say where, when the
+    reader knows; the message never quotes the text at that place."""
+
+    def __init__(self, message: str, *, line: int | None = None, column: int | None = None) -> None:
+        super().__init__(message)
+        self.line = line
+        self.column = column
 
 
 MAX_TEXT_BYTES = 4 * 1024 * 1024
@@ -44,7 +50,10 @@ class TooLarge(FormatError):
 
 class _StrictLoader(yaml.SafeLoader):
     """Safe YAML that keeps dates as text (the contracts state dates as strings) and refuses a key given twice
-    or a key that is not a string."""
+    or a key that is not a string. `line_offset` is the number of lines the text follows in its file, added to each
+    reported line."""
+
+    line_offset = 0
 
 
 _StrictLoader.yaml_implicit_resolvers = {
@@ -53,11 +62,16 @@ _StrictLoader.yaml_implicit_resolvers = {
 }
 
 
-def _key_problem(node: yaml.Node, reason: str) -> FormatError:
+def _key_problem(node: yaml.Node, reason: str, line_offset: int) -> FormatError:
     """A fixed reason at the key's line and column: the key and the text around it are never quoted, since
     a finding must not quote a rejected value (spec 005 FR-082)."""
     mark = node.start_mark
-    return FormatError(f"line {mark.line + 1}: {reason}, at column {mark.column + 1}")
+    line = mark.line + 1 + line_offset
+    return FormatError(
+        f"line {line}: {reason}, at column {mark.column + 1}",
+        line=line,
+        column=mark.column + 1,
+    )
 
 
 def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict[str, Any]:
@@ -66,9 +80,9 @@ def _construct_mapping(loader: _StrictLoader, node: yaml.MappingNode) -> dict[st
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=True)
         if not isinstance(key, str):
-            raise _key_problem(key_node, "a mapping key is not text")
+            raise _key_problem(key_node, "a mapping key is not text", loader.line_offset)
         if key in mapping:
-            raise _key_problem(key_node, "a mapping key is given twice")
+            raise _key_problem(key_node, "a mapping key is given twice", loader.line_offset)
         mapping[key] = loader.construct_object(value_node, deep=True)
     return mapping
 
@@ -148,36 +162,44 @@ class _BoundedLoader(_StrictLoader):
             holder.aliases += aliases
 
 
-def _not_yaml(error: BaseException) -> FormatError:
+def _not_yaml(error: BaseException, line_offset: int = 0) -> FormatError:
     """A fixed reason with the parser's line and column; the parser's own text quotes the file's line."""
     mark = error.problem_mark if isinstance(error, yaml.MarkedYAMLError) else None
     if mark is None:
         return FormatError("is not valid YAML")
-    return FormatError(f"line {mark.line + 1}: is not valid YAML, at column {mark.column + 1}")
+    line = mark.line + 1 + line_offset
+    return FormatError(
+        f"line {line}: is not valid YAML, at column {mark.column + 1}",
+        line=line,
+        column=mark.column + 1,
+    )
 
 
-def _bounded_loader(text: str, alias_occurrences: bool = False) -> _BoundedLoader:
+def _bounded_loader(text: str, alias_occurrences: bool = False, line_offset: int = 0) -> _BoundedLoader:
     """The loader of `text`, after its byte bound: TooLarge("max_bytes") before the parse."""
     if len(text.encode("utf-8", "surrogatepass")) > MAX_TEXT_BYTES:
         raise TooLarge("max_bytes")
     try:
         # The loader reads the stream as it is built, so a forbidden character fails here already.
-        return _BoundedLoader(text, alias_occurrences)
+        loader = _BoundedLoader(text, alias_occurrences)
     except yaml.YAMLError as error:
-        raise _not_yaml(error) from error
+        raise _not_yaml(error, line_offset) from error
+    loader.line_offset = line_offset
+    return loader
 
 
-def parse_yaml(text: str) -> Any:
+def parse_yaml(text: str, *, line_offset: int = 0) -> Any:
     """The one document of `text`, the one bounded loader of every YAML parse of project input. TooLarge for a
     text past the fixed bounds: its bytes before the parse, its depth and aliases while it is composed, before
-    any value is built."""
-    loader = _bounded_loader(text)
+    any value is built. `line_offset` is the number of lines `text` follows in its file; it is added to the
+    reported lines and leaves the text as it is."""
+    loader = _bounded_loader(text, line_offset=line_offset)
     try:
         return loader.get_single_data()
     except FormatError:
         raise
     except (yaml.YAMLError, ValueError, TypeError, RecursionError) as error:
-        raise _not_yaml(error) from error
+        raise _not_yaml(error, line_offset) from error
     finally:
         loader.dispose()
 
@@ -323,7 +345,7 @@ def _csv_records(stream: io.StringIO) -> Iterator[tuple[int, list[str]]]:
                 return
             yield start, cells
     except csv.Error as error:
-        raise FormatError(f"line {reader.line_num}: {error}") from error
+        raise FormatError(f"line {reader.line_num}: {error}", line=max(reader.line_num, 1)) from error
 
 
 def _data_records(records: Iterator[tuple[int, list[str]]]) -> list[tuple[int, list[str]]]:
@@ -390,7 +412,7 @@ def _keyed_row(
             try:
                 read[name] = by_name[name].read(cells[position])
             except ValueError as error:  # such as an integer past Python's digit limit
-                raise FormatError(f"line {line}, column {name}: {str(error)[:200]}") from error
+                raise FormatError(f"line {line}, column {name}: {str(error)[:200]}", line=line) from error
     return KeyedRow(line=line, width=len(cells), cells=read)
 
 
@@ -404,12 +426,14 @@ def parse_csv(text: str, row_schema: dict[str, Any]) -> list[dict[str, Any]]:
     headers = accepted_headers(row_schema)
     if header not in headers:
         expected = " or ".join(",".join(columns_) for columns_ in headers)
-        raise FormatError(f"expected CSV columns in order: {expected}")
+        raise FormatError(
+            f"expected CSV columns in order: {expected}", line=first[0] if first is not None else None
+        )
     by_name = {column.name: column for column in columns(row_schema)}
     parsed = []
     for number, cells in data:
         if len(cells) != len(header):
-            raise FormatError(f"line {number}: {len(cells)} cells, expected {len(header)}")
+            raise FormatError(f"line {number}: {len(cells)} cells, expected {len(header)}", line=number)
         parsed.append(_csv_row(number, header, cells, by_name))
     return parsed
 
@@ -422,7 +446,7 @@ def _csv_row(
         try:
             row[name] = by_name[name].read(cell)
         except ValueError as error:  # such as an integer past Python's digit limit
-            raise FormatError(f"line {number}, column {name}: {str(error)[:200]}") from error
+            raise FormatError(f"line {number}, column {name}: {str(error)[:200]}", line=number) from error
     return row
 
 
@@ -459,7 +483,8 @@ def split_front_matter(text: str) -> tuple[Any, str]:
     match = FRONT_MATTER.match(text)
     if match is None:
         raise FormatError("no YAML front matter between --- lines at the top of the file")
-    return parse_yaml(match["front"] or ""), match["body"]
+    # The front matter starts on line 2, after the opening ---, so a YAML error names the line in the file.
+    return parse_yaml(match["front"] or "", line_offset=1), match["body"]
 
 
 def join_front_matter(front: dict[str, Any], body: str) -> str:

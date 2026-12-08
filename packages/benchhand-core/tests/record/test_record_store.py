@@ -168,8 +168,12 @@ def test_a_bom_with_columns_out_of_order_is_unreadable(lamp_arm: Path) -> None:
     level, pn, *rest = lines[0].split(",")
     lines[0] = ",".join([pn, level, *rest])
     bom_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    with pytest.raises(RecordReadError, match="expected CSV columns in order"):
+    with pytest.raises(RecordReadError, match="expected CSV columns in order") as raised:
         store.load_record(lamp_arm)
+    assert raised.value.path == "design/bom.csv"
+    assert raised.value.line == 1
+    [finding] = raised.value.findings()
+    assert finding.line == 1
 
 
 def test_a_yaml_key_given_twice_is_unreadable(lamp_arm: Path) -> None:

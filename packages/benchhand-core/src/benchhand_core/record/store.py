@@ -383,7 +383,7 @@ def _parse(spec: DocumentSpec, text: str) -> Any:
     except TooLarge as refusal:
         raise RecordTooLargeError(spec.path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
-        raise RecordReadError(spec.path, str(error)) from error
+        raise RecordReadError.from_format(spec.path, error) from error
 
 
 def read_document(root: Path, spec: DocumentSpec) -> Any:
@@ -425,7 +425,7 @@ def matrix_from_text(text: str) -> tuple[VerificationMatrix, list[RecordError]]:
     except TooLarge as refusal:
         raise RecordTooLargeError(spec.path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
-        raise RecordReadError(spec.path, str(error)) from error
+        raise RecordReadError.from_format(spec.path, error) from error
     errors = _column_errors(table)
     rows = []
     for index, row in enumerate(table.rows):
@@ -574,7 +574,7 @@ def decision_from_text(file_name: str, text: str) -> Decision:
     except TooLarge as refusal:
         raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
-        raise RecordReadError(path, str(error)) from error
+        raise RecordReadError.from_format(path, error) from error
     decision = Decision(slug=match["slug"], front=_decision_front(path, front), body=body)
     if decision.id != match["id"]:
         raise RecordReadError(
@@ -908,7 +908,7 @@ def _render_decision(root: Path, key: str, decision: Decision) -> tuple[str, str
     except TooLarge as refusal:
         raise RecordTooLargeError(path, _bound_limit(refusal.bound)) from None
     except FormatError as error:
-        raise RecordReadError(path, str(error)) from error
+        raise RecordReadError.from_format(path, error) from error
     return path, text
 
 
