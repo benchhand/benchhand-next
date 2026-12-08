@@ -3,27 +3,33 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The call site of spec 008's cut (FR-063, research R17). The chain calls ``cut`` after the outbound provenance
-step and before the outbound audit, policy and validation steps. On the MCP surface the cut is ``bound``; on every
-other surface nothing is cut, and ``cut`` calls the builder's ``refresh_guidance()`` there instead (spec 008
-FR-036). Either way the findings present at this point set the order and the guidance, and each finding keeps the
-owner it had."""
+step and before the outbound audit, policy and validation steps. On the MCP and command-line surfaces ``cut``
+calls the builder's ``refresh_guidance()`` (spec 008 FR-036), so the findings present at this point set the order
+and the guidance; the debug surface prints the result with neither a cut nor a refresh (spec 011 FR-028). Only the
+MCP surface is cut, by ``bound``. Each finding keeps the owner it had."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
 
+from benchhand_contracts import violations
+from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 
 from benchhand_core.envelope import refresh_guidance
+from benchhand_core.middleware.findings import holds_findings
 from benchhand_core.middleware.step import CallContext, CallState, Envelope, Surface
+
+REFRESHING_SURFACES = frozenset({Surface.mcp, Surface.cli})
+"""The surfaces whose results the cut call site refreshes. Debug prints the result as the steps left it."""
 
 
 def bound(envelope: Envelope, context: CallContext) -> Envelope:
     """The envelope as the MCP surface sends it."""
-    # STUB(bhn-ozek): spec 008's bound(envelope, context, budget) replaces this, with the budget less the chain's
-    # reserve. It cuts nothing yet, and like the real one re-derives the order and guidance first (FR-036).
-    return _refreshed(envelope)
+    # STUB(bhn-ozek): spec 008's bound(envelope, context, budget) replaces this identity, with the budget less the
+    # chain's reserve. It gets the result after the cut call site has refreshed it.
+    return envelope
 
 
 def cuts(context: CallContext) -> bool:
@@ -31,24 +37,40 @@ def cuts(context: CallContext) -> bool:
     return context.surface is Surface.mcp
 
 
-def cut(call: CallState) -> None:
-    """Cut the call's envelope when the call came through the MCP surface, and refresh its order and guidance
-    when it did not (spec 008 FR-036). Findings the steps add after this point are appended, so they change
-    neither."""
+def refreshes(call: CallState) -> bool:
+    """Whether the cut call site refreshes the call's envelope, with the findings the steps added appended: on a
+    refreshing surface, for a result that then meets the envelope contract. A malformed result, from a body or a
+    step, stays as it is, so outbound validation reports it rather than a refresh repairing it or failing on it
+    (spec 011 FR-037)."""
+    envelope = call.envelope
+    if envelope is None or call.context.surface not in REFRESHING_SURFACES:
+        return False
+    if not holds_findings(envelope.findings):
+        return False
+    appended = envelope.model_copy(update={"findings": [*envelope.findings, *call.added]})
+    try:
+        return not violations(ENVELOPE_SCHEMA_ID, appended.to_wire())
+    except ValueError:  # a value the wire form can't hold
+        return False
+
+
+def cut(call: CallState, *, refresh: bool) -> None:
+    """Refresh the order and guidance of the call's envelope when ``refresh`` holds, the answer of ``refreshes``
+    (spec 008 FR-036), then cut it when the call came through the MCP surface. Findings the steps add after this
+    point are appended, so they change neither."""
     before = call.envelope
     if before is None:
         return
-    after = bound(before, call.context) if cuts(call.context) else _refreshed(before)
-    if isinstance(before.findings, list) and isinstance(after.findings, list):
+    after = _refreshed(before) if refresh else before
+    if cuts(call.context):
+        after = bound(after, call.context)
+    if after is not before:
         call.finding_owners = _owners_after(before.findings, call.owners_of_findings(), after.findings)
     call.envelope = after
 
 
 def _refreshed(envelope: Envelope) -> Envelope:
-    """``envelope`` with its order and guidance re-derived. One that the contract refuses, as a malformed body
-    result is, stays as it is, for the outbound validation step to report."""
-    if not isinstance(envelope.findings, list):
-        return envelope
+    """``envelope`` with its order and guidance re-derived, or as it is when the builder refuses it."""
     try:
         return refresh_guidance(envelope)
     except ValueError:

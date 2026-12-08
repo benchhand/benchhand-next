@@ -406,11 +406,12 @@ def test_an_outbound_or_commit_failure_keeps_the_outcome_and_warns_after_its_fin
     expected = baseline(kind, tmp_path)
     if step == "provenance":
         expected = expected.model_copy(update={"warm_reason": NO_PROVIDER_RAN})
-    warning = next(item for item in result.findings if item.code == code)
+    warnings = [item for item in result.findings if item.code == code]
+    assert [(item.code, item.severity) for item in warnings] == [(code, Severity.warning)]
     assert without_warning(result, code).model_dump() == without_guidance(expected).model_dump()
-    assert (warning.code, warning.severity) == (code, Severity.warning)
     if step in AFTER_CUT:
-        assert result.findings[-1] == warning, "a step after the cut appends its warning"
+        assert result.findings[-1] == warnings[0], "a step after the cut appends its warning"
+        assert result.guidance == expected.guidance, "a warning added after the cut leaves the guidance alone"
     assert result.status is expected.status
     assert_named_and_no_traceback(result, step)
     if step == "cache":

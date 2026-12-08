@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from enum import StrEnum
+from typing import TypeGuard
 
 from benchhand_contracts.models.common.finding_schema import BenchhandFinding
 
@@ -59,6 +60,11 @@ class Placement(StrEnum):
 def chain_finding(code: str, severity: Severity, subject: str, message: str) -> Finding:
     """A finding the chain adds about one of its steps or the tool, named by ``subject`` and no project file."""
     return Finding(code=code, severity=severity, subject=subject, message=message)
+
+
+def holds_findings(value: object) -> TypeGuard[list[BenchhandFinding]]:
+    """Whether ``value`` is a list of findings, as every envelope's ``findings`` is but a malformed body result's."""
+    return isinstance(value, list) and all(isinstance(item, BenchhandFinding) for item in value)
 
 
 def place_findings(

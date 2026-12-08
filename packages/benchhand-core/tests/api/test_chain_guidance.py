@@ -5,9 +5,10 @@
 """Guidance and order follow the findings present at the cut (spec 008 FR-036, spec 011 FR-063; bead bhn-f1ap),
 through the real ``Chain.call`` and the real validation and provenance steps over a synthetic registry.
 
-The chain calls the cut site after its outbound provenance step. On the MCP surface that is ``bound``, and on the
-others it is the builder's ``refresh_guidance()``. Either way a finding a step added before that point is ordered
-by FR-008 and named in the guidance. A finding added after it is appended and changes neither."""
+The chain calls the cut site after its outbound provenance step. On the MCP and command-line surfaces it calls the
+builder's ``refresh_guidance()`` on a result that meets the envelope contract, so a finding a step added before
+that point is ordered by FR-008 and named in the guidance. A finding added after it is appended and changes
+neither. The debug surface refreshes nothing, and a malformed result is left for outbound validation."""
 
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ from benchhand_core.middleware import (
     bounding,
     findings,
 )
-from benchhand_core.middleware.chain import ChainSteps, _steps_for
+from benchhand_core.middleware.chain import ChainSteps, ToolBody, _steps_for
 from benchhand_core.record.finding import Finding, Severity
 from contracts_gen.normalise import LiftedTool
 from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
@@ -90,12 +91,17 @@ def body_with_an_info(call: CallState) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.ok, findings=[INFO]))
 
 
-@pytest.fixture
-def registry(tmp_path: Path) -> ToolRegistry:
+def registry_of(tmp_path: Path, body: ToolBody) -> ToolRegistry:
+    """A registry of the synthetic tools, each run by ``body``."""
     folder = write_registry(tmp_path / "tools", *synthetic_descriptors())
     return ToolRegistry.load(
-        dict.fromkeys(TOOLS, body_with_an_info), defined_flags=set(), enabled_flags=set(), folder=folder
+        dict.fromkeys(TOOLS, body), defined_flags=set(), enabled_flags=set(), folder=folder
     )
+
+
+@pytest.fixture
+def registry(tmp_path: Path) -> ToolRegistry:
+    return registry_of(tmp_path, body_with_an_info)
 
 
 ENVELOPE_TOOL = "synthetic.envelope_input"
@@ -108,18 +114,22 @@ PAYLOAD_CONTRACT = "../tool/descriptor.schema.json#/$defs/ToolAnnotations"
 def argument_registry(tmp_path: Path) -> ToolRegistry:
     """A registry of one tool whose input contract is the envelope's, so a wrong ``status`` is refused at
     ``/status``."""
+    return contract_registry_of(tmp_path, body_with_an_info)
+
+
+def contract_registry_of(tmp_path: Path, body: ToolBody) -> ToolRegistry:
+    """A registry of ``ENVELOPE_TOOL``, run by ``body``, whose bundles the generator built from the packaged
+    contracts, so outbound validation checks its result against the envelope contract."""
     descriptor = tool_descriptor(ENVELOPE_TOOL).model_dump(mode="json", exclude_none=True)
     tool = LiftedTool("envelope/envelope.schema.json", None, descriptor, PAYLOAD_CONTRACT)
     folder = tmp_path / "argument-tools"
     write_tool_registry([tool], load_contracts(REPO_ROOT / SCHEMAS_OUT), REPO_ROOT / MODELS_OUT, folder)
-    return ToolRegistry.load(
-        {ENVELOPE_TOOL: body_with_an_info}, defined_flags=set(), enabled_flags=set(), folder=folder
-    )
+    return ToolRegistry.load({ENVELOPE_TOOL: body}, defined_flags=set(), enabled_flags=set(), folder=folder)
 
 
-def steps_of(registry: ToolRegistry, **replaced: object) -> ChainSteps:
-    """The real six steps, with the named ones replaced."""
-    schemas = {name: registry.schemas(name) for name in TOOLS}
+def steps_of(registry: ToolRegistry, tools: tuple[str, ...] = TOOLS, **replaced: object) -> ChainSteps:
+    """The real six steps over the schemas of ``tools``, with the named steps replaced."""
+    schemas = {name: registry.schemas(name) for name in tools}
     return _steps_for(ChainSlots(), schemas)._replace(**replaced)
 
 
@@ -226,3 +236,104 @@ def test_each_finding_keeps_its_owner_through_the_reorder(registry: ToolRegistry
 
     assert [item.code for item in result.findings] == [WARNING.code, *BODY_CODES]
     assert seen == [["cache", None]]
+
+
+BODY_WARNING = Finding(
+    code="synthetic.body_warning", severity=Severity.warning, path="hw/x.yaml", message="w"
+)
+BODY_ERROR = Finding(code="synthetic.body_error", severity=Severity.error, path="hw/x.yaml", message="e")
+
+
+def body_warning_then_error(call: CallState) -> Envelope:
+    """A schema-valid result whose own findings put its warning before its error."""
+    built = build(ResultParts(status=EnvelopeStatus.ok, findings=[BODY_ERROR, BODY_WARNING]))
+    return built.model_copy(update={"findings": list(reversed(built.findings))})
+
+
+@pytest.mark.parametrize("surface", [Surface.mcp, Surface.cli])
+def test_a_step_error_goes_after_the_body_error_it_follows(tmp_path: Path, surface: Surface) -> None:
+    """The builder is the one authority on the order before the cut: a step's error added there goes after the
+    body's own error, and the guidance names the body's error."""
+    registry = registry_of(tmp_path, body_warning_then_error)
+    steps = steps_of(registry, cache=AddsOnTheWay(ERROR, []))
+
+    result = chain_over(registry, steps).call(READ, ARGUMENTS, context(surface))
+
+    assert [item.code for item in result.findings] == [BODY_ERROR.code, ERROR.code, BODY_WARNING.code]
+    assert result.guidance is not None
+    assert result.guidance.startswith(f"The first finding blocks: {BODY_ERROR.code} ")
+    assert_valid(result)
+
+
+def body_with_a_warning(call: CallState) -> Envelope:
+    return build(ResultParts(status=EnvelopeStatus.ok, findings=[BODY_WARNING]))
+
+
+BODY_GUIDANCE = build(ResultParts(status=EnvelopeStatus.ok, findings=[BODY_WARNING])).guidance
+"""The guidance ``body_with_a_warning`` gives, which names its warning."""
+
+
+def test_debug_neither_reorders_nor_refreshes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The debug surface prints the result with no cut and no refresh (spec 011 FR-028): a step's error goes
+    after the body's errors and before its warning, and the guidance stays the body's."""
+    calls: list[str] = []
+    real = bounding.refresh_guidance
+
+    def spy(envelope: Envelope) -> Envelope:
+        calls.append("refresh")
+        return real(envelope)
+
+    monkeypatch.setattr(bounding, "refresh_guidance", spy)
+    registry = registry_of(tmp_path, body_with_a_warning)
+    steps = steps_of(registry, cache=AddsOnTheWay(ERROR, []))
+
+    result = chain_over(registry, steps).call(READ, ARGUMENTS, context(Surface.debug))
+
+    assert calls == []
+    assert [item.code for item in result.findings] == [ERROR.code, BODY_WARNING.code]
+    assert result.guidance == BODY_GUIDANCE
+    assert result.guidance is not None
+    assert BODY_WARNING.code in result.guidance
+    assert ERROR.code not in result.guidance
+
+
+def body_with_no_finding_but_none(call: CallState) -> Envelope:
+    return build(ResultParts(status=EnvelopeStatus.ok)).model_copy(update={"findings": [None]})
+
+
+def body_with_empty_guidance(call: CallState) -> Envelope:
+    return build(ResultParts(status=EnvelopeStatus.ok, findings=[INFO])).model_copy(update={"guidance": ""})
+
+
+@pytest.mark.parametrize("surface", [Surface.mcp, Surface.cli])
+@pytest.mark.parametrize("body", [body_with_no_finding_but_none, body_with_empty_guidance])
+@pytest.mark.parametrize("added", [None, WARNING], ids=["nothing-added", "a-step-warning"])
+def test_an_invalid_body_result_is_left_for_outbound_validation(
+    tmp_path: Path, surface: Surface, body: ToolBody, added: Finding | None
+) -> None:
+    """The cut call site refreshes only a result that meets the contract, so it neither crashes on a malformed
+    one nor repairs it: outbound validation reports it (spec 011 FR-037)."""
+    registry = contract_registry_of(tmp_path, body)
+    replaced = {} if added is None else {"cache": AddsOnTheWay(added, [])}
+    steps = steps_of(registry, (ENVELOPE_TOOL,), **replaced)
+
+    result = chain_over(registry, steps).call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE), context(surface))
+
+    assert result.status is EnvelopeStatus.error
+    assert result.findings[0].code == findings.VALIDATION_RESULT_INVALID
+    assert_valid(result)
+
+
+@pytest.mark.parametrize("surface", [Surface.mcp, Surface.cli])
+def test_a_valid_body_result_through_the_contract_registry_leaves_as_ok(
+    tmp_path: Path, surface: Surface
+) -> None:
+    """The control for the invalid results: the same tool and steps pass a valid result through."""
+    registry = contract_registry_of(tmp_path, body_with_an_info)
+
+    result = chain_over(registry, steps_of(registry, (ENVELOPE_TOOL,))).call(
+        ENVELOPE_TOOL, encoded(VALID_ENVELOPE), context(surface)
+    )
+
+    assert result.status is EnvelopeStatus.ok
+    assert [item.code for item in result.findings] == BODY_CODES
