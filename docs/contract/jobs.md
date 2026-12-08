@@ -24,7 +24,8 @@ The last section, [the handle's budget](#the-handles-budget), describes a consta
 - Reaping writes the final status, exit code and error text (`jobs/service.py:333-363,451-458`). It doesn't read the worker's output.
 - `result` and `read_result` serve the worker's own result file, only for a `succeeded` job. The fixed 8 MiB cap (`RESULT_MAX_BYTES`, `jobs/limits.py:42-44`) is checked when the result is read, and a file over it raises `JobResultTooLarge` (`jobs/service.py:269-307`). A worker output over the cap doesn't change a successful exit to `failed`.
 - A failure is a Python exception: `UnknownJob`, `JobNotSucceeded`, `RecordError`, `JobResultTooLarge` (`jobs/errors.py:10-29`; `jobs/store.py:92-96`; `jobs/service.py:277-307,365-387`). Only `JobResultTooLarge` has a stable code, `jobs.result_too_large` (`jobs/errors.py:26-29`). Part 2's finding codes are not raised.
-- The service enforces no kind or provider admission, no running-job limit and no log truncation.
+- The service enforces no kind or provider admission and no running-job limit. It bounds a job's log while the job runs: the supervisor copies the worker's stdout and stderr through one pipe into the log, writes the first `log_max_bytes` bytes (`JobService(log_max_bytes=...)`, default 16 MiB, an int of at least 1 or `ValueError`), then one line `benchhand: log truncated at <N> bytes`, and reads and discards the rest so the job runs to completion (`jobs/supervisor.py`, `_copy_bounded`). Nothing is masked.
+- The run record and the log live under `.benchhand/runs/`, a legacy layout. Spec 004's `.benchhand/logs/jobs/` (research R9) is the planned one. The move is deferred and no file moves in `bhn-mol-zg6.9`.
 
 ### The journal row
 
@@ -255,14 +256,14 @@ Two codes are retired and no code raises them: `jobs.arguments_too_large` (a sta
 
 ### Settings behaviour
 
-`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces none of it. The journal prunes by age only, as Part 1 says:
+`JobSettings` in [`job.tsp`](../../contracts/jobs/job.tsp) holds each field with its default and minimum. This page repeats neither. What the schema can't state is what happens over a limit. The service enforces `log_max_bytes` only, as a live bound on the log (Part 1). It enforces none of the rest. The journal prunes by age only, as Part 1 says:
 
 | Field | Over the limit | Bead |
 | --- | --- | --- |
 | `journal_retention_days` | finished rows older than this are pruned at start and after each final write | `bhn-mol-zg6.5` (at start), `bhn-mol-zg6.6` (after each final write) |
 | `journal_max_rows` | the oldest finished rows, and their files, are pruned at start and after each final write | `bhn-mol-zg6.5` (at start), `bhn-mol-zg6.6` (after each final write) |
 | `max_running_jobs` | `jobs.too_many_running` | `bhn-bfou` |
-| `log_max_bytes` | the log is cut, ending with the line `benchhand: log truncated at <N> bytes` | `bhn-mol-zg6.6` |
+| `log_max_bytes` | the log keeps the first `<N>` bytes of the worker's output, as written, then the line `benchhand: log truncated at <N> bytes`. The log never grows past that while the job runs, and the job isn't stopped (`jobs/supervisor.py`, `_copy_bounded`) | `bhn-mol-zg6.9` |
 | `writer_wait_ms` | `jobs.journal_busy`, nothing spawned | `bhn-bfou` |
 | `writer_hold_ms` | the start transaction rolls back, nothing is spawned, `jobs.journal_busy`, but only when the interrupted commit is confirmed rolled back. Any other raised commit is `jobs.start_undetermined` (`jobs/journal.py:775-781`). A commit already in its I/O isn't interrupted (Part 1) | `bhn-bfou`, `bhn-10c0` |
 

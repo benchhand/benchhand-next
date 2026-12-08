@@ -39,6 +39,10 @@ LIMITS: tuple[LimitEntry, ...] = (
 """Research R21's entries that stay settings, in its order. The registry loads them; this module registers
 nothing."""
 
+DEFAULT_LOG_MAX_BYTES: Final = JobSettings().log_max_bytes
+"""The most bytes of a job's log (FR-055) until a caller passes `jobs.log_max_bytes` to the service: the
+contract's default, 16 MiB."""
+
 RESULT_MAX_BYTES: Final = 8 * 1024 * 1024
 """8 MiB, the most bytes of a job's result file (FR-055; ADR-0026, cut 8). It is a fixed cap, not a setting: the
 retired key `jobs.result_max_bytes` used to set it."""

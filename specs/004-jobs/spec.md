@@ -275,6 +275,13 @@ A sweep or a solver run records each finished pair, sample or case. After an int
   verifies its bytes before a seal (security review S2; ADR-0026).
 - **FR-053**: Removed (ADR-0026; owner, item 66 via item 62). Job logs and result files carry what the
   provider wrote. The host doesn't scan for secrets or replace values in logs, progress, error text or results.
+  The job log (`<jobId>.log`) records the worker's output text as written, up to the log bound of FR-055. Past
+  the bound the log ends with one fixed line, `benchhand: log truncated at <N> bytes`, and nothing more. The
+  output file and the finalised result file are user data: raw files with default modes, not written through
+  spec 003's log writer.
+  - Superseded by security cut (owner item 62). History: FR-053 recorded counts for the worker's output, such
+    as lines and bytes, never its text. It replaced every resolved secret value in the log, the output and the
+    result, and wrote the three files through spec 003's log writer (its FR-065) at mode 0600 in 0700 folders.
 - **FR-054**: `jobs.start` MUST run only kinds that host code registered in `JobKinds`, never a command line (lead decision 004-Q3). A registration MUST name a generated argument contract, which the arguments pass before anything is journaled or spawned, and the executables the kind may run. A kind's command MUST run as an argument vector without a shell, in a working folder inside the project root, with an environment built from an allowlist plus `BENCHHAND_JOB_ID` and `BENCHHAND_JOB_RESULT`. A command naming an executable outside its registration MUST be refused with `jobs.executable_not_approved` (security review S4). A kind whose factory returns a `JobWork` MUST instead name the provider ids it may send requests to. A `JobWork` names its provider id, and one outside the registration MUST be refused with `jobs.provider_not_approved` before anything is journaled. Which providers the host may start at all stays spec 010's rule (its FR-001, FR-002); this service never starts a provider.
 - **FR-055**: The service MUST bound the running jobs per service, the journal's kept rows beside the age
   limit, a log's size, and how long a start waits on and holds the database writer, as `JobSettings` fields

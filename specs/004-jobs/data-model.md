@@ -96,12 +96,16 @@ A replayed start returns the handle of the job that ran: the same `jobId`, with 
 | `journal_retention_days` | 30, at least 1 | pruned at start and after each final write |
 | `journal_max_rows` | 20,000 finished rows | the oldest finished rows, and their files, are pruned at start and after each final write |
 | `max_running_jobs` | 8 per service | `jobs.too_many_running` |
-| `log_max_bytes` | 16 MiB | the log is cut, ending with the line `benchhand: log truncated at <N> bytes` |
+| `log_max_bytes` | 16 MiB | the log keeps the first `<N>` bytes of the worker's output, as written, then one line, `benchhand: log truncated at <N> bytes`. The supervisor stops writing at the bound while the job runs, and the job runs on. Nothing in it is masked |
 | fixed 8 MiB result cap, not a setting (ADR-0024 amendment) | a worker output over it isn't read: a job that would have succeeded ends `failed`, and is finalised with no output. A finalised result over it isn't kept: `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart |
 | `writer_wait_ms` | 5,000 | `jobs.journal_busy`, nothing spawned |
 | `writer_hold_ms` | 2,000 for the start transaction, which holds no spawn | the transaction rolls back, nothing is spawned, `jobs.journal_busy` |
 
 A start's argument size is the chain's bound (spec 011 FR-069); the service has no argument limit of its own, and `jobs.max_arguments_bytes` and `jobs.result_max_bytes` are retired keys (ADR-0024 amendment, ADR-0026). Spec 009 composes the remaining fields into `benchhand.toml` (plan M8). The defaults are unvalidated estimates, measured at the Phase 2 review gate (lead decision LD1 in [analyze.md](analyze.md)).
+
+The job's files are user data. The log holds the worker's output text as written, within `log_max_bytes`. `<jobId>.output.json` and `<jobId>.result.json` are raw files with default modes that never go through spec 003's log writer, and a credential-shaped string in them is kept byte for byte (FR-053, research R9 and R10).
+
+- Superseded by security cut (owner item 62). History: the log was to record counts of the worker's output until a whole-output redaction landed, and the three files went through spec 003's log writer, which replaces a field a credential row recognises with `[removed]`.
 
 ### Tool inputs and payloads
 

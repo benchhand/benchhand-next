@@ -435,3 +435,108 @@ def test_a_job_id_that_is_a_path_names_no_job(service: JobService, project: Path
         service.status("../secret")
     with pytest.raises(UnknownJob):
         service.cancel("../secret")
+
+
+# -- the job log and the result file hold the worker's text as written (FR-055; owner item 62) ----------------
+
+CREDENTIAL_SHAPED = "Bearer abc.def.ghi\napi_key=sk-live-0123456789abcdef\npassword: hunter2"  # gitleaks:allow (a seeded fake credential the job must keep verbatim)
+
+
+def test_a_log_over_the_bound_keeps_its_leading_text_then_one_truncation_line(project: Path) -> None:
+    bound = 1000
+    code = "import sys; sys.stdout.write('line of worker output\\n' * 500)"
+    with JobService(project, grace_seconds=0.5, log_max_bytes=bound) as service:
+        done = finished(service, service.start(JobSpec("kernel/build", python(code))).job_id)
+    log = Path(done.log_path).read_bytes()
+    notice = f"benchhand: log truncated at {bound} bytes\n".encode()
+    expected_head = (b"line of worker output\n" * 500)[:bound]
+    assert log == expected_head + b"\n" + notice  # the cut falls inside a line
+    assert len(log) <= bound + 1 + len(notice)
+    assert log.count(b"truncated") == 1
+
+
+def test_a_log_is_bounded_while_the_job_still_runs(project: Path) -> None:
+    bound = 1000
+    marker = project / "written"
+    code = (
+        "import pathlib, sys, time\n"
+        "sys.stdout.write('line of worker output\\n' * 500)\n"
+        "sys.stdout.write('x' * (200 * 1024))\n"  # well past the bound and one pipe buffer
+        "sys.stdout.flush()\n"
+        f"pathlib.Path({str(marker)!r}).touch()\n"
+        "time.sleep(600)\n"
+    )
+    notice = f"benchhand: log truncated at {bound} bytes\n".encode()
+    expected = (b"line of worker output\n" * 500)[:bound] + b"\n" + notice
+    with JobService(project, grace_seconds=0.5, log_max_bytes=bound) as service:
+        handle = service.start(JobSpec("kernel/build", python(code)))
+        log = Path(handle.log_path)
+        assert wait_until(marker.exists, 120)  # the worker has written everything and is still alive
+        assert wait_until(lambda: log.read_bytes().endswith(notice), 60)
+        assert service.status(handle.job_id).status is JobStatus.running
+        assert log.read_bytes() == expected
+        assert log.read_bytes().count(b"truncated") == 1
+        service.cancel(handle.job_id)
+
+
+def test_a_job_that_writes_past_the_bound_still_succeeds(project: Path) -> None:
+    code = "import sys; sys.stdout.write('a' * (300 * 1024)); sys.stderr.write('b' * (300 * 1024))"
+    with JobService(project, grace_seconds=0.5, log_max_bytes=100) as service:
+        done = finished(service, service.start(JobSpec("kernel/build", python(code))).job_id)
+    assert done.status is JobStatus.succeeded
+    assert done.exit_code == 0
+    assert len(Path(done.log_path).read_bytes()) <= 100 + 1 + len(b"benchhand: log truncated at 100 bytes\n")
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, 1.5, "10", None])
+def test_a_log_bound_below_the_contract_minimum_is_refused_before_any_io(project: Path, bad: Any) -> None:
+    before = sorted(project.rglob("*"))
+    with pytest.raises(ValueError, match="log_max_bytes"):
+        JobService(project, log_max_bytes=bad)
+    assert sorted(project.rglob("*")) == before
+
+
+def test_a_log_within_the_bound_is_left_as_written(project: Path) -> None:
+    with JobService(project, grace_seconds=0.5, log_max_bytes=1000) as service:
+        done = finished(service, service.start(JobSpec("kernel/build", python("print('x' * 999)"))).job_id)
+    assert Path(done.log_path).read_text() == "x" * 999 + "\n"  # exactly 1000 bytes: not over
+
+
+def test_the_default_log_bound_is_the_contracts_16_mib(project: Path) -> None:
+    code = "import sys; sys.stdout.write('a' * (16 * 1024 * 1024 + 5))"
+    with JobService(project, grace_seconds=0.5) as service:
+        done = finished(service, service.start(JobSpec("kernel/build", python(code))).job_id)
+    log = Path(done.log_path).read_bytes()
+    assert log.startswith(b"a" * 16 * 1024 * 1024 + b"\nbenchhand: log truncated at 16777216 bytes\n")
+    assert len(log) == 16 * 1024 * 1024 + 1 + len(b"benchhand: log truncated at 16777216 bytes\n")
+
+
+def test_a_log_keeps_a_credential_shaped_string_byte_for_byte(service: JobService) -> None:
+    code = f"import sys; sys.stdout.write({CREDENTIAL_SHAPED!r} + '\\n')"
+    done = finished(service, service.start(JobSpec("kernel/build", python(code))).job_id)
+    assert Path(done.log_path).read_text() == CREDENTIAL_SHAPED + "\n"
+
+
+def test_a_result_keeps_a_credential_shaped_string_byte_for_byte(service: JobService) -> None:
+    body = '{"note": "Bearer abc.def.ghi", "api_key": "sk-live-0123456789abcdef"}'  # gitleaks:allow (a seeded fake credential)
+    code = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write({body!r})"
+    job_id = service.start(JobSpec("kernel/build", python(code))).job_id
+    finished(service, job_id)
+    assert service.read_result(job_id) == body.encode()
+    mode = service.result(job_id).stat().st_mode & 0o777
+    assert (
+        mode == 0o666 & ~_current_umask()
+    )  # the file has the mode its writer's umask gave: the host sets none
+
+
+def _current_umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+def test_the_job_package_never_reaches_the_storage_log_writer() -> None:
+    package = Path(service_module.__file__).parent
+    for source in package.glob("*.py"):
+        assert "StorageLog" not in source.read_text(), source.name
+        assert "storage.log" not in source.read_text(), source.name
