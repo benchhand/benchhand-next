@@ -189,6 +189,52 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
             "bound-tightened",
             "/minContains",
         ),
+        (
+            {"type": "object", "properties": {"a": {}, "b": {}}},
+            {
+                "type": "object",
+                "properties": {"a": {}, "b": {}},
+                "dependentSchemas": {"a": {"required": ["b"]}},
+            },
+            {"a": 1},
+            "constraint-added",
+            "/dependentSchemas/a",
+        ),
+        (
+            {"type": "object", "dependentRequired": {"line": ["path"]}},
+            {"type": "object", "dependentSchemas": {"line": {"anyOf": [{"required": ["host_path"]}]}}},
+            {"line": 1, "path": "x"},
+            "constraint-added",
+            "/dependentSchemas/line",
+        ),
+        (
+            {"type": "object", "dependentRequired": {"line": ["path"]}},
+            {
+                "type": "object",
+                "dependentSchemas": {"line": {"anyOf": [{"required": ["path"], "maxProperties": 1}]}},
+            },
+            {"line": 1, "path": "x"},
+            "constraint-added",
+            "/dependentSchemas/line",
+        ),
+        (
+            {"type": "object", "dependentSchemas": {"a": {"required": ["b"]}}},
+            {"type": "object", "dependentSchemas": {"a": {"required": ["b", "c"]}}},
+            {"a": 1, "b": 2},
+            "unproven-change",
+            "/dependentSchemas/a",
+        ),
+        (
+            {
+                "properties": {"a": {}},
+                "unevaluatedProperties": False,
+                "dependentSchemas": {"a": {"properties": {"b": {}}}, "z": {}},
+            },
+            {"properties": {"a": {}}, "unevaluatedProperties": False, "dependentSchemas": {"z": {}}},
+            {"a": 1, "b": 2},
+            "unproven-change",
+            "/dependentSchemas/a",
+        ),
     ],
     ids=[
         "else-added",
@@ -199,6 +245,11 @@ def _changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
         "property-under-additionalProperties",
         "prefixItems-extended",
         "minContains-default",
+        "dependentSchemas-entry-added",
+        "dependentSchemas-not-implied",
+        "dependentSchemas-branch-asks-more",
+        "dependentSchemas-entry-changed",
+        "dependentSchemas-entry-removed-under-unevaluatedProperties",
     ],
 )
 def test_a_change_that_rejects_an_old_valid_instance_is_reported(
@@ -232,6 +283,17 @@ def test_a_change_that_rejects_an_old_valid_instance_is_reported(
                 "$defs": {"A": _kind("a", size={"type": "number"}), "B": _kind("b"), "C": _kind("c")},
             },
         ),
+        (
+            {"type": "object", "dependentRequired": {"line": ["path"], "column": ["line"]}},
+            {
+                "type": "object",
+                "dependentRequired": {"column": ["line"]},
+                "dependentSchemas": {
+                    "line": {"anyOf": [{"required": ["path"]}, {"required": ["host_path"]}]},
+                    "column": {"required": ["line"], "description": "needs line"},
+                },
+            },
+        ),
     ],
     ids=[
         "oneOf-removed",
@@ -239,6 +301,7 @@ def test_a_change_that_rejects_an_old_valid_instance_is_reported(
         "oneOf-description",
         "def-widened-outside-oneOf",
         "discriminated-oneOf-widened",
+        "dependentRequired-moved-into-a-wider-dependentSchemas",
     ],
 )
 def test_a_widening_change_is_accepted(old: dict[str, Any], new: dict[str, Any]) -> None:

@@ -112,6 +112,8 @@ def test_an_invalid_user_value_masked_by_the_project_still_gives_its_finding(tmp
     assert finding.code == SETTINGS_INVALID_VALUE
     assert finding.host_path == "~/.config/benchhand/benchhand.toml"
     assert finding.path is None
+    # The user's file carries its line and column beside host_path, and no pointer, which needs a project path.
+    assert (finding.line, finding.column, finding.pointer) == (2, 1, None)
     assert finding.message == "~/.config/benchhand/benchhand.toml line 2: hook_timeout_s must be an integer"
 
 
@@ -139,6 +141,7 @@ def test_a_toml_syntax_error_gives_the_file_and_the_line(tmp_path: Path) -> None
     user_finding, project_finding = loaded.findings
     assert user_finding.code == SETTINGS_PARSE_ERROR
     assert user_finding.host_path == "~/.config/benchhand/benchhand.toml"
+    assert (user_finding.line, user_finding.pointer) == (3, None)
     assert user_finding.message.startswith("~/.config/benchhand/benchhand.toml line 3: ")
     assert project_finding.code == SETTINGS_PARSE_ERROR
     assert (project_finding.path, project_finding.line) == ("benchhand.toml", 3)
