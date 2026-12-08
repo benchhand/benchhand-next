@@ -439,7 +439,7 @@ def test_a_job_id_that_is_a_path_names_no_job(service: JobService, project: Path
 
 # -- the job log and the result file hold the worker's text as written (FR-055; owner item 62) ----------------
 
-CREDENTIAL_SHAPED = "Bearer abc.def.ghi\napi_key=sk-live-0123456789abcdef\npassword: hunter2"
+CREDENTIAL_SHAPED = "Bearer abc.def.ghi\napi_key=sk-live-0123456789abcdef\npassword: hunter2"  # gitleaks:allow (a seeded fake credential the job must keep verbatim)
 
 
 def test_a_log_over_the_bound_keeps_its_leading_text_then_one_truncation_line(project: Path) -> None:
@@ -518,7 +518,7 @@ def test_a_log_keeps_a_credential_shaped_string_byte_for_byte(service: JobServic
 
 
 def test_a_result_keeps_a_credential_shaped_string_byte_for_byte(service: JobService) -> None:
-    body = '{"note": "Bearer abc.def.ghi", "api_key": "sk-live-0123456789abcdef"}'
+    body = '{"note": "Bearer abc.def.ghi", "api_key": "sk-live-0123456789abcdef"}'  # gitleaks:allow (a seeded fake credential)
     code = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write({body!r})"
     job_id = service.start(JobSpec("kernel/build", python(code))).job_id
     finished(service, job_id)
