@@ -10,6 +10,7 @@ quantities of ``common/finding`` follow in bhn-h84y, which fills them from the s
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Literal
 
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -22,8 +23,11 @@ value above it."""
 
 
 def _number(value: float) -> str:
-    """``value`` as people write it: ``0.8``, ``3`` and ``1200``, never ``3.0`` or ``1.2e+03``."""
-    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    """``value`` as people write it: ``0.8``, ``3`` and ``1200``, never ``3.0`` or ``1.2e+03``. The digits are the
+    shortest that round-trip, so a value just below its limit never reads as the limit itself."""
+    text = format(Decimal(repr(float(value))), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
     return "0" if text in {"", "-0"} else text
 
 

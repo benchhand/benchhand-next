@@ -68,3 +68,20 @@ def test_message_writes_numbers_as_people_do_and_names_the_side_of_the_limit(
     )
     assert found.message == expected
     assert found.severity == Severity.warning
+
+
+def test_a_value_just_below_its_limit_never_reads_as_the_limit() -> None:
+    """Review r1 of #275: rounding to six places wrote 1.1999999 as 1.2, so the finding said the limit was below
+    itself. The measured value keeps the digits that tell it from the limit."""
+    found = measurement_finding(
+        code="check.wall_thin",
+        severity=Severity.error,
+        path="hw/checks/LMP-0001.json",
+        subject="LMP-0001",
+        what="wall thickness",
+        value=1.1999999,
+        limit=1.2,
+        unit="mm",
+        bound="minimum",
+    )
+    assert found.message == "LMP-0001 wall thickness 1.1999999 mm is below the 1.2 mm minimum"
