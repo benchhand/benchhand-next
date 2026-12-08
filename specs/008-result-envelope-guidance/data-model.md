@@ -228,6 +228,7 @@ which points at it with `@extension("x-tool", …)` and at its payload model wit
 | `guide.fragment_invalid` | error, on an `error` result | a fragment or tool-notes path outside the guide folder, or a heading the file lacks | FR-050 |
 | `guide.role_unknown` | error, on a `refused` result | a role that the flow doesn't name | FR-015 |
 | `guide.unit_unknown` | error, on a `refused` result | a unit that the record doesn't hold | FR-016 |
+| `guide.unit_nothing_open` | info, on an `ok` result | no open gate or next action concerns the unit's item; `subject` is the unit | FR-016 |
 
 Each refusal also carries its `reason` and the next action that its FR names. When the parts the cut keeps whole
 don't fit, or an `error` result's first finding doesn't fit beside them, spec 011's chain sends its fallback with
