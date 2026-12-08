@@ -39,6 +39,13 @@ CACHE_FAILED = "chain.cache.failed"
 TELEMETRY_FAILED = "chain.telemetry.failed"
 TOOL_FAILED = "chain.tool.failed"
 """A tool body raised (bhn-43ib, lead decision): the call ends with status ``error``."""
+JOB_MISMATCH = "chain.job.mismatch"
+"""A finished job whose tool or arguments digest isn't the one its finaliser's starting call held (FR-062)."""
+JOB_OUTPUT_INVALID = "chain.job.output_invalid"
+"""A finished job with no output, or output that isn't the tool's result (FR-062)."""
+JOB_NOT_SUCCEEDED = "chain.job.not_succeeded"
+"""A job that failed or was cancelled with output, which isn't used (FR-062; lead decision on bhn-zjg6)."""
+JOB_SUBJECT = "chain.job"
 
 INPUT_PATH_SUBJECT = "input path"
 """The ``subject`` of a refusal about an input path that doesn't fit the finding's ``path`` rule; the message

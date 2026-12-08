@@ -778,7 +778,11 @@ their calls, and compare the envelopes.
     and `chain.job.mismatch`;
   - build the envelope from the worker's output with spec 008's builder; no output, or output that isn't the
     tool's result, gives status `error` with `chain.job.output_invalid`;
-  - run the outbound steps and commit once, with the held context and descriptor;
+  - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose
+    message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29);
+  - run the outbound steps and commit once, with the held context and descriptor, and without spec 008's cut:
+    the kept bytes stay whole, and the `jobs.result` call that sends them is cut (lead decision on bhn-zjg6,
+    2026-11-29);
   - return the envelope as RFC 8785 canonical JSON, so that spec 004's result digest is the sha256 of the bytes;
   - on a second call for the same job, return the first call's bytes and run no step again;
   - never raise: a failure inside gives the outcome of FR-061.
