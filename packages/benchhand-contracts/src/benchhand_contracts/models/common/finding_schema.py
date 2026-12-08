@@ -71,7 +71,7 @@ class BenchhandFinding(ContractModel):
     """
     host_path: Annotated[str | None, Field(min_length=1)] = None
     """
-    A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path
+    A file outside the project, such as one in the user's configuration or a provider's package, named as the service read it; never with path
     """
     message: Annotated[str, Field(min_length=1)]
     action: Annotated[str | None, Field(min_length=1)] = None

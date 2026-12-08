@@ -233,7 +233,7 @@
     "common.finding": {
       "title": "benchhand finding",
       "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
-      "x-version": "1.2.1",
+      "x-version": "1.2.2",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -276,7 +276,7 @@
           "minimum": 1
         },
         "host_path": {
-          "description": "A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path",
+          "description": "A file outside the project, such as one in the user's configuration or a provider's package, named as the service read it; never with path",
           "type": "string",
           "minLength": 1
         },

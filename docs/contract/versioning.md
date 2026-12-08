@@ -146,6 +146,8 @@ The 1.1.2 schema closes the finding object, so no finding valid under 1.1.2 hold
 
 Security cut S13 adds two info codes, `flow.legacy_settled.set_aside` and `flow.legacy_settled.kept_save`, for the one-time notices of a legacy flow settle. `FindingCode` is an open pattern and the flow engine's catalogue of codes is `flow/findings.py`, so both codes fit `common/finding.schema.json` 1.2.1 unchanged, and no version moves.
 
+`common/finding.schema.json` 1.2.2 changes one description and nothing else. The `host_path` description no longer says the path shows `~` for the home folder. Superseded by security cut (owner item 62; bead bhn-9l9): the envelope doesn't rewrite a path to `~` form, so a `host_path` is the path as the service read it. History: "with ~ for the home folder". The patch bump follows the rule for a description-only change.
+
 `jobs/job.schema.json` 1.1.0 is the first of three steps that replace the per-job run record with the `jobs` table of the state database (ADR-0023 §7, spec 004). It adds the following, and removes nothing:
 
 - the `interrupted` status, which a consumer that switches on `status` must handle

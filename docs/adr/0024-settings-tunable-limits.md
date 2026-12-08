@@ -89,6 +89,7 @@ A prototype on 2026-11-29 tested the two read routes. pydantic-settings with a u
   | `setup.extract_max_bytes`, `setup.extract_max_entries` | 8 GiB expanded, 200,000 entries (security cut S24) |
   | `doctor.probe_timeout_s` | 5 seconds (security cut S24; the constants are in `benchhand_core.env.limits`) |
   | `setup.download_timeout_s`, `setup.download_max_bytes` | 30 minutes, 2 GiB (security cut S24) |
+  | `envelope.quote_max_chars` | 200 characters (security cut S23; spec 008 FR-051). Superseded by security cut (owner item 62; bead bhn-9l9). History: decision 5's table listed it as a setting with ceiling 3,200 |
   | `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps`, `assembly.max_retained_by_ids` | 5,000, 1,000, 2,000 and 10,000 (security cut S22) |
 
 - **Keys retired with no constant:**

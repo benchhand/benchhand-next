@@ -13,7 +13,7 @@ namespace Common.Finding;
 /** One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject */
 @summary("benchhand finding")
 @id("https://benchhand.github.io/benchhand/contracts/common/finding.schema.json")
-@extension("x-version", "1.2.1")
+@extension("x-version", "1.2.2")
 @extension(
   "if",
   #{
@@ -56,7 +56,7 @@ model Finding {
   @minValue(1)
   column?: integer;
 
-  /** A file outside the project, such as one in the user's configuration or a provider's package, with ~ for the home folder; never with path */
+  /** A file outside the project, such as one in the user's configuration or a provider's package, named as the service read it; never with path */
   @minLength(1)
   host_path?: string;
 
